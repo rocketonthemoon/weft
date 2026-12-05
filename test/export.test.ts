@@ -144,7 +144,7 @@ test("exports share rules, icons and components instead of repeating them", { ti
     assert.equal((html.match(/M0 0L24 24/g) || []).length, 4);
   });
 
-  await t.test("ZIP: uploaded asset full public URLs and root-relative URLs both rewrite to ../assets/<file>", async () => {
+  await t.test("ZIP: uploaded asset URLs rewrite to assets/<file>, relative to each file (../assets/ in a page folder)", async () => {
     const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const asset = await mcpCall(srv.baseUrl, "upload_asset", { fileName: "bg.png", dataBase64: pngB64 });
     const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Assets", width: 400, height: 300 });
@@ -152,12 +152,17 @@ test("exports share rules, icons and components instead of repeating them", { ti
       parentId: ab.id,
       html: `<img src="${asset.url}" alt="full"><img src="https://cdn.example.com/api/assets/keep.png" alt="ext">`,
     });
+    await mcpCall(srv.baseUrl, "update_root_css", { vars: { "--hero-bg": `url(${asset.url})` } });
     const files = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?format=html`)).arrayBuffer()));
     const pageHtml = Object.entries<any>(files).find(([n]) => n.endsWith("/assets.html"))![1];
     assert.match(pageHtml, new RegExp(`src="\\.\\./assets/${asset.file}"`));
     assert.doesNotMatch(pageHtml, /localhost:\d+\.\.\/assets/);
     assert.match(pageHtml, /src="https:\/\/cdn\.example\.com\/api\/assets\/keep\.png"/);
     assert.ok(files[`assets/${asset.file}`]);
+    // tokens.css sits at the top of the ZIP, next to assets/: its links have no "../".
+    const tokens = String(files["tokens.css"]);
+    assert.match(tokens, new RegExp(`--hero-bg: url\\(assets/${asset.file}\\)`), tokens);
+    await mcpCall(srv.baseUrl, "update_root_css", { vars: { "--hero-bg": null } });
   });
 });
 

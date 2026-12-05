@@ -1205,6 +1205,14 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-pdf"]').click()`);
   await waitFor(`window.__pngUrls.length === 3`, "project PDF requested");
   assert.match(await cdp.evalJs(`window.__pngUrls[2]`), /^\/api\/export\/pdf\?scope=project&progress=[\w-]+$/);
+
+  // Desktop: Cancel in the Save dialog (the binding returns "") replaces the progress toast.
+  await cdp.evalJs(`window.go = { main: { DesktopApp: { SaveFramesPDF: async () => "" } } }; toast("Packing the export…", { ms: 120000 })`);
+  await cdp.evalJs(`if (document.getElementById("export-menu").hidden) document.getElementById("export-btn").click()`);
+  await waitFor(`Boolean(document.querySelector('#export-menu [data-exp="download-pdf"]'))`, "export menu for the desktop PDF");
+  await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-pdf"]').click()`);
+  await waitFor(`document.querySelector("#toast .toast-msg")?.textContent === "Export canceled"`, "cancel replaces the progress toast");
+  await cdp.evalJs(`delete window.go`);
 });
 
 test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_000 }, async (t) => {

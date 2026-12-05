@@ -1925,7 +1925,8 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 		}
 	}
 
-	// Rewrite /api/assets/<file> (including PUBLIC_URL/api/assets/<file> or localhost/127.0.0.1) to ../assets/<file>
+	// Rewrite /api/assets/<file> (including PUBLIC_URL/api/assets/<file> or localhost/127.0.0.1) to assets/<file>,
+	// relative to each file: "assets/x" at the top (tokens.css, components.css), "../assets/x" in a page folder.
 	originAlts := []string{`https?://(?:localhost|127\.0\.0\.1)(?::\d+)?`}
 	if pub := strings.TrimRight(sv.deps.PublicURL, "/"); pub != "" {
 		originAlts = append([]string{regexp.QuoteMeta(pub)}, originAlts...)
@@ -1935,10 +1936,11 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 	for i := range entries {
 		// Every match contains "/api/assets/", so files without it (most screens) skip the regex.
 		if entries[i].IsText && strings.Contains(entries[i].Text, "/api/assets/") {
+			up := strings.Repeat("../", strings.Count(entries[i].Name, "/"))
 			entries[i].Text = assetURLRe.ReplaceAllStringFunc(entries[i].Text, func(m string) string {
 				sub := assetURLRe.FindStringSubmatch(m)
 				referenced[sub[2]] = true
-				return sub[1] + "../assets/" + sub[2]
+				return sub[1] + up + "assets/" + sub[2]
 			})
 		}
 	}
