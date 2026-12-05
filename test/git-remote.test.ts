@@ -157,3 +157,52 @@ test("checkpoints sync between two weft servers through a git host", { skip: !ha
   await assert.rejects(fs.access(remoteFile));
   await assert.rejects(A("POST", "/api/git/push"), /400.*No git remote/);
 });
+
+test("a large push goes up in parts and reports each one", { skip: !hasGit && "git not installed", timeout: 120_000 }, async (t) => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "weft-parts-"));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const gitDir = path.join(tmp, "host", "design.git");
+  execFileSync("git", ["init", "--bare", "-q", "-b", "main", gitDir]);
+  execFileSync("git", ["--git-dir", gitDir, "config", "http.receivepack", "true"]);
+  const host = await startGitHost(path.join(tmp, "host"));
+  t.after(() => host.close());
+  const srv = await startServer(path.join(tmp, "a"));
+  t.after(() => srv.stop());
+  const A = api(srv.baseUrl);
+  await A("PUT", "/api/git/remote", { url: `${host.url}/design.git`, token: TOKEN });
+
+  // Three checkpoints that each add megabytes (a layer with a long text): more than one part's worth.
+  const s = await A("GET", "/api/state");
+  for (let i = 0; i < 3; i++) {
+    const text = Array.from({ length: 2_500_000 / 25 }, (_, k) => `word${i}-${k}-${(k * 7919) % 104729} `).join("").slice(0, 2_500_000);
+    await A("POST", "/api/nodes", { parentId: s.rootId, tag: "p", name: `Long ${i}`, text });
+    await A("POST", "/api/checkpoints", { name: `Big ${i}` });
+  }
+
+  const events: string[] = [];
+  const ctrl = new AbortController();
+  fetch(`${srv.baseUrl}/events?role=editor`, { signal: ctrl.signal }).then(async (r) => {
+    const rd = r.body!.getReader(); let buf = "";
+    for (;;) {
+      const { value, done } = await rd.read(); if (done) break;
+      buf += new TextDecoder().decode(value);
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+        const m = /^event: git-push\ndata: (.*)$/m.exec(frame);
+        if (m) { const d = JSON.parse(m[1]); events.push(`${d.done}/${d.total}`); assert.equal(d.projectId, s.id); }
+      }
+    }
+  }).catch(() => {});
+  t.after(() => ctrl.abort());
+  await sleep(200);
+
+  const res = await A("POST", "/api/git/push");
+  assert.equal(res.pushed, true);
+  assert.equal(execFileSync("git", ["--git-dir", gitDir, "rev-parse", "main"], { encoding: "utf8" }).trim(), res.commit);
+  execFileSync("git", ["--git-dir", gitDir, "fsck", "--strict"]);
+  const total = Number(events[0]?.split("/")[1]);
+  for (let i = 0; i < 20 && !events.includes(`${total}/${total}`); i++) await sleep(50);
+  assert.ok(total >= 2, `went up in parts: ${events}`);
+  assert.deepEqual(events, Array.from({ length: total + 1 }, (_, i) => `${i}/${total}`), "progress before the first part and after each");
+});
