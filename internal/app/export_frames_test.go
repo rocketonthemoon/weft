@@ -101,13 +101,15 @@ func (p *sheetPage) PrintSheet(_ context.Context, w, h float64) ([]byte, error) 
 // pdfPrinterPage is an engine implementing renderer.PDFPrinter (like WebView2 on Windows or headless Chrome).
 type pdfPrinterPage struct {
 	paintPage
-	loaded    string
-	printHTML func(ids string, sizes string) (string, error)
-	htmlSeen  string
+	loaded     string
+	loadedURLs []string
+	printHTML  func(ids string, sizes string) (string, error)
+	htmlSeen   string
 }
 
 func (p *pdfPrinterPage) Navigate(_ context.Context, rawURL string) error {
 	p.loaded = rawURL
+	p.loadedURLs = append(p.loadedURLs, rawURL)
 	return nil
 }
 func (p *pdfPrinterPage) PrintPDF(context.Context) ([]byte, error) {
@@ -123,13 +125,18 @@ func (p *pdfPrinterPage) PrintPDF(context.Context) ([]byte, error) {
 		}
 		p.htmlSeen = html
 	}
-	// Parse first @page size from printHTML (fallback 401x301) and emit a PDF matching Chrome/WebView2 sheet rounding.
-	w, h := 401.0, 301.0
-	if m := regexp.MustCompile(`@page p0\{size:([0-9.]+)px ([0-9.]+)px`).FindStringSubmatch(p.htmlSeen); m != nil {
+	matches := regexp.MustCompile(`@page p\d+\{size:([0-9.]+)px ([0-9.]+)px`).FindAllStringSubmatch(p.htmlSeen, -1)
+	if len(matches) == 0 {
+		return pdfutil.WriteImages([]pdfutil.Page{{Image: image.NewNRGBA(image.Rect(0, 0, 1, 1)), Width: 401 * 0.75, Height: 301 * 0.75}})
+	}
+	pages := make([]pdfutil.Page, len(matches))
+	for i, m := range matches {
+		var w, h float64
 		fmt.Sscanf(m[1], "%f", &w)
 		fmt.Sscanf(m[2], "%f", &h)
+		pages[i] = pdfutil.Page{Image: image.NewNRGBA(image.Rect(0, 0, 1, 1)), Width: w * 0.75, Height: h * 0.75}
 	}
-	return pdfutil.WriteImages([]pdfutil.Page{{Image: image.NewNRGBA(image.Rect(0, 0, 1, 1)), Width: w * 0.75, Height: h * 0.75}})
+	return pdfutil.WriteImages(pages)
 }
 
 func TestPDFExportPrintsSheetBySheetWhereTheEngineNeedsIt(t *testing.T) {
@@ -421,5 +428,135 @@ func TestRecompressPNGKeepsThePixels(t *testing.T) {
 	pool.wait()
 	if !bytes.Equal(pngs[0], out) || string(pngs[1]) != "not a png" {
 		t.Error("pool did not recompress in place")
+	}
+}
+
+func TestPDFExportReportsProgressOnVectorPrint(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("SheetPrinter", func(t *testing.T) {
+		page := &sheetPage{paintPage: paintPage{w: 200, h: 100}}
+		a := newTestApp(t, func(c *Config) {
+			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+		})
+		for _, n := range []string{"One", "Two", "Three"} {
+			if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var steps []int
+		_, err := a.ExportFramesPDF(ctx, ExportRequest{
+			Progress: func(done, total int) {
+				if total != 3 {
+					t.Errorf("total = %d, want 3", total)
+				}
+				steps = append(steps, done)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(steps) != "[0 1 2 3]" {
+			t.Fatalf("SheetPrinter progress = %v, want [0 1 2 3]", steps)
+		}
+	})
+
+	t.Run("PDFPrinter", func(t *testing.T) {
+		var a *App
+		page := &pdfPrinterPage{
+			paintPage: paintPage{w: 200, h: 100},
+			printHTML: func(ids, sizes string) (string, error) {
+				return a.PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
+			},
+		}
+		a = newTestApp(t, func(c *Config) {
+			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+		})
+		for _, n := range []string{"One", "Two", "Three"} {
+			if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var steps []int
+		_, err := a.ExportFramesPDF(ctx, ExportRequest{
+			Progress: func(done, total int) {
+				if total != 3 {
+					t.Errorf("total = %d, want 3", total)
+				}
+				steps = append(steps, done)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(steps) != "[0 3]" {
+			t.Fatalf("PDFPrinter progress = %v, want [0 3]", steps)
+		}
+	})
+}
+
+func TestPDFExportBatchesLargeProjectsForVectorPrint(t *testing.T) {
+	ctx := context.Background()
+	var a *App
+	page := &pdfPrinterPage{
+		paintPage: paintPage{w: 320, h: 200},
+		printHTML: func(ids, sizes string) (string, error) {
+			return a.PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
+		},
+	}
+	a = newTestApp(t, func(c *Config) {
+		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+	})
+
+	for i := 0; i < 18; i++ {
+		if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: fmt.Sprintf("Screen %d", i+1), Width: 320, Height: 200}, "mcp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var steps []int
+	out, err := a.ExportFramesPDF(ctx, ExportRequest{
+		Scope: ScopeProject,
+		Progress: func(done, total int) {
+			if total != 18 {
+				t.Errorf("total = %d, want 18", total)
+			}
+			steps = append(steps, done)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Note != "" {
+		t.Fatalf("expected vector PDF without raster fallback note, got %q", out.Note)
+	}
+	if len(page.loadedURLs) != 3 {
+		t.Fatalf("expected 3 batched /print navigations (8+8+2), got %d: %v", len(page.loadedURLs), page.loadedURLs)
+	}
+	for i, raw := range page.loadedURLs {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := strings.Split(u.Query().Get("ids"), ",")
+		if len(ids) > 8 {
+			t.Errorf("batch %d requested %d ids, want <= 8", i, len(ids))
+		}
+	}
+	if fmt.Sprint(steps) != "[0 8 16 18]" {
+		t.Fatalf("batched progress = %v, want [0 8 16 18]", steps)
+	}
+	s := string(out.Buffer)
+	if !strings.Contains(s, "/Count 18") {
+		t.Fatalf("merged PDF missing /Count 18")
+	}
+	boxes := regexp.MustCompile(`/MediaBox \[([^\]]*)\]`).FindAllStringSubmatch(s, -1)
+	if len(boxes) < 18 {
+		t.Fatalf("expected at least 18 MediaBoxes, got %d", len(boxes))
+	}
+	for i, box := range boxes[len(boxes)-18:] {
+		if box[1] != "0 0.75 240 150.75" {
+			t.Fatalf("cropped page %d MediaBox = %q, want 0 0.75 240 150.75", i+1, box[1])
+		}
 	}
 }

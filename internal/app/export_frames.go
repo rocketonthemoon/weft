@@ -297,6 +297,10 @@ func (a *App) exportTargets(ids []string, scope string) (*types.Doc, []exportTar
 // MaxPDFSide is the longest side, in CSS pixels, of a PDF page: PDF caps pages at 200 inches (14400 points).
 const MaxPDFSide = 19200
 
+// maxPDFPrintBatch bounds how many artboards a single vector /print document mounts at once so large projects
+// report incremental progress, keep /print query strings short, and stay within browser iframe/GPU budgets.
+const maxPDFPrintBatch = 8
+
 // RasterPDFNote is FileExport.Note for a PDF whose pages are images.
 const RasterPDFNote = "The renderer couldn't print this PDF, so its pages are images: text isn't selectable. With Chrome installed, PDFs keep text and shapes sharp."
 
@@ -340,15 +344,14 @@ func (a *App) pdfFrames(ids []string, scope string) (*types.Doc, []pdfFrame, err
 
 // resolvePDFFrames ensures the renderer is available and measures any non-px/fit-content artboards
 // via the renderer before PDF page boxes or @page sizes are generated.
-func (a *App) resolvePDFFrames(ctx context.Context, ids []string, scope string) (*types.Doc, []pdfFrame, bool, error) {
+func (a *App) resolvePDFFrames(ctx context.Context, ids []string, scope string) (*types.Doc, []pdfFrame, error) {
 	doc, frames, err := a.pdfFrames(ids, scope)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	if !a.Renderer.Available() {
-		return nil, nil, false, model.NewHttpError(http.StatusServiceUnavailable, "PDF export needs Chrome or Chromium (set CHROME_PATH)")
+		return nil, nil, model.NewHttpError(http.StatusServiceUnavailable, "PDF export needs Chrome or Chromium (set CHROME_PATH)")
 	}
-	hasMeasured := false
 	for i := range frames {
 		f := &frames[i]
 		if f.fixedW && f.fixedH {
@@ -356,7 +359,7 @@ func (a *App) resolvePDFFrames(ctx context.Context, ids []string, scope string) 
 		}
 		mw, mh, err := a.Renderer.MeasureArtboard(ctx, f.id, f.w, f.h)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		if !f.fixedW {
 			f.w = math.Ceil(mw)
@@ -364,12 +367,11 @@ func (a *App) resolvePDFFrames(ctx context.Context, ids []string, scope string) 
 		if !f.fixedH {
 			f.h = math.Ceil(mh)
 		}
-		hasMeasured = true
 		if f.w > MaxPDFSide || f.h > MaxPDFSide {
-			return nil, nil, false, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf("%s is %g×%g px: a PDF page can be at most %d px on a side. Export it as PNG instead.", f.name, f.w, f.h, MaxPDFSide))
+			return nil, nil, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf("%s is %g×%g px: a PDF page can be at most %d px on a side. Export it as PNG instead.", f.name, f.w, f.h, MaxPDFSide))
 		}
 	}
-	return doc, frames, hasMeasured, nil
+	return doc, frames, nil
 }
 
 // PrintHTML is the page the renderer prints to PDF: each artboard of ids (any layers; every artboard on the page
@@ -421,6 +423,24 @@ func parsePrintSizes(raw string, want int) []pdfutil.Size {
 	return out
 }
 
+func buildPrintQuery(frames []pdfFrame) string {
+	ids := make([]string, len(frames))
+	sizes := make([]string, len(frames))
+	needSizes := false
+	for i, f := range frames {
+		ids[i] = f.id
+		sizes[i] = cssNum(f.w) + "x" + cssNum(f.h)
+		if !f.fixedW || !f.fixedH {
+			needSizes = true
+		}
+	}
+	q := url.Values{"ids": {strings.Join(ids, ",")}}
+	if needSizes {
+		q.Set("sizes", strings.Join(sizes, ","))
+	}
+	return q.Encode()
+}
+
 func renderPrintHTML(frames []pdfFrame) string {
 	var css, body strings.Builder
 	for i, f := range frames {
@@ -448,7 +468,7 @@ func cssNum(f float64) string {
 // artboard, each page the artboard's size. Headless Chrome and the desktop app's built-in engines print vector pages
 // (selectable text); where the engine cannot print, the PDF is of 2× images instead, and the result's Note says so.
 func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExport, error) {
-	doc, frames, hasMeasured, err := a.resolvePDFFrames(ctx, req.IDs, req.Scope)
+	doc, frames, err := a.resolvePDFFrames(ctx, req.IDs, req.Scope)
 	if err != nil {
 		return FileExport{}, err
 	}
@@ -456,38 +476,56 @@ func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExpor
 	if len(frames) == 1 {
 		name = export.SlugName(frames[0].name, "frame") + ".pdf"
 	}
-	abIDs := make([]string, len(frames))
-	sizeParams := make([]string, len(frames))
 	// For an engine that prints one sheet size at a time: each artboard's print page on its own, 1 px larger as
 	// PrintHTML makes its page (FitPages crops it back).
 	sheets := make([]renderer.Sheet, len(frames))
 	for i, f := range frames {
-		abIDs[i] = f.id
-		sizeParams[i] = cssNum(f.w) + "x" + cssNum(f.h)
-		q := url.Values{"ids": {f.id}}
-		if !f.fixedW || !f.fixedH {
-			q.Set("sizes", sizeParams[i])
+		sheets[i] = renderer.Sheet{Path: "/print?" + buildPrintQuery([]pdfFrame{f}), Width: f.w + 1, Height: f.h + 1}
+	}
+
+	var batchPDFs [][]byte
+	maxDone := 0
+	req.progress(0, len(frames))
+	for start := 0; start < len(frames); start += maxPDFPrintBatch {
+		end := min(start+maxPDFPrintBatch, len(frames))
+		batch := frames[start:end]
+		batchSheets := sheets[start:end]
+		b, bErr := a.Renderer.PrintPDFProgress(ctx, "/print?"+buildPrintQuery(batch), batchSheets, func(done int) {
+			if cur := start + done; cur > maxDone {
+				maxDone = cur
+				req.progress(cur, len(frames))
+			}
+		})
+		if bErr != nil {
+			err = bErr
+			break
 		}
-		sheets[i] = renderer.Sheet{Path: "/print?" + q.Encode(), Width: f.w + 1, Height: f.h + 1}
+		batchPDFs = append(batchPDFs, b)
 	}
-	printQ := url.Values{"ids": {strings.Join(abIDs, ",")}}
-	if hasMeasured {
-		printQ.Set("sizes", strings.Join(sizeParams, ","))
-	}
-	out, err := a.Renderer.PrintPDF(ctx, "/print?"+printQ.Encode(), sheets)
 	if err == nil {
-		sizes := make([]pdfutil.Size, len(frames))
-		for i, f := range frames {
-			sizes[i] = pdfutil.Size{Width: f.w * 0.75, Height: f.h * 0.75}
+		out := batchPDFs[0]
+		if len(batchPDFs) > 1 {
+			out, err = pdfutil.Merge(batchPDFs)
+			if err != nil && ctx.Err() == nil {
+				err = fmt.Errorf("%w: %v", renderer.ErrPrintUnsupported, err)
+			}
 		}
-		return FileExport{FileName: name, ContentType: "application/pdf", Buffer: pdfutil.FitPages(out, sizes)}, nil
+		if err == nil {
+			sizes := make([]pdfutil.Size, len(frames))
+			for i, f := range frames {
+				sizes[i] = pdfutil.Size{Width: f.w * 0.75, Height: f.h * 0.75}
+			}
+			return FileExport{FileName: name, ContentType: "application/pdf", Buffer: pdfutil.FitPages(out, sizes)}, nil
+		}
 	}
 	if !errors.Is(err, renderer.ErrPrintUnsupported) {
 		return FileExport{}, err
 	}
 	// Each page is compressed into the PDF while the next is captured, so only a few pages' pixels are held at once.
 	pdf := pdfutil.NewImageWriter()
-	req.progress(0, len(frames))
+	if maxDone > 0 {
+		req.progress(0, len(frames))
+	}
 	for i, f := range frames {
 		shot, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{ArtboardID: f.id, Width: f.w, Height: f.h, Scale: 2, MaxSize: 8192, Image: true})
 		if err == nil {
@@ -499,7 +537,7 @@ func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExpor
 		}
 		req.progress(i+1, len(frames))
 	}
-	out, err = pdf.Finish()
+	out, err := pdf.Finish()
 	if err != nil {
 		return FileExport{}, err
 	}

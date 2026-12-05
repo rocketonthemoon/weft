@@ -42,6 +42,13 @@ const framesReady = `Promise.all([document, ...[...document.querySelectorAll("if
 // from @page rules (a SheetPrinter) prints sheets instead, each on its own, into one PDF; when it fails to, PrintPDF
 // returns an error wrapping ErrPrintUnsupported.
 func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([]byte, error) {
+	return r.PrintPDFProgress(ctx, path, sheets, nil)
+}
+
+// PrintPDFProgress is PrintPDF with a callback reporting how many sheets have finished printing so far.
+// SheetPrinter engines invoke onProgress after each sheet; PDFPrinter / Chrome CDP engines invoke it once
+// with len(sheets) after the batch prints.
+func (r *Renderer) PrintPDFProgress(ctx context.Context, path string, sheets []Sheet, onProgress func(done int)) ([]byte, error) {
 	var out []byte
 	err := r.run(ctx, func() error {
 		r.stateMu.Lock()
@@ -57,7 +64,7 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([
 				if !ok || len(sheets) == 0 {
 					return ErrPrintUnsupported
 				}
-				b, err := r.printSheets(ctx, sp, sheets)
+				b, err := r.printSheets(ctx, sp, sheets, onProgress)
 				if err != nil && ctx.Err() == nil && !isConnectionLost(err) {
 					// The engine could not print (no PDF printer, a PDF the merge cannot read): say so, so the caller
 					// can fall back to images.
@@ -76,8 +83,14 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([
 		}
 		if printer != nil {
 			b, err := printer.PrintPDF(ctx)
+			if err != nil {
+				return err
+			}
 			out = b
-			return err
+			if onProgress != nil && len(sheets) > 0 {
+				onProgress(len(sheets))
+			}
+			return nil
 		}
 		raw, err := r.send(ctx, "Page.printToPDF", map[string]any{
 			"printBackground":   true,
@@ -97,6 +110,9 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([
 			return err
 		}
 		out, err = base64.StdEncoding.DecodeString(res.Data)
+		if err == nil && onProgress != nil && len(sheets) > 0 {
+			onProgress(len(sheets))
+		}
 		return err
 	})
 	return out, err
@@ -104,9 +120,9 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([
 
 // printSheets prints each sheet on its own and merges them into one PDF. One document per sheet keeps each print
 // cheap: an engine lays the whole document out again for every print.
-func (r *Renderer) printSheets(ctx context.Context, sp SheetPrinter, sheets []Sheet) ([]byte, error) {
+func (r *Renderer) printSheets(ctx context.Context, sp SheetPrinter, sheets []Sheet, onProgress func(done int)) ([]byte, error) {
 	pdfs := make([][]byte, 0, len(sheets))
-	for _, sh := range sheets {
+	for i, sh := range sheets {
 		if err := r.navigate(ctx, r.baseURL+sh.Path); err != nil {
 			return nil, err
 		}
@@ -118,6 +134,9 @@ func (r *Renderer) printSheets(ctx context.Context, sp SheetPrinter, sheets []Sh
 			return nil, err
 		}
 		pdfs = append(pdfs, b)
+		if onProgress != nil {
+			onProgress(i + 1)
+		}
 	}
 	if len(pdfs) == 1 {
 		return pdfs[0], nil
