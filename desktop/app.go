@@ -784,14 +784,39 @@ func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64) (string, error) 
 	return saveWithDialog(ctx, "Export PNG", res.FileName, res.Buffer)
 }
 
+// SaveFramesPDF prints the artboards of ids (every artboard on the current page when empty) to one PDF and opens the
+// native Save dialog. Returns the chosen path, or "" if canceled. When the PDF's pages are images (the built-in
+// engine cannot print), it says so in a toast once saved.
+func (d *DesktopApp) SaveFramesPDF(ids []string) (string, error) {
+	d.mu.Lock()
+	a := d.app
+	ctx := d.ctx
+	d.mu.Unlock()
+	if a == nil {
+		return "", errors.New("no workspace folder selected")
+	}
+	res, err := a.ExportFramesPDF(context.Background(), ids)
+	if err != nil {
+		return "", err
+	}
+	saved, err := saveWithDialog(ctx, "Export PDF", res.FileName, res.Buffer)
+	if err == nil && saved != "" && res.Note != "" {
+		d.emitToast(res.Note)
+	}
+	return saved, err
+}
+
 // saveWithDialog asks where to save data (suggesting fileName) and writes it there. Returns "" if the user canceled.
 func saveWithDialog(ctx context.Context, title, fileName string, data []byte) (string, error) {
 	if ctx == nil {
 		return "", errors.New("native save dialog requires active desktop window")
 	}
 	filter := runtime.FileFilter{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"}
-	if strings.HasSuffix(fileName, ".png") {
+	switch {
+	case strings.HasSuffix(fileName, ".png"):
 		filter = runtime.FileFilter{DisplayName: "PNG Images (*.png)", Pattern: "*.png"}
+	case strings.HasSuffix(fileName, ".pdf"):
+		filter = runtime.FileFilter{DisplayName: "PDF Documents (*.pdf)", Pattern: "*.pdf"}
 	}
 	targetPath, err := runtime.SaveFileDialog(ctx, runtime.SaveDialogOptions{
 		Title:           title,

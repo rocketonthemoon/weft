@@ -63,7 +63,10 @@
     <div class="seg" role="group" aria-label="PNG scale">
       {#each [1, 2, 3] as sc (sc)}<button type="button" data-exp-scale={sc} class={pngScale === sc ? "on" : ""} aria-pressed={pngScale === sc} onclick={() => (pngScale = sc)}>{sc}×</button>{/each}
     </div>
-    <button type="button" class="btn" data-exp="download-png" disabled={!m.frames.count} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>Export PNG{m.frames.count > 1 ? "s" : ""}</button>
+    <div class="btnrow">
+      <button type="button" class="btn" data-exp="download-png" disabled={!m.frames.count} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PNG{m.frames.count > 1 ? "s" : ""}</button>
+      <button type="button" class="btn" data-exp="download-pdf" disabled={!m.frames.count} title="One PDF, a page per artboard" onclick={() => run("download-pdf")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PDF</button>
+    </div>
   </section>
   <section class="exp-scope subtle">
     <div class="exp-scope-h"><strong>Whole project</strong><span class="exp-meta">{m.project}</span></div>

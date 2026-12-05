@@ -295,7 +295,26 @@ async function downloadPngNow(ids: string[], scale = 1) {
   await downloadFrom(`/api/export/png?${q}`, "export.png");
 }
 
-// Fetches url and saves the response as a download, named by its Content-Disposition (else fallbackName).
+// Prints the artboards of ids (the page's artboards when empty) to one PDF, a page per artboard.
+export const downloadPdf = once(downloadPdfNow);
+async function downloadPdfNow(ids: string[]) {
+  if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPDF) {
+    try {
+      const savedPath = await window.go.main.DesktopApp.SaveFramesPDF(ids);
+      if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.pdf"}`);
+    } catch (err) {
+      toast(errMsg(err));
+    }
+    return;
+  }
+  const q = new URLSearchParams();
+  if (ids.length) q.set("ids", ids.join(","));
+  toast("Rendering PDF…");
+  await downloadFrom(`/api/export/pdf?${q}`, "export.pdf");
+}
+
+// Fetches url and saves the response as a download, named by its Content-Disposition (else fallbackName). A note
+// the server sends along (X-Weft-Export-Note) follows the "Exported" toast.
 async function downloadFrom(url: string, fallbackName: string) {
   try {
     const res = await fetch(url);
@@ -313,7 +332,8 @@ async function downloadFrom(url: string, fallbackName: string) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(href), 1000);
-    toast(`Exported ${fileName}`);
+    const note = res.headers.get("x-weft-export-note");
+    toast(note ? `Exported ${fileName}. ${note}` : `Exported ${fileName}`);
   } catch (err) {
     toast(errMsg(err));
   }

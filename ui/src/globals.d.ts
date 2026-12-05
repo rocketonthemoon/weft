@@ -15,6 +15,7 @@ interface Window {
         GetSyncSnapshot?: () => Promise<import("./lib/desktop.ts").DesktopSyncSnapshot>;
         SaveZipExport?: (projectId: string, format: string) => Promise<string>;
         SaveFramesPNG?: (ids: string[], scale: number) => Promise<string>;
+        SaveFramesPDF?: (ids: string[]) => Promise<string>;
         OpenDataFolder?: () => Promise<void>;
         OpenFolderInOS?: (dir: string) => Promise<void>;
         GetDesktopSettings?: () => Promise<import("./lib/desktop.ts").DesktopSettings>;

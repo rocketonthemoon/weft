@@ -2,7 +2,7 @@
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, app, plural, stage, world } from "./core.ts";
 import { renderLayers, scheduleOverlay } from "./render.ts";
-import { copyExport, downloadPng, downloadZip, openPreview } from "./inspector.ts";
+import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
@@ -49,6 +49,7 @@ export function exportMenuModel() {
 }
 export function exportAction(act: string, zipFmt?: string, scale?: number) {
   if (act === "download-png") return downloadPng(frameTargets().ids, scale || 1);
+  if (act === "download-pdf") return downloadPdf(frameTargets().ids);
   if (act === "copy-sel-html") return copyExport("html", ed.sel);
   if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel);
   if (act === "copy-page-html") return copyExport("html", null);

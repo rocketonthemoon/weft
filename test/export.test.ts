@@ -212,3 +212,54 @@ test("PNG export: one layer is a .png at the chosen scale, several are a .zip", 
     assert.deepEqual(pngSize(second), [200, 120]);
   });
 });
+
+test("PDF export: one page per artboard at its size, vector text", { timeout: 60_000 }, async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-pdf-"));
+  const srv = await startServer(dataDir, { CHROME_PATH: chromePath });
+  t.after(async () => { await srv.stop(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  const a = await mcpCall(srv.baseUrl, "create_artboard", { name: "Cover", width: 800, height: 600, styles: { background: "#4c7dff" } });
+  const b = await mcpCall(srv.baseUrl, "create_artboard", { name: "Phone", width: 391, height: 845, x: 900 });
+  await mcpCall(srv.baseUrl, "write_html", { parentId: a.id, html: `<h1 data-name="Title" style="margin:60px;font:700 64px Inter;color:#fff">Hello PDF</h1>` });
+
+  await t.test("an artboard past the PDF page limit is refused", async () => {
+    const long = await mcpCall(srv.baseUrl, "create_artboard", { name: "Long", width: 390, height: 20000, x: 2000 });
+    const res = await fetch(`${srv.baseUrl}/api/export/pdf?ids=${long.id}`);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /Long is 390×20000 px: a PDF page can be at most 19200 px/);
+    await mcpCall(srv.baseUrl, "delete_nodes", { nodeIds: [long.id] });
+  });
+
+  await t.test("prints", { skip: !chromePath && "no CHROME_PATH" }, async () => {
+    const s = await api(srv.baseUrl)("GET", "/api/state");
+    const title = Object.values<any>(s.nodes).find((n) => n.name === "Title");
+    // A layer stands for its artboard; the order asked for is the page order.
+    const res = await fetch(`${srv.baseUrl}/api/export/pdf?ids=${b.id},${title.id}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/pdf");
+    assert.equal(res.headers.get("content-disposition"), `attachment; filename="untitled.pdf"`);
+    assert.equal(res.headers.get("x-weft-export-note"), null, "Chrome prints vector pages");
+    const pdf = Buffer.from(await res.arrayBuffer()).toString("latin1");
+    assert.ok(pdf.startsWith("%PDF-"));
+    const boxes = [...pdf.matchAll(/\/MediaBox \[([\d. ]+)\]/g)].map((m) => m[1].trim().split(/ +/).map(Number));
+    // Chrome rounds sheets to a grid of its own; the export crops each page back to the artboard (px × 0.75 pt) in an
+    // incremental update, so the newest box of each page is exact.
+    const size = ([x0, y0, x1, y1]: number[]) => [x1 - x0, y1 - y0].map((v) => Math.round(v * 1000) / 1000);
+    assert.equal(boxes.length, 4, "two pages as printed, two as cropped");
+    assert.deepEqual(size(boxes[2]), [293.25, 633.75]);
+    assert.deepEqual(size(boxes[3]), [600, 450]);
+    assert.match(pdf, /\/FontFile|\/Type \/Font/, "text stays text");
+
+    const one = await fetch(`${srv.baseUrl}/api/export/pdf?ids=${a.id}`);
+    assert.equal(one.headers.get("content-disposition"), `attachment; filename="cover.pdf"`);
+  });
+});
+
+test("PDF export without a browser says what it needs", { timeout: 30_000 }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-pdf-off-"));
+  const srv = await startServer(dir, { WEFT_RENDERER: "off" });
+  t.after(async () => { await srv.stop(); await fs.rm(dir, { recursive: true, force: true }); });
+  await mcpCall(srv.baseUrl, "create_artboard", { name: "A", width: 100, height: 100 });
+  const res = await fetch(`${srv.baseUrl}/api/export/pdf`);
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error, /PDF export needs Chrome or Chromium/);
+});
