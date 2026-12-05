@@ -478,3 +478,29 @@ func TestCORSHeaderForAllowedOrigin(t *testing.T) {
 		t.Fatalf("unexpected Access-Control-Allow-Origin %q on rejected request", got)
 	}
 }
+
+
+func TestPrintEndpointHonorsResolvedSizes(t *testing.T) {
+	a, ts := setupTestServer(t)
+	ab, err := a.CreateArtboard(context.Background(), app.CreateArtboardOpts{
+		Name:   "Fit",
+		Width:  1440,
+		Height: "fit-content",
+	}, "mcp")
+	if err != nil {
+		t.Fatalf("CreateArtboard: %v", err)
+	}
+	resp, err := http.Get(ts.URL + "/print?ids=" + ab.ID + "&sizes=1440x2073")
+	if err != nil {
+		t.Fatalf("GET /print: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /print status=%d body=%s", resp.StatusCode, body)
+	}
+	html := string(body)
+	if !strings.Contains(html, "@page p0{size:1441px 2074px;margin:0}") || !strings.Contains(html, `style="width:1440px;height:2073px"`) {
+		t.Fatalf("GET /print did not apply sizes override:\n%s", html)
+	}
+}

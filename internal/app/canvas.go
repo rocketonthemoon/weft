@@ -399,32 +399,44 @@ func parsePxFloat(s string, fallback float64) float64 {
 
 // ArtboardSize returns parsed pixel dimensions (defaulting to 1280x900 for non-px/auto artboards).
 func (a *App) ArtboardSize(id string) (width float64, height float64) {
+	w, h, _, _ := a.ArtboardSizeFixed(id)
+	return w, h
+}
+
+// ArtboardSizeFixed returns parsed pixel dimensions (defaulting to 1280x900 for non-px/auto artboards)
+// and whether width and height are explicit positive pixel values.
+func (a *App) ArtboardSizeFixed(id string) (width float64, height float64, fixedW bool, fixedH bool) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	return a.artboardSizeLocked(id)
+	return a.artboardSizeFixedLocked(id)
 }
 
 func (a *App) artboardSizeLocked(id string) (float64, float64) {
+	w, h, _, _ := a.artboardSizeFixedLocked(id)
+	return w, h
+}
+
+func (a *App) artboardSizeFixedLocked(id string) (float64, float64, bool, bool) {
 	n := a.peekNodeLocked(id)
 	if n == nil && a.state != nil {
 		n = a.state.Nodes[id]
 	}
 	if n == nil {
-		return 1280, 900
+		return 1280, 900, false, false
 	}
 	wStr := n.Styles["width"]
 	hStr := n.Styles["height"]
 	w, errW := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(wStr), "px"), 64)
 	h, errH := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(hStr), "px"), 64)
-	outW := 1280.0
+	outW, fixedW := 1280.0, false
 	if reTrailingPx.MatchString(wStr) && errW == nil && w > 0 {
-		outW = w
+		outW, fixedW = w, true
 	}
-	outH := 900.0
+	outH, fixedH := 900.0, false
 	if reTrailingPx.MatchString(hStr) && errH == nil && h > 0 {
-		outH = h
+		outH, fixedH = h, true
 	}
-	return outW, outH
+	return outW, outH, fixedW, fixedH
 }
 
 func artboardRect(st types.StyleMap) (x, y, w, h float64) {
