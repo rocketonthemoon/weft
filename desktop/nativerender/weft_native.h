@@ -12,6 +12,9 @@ void weft_page_capture(void *page, uintptr_t id, double x, double y, double w, d
 // Zooms the page by zoom (CSS pixels drawn as zoom device pixels) and sizes the view to width×height device
 // pixels. Only WebKitGTK zooms: elsewhere it does nothing.
 void weft_page_set_zoom(void *page, uintptr_t id, double zoom, int width, int height);
+// Prints the page to a PDF of one width×height (CSS pixels) sheet per page the engine lays out, with backgrounds,
+// and reports the PDF's bytes.
+void weft_page_print(void *page, uintptr_t id, double width, double height);
 void weft_page_close(void *page);
 
 // A capture may come back as raw pixels rather than a PNG: this header, then height rows of width pixels,

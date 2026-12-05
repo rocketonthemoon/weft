@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -124,6 +127,43 @@ func TestScreenshotsRenderInBuiltInEngine(t *testing.T) {
 	}
 	if audit.Summary["tapTargets"] != 1 {
 		t.Fatalf("audit summary = %v, want the 24px button as a tap target", audit.Summary)
+	}
+
+	// PDF export prints vector pages, each its artboard's size, through the engine: not the fallback of images.
+	var ab2 struct{ ID string }
+	if err := json.Unmarshal([]byte(mcpTool(t, mcpURL, "create_artboard", map[string]any{"name": "Wide", "width": 640, "height": 120, "x": 400})[0].Text), &ab2); err != nil {
+		t.Fatal(err)
+	}
+	mcpTool(t, mcpURL, "write_html", map[string]any{"parentId": ab2.ID, "html": `<p data-name="Words" style="margin:20px;font:24px sans-serif">Printed words</p>`})
+	resp, err := http.Get(d.GetServerInfo().PublicURL + "/api/export/pdf?ids=" + ab.ID + "," + ab2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdf, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		t.Fatalf("PDF export = %d %.200q", resp.StatusCode, pdf)
+	}
+	if note := resp.Header.Get("X-Weft-Export-Note"); note != "" {
+		t.Fatalf("PDF export fell back to images: %q", note)
+	}
+	boxes := regexp.MustCompile(`/MediaBox\s*\[\s*([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)\s*\]`).FindAllStringSubmatch(string(pdf), -1)
+	// FitPages appends corrected page objects, so the last boxes are the pages' (one per page, in page order).
+	if len(boxes) < 2 {
+		t.Fatalf("PDF has %d page boxes, want 2", len(boxes))
+	}
+	for i, want := range [][2]float64{{225, 150}, {480, 90}} {
+		b := boxes[len(boxes)-2+i]
+		x0, _ := strconv.ParseFloat(b[1], 64)
+		y0, _ := strconv.ParseFloat(b[2], 64)
+		x1, _ := strconv.ParseFloat(b[3], 64)
+		y1, _ := strconv.ParseFloat(b[4], 64)
+		if math.Abs(x1-x0-want[0]) > 0.5 || math.Abs(y1-y0-want[1]) > 0.5 {
+			t.Errorf("page %d is %g×%g pt, want %g×%g", i+1, x1-x0, y1-y0, want[0], want[1])
+		}
+	}
+	if !bytes.Contains(pdf, []byte("/Font")) {
+		t.Error("the PDF has no fonts: its text is not text")
 	}
 
 	if status := d.RendererStatus(); !strings.Contains(status, nativerender.Engine()) {

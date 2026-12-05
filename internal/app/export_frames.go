@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"html"
+	"image"
 	"image/png"
 	"math"
 	"net/http"
@@ -297,7 +297,7 @@ func (a *App) exportTargets(ids []string, scope string) (*types.Doc, []exportTar
 const MaxPDFSide = 19200
 
 // RasterPDFNote is FileExport.Note for a PDF whose pages are images.
-const RasterPDFNote = "The built-in renderer can't print PDFs, so its pages are images: text isn't selectable. With Chrome installed, PDFs keep text and shapes sharp."
+const RasterPDFNote = "The renderer couldn't print this PDF, so its pages are images: text isn't selectable. With Chrome installed, PDFs keep text and shapes sharp."
 
 type pdfFrame struct {
 	id, name string
@@ -366,8 +366,8 @@ func cssNum(f float64) string {
 }
 
 // ExportFramesPDF prints the artboards of the request (a layer stands for its artboard) to one PDF with a page per
-// artboard, each page the artboard's size. Headless Chrome prints vector pages (selectable text); an engine that
-// cannot print gets a PDF of 2× images instead, and the result's Note says so.
+// artboard, each page the artboard's size. Headless Chrome and the desktop app's built-in engines print vector pages
+// (selectable text); where the engine cannot print, the PDF is of 2× images instead, and the result's Note says so.
 func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExport, error) {
 	doc, frames, err := a.pdfFrames(req.IDs, req.Scope)
 	if err != nil {
@@ -381,10 +381,14 @@ func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExpor
 		name = export.SlugName(frames[0].name, "frame") + ".pdf"
 	}
 	abIDs := make([]string, len(frames))
+	// For an engine that prints one sheet size at a time: each artboard's print page on its own, 1 px larger as
+	// PrintHTML makes its page (FitPages crops it back).
+	sheets := make([]renderer.Sheet, len(frames))
 	for i, f := range frames {
 		abIDs[i] = f.id
+		sheets[i] = renderer.Sheet{Path: "/print?" + url.Values{"ids": {f.id}}.Encode(), Width: f.w + 1, Height: f.h + 1}
 	}
-	out, err := a.Renderer.PrintPDF(ctx, "/print?"+url.Values{"ids": {strings.Join(abIDs, ",")}}.Encode())
+	out, err := a.Renderer.PrintPDF(ctx, "/print?"+url.Values{"ids": {strings.Join(abIDs, ",")}}.Encode(), sheets)
 	if err == nil {
 		sizes := make([]pdfutil.Size, len(frames))
 		for i, f := range frames {

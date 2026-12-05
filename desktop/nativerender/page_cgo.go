@@ -331,3 +331,26 @@ func RunLoop(fn func() int) int {
 	C.weft_loop_run()
 	return <-code
 }
+
+// PrintSheet prints the document to a PDF on width×height CSS-pixel sheets (renderer.SheetPrinter).
+func (pg *page) PrintSheet(ctx context.Context, width, height float64) ([]byte, error) {
+	// An engine that only draws what is inside the view prints only that, too: grow the view to cover the sheet.
+	needW, needH := int(math.Ceil(width)), int(math.Ceil(height))
+	if captureNeedsViewport && (needW > pg.w || needH > pg.h) {
+		w0, h0 := pg.w, pg.h
+		if err := pg.SetViewport(ctx, max(w0, needW), max(h0, needH)); err != nil {
+			return nil, err
+		}
+		defer func() { _ = pg.SetViewport(context.WithoutCancel(ctx), w0, h0) }()
+	}
+	id, ch := newCall()
+	C.weft_page_print(pg.p, C.uintptr_t(id), C.double(width), C.double(height))
+	r, err := wait(ctx, id, ch, 60*time.Second, "printing the page")
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(r.data, []byte("%PDF-")) {
+		return nil, fmt.Errorf("printing returned %d bytes that are not a PDF", len(r.data))
+	}
+	return r.data, nil
+}

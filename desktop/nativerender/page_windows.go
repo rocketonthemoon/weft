@@ -490,6 +490,29 @@ func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) 
 	return base64.StdEncoding.DecodeString(shot.Data)
 }
 
+// PrintPDF prints the document to a vector PDF through the DevTools protocol, as headless Chrome does: one sheet per
+// CSS page, at the sizes its @page rules give (renderer.PDFPrinter).
+func (pg *page) PrintPDF(ctx context.Context) ([]byte, error) {
+	raw, err := pg.cdp(ctx, "Page.printToPDF", map[string]any{
+		"printBackground":   true,
+		"preferCSSPageSize": true,
+		"marginTop":         0,
+		"marginBottom":      0,
+		"marginLeft":        0,
+		"marginRight":       0,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(res.Data)
+}
+
 func (pg *page) Close() {
 	select {
 	case <-pg.quit:

@@ -789,8 +789,8 @@ func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64, scope, progress 
 }
 
 // SaveFramesPDF prints the artboards of ids (with none, every artboard on the current page, or with scope "project"
-// on every page) to one PDF and opens the native Save dialog. progress is as for SaveFramesPNG. Returns the chosen path, or "" if canceled. When the PDF's pages are images (the built-in
-// engine cannot print), it says so in a toast once saved.
+// on every page) to one PDF and opens the native Save dialog. progress is as for SaveFramesPNG. Returns the chosen path, or "" if canceled. When the PDF's pages are images (the engine
+// could not print), it says so in a toast once saved.
 func (d *DesktopApp) SaveFramesPDF(ids []string, scope, progress string) (string, error) {
 	d.mu.Lock()
 	a := d.app

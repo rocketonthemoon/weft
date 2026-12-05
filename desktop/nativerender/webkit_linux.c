@@ -2,6 +2,8 @@
 // All WebKit calls run on the GTK main thread (the app's, or weft_loop_run's in tests).
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include "weft_native.h"
@@ -252,6 +254,87 @@ void weft_page_set_zoom(void *page, uintptr_t id, double zoom, int width, int he
   r->w = width;
   r->h = height;
   post(do_set_zoom, r);
+}
+
+typedef struct {
+  Req *req;
+  char *path;
+  gboolean failed;
+} PrintJob;
+
+static void print_finished(WebKitPrintOperation *op, gpointer data) {
+  PrintJob *j = data;
+  if (!j->failed) {
+    gchar *pdf = NULL;
+    gsize len = 0;
+    GError *err = NULL;
+    if (g_file_get_contents(j->path, &pdf, &len, &err) && len > 0 && len <= G_MAXINT) done(j->req->id, pdf, (int)len, NULL, NULL);
+    else done(j->req->id, NULL, 0, err && err->message ? err->message : "the printed PDF is missing or too large", NULL);
+    g_clear_error(&err);
+    g_free(pdf);
+  }
+  g_unlink(j->path);
+  g_free(j->path);
+  req_free(j->req);
+  g_free(j);
+  g_object_unref(op);
+}
+
+static void print_failed(WebKitPrintOperation *op, GError *err, gpointer data) {
+  PrintJob *j = data;
+  j->failed = TRUE; // "finished" follows: it cleans up
+  done(j->req->id, NULL, 0, j->req->page->crashed ? WEFT_ERR_CRASHED : (err && err->message ? err->message : "printing failed"), NULL);
+}
+
+static gboolean do_print(gpointer data) {
+  Req *r = data;
+  if (crashed(r)) return G_SOURCE_REMOVE;
+  // WebKitGTK prints through GTK's "Print to File" printer to a file: a temporary one, read back when it is done.
+  GError *err = NULL;
+  char *path = NULL;
+  int fd = g_file_open_tmp("weft-print-XXXXXX.pdf", &path, &err);
+  if (fd < 0) {
+    done(r->id, NULL, 0, err && err->message ? err->message : "no temporary file to print to", NULL);
+    g_clear_error(&err);
+    req_free(r);
+    return G_SOURCE_REMOVE;
+  }
+  close(fd);
+  char *uri = g_filename_to_uri(path, NULL, NULL);
+  GtkPrintSettings *ps = gtk_print_settings_new();
+  gtk_print_settings_set_printer(ps, "Print to File");
+  gtk_print_settings_set(ps, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+  gtk_print_settings_set(ps, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
+  // On paper the sheet's size (CSS pixels are 3/4 of a point), without margins.
+  GtkPaperSize *paper = gtk_paper_size_new_custom("weft", "weft", r->cw * 0.75, r->ch * 0.75, GTK_UNIT_POINTS);
+  GtkPageSetup *setup = gtk_page_setup_new();
+  gtk_page_setup_set_paper_size(setup, paper);
+  gtk_page_setup_set_orientation(setup, GTK_PAGE_ORIENTATION_PORTRAIT);
+  gtk_page_setup_set_top_margin(setup, 0, GTK_UNIT_POINTS);
+  gtk_page_setup_set_bottom_margin(setup, 0, GTK_UNIT_POINTS);
+  gtk_page_setup_set_left_margin(setup, 0, GTK_UNIT_POINTS);
+  gtk_page_setup_set_right_margin(setup, 0, GTK_UNIT_POINTS);
+  PrintJob *j = g_new0(PrintJob, 1);
+  j->req = r;
+  j->path = path;
+  WebKitPrintOperation *op = webkit_print_operation_new(r->page->view);
+  webkit_print_operation_set_print_settings(op, ps);
+  webkit_print_operation_set_page_setup(op, setup);
+  g_signal_connect(op, "finished", G_CALLBACK(print_finished), j);
+  g_signal_connect(op, "failed", G_CALLBACK(print_failed), j);
+  webkit_print_operation_print(op);
+  gtk_paper_size_free(paper);
+  g_object_unref(setup);
+  g_object_unref(ps);
+  g_free(uri);
+  return G_SOURCE_REMOVE;
+}
+
+void weft_page_print(void *page, uintptr_t id, double width, double height) {
+  Req *r = req_new(id, page);
+  r->cw = width;
+  r->ch = height;
+  post(do_print, r);
 }
 
 static gboolean do_close(gpointer data) {

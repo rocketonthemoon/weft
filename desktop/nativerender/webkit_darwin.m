@@ -189,6 +189,29 @@ void weft_page_capture(void *page, uintptr_t rid, double x, double y, double w, 
   });
 }
 
+void weft_page_print(void *page, uintptr_t rid, double w, double h) {
+  WeftPage *p = pageOf(page);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (crashed(p, rid)) return;
+    if (@available(macOS 11.0, *)) {
+      // One vector page of the sheet's rect, from the top-left of the page (WKWebView is flipped, like the page).
+      WKPDFConfiguration *cfg = [WKPDFConfiguration new];
+      cfg.rect = NSMakeRect(0, 0, w, h);
+      [p.view createPDFWithConfiguration:cfg
+                       completionHandler:^(NSData *pdf, NSError *error) {
+                         if (!pdf) {
+                           const char *msg = error ? error.localizedDescription.UTF8String : "printing failed";
+                           done(rid, NULL, 0, p.crashed ? WEFT_ERR_CRASHED : msg, NULL);
+                           return;
+                         }
+                         done(rid, pdf.bytes, (int)pdf.length, NULL, NULL);
+                       }];
+    } else {
+      done(rid, NULL, 0, "printing needs macOS 11 or later", NULL);
+    }
+  });
+}
+
 void weft_page_set_zoom(void *page, uintptr_t rid, double zoom, int width, int height) {
   done(rid, NULL, 0, NULL, NULL); // unused: WKWebView snapshots at any scale itself
 }

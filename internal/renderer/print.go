@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+
+	"github.com/rocketonthemoon/weft/internal/pdfutil"
 )
 
 // ErrPrintUnsupported is returned by PrintPDF when the page engine cannot print vector PDFs.
@@ -17,12 +20,28 @@ type PDFPrinter interface {
 	PrintPDF(ctx context.Context) ([]byte, error)
 }
 
+// SheetPrinter is a Page whose engine prints every sheet at one size, ignoring @page sizes: PrintSheet prints the
+// loaded document onto sheets of width×height CSS pixels, with backgrounds. PrintPDF prints each of its sheets to
+// such a page on its own and merges the PDFs.
+type SheetPrinter interface {
+	PrintSheet(ctx context.Context, width, height float64) ([]byte, error)
+}
+
+// Sheet is one sheet of a printed document, for a SheetPrinter: Path, a server path showing only this sheet, and
+// the sheet's size in CSS pixels.
+type Sheet struct {
+	Path          string
+	Width, Height float64
+}
+
 // framesReady waits for the document's fonts and those of its same-origin frames.
 const framesReady = `Promise.all([document, ...[...document.querySelectorAll("iframe")].map((f) => f.contentDocument).filter(Boolean)]
 	.map((d) => d.fonts ? d.fonts.ready : null)).then(() => true)`
 
-// PrintPDF loads path (a server path such as "/print?ids=…") and prints it to PDF.
-func (r *Renderer) PrintPDF(ctx context.Context, path string) ([]byte, error) {
+// PrintPDF loads path (a server path such as "/print?ids=…") and prints it to PDF. An engine that cannot size sheets
+// from @page rules (a SheetPrinter) prints sheets instead, each on its own, into one PDF; when it fails to, PrintPDF
+// returns an error wrapping ErrPrintUnsupported.
+func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([]byte, error) {
 	var out []byte
 	err := r.run(ctx, func() error {
 		r.stateMu.Lock()
@@ -34,7 +53,18 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string) ([]byte, error) {
 		if pg != nil {
 			p, ok := pg.(PDFPrinter)
 			if !ok {
-				return ErrPrintUnsupported
+				sp, ok := pg.(SheetPrinter)
+				if !ok || len(sheets) == 0 {
+					return ErrPrintUnsupported
+				}
+				b, err := r.printSheets(ctx, sp, sheets)
+				if err != nil && ctx.Err() == nil && !isConnectionLost(err) {
+					// The engine could not print (no PDF printer, a PDF the merge cannot read): say so, so the caller
+					// can fall back to images.
+					return fmt.Errorf("%w: %v", ErrPrintUnsupported, err)
+				}
+				out = b
+				return err
 			}
 			printer = p
 		}
@@ -70,4 +100,27 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string) ([]byte, error) {
 		return err
 	})
 	return out, err
+}
+
+// printSheets prints each sheet on its own and merges them into one PDF. One document per sheet keeps each print
+// cheap: an engine lays the whole document out again for every print.
+func (r *Renderer) printSheets(ctx context.Context, sp SheetPrinter, sheets []Sheet) ([]byte, error) {
+	pdfs := make([][]byte, 0, len(sheets))
+	for _, sh := range sheets {
+		if err := r.navigate(ctx, r.baseURL+sh.Path); err != nil {
+			return nil, err
+		}
+		if err := r.evaluate(ctx, framesReady, nil); err != nil {
+			return nil, err
+		}
+		b, err := sp.PrintSheet(ctx, sh.Width, sh.Height)
+		if err != nil {
+			return nil, err
+		}
+		pdfs = append(pdfs, b)
+	}
+	if len(pdfs) == 1 {
+		return pdfs[0], nil
+	}
+	return pdfutil.Merge(pdfs)
 }
