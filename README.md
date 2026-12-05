@@ -117,7 +117,7 @@ Browse the interactive tool reference and guides at [weftdesign.vercel.app](http
 | Comments & collaboration | `get_comments`, `reply_to_comment`, `finish_working_on_nodes`, `set_session_title` |
 | Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
 | Git remote | `git_status`, `git_push`, `git_pull` |
-| Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx`, `export_frames` (PNG at 1–4×, or a PDF with a page per artboard, saved to a path) |
+| Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx`, `export_frames` (PNG at 1–4×, or a PDF with a page per artboard, for a page or the whole project, saved to a path) |
 
 Tool arguments are checked strictly: a misspelt or unknown argument is refused with the closest valid name, rather
 than ignored.
@@ -172,8 +172,8 @@ than ignored.
 | `/api/activity` | Dashboard activity sessions (`GET`, `POST :id/revert`) |
 | `POST /api/undo`, `POST /api/redo` | History step |
 | `GET /api/export`, `GET /api/export/zip` | Node HTML/JSX export, full-project ZIP |
-| `GET /api/export/png?ids=…&scale=…` | PNG of layers (default: every artboard on the page); a .zip when several. Needs Chrome/Chromium |
-| `GET /api/export/pdf?ids=…` | One PDF, a page per artboard at its size (default: every artboard on the page). Vector with Chrome/Chromium; page images with the desktop app's built-in engine |
+| `GET /api/export/png?ids=…&scale=…` | PNG of layers (default: every artboard on the page; `scope=project`: on every page, a folder per page); a .zip when several. Needs Chrome/Chromium |
+| `GET /api/export/pdf?ids=…` | One PDF, a page per artboard at its size (default: every artboard on the page; `scope=project`: every page's, in order). Vector with Chrome/Chromium; page images with the desktop app's built-in engine |
 | `GET /api/fonts`, `GET /fonts.css` | Font library and stylesheet |
 | `GET /preview/:id` | Standalone live screen preview in a browser tab |
 | `GET /render/:id` | Clean page that headless Chrome renders |

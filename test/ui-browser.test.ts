@@ -1176,12 +1176,12 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   assert.ok(await cdp.evalJs(`document.querySelector('#export-menu [data-exp-scale="2"]').classList.contains("on")`), "2× by default");
   await cdp.evalJs(`window.__pngUrls = []; const f0 = window.fetch; window.fetch = (u, ...r) => { if (String(u).includes("/api/export/png")) { window.__pngUrls.push(String(u)); return Promise.resolve(new Response(new Blob(["x"]), { headers: { "content-disposition": 'attachment; filename="card.png"' } })); } return f0(u, ...r); }; document.querySelector('#export-menu [data-exp-scale="3"]').click(); document.querySelector('#export-menu [data-exp="download-png"]').click()`);
   await waitFor(`window.__pngUrls.length === 1`, "PNG export requested");
-  assert.equal(await cdp.evalJs(`window.__pngUrls[0]`), `/api/export/png?scale=3&ids=${card.id}`);
+  assert.match(await cdp.evalJs(`window.__pngUrls[0]`), new RegExp(`^/api/export/png\\?scale=3&ids=${card.id}&progress=[\\w-]+$`));
   await cdp.evalJs(`window.fetch = ((f1) => (u, ...r) => String(u).includes("/api/export/pdf") ? (window.__pngUrls.push(String(u)), Promise.resolve(new Response(new Blob(["x"]), { headers: { "content-disposition": 'attachment; filename="card.pdf"' } }))) : f1(u, ...r))(window.fetch); document.getElementById("export-btn").click()`);
   await waitFor(`!document.getElementById("export-menu").hidden`, "export menu open for PDF");
   await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-pdf"]').click()`);
   await waitFor(`window.__pngUrls.length === 2`, "PDF export requested");
-  assert.equal(await cdp.evalJs(`window.__pngUrls[1]`), `/api/export/pdf?ids=${card.id}`);
+  assert.match(await cdp.evalJs(`window.__pngUrls[1]`), new RegExp(`^/api/export/pdf\\?ids=${card.id}&progress=[\\w-]+$`));
   await cdp.evalJs(`document.getElementById("export-btn").click()`);
   await waitFor(`!document.getElementById("export-menu").hidden`, "export menu reopened");
   await cdp.evalJs(`document.querySelector('#export-menu [data-exp-fmt="jsx"]').click()`);
@@ -1192,6 +1192,19 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   assert.ok(await cdp.evalJs(`document.querySelector('#export-menu [data-exp-fmt="jsx"]').classList.contains("on")`), "format kept");
   assert.match(await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-png"]').closest(".exp-scope").querySelector(".exp-meta").textContent`), /^\d+ artboards?$/, "no selection: the page's artboards");
   assert.ok(await cdp.evalJs(`document.querySelector('#export-menu [data-exp-scale="3"]').classList.contains("on")`), "scale kept");
+  assert.equal(await cdp.evalJs(`Boolean(document.querySelector('#export-menu [data-exp-scope]'))`), false, "one page: no page/project choice");
+
+  // With a second page: "All pages" exports the whole project.
+  await mcpCall(srv.baseUrl, "create_page", { name: "Second" });
+  await mcpCall(srv.baseUrl, "create_artboard", { name: "Other", width: 300, height: 200 });
+  await waitFor(`S.pages.length === 2 && Object.values(S.nodes).some((n) => n.name === "Other")`, "second page arrives");
+  await cdp.evalJs(`select(null); if (!document.getElementById("export-menu").hidden) document.getElementById("export-btn").click(); document.getElementById("export-btn").click()`);
+  await waitFor(`Boolean(document.querySelector('#export-menu [data-exp-scope="project"]'))`, "page/project choice");
+  await cdp.evalJs(`document.querySelector('#export-menu [data-exp-scope="project"]').click()`);
+  await waitFor(`/· 2 pages$/.test(document.querySelector('#export-menu [data-exp="download-pdf"]').closest(".exp-scope").querySelector(".exp-meta").textContent)`, "label counts every page");
+  await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-pdf"]').click()`);
+  await waitFor(`window.__pngUrls.length === 3`, "project PDF requested");
+  assert.match(await cdp.evalJs(`window.__pngUrls[2]`), /^\/api\/export\/pdf\?scope=project&progress=[\w-]+$/);
 });
 
 test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_000 }, async (t) => {

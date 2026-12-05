@@ -1270,6 +1270,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "export_frames", { path: path.join(srv.dataDir, "out.txt") }, /must end in \.png, \.zip or \.pdf/);
     await fails(B, "export_frames", { format: "pdf", scale: 2 }, /scale applies to PNG only/);
     await fails(B, "export_frames", { format: "svg" }, /format/);
+    await fails(B, "export_frames", { nodeIds: ["abc"], scope: "project" }, /scope "project" exports every artboard: leave out nodeIds/);
+    await fails(B, "export_frames", { scope: "site" }, /scope/);
   });
 
   await t.test("export_frames saves PNGs and PDFs to disk", { skip: !browser && "no Chrome/Chromium available" }, async () => {
@@ -1297,6 +1299,14 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const dir = await fs.mkdtemp(path.join(srv.dataDir, "dl-"));
     const one = await ok(B, "export_frames", { nodeIds: [section], scale: 1, path: dir });
     assert.equal(one.path, path.join(dir, "hero.png"));
+
+    // The whole project: one PDF of every page's artboards; the url asks for the same.
+    const all = await ok(B, "export_frames", { scope: "project", format: "pdf", path: dir });
+    assert.match(all.url, /\/api\/export\/pdf\?scope=project$/);
+    const pdf2 = (await fs.readFile(all.path)).toString("latin1");
+    const st = await (await fetch(`${B}/api/state`)).json();
+    const artboards = st.pages.reduce((n, pid) => n + st.nodes[pid].children.length, 0);
+    assert.equal((pdf2.match(/\/Type \/Page\b(?!s)/g) || []).length / 2, artboards, "a page per artboard on every page (printed, then cropped)");
   });
 
   await t.test("rendering: get_screenshot and get_computed_styles", { skip: !browser && "no Chrome/Chromium available" }, async () => {

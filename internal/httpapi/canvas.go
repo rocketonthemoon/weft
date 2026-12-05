@@ -325,7 +325,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 			}
 			scale = f
 		}
-		res, err := a.ExportFramesPNG(r.Context(), ids, scale)
+		res, err := a.ExportFramesPNG(r.Context(), app.ExportRequest{IDs: ids, Scope: q.Get("scope"), Scale: scale, Progress: a.ExportProgress(q.Get("progress"))})
 		if err != nil {
 			writeError(w, err)
 			return
@@ -346,7 +346,8 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export/pdf", func(w http.ResponseWriter, r *http.Request) {
-		res, err := a.ExportFramesPDF(r.Context(), splitIDs(r.URL.Query().Get("ids")))
+		q := r.URL.Query()
+		res, err := a.ExportFramesPDF(r.Context(), app.ExportRequest{IDs: splitIDs(q.Get("ids")), Scope: q.Get("scope"), Progress: a.ExportProgress(q.Get("progress"))})
 		if err != nil {
 			writeError(w, err)
 			return

@@ -18,9 +18,10 @@ var exportFrameFormats = []string{"png", "pdf"}
 
 func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 	registerTool(srv, "export_frames",
-		`Save layers or artboards as image files: format "png" (default, at scale 1–4, default 2) gives one .png per layer, zipped when there are several; "pdf" gives one PDF with a page per artboard at its size (a layer stands for its artboard), with selectable text when the server renders with Chrome (the desktop app's built-in engine makes image pages, and the result says so). Omit nodeIds for every artboard on the current page. The server writes the file itself (nothing passes through the conversation): to path when given (an absolute path to a new file with the matching extension, or to an existing folder, which gets the file's default name, numbered when taken; an existing file is only replaced with overwrite: true), else to DATA_DIR/exports/. The result gives the saved path, its size, and a url that downloads the same export, for when the server's disk is not yours (e.g. Docker). To look at a render yourself, use get_screenshot instead.`,
+		`Save layers or artboards as image files: format "png" (default, at scale 1–4, default 2) gives one .png per layer, zipped when there are several; "pdf" gives one PDF with a page per artboard at its size (a layer stands for its artboard), with selectable text when the server renders with Chrome (the desktop app's built-in engine makes image pages, and the result says so). Omit nodeIds for every artboard on the current page, or pass scope: "project" for every artboard on every page (PNGs get a folder per page; the PDF has them all in page order). The server writes the file itself (nothing passes through the conversation): to path when given (an absolute path to a new file with the matching extension, or to an existing folder, which gets the file's default name, numbered when taken; an existing file is only replaced with overwrite: true), else to DATA_DIR/exports/. The result gives the saved path, its size, and a url that downloads the same export, for when the server's disk is not yours (e.g. Docker). To look at a render yourself, use get_screenshot instead.`,
 		objSchema(map[string]any{
-			"nodeIds":   arrProp(strProp(""), intPtr(1), intPtr(100), "Layers or artboards to export (default: every artboard on the current page)"),
+			"nodeIds":   arrProp(strProp(""), intPtr(1), intPtr(100), "Layers or artboards to export (default: every artboard in scope)"),
+			"scope":     enumProp([]string{app.ScopePage, app.ScopeProject}, `Without nodeIds: "page" (default, the current page's artboards) or "project" (every page's)`),
 			"format":    enumProp(exportFrameFormats, `"png" (default) or "pdf"`),
 			"scale":     numProp(floatPtr(app.MinExportScale), floatPtr(app.MaxExportScale), false, "PNG pixel density, 0.25–4 (default 2). PDFs ignore it"),
 			"path":      strProp("Absolute path of the file to write, or of an existing folder to write it into. Default: DATA_DIR/exports/"),
@@ -30,12 +31,13 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var in struct {
 				NodeIDs   []string `json:"nodeIds"`
+				Scope     string   `json:"scope"`
 				Format    string   `json:"format"`
 				Scale     *float64 `json:"scale"`
 				Path      string   `json:"path"`
 				Overwrite bool     `json:"overwrite"`
 			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeIds", "format", "scale", "path", "overwrite"}, &in); err != nil {
+			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeIds", "scope", "format", "scale", "path", "overwrite"}, &in); err != nil {
 				return errResult(err)
 			}
 			format := "png"
@@ -44,6 +46,14 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 					return errResult(err)
 				}
 				format = in.Format
+			}
+			if in.Scope != "" {
+				if err := checkEnum("scope", in.Scope, app.ScopePage, app.ScopeProject); err != nil {
+					return errResult(err)
+				}
+				if len(in.NodeIDs) > 0 && in.Scope == app.ScopeProject {
+					return errMsgResult(`scope "project" exports every artboard: leave out nodeIds`)
+				}
 			}
 			if in.Scale != nil && format == "pdf" {
 				return errMsgResult(`scale applies to PNG only: PDFs keep the artboard's size (drop scale, or use format "png")`)
@@ -73,10 +83,14 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 			if len(in.NodeIDs) > 0 {
 				q.Set("ids", strings.Join(in.NodeIDs, ","))
 			}
+			if in.Scope == app.ScopeProject {
+				q.Set("scope", in.Scope)
+			}
+			exp := app.ExportRequest{IDs: in.NodeIDs, Scope: in.Scope, Scale: scale}
 			if format == "pdf" {
-				res, err = a.ExportFramesPDF(ctx, in.NodeIDs)
+				res, err = a.ExportFramesPDF(ctx, exp)
 			} else {
-				res, err = a.ExportFramesPNG(ctx, in.NodeIDs, scale)
+				res, err = a.ExportFramesPNG(ctx, exp)
 				q.Set("scale", fmt.Sprint(scale))
 			}
 			if err != nil {

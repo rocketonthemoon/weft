@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"image/png"
 	"math"
 	"net/http"
 	"net/url"
+	"path"
+	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/rocketonthemoon/weft/internal/export"
 	"github.com/rocketonthemoon/weft/internal/model"
@@ -35,16 +39,58 @@ type FileExport struct {
 	Note        string // something the person should know about the file, e.g. that a PDF's pages are images
 }
 
-// ExportFramesPNG renders artboards (or any layers) to PNG at scale (1 when 0). With no ids it exports every
-// artboard on the current page. One target returns a .png; several return a .zip of PNGs named after the layers.
-func (a *App) ExportFramesPNG(ctx context.Context, ids []string, scale float64) (FileExport, error) {
+// Export scopes: what an export covers when it names no layers.
+const (
+	ScopePage    = "page"    // every artboard on the current page (the default)
+	ScopeProject = "project" // every artboard on every page, in page order
+)
+
+// ExportRequest says what ExportFramesPNG and ExportFramesPDF export.
+type ExportRequest struct {
+	IDs      []string // layers or artboards; empty: Scope's artboards
+	Scope    string   // ScopePage ("" too) or ScopeProject; only without IDs
+	Scale    float64  // PNG pixel density, MinExportScale–MaxExportScale (1 when 0); PDFs ignore it
+	Progress func(done, total int)
+}
+
+func (r ExportRequest) progress(done, total int) {
+	if r.Progress != nil {
+		r.Progress(done, total)
+	}
+}
+
+// ExportProgress returns an ExportRequest.Progress that sends editors an "export" event,
+// { token, done, total }, so the tab that started the export (it chose token) can show how far it got.
+func (a *App) ExportProgress(token string) func(done, total int) {
+	if token == "" {
+		return nil
+	}
+	return func(done, total int) {
+		a.SSE.SendEditorEvent("export", map[string]any{"token": token, "done": done, "total": total})
+	}
+}
+
+// exportTarget is one layer to export and, for a whole-project export, the page it is on.
+type exportTarget struct {
+	id   string
+	page string // page name; "" unless the export spans pages
+}
+
+// ExportFramesPNG renders layers to PNG (see ExportRequest). One target returns a .png; several return a .zip of PNGs
+// named after the layers, in a folder per page for a whole-project export.
+//
+// Rendering is serial (one browser page), so it is the slow part, and most of it is Chrome compressing each PNG. It
+// captures with light compression instead, about twice as fast, and recompresses each PNG on the other CPU cores while
+// the next one renders, so the files end up no bigger.
+func (a *App) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileExport, error) {
+	scale := req.Scale
 	if scale == 0 {
 		scale = 1
 	}
 	if math.IsNaN(scale) || scale < MinExportScale || scale > MaxExportScale {
 		return FileExport{}, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf("scale must be between %g and %d", MinExportScale, MaxExportScale))
 	}
-	doc, targets, err := a.exportTargets(ids)
+	doc, targets, err := a.exportTargets(req.IDs, req.Scope)
 	if err != nil {
 		return FileExport{}, err
 	}
@@ -56,54 +102,71 @@ func (a *App) ExportFramesPNG(ctx context.Context, ids []string, scale float64) 
 	if scale != 1 {
 		suffix = "@" + cssNum(scale) + "x"
 	}
-	type shot struct {
-		name string
-		png  []byte
-	}
-	shots := make([]shot, 0, len(targets))
+	names := make([]string, len(targets))
 	used := map[string]bool{}
-	for _, id := range targets {
-		node, err := a.GetNode(id)
+	for i, t := range targets {
+		node, err := a.GetNode(t.id)
 		if err != nil {
 			return FileExport{}, err
 		}
-		ab, err := a.ArtboardOf(id)
+		dir := ""
+		if t.page != "" {
+			dir = export.SlugName(t.page, "page") + "/"
+		}
+		base := dir + export.SlugName(node.Name, "frame")
+		name := base
+		for n := 2; used[name]; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		used[name] = true
+		names[i] = name + suffix + ".png"
+	}
+
+	pngs := make([][]byte, len(targets))
+	done := 0
+	req.progress(0, len(targets))
+	pool := newRecompressPool(len(targets))
+	for i, t := range targets {
+		ab, err := a.ArtboardOf(t.id)
 		if err != nil {
+			pool.wait()
 			return FileExport{}, err
 		}
 		w, h := a.ArtboardSize(ab)
 		res, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{
 			ArtboardID: ab,
-			NodeID:     id,
+			NodeID:     t.id,
 			Width:      w,
 			Height:     h,
 			Scale:      scale,
 			MaxSize:    MaxExportSide,
+			Fast:       true,
 		})
 		if err != nil {
+			pool.wait()
 			return FileExport{}, err
 		}
-		base := export.SlugName(node.Name, "frame")
-		name := base
-		for i := 2; used[name]; i++ {
-			name = fmt.Sprintf("%s-%d", base, i)
+		pngs[i] = res.PNG
+		if res.FastPNG {
+			pool.recompress(&pngs[i])
 		}
-		used[name] = true
-		shots = append(shots, shot{name: name + suffix + ".png", png: res.PNG})
+		done++
+		req.progress(done, len(targets))
 	}
+	pool.wait()
 
-	if len(shots) == 1 {
-		return FileExport{FileName: shots[0].name, ContentType: "image/png", Buffer: shots[0].png}, nil
+	if len(targets) == 1 {
+		return FileExport{FileName: path.Base(names[0]), ContentType: "image/png", Buffer: pngs[0]}, nil
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for _, s := range shots {
+	for i, name := range names {
 		// PNGs are already compressed: store them as they are.
-		f, err := zw.CreateHeader(&zip.FileHeader{Name: s.name, Method: zip.Store})
+		f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
 		if err != nil {
 			return FileExport{}, err
 		}
-		if _, err := f.Write(s.png); err != nil {
+		if _, err := f.Write(pngs[i]); err != nil {
 			return FileExport{}, err
 		}
 	}
@@ -113,28 +176,101 @@ func (a *App) ExportFramesPNG(ctx context.Context, ids []string, scale float64) 
 	return FileExport{FileName: export.SlugName(doc.Name, "project") + "-png.zip", ContentType: "application/zip", Buffer: buf.Bytes()}, nil
 }
 
-// exportTargets returns the published document and the de-duplicated ids to export: ids, or every artboard on the
-// current page when ids is empty.
-func (a *App) exportTargets(ids []string) (*types.Doc, []string, error) {
+// recompressPool recompresses PNGs in place on spare CPU cores, at most a few at a time (each holds a decoded image).
+type recompressPool struct {
+	wg  sync.WaitGroup
+	sem chan struct{}
+}
+
+func newRecompressPool(jobs int) *recompressPool {
+	n := runtime.GOMAXPROCS(0) - 1 // leave a core for the browser
+	n = max(1, min(n, 4, jobs))
+	return &recompressPool{sem: make(chan struct{}, n)}
+}
+
+// recompress replaces *p with a better-compressed PNG of the same image, in the background (unless that is larger).
+// It blocks while every worker is busy, so the renders wait instead of piling up decoded images.
+func (p *recompressPool) recompress(png *[]byte) {
+	p.sem <- struct{}{}
+	p.wg.Add(1)
+	go func() {
+		defer func() { <-p.sem; p.wg.Done() }()
+		if out, err := recompressPNG(*png); err == nil && len(out) < len(*png) {
+			*png = out
+		}
+	}()
+}
+
+func (p *recompressPool) wait() { p.wg.Wait() }
+
+func recompressPNG(in []byte) ([]byte, error) {
+	img, err := png.Decode(bytes.NewReader(in))
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.DefaultCompression}).Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// exportTargets returns the published document and the de-duplicated layers to export: ids, or else the scope's
+// artboards (the current page's, or every page's in page order, with the page names).
+func (a *App) exportTargets(ids []string, scope string) (*types.Doc, []exportTarget, error) {
 	doc := a.PublishedState()
 	if doc == nil {
 		return nil, nil, model.NewHttpError(http.StatusNotFound, "No project open")
 	}
-	targets := make([]string, 0, len(ids))
+	if scope != "" && scope != ScopePage && scope != ScopeProject {
+		return nil, nil, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf(`scope must be "page" or "project", got %q`, scope))
+	}
+	targets := make([]exportTarget, 0, len(ids))
 	seen := map[string]bool{}
 	for _, id := range ids {
 		if id = strings.TrimSpace(id); id != "" && !seen[id] {
 			seen[id] = true
-			targets = append(targets, id)
+			targets = append(targets, exportTarget{id: id})
+		}
+	}
+	if len(targets) > 0 {
+		if scope == ScopeProject {
+			return nil, nil, model.NewHttpError(http.StatusBadRequest, `scope "project" exports every artboard: leave out the layer ids`)
+		}
+		return doc, targets, nil
+	}
+	if scope == ScopeProject {
+		pages := 0
+		for _, pid := range doc.Pages {
+			if pg := doc.Nodes[pid]; pg != nil && len(pg.Children) > 0 {
+				pages++
+			}
+		}
+		for _, pid := range doc.Pages {
+			pg := doc.Nodes[pid]
+			if pg == nil {
+				continue
+			}
+			for _, c := range pg.Children {
+				t := exportTarget{id: c}
+				if pages > 1 {
+					t.page = pg.Name
+				}
+				targets = append(targets, t)
+			}
+		}
+		if len(targets) == 0 {
+			return nil, nil, model.NewHttpError(http.StatusBadRequest, "This project has no artboards to export")
+		}
+		return doc, targets, nil
+	}
+	if root := doc.Nodes[doc.RootID]; root != nil {
+		for _, c := range root.Children {
+			targets = append(targets, exportTarget{id: c})
 		}
 	}
 	if len(targets) == 0 {
-		if root := doc.Nodes[doc.RootID]; root != nil {
-			targets = append(targets, root.Children...)
-		}
-		if len(targets) == 0 {
-			return nil, nil, model.NewHttpError(http.StatusBadRequest, "This page has no artboards to export")
-		}
+		return nil, nil, model.NewHttpError(http.StatusBadRequest, "This page has no artboards to export")
 	}
 	return doc, targets, nil
 }
@@ -150,15 +286,17 @@ type pdfFrame struct {
 	w, h     float64
 }
 
-// pdfFrames resolves ids (any layers) to their artboards, in order and without repeats, with their sizes.
-func (a *App) pdfFrames(ids []string) (*types.Doc, []pdfFrame, error) {
-	doc, targets, err := a.exportTargets(ids)
+// pdfFrames resolves ids (any layers; scope's artboards when empty) to their artboards, in order and without repeats,
+// with their sizes.
+func (a *App) pdfFrames(ids []string, scope string) (*types.Doc, []pdfFrame, error) {
+	doc, targets, err := a.exportTargets(ids, scope)
 	if err != nil {
 		return nil, nil, err
 	}
 	frames := make([]pdfFrame, 0, len(targets))
 	seen := map[string]bool{}
-	for _, id := range targets {
+	for _, t := range targets {
+		id := t.id
 		ab, err := a.ArtboardOf(id)
 		if err != nil {
 			return nil, nil, err
@@ -183,7 +321,7 @@ func (a *App) pdfFrames(ids []string) (*types.Doc, []pdfFrame, error) {
 // PrintHTML is the page the renderer prints to PDF: each artboard of ids (any layers; every artboard on the page
 // when empty) in a same-origin frame, on its own CSS page sized to the artboard.
 func (a *App) PrintHTML(ids []string) (string, error) {
-	_, frames, err := a.pdfFrames(ids)
+	_, frames, err := a.pdfFrames(ids, ScopePage)
 	if err != nil {
 		return "", err
 	}
@@ -209,11 +347,11 @@ func cssNum(f float64) string {
 	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.3f", f), "0"), ".")
 }
 
-// ExportFramesPDF prints the artboards of ids (any layers; every artboard on the page when empty) to one PDF with a
-// page per artboard, each page the artboard's size. Headless Chrome prints vector pages (selectable text); an engine
-// that cannot print gets a PDF of 2× images instead, and the result's Note says so.
-func (a *App) ExportFramesPDF(ctx context.Context, ids []string) (FileExport, error) {
-	doc, frames, err := a.pdfFrames(ids)
+// ExportFramesPDF prints the artboards of the request (a layer stands for its artboard) to one PDF with a page per
+// artboard, each page the artboard's size. Headless Chrome prints vector pages (selectable text); an engine that
+// cannot print gets a PDF of 2× images instead, and the result's Note says so.
+func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExport, error) {
+	doc, frames, err := a.pdfFrames(req.IDs, req.Scope)
 	if err != nil {
 		return FileExport{}, err
 	}
@@ -240,12 +378,14 @@ func (a *App) ExportFramesPDF(ctx context.Context, ids []string) (FileExport, er
 		return FileExport{}, err
 	}
 	pages := make([]pdfutil.Page, 0, len(frames))
-	for _, f := range frames {
+	req.progress(0, len(frames))
+	for i, f := range frames {
 		shot, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{ArtboardID: f.id, Width: f.w, Height: f.h, Scale: 2, MaxSize: 8192})
 		if err != nil {
 			return FileExport{}, err
 		}
 		pages = append(pages, pdfutil.Page{PNG: shot.PNG, Width: f.w * 0.75, Height: f.h * 0.75})
+		req.progress(i+1, len(frames))
 	}
 	out, err = pdfutil.WriteImages(pages)
 	if err != nil {

@@ -767,9 +767,11 @@ func (d *DesktopApp) SaveZipExport(projectID, format string) (string, error) {
 	return saveWithDialog(ctx, "Export Project ZIP", res.FileName, res.Buffer)
 }
 
-// SaveFramesPNG renders the given layers (every artboard on the current page when ids is empty) to PNG at scale and
-// opens the native Save dialog: a .png for one layer, a .zip for several. Returns the chosen path, or "" if canceled.
-func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64) (string, error) {
+// SaveFramesPNG renders the given layers (with none, every artboard on the current page, or with scope "project" on
+// every page) to PNG at scale and opens the native Save dialog: a .png for one layer, a .zip for several. progress,
+// when set, is the token of the "export" events the editor shows progress from. Returns the chosen path, or "" if
+// canceled.
+func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64, scope, progress string) (string, error) {
 	d.mu.Lock()
 	a := d.app
 	ctx := d.ctx
@@ -777,17 +779,17 @@ func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64) (string, error) 
 	if a == nil {
 		return "", errors.New("no workspace folder selected")
 	}
-	res, err := a.ExportFramesPNG(context.Background(), ids, scale)
+	res, err := a.ExportFramesPNG(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Scale: scale, Progress: a.ExportProgress(progress)})
 	if err != nil {
 		return "", err
 	}
 	return saveWithDialog(ctx, "Export PNG", res.FileName, res.Buffer)
 }
 
-// SaveFramesPDF prints the artboards of ids (every artboard on the current page when empty) to one PDF and opens the
-// native Save dialog. Returns the chosen path, or "" if canceled. When the PDF's pages are images (the built-in
+// SaveFramesPDF prints the artboards of ids (with none, every artboard on the current page, or with scope "project"
+// on every page) to one PDF and opens the native Save dialog. progress is as for SaveFramesPNG. Returns the chosen path, or "" if canceled. When the PDF's pages are images (the built-in
 // engine cannot print), it says so in a toast once saved.
-func (d *DesktopApp) SaveFramesPDF(ids []string) (string, error) {
+func (d *DesktopApp) SaveFramesPDF(ids []string, scope, progress string) (string, error) {
 	d.mu.Lock()
 	a := d.app
 	ctx := d.ctx
@@ -795,7 +797,7 @@ func (d *DesktopApp) SaveFramesPDF(ids []string) (string, error) {
 	if a == nil {
 		return "", errors.New("no workspace folder selected")
 	}
-	res, err := a.ExportFramesPDF(context.Background(), ids)
+	res, err := a.ExportFramesPDF(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Progress: a.ExportProgress(progress)})
 	if err != nil {
 		return "", err
 	}

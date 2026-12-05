@@ -1,9 +1,11 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rocketonthemoon/weft/internal/export"
 	"github.com/rocketonthemoon/weft/internal/renderer"
 )
 
@@ -54,7 +57,7 @@ func TestPDFExportFallsBackToImagesWhenTheEngineCannotPrint(t *testing.T) {
 	}
 
 	// Any layer stands for its artboard; asking twice gives one page.
-	out, err := a.ExportFramesPDF(ctx, []string{res.Created[0].ID, ab.ID})
+	out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{res.Created[0].ID, ab.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,8 +89,114 @@ func TestPDFExportRefusesPagesPastThePDFLimit(t *testing.T) {
 	if _, err := a.CreateArtboard(context.Background(), CreateArtboardOpts{Name: "Long", Width: 390, Height: 20000}, "mcp"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := a.ExportFramesPDF(context.Background(), nil)
+	_, err := a.ExportFramesPDF(context.Background(), ExportRequest{})
 	if err == nil || !strings.Contains(err.Error(), "at most 19200 px") {
 		t.Fatalf("want a size error, got %v", err)
+	}
+}
+
+func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
+	page := &paintPage{w: 200, h: 100}
+	a := newTestApp(t, func(c *Config) {
+		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+	})
+	ctx := context.Background()
+	if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 200, Height: 100}, "mcp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreatePage(ctx, "Mobile Screens", "mcp"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"Home", "Home"} {
+		if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The current page alone, then the project: a folder per page, in page order, names kept apart per folder.
+	var steps []int
+	req := ExportRequest{Scope: ScopeProject, Progress: func(done, total int) {
+		if total != 3 {
+			t.Errorf("total = %d, want 3", total)
+		}
+		steps = append(steps, done)
+	}}
+	res, err := a.ExportFramesPNG(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(res.Buffer), int64(len(res.Buffer)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+	}
+	pageOne := export.SlugName(a.PublishedState().Nodes[a.PublishedState().Pages[0]].Name, "page")
+	if want := []string{pageOne + "/home.png", "mobile-screens/home.png", "mobile-screens/home-2.png"}; strings.Join(names, " ") != strings.Join(want, " ") {
+		t.Fatalf("zip = %v, want %v", names, want)
+	}
+	if fmt.Sprint(steps) != "[0 1 2 3]" {
+		t.Errorf("progress = %v, want [0 1 2 3]", steps)
+	}
+
+	pageOnly, err := a.ExportFramesPNG(ctx, ExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, _ = zip.NewReader(bytes.NewReader(pageOnly.Buffer), int64(len(pageOnly.Buffer)))
+	if len(zr.File) != 2 || zr.File[0].Name != "home.png" || zr.File[1].Name != "home-2.png" {
+		t.Fatalf("current page: want home.png and home-2.png without folders, got %d files starting %s", len(zr.File), zr.File[0].Name)
+	}
+
+	pdf, err := a.ExportFramesPDF(ctx, ExportRequest{Scope: ScopeProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(pdf.Buffer), "/Type /Page /"); n != 3 {
+		t.Fatalf("project PDF has %d pages, want 3", n)
+	}
+
+	if _, err := a.ExportFramesPNG(ctx, ExportRequest{IDs: []string{"x"}, Scope: ScopeProject}); err == nil || !strings.Contains(err.Error(), "leave out the layer ids") {
+		t.Errorf("ids with project scope: got %v", err)
+	}
+	if _, err := a.ExportFramesPNG(ctx, ExportRequest{Scope: "everything"}); err == nil || !strings.Contains(err.Error(), `scope must be "page" or "project"`) {
+		t.Errorf("unknown scope: got %v", err)
+	}
+}
+
+func TestRecompressPNGKeepsThePixels(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 32))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i * 7)
+	}
+	var fast bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.NoCompression}).Encode(&fast, img); err != nil {
+		t.Fatal(err)
+	}
+	out, err := recompressPNG(fast.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) >= fast.Len() {
+		t.Errorf("recompressed %d bytes, not smaller than %d", len(out), fast.Len())
+	}
+	back, err := png.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := back.(*image.NRGBA); !bytes.Equal(got.Pix, img.Pix) {
+		t.Error("pixels changed")
+	}
+
+	// The pool replaces in place, and keeps a PNG it cannot improve.
+	pngs := [][]byte{fast.Bytes(), []byte("not a png")}
+	pool := newRecompressPool(2)
+	pool.recompress(&pngs[0])
+	pool.recompress(&pngs[1])
+	pool.wait()
+	if !bytes.Equal(pngs[0], out) || string(pngs[1]) != "not a png" {
+		t.Error("pool did not recompress in place")
 	}
 }

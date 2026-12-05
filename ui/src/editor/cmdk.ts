@@ -106,6 +106,10 @@ export function buildCmdkEntries() {
   const pngDim = pngIds.length === 1 ? S.nodes[pngIds[0]].name : pngIds.length ? `${pngIds.length} layers` : "all artboards";
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export PNG @2x", dim: `· ${pngDim}`, kbd: "", search: `export png image picture 2x ${pngDim}`.toLowerCase(), run: () => downloadPng(pngIds, 2) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export PDF", dim: `· ${pngDim}`, kbd: "", search: `export pdf document print ${pngDim}`.toLowerCase(), run: () => downloadPdf(pngIds) });
+  if (!pngIds.length && S.pages.length > 1) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export all pages as PDF", dim: `· ${S.pages.length} pages`, kbd: "", search: "export pdf whole project all pages document print", run: () => downloadPdf([], "project") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export all pages as PNG @2x", dim: `· ${S.pages.length} pages`, kbd: "", search: "export png whole project all pages image 2x", run: () => downloadPng([], 2, "project") });
+  }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.undo, label: "Undo", kbd: "Ctrl Z", isKbd: true, run: () => api("POST", "/api/undo") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.redo, label: "Redo", kbd: "Ctrl Shift Z", isKbd: true, run: () => api("POST", "/api/redo") });
 

@@ -6,7 +6,7 @@ import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
-import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
+import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
@@ -85,6 +85,9 @@ const isSavedView = (v: unknown): v is typeof ed.view => {
 function handleServerEvent(eventName: string, data: any, gen: number) {
   if (gen !== syncGen) return;
   switch (eventName) {
+    case "export":
+      exportProgress(data);
+      break;
     case "state":
       serially(() => {
         if (gen !== syncGen || !data) return;
@@ -399,7 +402,7 @@ export function connect() {
     $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
-  for (const name of ["state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus"]) {
+  for (const name of ["export", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus"]) {
     es.addEventListener(name, (ev) => {
       let data: unknown;
       try { data = JSON.parse(ev.data); } catch (err) {
@@ -478,7 +481,7 @@ export function weftBridge() {
     // Export menu (ExportMenu.svelte) and font suggestions (FontList.svelte)
     exportMenu: () => exportMenuModel(),
     closeExportMenu: () => openExportMenu(false),
-    exportAction: (act: string, zipFmt: string | undefined, scale?: number) => exportAction(act, zipFmt, scale),
+    exportAction: (act: string, zipFmt: string | undefined, scale?: number, scope?: string) => exportAction(act, zipFmt, scale, scope),
     fontFamilies: () => [...new Set([...ed.fontLib.map((f) => f.family), ...GENERIC_FONTS])],
     // Toast (Toast.svelte), CSS variable suggestions (RootVars.svelte)
     toastModel: () => ed.toastNow,

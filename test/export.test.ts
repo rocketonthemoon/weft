@@ -263,3 +263,57 @@ test("PDF export without a browser says what it needs", { timeout: 30_000 }, asy
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /PDF export needs Chrome or Chromium/);
 });
+
+test("whole-project export: every page's artboards, PNGs in a folder per page, progress events", { timeout: 90_000 }, async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-project-"));
+  const srv = await startServer(dataDir, { CHROME_PATH: chromePath });
+  t.after(async () => { await srv.stop(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  await mcpCall(srv.baseUrl, "create_artboard", { name: "Desktop", width: 640, height: 400, styles: { background: "#4c7dff" } });
+  await mcpCall(srv.baseUrl, "create_page", { name: "Mobile" });
+  await mcpCall(srv.baseUrl, "create_artboard", { name: "Home", width: 390, height: 844, styles: { background: "#f5f5f7" } });
+  await mcpCall(srv.baseUrl, "create_artboard", { name: "Settings", width: 390, height: 844, x: 500 });
+
+  await t.test("ids and scope project don't mix", async () => {
+    const res = await fetch(`${srv.baseUrl}/api/export/png?scope=project&ids=abc`);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /leave out the layer ids/);
+  });
+
+  await t.test("renders", { skip: !chromePath && "no CHROME_PATH" }, async () => {
+    // Progress arrives on the editor event stream, tagged with the token the request chose.
+    const events: any[] = [];
+    const ctrl = new AbortController();
+    const stream = fetch(`${srv.baseUrl}/events?role=editor`, { signal: ctrl.signal }).then(async (r) => {
+      const rd = r.body!.getReader(); let buf = "";
+      for (;;) {
+        const { value, done } = await rd.read(); if (done) break;
+        buf += new TextDecoder().decode(value);
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+          const m = /^event: export\ndata: (.*)$/m.exec(frame);
+          if (m) events.push(JSON.parse(m[1]));
+        }
+      }
+    }).catch(() => {});
+    t.after(() => ctrl.abort());
+    await new Promise((r) => setTimeout(r, 200));
+
+    const res = await fetch(`${srv.baseUrl}/api/export/png?scope=project&scale=1&progress=tok-1`);
+    assert.equal(res.status, 200);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const files = unzip(buf);
+    assert.deepEqual(Object.keys(files), ["page-1/desktop.png", "mobile/home.png", "mobile/settings.png"]);
+    const home = buf.subarray(buf.indexOf(Buffer.from("mobile/home.png")) + "mobile/home.png".length);
+    assert.deepEqual(pngSize(home), [390, 844]);
+
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(events.filter((e) => e.token === "tok-1").map((e) => `${e.done}/${e.total}`), ["0/3", "1/3", "2/3", "3/3"]);
+    ctrl.abort(); await stream;
+
+    const pdf = Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/pdf?scope=project`)).arrayBuffer()).toString("latin1");
+    const sizes = [...pdf.matchAll(/\/MediaBox \[([\d. ]+)\]/g)].map((m) => m[1].trim().split(/ +/).map(Number)).slice(-3)
+      .map(([x0, y0, x1, y1]) => [x1 - x0, y1 - y0].map((v) => Math.round(v * 100) / 100));
+    assert.deepEqual(sizes, [[480, 300], [292.5, 633], [292.5, 633]], "three pages in page order, cropped to each artboard");
+  });
+});
