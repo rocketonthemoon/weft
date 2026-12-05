@@ -262,13 +262,19 @@ export async function copyExport(format: string, nodeId: string | null) {
   if (typeof code === "string") copyText(code, format === "jsx" ? "Copied JSX" : "Copied HTML + CSS");
 }
 
+// After a desktop Save dialog: names the saved file, or on Cancel replaces the progress toast, which would
+// otherwise stay up for its full two minutes.
+function savedToast(savedPath: string, fallbackName: string) {
+  toast(savedPath ? `Saved ${savedPath.split(/[\\/]/).pop() || fallbackName}` : "Export canceled");
+}
+
 export const downloadZip = once(downloadZipNow);
 async function downloadZipNow(projectId = ed.S?.id, format = "html") {
   if (!projectId) return;
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport) {
     try {
       const savedPath = await window.go.main.DesktopApp.SaveZipExport(projectId, format);
-      if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.zip"}`);
+      savedToast(savedPath, "export.zip");
       return;
     } catch (err) {
       return toast(errMsg(err));
@@ -297,7 +303,7 @@ async function downloadPngNow(ids: string[], scale = 1, scope = "page") {
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPNG) {
     try {
       const savedPath = await window.go.main.DesktopApp.SaveFramesPNG(ids, scale, scope, progress);
-      if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.png"}`);
+      savedToast(savedPath, "export.png");
     } catch (err) {
       toast(errMsg(err));
     } finally {
@@ -322,7 +328,7 @@ async function downloadPdfNow(ids: string[], scope = "page") {
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPDF) {
     try {
       const savedPath = await window.go.main.DesktopApp.SaveFramesPDF(ids, scope, progress);
-      if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.pdf"}`);
+      savedToast(savedPath, "export.pdf");
     } catch (err) {
       toast(errMsg(err));
     } finally {
