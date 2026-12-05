@@ -334,7 +334,8 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /print", func(w http.ResponseWriter, r *http.Request) {
-		html, err := a.PrintHTML(splitIDs(r.URL.Query().Get("ids")))
+		q := r.URL.Query()
+		html, err := a.PrintHTMLWithSizes(splitIDs(q.Get("ids")), q.Get("sizes"))
 		if err != nil {
 			writeError(w, err)
 			return

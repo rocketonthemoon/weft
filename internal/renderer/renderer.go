@@ -1199,6 +1199,39 @@ func (r *Renderer) Computed(ctx context.Context, opts ComputedOpts) (map[string]
 	return out, err
 }
 
+// MeasureArtboard loads artboardID inside the renderer using fallbackWidth×fallbackHeight as the initial viewport
+// and returns the rendered artboard root's bounding box dimensions in CSS pixels.
+func (r *Renderer) MeasureArtboard(ctx context.Context, artboardID string, fallbackWidth, fallbackHeight float64) (float64, float64, error) {
+	var w, h float64
+	err := r.run(ctx, func() error {
+		if err := r.load(ctx, artboardID, fallbackWidth, fallbackHeight, loadOpts{}); err != nil {
+			return err
+		}
+		idJSON, _ := json.Marshal(artboardID)
+		expr := fmt.Sprintf(`(() => {
+			const id = %s;
+			const el = document.querySelector('[data-layer="' + id + '"], .layer-' + id);
+			if (!el) return null;
+			const r = el.getBoundingClientRect();
+			return { w: r.width, h: r.height };
+		})()`, string(idJSON))
+		var got *struct {
+			W float64 `json:"w"`
+			H float64 `json:"h"`
+		}
+		if err := r.evaluate(ctx, expr, &got); err != nil {
+			return err
+		}
+		if got == nil || got.W < 1 || got.H < 1 {
+			return errors.New("Artboard has no visible box to measure")
+		}
+		w = got.W
+		h = got.H
+		return nil
+	})
+	return w, h, err
+}
+
 // Stop terminates Chrome immediately, closes the CDP socket, fails pending RPCs, and removes temp profiles before returning.
 func (r *Renderer) Stop() {
 	r.stateMu.Lock()

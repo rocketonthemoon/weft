@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/png"
 	"math"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -97,6 +98,40 @@ func (p *sheetPage) PrintSheet(_ context.Context, w, h float64) ([]byte, error) 
 	return pdfutil.WriteImages([]pdfutil.Page{{Image: image.NewNRGBA(image.Rect(0, 0, 1, 1)), Width: w * 0.75, Height: h * 0.75}})
 }
 
+// pdfPrinterPage is an engine implementing renderer.PDFPrinter (like WebView2 on Windows or headless Chrome).
+type pdfPrinterPage struct {
+	paintPage
+	loaded    string
+	printHTML func(ids string, sizes string) (string, error)
+	htmlSeen  string
+}
+
+func (p *pdfPrinterPage) Navigate(_ context.Context, rawURL string) error {
+	p.loaded = rawURL
+	return nil
+}
+func (p *pdfPrinterPage) PrintPDF(context.Context) ([]byte, error) {
+	u, err := url.Parse(p.loaded)
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	if p.printHTML != nil {
+		html, err := p.printHTML(q.Get("ids"), q.Get("sizes"))
+		if err != nil {
+			return nil, err
+		}
+		p.htmlSeen = html
+	}
+	// Parse first @page size from printHTML (fallback 401x301) and emit a PDF matching Chrome/WebView2 sheet rounding.
+	w, h := 401.0, 301.0
+	if m := regexp.MustCompile(`@page p0\{size:([0-9.]+)px ([0-9.]+)px`).FindStringSubmatch(p.htmlSeen); m != nil {
+		fmt.Sscanf(m[1], "%f", &w)
+		fmt.Sscanf(m[2], "%f", &h)
+	}
+	return pdfutil.WriteImages([]pdfutil.Page{{Image: image.NewNRGBA(image.Rect(0, 0, 1, 1)), Width: w * 0.75, Height: h * 0.75}})
+}
+
 func TestPDFExportPrintsSheetBySheetWhereTheEngineNeedsIt(t *testing.T) {
 	page := &sheetPage{paintPage: paintPage{w: 400, h: 300}}
 	a := newTestApp(t, func(c *Config) {
@@ -137,6 +172,96 @@ func TestPDFExportPrintsSheetBySheetWhereTheEngineNeedsIt(t *testing.T) {
 	if out.Note != RasterPDFNote {
 		t.Fatalf("note = %q, want the raster fallback", out.Note)
 	}
+}
+
+func TestPDFExportMeasuresFitContentArtboardsAcrossAllPaths(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("SheetPrinter", func(t *testing.T) {
+		page := &sheetPage{paintPage: paintPage{w: 1440, h: 2073}}
+		a := newTestApp(t, func(c *Config) {
+			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+		})
+		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.printed) != 1 || !strings.HasSuffix(page.printed[0], "@1441x2074") {
+			t.Fatalf("printed = %v, want sheet @1441x2074", page.printed)
+		}
+		boxes := regexp.MustCompile(`/MediaBox \[([^\]]*)\]`).FindAllStringSubmatch(string(out.Buffer), -1)
+		if len(boxes) == 0 || boxes[len(boxes)-1][1] != "0 0.75 1080 1555.5" {
+			t.Fatalf("page boxes = %v, want final cropped box [0 0.75 1080 1555.5]", boxes)
+		}
+	})
+
+	t.Run("PDFPrinterAndPrintHTML", func(t *testing.T) {
+		var a *App
+		page := &pdfPrinterPage{
+			paintPage: paintPage{w: 1440, h: 2073},
+			printHTML: func(ids, sizes string) (string, error) {
+				return a.PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
+			},
+		}
+		a = newTestApp(t, func(c *Config) {
+			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+		})
+		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"@page p0{size:1441px 2074px;margin:0}", ".p0{page:p0;width:1440px;height:2073px}", `style="width:1440px;height:2073px"`} {
+			if !strings.Contains(page.htmlSeen, want) {
+				t.Errorf("PrintHTML lacks %q:\n%s", want, page.htmlSeen)
+			}
+		}
+		boxes := regexp.MustCompile(`/MediaBox \[([^\]]*)\]`).FindAllStringSubmatch(string(out.Buffer), -1)
+		if len(boxes) == 0 || boxes[len(boxes)-1][1] != "0 0.75 1080 1555.5" {
+			t.Fatalf("page boxes = %v, want final cropped box [0 0.75 1080 1555.5]", boxes)
+		}
+	})
+
+	t.Run("RasterFallback", func(t *testing.T) {
+		page := &paintPage{w: 1440, h: 2073}
+		a := newTestApp(t, func(c *Config) {
+			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+		})
+		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(out.Buffer)
+		if !strings.Contains(s, "/MediaBox [0 0 1080 1554.75]") || !regexp.MustCompile(`/Width 2880 /Height 4146 `).MatchString(s) {
+			t.Fatalf("want 1080×1554.75 pt page with 2880×4146 image, got:\n%.500s", s)
+		}
+	})
+
+	t.Run("FitContentPastPDFLimit", func(t *testing.T) {
+		page := &paintPage{w: 390, h: 20000}
+		a := newTestApp(t, func(c *Config) {
+			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+		})
+		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "TooTall", Width: 390, Height: "fit-content"}, "mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		if err == nil || !strings.Contains(err.Error(), "at most 19200 px") {
+			t.Fatalf("want MaxPDFSide error, got %v", err)
+		}
+	})
 }
 
 func TestPDFExportFallsBackToImagesWhenTheEngineCannotPrint(t *testing.T) {
