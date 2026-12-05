@@ -1171,12 +1171,22 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   await waitFor(`!document.getElementById("export-menu").hidden && document.querySelector("#export-menu .exp-code")`, "export menu");
   assert.match(await cdp.evalJs(`document.querySelector("#export-menu .exp-code").textContent`), /^<div style=\{\{\n {2}position: "absolute", left: 20, top: 40,\n/);
   assert.equal(await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-zip"]').textContent.trim()`), "Download untitled.zip");
+  // Image: covers the selection, at the chosen scale (2× by default).
+  assert.equal(await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-png"]').closest(".exp-scope").querySelector(".exp-meta").textContent`), await cdp.evalJs(`S.nodes[sel].name`));
+  assert.ok(await cdp.evalJs(`document.querySelector('#export-menu [data-exp-scale="2"]').classList.contains("on")`), "2× by default");
+  await cdp.evalJs(`window.__pngUrls = []; const f0 = window.fetch; window.fetch = (u, ...r) => { if (String(u).includes("/api/export/png")) { window.__pngUrls.push(String(u)); return Promise.resolve(new Response(new Blob(["x"]), { headers: { "content-disposition": 'attachment; filename="card.png"' } })); } return f0(u, ...r); }; document.querySelector('#export-menu [data-exp-scale="3"]').click(); document.querySelector('#export-menu [data-exp="download-png"]').click()`);
+  await waitFor(`window.__pngUrls.length === 1`, "PNG export requested");
+  assert.equal(await cdp.evalJs(`window.__pngUrls[0]`), `/api/export/png?scale=3&ids=${card.id}`);
+  await cdp.evalJs(`document.getElementById("export-btn").click()`);
+  await waitFor(`!document.getElementById("export-menu").hidden`, "export menu reopened");
   await cdp.evalJs(`document.querySelector('#export-menu [data-exp-fmt="jsx"]').click()`);
   await cdp.evalJs(`document.getElementById("export-btn").click()`);
   assert.equal(await cdp.evalJs(`document.getElementById("export-menu").hidden`), true);
   await cdp.evalJs(`select(null); document.getElementById("export-btn").click()`);
   assert.equal(await cdp.evalJs(`Boolean(document.querySelector("#export-menu .exp-code"))`), false, "no selection section");
   assert.ok(await cdp.evalJs(`document.querySelector('#export-menu [data-exp-fmt="jsx"]').classList.contains("on")`), "format kept");
+  assert.match(await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-png"]').closest(".exp-scope").querySelector(".exp-meta").textContent`), /^\d+ artboards?$/, "no selection: the page's artboards");
+  assert.ok(await cdp.evalJs(`document.querySelector('#export-menu [data-exp-scale="3"]').classList.contains("on")`), "scale kept");
 });
 
 test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_000 }, async (t) => {

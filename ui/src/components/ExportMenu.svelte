@@ -8,6 +8,7 @@
 
   let m = $state.raw(((null) as ReturnType<typeof import("../lib/bridge.svelte.ts").weft["exportMenu"]>));
   let zipFmt = $state("html");
+  let pngScale = $state(2);
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 
   const NUM = /^-?\d+(?:\.\d+)?$/;
@@ -35,7 +36,7 @@
 
   function run(act: string) {
     weft.closeExportMenu();
-    weft.exportAction(act, zipFmt);
+    weft.exportAction(act, zipFmt, pngScale);
   }
 </script>
 
@@ -56,6 +57,13 @@
       <button type="button" class="btn" data-exp="copy-page-html" onclick={() => run("copy-page-html")}>Copy HTML + CSS</button>
       <button type="button" class="btn" data-exp="copy-page-jsx" onclick={() => run("copy-page-jsx")}>Copy JSX</button>
     </div>
+  </section>
+  <section class="exp-scope">
+    <div class="exp-scope-h"><strong>Image</strong><span class="exp-meta">{m.frames.label}</span></div>
+    <div class="seg" role="group" aria-label="PNG scale">
+      {#each [1, 2, 3] as sc (sc)}<button type="button" data-exp-scale={sc} class={pngScale === sc ? "on" : ""} aria-pressed={pngScale === sc} onclick={() => (pngScale = sc)}>{sc}×</button>{/each}
+    </div>
+    <button type="button" class="btn" data-exp="download-png" disabled={!m.frames.count} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>Export PNG{m.frames.count > 1 ? "s" : ""}</button>
   </section>
   <section class="exp-scope subtle">
     <div class="exp-scope-h"><strong>Whole project</strong><span class="exp-meta">{m.project}</span></div>

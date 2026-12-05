@@ -5,7 +5,7 @@ import { ed } from "./state.ts";
 import { $, api, app, setSmartGuides, setSnap, snapInput, toast } from "./core.ts";
 import { alignContextModel, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import { ICONS, commentPinMap, iconFor, pageCommentsList } from "./render.ts";
-import { copyExport, downloadZip, openPreview, screenOf } from "./inspector.ts";
+import { copyExport, downloadPng, downloadZip, openPreview, screenOf } from "./inspector.ts";
 import { select, setTool } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
@@ -102,6 +102,9 @@ export function buildCmdkEntries() {
   const previewId = ed.sel && S.nodes[ed.sel] && !S.pages.includes(ed.sel) ? screenOf(ed.sel) : S.nodes[S.rootId].children[0];
   if (previewId) entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: `Preview “${S.nodes[previewId].name}” in a new tab`, kbd: ed.sel ? "P" : "", isKbd: Boolean(ed.sel), run: () => openPreview(previewId) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export project (.zip)", kbd: "", run: () => downloadZip(S.id, "html") });
+  const pngIds = (ed.multi.length ? ed.multi : ed.sel ? [ed.sel] : []).filter((id) => S.nodes[id]);
+  const pngDim = pngIds.length === 1 ? S.nodes[pngIds[0]].name : pngIds.length ? `${pngIds.length} layers` : "all artboards";
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export PNG @2x", dim: `· ${pngDim}`, kbd: "", search: `export png image picture 2x ${pngDim}`.toLowerCase(), run: () => downloadPng(pngIds, 2) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.undo, label: "Undo", kbd: "Ctrl Z", isKbd: true, run: () => api("POST", "/api/undo") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.redo, label: "Redo", kbd: "Ctrl Shift Z", isKbd: true, run: () => api("POST", "/api/redo") });
 

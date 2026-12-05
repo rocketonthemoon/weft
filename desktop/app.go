@@ -764,16 +764,39 @@ func (d *DesktopApp) SaveZipExport(projectID, format string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return saveWithDialog(ctx, "Export Project ZIP", res.FileName, res.Buffer)
+}
+
+// SaveFramesPNG renders the given layers (every artboard on the current page when ids is empty) to PNG at scale and
+// opens the native Save dialog: a .png for one layer, a .zip for several. Returns the chosen path, or "" if canceled.
+func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64) (string, error) {
+	d.mu.Lock()
+	a := d.app
+	ctx := d.ctx
+	d.mu.Unlock()
+	if a == nil {
+		return "", errors.New("no workspace folder selected")
+	}
+	res, err := a.ExportFramesPNG(context.Background(), ids, scale)
+	if err != nil {
+		return "", err
+	}
+	return saveWithDialog(ctx, "Export PNG", res.FileName, res.Buffer)
+}
+
+// saveWithDialog asks where to save data (suggesting fileName) and writes it there. Returns "" if the user canceled.
+func saveWithDialog(ctx context.Context, title, fileName string, data []byte) (string, error) {
 	if ctx == nil {
 		return "", errors.New("native save dialog requires active desktop window")
 	}
-
+	filter := runtime.FileFilter{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"}
+	if strings.HasSuffix(fileName, ".png") {
+		filter = runtime.FileFilter{DisplayName: "PNG Images (*.png)", Pattern: "*.png"}
+	}
 	targetPath, err := runtime.SaveFileDialog(ctx, runtime.SaveDialogOptions{
-		Title:           "Export Project ZIP",
-		DefaultFilename: res.FileName,
-		Filters: []runtime.FileFilter{
-			{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"},
-		},
+		Title:           title,
+		DefaultFilename: fileName,
+		Filters:         []runtime.FileFilter{filter},
 	})
 	if err != nil {
 		return "", err
@@ -781,7 +804,7 @@ func (d *DesktopApp) SaveZipExport(projectID, format string) (string, error) {
 	if targetPath == "" {
 		return "", nil
 	}
-	if err := os.WriteFile(targetPath, res.Buffer, 0o644); err != nil {
+	if err := os.WriteFile(targetPath, data, 0o644); err != nil {
 		return "", err
 	}
 	return targetPath, nil
