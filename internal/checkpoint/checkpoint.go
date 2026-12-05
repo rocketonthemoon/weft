@@ -338,6 +338,9 @@ type Repo struct {
 	closed    bool       // set by Close (project deleted); guarded by mu
 	cacheMu   sync.Mutex // protects blobCache
 	blobCache map[string]string
+	// layerOIDs maps each layer of the last Immutable snapshot committed to its blob; guarded by mu. Holding the
+	// pointers keeps them from being reused for other layers while they are keys.
+	layerOIDs map[*types.Layer]string
 	readable  func(types.Checkpoint, Snapshot) []File // guarded by mu
 }
 
@@ -663,6 +666,9 @@ type Snapshot struct {
 	RootCss    types.RootCss              `json:"rootCss"`
 	Icons      map[string]types.Icon      `json:"icons"`
 	Components map[string]types.Component `json:"components"`
+	// Immutable says the layers are never changed after this commit (they come from the published read-only
+	// snapshot), so the repo may remember each layer's blob by pointer and skip encoding it again next commit.
+	Immutable bool `json:"-"`
 }
 
 // DocToSnapshot copies the checkpoint-relevant fields of a Doc (omitting volatile version and comments).
@@ -741,18 +747,41 @@ func (r *Repo) Commit(cp types.Checkpoint, snap Snapshot) (string, error) {
 	}
 	slices.Sort(nodeIDs)
 
-	nodeTexts := make([]string, len(nodeIDs))
+	// Layers the previous immutable commit had keep their blob; only the rest are encoded.
+	nodeOIDs := make([]string, len(nodeIDs))
+	var todo []int
+	var texts []string
 	for i, id := range nodeIDs {
+		if snap.Immutable {
+			if oid, ok := r.layerOIDs[snap.Nodes[id]]; ok {
+				nodeOIDs[i] = oid
+				continue
+			}
+		}
 		b, err := marshalJSONPretty(snap.Nodes[id])
 		if err != nil {
 			return "", err
 		}
-		nodeTexts[i] = string(b)
+		todo = append(todo, i)
+		texts = append(texts, string(b))
 	}
-
-	nodeOIDs, err := r.blobsLocked(nodeTexts)
+	oids, err := r.blobsLocked(texts)
 	if err != nil {
 		return "", err
+	}
+	for k, i := range todo {
+		nodeOIDs[i] = oids[k]
+	}
+	if snap.Immutable {
+		seen := make(map[*types.Layer]string, len(nodeIDs))
+		for i, id := range nodeIDs {
+			if n := snap.Nodes[id]; n != nil {
+				seen[n] = nodeOIDs[i]
+			}
+		}
+		r.layerOIDs = seen
+	} else {
+		r.layerOIDs = nil
 	}
 
 	files := map[string]plumbing.Hash{}
