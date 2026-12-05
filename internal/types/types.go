@@ -323,8 +323,9 @@ type Comment struct {
 	Messages      []CommentMessage `json:"messages"`
 	ReadAt        string           `json:"readAt,omitempty"`
 	ResolvedAt    string           `json:"resolvedAt,omitempty"`
-	CreatedAt     string           `json:"createdAt"`
-	DeletedInStep *int             `json:"deletedInStep,omitempty"`
+	CreatedAt          string `json:"createdAt"`
+	DeletedInStep      *int   `json:"deletedInStep,omitempty"`
+	DeletedInHistoryID string `json:"deletedInHistoryId,omitempty"`
 	// PinTrail lists, oldest first, the layers this thread has been pinned to when an agent rebuilt or deleted
 	// its layer (see RepinComment). After undo or redo the thread sits on the oldest of them that exists.
 	PinTrail []string `json:"pinTrail,omitempty"`

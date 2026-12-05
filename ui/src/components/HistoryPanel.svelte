@@ -12,6 +12,7 @@
 
   // ---- checkpoints
   let naming = $state(false);
+  let saving = $state(false);
   let cpName = $state("");
   let showAll = $state(false);
   const checkpoints = $derived([...(hist.checkpoints || [])].sort((a, b) => String(b.at).localeCompare(String(a.at))));
@@ -24,10 +25,18 @@
     naming = true;
   }
   async function saveCheckpoint() {
+    if (saving) return;
     const name = cpName.trim() || `Checkpoint ${clock(new Date().toISOString())}`;
-    naming = false;
-    const cp = await api("POST", "/api/checkpoints", { name });
-    if (cp) toast(`Saved checkpoint “${cp.name}”`);
+    saving = true;
+    try {
+      const cp = await api("POST", "/api/checkpoints", { name });
+      if (cp) {
+        naming = false;
+        toast(`Saved checkpoint “${cp.name}”`);
+      }
+    } finally {
+      saving = false;
+    }
   }
   let restoring = false; // a double-click must not restore (and add an undo step) twice
   async function restore(c: Checkpoint) {
@@ -35,7 +44,7 @@
     restoring = true;
     try {
       const res = await api("POST", `/api/checkpoints/${encodeURIComponent(c.id)}/restore`);
-      if (res) toast(`Restored “${c.name || "checkpoint"}”`, { action: "Undo", onAction: () => api("POST", "/api/undo") });
+      if (res) toast(`Restored “${c.name || "checkpoint"}”`, { action: "Undo", onAction: () => weft.historyStep("undo") });
     } finally {
       restoring = false;
     }
@@ -190,10 +199,26 @@
   });
   const canUndoAgent = $derived(Boolean(lastAgentStep));
 
-  function jump(i: number) { if (i !== hist.cursor) api("POST", "/api/history/jump", { index: i }); }
+  let jumping = false;
+  async function jump(i: number) {
+    if (i === hist.cursor || jumping) return;
+    jumping = true;
+    try {
+      await api("POST", "/api/history/jump", { index: i });
+    } finally {
+      jumping = false;
+    }
+  }
+  let undoingAgent = $state(false);
   async function undoAgentRun() {
-    const res = await api("POST", "/api/history/undo-agent-run");
-    if (res?.ok) toast(`Undid the last agent run (${res.undone} ${res.undone === 1 ? "step" : "steps"})`, { action: "Redo", onAction: () => api("POST", "/api/history/jump", { index: res.cursor + res.undone }) });
+    if (undoingAgent) return;
+    undoingAgent = true;
+    try {
+      const res = await api("POST", "/api/history/undo-agent-run");
+      if (res?.ok) toast(`Undid the last agent run (${res.undone} ${res.undone === 1 ? "step" : "steps"})`, { action: "Redo", onAction: () => api("POST", "/api/history/jump", { index: res.cursor + res.undone }) });
+    } finally {
+      undoingAgent = false;
+    }
   }
 </script>
 
@@ -203,7 +228,7 @@
     {#if naming}
       <div class="cp-new">
         <label class="fld"><input id="cp-name" bind:value={cpName} aria-label="Checkpoint name" onkeydown={nameKeys} use:focusSelect></label>
-        <button class="btn primary" data-hist="cp-save" onclick={saveCheckpoint}>Save</button>
+        <button class="btn primary" data-hist="cp-save" disabled={saving} onclick={saveCheckpoint}>Save</button>
       </div>
     {:else}
       <button class="btn primary" data-hist="cp-new" onclick={startNaming}><Bookmark color="#ffffff" />Save checkpoint</button>
@@ -299,5 +324,5 @@
   </section>
 </div>
 <div class="hist-foot">
-  <button class="btn" data-hist="undo-agent" disabled={!canUndoAgent} title="Jump back to just before the agent's most recent run (also undoes anything after it)" onclick={undoAgentRun}>{lastAgentStep ? `Undo ${lastAgentStep.agentName || "agent"}'s last run` : "Undo last agent run"}</button>
+  <button class="btn" data-hist="undo-agent" disabled={!canUndoAgent || undoingAgent} title="Jump back to just before the agent's most recent run (also undoes anything after it)" onclick={undoAgentRun}>{lastAgentStep ? `Undo ${lastAgentStep.agentName || "agent"}'s last run` : "Undo last agent run"}</button>
 </div>

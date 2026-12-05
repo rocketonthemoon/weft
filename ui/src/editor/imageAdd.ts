@@ -169,7 +169,7 @@ async function addImageViaServer(url: string, point?: ImagePoint): Promise<Creat
 
 // Fetch a URL and swap the selected layer's src for the new asset URL — the
 // use case the inspector "Fetch URL → asset" button covers.
-export async function fetchImageToAsset(nodeId: string, url: string): Promise<boolean> {
+export async function fetchImageToAsset(nodeId: string, url: string, expectedProjectId?: string): Promise<boolean> {
   const trimmed = String(url || "").trim();
   if (!trimmed) return false;
   let res: Response | null = null;
@@ -191,6 +191,7 @@ export async function fetchImageToAsset(nodeId: string, url: string): Promise<bo
     a = await uploadAsset(blob, fileName);
   }
   if (!a?.url) return false;
+  if (expectedProjectId && ed.S?.id !== expectedProjectId) return false;
   const ok = await api("PATCH", `/api/nodes/${encodeURIComponent(nodeId)}`, { attrs: { src: a.url } });
   if (ok) toast(`Saved ${fileName} to asset library`);
   return !!ok;
@@ -223,16 +224,17 @@ export async function promptAndAddImageFromUrl(point?: ImagePoint) {
 }
 
 // Swap the selected <img>'s src for a fetched + uploaded asset.
-export async function promptAndFetchImageToAsset(nodeId: string) {
+export async function promptAndFetchImageToAsset(nodeId: string, expectedProjectId = ed.S?.id) {
   const url = await promptText("Fetch URL and save to asset library", undefined, { okText: "Fetch & save" });
   if (!url) return;
-  await fetchImageToAsset(nodeId, url);
+  if (expectedProjectId && ed.S?.id !== expectedProjectId) return;
+  await fetchImageToAsset(nodeId, url, expectedProjectId);
 }
 
 // Replace an <img>'s src with an uploaded file from disk. If `file` is passed
 // (the inspector's file input), use it directly — otherwise open a picker.
 // Re-render and toast on success so the swap is visible.
-export async function replaceImageFromFile(nodeId: string, file?: File) {
+export async function replaceImageFromFile(nodeId: string, file?: File, expectedProjectId = ed.S?.id) {
   if (!file) {
     const files = await pickFiles("image/*", false);
     if (!files.length) return;
@@ -240,8 +242,10 @@ export async function replaceImageFromFile(nodeId: string, file?: File) {
   }
   if (!file.type.startsWith("image/")) { toast(`Not an image: ${file.name}`); return; }
   if (file.size > MAX_BYTES) { toast(`Image is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`); return; }
+  if (expectedProjectId && ed.S?.id !== expectedProjectId) return;
   const a = await uploadAsset(file, file.name);
   if (!a?.url) return;
+  if (expectedProjectId && ed.S?.id !== expectedProjectId) return;
   const ok = await api("PATCH", `/api/nodes/${encodeURIComponent(nodeId)}`, { attrs: { src: a.url } });
   if (ok) { render(); toast(`Replaced with ${file.name}`); }
 }

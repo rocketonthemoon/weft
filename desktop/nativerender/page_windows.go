@@ -353,6 +353,12 @@ func (pg *page) finish(id uint64, data []byte, err error) {
 	}
 }
 
+func (pg *page) cancelPending(id uint64) {
+	pg.mu.Lock()
+	delete(pg.pending, id)
+	pg.mu.Unlock()
+}
+
 func (pg *page) failAll(err error) {
 	pg.mu.Lock()
 	pending := pg.pending
@@ -413,8 +419,10 @@ func (pg *page) cdp(ctx context.Context, method string, params any) (json.RawMes
 	case r := <-ch:
 		return r.data, r.err
 	case <-ctx.Done():
+		pg.cancelPending(id)
 		return nil, ctx.Err()
 	case <-t.C:
+		pg.cancelPending(id)
 		return nil, &renderer.ConnectionLostError{Msg: method + " timed out"}
 	}
 }

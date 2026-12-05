@@ -2,9 +2,10 @@
   // Right panel → Comments: this page's threads, open or resolved. Rows come from the editor engine (src/editor)
   // (weft.commentRows()); the pins and thread popover on the canvas are comments/*.svelte.
   import { flushSync } from "svelte";
-  import { weft, api } from "../lib/bridge.svelte.ts";
+  import { weft, live } from "../lib/bridge.svelte.ts";
 
-  let rows: ReturnType<typeof weft["commentRows"]> = $state.raw([]);
+  type CommentRow = ReturnType<typeof weft["commentRows"]>[number];
+  let rows: CommentRow[] = $state.raw([]);
   let filter = $state("open");
   let showResolvedPins = $state(weft.showResolvedPins);
   // Update the DOM right away, like the old panels did, so editor code reading it afterwards sees the new rows.
@@ -13,10 +14,23 @@
   const openRows = $derived(rows.filter((r) => r.status !== "resolved"));
   const resolvedRows = $derived(rows.filter((r) => r.status === "resolved"));
   const shown = $derived(filter === "resolved" ? resolvedRows : openRows);
+  const canRestore = (r: CommentRow) => {
+    if (!r.orphan) return false;
+    const cur = live.history.entries[live.history.cursor];
+    if (r.deletedInHistoryId) return Boolean(cur && cur.id === r.deletedInHistoryId);
+    return Boolean(r.deletedInStep != null && live.history.cursor + 1 === r.deletedInStep);
+  };
 
   function restoreOrphan(e: MouseEvent) {
     e.stopPropagation();
-    api("POST", "/api/undo");
+    void weft.historyStep("undo");
+  }
+  function rowKey(e: KeyboardEvent, id: string) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      weft.openCommentThread(id);
+    }
   }
 </script>
 
@@ -26,13 +40,21 @@
 </div>
 <div class="cmts-list">
   {#each shown as r (r.id)}
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="cmt-row {r.statusKind}" class:orphaned={r.orphan} style={r.reply?.agent && r.reply.color ? `--who:${r.reply.color}` : undefined} data-open-cmt={r.id} onclick={() => weft.openCommentThread(r.id)}>
+    <div
+      class="cmt-row {r.statusKind}"
+      class:orphaned={r.orphan}
+      style={r.reply?.agent ? `--who:${r.reply.color || "var(--agent-strong)"}` : undefined}
+      data-open-cmt={r.id}
+      role="button"
+      tabindex="0"
+      onclick={() => weft.openCommentThread(r.id)}
+      onkeydown={(e) => rowKey(e, r.id)}
+    >
       <div class="cmt-row-top">
         <span class="cmt-pin sm {r.orphan ? 'orphaned' : r.status}" title={r.statusText}>{#if r.pin == null}<svg width="8" height="8" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>{:else}{r.pin}{/if}</span>
         <strong class="cmt-layer" class:del={r.orphan}>{r.layerTitle}</strong>
         {#if r.orphan}
-          <span class="cmt-del" title={r.removedText}>Deleted</span><button type="button" class="cmt-restore" data-restore-orphan="1" onclick={restoreOrphan}>Restore</button>
+          <span class="cmt-del" title={r.removedText}>Deleted</span>{#if canRestore(r)}<button type="button" class="cmt-restore" data-restore-orphan="1" onclick={restoreOrphan}>Restore</button>{/if}
         {:else if r.working}
           <span class="cmt-working" style={`--who:${r.working.color}`} title={`${r.working.name} is working on it`}><span class="cmt-working-dot"></span>{r.working.name}</span>
         {:else}

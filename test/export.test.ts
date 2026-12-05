@@ -150,7 +150,7 @@ test("exports share rules, icons and components instead of repeating them", { ti
     const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Assets", width: 400, height: 300 });
     await mcpCall(srv.baseUrl, "write_html", {
       parentId: ab.id,
-      html: `<img src="${asset.url}" alt="full"><img src="https://cdn.example.com/api/assets/keep.png" alt="ext">`,
+      html: `<div style="background-image:url(/api/assets/${asset.file})"></div><img src="${asset.url}" alt="full"><img src="https://cdn.example.com/api/assets/keep.png" alt="ext">`,
     });
     await mcpCall(srv.baseUrl, "update_root_css", { vars: { "--hero-bg": `url(${asset.url})` } });
     const files = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?format=html`)).arrayBuffer()));
@@ -158,6 +158,10 @@ test("exports share rules, icons and components instead of repeating them", { ti
     assert.match(pageHtml, new RegExp(`src="\\.\\./assets/${asset.file}"`));
     assert.doesNotMatch(pageHtml, /localhost:\d+\.\.\/assets/);
     assert.match(pageHtml, /src="https:\/\/cdn\.example\.com\/api\/assets\/keep\.png"/);
+    assert.match(files["components.css"], new RegExp(`url\\(assets/${asset.file}\\)`));
+    assert.doesNotMatch(files["components.css"], new RegExp(`\\.\\./assets/${asset.file}`));
+    assert.match(files["tokens.css"], new RegExp(`url\\(assets/${asset.file}\\)`));
+    assert.doesNotMatch(files["tokens.css"], new RegExp(`\\.\\./assets/${asset.file}`));
     assert.ok(files[`assets/${asset.file}`]);
     // tokens.css sits at the top of the ZIP, next to assets/: its links have no "../".
     const tokens = String(files["tokens.css"]);

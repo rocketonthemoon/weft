@@ -8,6 +8,7 @@ import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VO
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
+import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
 import { canNestIn, dropLayer, hoverLayer, renameLayer, renameRow, toggleExpanded } from "./layers.ts";
@@ -426,7 +427,7 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 // Its return type is window.weft's type (ui/src/globals.d.ts).
 export function weftBridge() {
   return {
-    api, toast, clock, stamp, fullStamp, confirm: confirmAction, history: hist, events: new EventTarget(),
+    api, toast, clock, stamp, fullStamp, confirm: confirmAction, historyStep, history: hist, events: new EventTarget(),
     // Command palette (CommandPalette.svelte)
     cmdkEntries: () => buildCmdkEntries(),
     closeCmdk: () => openCmdk(false),

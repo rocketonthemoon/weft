@@ -69,6 +69,11 @@ async function applyRootCssText(css: string) {
   if (dropped.length && !(await confirmAction(`${dropped.map((c) => `.${c} (${classUsage(c)} layer${classUsage(c) === 1 ? "" : "s"})`).join(", ")} will be removed from the layers using ${dropped.length === 1 ? "it" : "them"}. Continue?`, { title: "Update root CSS?", okText: "Continue", danger: true }))) return;
   const res = await api("PATCH", "/api/root-css", { css, replace: true });
   if (!res) return;
+  const rootCssEl = document.querySelector("#root-css") as HTMLTextAreaElement | null;
+  if (rootCssEl) {
+    const owner = fieldOwner.get(rootCssEl);
+    if (owner) owner.initial = css;
+  }
   renderInspector(true);
   toast(res.changed.length ? `Root CSS updated · ${res.changed.length} change${res.changed.length === 1 ? "" : "s"}` : "Root CSS unchanged");
 }
@@ -138,6 +143,7 @@ export function inspectorModel() {
     smartGuides: ed.smartGuides,
     page: S.nodes[S.rootId],
     cssJsonOpen: ed.cssJsonOpen,
+    rootCssOpen: ed.rootCssOpen,
     fontLib: ed.fontLib,
     rootCss: rootOf(),
     definedClasses: definedClassList(),
@@ -398,10 +404,13 @@ export function inspectorChange(e: Event) {
   if (t === cancellingField) return;
   if (t.id === "font-file") return uploadFonts([...(t.files || [])]);
   if (t.id === "img-file") {
-    if (!ed.sel) return;
+    const owner = fieldOwner.get(t);
+    const targetId = owner?.id ?? ed.sel;
+    const projectId = owner?.project ?? ed.S?.id;
     const file = t.files?.[0];
     t.value = ""; // allow picking the same file again
-    return replaceImageFromFile(ed.sel, file);
+    if (!targetId || (owner && owner.project !== ed.S?.id)) return;
+    return replaceImageFromFile(targetId, file, projectId);
   }
   if (t.id === "google-family") return;
   if (t.id === "css-json") return;
@@ -502,8 +511,9 @@ export function inspectorKeydown(e: KeyboardEvent) {
   }
   if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return; // Enter confirms an IME candidate, not the field
   if (e.key === "Enter" && t.matches("input")) t.blur();
-  // Escape in a text area (CSS JSON, page CSS) with unsaved changes asks before throwing them away.
-  if (e.key === "Escape" && t.matches("textarea") && t.value !== (fieldOwner.get(t)?.initial ?? t.value)) {
+  // Escape in a CSS text area (CSS JSON, page CSS) with unsaved changes asks before throwing them away.
+  const isCssTextarea = t.id === "css-json" || t.id === "root-css";
+  if (e.key === "Escape" && isCssTextarea && t.value !== (fieldOwner.get(t)?.initial ?? t.value)) {
     e.preventDefault();
     e.stopPropagation();
     void confirmAction("Discard your changes to this CSS?", { title: "Discard changes?", okText: "Discard", danger: true }).then((ok) => {
@@ -538,6 +548,7 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "copy-mcp") return copyText(document.querySelector("#mcp-cmd")?.textContent ?? "", "Copied MCP command");
   if (act === "page-bg") return ed.S ? patchStyles(ed.S.rootId, { backgroundColor: b.dataset.bg }) : undefined;
   if (act === "toggle-css-json") { ed.cssJsonOpen = !ed.cssJsonOpen; return renderInspector(true); }
+  if (act === "toggle-root-css") { ed.rootCssOpen = !ed.rootCssOpen; return renderInspector(true); }
   if (act === "remove-font") {
     const f = ed.fontLib.find((x) => x.id === b.dataset.id);
     if (f && (await confirmAction(`Remove ${f.family} from the font library? Layers using it fall back to their fallback fonts.`, { title: `Remove ${f.family}?`, okText: "Remove", danger: true }))) await api("DELETE", `/api/fonts/${encodeURIComponent(f.id)}`);
@@ -568,7 +579,7 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "align-op" && b.dataset.op) return runAlignAction(b.dataset.op as AlignAction);
   if (act === "wrap-flex") return wrapSelectionInFlex();
   if (!ed.sel) return;
-  if (act === "fetch-image-url") { return promptAndFetchImageToAsset(ed.sel); }
+  if (act === "fetch-image-url") { return promptAndFetchImageToAsset(ed.sel, S.id); }
   if (act === "zoom-sel") return zoomCmd("selection");
   if (act === "preview") return openPreview(ed.sel);
   if (act === "preview-vp") {
@@ -595,10 +606,16 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "apply-css") {
     const cssEl = (document.querySelector("#css-json") as HTMLTextAreaElement | null);
     if (!cssEl) return;
+    const owner = fieldOwner.get(cssEl);
+    const targetId = owner?.id ?? ed.sel;
+    if (!targetId || (owner && owner.project !== S.id)) return;
     let styles;
     try { styles = JSON.parse(cssEl.value); } catch (err) { return toast(`Invalid JSON: ${errMsg(err)}`); }
     if (!styles || typeof styles !== "object" || Array.isArray(styles)) return toast("CSS must be a JSON object");
-    if (await patch(ed.sel, { styles, replaceStyles: true })) toast("CSS applied");
+    if (await patch(targetId, { styles, replaceStyles: true })) {
+      if (owner) owner.initial = cssEl.value;
+      toast("CSS applied");
+    }
   }
 }
 

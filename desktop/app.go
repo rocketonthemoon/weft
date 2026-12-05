@@ -249,9 +249,11 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 	if opts.PreferredPort != nil {
 		preferredPort = *opts.PreferredPort
 	} else if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
-		if p, err := strconv.Atoi(rawPort); err == nil && p >= 0 {
-			preferredPort = p
+		p, err := strconv.Atoi(rawPort)
+		if err != nil || p < 0 || p > 65535 {
+			return fmt.Errorf("invalid PORT %q: use a number from 0 to 65535 (0 picks a free port)", rawPort)
 		}
+		preferredPort = p
 	}
 
 	ln, actualPort, err := listenLoopback(host, preferredPort)

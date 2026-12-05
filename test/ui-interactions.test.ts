@@ -1836,6 +1836,138 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     }
   });
 
+  await t.test("rail undo, comments popover/restore, history guards, inspector CSS/text & dot-strip polish", async () => {
+    // Wait until a fresh page state is ready
+    await waitFor(() => ui.evalJs(`Boolean(S && S.rootId)`), "editor ready");
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="design"]').click(); true`);
+
+    // PR 1: Rail Undo flushes pending arrow-key nudges before calling /api/undo
+    const box = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Rail Undo Target" style="position:absolute;left:100px;top:100px;width:60px;height:40px;background:#36f"></div>` });
+    const bid = box.created[0].id;
+    await pick(bid);
+    await ui.key("ArrowRight", 8); // Shift+Right -> 110px (debounced 100ms)
+    await ui.evalJs(`document.querySelector('#rail [data-cmd="undo"]').click(); true`);
+    await waitFor(async () => (await nodeBy((n) => n.id === bid))?.styles.left === "100px", "rail undo flushed nudge and reverted cleanly");
+    await sleep(160);
+    assert.equal((await nodeBy((n) => n.id === bid))?.styles.left, "100px", "queued nudge did not land after rail undo");
+
+    // PR 4: Root CSS apply keeps editor open; Escape in text layer textarea doesn't show CSS discard modal
+    await ui.evalJs(`select(null); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#root-css-sec [data-action="toggle-root-css"]'))`), "page panel ready");
+    await ui.evalJs(`document.querySelector('#root-css-sec [data-action="toggle-root-css"]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.querySelector("#root-css-sec .css-edit")?.hidden`), "root CSS expanded");
+    await ui.evalJs(`(() => { const ta = document.getElementById("root-css"); ta.value = ":root { --keep-open: 1px; }"; document.querySelector('[data-action="apply-root-css"]').click(); return true; })()`);
+    await waitFor(async () => (await state()).rootCss?.vars?.["--keep-open"] === "1px", "root CSS applied");
+    assert.equal(await ui.evalJs(`document.querySelector("#root-css-sec .css-edit")?.hidden`), false, "root CSS editor stays open after Apply");
+    await ui.evalJs(`document.querySelector('#root-css-sec [data-action="toggle-root-css"]').click(); true`);
+
+    const txt = await mcp(B, "write_html", { parentId: board, html: `<p data-name="Copy Note">Original text</p>` });
+    const tid = txt.created[0].id;
+    await pick(tid);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector textarea[data-field="text"]'))`), "text textarea visible");
+    await ui.evalJs(`(() => { const ta = document.querySelector('#inspector textarea[data-field="text"]'); ta.focus(); ta.value = "Edited draft"; return true; })()`);
+    await ui.key("Escape");
+    await sleep(80);
+    assert.equal(await ui.evalJs(`document.getElementById("dash-modal").hidden`), true, "Escape in text layer textarea does not ask CSS discard question");
+
+    // PR 3: Failed checkpoint preserves typed name; double-click undo-agent runs once
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="history"]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("history-panel").hidden && Boolean(document.querySelector('#history-panel [data-hist="cp-new"]'))`), "history panel ready");
+    await ui.evalJs(`document.querySelector('#history-panel [data-hist="cp-new"]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("cp-name"))`), "checkpoint input shown");
+    await ui.evalJs(`(() => { window.__f = window.fetch; window.fetch = (u, o) => (String(u).endsWith("/api/checkpoints") ? Promise.resolve(new Response(JSON.stringify({ error: "fail" }), { status: 500, headers: { "content-type": "application/json" } })) : window.__f(u, o)); const inp = document.getElementById("cp-name"); inp.value = "Keep My Name"; inp.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('#history-panel [data-hist="cp-save"]').click(); return true; })()`);
+    await sleep(150);
+    assert.equal(await ui.evalJs(`document.getElementById("cp-name")?.value`), "Keep My Name", "failed checkpoint save preserves input");
+    await ui.evalJs(`window.fetch = window.__f; document.querySelector('#history-panel [data-hist="cp-name"]')?.blur(); true`);
+    await ui.evalJs(`document.getElementById("cp-name")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`);
+
+    let undoAgentCalls = 0;
+    await mcp(B, "write_html", { parentId: board, html: `<div data-name="Agent Run Box">agent</div>` });
+    await synced();
+    undoAgentCalls = await ui.evalJs(`(async () => {
+      let count = 0;
+      const f = window.fetch;
+      window.fetch = (u, o) => {
+        if (String(u).endsWith("/api/history/undo-agent-run")) {
+          count += 1;
+          return new Promise((r) => setTimeout(() => r(f(u, o)), 150));
+        }
+        return f(u, o);
+      };
+      const btn = document.querySelector('#history-panel [data-hist="undo-agent"]');
+      btn.click();
+      btn.click();
+      await new Promise((r) => setTimeout(r, 280));
+      window.fetch = f;
+      return count;
+    })()`);
+    assert.equal(undoAgentCalls, 1, "double-clicking undo-agent fires only one request");
+
+    // PR 2 & PR 6: Comments popover failed resolve stays open, bottom-clamped, orphan Restore gated, CSS fallback/resolved muting, keyboard Row
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').click(); true`);
+    const targetRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Del Target" style="position:absolute;left:20px;top:20px;width:80px;height:30px">t</div>` });
+    const delId = targetRes.created[0].id;
+    const cmt = await (await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: delId, text: "Test comment" }) })).json();
+    await mcp(B, "reply_to_comment", { id: cmt.id, text: "Agent note" });
+    await synced();
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#comments-panel [data-open-cmt="' + ${JSON.stringify(cmt.id)} + '"] .cmt-reply-who'))`), "agent reply row rendered");
+    const whoColor = await ui.evalJs(`(() => {
+      const row = document.querySelector('#comments-panel [data-open-cmt="' + ${JSON.stringify(cmt.id)} + '"]');
+      row.style.removeProperty("--who");
+      const who = row.querySelector(".cmt-reply-who");
+      return getComputedStyle(who).color;
+    })()`);
+    assert.notEqual(whoColor, "rgb(63, 68, 78)", "agent author name keeps accent fallback even when --who is unset");
+    await ui.evalJs(`document.querySelector('#comments-panel [data-open-cmt="' + ${JSON.stringify(cmt.id)} + '"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden && activeThreadId === ${JSON.stringify(cmt.id)}`), "Enter opens comment thread from keyboard-focused row");
+    await ui.evalJs(`weft.closeCommentThread(); true`);
+
+    await fetch(`${B}/api/nodes/${delId}`, { method: "DELETE" });
+    await synced();
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#comments-panel [data-restore-orphan]'))`), "Restore shown when delete is current step");
+    // A subsequent edit hides one-step Restore instead of undoing an unrelated edit (even at HistoryLimit)
+    await mcp(B, "write_html", { parentId: board, html: `<div data-name="Later Edit">later</div>` });
+    await waitFor(() => ui.evalJs(`!document.querySelector('#comments-panel [data-restore-orphan]')`), "Restore hidden when later step sits above deletion");
+
+    // Thread popover stays open if resolve fails, and clamps inside stage when pinned near bottom
+    const bottomBox = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Bottom Pin" style="position:absolute;left:20px;top:920px;width:90px;height:30px">bot</div>` });
+    const botId = bottomBox.created[0].id;
+    const botCmt = await (await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: botId, text: "Bottom note\nline2\nline3" }) })).json();
+    await ui.evalJs(`weft.openCommentThread(${JSON.stringify(botCmt.id)}); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden`), "bottom comment thread open");
+    const clipped = await ui.evalJs(`(() => {
+      const sr = document.getElementById("stage").getBoundingClientRect();
+      const tr = document.getElementById("comment-thread").getBoundingClientRect();
+      return { leftOk: tr.left >= sr.left, rightOk: tr.right <= sr.right + 1, bottomOk: tr.bottom <= sr.bottom + 1, topOk: tr.top >= sr.top };
+    })()`);
+    assert.deepEqual(clipped, { leftOk: true, rightOk: true, bottomOk: true, topOk: true }, "comment thread stays within stage bounds");
+
+    const stayedOpen = await ui.evalJs(`(async () => {
+      const f = window.fetch;
+      window.fetch = (u, o) => (String(u).includes("/api/comments/") && o?.method === "PATCH" ? Promise.resolve(new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "content-type": "application/json" } })) : f(u, o));
+      document.querySelector('#comment-thread [data-ct="resolve"]').click();
+      await new Promise((r) => setTimeout(r, 120));
+      window.fetch = f;
+      return !document.getElementById("comment-thread").hidden;
+    })()`);
+    assert.equal(stayedOpen, true, "failed resolve does not close comment thread");
+    await ui.evalJs(`weft.closeCommentThread(); true`);
+
+    // PR 6: .agent-dots stays inside visible top edge when artboard is near top of stage
+    await mcp(B, "write_html", { parentId: board, html: `<div data-name="Dot Strip Active">dot</div>` });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#agents .agent-dots"))`), "agent dots visible");
+    const br = await nodeRect(board);
+    const stageTop = await ui.evalJs(`document.getElementById("stage").getBoundingClientRect().top`);
+    await ui.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY: Math.round(br.y - stageTop - 6), modifiers: 0 });
+    await waitFor(() => ui.evalJs(`(() => {
+      const sr = document.getElementById("stage").getBoundingClientRect();
+      const dr = document.querySelector("#agents .agent-dots")?.getBoundingClientRect();
+      return Boolean(dr && dr.top >= sr.top);
+    })()`), "agent dot strip clamps inside visible stage top edge");
+    await mcp(B, "finish_working_on_nodes", {});
+    await ui.key("0", 8);
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

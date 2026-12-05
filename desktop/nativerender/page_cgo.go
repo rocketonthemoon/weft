@@ -48,6 +48,12 @@ func newCall() (uintptr, chan result) {
 	return nextID, ch
 }
 
+func cancelCall(id uintptr) {
+	callsMu.Lock()
+	delete(calls, id)
+	callsMu.Unlock()
+}
+
 //export weftNativeDone
 func weftNativeDone(id C.uintptr_t, data unsafe.Pointer, n C.int, errMsg *C.char, page unsafe.Pointer) {
 	callsMu.Lock()
@@ -73,15 +79,17 @@ func weftNativeDone(id C.uintptr_t, data unsafe.Pointer, n C.int, errMsg *C.char
 	ch <- r
 }
 
-func wait(ctx context.Context, ch chan result, timeout time.Duration, what string) (result, error) {
+func wait(ctx context.Context, id uintptr, ch chan result, timeout time.Duration, what string) (result, error) {
 	t := time.NewTimer(timeout)
 	defer t.Stop()
 	select {
 	case r := <-ch:
 		return r, r.err
 	case <-ctx.Done():
+		cancelCall(id)
 		return result{}, ctx.Err()
 	case <-t.C:
+		cancelCall(id)
 		return result{}, &renderer.ConnectionLostError{Msg: what + " timed out"}
 	}
 }
@@ -97,7 +105,7 @@ type page struct {
 func NewPage(ctx context.Context) (renderer.Page, error) {
 	id, ch := newCall()
 	C.weft_page_new(C.uintptr_t(id), 800, 600)
-	r, err := wait(ctx, ch, newPageTimeout, "opening the web view")
+	r, err := wait(ctx, id, ch, newPageTimeout, "opening the web view")
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +115,7 @@ func NewPage(ctx context.Context) (renderer.Page, error) {
 func (pg *page) resize(ctx context.Context, w, h int) error {
 	id, ch := newCall()
 	C.weft_page_set_size(pg.p, C.uintptr_t(id), C.int(w), C.int(h))
-	if _, err := wait(ctx, ch, resizeTimeout, "resizing the web view"); err != nil {
+	if _, err := wait(ctx, id, ch, resizeTimeout, "resizing the web view"); err != nil {
 		return err
 	}
 	pg.w, pg.h = w, h
@@ -132,7 +140,7 @@ func (pg *page) Navigate(ctx context.Context, url string) error {
 	defer C.free(unsafe.Pointer(cURL))
 	id, ch := newCall()
 	C.weft_page_navigate(pg.p, C.uintptr_t(id), cURL)
-	_, err := wait(ctx, ch, navigateTimeout, "loading the page")
+	_, err := wait(ctx, id, ch, navigateTimeout, "loading the page")
 	var lost *renderer.ConnectionLostError
 	if errors.As(err, &lost) && lost.Msg == "loading the page timed out" {
 		err = nil // like headless Chrome: render what has loaded so far
@@ -149,7 +157,7 @@ func (pg *page) Eval(ctx context.Context, expression string) (json.RawMessage, e
 	defer C.free(unsafe.Pointer(body))
 	id, ch := newCall()
 	C.weft_page_eval(pg.p, C.uintptr_t(id), body)
-	r, err := wait(ctx, ch, 60*time.Second, "evaluating script")
+	r, err := wait(ctx, id, ch, 60*time.Second, "evaluating script")
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +183,7 @@ func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) 
 	}
 	id, ch := newCall()
 	C.weft_page_capture(pg.p, C.uintptr_t(id), C.double(clip.X), C.double(clip.Y), C.double(clip.Width), C.double(clip.Height), C.double(scale))
-	r, err := wait(ctx, ch, 30*time.Second, "capturing the page")
+	r, err := wait(ctx, id, ch, 30*time.Second, "capturing the page")
 	if err != nil {
 		return nil, err
 	}

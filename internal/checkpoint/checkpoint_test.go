@@ -394,3 +394,29 @@ func TestReadCommitWithNoLayers(t *testing.T) {
 		t.Fatalf("read back %q with %d layers and %d pages", got.Name, len(got.Nodes), len(got.Pages))
 	}
 }
+
+func TestBlobCacheSkipsLargePayloads(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRepo(filepath.Join(dir, "proj.git"), filepath.Join(dir, "remote.json"))
+	small := "small-layer-json"
+	large := strings.Repeat("x", blobCacheMaxBytes+1024)
+	r.mu.Lock()
+	oids, err := r.blobsLocked([]string{small, large})
+	r.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oids) != 2 || oids[0] == "" || oids[1] == "" {
+		t.Fatalf("unexpected oids: %+v", oids)
+	}
+	r.cacheMu.Lock()
+	_, smallCached := r.blobCache[small]
+	_, largeCached := r.blobCache[large]
+	r.cacheMu.Unlock()
+	if !smallCached {
+		t.Fatal("expected small blob to be cached")
+	}
+	if largeCached {
+		t.Fatal("expected oversized blob to be excluded from blobCache")
+	}
+}

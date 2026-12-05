@@ -38,8 +38,15 @@ function measureThreadPos(stageRect?: DOMRect, stageW?: number, stageH?: number)
   const r = rectOnStage(el, stageRect);
   const w = stageW ?? stage.clientWidth;
   const h = stageH ?? stage.clientHeight;
-  const left = Math.max(16, Math.min(w - 376, r.x + 18));
-  const top = Math.max(16, Math.min(h - 360, r.y + 18));
+  const boxW = commentThreadEl.offsetWidth || Math.min(360, Math.max(0, w - 32));
+  const boxH = commentThreadEl.offsetHeight || Math.min(460, Math.max(0, h - 32));
+  const left = Math.max(16, Math.min(Math.max(16, w - boxW - 16), r.x + 18));
+  let top = r.y + 18;
+  if (top + boxH > h - 16) {
+    const above = r.y - boxH - 12;
+    top = above >= 16 ? above : Math.max(16, h - boxH - 16);
+  }
+  top = Math.max(16, top);
   return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
 }
 
@@ -162,6 +169,7 @@ export function commentThread() {
 export function renderCommentThread() {
   if ((ed.activeThreadId || ed.draftCommentNodeId) && !commentThread()) return closeCommentThread();
   window.weft.events.dispatchEvent(new Event("comment-thread"));
+  if (!commentThreadEl.hidden) positionCommentThread();
 }
 
 // Called by the composer with what was typed; true when it was saved (so the composer clears).
@@ -211,6 +219,8 @@ export function commentRows() {
       id: c.id,
       status: c.status,
       orphan,
+      deletedInStep: c.deletedInStep ?? null,
+      deletedInHistoryId: c.deletedInHistoryId || null,
       layerTitle: node?.name || c.layerName || "Deleted layer",
       layerIcon: node ? iconFor(node) : "",
       pin: orphan ? "?" : c.status === "resolved" ? null : String(pinMap.get(c.id) || ""),

@@ -1,6 +1,7 @@
 // Editor chrome: the tool rail, export menu, layer filter, Hide UI, zoom menu and the add-artboard button.
 import { ed } from "./state.ts";
-import { $, closestTo, $input, api, app, plural, stage, world } from "./core.ts";
+import { $, closestTo, $input, app, plural, stage, world } from "./core.ts";
+import { historyStep } from "./keyboard.ts";
 import { renderLayers, scheduleOverlay } from "./render.ts";
 import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
@@ -94,8 +95,8 @@ export function setup() {
   $("#rail").addEventListener("click", (e) => {
     const b = closestTo(e, ".tool");
     if (!b) return;
-    if (b.dataset.cmd === "undo") return api("POST", "/api/undo");
-    if (b.dataset.cmd === "redo") return api("POST", "/api/redo");
+    if (b.dataset.cmd === "undo") return historyStep("undo");
+    if (b.dataset.cmd === "redo") return historyStep("redo");
     if (b.dataset.cmd === "fit") return zoomCmd("fit");
     if (b.dataset.cmd === "cmdk") return openCmdk(true);
     if (b.dataset.tool) setTool(b.dataset.tool);

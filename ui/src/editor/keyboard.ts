@@ -23,7 +23,7 @@ const typing = (e: KeyboardEvent) => {
 // soon after the keys are released, instead of firing dozens of racing requests that overshoot.
 let historyBusy = false;
 let historyQueued: "undo" | "redo" | null = null;
-async function historyStep(kind: "undo" | "redo") {
+export async function historyStep(kind: "undo" | "redo") {
   if (historyBusy) { historyQueued = kind; return; }
   historyBusy = true;
   try {

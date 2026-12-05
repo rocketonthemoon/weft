@@ -466,3 +466,17 @@ func TestFailedWorkspaceSwitchKeepsTheOpenOne(t *testing.T) {
 		l.Release()
 	}
 }
+
+func TestDesktopAppRejectsInvalidPortEnv(t *testing.T) {
+	staticFS := fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
+	for _, bad := range []string{"abc", "-1", "70000"} {
+		t.Setenv("PORT", bad)
+		d := NewDesktopApp(staticFS)
+		err := d.InitWithOptions(BackendOptions{
+			SettingsPath: filepath.Join(t.TempDir(), "settings.json"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid PORT") {
+			t.Fatalf("PORT=%q: expected invalid PORT error, got %v", bad, err)
+		}
+	}
+}
