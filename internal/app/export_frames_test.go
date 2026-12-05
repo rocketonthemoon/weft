@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -40,6 +41,39 @@ func (p *paintPage) Capture(_ context.Context, clip renderer.Clip, scale float64
 	return b.Bytes(), err
 }
 func (p *paintPage) Close() {}
+
+// pixelPage is a paintPage that hands over captures as pixels (renderer.ImageCapturer) and no longer as PNGs.
+type pixelPage struct{ paintPage }
+
+func (p *pixelPage) Capture(context.Context, renderer.Clip, float64) ([]byte, error) {
+	return nil, errors.New("PNG capture should not be used when the engine gives pixels")
+}
+func (p *pixelPage) CaptureImage(_ context.Context, clip renderer.Clip, scale float64) (image.Image, error) {
+	img := image.NewRGBA(image.Rect(0, 0, int(math.Round(clip.Width*scale)), int(math.Round(clip.Height*scale))))
+	for i := 0; i < len(img.Pix); i += 4 {
+		copy(img.Pix[i:], []byte{38, 62, 127, 128}) // premultiplied half-transparent (76, 125, 255)
+	}
+	return img, nil
+}
+
+func TestPDFExportTakesPixelsFromAnEngineThatGivesThem(t *testing.T) {
+	a := newTestApp(t, func(c *Config) {
+		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return &pixelPage{paintPage{w: 200, h: 100}}, nil }
+	})
+	ctx := context.Background()
+	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Pixels", Width: 200, Height: 100}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out.Buffer)
+	if out.Note != RasterPDFNote || !strings.Contains(s, "/MediaBox [0 0 150 75]") || !strings.Contains(s, "/Width 400 /Height 200 /ColorSpace /DeviceRGB") || !strings.Contains(s, "/SMask") {
+		t.Fatalf("want a 150×75 pt page holding a translucent 400×200 image, got note %q:\n%.400s", out.Note, s)
+	}
+}
 
 func TestPDFExportFallsBackToImagesWhenTheEngineCannotPrint(t *testing.T) {
 	page := &paintPage{w: 400, h: 300}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"html"
 	"image/png"
 	"math"
@@ -141,13 +142,17 @@ func (a *App) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileExpor
 			Scale:      scale,
 			MaxSize:    MaxExportSide,
 			Fast:       true,
+			Image:      true,
 		})
 		if err != nil {
 			pool.wait()
 			return FileExport{}, err
 		}
 		pngs[i] = res.PNG
-		if res.FastPNG {
+		switch {
+		case res.Image != nil:
+			pool.encode(&pngs[i], res.Image)
+		case res.FastPNG:
 			pool.recompress(&pngs[i])
 		}
 		done++
@@ -176,7 +181,7 @@ func (a *App) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileExpor
 	return FileExport{FileName: export.SlugName(doc.Name, "project") + "-png.zip", ContentType: "application/zip", Buffer: buf.Bytes()}, nil
 }
 
-// recompressPool recompresses PNGs in place on spare CPU cores, at most a few at a time (each holds a decoded image).
+// recompressPool encodes or recompresses PNGs in place on spare CPU cores, at most a few at a time (each holds a decoded image).
 type recompressPool struct {
 	wg  sync.WaitGroup
 	sem chan struct{}
@@ -197,6 +202,19 @@ func (p *recompressPool) recompress(png *[]byte) {
 		defer func() { <-p.sem; p.wg.Done() }()
 		if out, err := recompressPNG(*png); err == nil && len(out) < len(*png) {
 			*png = out
+		}
+	}()
+}
+
+// encode sets *out to a PNG of img, in the background like recompress.
+func (p *recompressPool) encode(out *[]byte, img image.Image) {
+	p.sem <- struct{}{}
+	p.wg.Add(1)
+	go func() {
+		defer func() { <-p.sem; p.wg.Done() }()
+		var b bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.DefaultCompression}).Encode(&b, img); err == nil {
+			*out = b.Bytes()
 		}
 	}()
 }
@@ -377,17 +395,21 @@ func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExpor
 	if !errors.Is(err, renderer.ErrPrintUnsupported) {
 		return FileExport{}, err
 	}
-	pages := make([]pdfutil.Page, 0, len(frames))
+	// Each page is compressed into the PDF while the next is captured, so only a few pages' pixels are held at once.
+	pdf := pdfutil.NewImageWriter()
 	req.progress(0, len(frames))
 	for i, f := range frames {
-		shot, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{ArtboardID: f.id, Width: f.w, Height: f.h, Scale: 2, MaxSize: 8192})
+		shot, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{ArtboardID: f.id, Width: f.w, Height: f.h, Scale: 2, MaxSize: 8192, Image: true})
+		if err == nil {
+			err = pdf.Add(pdfutil.Page{PNG: shot.PNG, Image: shot.Image, Width: f.w * 0.75, Height: f.h * 0.75})
+		}
 		if err != nil {
+			pdf.Abort()
 			return FileExport{}, err
 		}
-		pages = append(pages, pdfutil.Page{PNG: shot.PNG, Width: f.w * 0.75, Height: f.h * 0.75})
 		req.progress(i+1, len(frames))
 	}
-	out, err = pdfutil.WriteImages(pages)
+	out, err = pdf.Finish()
 	if err != nil {
 		return FileExport{}, err
 	}

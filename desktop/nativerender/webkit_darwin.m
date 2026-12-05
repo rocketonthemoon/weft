@@ -189,6 +189,10 @@ void weft_page_capture(void *page, uintptr_t rid, double x, double y, double w, 
   });
 }
 
+void weft_page_set_zoom(void *page, uintptr_t rid, double zoom, int width, int height) {
+  done(rid, NULL, 0, NULL, NULL); // unused: WKWebView snapshots at any scale itself
+}
+
 void weft_page_close(void *page) {
   WeftPage *p = (__bridge_transfer WeftPage *)page;
   dispatch_async(dispatch_get_main_queue(), ^{
