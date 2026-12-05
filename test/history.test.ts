@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { api, startServer } from "./helpers.ts";
+import { api, mcpCall, startServer } from "./helpers.ts";
 
 // The parts of the document undo is responsible for. Node order in the map doesn't matter (children arrays do).
 const docOf = (s) => JSON.stringify({
@@ -160,4 +160,29 @@ test("the edit log survives restarts and can be searched by layer, time and sour
   assert.equal((await call("GET", "/api/history/search?source=mcp")).count, 0);
   assert.equal((await call("GET", "/api/history/search?limit=1")).count, 1);
   await assert.rejects(call("GET", "/api/history/search?after=yesterday"), /400/);
+});
+
+test("a comment an agent moved follows undo after the project is reopened", { timeout: 60_000 }, async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-pintrail-"));
+  const srv = await startServer(dataDir);
+  t.after(async () => { await srv.stop(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  const call = api(srv.baseUrl);
+  const project = (await call("GET", "/api/state")).id;
+  const board = await mcpCall(srv.baseUrl, "create_artboard", { name: "Card", width: 400, height: 300 });
+  const res = await mcpCall(srv.baseUrl, "write_html", { parentId: board.id, html: `<p data-name="Copy">Old</p>` });
+  const para = res.created?.[0]?.id ?? res.createdIds?.[0] ?? res.ids?.[0];
+  assert.ok(para, `write_html gave an id: ${JSON.stringify(res)}`);
+  const thread = await call("POST", "/api/comments", { nodeId: para, text: "Tighten this" });
+  await mcpCall(srv.baseUrl, "write_html", { mode: "replace", targetNodeId: para, html: `<p data-name="Copy">New</p>` });
+  const moved = (await call("GET", "/api/state")).comments.find((c) => c.id === thread.id);
+  assert.notEqual(moved.nodeId, para, "the thread follows the agent's replacement");
+
+  // Opening another project and coming back reloads this one from disk; its undo history is kept.
+  await call("POST", "/api/projects", { name: "Other" });
+  await call("POST", `/api/projects/${project}/open`);
+  const reloaded = (await call("GET", "/api/state")).comments.find((c) => c.id === thread.id);
+  assert.deepEqual(reloaded.pinTrail, [para, moved.nodeId], "the pin trail survives the reload");
+  assert.equal((await call("POST", "/api/undo")).ok, true);
+  const back = (await call("GET", "/api/state")).comments.find((c) => c.id === thread.id);
+  assert.equal(back.nodeId, para, "undo puts the thread back on the original layer");
 });

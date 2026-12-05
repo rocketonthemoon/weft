@@ -330,8 +330,8 @@ type Comment struct {
 	PinTrail []string `json:"pinTrail,omitempty"`
 }
 
-// maxPinTrail caps Comment.PinTrail.
-const maxPinTrail = 16
+// MaxPinTrail caps Comment.PinTrail.
+const MaxPinTrail = 16
 
 // RepinComment moves c to layer id, remembering where it was so undo can move it back.
 func RepinComment(c *Comment, id string) {
@@ -342,8 +342,8 @@ func RepinComment(c *Comment, id string) {
 		c.PinTrail = []string{c.NodeID}
 	}
 	c.PinTrail = append(c.PinTrail, id)
-	if len(c.PinTrail) > maxPinTrail {
-		c.PinTrail = c.PinTrail[len(c.PinTrail)-maxPinTrail:]
+	if len(c.PinTrail) > MaxPinTrail {
+		c.PinTrail = c.PinTrail[len(c.PinTrail)-MaxPinTrail:]
 	}
 	c.NodeID = id
 }

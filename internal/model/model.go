@@ -1036,6 +1036,25 @@ func asSlice(v any) []any {
 	return nil
 }
 
+// normalizePinTrail reads a comment's pin trail (see types.RepinComment): valid layer ids, oldest first, the newest
+// types.MaxPinTrail kept. A trail of fewer than two layers holds nothing to go back to, so it is dropped, and so is
+// one without the layer the comment is on (normalizeComments checks that).
+func normalizePinTrail(raw any) []string {
+	var trail []string
+	for _, x := range asSlice(raw) {
+		if id, ok := asString(x); ok && IDRe.MatchString(id) {
+			trail = append(trail, id)
+		}
+	}
+	if len(trail) > types.MaxPinTrail {
+		trail = trail[len(trail)-types.MaxPinTrail:]
+	}
+	if len(trail) < 2 {
+		return nil
+	}
+	return trail
+}
+
 func normalizeComments(rawComments any) []types.Comment {
 	arr := asSlice(rawComments)
 	if len(arr) == 0 {
@@ -1133,6 +1152,9 @@ func normalizeComments(rawComments any) []types.Comment {
 		}
 		if pid, _ := asString(c["pageId"]); IDRe.MatchString(pid) {
 			comment.PageID = pid
+		}
+		if trail := normalizePinTrail(c["pinTrail"]); slices.Contains(trail, nid) {
+			comment.PinTrail = trail
 		}
 		if ln, ok := asString(c["layerName"]); ok && strings.TrimSpace(ln) != "" {
 			comment.LayerName = CleanName(ln, "Layer")
