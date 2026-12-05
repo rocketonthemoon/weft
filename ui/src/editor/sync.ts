@@ -5,7 +5,7 @@ import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
-import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
+import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
 import { fitTo, worldBounds } from "./view.ts";
@@ -254,7 +254,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       renderLayers();
       if (ed.S) renderRightHead();
       if (!commentsPanelEl.hidden) renderCommentsPanel();
-      updateOverlay();
+      requestOverlay();
       if (ed.followAgent && ed.agentNodes.length && ed.S) {
         const now = Date.now();
         if (now - ed.followTimer > 600) {
