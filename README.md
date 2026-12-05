@@ -173,6 +173,7 @@ than ignored.
 | `POST /api/undo`, `POST /api/redo` | History step |
 | `GET /api/export`, `GET /api/export/zip` | Node HTML/JSX export, full-project ZIP |
 | `GET /api/export/png?ids=…&scale=…` | PNG of layers (default: every artboard on the page); a .zip when several. Needs Chrome/Chromium |
+| `GET /api/export/pdf?ids=…` | One PDF, a page per artboard at its size (default: every artboard on the page). Vector with Chrome/Chromium; page images with the desktop app's built-in engine |
 | `GET /api/fonts`, `GET /fonts.css` | Font library and stylesheet |
 | `GET /preview/:id` | Standalone live screen preview in a browser tab |
 | `GET /render/:id` | Clean page that headless Chrome renders |

@@ -315,10 +315,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 
 	mux.HandleFunc("GET /api/export/png", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		var ids []string
-		if raw := q.Get("ids"); raw != "" {
-			ids = strings.Split(raw, ",")
-		}
+		ids := splitIDs(q.Get("ids"))
 		scale := 1.0
 		if raw := strings.TrimSpace(q.Get("scale")); raw != "" {
 			f, err := strconv.ParseFloat(raw, 64)
@@ -333,11 +330,28 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 			writeError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", res.ContentType)
-		w.Header().Set("Content-Disposition", `attachment; filename="`+res.FileName+`"`)
-		w.Header().Set("Cache-Control", "no-cache")
+		writeFileExport(w, res)
+	})
+
+	mux.HandleFunc("GET /print", func(w http.ResponseWriter, r *http.Request) {
+		html, err := a.PrintHTML(splitIDs(r.URL.Query().Get("ids")))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(res.Buffer)
+		_, _ = w.Write([]byte(html))
+	})
+
+	mux.HandleFunc("GET /api/export/pdf", func(w http.ResponseWriter, r *http.Request) {
+		res, err := a.ExportFramesPDF(r.Context(), splitIDs(r.URL.Query().Get("ids")))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeFileExport(w, res)
 	})
 
 	mux.HandleFunc("GET /api/export/zip", func(w http.ResponseWriter, r *http.Request) {
@@ -355,4 +369,24 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(zipRes.Buffer)
 	})
+}
+
+// splitIDs splits a comma-separated ids query value (nil when empty).
+func splitIDs(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, ",")
+}
+
+// writeFileExport sends an export as a download; its Note, if any, goes in the X-Weft-Export-Note header.
+func writeFileExport(w http.ResponseWriter, res app.FileExport) {
+	w.Header().Set("Content-Type", res.ContentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+res.FileName+`"`)
+	w.Header().Set("Cache-Control", "no-cache")
+	if res.Note != "" {
+		w.Header().Set("X-Weft-Export-Note", res.Note)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res.Buffer)
 }

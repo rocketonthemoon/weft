@@ -1177,6 +1177,11 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   await cdp.evalJs(`window.__pngUrls = []; const f0 = window.fetch; window.fetch = (u, ...r) => { if (String(u).includes("/api/export/png")) { window.__pngUrls.push(String(u)); return Promise.resolve(new Response(new Blob(["x"]), { headers: { "content-disposition": 'attachment; filename="card.png"' } })); } return f0(u, ...r); }; document.querySelector('#export-menu [data-exp-scale="3"]').click(); document.querySelector('#export-menu [data-exp="download-png"]').click()`);
   await waitFor(`window.__pngUrls.length === 1`, "PNG export requested");
   assert.equal(await cdp.evalJs(`window.__pngUrls[0]`), `/api/export/png?scale=3&ids=${card.id}`);
+  await cdp.evalJs(`window.fetch = ((f1) => (u, ...r) => String(u).includes("/api/export/pdf") ? (window.__pngUrls.push(String(u)), Promise.resolve(new Response(new Blob(["x"]), { headers: { "content-disposition": 'attachment; filename="card.pdf"' } }))) : f1(u, ...r))(window.fetch); document.getElementById("export-btn").click()`);
+  await waitFor(`!document.getElementById("export-menu").hidden`, "export menu open for PDF");
+  await cdp.evalJs(`document.querySelector('#export-menu [data-exp="download-pdf"]').click()`);
+  await waitFor(`window.__pngUrls.length === 2`, "PDF export requested");
+  assert.equal(await cdp.evalJs(`window.__pngUrls[1]`), `/api/export/pdf?ids=${card.id}`);
   await cdp.evalJs(`document.getElementById("export-btn").click()`);
   await waitFor(`!document.getElementById("export-menu").hidden`, "export menu reopened");
   await cdp.evalJs(`document.querySelector('#export-menu [data-exp-fmt="jsx"]').click()`);
