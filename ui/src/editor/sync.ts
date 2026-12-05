@@ -88,6 +88,9 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
     case "export":
       exportProgress(data);
       break;
+    case "git-push": // parts of a push of the open project
+      if (data?.projectId === ed.S?.id) window.weft.events.dispatchEvent(new CustomEvent("git-push", { detail: data }));
+      break;
     case "state":
       serially(() => {
         if (gen !== syncGen || !data) return;
@@ -402,7 +405,7 @@ export function connect() {
     $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
-  for (const name of ["export", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus"]) {
+  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus"]) {
     es.addEventListener(name, (ev) => {
       let data: unknown;
       try { data = JSON.parse(ev.data); } catch (err) {

@@ -2505,7 +2505,16 @@ func (m *Manager) GitPush(ctx context.Context) (checkpoint.PushResult, error) {
 		return checkpoint.PushResult{}, err
 	}
 	defer m.refreshRemote(id)
-	return repo.Push(ctx)
+	return repo.PushWithProgress(ctx, m.pushProgress(id))
+}
+
+// pushProgress reports the parts of a push of project id to the editor ("git-push" events).
+func (m *Manager) pushProgress(id string) checkpoint.PushProgress {
+	return func(done, total int) {
+		if m.deps.SendEvent != nil {
+			m.deps.SendEvent("git-push", map[string]any{"projectId": id, "done": done, "total": total})
+		}
+	}
 }
 
 // GitPull fetches and integrates remote checkpoints without altering the open document.
@@ -2564,9 +2573,9 @@ func (m *Manager) autoPush(projectID string) {
 	if err != nil || cfg == nil || !cfg.AutoPush || cfg.Token == "" {
 		return
 	}
-	// Push bounds its own network time, so a hanging remote can't hold the repo lock (and with it every
-	// later checkpoint commit) indefinitely.
-	_, _ = repo.Push(context.Background())
+	// Push bounds its own network time, part by part, so a hanging remote can't hold the repo lock (and with it
+	// every later checkpoint commit) indefinitely.
+	_, _ = repo.PushWithProgress(context.Background(), m.pushProgress(projectID))
 	m.refreshRemote(projectID)
 }
 

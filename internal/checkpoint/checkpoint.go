@@ -1229,47 +1229,6 @@ func (r *Repo) remoteOptsLocked() (*git.Repository, *RemoteConfig, transport.Aut
 	return repo, cfg, auth, nil
 }
 
-// Push uploads local `main` commits to the configured origin remote.
-func (r *Repo) Push(ctx context.Context) (PushResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)
-	defer cancel()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return PushResult{}, ErrClosed
-	}
-
-	repo, cfg, auth, err := r.remoteOptsLocked()
-	if err != nil {
-		return PushResult{}, err
-	}
-	headHash, ok := r.headLocked(repo)
-	if !ok {
-		return PushResult{Pushed: false, Reason: "No checkpoints to push yet"}, nil
-	}
-
-	err = repo.PushContext(ctx, &git.PushOptions{
-		RemoteName: "origin",
-		Auth:       auth,
-		RefSpecs:   []config.RefSpec{config.RefSpec(fmt.Sprintf("%s:%s", mainRefName, mainRefName))},
-	})
-	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
-		ge := remoteError(err, "push", cfg.Token != "")
-		r.noteRemote(func(c *RemoteConfig) {
-			msg := ge.Message
-			c.LastError = &msg
-		})
-		return PushResult{}, ge
-	}
-
-	at := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	r.noteRemote(func(c *RemoteConfig) {
-		c.LastPushAt = &at
-		c.LastError = nil
-	})
-	return PushResult{Pushed: true, Commit: headHash.String(), At: at}, nil
-}
-
 // Pull fetches origin's `main` branch and fast-forwards or creates a merge commit preserving local content.
 func (r *Repo) Pull(ctx context.Context) (PullResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)

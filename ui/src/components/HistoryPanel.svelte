@@ -51,6 +51,13 @@
   // ---- git remote
   let gitEditing = $state(false);
   let gitBusy: string | null = $state(null);
+  // A push of many checkpoints goes up in parts; the server reports each one ("git-push" events).
+  let pushPart = $state("");
+  weft.events.addEventListener("git-push", (e) => {
+    const d = (e as CustomEvent).detail as { done?: number, total?: number } | null;
+    if (gitBusy !== "push" || !d?.total) return;
+    pushPart = (d.done ?? 0) < d.total ? `Pushing ${(d.done ?? 0) + 1} of ${d.total}…` : "Pushing…";
+  });
   let draft = $state({ url: "", token: "", username: "", autoPush: false });
   const whenShort = (iso: string | null | undefined) => {
     if (!iso) return "never";
@@ -84,8 +91,10 @@
   }
   async function gitAction(kind: "push" | "pull") {
     gitBusy = kind;
+    pushPart = "";
     const res = await api("POST", `/api/git/${kind}`);
     gitBusy = null;
+    pushPart = "";
     if (!res) return;
     if (kind === "push") toast(res.pushed ? "Pushed checkpoints to the remote" : res.reason || "Nothing to push");
     else if (res.mode === "up-to-date" || res.mode === "empty-remote") toast(res.mode === "empty-remote" ? "The remote has no checkpoints yet" : "Already up to date");
@@ -242,7 +251,7 @@
       {#if !remote.hasToken}<div class="git-err" role="status">No token saved. Edit the remote and add one to push or pull.</div>{/if}
       <div class="git-actions">
         <button class="btn" data-hist="git-pull" disabled={Boolean(gitBusy)} onclick={() => gitAction("pull")}>{gitBusy === "pull" ? "Pulling…" : "Pull"}</button>
-        <button class="btn" data-hist="git-push" disabled={Boolean(gitBusy)} onclick={() => gitAction("push")}>{gitBusy === "push" ? "Pushing…" : "Push"}</button>
+        <button class="btn" data-hist="git-push" disabled={Boolean(gitBusy)} onclick={() => gitAction("push")}>{gitBusy === "push" ? pushPart || "Pushing…" : "Push"}</button>
       </div>
     {/if}
   </section>
