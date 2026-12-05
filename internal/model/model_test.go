@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -302,5 +303,44 @@ func TestMergeAndAnalyzeRootCss(t *testing.T) {
 	}
 	if !strings.Contains(rootcss.ToText(&pruned), ".card") {
 		t.Fatalf("ToText missing .card")
+	}
+}
+
+func TestNormalizeCommentPinTrail(t *testing.T) {
+	long := []any{}
+	for i := 0; i < 20; i++ {
+		long = append(long, fmt.Sprintf("n%02d", i))
+	}
+	comment := func(id, nodeID string, trail any) map[string]any {
+		return map[string]any{"id": id, "nodeId": nodeID, "pinTrail": trail, "messages": []any{map[string]any{"text": "hi"}}}
+	}
+	doc, err := NormalizeProject(map[string]any{
+		"rootId": "root",
+		"nodes":  map[string]any{"root": map[string]any{"id": "root", "name": "Main", "tag": "div", "children": []any{}}},
+		"comments": []any{
+			comment("c1", "b2", []any{"a1", "../x", 7, "b2"}),
+			comment("c2", "n19", long),
+			comment("c3", "b2", []any{"a1", "c9"}),
+			comment("c4", "b2", []any{"b2"}),
+			comment("c5", "b2", "a1,b2"),
+		},
+	}, NormalizeOptions{ID: "p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trails := map[string][]string{}
+	for _, c := range doc.Comments {
+		trails[c.ID] = c.PinTrail
+	}
+	if got := trails["c1"]; !slices.Equal(got, []string{"a1", "b2"}) {
+		t.Fatalf("c1: bad ids should be dropped, got %v", got)
+	}
+	if got := trails["c2"]; len(got) != types.MaxPinTrail || got[0] != "n04" || got[len(got)-1] != "n19" {
+		t.Fatalf("c2: should keep the newest %d, got %v", types.MaxPinTrail, got)
+	}
+	for _, id := range []string{"c3", "c4", "c5"} {
+		if trails[id] != nil {
+			t.Fatalf("%s: trail should be dropped, got %v", id, trails[id])
+		}
 	}
 }
