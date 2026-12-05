@@ -10,6 +10,8 @@ const (
 	engine = "WebKit"
 	// WKWebView snapshots only what is inside the view: Capture grows it to cover the clip first.
 	captureNeedsViewport = true
+	// WKWebView snapshots at any scale.
+	captureZooms = false
 )
 
 // The engine ships with the OS (and with the Wails app that links it).

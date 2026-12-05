@@ -3,6 +3,7 @@ package renderer
 import (
 	"context"
 	"encoding/json"
+	"image"
 )
 
 // Clip is a rectangle in CSS pixels, in document coordinates of the rendered page.
@@ -31,4 +32,10 @@ type Page interface {
 	Capture(ctx context.Context, clip Clip, scale float64) ([]byte, error)
 	// Close releases the page. The renderer opens a new one for the next job.
 	Close()
+}
+
+// ImageCapturer is a Page that can also return a capture as pixels, skipping the PNG.
+type ImageCapturer interface {
+	// CaptureImage is Capture, returning the image rather than a PNG of it.
+	CaptureImage(ctx context.Context, clip Clip, scale float64) (image.Image, error)
 }

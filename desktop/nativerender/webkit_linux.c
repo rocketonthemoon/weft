@@ -172,11 +172,6 @@ void weft_page_eval(void *page, uintptr_t id, const char *body) {
   post(do_eval, r);
 }
 
-static cairo_status_t png_write(void *closure, const unsigned char *data, unsigned int len) {
-  g_byte_array_append((GByteArray *)closure, data, len);
-  return CAIRO_STATUS_SUCCESS;
-}
-
 static void snapshot_done(GObject *src, GAsyncResult *res, gpointer data) {
   Req *r = data;
   GError *err = NULL;
@@ -190,21 +185,37 @@ static void snapshot_done(GObject *src, GAsyncResult *res, gpointer data) {
   int w = (int)lround(r->cw * r->scale), h = (int)lround(r->ch * r->scale);
   if (w < 1) w = 1;
   if (h < 1) h = 1;
-  // The snapshot is the whole document from its top-left corner; crop the clip out of it and scale it.
-  cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+  // The snapshot is the whole document from its top-left corner; crop the clip out of it, scaled, straight into
+  // the reply: a WeftRaw header and then the rows, premultiplied ARGB32 in native byte order. Go encodes the PNG,
+  // off this (the UI) thread.
+  size_t stride = (size_t)w * 4, len = sizeof(WeftRaw) + stride * (size_t)h;
+  unsigned char *buf = g_try_malloc0(len);
+  if (!buf) {
+    done(r->id, NULL, 0, "not enough memory for the capture", NULL);
+    cairo_surface_destroy(snap);
+    req_free(r);
+    return;
+  }
+  WeftRaw *hdr = (WeftRaw *)buf;
+  memcpy(hdr->magic, WEFT_RAW_MAGIC, 4);
+  hdr->width = w;
+  hdr->height = h;
+  cairo_surface_t *out = cairo_image_surface_create_for_data(buf + sizeof(WeftRaw), CAIRO_FORMAT_ARGB32, w, h, (int)stride);
   cairo_t *cr = cairo_create(out);
-  cairo_scale(cr, r->scale, r->scale);
+  if (r->scale != 1) cairo_scale(cr, r->scale, r->scale);
   cairo_set_source_surface(cr, snap, -r->x, -r->y);
-  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+  cairo_pattern_set_filter(cairo_get_source(cr), r->scale == 1 ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_GOOD);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
   cairo_paint(cr);
   cairo_destroy(cr);
-  GByteArray *png = g_byte_array_new();
-  cairo_status_t st = cairo_surface_write_to_png_stream(out, png_write, png);
-  if (st == CAIRO_STATUS_SUCCESS) done(r->id, png->data, (int)png->len, NULL, NULL);
-  else done(r->id, NULL, 0, cairo_status_to_string(st), NULL);
-  g_byte_array_unref(png);
+  cairo_surface_flush(out);
+  cairo_status_t st = cairo_surface_status(out);
   cairo_surface_destroy(out);
   cairo_surface_destroy(snap);
+  if (st != CAIRO_STATUS_SUCCESS) done(r->id, NULL, 0, cairo_status_to_string(st), NULL);
+  else if (len > G_MAXINT) done(r->id, NULL, 0, "the capture is too large", NULL);
+  else done(r->id, buf, (int)len, NULL, NULL);
+  g_free(buf);
   req_free(r);
 }
 
@@ -223,6 +234,24 @@ void weft_page_capture(void *page, uintptr_t id, double x, double y, double w, d
   r->ch = h;
   r->scale = scale;
   post(do_capture, r);
+}
+
+static gboolean do_set_zoom(gpointer data) {
+  Req *r = data;
+  if (crashed(r)) return G_SOURCE_REMOVE;
+  webkit_web_view_set_zoom_level(r->page->view, r->scale);
+  resize(r->page, r->w, r->h);
+  done(r->id, NULL, 0, NULL, NULL);
+  req_free(r);
+  return G_SOURCE_REMOVE;
+}
+
+void weft_page_set_zoom(void *page, uintptr_t id, double zoom, int width, int height) {
+  Req *r = req_new(id, page);
+  r->scale = zoom;
+  r->w = width;
+  r->h = height;
+  post(do_set_zoom, r);
 }
 
 static gboolean do_close(gpointer data) {

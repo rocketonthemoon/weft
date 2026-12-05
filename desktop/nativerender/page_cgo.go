@@ -9,10 +9,14 @@ package nativerender
 import "C"
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"math"
 	"sync"
 	"time"
@@ -168,6 +172,35 @@ func (pg *page) Eval(ctx context.Context, expression string) (json.RawMessage, e
 }
 
 func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) ([]byte, error) {
+	data, err := pg.capture(ctx, clip, scale)
+	if err != nil || !isRaw(data) {
+		return data, err
+	}
+	img, err := rawImage(data)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// CaptureImage is Capture without the PNG: the pixels as they come from the engine.
+func (pg *page) CaptureImage(ctx context.Context, clip renderer.Clip, scale float64) (image.Image, error) {
+	data, err := pg.capture(ctx, clip, scale)
+	if err != nil {
+		return nil, err
+	}
+	if isRaw(data) {
+		return rawImage(data)
+	}
+	return png.Decode(bytes.NewReader(data))
+}
+
+// capture returns clip at scale as the engine gives it: a PNG, or raw pixels (see rawImage).
+func (pg *page) capture(ctx context.Context, clip renderer.Clip, scale float64) ([]byte, error) {
 	if scale <= 0 {
 		scale = 1
 	}
@@ -181,6 +214,16 @@ func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) 
 		}
 		defer func() { _ = pg.SetViewport(context.WithoutCancel(ctx), w0, h0) }()
 	}
+	// Others snapshot at one device pixel per CSS pixel, and scaling that up blurs it: draw the page at the scale
+	// instead (zoomed, in a view as much larger, so the layout keeps its CSS size) and capture that.
+	if captureZooms && scale > 1 && pg.loaded && pg.fitsZoomed(ctx, scale) {
+		if err := pg.zoom(ctx, scale); err != nil {
+			return nil, err
+		}
+		defer func() { _ = pg.zoom(context.WithoutCancel(ctx), 1) }()
+		clip = renderer.Clip{X: clip.X * scale, Y: clip.Y * scale, Width: clip.Width * scale, Height: clip.Height * scale}
+		scale = 1
+	}
 	id, ch := newCall()
 	C.weft_page_capture(pg.p, C.uintptr_t(id), C.double(clip.X), C.double(clip.Y), C.double(clip.Width), C.double(clip.Height), C.double(scale))
 	r, err := wait(ctx, id, ch, 30*time.Second, "capturing the page")
@@ -189,6 +232,78 @@ func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) 
 	}
 	return r.data, nil
 }
+
+// The engine snapshots the whole document, so zoomed it must still fit a snapshot: Cairo's limit on a side
+// (32767 pixels), and a size that keeps the snapshot's memory in bounds (256 MB).
+const (
+	maxSnapshotSide   = 32000
+	maxSnapshotPixels = 64 << 20
+)
+
+// fitsZoomed reports whether the document, zoomed by zoom, fits a snapshot.
+func (pg *page) fitsZoomed(ctx context.Context, zoom float64) bool {
+	raw, err := pg.Eval(ctx, `[Math.max(innerWidth, document.documentElement.scrollWidth), Math.max(innerHeight, document.documentElement.scrollHeight)]`)
+	var size [2]float64
+	if err != nil || json.Unmarshal(raw, &size) != nil {
+		return false
+	}
+	w, h := size[0]*zoom, size[1]*zoom
+	return w <= maxSnapshotSide && h <= maxSnapshotSide && w*h <= maxSnapshotPixels
+}
+
+// zoom draws the page at zoom device pixels per CSS pixel, keeping its CSS viewport, and waits until it lays out so.
+func (pg *page) zoom(ctx context.Context, zoom float64) error {
+	id, ch := newCall()
+	C.weft_page_set_zoom(pg.p, C.uintptr_t(id), C.double(zoom), C.int(math.Round(float64(pg.w)*zoom)), C.int(math.Round(float64(pg.h)*zoom)))
+	if _, err := wait(ctx, id, ch, resizeTimeout, "zooming the web view"); err != nil {
+		return err
+	}
+	expr := fmt.Sprintf(`new Promise((r) => { const t0 = performance.now(); const f = () => (Math.abs(innerWidth - %d) <= 1 && Math.abs(innerHeight - %d) <= 1) || performance.now() - t0 > 1500 ? requestAnimationFrame(() => r(true)) : requestAnimationFrame(f); f(); })`, pg.w, pg.h)
+	_, err := pg.Eval(ctx, expr)
+	return err
+}
+
+func isRaw(data []byte) bool { return len(data) >= rawHeader && string(data[:4]) == C.WEFT_RAW_MAGIC }
+
+const rawHeader = int(unsafe.Sizeof(C.WeftRaw{}))
+
+// rawImage turns a raw capture (a WeftRaw header, then premultiplied ARGB32 rows) into an image.RGBA, which is
+// premultiplied too: only the byte order changes.
+func rawImage(data []byte) (*image.RGBA, error) {
+	w := int(int32(binary.NativeEndian.Uint32(data[4:])))
+	h := int(int32(binary.NativeEndian.Uint32(data[8:])))
+	px := data[rawHeader:]
+	if w <= 0 || h <= 0 || len(px) != w*h*4 {
+		return nil, fmt.Errorf("capture: %d bytes of pixels for %d×%d", len(px), w, h)
+	}
+	// Split across cores: a large capture is tens of millions of pixels.
+	var wg sync.WaitGroup
+	const chunk = 1 << 20 // pixels
+	for start := 0; start < len(px); start += chunk * 4 {
+		wg.Add(1)
+		go func(p []byte) {
+			defer wg.Done()
+			argbToRGBA(p)
+		}(px[start:min(len(px), start+chunk*4)])
+	}
+	wg.Wait()
+	return &image.RGBA{Pix: px, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, nil
+}
+
+// argbToRGBA reorders native-endian ARGB32 words into R, G, B, A bytes in place.
+func argbToRGBA(px []byte) {
+	if littleEndian { // the bytes are B, G, R, A
+		for i := 0; i+3 < len(px); i += 4 {
+			px[i], px[i+2] = px[i+2], px[i]
+		}
+		return
+	}
+	for i := 0; i+3 < len(px); i += 4 { // A, R, G, B
+		px[i], px[i+1], px[i+2], px[i+3] = px[i+1], px[i+2], px[i+3], px[i]
+	}
+}
+
+var littleEndian = binary.NativeEndian.Uint16([]byte{1, 0}) == 1
 
 func (pg *page) Close() {
 	if pg.p != nil {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"math"
 	"net/http"
@@ -153,11 +154,15 @@ type ScreenshotOpts struct {
 	Viewport        *Viewport
 	// Fast trades PNG size for speed where the engine supports it: see ScreenshotResult.FastPNG.
 	Fast bool
+	// Image asks for ScreenshotResult.Image instead of a PNG where the engine can give one, to skip encoding a
+	// PNG that the caller would only decode again.
+	Image bool
 }
 
 // ScreenshotResult contains the rendered PNG bytes, pixel dimensions, effective scale, and optional audit diagnostics.
 type ScreenshotResult struct {
 	PNG         []byte         `json:"-"`
+	Image       image.Image    `json:"-"` // set instead of PNG when ScreenshotOpts.Image asked for it and the engine can
 	FastPNG     bool           `json:"-"` // PNG is lightly compressed (ScreenshotOpts.Fast): worth recompressing to keep
 	Width       int            `json:"width"`
 	Height      int            `json:"height"`
@@ -1089,7 +1094,18 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 			scale = math.Min(scale, maxSize/dimMax)
 		}
 
-		pngBytes, fastUsed, err := r.capture(ctx, Clip{X: clip.X, Y: clip.Y, Width: clip.W, Height: clip.H}, scale, opts.Fast)
+		var (
+			pngBytes []byte
+			img      image.Image
+			fastUsed bool
+			err      error
+		)
+		shotClip := Clip{X: clip.X, Y: clip.Y, Width: clip.W, Height: clip.H}
+		if ic, ok := r.openPage().(ImageCapturer); ok && opts.Image {
+			img, err = ic.CaptureImage(ctx, shotClip, scale)
+		} else {
+			pngBytes, fastUsed, err = r.capture(ctx, shotClip, scale, opts.Fast)
+		}
 		if err != nil {
 			return err
 		}
@@ -1113,6 +1129,7 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 
 		out = ScreenshotResult{
 			PNG:         pngBytes,
+			Image:       img,
 			FastPNG:     fastUsed,
 			Width:       int(math.Round(clip.W * scale)),
 			Height:      int(math.Round(clip.H * scale)),

@@ -30,12 +30,14 @@ func TestMain(m *testing.M) {
 	os.Exit(RunLoop(m.Run))
 }
 
-// A page with a red 100×50 box at (10, 20) on white, and a blue box below the 200×100 viewport.
+// A page with a red 100×50 box at (10, 20) on white, a black 1px line at y 60 from x 130 to 180, and a blue box
+// below the 200×100 viewport.
 const testHTML = `<!doctype html><html><head><style>
 html,body{margin:0;background:#fff}
 #red{position:absolute;left:10px;top:20px;width:100px;height:50px;background:#ff0000}
 #blue{position:absolute;left:0;top:150px;width:40px;height:40px;background:#0000ff}
-</style></head><body><div id="red"></div><div id="blue"></div></body></html>`
+#line{position:absolute;left:130px;top:60px;width:50px;height:1px;background:#000}
+</style></head><body><div id="red"></div><div id="blue"></div><div id="line"></div></body></html>`
 
 func openTestPage(t *testing.T) (renderer.Page, string) {
 	t.Helper()
@@ -179,6 +181,56 @@ func TestCapture(t *testing.T) {
 	evalJSON(t, pg, `[innerWidth, innerHeight]`, &size)
 	if size != [2]int{200, 100} {
 		t.Fatalf("viewport after a capture beyond it = %v, want it restored to [200 100]", size)
+	}
+}
+
+// A capture at 2× draws the page at 2×, not 1× scaled up: a 1px line is two rows of solid black, with no gray
+// rows around it from interpolation.
+func TestCaptureScaleIsSharp(t *testing.T) {
+	pg, _ := openTestPage(t)
+	ctx := context.Background()
+	shot, err := pg.Capture(ctx, renderer.Clip{X: 120, Y: 50, Width: 70, Height: 20}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := decodePNG(t, shot)
+	if b := img.Bounds(); b.Dx() != 140 || b.Dy() != 40 {
+		t.Fatalf("PNG is %v, want 140×40", b)
+	}
+	for y := 16; y < 24; y++ {
+		want := uint8(255)
+		if y == 20 || y == 21 {
+			want = 0
+		}
+		if c := img.At(60, y); !near(c, want, want, want) {
+			t.Fatalf("row %d at 2x = %v, want %d: the 1px line at y 60 should be rows 20 and 21 exactly", y, c, want)
+		}
+	}
+	var size [2]int
+	evalJSON(t, pg, `[innerWidth, innerHeight]`, &size)
+	if size != [2]int{200, 100} {
+		t.Fatalf("viewport after a 2x capture = %v, want [200 100]", size)
+	}
+	// A document too tall to snapshot zoomed is captured at 1× and scaled up instead.
+	evalJSON(t, pg, `(document.body.style.height = "20000px", true)`, new(bool))
+	if shot, err = pg.Capture(ctx, renderer.Clip{X: 0, Y: 150, Width: 40, Height: 40}, 2); err != nil {
+		t.Fatalf("2x capture of a 20000px document: %v", err)
+	}
+	if img := decodePNG(t, shot); img.Bounds().Dx() != 80 || !near(img.At(40, 40), 0, 0, 255) {
+		t.Fatalf("2x capture of a tall document = %v, centre %v; want 80×80 blue", img.Bounds(), img.At(40, 40))
+	}
+	evalJSON(t, pg, `(document.body.style.height = "", true)`, new(bool))
+
+	if im, ok := pg.(interface {
+		CaptureImage(context.Context, renderer.Clip, float64) (image.Image, error)
+	}); ok {
+		raw, err := im.CaptureImage(ctx, renderer.Clip{X: 10, Y: 20, Width: 100, Height: 50}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := raw.Bounds(); b.Dx() != 100 || b.Dy() != 50 || !near(raw.At(50, 25), 255, 0, 0) {
+			t.Fatalf("CaptureImage = %v, centre %v; want 100×50 red", b, raw.At(50, 25))
+		}
 	}
 }
 
