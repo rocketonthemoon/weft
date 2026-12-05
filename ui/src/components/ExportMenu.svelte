@@ -9,6 +9,8 @@
   let m = $state.raw(((null) as ReturnType<typeof import("../lib/bridge.svelte.ts").weft["exportMenu"]>));
   let zipFmt = $state("html");
   let pngScale = $state(2);
+  let scope = $state("page");
+  const project = $derived(Boolean(m?.frames.scopes) && scope === "project");
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 
   const NUM = /^-?\d+(?:\.\d+)?$/;
@@ -36,7 +38,7 @@
 
   function run(act: string) {
     weft.closeExportMenu();
-    weft.exportAction(act, zipFmt, pngScale);
+    weft.exportAction(act, zipFmt, pngScale, project ? "project" : "page");
   }
 </script>
 
@@ -59,13 +61,18 @@
     </div>
   </section>
   <section class="exp-scope">
-    <div class="exp-scope-h"><strong>Image</strong><span class="exp-meta">{m.frames.label}</span></div>
+    <div class="exp-scope-h"><strong>Image</strong><span class="exp-meta">{project ? m.frames.projectLabel : m.frames.label}</span></div>
+    {#if m.frames.scopes}
+      <div class="seg" role="group" aria-label="Export scope">
+        {#each [["page", "This page"], ["project", "All pages"]] as [v, label] (v)}<button type="button" data-exp-scope={v} class={scope === v ? "on" : ""} aria-pressed={scope === v} onclick={() => (scope = v)}>{label}</button>{/each}
+      </div>
+    {/if}
     <div class="seg" role="group" aria-label="PNG scale">
       {#each [1, 2, 3] as sc (sc)}<button type="button" data-exp-scale={sc} class={pngScale === sc ? "on" : ""} aria-pressed={pngScale === sc} onclick={() => (pngScale = sc)}>{sc}×</button>{/each}
     </div>
     <div class="btnrow">
-      <button type="button" class="btn" data-exp="download-png" disabled={!m.frames.count} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PNG{m.frames.count > 1 ? "s" : ""}</button>
-      <button type="button" class="btn" data-exp="download-pdf" disabled={!m.frames.count} title="One PDF, a page per artboard" onclick={() => run("download-pdf")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PDF</button>
+      <button type="button" class="btn" data-exp="download-png" disabled={!(project ? m.frames.projectCount : m.frames.count)} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PNG{(project ? m.frames.projectCount : m.frames.count) > 1 ? "s" : ""}</button>
+      <button type="button" class="btn" data-exp="download-pdf" disabled={!(project ? m.frames.projectCount : m.frames.count)} title="One PDF, a page per artboard" onclick={() => run("download-pdf")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PDF</button>
     </div>
   </section>
   <section class="exp-scope subtle">

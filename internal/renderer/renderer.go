@@ -151,11 +151,14 @@ type ScreenshotOpts struct {
 	CheckContrast   bool
 	CheckTapTargets *bool
 	Viewport        *Viewport
+	// Fast trades PNG size for speed where the engine supports it: see ScreenshotResult.FastPNG.
+	Fast bool
 }
 
 // ScreenshotResult contains the rendered PNG bytes, pixel dimensions, effective scale, and optional audit diagnostics.
 type ScreenshotResult struct {
 	PNG         []byte         `json:"-"`
+	FastPNG     bool           `json:"-"` // PNG is lightly compressed (ScreenshotOpts.Fast): worth recompressing to keep
 	Width       int            `json:"width"`
 	Height      int            `json:"height"`
 	Scale       float64        `json:"scale"`
@@ -868,12 +871,17 @@ func (r *Renderer) navigate(ctx context.Context, url string) error {
 	return nil
 }
 
-func (r *Renderer) capture(ctx context.Context, clip Clip, scale float64) ([]byte, error) {
+// capture returns a PNG of clip. With fast, headless Chrome compresses it lightly (about twice as fast, about four
+// times as large); fastUsed reports whether it did, so the caller can recompress it off the render path. Other page
+// engines ignore fast.
+func (r *Renderer) capture(ctx context.Context, clip Clip, scale float64, fast bool) (png []byte, fastUsed bool, err error) {
 	if pg := r.openPage(); pg != nil {
-		return pg.Capture(ctx, clip, scale)
+		png, err = pg.Capture(ctx, clip, scale)
+		return png, false, err
 	}
 	rawShot, err := r.send(ctx, "Page.captureScreenshot", map[string]any{
 		"format":                "png",
+		"optimizeForSpeed":      fast,
 		"captureBeyondViewport": true,
 		"clip": map[string]any{
 			"x":      clip.X,
@@ -884,15 +892,16 @@ func (r *Renderer) capture(ctx context.Context, clip Clip, scale float64) ([]byt
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var shotData struct {
 		Data string `json:"data"`
 	}
 	if err := json.Unmarshal(rawShot, &shotData); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return base64.StdEncoding.DecodeString(shotData.Data)
+	png, err = base64.StdEncoding.DecodeString(shotData.Data)
+	return png, fast, err
 }
 
 type loadOpts struct {
@@ -1080,7 +1089,7 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 			scale = math.Min(scale, maxSize/dimMax)
 		}
 
-		pngBytes, err := r.capture(ctx, Clip{X: clip.X, Y: clip.Y, Width: clip.W, Height: clip.H}, scale)
+		pngBytes, fastUsed, err := r.capture(ctx, Clip{X: clip.X, Y: clip.Y, Width: clip.W, Height: clip.H}, scale, opts.Fast)
 		if err != nil {
 			return err
 		}
@@ -1104,6 +1113,7 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 
 		out = ScreenshotResult{
 			PNG:         pngBytes,
+			FastPNG:     fastUsed,
 			Width:       int(math.Round(clip.W * scale)),
 			Height:      int(math.Round(clip.H * scale)),
 			Scale:       math.Round(scale*1000) / 1000,

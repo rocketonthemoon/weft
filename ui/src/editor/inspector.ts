@@ -277,40 +277,66 @@ async function downloadZipNow(projectId = ed.S?.id, format = "html") {
   await downloadFrom(`/api/export/zip?${new URLSearchParams({ projectId, format })}`, "project.zip");
 }
 
-// Exports layers as PNG at scale (every artboard on the page when ids is empty): one .png, or a .zip for several.
+// Long exports report progress as "export" server events; only the export this tab started (its token) is shown.
+let exportToken = "";
+function newExportToken() {
+  exportToken = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  return exportToken;
+}
+export function exportProgress(d: { token?: string, done?: number, total?: number } | null) {
+  if (!d || !exportToken || d.token !== exportToken || !d.total || d.total < 2) return;
+  const done = d.done ?? 0;
+  toast(done < d.total ? `Rendering ${done + 1} of ${d.total}…` : "Packing the export…", { ms: 120_000 });
+}
+
+// Exports layers as PNG at scale: ids, or with none the current page's artboards (scope "project": every page's).
+// One .png, or a .zip for several.
 export const downloadPng = once(downloadPngNow);
-async function downloadPngNow(ids: string[], scale = 1) {
+async function downloadPngNow(ids: string[], scale = 1, scope = "page") {
+  const progress = newExportToken();
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPNG) {
     try {
-      const savedPath = await window.go.main.DesktopApp.SaveFramesPNG(ids, scale);
+      const savedPath = await window.go.main.DesktopApp.SaveFramesPNG(ids, scale, scope, progress);
       if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.png"}`);
     } catch (err) {
       toast(errMsg(err));
+    } finally {
+      exportToken = "";
     }
     return;
   }
   const q = new URLSearchParams({ scale: String(scale) });
   if (ids.length) q.set("ids", ids.join(","));
-  toast(ids.length > 1 || !ids.length ? "Rendering PNGs…" : "Rendering PNG…");
+  else if (scope === "project") q.set("scope", scope);
+  q.set("progress", progress);
+  toast(ids.length === 1 ? "Rendering PNG…" : "Rendering PNGs…", { ms: 120_000 });
   await downloadFrom(`/api/export/png?${q}`, "export.png");
+  exportToken = "";
 }
 
-// Prints the artboards of ids (the page's artboards when empty) to one PDF, a page per artboard.
+// Prints artboards to one PDF, a page per artboard: those of ids, or with none the current page's (scope "project":
+// every page's, in page order).
 export const downloadPdf = once(downloadPdfNow);
-async function downloadPdfNow(ids: string[]) {
+async function downloadPdfNow(ids: string[], scope = "page") {
+  const progress = newExportToken();
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPDF) {
     try {
-      const savedPath = await window.go.main.DesktopApp.SaveFramesPDF(ids);
+      const savedPath = await window.go.main.DesktopApp.SaveFramesPDF(ids, scope, progress);
       if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.pdf"}`);
     } catch (err) {
       toast(errMsg(err));
+    } finally {
+      exportToken = "";
     }
     return;
   }
   const q = new URLSearchParams();
   if (ids.length) q.set("ids", ids.join(","));
-  toast("Rendering PDF…");
+  else if (scope === "project") q.set("scope", scope);
+  q.set("progress", progress);
+  toast("Rendering PDF…", { ms: 120_000 });
   await downloadFrom(`/api/export/pdf?${q}`, "export.pdf");
+  exportToken = "";
 }
 
 // Fetches url and saves the response as a download, named by its Content-Disposition (else fallbackName). A note
