@@ -285,6 +285,8 @@ type Manager struct {
 
 	pcMu           sync.Mutex
 	pendingCommits map[string]*pendingCommit
+	commitQueue    []commitJob // checkpoints waiting to be committed, oldest first; guarded by pcMu
+	committing     bool        // a goroutine is draining commitQueue; guarded by pcMu
 
 	actMu       sync.Mutex
 	actTimer    *time.Timer
@@ -944,55 +946,139 @@ func (m *Manager) MakeCheckpointEntry(name string, auto bool, kind string, doc *
 	}
 }
 
+// commitJob is one checkpoint waiting in the commit queue.
+type commitJob struct {
+	projectID string
+	cp        *types.Checkpoint
+	cpVal     types.Checkpoint
+	snap      checkpoint.Snapshot
+	repo      *checkpoint.Repo
+	pc        *pendingCommit
+	ch        chan string
+}
+
 // CommitCheckpoint commits doc's snapshot to projectID's git repo asynchronously, updating cp.Commit and auto-pushing if configured.
+// Commits run one at a time, in the order they were asked for, so a burst of checkpoints lands on the branch in
+// order and holds one snapshot each (sharing unchanged layers with the published document) instead of a
+// goroutine and a deep copy each, all racing for the repo lock.
 func (m *Manager) CommitCheckpoint(projectID string, cp *types.Checkpoint, doc *types.Doc) <-chan string {
 	ch := make(chan string, 1)
 	if cp == nil || m.deps.RepoOf == nil {
 		close(ch)
 		return ch
 	}
-	cpVal := *cp
-	snap := CloneSnapshot(doc)
-	repo := m.deps.RepoOf(projectID)
-
-	pc := &pendingCommit{done: make(chan struct{})}
-	m.pcMu.Lock()
-	m.pendingCommits[cpVal.ID] = pc
-	m.pcMu.Unlock()
+	job := commitJob{projectID: projectID, cp: cp, cpVal: *cp, snap: m.snapshotOf(doc), repo: m.deps.RepoOf(projectID),
+		pc: &pendingCommit{done: make(chan struct{})}, ch: ch}
 
 	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer func() {
-			close(pc.done)
-			m.pcMu.Lock()
-			delete(m.pendingCommits, cpVal.ID)
-			m.pcMu.Unlock()
-			close(ch)
-		}()
+	m.pcMu.Lock()
+	m.pendingCommits[job.cpVal.ID] = job.pc
+	m.commitQueue = append(m.commitQueue, job)
+	start := !m.committing
+	m.committing = true
+	m.pcMu.Unlock()
+	if start {
+		go m.runCommitQueue()
+	}
+	return ch
+}
 
-		oid, err := repo.Commit(cpVal, snap)
-		pc.oid = oid
-		pc.err = err
-		if err != nil {
+// runCommitQueue commits queued checkpoints in order until the queue is empty.
+func (m *Manager) runCommitQueue() {
+	for {
+		m.pcMu.Lock()
+		if len(m.commitQueue) == 0 {
+			m.committing = false
+			m.commitQueue = nil
+			m.pcMu.Unlock()
 			return
 		}
-		m.mu.Lock()
-		cp.Commit = &oid
-		for i := range m.projectCheckpoints {
-			if m.projectCheckpoints[i].ID == cpVal.ID {
-				o := oid
-				m.projectCheckpoints[i].Commit = &o
-			}
-		}
-		m.mu.Unlock()
+		job := m.commitQueue[0]
+		m.commitQueue[0] = commitJob{}
+		m.commitQueue = m.commitQueue[1:]
+		m.pcMu.Unlock()
+		m.commitOne(job)
+	}
+}
 
-		ch <- oid
-		m.SendHistory()
-		m.autoPush(projectID)
+func (m *Manager) commitOne(job commitJob) {
+	defer m.wg.Done()
+	defer func() {
+		close(job.pc.done)
+		m.pcMu.Lock()
+		delete(m.pendingCommits, job.cpVal.ID)
+		m.pcMu.Unlock()
+		close(job.ch)
 	}()
 
-	return ch
+	oid, err := job.repo.Commit(job.cpVal, job.snap)
+	job.pc.oid = oid
+	job.pc.err = err
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	job.cp.Commit = &oid
+	for i := range m.projectCheckpoints {
+		if m.projectCheckpoints[i].ID == job.cpVal.ID {
+			o := oid
+			m.projectCheckpoints[i].Commit = &o
+		}
+	}
+	m.mu.Unlock()
+
+	job.ch <- oid
+	m.SendHistory()
+
+	// A push sends everything up to the branch head, so in a burst only the last commit of a project needs one;
+	// it runs beside the queue so a slow remote doesn't hold up the commits behind it.
+	m.pcMu.Lock()
+	more := slices.ContainsFunc(m.commitQueue, func(j commitJob) bool { return j.projectID == job.projectID })
+	m.pcMu.Unlock()
+	if !more {
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.autoPush(job.projectID)
+		}()
+	}
+}
+
+// snapshotOf returns what to commit for doc. When doc is the live document and the published read-only snapshot
+// is of the same state, that snapshot is used as it is: it is immutable and shares unchanged layers with the
+// snapshots before it, so the commit needs no deep copy and the repo can reuse the encoding of every layer the
+// previous commit had. Anything else is deep-copied, as before.
+func (m *Manager) snapshotOf(doc *types.Doc) checkpoint.Snapshot {
+	if doc != nil && m.deps.GetStateSnapshot != nil {
+		if pub := m.deps.GetStateSnapshot(); samePublishedState(pub, doc) {
+			snap := checkpoint.DocToSnapshot(pub)
+			snap.Immutable = true
+			return snap
+		}
+	}
+	return CloneSnapshot(doc)
+}
+
+// samePublishedState reports whether pub is a snapshot of doc as it is now. Every change to the layers, root CSS,
+// icons and components goes through a history step, which bumps Version and republishes; the name, pages and
+// root are compared too, and the layer ids, as a cheap guard against a change that skipped publishing.
+func samePublishedState(pub, doc *types.Doc) bool {
+	if pub == doc && pub != nil {
+		return true
+	}
+	if pub == nil || pub.ID != doc.ID || pub.Version != doc.Version || pub.Name != doc.Name ||
+		pub.RootID != doc.RootID || len(pub.Nodes) != len(doc.Nodes) || len(pub.Pages) != len(doc.Pages) {
+		return false
+	}
+	if !slices.Equal(pub.Pages, doc.Pages) {
+		return false
+	}
+	for id, n := range doc.Nodes {
+		if (n == nil) != (pub.Nodes[id] == nil) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) currentHistoryIDLocked() *string {
