@@ -104,6 +104,11 @@ func mcpToolDetail(toolName string, args map[string]any) string {
 		if f, _ := args["format"].(string); f != "" {
 			return f
 		}
+	case "export_frames":
+		if f, _ := args["format"].(string); f != "" {
+			return f
+		}
+		return "png"
 	}
 	return ""
 }
