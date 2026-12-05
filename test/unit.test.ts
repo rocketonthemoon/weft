@@ -43,6 +43,19 @@ test("ui time: stamp shows the date for steps that aren't from today", async () 
   assert.equal(fullStamp(undefined), "");
 });
 
+test("ui time: the shared formatters print exactly what toLocale*String does", async () => {
+  const { clock, stamp, fullStamp } = await import("../ui/src/editor/time.ts");
+  const now = new Date(2026, 10, 28, 12, 0, 0);
+  for (const d of [new Date(2026, 10, 28, 0, 5, 9), new Date(2026, 10, 28, 23, 59, 59), new Date(2026, 0, 2, 13, 7), new Date(2019, 6, 4, 8, 30)]) {
+    const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    assert.equal(clock(d), t);
+    assert.equal(fullStamp(d), d.toLocaleString([], { dateStyle: "medium", timeStyle: "medium", hour12: false }));
+    const sameDay = d.toDateString() === now.toDateString();
+    const day = d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+    assert.equal(stamp(d, now), sameDay ? t : `${day} ${t}`);
+  }
+});
+
 test("auto-alignment math: page-center priority, sibling edges, equal gaps, hysteresis, bypass, resize & align/distribute", async () => {
   const { computeSnapGuides, computeDistanceGuides, computeAlignUpdates } = await import("../ui/src/editor/align.ts");
   const parentRect = { x: 0, y: 0, w: 400, h: 600 };

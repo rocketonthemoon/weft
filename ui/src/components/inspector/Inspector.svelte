@@ -13,15 +13,21 @@
   let forced = $state(0);
   const host = (document.getElementById("inspector") as HTMLElement);
 
-  weft.events.addEventListener("inspector", (e) => {
-    const scroll = host.scrollTop;
-    m = weft.inspectorModel();
-    if (((e as CustomEvent)).detail?.force) forced += 1;
-    flushSync();
-    host.scrollTop = scroll;
-  });
   // A fresh set of fields for each selected layer and for each forced render; otherwise fields update in place.
-  const key = $derived(`${forced}:${m?.multi ? "multi" : m?.node?.id ?? "page"}`);
+  const keyOf = (model: typeof m, f: number) => `${f}:${model?.multi ? "multi" : model?.node?.id ?? "page"}`;
+  const key = $derived(keyOf(m, forced));
+  weft.events.addEventListener("inspector", (e) => {
+    const next = weft.inspectorModel();
+    const nextForced = forced + (((e as CustomEvent)).detail?.force ? 1 : 0);
+    // Only a fresh set of fields can lose the scroll position. Reading scrollTop forces a layout of the whole
+    // window (the canvas included), so the in-place update after every edit skips it.
+    const fresh = keyOf(next, nextForced) !== key;
+    const scroll = fresh ? host.scrollTop : 0;
+    m = next;
+    forced = nextForced;
+    flushSync();
+    if (fresh) host.scrollTop = scroll;
+  });
   function click(e: MouseEvent) {
     const b = (e.target as HTMLElement).closest("[data-action]");
     if (b instanceof HTMLElement) weft.inspectorAction(b);

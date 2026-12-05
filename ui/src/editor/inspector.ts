@@ -15,7 +15,7 @@ import { fontStack, uploadFonts } from "./fonts.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
 import { confirmAction, promptText } from "./modals.ts";
 import { openNewComment } from "./comments.ts";
-import type { Layer } from "../lib/types.ts";
+import type { Doc, Layer } from "../lib/types.ts";
 
 
 // The inspector's fields are rendered by ui/src/components/inspector/*.svelte (same data-* attributes as before);
@@ -38,10 +38,20 @@ export function rightHeadModel() {
   const n = ed.sel && S.nodes[ed.sel];
   if (n) return { kind: n.parentId === S.rootId ? "artboard" : "layer", name: n.name, pill: n.parentId === S.rootId ? "AB" : n.tag.toUpperCase(), agent: ed.agentNodes.some((a) => a.id === n.id) };
   const root = S.nodes[S.rootId];
+  return { kind: "page", name: root.name, artboards: root.children.length, layers: pageLayerCount(S) };
+}
+// The page's layer count, counted once per document version: the header re-renders on every presence event too
+// (twice per agent edit), and counting walks every layer on the page.
+let layerCountKey: { nodes: Doc["nodes"], rootId: string, version: number } | null = null;
+let layerCount = 0;
+function pageLayerCount(S: Doc) {
+  if (layerCountKey && layerCountKey.nodes === S.nodes && layerCountKey.rootId === S.rootId && layerCountKey.version === S.version) return layerCount;
   let layers = 0;
   const count = (id: string) => { layers += 1; (S.nodes[id]?.children || []).forEach(count); };
-  root.children.forEach(count);
-  return { kind: "page", name: root.name, artboards: root.children.length, layers };
+  S.nodes[S.rootId].children.forEach(count);
+  layerCountKey = { nodes: S.nodes, rootId: S.rootId, version: S.version };
+  layerCount = layers;
+  return layers;
 }
 export function renderRightHead() {
   window.weft.events.dispatchEvent(new Event("right-head"));

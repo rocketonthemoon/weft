@@ -1801,6 +1801,41 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`Storage.prototype.setItem = window.__set; document.getElementById("snap-btn").click(); true`);
   });
 
+  await t.test("the page header counts layers live, and agent edits don't move the inspector's scroll", async () => {
+    await synced();
+    await ui.evalJs("select(null)");
+    const pageLayers = async () => {
+      const st = await state();
+      let n = 0;
+      const walk = (id) => { n += 1; for (const c of st.nodes[id]?.children || []) walk(c); };
+      for (const c of st.nodes[st.rootId].children) walk(c);
+      return n;
+    };
+    const headerCount = () => ui.evalJs(`Number(document.querySelector("#right-head .right-meta")?.textContent.match(/([\\d,]+) layers?$/)?.[1].replace(/,/g, ""))`);
+    await waitFor(async () => (await headerCount()) === (await pageLayers()), "header shows the page's layer count");
+
+    const ab = await mcp(B, "create_artboard", { name: "Count", width: 400, height: 300, x: 4000, y: 0 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<div><p>One</p><p>Two</p><button>Three</button></div>` });
+    await waitFor(async () => (await headerCount()) === (await pageLayers()), "header counts the agent's new layers");
+    const withNew = await headerCount();
+    await ui.key("z", 2);
+    await waitFor(async () => { const c = await headerCount(); return c < withNew && c === (await pageLayers()); }, "header follows undo");
+    await ui.key("z", 10);
+    await waitFor(async () => (await headerCount()) === withNew, "and redo");
+
+    // Scroll the inspector down on a layer, then let an agent edit that layer: the fields update in place and
+    // stay where the user scrolled.
+    const p = (await nodes()).find((n) => n.tag === "p" && n.text === "Two");
+    await pick(p.id);
+    const scrolled = await ui.evalJs(`(() => { const h = document.getElementById("inspector"); h.scrollTop = 1e6; return h.scrollTop; })()`);
+    assert.ok(scrolled > 0, "the inspector scrolls");
+    for (const color of ["#112233", "#445566", "#778899"]) {
+      await mcp(B, "update_styles", { updates: [{ nodeIds: [p.id], styles: { color } }] });
+      await synced();
+      assert.equal(await ui.evalJs(`document.getElementById("inspector").scrollTop`), scrolled, `scroll kept after the agent set ${color}`);
+    }
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);
