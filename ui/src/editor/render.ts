@@ -381,6 +381,15 @@ export function scheduleOverlay() {
   });
 }
 
+// requestOverlay updates the overlay in the next frame, once however many times it is asked: presence arrives
+// two or three times per agent edit, and measuring the overlay forces a layout of the whole canvas each time
+// (in WebKit, up to tens of ms). A pending render updates the overlay itself; any direct update satisfies it.
+let overlayRequest = 0;
+export function requestOverlay() {
+  if (overlayRequest || renderFrame) return;
+  overlayRequest = requestAnimationFrame(() => { overlayRequest = 0; updateOverlay(); });
+}
+
 export function updateHoverBox() {
   hoverDirty = false;
   const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
@@ -502,6 +511,7 @@ let lastCtxSig: string | null = null;
 // over as window.weft.overlay, and still places the selection and hover boxes and the context bar itself.
 export function updateOverlay() {
   const S = ed.S;
+  if (overlayRequest) { cancelAnimationFrame(overlayRequest); overlayRequest = 0; }
   if (!S || !window.weft) return;
   overlayDirty = false;
   hoverDirty = false;

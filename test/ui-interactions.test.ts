@@ -1132,6 +1132,34 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await callAsAgent("agent-reader", "Reviewer", "finish_working_on_nodes", {});
   });
 
+  await t.test("presence updates measure the overlay once per frame, not once per event", async () => {
+    await ui.evalJs(`window.__presenceTap = (e) => { try { window.__lastPresence = JSON.parse(e.data); } catch {} }, eventSource.addEventListener("presence", window.__presenceTap), true`);
+    const res = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Presence Target" style="position:absolute;left:24px;top:480px;width:80px;height:30px">p</div>` });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#agents .agent-ab-ring")) && Boolean(window.__lastPresence?.agents?.length)`), "the agent's artboard ring");
+    const live = await ui.evalJs(`(eventSource.removeEventListener("presence", window.__presenceTap), window.__lastPresence)`);
+    assert.ok(live.agents.length, "the agent has a cursor");
+    // A burst of presence events (an agent edit sends two or three) must not force a layout per event: count
+    // getBoundingClientRect calls while they are handled, then check the overlay caught up in the next frame.
+    const run = (payload) => ui.evalJs(`(async () => {
+      let calls = 0;
+      const orig = Element.prototype.getBoundingClientRect;
+      Element.prototype.getBoundingClientRect = function () { calls++; return orig.call(this); };
+      try { for (let i = 0; i < 20; i++) eventSource.dispatchEvent(new MessageEvent("presence", { data: JSON.stringify(${JSON.stringify(payload)}) })); }
+      finally { Element.prototype.getBoundingClientRect = orig; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return { calls, ring: Boolean(document.querySelector("#agents .agent-ab-ring")) };
+    })()`);
+    const cleared = await run({ nodes: [], agents: [], active: [], pending: [] });
+    assert.equal(cleared.calls, 0, "no layout reads while the events are handled");
+    assert.equal(cleared.ring, false, "the overlay dropped the ring in the next frame");
+    const back = await run(live);
+    assert.equal(back.calls, 0);
+    assert.equal(back.ring, true, "and showed it again for the live presence");
+    await mcp(B, "delete_nodes", { nodeIds: [res.created[0].id] });
+    await mcp(B, "finish_working_on_nodes", {});
+    await synced();
+  });
+
   await t.test("comments: create, MCP readAt/reply with linked step, draft preservation, resolve toggle and orphan restore", async () => {
     const boxRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Comment Target" style="position:absolute;left:30px;top:420px;width:140px;height:48px">commentable</div>` });
     const cidNode = boxRes.created[0].id;
