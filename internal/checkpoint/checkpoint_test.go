@@ -374,3 +374,23 @@ func TestRemotePushPullMergeAndAuth(t *testing.T) {
 		t.Fatalf("remote fsck failed: %v\n%s", err, string(out))
 	}
 }
+
+// A project with no layers commits no .weft/layers folder (git keeps no empty folders); Read still restores it.
+func TestReadCommitWithNoLayers(t *testing.T) {
+	tmp := t.TempDir()
+	repo := NewRepo(filepath.Join(tmp, "proj.git"), filepath.Join(tmp, "proj.remote.json"))
+	doc := model.EmptyProject("p1", "Empty")
+	snap := DocToSnapshot(&doc)
+	snap.Nodes = map[string]*types.Layer{}
+	oid, err := repo.Commit(types.Checkpoint{ID: "cp01", Name: "Empty", Kind: "manual", At: "2026-02-01T10:00:00.000Z"}, snap)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	got, err := repo.Read(oid)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got.Name != "Empty" || len(got.Nodes) != 0 || len(got.Pages) != len(doc.Pages) {
+		t.Fatalf("read back %q with %d layers and %d pages", got.Name, len(got.Nodes), len(got.Pages))
+	}
+}

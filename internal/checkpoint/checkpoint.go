@@ -944,14 +944,20 @@ func (r *Repo) Read(commitOID string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	// Format 2 keeps the design data in .weft/; older commits have weft.json and nodes/ at the top.
+	// A format-2 commit of a project with no layers has no .weft/layers folder (git keeps no empty folders).
+	var nodesEntry *object.TreeEntry
 	docEntry, err := tree.FindEntry(dataDir + "/" + dataDocFile)
-	nodesEntry, err2 := tree.FindEntry(dataDir + "/" + dataLayersDir)
-	if err != nil || err2 != nil || docEntry == nil || nodesEntry == nil {
+	if err == nil && docEntry != nil {
+		if e, err := tree.FindEntry(dataDir + "/" + dataLayersDir); err == nil {
+			nodesEntry = e
+		}
+	} else {
 		docEntry, err = tree.FindEntry(legacyDocFile)
+		var err2 error
 		nodesEntry, err2 = tree.FindEntry(legacyLayersDir)
-	}
-	if err != nil || err2 != nil || docEntry == nil || nodesEntry == nil {
-		return Snapshot{}, NewGitError(422, "This checkpoint commit is not a weft snapshot")
+		if err != nil || err2 != nil || docEntry == nil || nodesEntry == nil {
+			return Snapshot{}, NewGitError(422, "This checkpoint commit is not a weft snapshot")
+		}
 	}
 
 	docBytes, err := r.readBlobTextLocked(repo, docEntry.Hash.String())
@@ -978,14 +984,17 @@ func (r *Repo) Read(commitOID string) (Snapshot, error) {
 		wd.Components = map[string]types.Component{}
 	}
 
-	nodesTree, err := object.GetTree(repo.Storer, nodesEntry.Hash)
-	if err != nil {
-		return Snapshot{}, err
+	var entries []object.TreeEntry
+	if nodesEntry != nil {
+		nodesTree, err := object.GetTree(repo.Storer, nodesEntry.Hash)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		entries = nodesTree.Entries
 	}
 
-	nodes := make(map[string]*types.Layer, len(nodesTree.Entries))
+	nodes := make(map[string]*types.Layer, len(entries))
 	var nodesMu sync.Mutex
-	entries := nodesTree.Entries
 	for start := 0; start < len(entries); start += readBatchSize {
 		end := start + readBatchSize
 		if end > len(entries) {

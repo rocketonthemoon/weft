@@ -1784,7 +1784,8 @@ type manifestPage struct {
 // the files use when onlyReferencedAssets is set), plus a manifest of the pages for an index.
 func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferencedAssets bool) ([]ZipEntry, []manifestPage, error) {
 	var entries []ZipEntry
-	usedPageDirs := map[string]bool{"fonts": true, "components": true, "assets": true}
+	// "nodes" is the old checkpoint layout's layer folder: checkpoints leave out files under it, so no page takes it.
+	usedPageDirs := map[string]bool{"fonts": true, "components": true, "assets": true, "nodes": true}
 	sheet := newSharedSheet(doc)
 	allFamilies := map[string]bool{}
 	var allFamilyOrder []string
