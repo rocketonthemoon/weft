@@ -16,7 +16,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const EXPECTED_TOOLS = [
   "add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_artboard", "delete_component", "delete_icon", "delete_nodes", "delete_page",
-  "delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
+  "delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "export_frames", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
   "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
   "import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
   "redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
@@ -1262,6 +1262,41 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((await ok(B, "get_basic_info")).agentWorkingOn.includes(title), false);
     await ok(B, "finish_working_on_nodes");
     assert.deepEqual((await ok(B, "get_basic_info")).agentWorkingOn, []);
+  });
+
+  await t.test("export_frames checks its destination before rendering", async () => {
+    await fails(B, "export_frames", { path: "relative/out.png" }, /path must be absolute/);
+    await fails(B, "export_frames", { path: path.join(srv.dataDir, "nope", "out.png") }, /folder .*nope does not exist/);
+    await fails(B, "export_frames", { path: path.join(srv.dataDir, "out.txt") }, /must end in \.png, \.zip or \.pdf/);
+    await fails(B, "export_frames", { format: "pdf", scale: 2 }, /scale applies to PNG only/);
+    await fails(B, "export_frames", { format: "svg" }, /format/);
+  });
+
+  await t.test("export_frames saves PNGs and PDFs to disk", { skip: !browser && "no Chrome/Chromium available" }, async () => {
+    // Default: DATA_DIR/exports/, named after the layer, numbered when taken; the url downloads the same export.
+    const png = await ok(B, "export_frames", { nodeIds: [section] });
+    assert.equal(png.path, path.join(srv.dataDir, "exports", "hero@2x.png"));
+    assert.equal(png.type, "image/png");
+    const bytes = await fs.readFile(png.path);
+    assert.equal(bytes.length, png.bytes);
+    assert.equal(bytes.readUInt32BE(16), 1600, "800 px wide at 2×");
+    assert.equal(png.url, `${B}/api/export/png?ids=${section}&scale=2`);
+    assert.equal((await fetch(png.url)).headers.get("content-type"), "image/png");
+    assert.equal((await ok(B, "export_frames", { nodeIds: [section] })).path, path.join(srv.dataDir, "exports", "hero@2x 2.png"));
+
+    // A file path: the extension must match, and an existing file is kept unless overwrite.
+    const out = path.join(srv.dataDir, "screen.pdf");
+    await fails(B, "export_frames", { nodeIds: [section], path: path.join(srv.dataDir, "screen.png"), format: "pdf" }, /this export is a \.pdf file/);
+    const pdf = await ok(B, "export_frames", { nodeIds: [section], format: "pdf", path: out });
+    assert.equal(pdf.path, out);
+    assert.match((await fs.readFile(out)).subarray(0, 5).toString(), /^%PDF-/);
+    await fails(B, "export_frames", { nodeIds: [section], format: "pdf", path: out }, /already exists: pass overwrite: true/);
+    assert.equal((await ok(B, "export_frames", { nodeIds: [section], format: "pdf", path: out, overwrite: true })).path, out);
+
+    // A folder: the file goes inside under its default name.
+    const dir = await fs.mkdtemp(path.join(srv.dataDir, "dl-"));
+    const one = await ok(B, "export_frames", { nodeIds: [section], scale: 1, path: dir });
+    assert.equal(one.path, path.join(dir, "hero.png"));
   });
 
   await t.test("rendering: get_screenshot and get_computed_styles", { skip: !browser && "no Chrome/Chromium available" }, async () => {

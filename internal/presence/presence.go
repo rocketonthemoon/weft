@@ -698,6 +698,8 @@ func classifyTool(tool, detail string) (AgentMode, string) {
 	case "update_styles", "update_node", "update_nodes_matching", "set_text_content",
 		"move_nodes", "duplicate_nodes", "rename_nodes", "update_component", "create_component":
 		return ModeEdit, "Refining design"
+	case "export_frames":
+		return ModeLook, "Exporting"
 	case "get_screenshot", "audit_artboard", "get_computed_styles", "get_node_info",
 		"get_tree_summary", "get_selection", "get_comments", "get_jsx", "find_nodes", "get_children":
 		if tool == "get_screenshot" || tool == "audit_artboard" {

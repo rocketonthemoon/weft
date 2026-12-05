@@ -96,7 +96,7 @@ hard to fix: write_html warns when a call is that big.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
 6. Review & collaborate: get_screenshot({ nodeIds }) after the first section and when the screen is done, audit_artboard({ nodeIds }) once the screen is done (broken images, overflows, missing fonts, missing glyphs, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; **get_last_step({ historyId }) to confirm exactly which fields a batched edit touched (every write tool's response includes the historyId)**; reply_to_comment on user notes when you have addressed them: only the user resolves a thread. Fix a commented layer in place (update_styles, set_text_content) rather than deleting it; write_html mode "replace" carries its comments over to the new layers.
 7. Finish: finish_working_on_nodes. Use set_selection to point the user at the result.
-8. Code: get_jsx({ nodeId, format: "jsx" | "html" }).
+8. Code: get_jsx({ nodeId, format: "jsx" | "html" }). Files for people: export_frames({ nodeIds, format: "png" | "pdf", path }) writes PNGs (1–4×) or a PDF with a page per artboard to disk.
 
 ## HTML rules (write_html)
 - class="card primary" applies shared classes from the root CSS (undefined ones are dropped with a warning).

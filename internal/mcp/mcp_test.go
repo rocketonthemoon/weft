@@ -23,7 +23,7 @@ import (
 
 var expectedTools = []string{
 	"add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_artboard", "delete_component", "delete_icon", "delete_nodes", "delete_page",
-	"delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
+	"delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "export_frames", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
 	"get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
 	"import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
 	"redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
