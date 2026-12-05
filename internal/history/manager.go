@@ -1649,7 +1649,7 @@ func (m *Manager) Batch(ctx context.Context, source string, fn func() error, met
 
 // syncCommentsWithState updates threads after the layers changed. newStep is true for a new edit (not undo or
 // redo): that edit drops the redo history, so a thread's pin trail is cut back to the layer it is on now.
-func (m *Manager) syncCommentsWithState(stepNum int, newStep bool) bool {
+func (m *Manager) syncCommentsWithState(stepNum int, stepID string, newStep bool) bool {
 	state := m.deps.GetState()
 	if state == nil || len(state.Comments) == 0 {
 		return false
@@ -1689,8 +1689,9 @@ func (m *Manager) syncCommentsWithState(stepNum int, newStep bool) bool {
 					changed = true
 				}
 			}
-			if c.DeletedInStep != nil {
+			if c.DeletedInStep != nil || c.DeletedInHistoryID != "" {
 				c.DeletedInStep = nil
+				c.DeletedInHistoryID = ""
 				changed = true
 			}
 		} else if c.DeletedInStep == nil {
@@ -1699,6 +1700,7 @@ func (m *Manager) syncCommentsWithState(stepNum int, newStep bool) bool {
 				v = 1
 			}
 			c.DeletedInStep = &v
+			c.DeletedInHistoryID = stepID
 			changed = true
 		}
 	}
@@ -1836,7 +1838,7 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 		m.deps.ScheduleLogAppend(state.ID, logRec)
 	}
 
-	commentsChanged := m.syncCommentsWithState(cursorStep, true)
+	commentsChanged := m.syncCommentsWithState(cursorStep, entry.ID, true)
 
 	artboard := ""
 	if meta != nil {
@@ -1926,11 +1928,15 @@ func (m *Manager) afterHistoryMove(source string, mv historyMove) {
 	state := m.deps.GetState()
 	m.mu.Lock()
 	step := m.historyCursor + 1
+	stepID := ""
+	if m.historyCursor >= 0 && m.historyCursor < len(m.historyTimeline) {
+		stepID = m.historyTimeline[m.historyCursor].ID
+	}
 	m.mu.Unlock()
 	if step < 1 {
 		step = 1
 	}
-	commentsChanged := m.syncCommentsWithState(step, false)
+	commentsChanged := m.syncCommentsWithState(step, stepID, false)
 	if m.deps.Publish != nil {
 		// Only the layers (and metadata) the steps named changed, however many steps the move spans.
 		m.deps.Publish(&mv.patch)

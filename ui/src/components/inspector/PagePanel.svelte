@@ -19,7 +19,7 @@
   const nRules = $derived(m.rootCss.rules.length);
   const counts = $derived(`${vars.length} variable${vars.length === 1 ? "" : "s"} · ${nClasses} class${nClasses === 1 ? "" : "es"} · ${nRules} rule${nRules === 1 ? "" : "s"}`);
   const surfaces = [["#eef2f6", "Light"], ["#ffffff", "White"], ["#282828", "Dark"]];
-  let cssOpen = $state(false);
+  const cssOpen = $derived(m.rootCssOpen);
   const stylesInfo = "Shared by every screen: layers use var(--name) and these classes, so an edit here restyles them everywhere. Nesting (&:hover, & .title), states and @media work; on the canvas, width queries follow each artboard's width. Ctrl+Enter applies.";
   const isColor = (v: string) => /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(h.resolveVars(v).trim());
   const rootCssPlaceholder = ":root {\n  --color-primary: #0000ff;\n  --space-4: 16px;\n}\n\n.card {\n  padding: var(--space-4);\n}";
@@ -49,7 +49,7 @@
     <div class="class-list">{#each m.definedClasses as c (c)}<span class="class-chip plain">.{c}</span>{/each}</div>
   {/if}
   {#if !vars.length && !nClasses}<div class="hint">No variables or classes yet.</div>{/if}
-  <button type="button" class="link-toggle" aria-expanded={cssOpen} onclick={() => (cssOpen = !cssOpen)}>{cssOpen ? "Hide CSS" : "Edit CSS"}<svg width="10" height="10" viewBox="0 0 12 12" fill="none" style="transform:rotate({cssOpen ? 180 : 0}deg)"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+  <button type="button" class="link-toggle" data-action="toggle-root-css" aria-expanded={cssOpen}>{cssOpen ? "Hide CSS" : "Edit CSS"}<svg width="10" height="10" viewBox="0 0 12 12" fill="none" style="transform:rotate({cssOpen ? 180 : 0}deg)"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
   <div class="css-edit" hidden={!cssOpen}>
     <textarea class="code root-css" id="root-css" spellcheck="false" wrap="off" aria-label="Root CSS" placeholder={rootCssPlaceholder} value={WeftRootCss.toText(m.rootCss)}></textarea>
     <button class="btn subtle" data-action="apply-root-css" style="width:100%">Apply root CSS <kbd>Ctrl+Enter</kbd></button>

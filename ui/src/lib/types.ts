@@ -82,6 +82,7 @@ export type Comment = {
   resolvedAt?: string;
   createdAt: string;
   deletedInStep?: number;
+  deletedInHistoryId?: string;
 };
 
 /** A layer described before it exists in a document (from write_html, a component or an icon): nested, no ids. */

@@ -606,10 +606,11 @@ export function updateOverlay() {
       const lbl = labelByAb.get(ab.id);
       const scale = Number(Math.max(0.32, Math.min(1, ed.view.z, (ab.r.w - 4) / 101)).toFixed(3));
       const yOffset = lbl?.occluded ? 8 + 10 * scale : 27 + 10 * scale;
+      const rawY = Math.round(ab.r.y - yOffset);
       dots.push({
         id: ab.id,
         x: Math.round(ab.r.x),
-        y: Math.round(ab.r.y - yOffset),
+        y: rawY < 4 && ab.r.y + ab.r.h > 20 ? 4 : rawY,
         scale,
         color,
       });

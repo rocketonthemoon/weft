@@ -47,10 +47,11 @@ const (
 	branchName    = "main"
 	mainRefName   = plumbing.ReferenceName("refs/heads/" + branchName)
 	authorName    = "weft"
-	authorEmail   = "weft@localhost"
-	blobCacheCap  = 50_000
-	blobBatchSize = 128
-	readBatchSize = 256
+	authorEmail       = "weft@localhost"
+	blobCacheCap      = 50_000
+	blobCacheMaxBytes = 64 * 1024
+	blobBatchSize     = 128
+	readBatchSize     = 256
 )
 
 // zlibPool reuses compressors across blobs: a new zlib.Writer allocates its compression tables (about 1 MB),
@@ -457,11 +458,13 @@ func (r *Repo) blobsLocked(texts []string) ([]string, error) {
 
 	r.cacheMu.Lock()
 	for i, text := range texts {
-		if hit, ok := r.blobCache[text]; ok {
-			oids[i] = hit
-		} else {
-			todo = append(todo, i)
+		if len(text) <= blobCacheMaxBytes {
+			if hit, ok := r.blobCache[text]; ok {
+				oids[i] = hit
+				continue
+			}
 		}
+		todo = append(todo, i)
 	}
 	r.cacheMu.Unlock()
 
@@ -541,12 +544,14 @@ func (r *Repo) blobsLocked(texts []string) ([]string, error) {
 				}
 
 				oids[idx] = oid
-				r.cacheMu.Lock()
-				if len(r.blobCache) > blobCacheCap {
-					r.blobCache = map[string]string{}
+				if len(texts[idx]) <= blobCacheMaxBytes {
+					r.cacheMu.Lock()
+					if len(r.blobCache) > blobCacheCap {
+						r.blobCache = map[string]string{}
+					}
+					r.blobCache[texts[idx]] = oid
+					r.cacheMu.Unlock()
 				}
-				r.blobCache[texts[idx]] = oid
-				r.cacheMu.Unlock()
 			}(bi, idx)
 		}
 		wg.Wait()
