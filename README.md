@@ -172,6 +172,7 @@ than ignored.
 | `/api/activity` | Dashboard activity sessions (`GET`, `POST :id/revert`) |
 | `POST /api/undo`, `POST /api/redo` | History step |
 | `GET /api/export`, `GET /api/export/zip` | Node HTML/JSX export, full-project ZIP |
+| `GET /api/export/png?ids=…&scale=…` | PNG of layers (default: every artboard on the page); a .zip when several. Needs Chrome/Chromium |
 | `GET /api/fonts`, `GET /fonts.css` | Font library and stylesheet |
 | `GET /preview/:id` | Standalone live screen preview in a browser tab |
 | `GET /render/:id` | Clean page that headless Chrome renders |

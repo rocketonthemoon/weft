@@ -2,7 +2,7 @@
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, app, plural, stage, world } from "./core.ts";
 import { renderLayers, scheduleOverlay } from "./render.ts";
-import { copyExport, downloadZip, openPreview } from "./inspector.ts";
+import { copyExport, downloadPng, downloadZip, openPreview } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
@@ -25,18 +25,30 @@ function countProjectLayers() {
   return seen.size;
 }
 // The menu's contents are ui/src/components/ExportMenu.svelte; it reads this when the menu opens.
+// What the image export covers: the selected layers, else every artboard on the page.
+function frameTargets() {
+  const S = ed.S;
+  if (!S) return { ids: [] as string[], label: "" };
+  const ids = (ed.multi.length ? ed.multi : ed.sel ? [ed.sel] : []).filter((id) => S.nodes[id]);
+  if (ids.length === 1) return { ids, label: S.nodes[ids[0]].name };
+  if (ids.length) return { ids, label: plural(ids.length, "layer") };
+  return { ids, label: plural(S.nodes[S.rootId]?.children.length || 0, "artboard") };
+}
 export function exportMenuModel() {
   if (!ed.S) return null;
   const selNode = ed.sel && ed.S.nodes[ed.sel];
   const root = ed.S.nodes[ed.S.rootId];
+  const frames = frameTargets();
   return {
+    frames: { label: frames.label, count: frames.ids.length || root.children.length },
     sel: selNode ? { name: selNode.name, node: { tag: selNode.tag, styles: selNode.styles } } : null,
     page: `${root.name} · ${plural(root.children.length, "artboard")}`,
     project: `.zip · ${plural(ed.S.pages.length, "page")} · ${plural(countProjectLayers(), "layer")}`,
     slug: ed.S.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project",
   };
 }
-export function exportAction(act: string, zipFmt?: string) {
+export function exportAction(act: string, zipFmt?: string, scale?: number) {
+  if (act === "download-png") return downloadPng(frameTargets().ids, scale || 1);
   if (act === "copy-sel-html") return copyExport("html", ed.sel);
   if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel);
   if (act === "copy-page-html") return copyExport("html", null);

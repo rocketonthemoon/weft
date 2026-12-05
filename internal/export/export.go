@@ -2116,3 +2116,6 @@ func repoReadme(project string, manifest []manifestPage, hasIcons bool) string {
 	b.WriteString("- **`.weft/`**: the editable design data weft reads back when you pull (`project.json` and one file per layer). Edit the design in weft, not these files: the HTML and CSS here are regenerated at every checkpoint.\n")
 	return b.String()
 }
+
+// SlugName lowercases raw into a hyphenated file-name slug (at most 60 characters), or returns fallback when nothing is left.
+func SlugName(raw, fallback string) string { return slugName(raw, fallback) }

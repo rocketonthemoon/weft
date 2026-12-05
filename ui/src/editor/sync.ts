@@ -478,7 +478,7 @@ export function weftBridge() {
     // Export menu (ExportMenu.svelte) and font suggestions (FontList.svelte)
     exportMenu: () => exportMenuModel(),
     closeExportMenu: () => openExportMenu(false),
-    exportAction: (act: string, zipFmt: string | undefined) => exportAction(act, zipFmt),
+    exportAction: (act: string, zipFmt: string | undefined, scale?: number) => exportAction(act, zipFmt, scale),
     fontFamilies: () => [...new Set([...ed.fontLib.map((f) => f.family), ...GENERIC_FONTS])],
     // Toast (Toast.svelte), CSS variable suggestions (RootVars.svelte)
     toastModel: () => ed.toastNow,

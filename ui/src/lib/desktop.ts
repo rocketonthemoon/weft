@@ -46,6 +46,7 @@ export type DesktopAppBindings = {
   GetServerInfo?: () => Promise<{ publicUrl?: string, mcpUrl?: string, port?: number, dataDir?: string, needsWorkspace?: boolean }>;
   GetSyncSnapshot?: () => Promise<DesktopSyncSnapshot>;
   SaveZipExport?: (projectId: string, format: string) => Promise<string>;
+  SaveFramesPNG?: (ids: string[], scale: number) => Promise<string>;
   OpenDataFolder?: () => Promise<void>;
   OpenFolderInOS?: (dir: string) => Promise<void>;
   GetDesktopSettings?: () => Promise<DesktopSettings>;

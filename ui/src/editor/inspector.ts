@@ -274,9 +274,31 @@ async function downloadZipNow(projectId = ed.S?.id, format = "html") {
       return toast(errMsg(err));
     }
   }
-  const q = new URLSearchParams({ projectId, format });
+  await downloadFrom(`/api/export/zip?${new URLSearchParams({ projectId, format })}`, "project.zip");
+}
+
+// Exports layers as PNG at scale (every artboard on the page when ids is empty): one .png, or a .zip for several.
+export const downloadPng = once(downloadPngNow);
+async function downloadPngNow(ids: string[], scale = 1) {
+  if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPNG) {
+    try {
+      const savedPath = await window.go.main.DesktopApp.SaveFramesPNG(ids, scale);
+      if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.png"}`);
+    } catch (err) {
+      toast(errMsg(err));
+    }
+    return;
+  }
+  const q = new URLSearchParams({ scale: String(scale) });
+  if (ids.length) q.set("ids", ids.join(","));
+  toast(ids.length > 1 || !ids.length ? "Rendering PNGs…" : "Rendering PNG…");
+  await downloadFrom(`/api/export/png?${q}`, "export.png");
+}
+
+// Fetches url and saves the response as a download, named by its Content-Disposition (else fallbackName).
+async function downloadFrom(url: string, fallbackName: string) {
   try {
-    const res = await fetch(`/api/export/zip?${q}`);
+    const res = await fetch(url);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || res.statusText);
@@ -284,13 +306,13 @@ async function downloadZipNow(projectId = ed.S?.id, format = "html") {
     const blob = await res.blob();
     const cd = res.headers.get("content-disposition") || "";
     const m = cd.match(/filename="([^"]+)"/);
-    const fileName = m ? m[1] : "project.zip";
-    const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement("a"), { href: url, download: fileName });
+    const fileName = m ? m[1] : fallbackName;
+    const href = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href, download: fileName });
     document.body.append(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
     toast(`Exported ${fileName}`);
   } catch (err) {
     toast(errMsg(err));

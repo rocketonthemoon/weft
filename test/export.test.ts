@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
+import { existsSync } from "node:fs";
 import { api, mcpCall, startServer } from "./helpers.ts";
 
 // Uncompressed text of each file in a PKZIP buffer.
@@ -157,5 +158,57 @@ test("exports share rules, icons and components instead of repeating them", { ti
     assert.doesNotMatch(pageHtml, /localhost:\d+\.\.\/assets/);
     assert.match(pageHtml, /src="https:\/\/cdn\.example\.com\/api\/assets\/keep\.png"/);
     assert.ok(files[`assets/${asset.file}`]);
+  });
+});
+
+// PNG size from the IHDR chunk.
+const pngSize = (buf: Buffer) => [buf.readUInt32BE(16), buf.readUInt32BE(20)];
+const chromePath = process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH) ? process.env.CHROME_PATH : "";
+
+test("PNG export: one layer is a .png at the chosen scale, several are a .zip", { timeout: 60_000 }, async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-png-"));
+  const srv = await startServer(dataDir, { CHROME_PATH: chromePath });
+  t.after(async () => { await srv.stop(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  const a = await mcpCall(srv.baseUrl, "create_artboard", { name: "Hero Card", width: 400, height: 300, styles: { background: "#4c7dff" } });
+  await mcpCall(srv.baseUrl, "create_artboard", { name: "Hero Card", width: 200, height: 120, x: 500 });
+  await mcpCall(srv.baseUrl, "write_html", { parentId: a.id, html: `<div data-name="Title" style="width:160px;height:50px;background:#fff"></div>` });
+
+  await t.test("a scale outside 0.25–4 is refused", async () => {
+    const res = await fetch(`${srv.baseUrl}/api/export/png?scale=9`);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /scale must be between 0.25 and 4/);
+  });
+
+  await t.test("without a browser it says what it needs", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-png-off-"));
+    const off = await startServer(dir, { WEFT_RENDERER: "off" });
+    t.after(async () => { await off.stop(); await fs.rm(dir, { recursive: true, force: true }); });
+    await mcpCall(off.baseUrl, "create_artboard", { name: "A", width: 100, height: 100 });
+    const res = await fetch(`${off.baseUrl}/api/export/png`);
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /needs Chrome or Chromium/);
+  });
+
+  await t.test("renders", { skip: !chromePath && "no CHROME_PATH" }, async () => {
+    let res = await fetch(`${srv.baseUrl}/api/export/png?ids=${a.id}&scale=2`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/png");
+    assert.equal(res.headers.get("content-disposition"), `attachment; filename="hero-card@2x.png"`);
+    assert.deepEqual(pngSize(Buffer.from(await res.arrayBuffer())), [800, 600]);
+
+    const s = await api(srv.baseUrl)("GET", "/api/state");
+    const title = Object.values<any>(s.nodes).find((n) => n.name === "Title");
+    res = await fetch(`${srv.baseUrl}/api/export/png?ids=${title.id}`);
+    assert.equal(res.headers.get("content-disposition"), `attachment; filename="title.png"`, "any layer, not only artboards");
+    assert.deepEqual(pngSize(Buffer.from(await res.arrayBuffer())), [160, 50]);
+
+    // No ids: every artboard on the page, in a zip, with same-named layers kept apart.
+    res = await fetch(`${srv.baseUrl}/api/export/png?scale=1`);
+    assert.equal(res.headers.get("content-type"), "application/zip");
+    const buf = Buffer.from(await res.arrayBuffer());
+    const files = unzip(buf);
+    assert.deepEqual(Object.keys(files).sort(), ["hero-card-2.png", "hero-card.png"]);
+    const second = buf.subarray(buf.indexOf(Buffer.from("hero-card-2.png")) + "hero-card-2.png".length);
+    assert.deepEqual(pngSize(second), [200, 120]);
   });
 });

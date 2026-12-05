@@ -313,6 +313,33 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		_, _ = w.Write([]byte(code))
 	})
 
+	mux.HandleFunc("GET /api/export/png", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var ids []string
+		if raw := q.Get("ids"); raw != "" {
+			ids = strings.Split(raw, ",")
+		}
+		scale := 1.0
+		if raw := strings.TrimSpace(q.Get("scale")); raw != "" {
+			f, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				writeError(w, model.NewHttpError(http.StatusBadRequest, "scale must be a number"))
+				return
+			}
+			scale = f
+		}
+		res, err := a.ExportFramesPNG(r.Context(), ids, scale)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", res.ContentType)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+res.FileName+`"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(res.Buffer)
+	})
+
 	mux.HandleFunc("GET /api/export/zip", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		projectID := q.Get("projectId")
