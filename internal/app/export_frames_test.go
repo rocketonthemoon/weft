@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/rocketonthemoon/weft/internal/export"
+	"github.com/rocketonthemoon/weft/internal/pdfutil"
 	"github.com/rocketonthemoon/weft/internal/renderer"
 )
 
@@ -72,6 +73,69 @@ func TestPDFExportTakesPixelsFromAnEngineThatGivesThem(t *testing.T) {
 	s := string(out.Buffer)
 	if out.Note != RasterPDFNote || !strings.Contains(s, "/MediaBox [0 0 150 75]") || !strings.Contains(s, "/Width 400 /Height 200 /ColorSpace /DeviceRGB") || !strings.Contains(s, "/SMask") {
 		t.Fatalf("want a 150×75 pt page holding a translucent 400×200 image, got note %q:\n%.400s", out.Note, s)
+	}
+}
+
+// sheetPage is an engine that prints one sheet size at a time (renderer.SheetPrinter): it prints the page it last
+// loaded as a one-page PDF of the size asked for. With fail set, printing fails.
+type sheetPage struct {
+	paintPage
+	loaded  string
+	printed []string
+	fail    bool
+}
+
+func (p *sheetPage) Navigate(_ context.Context, url string) error {
+	p.loaded = url
+	return nil
+}
+func (p *sheetPage) PrintSheet(_ context.Context, w, h float64) ([]byte, error) {
+	if p.fail {
+		return nil, errors.New("no printer")
+	}
+	p.printed = append(p.printed, fmt.Sprintf("%s@%gx%g", p.loaded[strings.Index(p.loaded, "/print"):], w, h))
+	return pdfutil.WriteImages([]pdfutil.Page{{Image: image.NewNRGBA(image.Rect(0, 0, 1, 1)), Width: w * 0.75, Height: h * 0.75}})
+}
+
+func TestPDFExportPrintsSheetBySheetWhereTheEngineNeedsIt(t *testing.T) {
+	page := &sheetPage{paintPage: paintPage{w: 400, h: 300}}
+	a := newTestApp(t, func(c *Config) {
+		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+	})
+	ctx := context.Background()
+	one, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "One", Width: 400, Height: 300}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Two", Width: 200, Height: 100}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{one.ID, two.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Note != "" {
+		t.Fatalf("a printed PDF should carry no note, got %q", out.Note)
+	}
+	// Each artboard's own print page, on a sheet 1 px larger than the artboard.
+	if want := fmt.Sprintf("[/print?ids=%s@401x301 /print?ids=%s@201x101]", one.ID, two.ID); fmt.Sprint(page.printed) != want {
+		t.Fatalf("sheets printed = %v, want %s", page.printed, want)
+	}
+	s := string(out.Buffer)
+	boxes := regexp.MustCompile(`/MediaBox \[([^\]]*)\]`).FindAllStringSubmatch(s, -1)
+	if n := len(boxes); n < 2 || boxes[n-2][1] != "0 0.75 300 225.75" || boxes[n-1][1] != "0 0.75 150 75.75" {
+		t.Fatalf("page boxes = %v, want the sheets cropped to 300×225 and 150×75 pt", boxes)
+	}
+
+	// An engine that fails to print falls back to images rather than failing the export.
+	page.fail = true
+	out, err = a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{one.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Note != RasterPDFNote {
+		t.Fatalf("note = %q, want the raster fallback", out.Note)
 	}
 }
 

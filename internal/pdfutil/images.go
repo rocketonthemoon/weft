@@ -1,5 +1,6 @@
 // Package pdfutil writes and adjusts PDFs for export: a PDF of page images (the fallback when the renderer
-// cannot print), and fitting the page boxes of a PDF Chrome printed to the sizes that were asked for.
+// cannot print), merging the PDFs of an engine that prints a sheet at a time, and fitting the page boxes of a
+// printed PDF to the sizes that were asked for.
 package pdfutil
 
 import (
