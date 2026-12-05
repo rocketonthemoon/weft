@@ -5,7 +5,6 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"sync"
 
 	"github.com/rocketonthemoon/weft/internal/types"
@@ -15,14 +14,25 @@ import (
 type SSEMessage struct {
 	Event string
 	Data  []byte
+	frame []byte // the wire frame, formatted once by dispatch and shared (read-only) by every client
 }
 
-// FormatFrame returns the wire-format SSE frame bytes ("event: ...\ndata: ...\n\n").
+// FormatFrame returns the wire-format SSE frame bytes ("event: ...\ndata: ...\n\n"). The bytes may be shared
+// with other clients: don't modify them.
 func (m SSEMessage) FormatFrame() []byte {
-	var b bytes.Buffer
-	b.Grow(len(m.Event) + len(m.Data) + 18)
-	fmt.Fprintf(&b, "event: %s\ndata: %s\n\n", m.Event, m.Data)
-	return b.Bytes()
+	if m.frame != nil {
+		return m.frame
+	}
+	return formatFrame(m.Event, m.Data)
+}
+
+func formatFrame(event string, data []byte) []byte {
+	b := make([]byte, 0, len(event)+len(data)+17)
+	b = append(b, "event: "...)
+	b = append(b, event...)
+	b = append(b, "\ndata: "...)
+	b = append(b, data...)
+	return append(b, "\n\n"...)
 }
 
 // SSEClient represents one subscribed SSE listener (either a full editor tab or a preview listener).
@@ -117,7 +127,7 @@ func (h *SSEHub) dispatch(event string, data any, editorsOnly bool) {
 	if err != nil {
 		return
 	}
-	msg := SSEMessage{Event: event, Data: payload}
+	msg := SSEMessage{Event: event, Data: payload, frame: formatFrame(event, payload)}
 
 	var lagged []*SSEClient
 	h.mu.Lock()

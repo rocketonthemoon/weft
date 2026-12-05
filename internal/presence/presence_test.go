@@ -3,6 +3,8 @@ package presence
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -202,7 +204,10 @@ func TestTouchLookFinishWorkingAndMultiAgentIsolation(t *testing.T) {
 
 	// Deleting node from doc drops stale outline automatically.
 	mgr.Touch(ctxA, []string{"n1"}, "", "")
-	delete(doc.Nodes, "n1")
+	next := *doc // GetState returns the published snapshot, which a change replaces rather than modifies
+	next.Nodes = maps.Clone(doc.Nodes)
+	delete(next.Nodes, "n1")
+	doc = &next
 	if got := mgr.PresenceList(); len(got) != 1 || got[0].ID != "n2" {
 		t.Fatalf("expected deleted n1 pruned from presenceList, got %+v", got)
 	}
@@ -413,5 +418,67 @@ func TestStartSectionPlaceholderPerAgent(t *testing.T) {
 	mgr.sweepExpired()
 	if got := pending(); len(got) != 0 {
 		t.Fatalf("expired placeholder still listed: %+v", got)
+	}
+}
+
+// The outline list is built once and reused until presence changes, the document is republished or an outline
+// expires, and it always matches what a fresh build would give.
+func TestOutlineListCache(t *testing.T) {
+	doc := makeTestDoc("ab1", "n1", "n2", "n3")
+	mgr := New(Deps{GetState: func() *types.Doc { return doc }, IsPage: func(string) bool { return false }})
+	sess := mgr.AgentFromHeaders(RequestHeaders{MCPSessionID: "a"}, "Claude", "")
+	ctx := history.ContextWithMCP(context.Background(), &history.MCPStore{
+		Agent: &history.AgentSession{ID: sess.ID, Name: sess.Name, Color: sess.Color},
+	})
+	ids := func() []string {
+		var out []string
+		for _, o := range mgr.PresenceList() {
+			out = append(out, o.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	mgr.Touch(ctx, []string{"n1", "n2"}, "write_html", "")
+	mgr.mu.Lock()
+	first := mgr.presenceListLocked()
+	again := mgr.presenceListLocked()
+	mgr.mu.Unlock()
+	if &first[0] != &again[0] {
+		t.Error("an unchanged outline list was rebuilt")
+	}
+
+	mgr.Touch(ctx, []string{"n3"}, "write_html", "")
+	if got := ids(); !slices.Equal(got, []string{"n1", "n2", "n3"}) {
+		t.Fatalf("after a touch: %v", got)
+	}
+
+	next := *doc
+	next.Nodes = maps.Clone(doc.Nodes)
+	delete(next.Nodes, "n2")
+	doc = &next
+	if got := ids(); !slices.Equal(got, []string{"n1", "n3"}) {
+		t.Fatalf("after n2 was deleted: %v", got)
+	}
+
+	mgr.FinishWorking(ctx, []string{"n1"})
+	if got := ids(); !slices.Equal(got, []string{"n3"}) {
+		t.Fatalf("after finishing n1: %v", got)
+	}
+
+	// An outline that expires while the list is cached is dropped on time.
+	mgr.mu.Lock()
+	o := mgr.presence["n3"]
+	o.At = time.Now().UnixMilli() - PresenceTTL.Milliseconds() + 60
+	mgr.presence["n3"] = o
+	mgr.outlineGen++
+	n := len(mgr.presenceListLocked())
+	mgr.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("n3 expired early")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := ids(); len(got) != 0 {
+		t.Fatalf("an expired outline is still listed: %v", got)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/rocketonthemoon/weft/internal/components"
+	"github.com/rocketonthemoon/weft/internal/designsystem"
 	"github.com/rocketonthemoon/weft/internal/types"
 )
 
@@ -65,4 +67,62 @@ func TestVerifySnapshotsCatchesUntrackedChange(t *testing.T) {
 		}
 	}()
 	a.publishPatchLocked(&types.Patch{}) // a step that names no layers
+}
+
+// Undo, redo and jumps publish incrementally too: across steps that change layers, pages, root CSS, icons and
+// components, every move publishes a snapshot equal to the document (VerifySnapshots panics otherwise) that
+// shares the layers the move didn't touch.
+func TestHistoryMovesPublishIncrementalSnapshots(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "A", Width: 400, Height: 400}, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := a.CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: "Box"}, "api", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Untouched", Width: 400, Height: 400}, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.UpdateNode(ctx, box.ID, map[string]any{"styles": map[string]any{"width": "10px"}}, "api", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.UpdateRootCss(ctx, designsystem.UpdateRootCssOptions{Vars: map[string]any{"--brand": "#123456"}}, "api"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.RegisterIcons(ctx, designsystem.RegisterIconsOptions{Name: "dot", SVG: `<svg viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>`}, "api"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreateComponent(ctx, components.CreateOptions{Name: "Card", NodeID: box.ID}, "api"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreatePage(ctx, "Second", "api"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.DeleteNode(ctx, box.ID, "api"); err != nil {
+		t.Fatal(err)
+	}
+	last := len(a.HistoryPayload().Entries) - 1
+
+	before := a.PublishedState()
+	if !a.StepHistory(ctx, "api", "undo") {
+		t.Fatal("nothing to undo")
+	}
+	if after := a.PublishedState(); after.Nodes[other.ID] != before.Nodes[other.ID] {
+		t.Error("undo re-cloned a layer it didn't touch")
+	}
+	for _, target := range []int{-1, last, 2, 0, last - 2, -1, last} {
+		if _, err := a.JumpHistory(ctx, "api", target); err != nil {
+			t.Fatalf("jump to %d: %v", target, err)
+		}
+	}
+	for range last + 1 {
+		a.StepHistory(ctx, "api", "undo")
+	}
+	for range last + 1 {
+		a.StepHistory(ctx, "api", "redo")
+	}
 }

@@ -1871,15 +1871,35 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 	}
 }
 
-func (m *Manager) moveHistoryCursor(target int) []string {
+// historyMove is what moving the history cursor touched: the layers in the order first seen, and a patch naming
+// them (and any root CSS, icons or components) so the published snapshot can be updated without a full copy.
+type historyMove struct {
+	touched []string
+	patch   types.Patch
+}
+
+func (m *Manager) moveHistoryCursor(target int) historyMove {
 	state := m.deps.GetState()
-	touched := map[string]bool{}
-	var order []string
-	addTouched := func(side types.PatchSide) {
+	mv := historyMove{patch: types.Patch{After: types.PatchSide{Nodes: map[string]*types.Layer{}}}}
+	var meta types.PatchMeta
+	metaTouched := false
+	apply := func(side types.PatchSide) {
 		for id := range side.Nodes {
-			if !touched[id] {
-				touched[id] = true
-				order = append(order, id)
+			if _, seen := mv.patch.After.Nodes[id]; !seen {
+				mv.patch.After.Nodes[id] = nil // only the keys matter to Publish
+				mv.touched = append(mv.touched, id)
+			}
+		}
+		if sm := side.Meta; sm != nil {
+			metaTouched = true
+			if sm.RootCss != nil {
+				meta.RootCss = sm.RootCss
+			}
+			if sm.Icons != nil {
+				meta.Icons = sm.Icons
+			}
+			if sm.Components != nil {
+				meta.Components = sm.Components
 			}
 		}
 		m.tracker.ApplyPatchSide(side)
@@ -1887,21 +1907,22 @@ func (m *Manager) moveHistoryCursor(target int) []string {
 
 	m.mu.Lock()
 	for m.historyCursor > target {
-		side := m.historyTimeline[m.historyCursor].Patch.Before
-		addTouched(side)
+		apply(m.historyTimeline[m.historyCursor].Patch.Before)
 		m.historyCursor--
 	}
 	for m.historyCursor < target {
 		m.historyCursor++
-		side := m.historyTimeline[m.historyCursor].Patch.After
-		addTouched(side)
+		apply(m.historyTimeline[m.historyCursor].Patch.After)
 	}
 	state.Version++
 	m.mu.Unlock()
-	return order
+	if metaTouched {
+		mv.patch.After.Meta = &meta
+	}
+	return mv
 }
 
-func (m *Manager) afterHistoryMove(source string, touched []string) {
+func (m *Manager) afterHistoryMove(source string, mv historyMove) {
 	state := m.deps.GetState()
 	m.mu.Lock()
 	step := m.historyCursor + 1
@@ -1911,13 +1932,14 @@ func (m *Manager) afterHistoryMove(source string, touched []string) {
 	}
 	commentsChanged := m.syncCommentsWithState(step, false)
 	if m.deps.Publish != nil {
-		m.deps.Publish(nil) // undo/redo/jump can span many steps: publish a full snapshot
+		// Only the layers (and metadata) the steps named changed, however many steps the move spans.
+		m.deps.Publish(&mv.patch)
 	}
 	if m.deps.Persist != nil {
 		m.deps.Persist(true)
 	}
 	if m.deps.BroadcastPatch != nil {
-		m.deps.BroadcastPatch(source, touched, state.Version-1)
+		m.deps.BroadcastPatch(source, mv.touched, state.Version-1)
 	}
 	m.SendHistory()
 	if commentsChanged && m.deps.SendEvent != nil {

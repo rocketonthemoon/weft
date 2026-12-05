@@ -4,6 +4,7 @@ package presence
 
 import (
 	"context"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -129,6 +130,8 @@ type Payload struct {
 
 // Deps injects runtime state, session hooks, and SSE emitters into Manager.
 type Deps struct {
+	// GetState returns the published read-only document: a change publishes a new one rather than modifying
+	// it, which is how the cached outline list knows to check for deleted layers again.
 	GetState             func() *types.Doc
 	IsPage               func(id string) bool
 	GetMCPStore          func(ctx context.Context) *history.MCPStore
@@ -151,6 +154,15 @@ type Manager struct {
 	lastClientByUA map[string]string
 	uaOrder        []string
 	uiSelection    UISelection
+
+	// outlineGen counts changes to presence; listCache is the outline list built at outlineGen listGen for the
+	// document listDoc, valid until listExpiry (unix ms, when its oldest outline expires). Every edit emits
+	// presence (often twice), so without it each edit walked every outline several times.
+	outlineGen uint64
+	listCache  []PublicOutline
+	listGen    uint64
+	listDoc    *types.Doc
+	listExpiry int64
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -270,6 +282,7 @@ func (m *Manager) SetUISelection(ids []string) UISelection {
 func (m *Manager) ClearOnProjectSwitch(hasMCPContext bool) {
 	m.mu.Lock()
 	clear(m.presence)
+	m.outlineGen++
 	clear(m.agentCursors)
 	clear(m.pending)
 	if !hasMCPContext {
@@ -528,21 +541,33 @@ func (m *Manager) DeleteSession(key string) bool {
 	return true
 }
 
+// presenceListLocked returns the live outlines, pruning expired ones and those on deleted layers. The list is
+// cached until presence changes, the document changes or an outline expires; callers must not modify it.
 func (m *Manager) presenceListLocked() []PublicOutline {
 	nowMs := time.Now().UnixMilli()
+	var doc *types.Doc
+	if m.deps.GetState != nil {
+		doc = m.deps.GetState()
+	}
+	if m.listCache != nil && m.listGen == m.outlineGen && m.listDoc == doc && nowMs <= m.listExpiry {
+		return m.listCache
+	}
 	ttlMs := PresenceTTL.Milliseconds()
 	out := make([]PublicOutline, 0, len(m.presence))
+	expiry := int64(math.MaxInt64)
 	for id, p := range m.presence {
-		if nowMs-p.At > ttlMs || !m.layerExists(id) {
+		if nowMs-p.At > ttlMs || doc == nil || doc.Nodes[id] == nil {
 			delete(m.presence, id)
 			continue
 		}
+		expiry = min(expiry, p.At+ttlMs)
 		out = append(out, PublicOutline{
 			ID:    id,
 			Label: p.Label,
 			Color: p.Color,
 		})
 	}
+	m.listCache, m.listGen, m.listDoc, m.listExpiry = out, m.outlineGen, doc, expiry
 	return out
 }
 
@@ -601,7 +626,7 @@ func (m *Manager) activeAgentListLocked() []AgentActivity {
 func (m *Manager) PresenceList() []PublicOutline {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.presenceListLocked()
+	return slices.Clone(m.presenceListLocked())
 }
 
 // Payload returns the full presence snapshot ({nodes, agents, active}).
@@ -609,7 +634,7 @@ func (m *Manager) Payload() Payload {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Payload{
-		Nodes:   m.presenceListLocked(),
+		Nodes:   slices.Clone(m.presenceListLocked()),
 		Agents:  m.agentCursorListLocked(),
 		Active:  m.activeAgentListLocked(),
 		Pending: m.pendingListLocked(),
@@ -840,8 +865,11 @@ func (m *Manager) Touch(ctx context.Context, nodeIDs []string, toolName, detail 
 		v := aid
 		aidPtr = &v
 	}
+	added := 0
 	for _, id := range nodeIDs {
 		if m.layerExists(id) && !m.isPage(id) {
+			added++
+			m.outlineGen++
 			m.presence[id] = Outline{
 				Label:   aname,
 				AgentID: aidPtr,
@@ -852,7 +880,8 @@ func (m *Manager) Touch(ctx context.Context, nodeIDs []string, toolName, detail 
 	}
 	m.setAgentCursorLocked(ctx, nodeIDs, toolName, detail, "edit")
 	m.recordActiveAgentLocked(ctx, toolName, detail, "")
-	nowNonEmpty := len(m.presenceListLocked()) > 0
+	// The list was just pruned and the outlines added are live: no need to walk them all again.
+	nowNonEmpty := !wasEmpty || added > 0
 	m.mu.Unlock()
 
 	m.EmitPresence(wasEmpty != nowNonEmpty)
@@ -901,6 +930,7 @@ func (m *Manager) FinishWorking(ctx context.Context, nodeIDs []string) {
 		for id, p := range m.presence {
 			if mine(p) {
 				delete(m.presence, id)
+				m.outlineGen++
 			}
 		}
 		if agentID != "" {
@@ -914,6 +944,7 @@ func (m *Manager) FinishWorking(ctx context.Context, nodeIDs []string) {
 		for _, id := range nodeIDs {
 			if p, ok := m.presence[id]; ok && mine(p) {
 				delete(m.presence, id)
+				m.outlineGen++
 			}
 		}
 		if agentID != "" {
