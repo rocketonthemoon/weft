@@ -2301,6 +2301,135 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => !(await nodeBy((n) => n.id === vecSvg.id || n.id === lineSvg.id)), "phase 4 cleanup");
   });
 
+  await t.test("boolean operations: Union, live source edit recalculation, export stripping, Flatten, Difference & Split", async () => {
+    await pick(board);
+    const multi = () => ui.evalJs(`JSON.stringify([...document.querySelectorAll('#world .is-selected')].map((e) => e.dataset.nodeId).sort())`).then(JSON.parse);
+    const b = await nodeRect(board);
+
+    // 1. Draw two overlapping ellipses inside the board
+    await ui.key("o");
+    await ui.move(b.x + 40, b.y + 180);
+    await ui.mouse("mousePressed", b.x + 40, b.y + 180, { modifiers: 8 });
+    await ui.mouse("mouseMoved", b.x + 100, b.y + 240, { buttons: 1, modifiers: 8 });
+    await ui.mouse("mouseReleased", b.x + 100, b.y + 240, { modifiers: 8 });
+    const e1 = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Ellipse"), "ellipse 1 created");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse 1 returns to select");
+
+    await ui.key("o");
+    await ui.move(b.x + 70, b.y + 195);
+    await ui.mouse("mousePressed", b.x + 70, b.y + 195, { modifiers: 8 });
+    await ui.mouse("mouseMoved", b.x + 130, b.y + 255, { buttons: 1, modifiers: 8 });
+    await ui.mouse("mouseReleased", b.x + 130, b.y + 255, { modifiers: 8 });
+    const e2 = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.id !== e1.id && n.name === "Ellipse"), "ellipse 2 created");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse 2 returns to select");
+
+    // 2. Select both ellipses and run Boolean: Union via Ctrl+K
+    const r1 = await nodeRect(e1.id);
+    const r2 = await nodeRect(e2.id);
+    await ui.click(r1.cx, r1.cy);
+    await waitFor(async () => (await uiSel()) === e1.id, "ellipse 1 selected");
+    await ui.move(r2.cx, r2.cy);
+    await ui.mouse("mousePressed", r2.cx, r2.cy, { modifiers: 8 });
+    await ui.mouse("mouseReleased", r2.cx, r2.cy, { modifiers: 8 });
+    await waitFor(async () => (await multi()).length === 2, "two ellipses multi-selected");
+
+    await ui.key("k", 2);
+    await waitFor(() => ui.evalJs(`!document.getElementById("cmdk").hidden`), "cmdk open for union");
+    await ui.type("boolean: union");
+    await ui.key("Enter");
+
+    const unionSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Union"), "Union svg created");
+    assert.ok(!(await nodeBy((n) => n.id === e1.id || n.id === e2.id)), "original ellipses removed in atomic batch");
+    const grp = await nodeBy((n) => n.id === unionSvg.children[0]);
+    assert.equal(grp.tag, "g");
+    assert.equal(grp.attrs["data-bool"], "union");
+    const children = await Promise.all(grp.children.map((cid) => nodeBy((n) => n.id === cid)));
+    const sources = children.filter((c) => c.attrs["data-bool-role"] === "source");
+    const results = children.filter((c) => c.attrs["data-bool-role"] === "result");
+    assert.equal(sources.length, 2, "2 hidden source paths preserved");
+    assert.equal(results.length, 1, "1 result path generated");
+    assert.equal(sources[0].styles.display, "none");
+
+    // Export HTML/JSX strips internal data-bool metadata and hidden source paths
+    const exportedHtml = await (await fetch(`${B}/api/export?format=html&nodeId=${unionSvg.id}`)).text();
+    assert.doesNotMatch(exportedHtml, /data-bool/, "export strips data-bool attributes");
+
+    // 3. Edit source[0] in vector edit mode and verify result live-recalculates & grows upward
+    const initUnionTop = parseFloat(unionSvg.styles.top);
+    const resD0 = results[0].attrs.d;
+    await pick(sources[0].id);
+    await ui.key("Enter");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length >= 4`), "source enters vector edit mode");
+    const srcAnchor = await ui.evalJs(`(() => {
+      const el = document.querySelector('#vector-overlay [data-vec-role="anchor"][data-point="0"]');
+      const br = el.getBoundingClientRect();
+      return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+    })()`);
+    await ui.drag(srcAnchor.x, srcAnchor.y, srcAnchor.x, srcAnchor.y - 24, 5);
+    await waitFor(async () => (await nodeBy((n) => n.id === results[0].id)).attrs.d !== resD0, "boolean result path recalculated after editing source");
+    const grownUnion = await nodeBy((n) => n.id === unionSvg.id);
+    assert.ok(parseFloat(grownUnion.styles.top) < initUnionTop - 10, "Union bounds normalized upward around edited source");
+    await ui.key("Enter");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 0`), "exited vector edit mode");
+
+    // 4. Flatten Path converts <g data-bool> into clean single <path>
+    await pick(unionSvg.id);
+    await ui.key("k", 2);
+    await waitFor(() => ui.evalJs(`!document.getElementById("cmdk").hidden`), "cmdk open for flatten");
+    await ui.type("flatten path");
+    await ui.key("Enter");
+    await waitFor(async () => {
+      const sv = await nodeBy((n) => n.id === unionSvg.id);
+      const ch = sv && sv.children.length === 1 ? await nodeBy((n) => n.id === sv.children[0]) : null;
+      return ch && ch.tag === "path" && !ch.attrs["data-bool-role"];
+    }, "Flatten replaces boolean group with single path");
+
+    // 5. Difference + Split Subpaths creates 2 independent SVG layers
+    await ui.key("o");
+    await ui.move(b.x + 160, b.y + 180);
+    await ui.mouse("mousePressed", b.x + 160, b.y + 180, { modifiers: 8 });
+    await ui.mouse("mouseMoved", b.x + 216, b.y + 236, { buttons: 1, modifiers: 8 });
+    await ui.mouse("mouseReleased", b.x + 216, b.y + 236, { modifiers: 8 });
+    const d1 = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Ellipse"), "diff ellipse 1");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "diff ellipse 1 returns to select");
+
+    await ui.key("o");
+    await ui.move(b.x + 200, b.y + 200);
+    await ui.mouse("mousePressed", b.x + 200, b.y + 200, { modifiers: 8 });
+    await ui.mouse("mouseMoved", b.x + 256, b.y + 256, { buttons: 1, modifiers: 8 });
+    await ui.mouse("mouseReleased", b.x + 256, b.y + 256, { modifiers: 8 });
+    const d2 = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.id !== d1.id && n.name === "Ellipse"), "diff ellipse 2");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "diff ellipse 2 returns to select");
+
+    const dr1 = await nodeRect(d1.id);
+    const dr2 = await nodeRect(d2.id);
+    await ui.click(dr1.cx, dr1.cy);
+    await waitFor(async () => (await uiSel()) === d1.id, "diff ellipse 1 selected");
+    await ui.move(dr2.cx, dr2.cy);
+    await ui.mouse("mousePressed", dr2.cx, dr2.cy, { modifiers: 8 });
+    await ui.mouse("mouseReleased", dr2.cx, dr2.cy, { modifiers: 8 });
+    await waitFor(async () => (await multi()).length === 2, "two ellipses selected for difference");
+
+    await ui.key("k", 2);
+    await waitFor(() => ui.evalJs(`!document.getElementById("cmdk").hidden`), "cmdk open for difference");
+    await ui.type("boolean: difference");
+    await ui.key("Enter");
+    const diffSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Difference"), "Difference svg created");
+
+    // Run Split Subpaths via cmdk
+    await pick(diffSvg.id);
+    await ui.key("k", 2);
+    await waitFor(() => ui.evalJs(`!document.getElementById("cmdk").hidden`), "cmdk open for split");
+    await ui.type("split subpaths");
+    await ui.key("Enter");
+    await waitFor(async () => !(await nodeBy((n) => n.id === diffSvg.id)) && (await multi()).length === 2, "Split Subpaths turns compound shape into 2 separate layers");
+    const splitIds = await multi();
+
+    const cleanupIds = [unionSvg.id, ...splitIds];
+    await mcp(B, "delete_nodes", { nodeIds: cleanupIds });
+    await waitFor(async () => !(await nodeBy((n) => cleanupIds.includes(n.id))), "phase 5 cleanup");
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

@@ -4,6 +4,7 @@ import { ed, type VectorPointRef } from "../state.ts";
 import { api, elOf, nodeOf, num, snapInput, stage } from "../core.ts";
 import { markStale, render, updateOverlay } from "../render.ts";
 import { batchEdit, finishEdit } from "../selection.ts";
+import { buildBooleanRecalcOps } from "./boolean-ops.ts";
 import { clearVectorOverlay } from "./canvas-utils.ts";
 import { cancelPenSession, isPenActive } from "./pen.ts";
 import {
@@ -190,6 +191,36 @@ async function commitVectorEdit(normalizeBounds = true) {
   const svgNode = S?.nodes[ve.svgId];
   const shapeNode = S?.nodes[ve.shapeId];
   if (!S || !svgNode || !shapeNode) return;
+
+  // Live Boolean source edit: recalculate sibling data-bool-role="result" in the same atomic batch
+  const boolParent = shapeNode.attrs?.["data-bool-role"] === "source" && shapeNode.parentId
+    ? S.nodes[shapeNode.parentId]
+    : undefined;
+  if (boolParent?.attrs?.["data-bool"]) {
+    const plan = buildBooleanRecalcOps(ve.svgId, boolParent.id, ve.shapeId, ve.subpaths, normalizeBounds);
+    if (plan) {
+      ve.subpaths = plan.nextEditedSubpaths;
+      const nextD = serializePath(ve.subpaths);
+      const shapeDom = elOf(ve.shapeId);
+      if (shapeDom && shapeNode.tag === "path") {
+        shapeDom.setAttribute("d", nextD);
+        markStale(shapeDom);
+      }
+      if (ve.originalTag !== "path") ve.originalTag = "path";
+      renderVectorEditOverlay();
+      commitInFlight++;
+      try {
+        await batchEdit(plan.ops);
+      } finally {
+        commitInFlight--;
+        if (shapeDom) {
+          shapeDom.style.visibility = "";
+          markStale(shapeDom);
+        }
+      }
+      return;
+    }
+  }
 
   const canNormalize = normalizeBounds
     && svgNode.styles?.position === "absolute"

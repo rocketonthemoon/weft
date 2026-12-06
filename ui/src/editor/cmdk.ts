@@ -7,6 +7,14 @@ import { alignContextModel, runAlignAction, wrapSelectionInFlex } from "./guides
 import { ICONS, commentPinMap, iconFor, pageCommentsList } from "./render.ts";
 import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview, screenOf } from "./inspector.ts";
 import { select, setTool } from "./selection.ts";
+import {
+  canBooleanSelection,
+  canFlattenSelection,
+  canSplitSelection,
+  flattenSelectedVector,
+  runBooleanOp,
+  splitSelectedVector,
+} from "./vector/boolean-ops.ts";
 import { zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
 import { openDashboard } from "./dashboard.ts";
@@ -44,6 +52,8 @@ const CMDK_ICONS = {
   line: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
   pen: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.5 2L14 3.5 9.5 11 3.5 12.5 5 6.5 12.5 2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M3.5 12.5L7.5 8.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
   pencil: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10.8 2.8a1.5 1.5 0 012.1 2.1L5.6 12.2l-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+  boolUnion: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3h6v3h4v7H7v-3H3V3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+  boolSub: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="6" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.5"/></svg>`,
   folder: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
 };
 
@@ -89,6 +99,18 @@ export function buildCmdkEntries() {
   }
   if (am.canWrapFlex) {
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "Convert selection to Flex", kbd: "", search: "flex auto layout group wrap".toLowerCase(), run: () => wrapSelectionInFlex() });
+  }
+  if (canBooleanSelection()) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.boolUnion, label: "Boolean: Union", kbd: "", search: "boolean: union combine add merge shapes".toLowerCase(), run: () => runBooleanOp("union") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.boolSub, label: "Boolean: Subtract", kbd: "", search: "boolean: subtract minus punch cutout".toLowerCase(), run: () => runBooleanOp("subtract") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.boolUnion, label: "Boolean: Intersect", kbd: "", search: "boolean: intersect overlap mask".toLowerCase(), run: () => runBooleanOp("intersect") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.boolSub, label: "Boolean: Difference", kbd: "", search: "boolean: difference exclude xor".toLowerCase(), run: () => runBooleanOp("difference") });
+  }
+  if (canFlattenSelection()) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.pen, label: "Vector: Flatten Path", kbd: "", search: "vector: flatten path boolean outline convert".toLowerCase(), run: () => flattenSelectedVector() });
+  }
+  if (canSplitSelection()) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.pen, label: "Vector: Split Subpaths", kbd: "", search: "vector: split subpaths compound path separate layers".toLowerCase(), run: () => splitSelectedVector() });
   }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to fit all artboards", kbd: "Shift 1", isKbd: true, run: () => zoomCmd("fit") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to 100%", kbd: "Shift 0", isKbd: true, run: () => zoomCmd("100") });

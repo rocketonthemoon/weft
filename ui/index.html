@@ -524,6 +524,8 @@
   #stage.panning { cursor: grabbing; }
   #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; font: initial; line-height: normal; color: initial; }
   #world [data-node-id] { user-select: none; }
+  #world svg[data-node-id]:has(*) { pointer-events: none; }
+  #world svg[data-node-id] * { pointer-events: visiblePainted; }
   #world button { font: inherit; color: inherit; }
   #world .editing { user-select: text; cursor: text; outline: none; }
   #overlay { position: absolute; inset: 0; pointer-events: none; }
