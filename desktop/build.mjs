@@ -33,5 +33,23 @@ function extraTags() {
   }
 }
 
+function buildEnv() {
+  const env = { ...process.env };
+  // Outer `npm run` exports `npm_config_allow_scripts`, which npm v12 rejects in nested `npm ci`.
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "npm_config_allow_scripts") {
+      delete env[key];
+    } else if (process.platform === "win32" && (key.toLowerCase() === "temp" || key.toLowerCase() === "tmp") && env[key]) {
+      // Expand Windows 8.3 short paths (e.g. VARTOT~1) so tools and Defender exclusions match the canonical path.
+      try {
+        env[key] = fs.realpathSync.native(env[key]);
+      } catch {
+        // Keep original value if path cannot be resolved.
+      }
+    }
+  }
+  return env;
+}
+
 const wails = resolveWails();
-execFileSync(wails, ["build", ...extraTags()], { cwd: desktopDir, stdio: "inherit" });
+execFileSync(wails, ["build", ...extraTags()], { cwd: desktopDir, env: buildEnv(), stdio: "inherit" });
