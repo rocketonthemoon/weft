@@ -994,6 +994,19 @@
   .swatch input { position: absolute; inset: -6px; width: 30px; height: 30px; opacity: 0; cursor: pointer; }
 
   .check { display: flex; align-items: center; gap: 8px; color: var(--text-2); cursor: pointer; font-size: 12px; }
+  /* Border and Shadows editors (BorderSection / ShadowsSection): one block per border or shadow. */
+  .fx-item { display: flex; flex-direction: column; gap: 6px; }
+  .fx-item + .fx-item { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .fx-item.inherited .fld { opacity: 0.6; }
+  .fx-item.inherited .fld:focus-within { opacity: 1; }
+  .fx-line { display: flex; align-items: center; gap: 6px; }
+  .fx-line > .icon-btn { width: 24px; height: 24px; flex-shrink: 0; color: var(--text-2); }
+  .fx-color { display: flex; gap: 6px; flex: 1; min-width: 0; }
+  .fx-color-fld { flex: 1; min-width: 0; }
+  .fx-color-fld input[data-mono] { font-family: var(--font-mono); font-size: 12px; }
+  .fx-alpha { flex: 0 0 64px; }
+  .fx-alpha input { text-align: right; }
+  .fx-alpha.off { opacity: 0.5; }
   .check input {
     appearance: none; -webkit-appearance: none; margin: 0; flex-shrink: 0; cursor: pointer;
     width: 14px; height: 14px; border-radius: 4px; background: #fff; border: 1px solid var(--line-3);

@@ -412,3 +412,44 @@ test("ui desktop helpers: parses workspace names, normalizes settings, and handl
   });
   setRuntimePublicUrl("");
 });
+
+test("ui cssfx: box-shadow and border read as fields and written back as CSS", async () => {
+  const fx = await import("../ui/src/lib/cssfx.ts");
+  // Several shadows, inner ones, colours with commas inside, and default blur / spread.
+  const list = fx.parseShadows("0 4px 12px rgba(15, 23, 42, 0.16), inset 0 1px 0 #fff, 2px 2px var(--shadow, rgba(0,0,0,.2))");
+  assert.deepEqual(list, [
+    { inset: false, x: "0", y: "4px", blur: "12px", spread: "0", color: "rgba(15, 23, 42, 0.16)" },
+    { inset: true, x: "0", y: "1px", blur: "0", spread: "0", color: "#fff" },
+    { inset: false, x: "2px", y: "2px", blur: "0", spread: "0", color: "var(--shadow, rgba(0,0,0,.2))" },
+  ]);
+  assert.equal(fx.formatShadows(list!), "0 4px 12px 0 rgba(15, 23, 42, 0.16), inset 0 1px 0 0 #fff, 2px 2px 0 0 var(--shadow, rgba(0,0,0,.2))");
+  assert.deepEqual(fx.parseShadows("none"), []);
+  assert.deepEqual(fx.parseShadows(""), []);
+  assert.equal(fx.parseShadows("#000 0 2px 4px")?.[0].color, "#000", "colour first is fine");
+  assert.equal(fx.parseShadows("0 var(--y) 4px #000"), null, "a var() length is left to the raw field");
+  assert.equal(fx.parseShadows("0 2px calc(1px + 2px) #000"), null);
+  assert.equal(fx.formatShadows([]), "");
+  // Bare numbers typed into the fields mean px.
+  assert.equal(fx.formatShadows([{ inset: false, x: "1", y: "-2", blur: "8", spread: "0", color: "" }]), "1px -2px 8px 0 currentcolor");
+
+  assert.deepEqual(fx.parseBorder("1px solid #e5e7eb"), { width: "1px", style: "solid", color: "#e5e7eb" });
+  assert.deepEqual(fx.parseBorder("dashed 2px rgba(0, 0, 0, 0.5)"), { width: "2px", style: "dashed", color: "rgba(0, 0, 0, 0.5)" });
+  assert.deepEqual(fx.parseBorder("thin solid"), { width: "thin", style: "solid", color: "currentcolor" });
+  assert.equal(fx.parseBorder("none"), "none");
+  assert.equal(fx.parseBorder("1px none red"), "none");
+  assert.equal(fx.parseBorder(""), "none");
+  assert.equal(fx.parseBorder("1px solid red blue"), null);
+  assert.equal(fx.formatBorder({ width: "2", style: "dotted", color: "var(--line)" }), "2px dotted var(--line)");
+
+  assert.deepEqual(fx.colorParts("#11223380"), { hex: "#112233", alpha: 0.5 });
+  assert.deepEqual(fx.colorParts("#abc"), { hex: "#aabbcc", alpha: 1 });
+  assert.deepEqual(fx.colorParts("rgba(15, 23, 42, 0.16)"), { hex: "#0f172a", alpha: 0.16 });
+  assert.deepEqual(fx.colorParts("rgb(255 0 0 / 50%)"), { hex: "#ff0000", alpha: 0.5 });
+  assert.equal(fx.colorParts("var(--x)"), null);
+  assert.equal(fx.withAlpha("#0f172a", 0.16), "rgba(15, 23, 42, 0.16)");
+  assert.equal(fx.withAlpha("#0F172A", 1), "#0f172a");
+  assert.equal(fx.lengthField("4px"), "4");
+  assert.equal(fx.lengthCss("0"), "0");
+  assert.equal(fx.lengthCss("1.5rem"), "1.5rem");
+  assert.equal(fx.lengthCss("big"), null);
+});
