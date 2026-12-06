@@ -400,7 +400,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.equal(imgCheck.ctxFlexHidden, true);
   assert.equal(imgCheck.emptySwatch, true);
 
-  // 4. Bottom canvas bar (stays when the UI is hidden): Snap toggle + Hide UI + Show UI
+  // 4. Bottom canvas bar and the tool rail (both stay when the UI is hidden): Snap toggle + Hide UI + Show UI
   await cdp.evalJs(`document.getElementById("snap-btn").click()`);
   assert.equal(await cdp.evalJs(`document.getElementById("snap-btn").classList.contains("snap-on")`), true);
 
@@ -409,9 +409,10 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.deepEqual(await cdp.evalJs(`({
     hidden: document.getElementById("app").classList.contains("ui-hidden"),
     hudDisplay: getComputedStyle(document.getElementById("stage-hud")).display,
+    railShown: document.getElementById("rail").getBoundingClientRect().width > 30 && getComputedStyle(document.getElementById("rail")).flexDirection === "column",
     hudToggle: document.getElementById("hud-hide-ui").textContent,
     showUiDisplay: getComputedStyle(document.getElementById("show-ui")).display
-  })`), { hidden: true, hudDisplay: "grid", hudToggle: "Show UI", showUiDisplay: "flex" });
+  })`), { hidden: true, hudDisplay: "flex", railShown: true, hudToggle: "Show UI", showUiDisplay: "flex" });
 
   await cdp.evalJs(`document.getElementById("show-ui").click()`);
   await sleep(60);
