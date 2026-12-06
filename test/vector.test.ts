@@ -13,6 +13,7 @@ import {
   snapHalfPixel,
   splitCubicAt,
 } from "../ui/src/editor/vector/bezier.ts";
+import { booleanOp, booleanOpMany } from "../ui/src/editor/vector/boolean.ts";
 import {
   deletePoint,
   ellipseToSubpaths,
@@ -235,4 +236,97 @@ test("simplify: RDP and Philip Schneider Bezier curve fitting", () => {
   assert.ok(stroke.points.length >= 2 && stroke.points.length <= 6);
   approxEqual(stroke.points[0].x, 100, 1);
   approxEqual(stroke.points[stroke.points.length - 1].x, 0, 1);
+});
+
+test("boolean: union, subtract, intersect, difference on rects, Bezier circles, donuts, seams", () => {
+  // 1. Overlapping axis-aligned rectangles: [0..60, 0..60] & [30..90, 20..80]
+  const rA = rectToSubpaths(0, 0, 60, 60);
+  const rB = rectToSubpaths(30, 20, 60, 60);
+
+  const uRect = booleanOp(rA, rB, "union");
+  assert.equal(uRect.length, 1);
+  assert.equal(uRect[0].closed, true);
+  const uBounds = getPathBounds(uRect);
+  approxEqual(uBounds.minX, 0);
+  approxEqual(uBounds.minY, 0);
+  approxEqual(uBounds.maxX, 90);
+  approxEqual(uBounds.maxY, 80);
+
+  const sRect = booleanOp(rA, rB, "subtract");
+  assert.equal(sRect.length, 1);
+  assert.equal(sRect[0].closed, true);
+  const sBounds = getPathBounds(sRect);
+  approxEqual(sBounds.minX, 0);
+  approxEqual(sBounds.minY, 0);
+  approxEqual(sBounds.maxX, 60);
+  approxEqual(sBounds.maxY, 60);
+
+  const iRect = booleanOp(rA, rB, "intersect");
+  assert.equal(iRect.length, 1);
+  const iBounds = getPathBounds(iRect);
+  approxEqual(iBounds.minX, 30);
+  approxEqual(iBounds.minY, 20);
+  approxEqual(iBounds.maxX, 60);
+  approxEqual(iBounds.maxY, 60);
+
+  const dRect = booleanOp(rA, rB, "difference");
+  assert.equal(dRect.length, 2, "XOR of overlapping offset rects yields 2 non-overlapping loops");
+  const dBounds = getPathBounds(dRect);
+  approxEqual(dBounds.minX, 0);
+  approxEqual(dBounds.minY, 0);
+  approxEqual(dBounds.maxX, 90);
+  approxEqual(dBounds.maxY, 80);
+
+  // 2. Overlapping cubic Bezier circles: C1(40,50,r=30) & C2(70,50,r=30)
+  const c1 = ellipseToSubpaths(40, 50, 30, 30);
+  const c2 = ellipseToSubpaths(70, 50, 30, 30);
+
+  const uCirc = booleanOp(c1, c2, "union");
+  assert.equal(uCirc.length, 1, "Union of overlapping circles forms 1 outer contour");
+  const ucB = getPathBounds(uCirc);
+  approxEqual(ucB.minX, 10, 0.5);
+  approxEqual(ucB.maxX, 100, 0.5);
+  approxEqual(ucB.minY, 20, 0.5);
+  approxEqual(ucB.maxY, 80, 0.5);
+
+  const iCirc = booleanOp(c1, c2, "intersect");
+  assert.equal(iCirc.length, 1, "Intersection lens has 1 closed contour");
+  const icB = getPathBounds(iCirc);
+  approxEqual(icB.minX, 40, 0.5);
+  approxEqual(icB.maxX, 70, 0.5);
+  assert.ok(icB.maxY - icB.minY > 45 && icB.maxY - icB.minY < 60, "Intersection lens height < circle diameter");
+
+  const sCirc = booleanOp(c1, c2, "subtract");
+  assert.equal(sCirc.length, 1, "Subtracting overlapping circle gives crescent (tips at x=55)");
+  const scB = getPathBounds(sCirc);
+  approxEqual(scB.minX, 10, 0.5);
+  approxEqual(scB.maxX, 55, 0.5);
+
+  // 3. Nested containment (donut): outer [0..100, 0..100] minus inner [25..75, 25..75]
+  const outer = rectToSubpaths(0, 0, 100, 100);
+  const inner = rectToSubpaths(25, 25, 50, 50);
+  const donut = booleanOp(outer, inner, "subtract");
+  assert.equal(donut.length, 2, "Nested subtract produces outer loop + reversed inner hole");
+  assert.equal(booleanOp(outer, inner, "union").length, 1, "Nested union collapses to outer shape");
+  const nestedIntersect = booleanOp(outer, inner, "intersect");
+  assert.equal(nestedIntersect.length, 1, "Nested intersect returns inner shape");
+  approxEqual(getPathBounds(nestedIntersect).minX, 25);
+
+  // 4. Shared seam touching rects: [0..50, 0..50] & [50..100, 0..50]
+  const leftR = rectToSubpaths(0, 0, 50, 50);
+  const rightR = rectToSubpaths(50, 0, 50, 50);
+  const seamUnion = booleanOp(leftR, rightR, "union");
+  assert.equal(seamUnion.length, 1, "Touching rects merge along shared seam");
+  const suB = getPathBounds(seamUnion);
+  approxEqual(suB.minX, 0);
+  approxEqual(suB.maxX, 100);
+  approxEqual(suB.minY, 0);
+  approxEqual(suB.maxY, 50);
+
+  // 5. Disjoint rects + booleanOpMany
+  const r3 = rectToSubpaths(200, 0, 30, 30);
+  assert.equal(booleanOp(leftR, r3, "intersect").length, 0, "Disjoint intersect is empty");
+  assert.equal(booleanOp(leftR, r3, "union").length, 2, "Disjoint union preserves both loops");
+  const multi = booleanOpMany([rA, rB, r3], "union");
+  assert.equal(multi.length, 2, "Union of 2 overlapping + 1 disjoint yields 2 closed loops");
 });
