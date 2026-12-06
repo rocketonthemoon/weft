@@ -1,0 +1,109 @@
+// The Layout / Frame section's composite fields, as Figma shows them: how a layer is sized on each axis
+// (Fixed, Hug contents, Fill the container), its padding as horizontal / vertical or per side, and its rotation and
+// flips. These read the layer's CSS and say what to write back; values they can't show are left for raw fields.
+import { lengthCss, lengthField, splitTopLevel } from "./cssfx.ts";
+
+export type Axis = "width" | "height";
+export type SizeMode = "auto" | "fixed" | "hug" | "fill" | "custom";
+/** What the layer's parent lays it out with: the main axis of a flex parent is the one Fill grows along. */
+export type ParentLayout = "flex-row" | "flex-column" | "other";
+type Styles = Record<string, unknown>;
+
+const LENGTH = /^-?(?:\d+\.?\d*|\.\d+)(?:px|r?em|%|vw|vh|vmin|vmax|svh|dvh|lvh|ch|ex|pt)?$/i;
+const str = (v: unknown) => (v == null ? "" : String(v).trim());
+const isMain = (axis: Axis, parent: ParentLayout) => parent === (axis === "width" ? "flex-row" : "flex-column");
+const isCross = (axis: Axis, parent: ParentLayout) => parent !== "other" && !isMain(axis, parent);
+
+/** Whether the layer grows along its flex parent's main axis (flex-grow ≥ 1, `flex: 1 …` or `flex: auto`). */
+export function grows(st: Styles): boolean {
+  if (Number(str(st.flexGrow)) >= 1) return true;
+  const f = str(st.flex);
+  if (f === "auto") return true;
+  const first = f.split(/\s+/)[0];
+  return /^\d*\.?\d+$/.test(first) && Number(first) >= 1;
+}
+
+/** How the layer is sized along an axis, from its own styles (with its classes' underneath). */
+export function sizeMode(axis: Axis, st: Styles, parent: ParentLayout): SizeMode {
+  const s = str(st[axis]);
+  if (isMain(axis, parent) && grows(st)) return "fill";
+  if (isCross(axis, parent) && str(st.alignSelf) === "stretch" && (s === "" || s === "auto")) return "fill";
+  if (s === "100%" || s === "stretch" || s === "-webkit-fill-available") return "fill";
+  if (/^(fit|max|min)-content$/.test(s)) return "hug";
+  if (s === "" || s === "auto") return "auto";
+  if (typeof st[axis] === "number" || LENGTH.test(s)) return "fixed";
+  return "custom";
+}
+
+/**
+ * The styles that size the layer that way. Fixed keeps its current size in px (`measured`); Hug is fit-content; Fill
+ * grows along a flex parent's main axis (`flex: 1 1 0px`), stretches across its cross axis, and is 100% elsewhere.
+ * Leaving Fill takes off only what Fill had set, so other flex settings an agent wrote stay.
+ */
+export function sizeStyles(axis: Axis, mode: SizeMode, st: Styles, parent: ParentLayout, measured: number | null): Styles {
+  const main = isMain(axis, parent), cross = isCross(axis, parent);
+  const out: Styles = { [axis]: null };
+  if (main && grows(st)) Object.assign(out, { flex: null, flexGrow: null, flexBasis: null });
+  if (cross && str(st.alignSelf) === "stretch") out.alignSelf = null;
+  if (mode === "fixed") out[axis] = measured != null ? `${Math.max(0, Math.round(measured))}px` : (str(st[axis]) || null);
+  else if (mode === "hug") out[axis] = "fit-content";
+  else if (mode === "fill") {
+    if (main) out.flex = "1 1 0px";
+    else if (cross) out.alignSelf = "stretch";
+    else out[axis] = "100%";
+  }
+  return out;
+}
+
+export type Padding = { top: string, right: string, bottom: string, left: string };
+/** The four sides of a padding shorthand; null when it isn't 1–4 plain lengths (var(), calc() keep the raw field). */
+export function parsePadding(value: unknown): Padding | null {
+  const v = str(value);
+  if (v === "") return { top: "0", right: "0", bottom: "0", left: "0" };
+  const parts = splitTopLevel(v, " ").map((p) => (typeof value === "number" ? `${value}px` : p));
+  if (parts.length < 1 || parts.length > 4 || parts.some((p) => !LENGTH.test(p))) return null;
+  const [t, r = t, b = t, l = r] = parts.map((p) => lengthCss(p) ?? p);
+  return { top: t, right: r, bottom: b, left: l };
+}
+/** The shortest shorthand for four sides, or "" when they are all 0 (no padding). */
+export function formatPadding(p: Padding): string {
+  const [t, r, b, l] = [p.top, p.right, p.bottom, p.left].map((x) => lengthCss(x) ?? x);
+  if ([t, r, b, l].every((x) => Number.parseFloat(x) === 0)) return "";
+  if (t === b && r === l) return t === r ? t : `${t} ${r}`;
+  if (r === l) return `${t} ${r} ${b}`;
+  return `${t} ${r} ${b} ${l}`;
+}
+export const paddingField = (v: string) => lengthField(v);
+
+/** The rotation in degrees from a `rotate` value; null when it isn't a plain 2D angle. */
+export function parseRotate(value: unknown): number | null {
+  const v = str(value);
+  if (v === "" || v === "none") return 0;
+  const m = /^(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad)?$/i.exec(v);
+  if (!m) return null;
+  const n = Number(m[1]), unit = (m[2] || "deg").toLowerCase();
+  if (n !== 0 && !m[2]) return null;
+  return unit === "turn" ? n * 360 : unit === "rad" ? (n * 180) / Math.PI : n;
+}
+/** The `rotate` value for an angle, or null for none; whole turns are kept off, as in Figma (-180…180). */
+export function rotateCss(deg: number): string | null {
+  let d = ((((deg + 180) % 360) + 360) % 360) - 180;
+  d = Math.round(d * 100) / 100;
+  return d === 0 ? null : `${d}deg`;
+}
+
+/** The x and y factors of a `scale` value; null when it isn't one or two plain numbers. */
+export function parseScale(value: unknown): { x: number, y: number } | null {
+  const v = str(value);
+  if (v === "" || v === "none") return { x: 1, y: 1 };
+  const parts = v.split(/\s+/);
+  if (parts.length > 2 || parts.some((p) => !/^-?(?:\d+\.?\d*|\.\d+)%?$/.test(p))) return null;
+  const [x, y = x] = parts.map((p) => (p.endsWith("%") ? Number.parseFloat(p) / 100 : Number(p)));
+  return { x, y };
+}
+/** The `scale` value with one axis flipped, or null when nothing is left to scale. */
+export function flipScale(s: { x: number, y: number }, axis: "x" | "y"): string | null {
+  const x = axis === "x" ? -s.x : s.x, y = axis === "y" ? -s.y : s.y;
+  if (x === 1 && y === 1) return null;
+  return x === y ? String(x) : `${x} ${y}`;
+}
