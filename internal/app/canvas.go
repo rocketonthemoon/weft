@@ -552,7 +552,7 @@ func (a *Project) switchPageLocked(id, source string) (types.Layer, error) {
 		a.state.RootID = id
 		a.Presence.SetUISelection(nil)
 		a.publishSnapshotLocked()
-		a.Projects.Persist(false)
+		a.Projects.Persist(a.id, a.PublishedState, false)
 		a.SSE.BroadcastPatch(source, a.state, []string{}, baseVer)
 	}
 	return *history.CloneLayer(a.state.Nodes[id]), nil

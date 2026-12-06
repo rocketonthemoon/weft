@@ -38,9 +38,11 @@ func formatFrame(event string, data []byte) []byte {
 // SSEClient represents one subscribed SSE listener (either a full editor tab or a preview listener).
 type SSEClient struct {
 	Editor bool
-	ch     chan SSEMessage
-	hub    *SSEHub
-	once   sync.Once
+	// Project is the project this client shows; "" follows the active project (Projects.ActiveID).
+	Project string
+	ch      chan SSEMessage
+	hub     *SSEHub
+	once    sync.Once
 }
 
 // Messages exposes the read-only channel of SSE events queued for this client.
@@ -53,34 +55,65 @@ func (c *SSEClient) Close() {
 	c.hub.RemoveClient(c)
 }
 
-// SSEHub manages active SSE subscribers and tracks diff baseline for state/patch events.
+// SSEHub manages active SSE subscribers and tracks diff baselines for state/patch events.
 //
-// The rootCss/components baseline is shared by all clients, so it is only correct if every connected
-// client has received every patch. dispatch guarantees that by disconnecting (rather than skipping) a client
-// whose queue overflows; a client that reconnects starts from a full "state" snapshot.
+// Events are either workspace-wide (projects, fonts, activity: every client) or about one project (state,
+// patch, history, comments, presence, focus, editor-tab requests: the clients showing that project). A
+// client either names its project or follows the active one.
+//
+// Each project's rootCss/components baseline is shared by that project's clients, so it is only correct if
+// every one of them has received every patch. dispatch guarantees that by disconnecting (rather than
+// skipping) a client whose queue overflows; a client that reconnects starts from a full "state" snapshot.
 type SSEHub struct {
 	onEvent func(event string, data any)
+	active  func() string // the active project id; set by App
 
-	mu                     sync.Mutex
-	clients                map[*SSEClient]struct{}
-	lastSentRootCssJSON    []byte
-	lastSentComponentsJSON []byte
+	mu        sync.Mutex
+	clients   map[*SSEClient]struct{}
+	baselines map[string]*patchBaseline
+}
+
+type patchBaseline struct {
+	rootCss    []byte
+	components []byte
 }
 
 // NewSSEHub constructs an isolated SSEHub with an optional desktop/observer callback.
 func NewSSEHub(onEvent func(event string, data any)) *SSEHub {
 	return &SSEHub{
-		onEvent: onEvent,
-		clients: map[*SSEClient]struct{}{},
+		onEvent:   onEvent,
+		clients:   map[*SSEClient]struct{}{},
+		baselines: map[string]*patchBaseline{},
 	}
 }
 
-// AddClient subscribes a new SSE client. If editor is true, the client also receives "measure" RPC events.
-func (h *SSEHub) AddClient(editor bool) *SSEClient {
+func (h *SSEHub) activeID() string {
+	if h.active == nil {
+		return ""
+	}
+	return h.active()
+}
+
+// baselineLocked returns project id's patch baseline; callers hold h.mu.
+func (h *SSEHub) baselineLocked(id string) *patchBaseline {
+	b := h.baselines[id]
+	if b == nil {
+		b = &patchBaseline{}
+		h.baselines[id] = b
+	}
+	return b
+}
+
+// AddClient subscribes a new SSE client showing project ("" follows the active project). Editor clients also
+// receive "measure"/"audit" requests for their project.
+func (h *SSEHub) AddClient(editor bool, project ...string) *SSEClient {
 	c := &SSEClient{
 		Editor: editor,
 		ch:     make(chan SSEMessage, 256),
 		hub:    h,
+	}
+	if len(project) > 0 {
+		c.Project = project[0]
 	}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
@@ -102,6 +135,24 @@ func (h *SSEHub) RemoveClient(c *SSEClient) {
 	})
 }
 
+// shows reports whether client c shows project id, given the active project.
+func (c *SSEClient) shows(id, active string) bool {
+	return c.Project == id || (c.Project == "" && id == active)
+}
+
+// Watching reports whether any client shows project id (named, or following it while it is active).
+func (h *SSEHub) Watching(id string) bool {
+	active := h.activeID()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.shows(id, active) {
+			return true
+		}
+	}
+	return false
+}
+
 // ClientCount returns total connected SSE clients.
 func (h *SSEHub) ClientCount() int {
 	h.mu.Lock()
@@ -109,30 +160,36 @@ func (h *SSEHub) ClientCount() int {
 	return len(h.clients)
 }
 
-// EditorCount returns currently connected full editor tab clients.
-func (h *SSEHub) EditorCount() int {
+// EditorCount returns the connected full editor tabs showing project id.
+func (h *SSEHub) EditorCount(id string) int {
+	active := h.activeID()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	n := 0
 	for c := range h.clients {
-		if c.Editor {
+		if c.Editor && c.shows(id, active) {
 			n++
 		}
 	}
 	return n
 }
 
-func (h *SSEHub) dispatch(event string, data any, editorsOnly bool) {
+// dispatch sends event to every client (project "") or to the clients showing project.
+func (h *SSEHub) dispatch(project, event string, data any, editorsOnly bool) {
 	payload, err := json.Marshal(data)
 	if err != nil {
 		return
 	}
 	msg := SSEMessage{Event: event, Data: payload, frame: formatFrame(event, payload)}
+	active := ""
+	if project != "" {
+		active = h.activeID()
+	}
 
 	var lagged []*SSEClient
 	h.mu.Lock()
 	for c := range h.clients {
-		if !editorsOnly || c.Editor {
+		if (!editorsOnly || c.Editor) && (project == "" || c.shows(project, active)) {
 			select {
 			case c.ch <- msg:
 			default:
@@ -149,19 +206,32 @@ func (h *SSEHub) dispatch(event string, data any, editorsOnly bool) {
 		h.RemoveClient(c)
 	}
 
-	if !editorsOnly && h.onEvent != nil {
+	// The desktop window shows the active project.
+	if !editorsOnly && h.onEvent != nil && (project == "" || project == active) {
 		h.onEvent(event, data)
 	}
 }
 
-// SendEvent broadcasts an SSE event to all connected clients.
+// SendEvent broadcasts a workspace-wide SSE event to all connected clients.
 func (h *SSEHub) SendEvent(event string, data any) {
-	h.dispatch(event, data, false)
+	h.dispatch("", event, data, false)
 }
 
-// SendEditorEvent broadcasts an SSE event only to full editor tab clients (e.g. "measure").
-func (h *SSEHub) SendEditorEvent(event string, data any) {
-	h.dispatch(event, data, true)
+// SendProjectEvent sends an SSE event to the clients showing project id.
+func (h *SSEHub) SendProjectEvent(id, event string, data any) {
+	h.dispatch(id, event, data, false)
+}
+
+// SendEditorEvent sends an SSE event only to the full editor tabs showing project id (e.g. "measure").
+func (h *SSEHub) SendEditorEvent(id, event string, data any) {
+	h.dispatch(id, event, data, true)
+}
+
+// ForgetProject drops project id's patch baseline (the project was closed).
+func (h *SSEHub) ForgetProject(id string) {
+	h.mu.Lock()
+	delete(h.baselines, id)
+	h.mu.Unlock()
 }
 
 // BroadcastState sends a full "state" snapshot and records RootCss/Components baselines for subsequent patches.
@@ -173,11 +243,12 @@ func (h *SSEHub) BroadcastState(source string, doc *types.Doc) {
 	compBytes, _ := json.Marshal(doc.Components)
 
 	h.mu.Lock()
-	h.lastSentRootCssJSON = rcBytes
-	h.lastSentComponentsJSON = compBytes
+	b := h.baselineLocked(doc.ID)
+	b.rootCss = rcBytes
+	b.components = compBytes
 	h.mu.Unlock()
 
-	h.SendEvent("state", map[string]any{
+	h.SendProjectEvent(doc.ID, "state", map[string]any{
 		"source": source,
 		"state":  doc,
 	})
@@ -198,11 +269,12 @@ func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []stri
 	}
 	if rootCssChanged || componentsChanged {
 		h.mu.Lock()
+		b := h.baselineLocked(doc.ID)
 		if rootCssChanged {
-			h.lastSentRootCssJSON = nil
+			b.rootCss = nil
 		}
 		if componentsChanged {
-			h.lastSentComponentsJSON = nil
+			b.components = nil
 		}
 		h.mu.Unlock()
 	}
@@ -222,7 +294,7 @@ func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []stri
 	if componentsChanged {
 		payload["components"] = doc.Components
 	}
-	h.SendEvent("patch", payload)
+	h.SendProjectEvent(doc.ID, "patch", payload)
 }
 
 func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, baseVersion int) {
@@ -242,10 +314,11 @@ func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, bas
 	compBytes, _ := json.Marshal(doc.Components)
 
 	h.mu.Lock()
-	sendRootCss := !bytes.Equal(rcBytes, h.lastSentRootCssJSON)
-	sendComponents := !bytes.Equal(compBytes, h.lastSentComponentsJSON)
-	h.lastSentRootCssJSON = rcBytes
-	h.lastSentComponentsJSON = compBytes
+	b := h.baselineLocked(doc.ID)
+	sendRootCss := !bytes.Equal(rcBytes, b.rootCss)
+	sendComponents := !bytes.Equal(compBytes, b.components)
+	b.rootCss = rcBytes
+	b.components = compBytes
 	h.mu.Unlock()
 
 	payload := map[string]any{
@@ -264,7 +337,7 @@ func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, bas
 	if sendComponents {
 		payload["components"] = doc.Components
 	}
-	h.SendEvent("patch", payload)
+	h.SendProjectEvent(doc.ID, "patch", payload)
 }
 
 // CloseAll disconnects all active SSE subscribers (used on shutdown).

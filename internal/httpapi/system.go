@@ -146,11 +146,28 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		// presence and activity are whole-state pushes that never resync on their own, so losing one left
 		// the tab stale until the next change of that kind. A queued event that the snapshot already
 		// includes is harmless (patches at or below the snapshot's version are ignored by the editor).
+		// A tab names the project it shows (?project=); clients that don't follow the active project.
 		isEditor := r.URL.Query().Get("role") == "editor"
-		client := a.SSE.AddClient(isEditor)
+		want := r.URL.Query().Get("project")
+		var (
+			p       *app.Project
+			release = func() {}
+		)
+		if want != "" {
+			var err error
+			if p, release, err = a.Use(want); err != nil {
+				WriteProjectChanged(w)
+				return
+			}
+		} else if p = a.Active(); p == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "No project is open"})
+			return
+		}
+		defer release()
+		client := a.SSE.AddClient(isEditor, want)
 		defer client.Close()
 
-		doc := a.StateSnapshot()
+		doc := p.StateSnapshot()
 		commentsList := []types.Comment{}
 		if doc != nil && doc.Comments != nil {
 			commentsList = doc.Comments
@@ -175,8 +192,8 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		_ = writeSSE(w, "state", map[string]any{"source": "init", "state": doc})
 		_ = writeSSE(w, "projects", map[string]any{"projects": a.Projects.ProjectList()})
 		_ = writeSSE(w, "fonts", map[string]any{"fonts": a.Fonts.List(), "v": 0, "rev": a.FontsRev()})
-		_ = writeSSE(w, "presence", a.Presence.Payload())
-		_ = writeSSE(w, "history", a.HistoryPayload())
+		_ = writeSSE(w, "presence", p.Presence.Payload())
+		_ = writeSSE(w, "history", p.HistoryPayload())
 		_ = writeSSE(w, "comments", map[string]any{"comments": commentsList})
 		_ = writeSSE(w, "activity", map[string]any{"sessions": sessions})
 		if err := rc.Flush(); err != nil {
@@ -246,7 +263,13 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 
 	mux.HandleFunc("DELETE /mcp", func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
-		if !strings.HasPrefix(key, "weft-") || !a.Presence.DeleteSession(key) {
+		deleted := false
+		if strings.HasPrefix(key, "weft-") {
+			for _, p := range a.OpenProjects() {
+				deleted = p.Presence.DeleteSession(key) || deleted
+			}
+		}
+		if !deleted {
 			methodNotAllowed(w)
 			return
 		}
@@ -332,6 +355,14 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			}
 		}
 
+		// The agent works in the active project.
+		p, release, err := a.Use(a.Projects.ActiveID())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		defer release()
+
 		weftClient := r.Header.Get("X-Weft-Client")
 		mcpSessionID := r.Header.Get("Mcp-Session-Id")
 		var issuedKey string
@@ -340,7 +371,7 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			w.Header().Set("Mcp-Session-Id", issuedKey)
 		}
 
-		agent := a.Presence.AgentFromHeaders(presence.RequestHeaders{
+		agent := p.Presence.AgentFromHeaders(presence.RequestHeaders{
 			WeftClient:     weftClient,
 			WeftClientName: r.Header.Get("X-Weft-Client-Name"),
 			MCPSessionID:   mcpSessionID,
@@ -356,9 +387,9 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			Tool:   tool,
 			Detail: detail,
 		}
-		ctx := history.ContextWithMCP(r.Context(), store)
+		ctx := app.WithProject(history.ContextWithMCP(r.Context(), store), p)
 		if tool != "" {
-			a.Presence.NoteMCPActivity(ctx, tool, detail)
+			p.Presence.NoteMCPActivity(ctx, tool, detail)
 		}
 
 		rCopy := r.Clone(ctx)

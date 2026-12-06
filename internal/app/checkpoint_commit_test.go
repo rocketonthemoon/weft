@@ -18,9 +18,9 @@ import (
 // committedSnapshot waits for checkpoint cp's commit and reads it back.
 func committedSnapshot(t *testing.T, a *App, cp types.Checkpoint) checkpoint.Snapshot {
 	t.Helper()
-	a.History.WaitForPendingCommits()
+	a.Active().History.WaitForPendingCommits()
 	var oid string
-	for _, c := range a.PublicCheckpoints(history.CheckpointFilter{Limit: 1000}) {
+	for _, c := range a.Active().PublicCheckpoints(history.CheckpointFilter{Limit: 1000}) {
 		if c.ID == cp.ID && c.Commit != nil {
 			oid = *c.Commit
 		}
@@ -28,7 +28,7 @@ func committedSnapshot(t *testing.T, a *App, cp types.Checkpoint) checkpoint.Sna
 	if oid == "" {
 		t.Fatalf("checkpoint %q has no commit", cp.Name)
 	}
-	repo, err := a.Projects.RepoOf(a.StateSnapshot().ID)
+	repo, err := a.Projects.RepoOf(a.Active().StateSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,11 @@ func snapJSON(s checkpoint.Snapshot) string {
 func TestCheckpointCommitsMatchTheDocument(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
-	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "A", Width: 400, Height: 400}, "api")
+	ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "A", Width: 400, Height: 400}, "api")
 	if err != nil {
 		t.Fatal(err)
 	}
-	box, err := a.CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: "Box"}, "api", nil)
+	box, err := a.Active().CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: "Box"}, "api", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,47 +63,47 @@ func TestCheckpointCommitsMatchTheDocument(t *testing.T) {
 	}{
 		{"start", func() error { return nil }},
 		{"edit", func() error {
-			_, err := a.UpdateNode(ctx, box.ID, map[string]any{"styles": map[string]any{"width": "123px"}}, "api", nil)
+			_, err := a.Active().UpdateNode(ctx, box.ID, map[string]any{"styles": map[string]any{"width": "123px"}}, "api", nil)
 			return err
 		}},
 		{"edit again", func() error {
-			_, err := a.UpdateNode(ctx, box.ID, map[string]any{"styles": map[string]any{"width": "77px"}}, "api", nil)
+			_, err := a.Active().UpdateNode(ctx, box.ID, map[string]any{"styles": map[string]any{"width": "77px"}}, "api", nil)
 			return err
 		}},
 		{"undo", func() error {
-			if !a.StepHistory(ctx, "api", "undo") {
+			if !a.Active().StepHistory(ctx, "api", "undo") {
 				return fmt.Errorf("nothing to undo")
 			}
 			return nil
 		}},
 		{"redo", func() error {
-			if !a.StepHistory(ctx, "api", "redo") {
+			if !a.Active().StepHistory(ctx, "api", "redo") {
 				return fmt.Errorf("nothing to redo")
 			}
 			return nil
 		}},
 		{"root css", func() error {
-			_, err := a.UpdateRootCss(ctx, designsystem.UpdateRootCssOptions{Vars: map[string]any{"--brand": "#123456"}}, "api")
+			_, err := a.Active().UpdateRootCss(ctx, designsystem.UpdateRootCssOptions{Vars: map[string]any{"--brand": "#123456"}}, "api")
 			return err
 		}},
 		{"icon", func() error {
-			_, err := a.RegisterIcons(ctx, designsystem.RegisterIconsOptions{Name: "dot", SVG: `<svg viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>`}, "api")
+			_, err := a.Active().RegisterIcons(ctx, designsystem.RegisterIconsOptions{Name: "dot", SVG: `<svg viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>`}, "api")
 			return err
 		}},
 		{"component", func() error {
-			_, err := a.CreateComponent(ctx, components.CreateOptions{Name: "Card", NodeID: box.ID}, "api")
+			_, err := a.Active().CreateComponent(ctx, components.CreateOptions{Name: "Card", NodeID: box.ID}, "api")
 			return err
 		}},
 		{"page", func() error {
-			_, err := a.CreatePage(ctx, "Second", "api")
+			_, err := a.Active().CreatePage(ctx, "Second", "api")
 			return err
 		}},
 		{"rename", func() error {
-			_, err := a.RenameProject(ctx, a.StateSnapshot().ID, "Renamed", "api")
+			_, err := a.RenameProject(ctx, a.Active().StateSnapshot().ID, "Renamed", "api")
 			return err
 		}},
 		{"delete", func() error {
-			_, err := a.DeleteNode(ctx, box.ID, "api")
+			_, err := a.Active().DeleteNode(ctx, box.ID, "api")
 			return err
 		}},
 	}
@@ -111,8 +111,8 @@ func TestCheckpointCommitsMatchTheDocument(t *testing.T) {
 		if err := st.do(); err != nil {
 			t.Fatalf("%s: %v", st.name, err)
 		}
-		want := snapJSON(checkpoint.DocToSnapshot(a.StateSnapshot()))
-		cp := a.SaveCheckpoint(st.name, false, "manual")
+		want := snapJSON(checkpoint.DocToSnapshot(a.Active().StateSnapshot()))
+		cp := a.Active().SaveCheckpoint(st.name, false, "manual")
 		if got := snapJSON(committedSnapshot(t, a, cp)); got != want {
 			t.Fatalf("after %s the checkpoint committed\n%s\nwant\n%s", st.name, got, want)
 		}
@@ -123,30 +123,30 @@ func TestCheckpointCommitsMatchTheDocument(t *testing.T) {
 func TestCheckpointBurstCommitsInOrder(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
-	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "A", Width: 400, Height: 400}, "api")
+	ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "A", Width: 400, Height: 400}, "api")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Enough layers that each commit takes a while, so checkpoints made during a commit really do queue up.
 	for i := range 300 {
-		if _, err := a.CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: fmt.Sprintf("Box %d", i)}, "api", nil); err != nil {
+		if _, err := a.Active().CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: fmt.Sprintf("Box %d", i)}, "api", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	const n = 60
 	cps := make([]types.Checkpoint, n)
 	for i := range n {
-		if _, err := a.UpdateNode(ctx, ab.ID, map[string]any{"name": fmt.Sprintf("A%d", i)}, "api", nil); err != nil {
+		if _, err := a.Active().UpdateNode(ctx, ab.ID, map[string]any{"name": fmt.Sprintf("A%d", i)}, "api", nil); err != nil {
 			t.Fatal(err)
 		}
-		cps[i] = a.SaveCheckpoint(fmt.Sprintf("cp%d", i), false, "manual")
+		cps[i] = a.Active().SaveCheckpoint(fmt.Sprintf("cp%d", i), false, "manual")
 	}
-	a.History.WaitForPendingCommits()
-	repo, err := a.Projects.RepoOf(a.StateSnapshot().ID)
+	a.Active().History.WaitForPendingCommits()
+	repo, err := a.Projects.RepoOf(a.Active().StateSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := a.Projects.RepoDir(a.StateSnapshot().ID)
+	dir, err := a.Projects.RepoDir(a.Active().StateSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestCheckpointBurstCommitsInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	commits := map[string]string{}
-	for _, c := range a.PublicCheckpoints(history.CheckpointFilter{Limit: 1000}) {
+	for _, c := range a.Active().PublicCheckpoints(history.CheckpointFilter{Limit: 1000}) {
 		if c.Commit != nil {
 			commits[c.ID] = *c.Commit
 		}

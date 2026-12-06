@@ -39,7 +39,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"topic": enumProp(guideTopics, "Section to return; omit for the whole guide."),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var in struct {
 				Topic string `json:"topic"`
 			}
@@ -65,7 +65,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"include": arrProp(enumProp(basicIncludeFields, ""), intPtr(1), nil, "Subset of fields to return (default: all). Each field costs one lookup; artboardsById is redundant when artboards is included."),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Include []string `json:"include"`
 			}
@@ -259,7 +260,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 		"The layers the user currently has selected in the weft UI (with their artboard). Empty when nothing is selected.",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -304,7 +306,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"depth":  intProp(intPtr(0), intPtr(30), ""),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeID string `json:"nodeId"`
 				Depth  *int   `json:"depth"`
@@ -336,7 +339,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"limit":  intProp(intPtr(1), intPtr(500), ""),
 		}, "nodeId"),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeID *string `json:"nodeId"`
 				Offset *int    `json:"offset"`
@@ -401,6 +405,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 		}, "nodeIds"),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs []string `json:"nodeIds"`
 				Fields  []string `json:"fields"`
@@ -571,7 +576,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"limit":      intProp(intPtr(1), intPtr(200), ""),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Query      string `json:"query"`
 				Name       string `json:"name"`
@@ -696,6 +702,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 		}, "nodeIds"),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs    []string `json:"nodeIds"`
 				Properties []string `json:"properties"`
@@ -870,6 +877,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs         []string        `json:"nodeIds"`
 				Scale           *float64        `json:"scale"`
@@ -1055,6 +1063,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs         []string `json:"nodeIds"`
 				Width           *int     `json:"width"`
@@ -1094,7 +1103,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"historyId": strProp("Id from the last write tool's response — the just-committed undo step"),
 		}, "historyId"),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				HistoryID *string `json:"historyId"`
 			}
@@ -1187,7 +1197,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			"limit": intProp(intPtr(1), intPtr(60), "Max steps to return (default 20, max 60 — the timeline's bound)."),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Limit *int `json:"limit"`
 			}
@@ -1238,6 +1249,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeID string `json:"nodeId"`
 				Format string `json:"format"`

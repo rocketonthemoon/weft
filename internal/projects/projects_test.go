@@ -28,31 +28,62 @@ func newStack(t *testing.T, dataDir string, throttleMs int) *stack {
 	st := &stack{}
 	var mgr *history.Manager
 
-	store := NewStore(Deps{
+	// One project open at a time, as st.state (the app keeps several; see app.App).
+	open := func(id string) *types.Doc {
+		if st.state != nil && st.state.ID == id {
+			return st.state
+		}
+		return nil
+	}
+	var store *Store
+	store = NewStore(Deps{
 		DataDir:           dataDir,
 		PersistThrottleMs: throttleMs,
-		GetState:          func() *types.Doc { return st.state },
-		SetState:          func(d *types.Doc) { st.state = d },
-		GetProjectSessions: func() []types.ActivitySession {
-			if mgr == nil {
-				return nil
+		Snapshot:          open,
+		LiveSessions: func(id string) ([]types.ActivitySession, bool) {
+			if mgr == nil || open(id) == nil {
+				return nil, false
 			}
-			return mgr.GetProjectSessions()
+			return mgr.GetProjectSessions(), true
 		},
-		StashHistoryOnClose: func(prev *types.Doc) {
+		Load: func(_ context.Context, id string) (*types.Doc, error) {
+			if d := open(id); d != nil {
+				return d, nil
+			}
+			doc, err := store.ReadProject(id)
+			if err != nil {
+				return nil, err
+			}
+			if st.state != nil {
+				store.Persist(st.state.ID, func() *types.Doc { return st.state }, false)
+				_ = store.FlushWrites()
+				if mgr != nil {
+					mgr.StashHistoryOnClose(st.state)
+				}
+			}
+			extras := func() {}
 			if mgr != nil {
-				mgr.StashHistoryOnClose(prev)
+				extras = mgr.PrepareProjectHistory(id, doc)
 			}
+			st.state = doc
+			extras()
+			return doc, nil
 		},
-		PrepareProjectHistory: func(id string, doc *types.Doc) func() {
-			if mgr == nil {
-				return func() {}
+		RenameOpen: func(id, name, _ string) bool {
+			d := open(id)
+			if d == nil {
+				return false
 			}
-			return mgr.PrepareProjectHistory(id, doc)
+			d.Name = name
+			store.Persist(id, func() *types.Doc { return st.state }, true)
+			return true
 		},
-		DropClosedHistory: func(id string) {
+		Drop: func(id string) {
 			if mgr != nil {
 				mgr.DropClosedHistory(id)
+			}
+			if open(id) != nil {
+				st.state = nil
 			}
 		},
 		MakeCheckpointEntry: func(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint {
@@ -98,8 +129,12 @@ func newStack(t *testing.T, dataDir string, throttleMs int) *stack {
 		WriteAtomic:  WriteAtomic,
 		FlushWrites:  store.FlushWrites,
 		LayerCountOf: LayerCountOf,
-		Persist:      store.Persist,
-		OpenProject:  store.OpenProject,
+		Persist: func(touch bool) {
+			if st.state != nil {
+				store.Persist(st.state.ID, func() *types.Doc { return st.state }, touch)
+			}
+		},
+		OpenProject: store.OpenProject,
 	})
 
 	st.store = store

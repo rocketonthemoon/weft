@@ -14,11 +14,13 @@ import (
 )
 
 func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
-	mux.HandleFunc("GET /api/history", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/history", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.HistoryPayload(), nil
 	}))
 
 	mux.HandleFunc("GET /api/history/search", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		opts := history.SearchHistoryOpts{
 			NodeID: q.Get("nodeId"),
@@ -35,6 +37,7 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/history/jump", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Index *int   `json:"index"`
 			ID    string `json:"id"`
@@ -55,10 +58,12 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/history/undo-agent-run", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.UndoLastAgentRun(r.Context(), who(r)), nil
 	}))
 
-	mux.HandleFunc("GET /api/checkpoints", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/checkpoints", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		list := a.PublicCheckpoints(history.CheckpointFilter{})
 		if list == nil {
 			list = []types.Checkpoint{}
@@ -67,6 +72,7 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/checkpoints", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Name string `json:"name"`
 		}
@@ -90,15 +96,18 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/checkpoints/{id}/restore", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.RestoreCheckpoint(r.Context(), r.PathValue("id"), who(r))
 	}))
 
 	// Git remote for the open project's checkpoints (the token is write-only: never returned).
-	mux.HandleFunc("GET /api/git", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/git", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.GitStatus()
 	}))
 
 	mux.HandleFunc("PUT /api/git/remote", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body checkpoint.SetRemoteParams
 		if err := decodeOptionalJSON(r, &body); err != nil {
 			return nil, err
@@ -106,19 +115,23 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 		return a.GitConnect(body)
 	}))
 
-	mux.HandleFunc("DELETE /api/git/remote", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("DELETE /api/git/remote", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.GitDisconnect()
 	}))
 
 	mux.HandleFunc("POST /api/git/push", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.GitPush(r.Context())
 	}))
 
 	mux.HandleFunc("POST /api/git/pull", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.GitPull(r.Context())
 	}))
 
 	mux.HandleFunc("GET /api/comments", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		var statuses []string
 		if st := q.Get("status"); st != "" {
@@ -135,6 +148,7 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/comments", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			NodeID       string `json:"nodeId"`
 			Text         any    `json:"text"`
@@ -151,6 +165,7 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/comments/{id}/reply", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Text         string `json:"text"`
 			AgentsCanSee *bool  `json:"agentsCanSee"`
@@ -166,6 +181,7 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("PATCH /api/comments/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body comments.UpdateOptions
 		if err := decodeOptionalJSON(r, &body); err != nil {
 			return nil, err
@@ -174,6 +190,7 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("DELETE /api/comments/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		id := r.PathValue("id")
 		if err := a.DeleteComment(id); err != nil {
 			return nil, err

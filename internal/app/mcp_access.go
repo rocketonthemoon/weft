@@ -78,11 +78,12 @@ func (a *App) SetMCPEnabled(enabled bool) error {
 
 // MCPAgents lists the agents that have connected over MCP, most recently seen first.
 func (a *App) MCPAgents() []presence.AgentSession {
-	if a.Presence == nil {
+	p := a.Active()
+	if p == nil {
 		return []presence.AgentSession{}
 	}
 	out := []presence.AgentSession{}
-	for _, s := range a.Presence.SnapshotSessions() {
+	for _, s := range p.Presence.SnapshotSessions() {
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SeenAt > out[j].SeenAt })
@@ -91,7 +92,8 @@ func (a *App) MCPAgents() []presence.AgentSession {
 
 // ForgetMCPAgent drops an agent's session, its cursor and activity. A client that calls again reconnects.
 func (a *App) ForgetMCPAgent(id string) error {
-	if a.Presence == nil || !a.Presence.DeleteSessionByID(id) {
+	p := a.Active()
+	if p == nil || !p.Presence.DeleteSessionByID(id) {
 		return model.NewHttpError(404, "Agent not found")
 	}
 	return nil

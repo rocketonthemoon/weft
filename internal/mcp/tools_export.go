@@ -29,6 +29,7 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs   []string `json:"nodeIds"`
 				Scope     string   `json:"scope"`

@@ -482,7 +482,7 @@ func TestCORSHeaderForAllowedOrigin(t *testing.T) {
 
 func TestPrintEndpointHonorsResolvedSizes(t *testing.T) {
 	a, ts := setupTestServer(t)
-	ab, err := a.CreateArtboard(context.Background(), app.CreateArtboardOpts{
+	ab, err := a.Active().CreateArtboard(context.Background(), app.CreateArtboardOpts{
 		Name:   "Fit",
 		Width:  1440,
 		Height: "fit-content",

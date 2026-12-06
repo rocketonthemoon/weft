@@ -21,11 +21,13 @@ type assetResponse struct {
 func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 	publicURL := strings.TrimRight(a.Config().PublicURL, "/")
 
-	mux.HandleFunc("GET /api/state", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/state", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.PublishedState(), nil
 	}))
 
 	mux.HandleFunc("POST /api/state", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		raw, rawBytes, err := decodeOptionalJSONMapWithRaw(r)
 		if err != nil {
 			return nil, err
@@ -34,6 +36,7 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/pages", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Name any `json:"name"`
 		}
@@ -44,10 +47,12 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/pages/{id}/open", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.SwitchPage(r.Context(), r.PathValue("id"), who(r))
 	}))
 
 	mux.HandleFunc("PATCH /api/pages/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Name  *any `json:"name"`
 			Index *int `json:"index"`
@@ -64,6 +69,7 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("DELETE /api/pages/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		deleted, err := a.DeletePage(r.Context(), r.PathValue("id"), who(r))
 		if err != nil {
 			return nil, err

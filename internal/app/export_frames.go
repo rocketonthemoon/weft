@@ -68,7 +68,7 @@ func (a *Project) ExportProgress(token string) func(done, total int) {
 		return nil
 	}
 	return func(done, total int) {
-		a.SSE.SendEditorEvent("export", map[string]any{"token": token, "done": done, "total": total})
+		a.SSE.SendEditorEvent(a.id, "export", map[string]any{"token": token, "done": done, "total": total})
 	}
 }
 
