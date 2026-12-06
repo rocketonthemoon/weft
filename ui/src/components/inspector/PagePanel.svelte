@@ -29,7 +29,9 @@
   const fontStyle = (f: FontEntry) => `font-family:${h.fontStack(f.family)}${f.source === "upload" ? `;font-weight:${f.weight};font-style:${f.style}` : ""}`;
   const shortcuts = [["Command palette", "Ctrl K"], ["Select / Hand", "V / H"], ["Frame / Rect / Text", "F / R / T"], ["Pan", "Space + drag"],
     ["Fit / Selection / 100%", "Shift 1 / 2 / 0"], ["Parent / child", "Esc / Enter"], ["Duplicate / Delete", "Ctrl D / Del"], ["Preview screen", "P"],
-    ["Undo / Redo", "Ctrl Z / Ctrl Shift Z"], ["Add flex / Snap", "Shift A / Shift G"], ["Copy HTML / Hide UI", "Ctrl C / Ctrl \\"]];
+    ["Undo / Redo", "Ctrl Z / Ctrl Shift Z"], ["Add flex / Snap", "Shift A / Shift G"], ["Copy HTML / Hide UI", "Ctrl C / Ctrl \\"],
+    ["Next / previous tab", weft.isDesktop() ? "Ctrl Tab / Ctrl Shift Tab" : "Ctrl PgDn / Ctrl PgUp"],
+    ...(weft.isDesktop() ? [["Tab 1–9 / New / Close", "Ctrl 1–9 / Ctrl T / Ctrl W"]] : [])];
 </script>
 
 <Section key="page" title="Page" collapsible={false}>

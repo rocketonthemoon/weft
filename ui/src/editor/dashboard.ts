@@ -6,6 +6,7 @@ import { ed } from "./state.ts";
 import { $, closestTo, $input, api, once, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { downloadZip } from "./inspector.ts";
+import { activateTab } from "./tabs.ts";
 import { dashModal, closeDashModal, openDashModal } from "./modals.ts";
 import type { Layer, RootCss } from "../lib/types.ts";
 
@@ -181,7 +182,7 @@ export function promptNewProject() {
       const res = await api("POST", "/api/projects", { name });
       if (!res) return false; // keep the dialog (and the typed name) open
       toast(`Created “${res.name}”`);
-      openDashboard(false);
+      await activateTab(res.id);
     },
   });
 }
@@ -194,8 +195,7 @@ export async function openProjectFromDash(id: string) {
   openingProject = true;
   dashEl.setAttribute("aria-busy", "true");
   try {
-    if (id !== ed.S?.id && !(await api("POST", `/api/projects/${encodeURIComponent(id)}/open`))) return;
-    openDashboard(false);
+    await activateTab(id);
   } finally {
     openingProject = false;
     dashEl.removeAttribute("aria-busy");

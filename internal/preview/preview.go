@@ -85,7 +85,12 @@ func (sv *Service) PreviewShellHTML(ab, name, projectName string, width int, pag
 const AB = %s;
 const frame = document.getElementById("frame"), main = document.getElementById("main"), live = document.getElementById("live");
 let fill = false, scroll = 0, timer = 0, lastKey = "", gone = false, fontsSeen = false;
-const src = () => "/preview/" + encodeURIComponent(AB) + "/frame" + (fill ? "?fill=1" : "");
+// The project the screen is in (?project=, from the editor): the live updates and reloads follow it, not
+// whichever project is opened elsewhere.
+const PROJECT = new URLSearchParams(location.search).get("project") || "";
+const withProject = (url) => PROJECT ? url + (url.includes("?") ? "&" : "?") + "project=" + encodeURIComponent(PROJECT) : url;
+const src = () => withProject("/preview/" + encodeURIComponent(AB) + "/frame" + (fill ? "?fill=1" : ""));
+document.getElementById("raw").href = src();
 // Grow the frame to its content so the page scrolls like the real screen would.
 function fit() {
   try {
@@ -122,7 +127,7 @@ function screenKey(s) {
   walk(AB);
   return out.length ? JSON.stringify([out, s.rootCss]) : "";
 }
-const es = new EventSource("/events");
+const es = new EventSource(withProject("/events"));
 es.addEventListener("open", () => { live.classList.add("on"); live.lastChild.textContent = "Live"; });
 es.addEventListener("error", () => { live.classList.remove("on"); live.lastChild.textContent = "Reconnecting…"; });
 // Keep a copy of the document: the full state on connect / project switch, then patches of changed nodes.
@@ -133,7 +138,7 @@ es.addEventListener("patch", (ev) => { chain = chain.then(async () => {
   const p = JSON.parse(ev.data);
   if (!doc || doc.id !== p.id || doc.version !== p.baseVersion) {
     if (doc && doc.id === p.id && p.version <= doc.version) return;
-    doc = await (await fetch("/api/state")).json();
+    doc = await (await fetch(withProject("/api/state"))).json();
   } else {
     for (const [id, n] of Object.entries(p.nodes)) { if (n) doc.nodes[id] = n; else delete doc.nodes[id]; }
     Object.assign(doc, { version: p.version, pages: p.pages, rootId: p.rootId }, p.rootCss ? { rootCss: p.rootCss } : {});

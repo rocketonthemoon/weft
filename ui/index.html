@@ -87,9 +87,60 @@
     background: var(--panel); white-space: nowrap;
   }
 
+
+  /* ---------------------------------------------------------------- window tabs (TabBar.svelte) */
+  :root { --tabbar-h: 40px; }
+  #tabbar {
+    height: var(--tabbar-h); position: relative; z-index: 54; background: #e7ebf0;
+    border-bottom: 1px solid var(--line-2); user-select: none; -webkit-user-select: none;
+  }
+  .tb-strip { display: flex; align-items: flex-end; height: 100%; padding: 0 8px; gap: 4px; }
+  .tb-home, .tb-tab {
+    display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; margin-bottom: -1px;
+    border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; background: transparent;
+    color: var(--text-3); font-size: 12.5px; cursor: default; flex-shrink: 0; position: relative;
+  }
+  .tb-home { padding: 0 10px 0 8px; font-weight: 600; }
+  .tb-home:hover, .tb-tab:hover { background: rgba(255, 255, 255, 0.55); color: var(--text-2); }
+  .tb-home.on, .tb-tab.on { background: var(--panel); color: var(--ink); border-color: var(--line-2); }
+  .tb-home:focus-visible, .tb-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tb-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; flex: 1; height: 100%; overflow: hidden; }
+  .tb-tab { flex: 0 1 200px; min-width: 64px; padding-right: 4px; }
+  .tb-tab + .tb-tab:not(.on):not(:hover)::before {
+    content: ""; position: absolute; left: -2px; top: 9px; bottom: 9px; width: 1px; background: var(--line-2);
+  }
+  .tb-tab.on + .tb-tab::before, .tb-tab:hover + .tb-tab::before { display: none; }
+  .tb-tab.dragging { opacity: .45; }
+  .tb-tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+  .tb-tab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+  .tb-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tb-tab.on .tb-name { font-weight: 600; }
+  .tb-dot { width: 8px; height: 8px; border-radius: 3px; flex-shrink: 0; }
+  .tb-agent { width: 8px; height: 8px; flex-shrink: 0; position: relative; }
+  .tb-agent i, .tb-agent::after { position: absolute; inset: 0; border-radius: 99px; background: #7c5cff; }
+  .tb-agent::after { content: ""; animation: tb-pulse 1.4s ease-out infinite; }
+  @keyframes tb-pulse { from { transform: scale(1); opacity: .6; } to { transform: scale(2.4); opacity: 0; } }
+  .tb-x {
+    display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 6px; padding: 0;
+    background: transparent; color: var(--muted); flex-shrink: 0; visibility: hidden;
+  }
+  .tb-tab:hover .tb-x, .tb-tab.on .tb-x { visibility: visible; }
+  .tb-x:hover { background: var(--fill-2); color: var(--ink); }
+  .tb-rename {
+    flex: 1; min-width: 0; height: 22px; border: 1px solid var(--accent); border-radius: 5px; padding: 0 5px;
+    font: inherit; font-weight: 600; color: var(--ink); background: var(--panel); outline: none;
+  }
+  .tb-new, .tb-gear {
+    display: grid; place-items: center; width: 28px; height: 28px; margin: 0 0 3px 4px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--text-3); flex-shrink: 0;
+  }
+  .tb-gear { margin-left: auto; }
+  .tb-new:hover, .tb-gear:hover { background: rgba(255, 255, 255, 0.7); color: var(--ink); }
+  @media (max-width: 640px) { .tb-home span { display: none; } .tb-tab { min-width: 44px; } }
+
   /* ---------------------------------------------------------------- layout (floating islands on dot grid) */
   #app {
-    display: grid; height: 100vh;
+    display: grid; height: calc(100vh - var(--tabbar-h));
     grid-template-columns: 248px minmax(0, 1fr) 288px;
     grid-template-rows: 48px minmax(0, 1fr);
     background-color: var(--stage);
@@ -210,7 +261,7 @@
     display: grid; place-items: center; padding: 16px;
   }
   #workspace-picker { z-index: 51; }
-  #settings-modal { z-index: 53; }
+  #settings-modal { z-index: 53; top: var(--tabbar-h); }
   .desktop-dialog {
     width: 100%; max-width: 500px; background: var(--pop); border: 1px solid var(--line-2);
     border-radius: 16px; padding: 22px; box-shadow: var(--shadow-float);
@@ -1452,7 +1503,7 @@
   .layers-empty-card span { font-size: 11px; color: var(--muted); line-height: 1.45; }
 
   /* Projects Dashboard (weft) */
-  #dashboard { position: fixed; inset: 0; z-index: 30; background: var(--panel); display: flex; flex-direction: row; }
+  #dashboard { position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 30; background: var(--panel); display: flex; flex-direction: row; }
   .dash-side {
     width: 256px; flex-shrink: 0; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line);
     display: flex; flex-direction: column; padding: 12px 10px; gap: 18px;
@@ -1625,6 +1676,7 @@
 <body>
 <datalist id="font-families"></datalist>
 <datalist id="root-vars"></datalist>
+<nav id="tabbar" aria-label="Tabs"></nav>
 <div id="app">
   <aside id="left" class="panel">
     <div class="file-head">

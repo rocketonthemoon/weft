@@ -22,7 +22,7 @@
   const close = () => weft.closeProjectMenu();
   async function openProject(id: string) {
     close();
-    if (id !== m.current?.id) await api("POST", `/api/projects/${encodeURIComponent(id)}/open`);
+    if (id !== m.current?.id) await weft.openProject(id);
   }
   function ask(f: MenuForm) {
     form = { input: true, value: "", danger: false, ...f };
@@ -50,7 +50,11 @@
 
   const cur = $derived(m.current);
   function newProject() {
-    ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: (name: string) => api("POST", "/api/projects", { name }) });
+    ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: async (name: string) => {
+      const res = await api("POST", "/api/projects", { name });
+      if (res?.id) await weft.openProject(res.id);
+      return res;
+    } });
   }
   function rename() {
     if (!cur) return;

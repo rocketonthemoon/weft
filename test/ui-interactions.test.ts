@@ -663,7 +663,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await pick(board);
     await waitFor(() => ui.evalJs(`getComputedStyle(document.getElementById("ctx-preview")).display !== "none" && getComputedStyle(document.getElementById("ctx-bar")).display !== "none"`), "Preview in the context bar for a screen");
     await ui.evalJs(`document.getElementById("ctx-preview").click()`);
-    assert.deepEqual(await ui.evalJs("window.__opened"), [[`/preview/${board}`, "_blank"]]);
+    assert.deepEqual(await ui.evalJs("window.__opened"), [[`/preview/${board}?project=${await ui.evalJs("S.id")}`, "_blank"]]);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.startsWith("Previewing")`), "toast");
 
     // Inside a screen: the context bar stays compact, but P and the inspector header still preview the screen.
@@ -672,7 +672,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('#right-head [data-action="preview"]').click()`);
     await ui.evalJs("document.activeElement.blur()");
     await ui.key("p");
-    assert.deepEqual((await ui.evalJs("window.__opened")).slice(1), [[`/preview/${board}`, "_blank"], [`/preview/${board}`, "_blank"]]);
+    const previewUrl = `/preview/${board}?project=${await ui.evalJs("S.id")}`;
+    assert.deepEqual((await ui.evalJs("window.__opened")).slice(1), [[previewUrl, "_blank"], [previewUrl, "_blank"]]);
 
     // A blocked pop-up is explained.
     await ui.evalJs(`window.open = () => null`);
@@ -1620,10 +1621,10 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     // A change sent for a project that is no longer open is refused, with a toast.
     const v0 = (await state()).version;
-    const realId = await ui.evalJs("S.id");
-    await ui.evalJs(`S.id = "someone-elses-project"; true`);
+    const realId = await ui.evalJs("shownProject");
+    await ui.evalJs(`shownProject = "someone-elses-project"; true`);
     await ui.evalJs(`api("PATCH", "/api/nodes/${p}", { name: "Should not land" }).then(() => true)`);
-    await ui.evalJs(`S.id = ${JSON.stringify(realId)}; true`);
+    await ui.evalJs(`shownProject = ${JSON.stringify(realId)}; true`);
     assert.match(await ui.evalJs(`document.getElementById("toast").textContent`), /no longer open/);
     assert.equal((await state()).version, v0, "nothing changed on the server");
 

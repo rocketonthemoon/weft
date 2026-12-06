@@ -16,8 +16,8 @@ import { fontStack, renderFontList } from "./fonts.ts";
 import { pagesModel } from "./pages.ts";
 import { openProjectMenu, projectMenuModel } from "./projects.ts";
 import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
-import { activateTab, closeTab, ensureTab, goHome, moveTab, newProjectTab, pruneTabs, renameProject, tabsModel } from "./tabs.ts";
-import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, openProjectFromDash, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
+import { activateTab, agentOpenedProject, closeTab, cycleTab, ensureTab, goHome, initShown, moveTab, newProjectTab, pruneTabs, renameProject, savedShown, shownId, tabsModel } from "./tabs.ts";
+import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
@@ -66,7 +66,7 @@ function applyState(source: string, state: import("./state.ts").Doc) {
     if (freshIds.length) markMcpFreshNodes(freshIds);
   }
   ed.S = state;
-  if (prevProject !== state.id) ensureTab(state.id);
+  if (prevProject !== state.id) { ensureTab(state.id); markShown(); }
   if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
@@ -77,6 +77,20 @@ function applyState(source: string, state: import("./state.ts").Doc) {
   render();
   if (!saved) requestAnimationFrame(() => { const b = worldBounds([...world.children]); if (b) fitTo(b, 1); });
   shareSelection();
+}
+
+// The project list's "active" flag means "shown in this window" in the editor (the server's is "opened last").
+function markShown() {
+  const shown = shownId();
+  let changed = false;
+  for (const p of ed.projects) {
+    const on = p.id === shown;
+    if (Boolean(p.active) !== on) { p.active = on; changed = true; }
+  }
+  if (changed) {
+    window.weft.events.dispatchEvent(new Event("projects"));
+    if (!dashEl.hidden) renderDashboard();
+  }
 }
 
 const isSavedView = (v: unknown): v is typeof ed.view => {
@@ -132,8 +146,11 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       hist = data || { entries: [], cursor: -1, limit: 60, checkpoints: [] };
       renderHistory();
       break;
+    case "agent-project":
+      agentOpenedProject(data);
+      break;
     case "projects":
-      ed.projects = data?.projects || [];
+      ed.projects = (data?.projects || []).map((p: import("./state.ts").ProjectRow) => ({ ...p, active: p.id === shownId() }));
       // A fresh install (only the blank startup project, never edited) opens on the dashboard, like Figma's file
       // browser, instead of an empty canvas. Once per page load, and not when the URL asks for something.
       if (firstProjects) {
@@ -386,11 +403,30 @@ export function connect() {
     return;
   }
 
-  const eventsUrl = isDesktop() ? `${publicOrigin()}/events?role=editor` : "/events?role=editor";
+  // A browser window shows a project of its own (its tab): the one it showed before a reload, else the one
+  // opened last.
+  if (!isDesktop() && !ed.shownProject) {
+    const saved = savedShown();
+    if (saved) initShown(saved);
+    else {
+      void api("GET", "/api/projects").then((list: import("./state.ts").ProjectRow[] | null) => {
+        if (myGen !== syncGen) return;
+        const pick = list?.find((p) => p.active) ?? list?.[0];
+        if (pick) initShown(pick.id);
+        if (pick) connect();
+        else reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, reconnectDelay);
+      });
+      return;
+    }
+  }
+  const query = `role=editor${ed.shownProject && !isDesktop() ? `&project=${encodeURIComponent(ed.shownProject)}` : ""}`;
+  const eventsUrl = isDesktop() ? `${publicOrigin()}/events?${query}` : `/events?${query}`;
   const es = new EventSource(eventsUrl); // editor tabs also measure layers for get_computed_styles
   activeES = es;
+  let opened = false;
   clearTimeout(reconnectTimer);
   es.addEventListener("open", () => {
+    opened = true;
     reconnectDelay = RECONNECT_MIN_MS;
     live.classList.add("live"); $("#live-text").textContent = "Live · synced";
     setStreamDown(false);
@@ -401,6 +437,14 @@ export function connect() {
     live.classList.remove("live");
     setStreamDown(true);
     if (es.readyState !== EventSource.CLOSED) { $("#live-text").textContent = "Reconnecting…"; return; }
+    // Refused before it ever opened: the project this window showed is gone (deleted, or another workspace).
+    // Fall back to the project opened last.
+    if (!opened && ed.shownProject && !isDesktop()) {
+      ed.shownProject = "";
+      try { sessionStorage.removeItem(`weft:shown${ed.desktopInfo.dataDir ? `:${ed.desktopInfo.dataDir}` : ""}`); } catch { /* private mode */ }
+      connect();
+      return;
+    }
     // The browser gives up for good when /events answers with an error status (a 403 after the address
     // changed, a restarted server mid-upgrade). Start a new connection ourselves, backing off up to 30s.
     const wait = reconnectDelay;
@@ -408,7 +452,7 @@ export function connect() {
     $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
-  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus"]) {
+  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus", "agent-project"]) {
     es.addEventListener(name, (ev) => {
       let data: unknown;
       try { data = JSON.parse(ev.data); } catch (err) {
@@ -464,6 +508,7 @@ export function weftBridge() {
     closeTab: (id: string) => closeTab(id),
     goHome: () => goHome(),
     moveTab: (id: string, to: number) => moveTab(id, to),
+    cycleTab: (dir: 1 | -1) => cycleTab(dir),
     newProjectTab: () => newProjectTab(),
     renameProject: (id: string, name: string) => renameProject(id, name),
     // Dashboard (dashboard/*.svelte)
@@ -517,7 +562,7 @@ export function weftBridge() {
     inspectorFocusin: (e: FocusEvent) => inspectorFocusin(e),
     inspectorFocusout: () => inspectorFocusout(),
     inspectorAction: (button: HTMLElement) => inspectorAction(button),
-    openProject: (id: string) => openProjectFromDash(id),
+    openProject: (id: string) => activateTab(id),
     openDashMenu: (pid: string, btn: HTMLElement) => openDashMenu(pid, btn),
     dashMenuAction: (act: string) => dashMenuAction(act),
     revertSession: (id: string) => revertSession(id),

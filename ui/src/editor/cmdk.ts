@@ -10,6 +10,7 @@ import { select, setTool } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
 import { openDashboard } from "./dashboard.ts";
+import { activateTab } from "./tabs.ts";
 import { openExportMenu, setUiHidden } from "./chrome.ts";
 import { openCommentThread, openNewComment } from "./comments.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl } from "./imageAdd.ts";
@@ -170,7 +171,7 @@ export function buildCmdkEntries() {
   for (const pr of ed.projects) {
     entries.push({
       group: "Projects", icon: CMDK_ICONS.dash, label: pr.name, kbd: pr.id === S.id ? "Open" : "Open project",
-      run: () => { if (ed.S && pr.id !== ed.S.id) api("POST", `/api/projects/${encodeURIComponent(pr.id)}/open`); },
+      run: () => { if (ed.S && pr.id !== ed.S.id) void activateTab(pr.id); },
     });
   }
   return entries;

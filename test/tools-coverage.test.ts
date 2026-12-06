@@ -191,8 +191,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const created = await ok(B, "create_project", { name: "Coverage" });
     projectId = created.id;
     assert.match(projectId, /^[0-9a-f]{8}$/);
-    const listed = await ok(B, "list_projects");
-    assert.equal(listed.find((p) => p.id === projectId)?.active, true, "create_project opens by default");
+    // An agent's create_project opens the project for that agent: its next calls work there.
+    assert.equal((await ok(B, "get_basic_info")).project.id, projectId, "create_project opens by default");
 
     const closed = await ok(B, "create_project", { name: "Background", open: false });
     assert.equal((await ok(B, "list_projects")).find((p) => p.id === closed.id).active, false);
@@ -227,7 +227,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(del.isError, false, del.text);
     assert.ok(outcomes.length > 4, "polled while deleting");
     assert.ok(outcomes.every(Boolean), `${outcomes.filter((x) => !x).length} of ${outcomes.length} requests saw no open project`);
-    assert.equal((await ok(B, "get_basic_info")).project.id, big.id, "falls back to the most recent other project");
+    const userProject = (await ok(B, "list_projects")).find((p) => p.active)?.id;
+    assert.equal((await ok(B, "get_basic_info")).project.id, userProject, "an agent whose project is deleted goes back to the user's project");
     await ok(B, "delete_project", { projectId: big.id });
 
     const opened = await ok(B, "open_project", { projectId });
@@ -1038,7 +1039,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const tokensJson = await ok(B, "export_design_tokens");
     assert.equal(tokensJson.color.brand.$value, "#0000ff");
     assert.equal(tokensJson.space["4"].$value, "16px");
-    const restTokens = await (await fetch(`${B}/api/tokens`)).json();
+    const restTokens = await (await fetch(`${B}/api/tokens?project=${kit.id}`)).json();
     assert.equal(restTokens.radius.lg.$value, "12px");
 
     await ok(B, "open_project", { projectId: target.id });
@@ -1237,7 +1238,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const html = await shell.text();
     assert.match(html, new RegExp(`<iframe id="frame" title="Desktop · [^"]+" src="/preview/${board}/frame">`));
     assert.match(html, /iframe \{[^}]*width: 800px;/, "the frame starts at the artboard's width so breakpoints match the canvas");
-    assert.match(html, /new EventSource\("\/events"\)/, "it listens for live changes");
+    assert.match(html, /new EventSource\(withProject\("\/events"\)\)/, "it listens for live changes in its own project");
     // A layer previews the screen it belongs to.
     assert.match(await (await fetch(`${B}/preview/${title}`)).text(), new RegExp(`src="/preview/${board}/frame"`));
 

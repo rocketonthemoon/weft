@@ -372,6 +372,9 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		// Each agent works in a project of its own: the one it last opened, else the active one.
 		agentKey := presence.AgentKey(headers, issuedKey)
 		p, release, err := a.Use(a.AgentProject(agentKey))
+		if err != nil { // deleted just now: back to the user's project
+			p, release, err = a.Use(a.Projects.ActiveID())
+		}
 		if err != nil {
 			writeError(w, err)
 			return

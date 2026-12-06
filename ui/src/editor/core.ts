@@ -162,13 +162,17 @@ export function setStreamDown(down: boolean) {
   if (!down) setOnline(true);
 }
 
+/** The project this window shows: its tab in the browser, the active project in the desktop app. */
+export const projectOfWindow = () => ed.shownProject || ed.S?.id || "";
+
 export async function api(method: string, url: string, body?: unknown, { onError, timeoutMs }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void, timeoutMs?: number } = {}) {
   lastApiError = "";
   try {
-    // Changes say which project they were made for: the server has one open project shared by every tab and
-    // window, and refuses (409, projectChanged) a change meant for a project another window has since left.
+    // Every request says which project it is for: the one this window shows (several are open at once). The
+    // server refuses it (409, projectChanged) if that project no longer exists.
     const headers: Record<string, string> = { "content-type": "application/json", "x-client-id": CLIENT };
-    if (method !== "GET" && ed.S?.id) headers["x-project-id"] = ed.S.id;
+    const project = projectOfWindow();
+    if (project) headers["x-project-id"] = project;
     const write = method !== "GET";
     if (write) pendingWrites++;
     let res: Response;
