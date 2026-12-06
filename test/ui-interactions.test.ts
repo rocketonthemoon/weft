@@ -1084,7 +1084,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "write_html", { parentId: board, html: `<div data-name="Session Target" style="width:80px;height:30px">V1</div>` });
     await ui.key("p", 10);
     await waitFor(() => ui.evalJs(`!document.getElementById("dashboard").hidden`), "dashboard open");
-    await waitFor(() => ui.evalJs(`document.querySelectorAll("#dash-activity .dash-act-row").length >= 1`), "activity rows shown");
+    assert.equal(await ui.evalJs(`document.getElementById("dash-activity").hidden`), true, "activity hidden on All projects");
+    await ui.evalJs(`document.getElementById("dash-nav-activity").click()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("dash-activity").hidden && document.querySelectorAll("#dash-activity .dash-act-row").length >= 1`), "activity rows shown");
     const rowTitle = await ui.evalJs(`document.querySelector("#dash-activity .dash-act-info strong")?.textContent || ""`);
     assert.equal(rowTitle, "Polish Pricing Card");
     assert.equal(await ui.evalJs(`document.querySelector("#dash-activity .dash-act-pill.live")?.textContent`), "Live");
@@ -1610,19 +1612,19 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.activeElement?.blur(); true`);
   });
 
-  await t.test("one open project: stale-project writes are refused; text edits don't silently overwrite; agent undo is named", async () => {
+  await t.test("stale-project writes are refused; text edits don't silently overwrite; agent undo is named", async () => {
     const ab = await mcp(B, "create_artboard", { name: "Two windows", width: 600, height: 300 });
     await mcp(B, "write_html", { parentId: ab.id, html: `<p data-name="Shared text" style="position:absolute;left:40px;top:40px;font-size:24px">Original</p>` });
     const p = (await nodeBy((n) => n.name === "Shared text")).id;
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${p}"]'))`), "text on the canvas");
 
-    // A change sent for a project this tab no longer shows (another window switched) is refused, with a toast.
+    // A change sent for a project that is no longer open is refused, with a toast.
     const v0 = (await state()).version;
     const realId = await ui.evalJs("S.id");
     await ui.evalJs(`S.id = "someone-elses-project"; true`);
     await ui.evalJs(`api("PATCH", "/api/nodes/${p}", { name: "Should not land" }).then(() => true)`);
     await ui.evalJs(`S.id = ${JSON.stringify(realId)}; true`);
-    assert.match(await ui.evalJs(`document.getElementById("toast").textContent`), /switched in another window/);
+    assert.match(await ui.evalJs(`document.getElementById("toast").textContent`), /no longer open/);
     assert.equal((await state()).version, v0, "nothing changed on the server");
 
     // Typing into a text layer while an agent rewrites it asks before replacing the agent's text.
