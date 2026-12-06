@@ -550,6 +550,23 @@ func (m *Manager) DeleteSession(key string) bool {
 	return true
 }
 
+// Leave clears what the agent stored under key shows in this project (its cursor, activity and pending
+// sections) when it moves to another project. It keeps the agent's identity, so its undo history here still
+// counts as its own when it comes back.
+func (m *Manager) Leave(key string) {
+	m.mu.Lock()
+	s, ok := m.agentSessions[key]
+	if ok {
+		delete(m.agentCursors, s.ID)
+		delete(m.activeAgents, s.ID)
+		delete(m.pending, s.ID)
+	}
+	m.mu.Unlock()
+	if ok {
+		m.EmitPresence(false)
+	}
+}
+
 // DeleteSessionByID deletes the session whose public agent id is id (see DeleteSession).
 func (m *Manager) DeleteSessionByID(id string) bool {
 	m.mu.Lock()

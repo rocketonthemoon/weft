@@ -165,13 +165,28 @@ func checkInvariants(s docView, ctx string, log []string, verbose bool) bool {
 }
 
 func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error) {
+	return runSeedIn(baseURL, "", seedIn, ops, verbose)
+}
+
+// runSeedIn runs a seed in project (the active project when ""). Runs in different projects can share a server
+// at the same time: their agents are separate MCP clients that open the project first, and the user's requests
+// name it, so nothing one run does may show up in another's document.
+func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (bool, error) {
 	cli := &http.Client{Timeout: 15 * time.Second}
 	r := &rng{seed: seedIn}
 	var callLog []string
+	opened := map[string]bool{}
 
-	callMCP := func(client, name string, args map[string]any) (map[string]any, string, error) {
+	var callMCP func(client, name string, args map[string]any) (map[string]any, string, error)
+	callMCP = func(client, name string, args map[string]any) (map[string]any, string, error) {
 		if args == nil {
 			args = map[string]any{}
+		}
+		if project != "" && !opened[client] {
+			opened[client] = true
+			if _, errTxt, err := callMCP(client, "open_project", map[string]any{"projectId": project}); err != nil || errTxt != "" {
+				return nil, "", fmt.Errorf("agent %s could not open project %s: %v %s", client, project, err, errTxt)
+			}
 		}
 		argJSON, _ := json.Marshal(args)
 		callLog = append(callLog, fmt.Sprintf("%s %s %s", client, name, argJSON))
@@ -184,7 +199,7 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 		req, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
-		req.Header.Set("x-weft-client", client)
+		req.Header.Set("x-weft-client", project+client)
 		resp, err := cli.Do(req)
 		if err != nil {
 			return nil, "", err
@@ -241,6 +256,9 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		if project != "" {
+			req.Header.Set("X-Project-Id", project)
+		}
 		resp, err := cli.Do(req)
 		if err != nil {
 			return 0, nil, err
@@ -259,7 +277,7 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 	}
 
 	fetchState := func() (docView, error) {
-		resp, err := cli.Get(baseURL + "/api/state")
+		resp, err := cli.Get(baseURL + "/api/state" + projectQuery(project))
 		if err != nil {
 			return docView{}, err
 		}
@@ -631,7 +649,7 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 		}
 		if !checkInvariants(afterState, fmt.Sprintf("%d %s %s %s", i, who, op, summary), callLog, verbose) {
 			if verbose {
-				hr, _ := cli.Get(baseURL + "/api/history")
+				hr, _ := cli.Get(baseURL + "/api/history" + projectQuery(project))
 				hb, _ := io.ReadAll(hr.Body)
 				hr.Body.Close()
 				fmt.Printf("  HISTORY tail len=%d: %s\n", len(hb), string(hb[max(0, len(hb)-4000):]))
@@ -652,6 +670,7 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 			ID        string `json:"id"`
 			Source    string `json:"source"`
 			AgentName string `json:"agentName"`
+			ProjectID string `json:"projectId"`
 		} `json:"sessions"`
 	}
 	err = json.NewDecoder(resp.Body).Decode(&act)
@@ -660,7 +679,7 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 		return false, err
 	}
 	for _, sess := range act.Sessions {
-		if sess.Source != "mcp" {
+		if sess.Source != "mcp" || (project != "" && sess.ProjectID != project) {
 			continue
 		}
 		if _, _, err := restCall("POST", "/api/activity/"+sess.ID+"/revert", map[string]any{}); err != nil {
@@ -675,6 +694,13 @@ func runSeed(baseURL string, seedIn uint64, ops int, verbose bool) (bool, error)
 		}
 	}
 	return ok, nil
+}
+
+func projectQuery(project string) string {
+	if project == "" {
+		return ""
+	}
+	return "?project=" + project
 }
 
 func parseSeeds(raw string) ([]uint64, error) {

@@ -213,10 +213,10 @@ async function startBrowser(bin, url) {
   return { send, evalJs, mouse, move, click, drag, key, type, errors, downloads, close };
 }
 
-async function mcp(baseUrl, name, args = {}) {
+async function mcp(baseUrl, name, args = {}, headers = {}) {
   const res = await fetch(`${baseUrl}/mcp`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
   const raw = await res.text();
@@ -1997,6 +1997,63 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     })()`), "agent dot strip clamps inside visible stage top edge");
     await mcp(B, "finish_working_on_nodes", {});
     await ui.key("0", 8);
+  });
+
+  await t.test("tabs: one per project, switching, agent tabs in the background, closing, deleted projects, at most 10", async () => {
+    const home = await ui.evalJs("S.id");
+    const tabIds = () => ui.evalJs(`[...document.querySelectorAll("#tabbar .tb-tab[data-tab-id]")].map((el) => el.dataset.tabId)`);
+    const onTab = () => ui.evalJs(`document.querySelector("#tabbar .tb-tab.on")?.dataset.tabId || ""`);
+    const make = async (name) => (await (await fetch(`${B}/api/projects`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, open: false }) })).json()).id;
+    const show = async (id) => {
+      await ui.evalJs(`window.weft.activateTab(${JSON.stringify(id)}).then(() => true)`);
+      await waitFor(async () => (await ui.evalJs("S.id")) === id && (await onTab()) === id, `showing ${id}`);
+    };
+    await waitFor(async () => (await tabIds()).includes(home) && (await onTab()) === home, "a tab for the open project");
+
+    // Opening a project gives it a tab and shows it; a real click on the first tab goes back.
+    const a = await make("Tab A");
+    await show(a);
+    assert.deepEqual((await tabIds()).filter((x) => x === a), [a], "one tab per project");
+    assert.match(await ui.evalJs(`document.getElementById("project-name").textContent`), /Tab A/);
+    const r = await rect(`#tabbar .tb-tab[data-tab-id="${home}"]`);
+    await ui.click(r.cx, r.cy);
+    await waitFor(async () => (await ui.evalJs("S.id")) === home, "click a tab to switch back");
+    await show(a);
+    await show(home);
+    assert.equal((await tabIds()).filter((x) => x === a).length, 1, "opening a project again reuses its tab");
+
+    // An agent creating a project gets a tab in the background; this window stays put.
+    const before = (await tabIds()).length;
+    const bot = await mcp(B, "create_project", { name: "Agent project" }, { "X-Weft-Client": "tab-test-bot", "X-Weft-Client-Name": "Tab Bot" });
+    await waitFor(async () => (await tabIds()).includes(bot.id), "a background tab for the agent's project");
+    assert.equal((await tabIds()).length, before + 1);
+    assert.equal(await ui.evalJs("S.id"), home, "the agent didn't move this window");
+    assert.match(await ui.evalJs(`document.getElementById("toast").textContent`), /Tab Bot opened “Agent project” in a new tab/);
+
+    // Middle-click closes a background tab without moving the window.
+    const rb = await rect(`#tabbar .tb-tab[data-tab-id="${bot.id}"]`);
+    await ui.send("Input.dispatchMouseEvent", { type: "mousePressed", x: rb.cx, y: rb.cy, button: "middle", buttons: 4, clickCount: 1 });
+    await ui.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rb.cx, y: rb.cy, button: "middle", buttons: 0, clickCount: 1 });
+    await waitFor(async () => !(await tabIds()).includes(bot.id), "middle-click closes the tab");
+    assert.equal(await ui.evalJs("S.id"), home);
+
+    // A project deleted elsewhere while this window shows it: its tab goes and the window moves to another one.
+    await show(a);
+    await fetch(`${B}/api/projects/${a}`, { method: "DELETE" });
+    await waitFor(async () => !(await tabIds()).includes(a) && (await ui.evalJs("S.id")) !== a, "the deleted project's tab closes");
+
+    // At most 10 tabs: opening more closes the one used longest ago, never the shown one.
+    const many: string[] = [];
+    for (let i = 0; i < 11; i++) many.push(await make(`Many ${i}`));
+    for (const id of many) await show(id);
+    const ids = await tabIds();
+    assert.ok(ids.length <= 10, `${ids.length} tabs open`);
+    assert.ok(ids.includes(many.at(-1)), "the shown tab stays");
+
+    // Back to where the other tests expect to be, then clean up.
+    await show(home);
+    for (const id of [...many, bot.id]) await fetch(`${B}/api/projects/${id}`, { method: "DELETE" });
+    await waitFor(async () => (await tabIds()).every((x) => x === home || ![...many, bot.id].includes(x)), "deleted projects lose their tabs");
   });
 
   await t.test("no runtime errors in the UI and none logged by the server", () => {

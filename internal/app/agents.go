@@ -91,11 +91,16 @@ func (a *App) OpenProjectFor(ctx context.Context, id, source string) (*types.Doc
 	defer release()
 	a.setAgentProject(key, id)
 	ev := AgentOpenEvent{ProjectID: id}
-	if cur := a.ProjectFrom(ctx); cur != nil {
+	cur := a.ProjectFrom(ctx)
+	if cur != nil {
 		if s := cur.Presence.AgentByKey(key); s != nil {
 			ev.AgentID, ev.AgentName, ev.Color = s.ID, s.Name, s.Color
 		}
 	}
 	a.SSE.SendEvent("agent-project", ev)
+	// It left the project it was in: it no longer shows as working there.
+	if cur != nil && cur != p {
+		cur.Presence.Leave(key)
+	}
 	return p.StateSnapshot(), nil
 }
