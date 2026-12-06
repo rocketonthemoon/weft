@@ -3,6 +3,7 @@
 package nativerender
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"testing"
@@ -42,7 +43,50 @@ func TestWindowsPageMemoryHintAndDataDirCleanup(t *testing.T) {
 	}
 
 	pg.Close()
-	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
-		t.Fatalf("expected Close() to remove temp WebView2 profile %q, stat err = %v", dataDir, err)
+	deadline := time.Now().Add(5 * time.Second)
+	var statErr error
+	for {
+		_, statErr = os.Stat(dataDir)
+		if os.IsNotExist(statErr) || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !os.IsNotExist(statErr) {
+		t.Fatalf("expected Close() to remove temp WebView2 profile %q, stat err = %v", dataDir, statErr)
+	}
+}
+
+func TestWindowsPageViewportCache(t *testing.T) {
+	pg, url := openTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Repeated SetViewport with unchanged size must preserve viewport across Navigate and reset cleanly on PrintPDF.
+	if err := pg.SetViewport(ctx, 200, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Navigate(ctx, url+"/?v=cache1"); err != nil {
+		t.Fatal(err)
+	}
+	var size [2]int
+	evalJSON(t, pg, `[innerWidth, innerHeight]`, &size)
+	if size != [2]int{200, 100} {
+		t.Fatalf("viewport after cached SetViewport + Navigate = %v, want [200 100]", size)
+	}
+
+	if err := pg.SetViewport(ctx, 320, 240); err != nil {
+		t.Fatal(err)
+	}
+	pdfBytes, err := pg.(renderer.PDFPrinter).PrintPDF(ctx)
+	if err != nil || !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
+		t.Fatalf("PrintPDF failed: %v", err)
+	}
+	if err := pg.SetViewport(ctx, 320, 240); err != nil {
+		t.Fatal(err)
+	}
+	evalJSON(t, pg, `[innerWidth, innerHeight]`, &size)
+	if size != [2]int{320, 240} {
+		t.Fatalf("viewport after PrintPDF + SetViewport(320, 240) = %v, want [320 240]", size)
 	}
 }

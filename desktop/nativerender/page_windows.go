@@ -219,6 +219,8 @@ type page struct {
 	nextID    uint64
 	pending   map[uint64]chan callResult
 	navDone   chan struct{}
+	viewW     int
+	viewH     int
 	crashed   bool
 }
 
@@ -300,6 +302,7 @@ func (pg *page) run(ready chan<- error) {
 	ch.ProcessFailedCallback = func(*edge.ICoreWebView2, *edge.ICoreWebView2ProcessFailedEventArgs) {
 		pg.mu.Lock()
 		pg.crashed = true
+		pg.viewW, pg.viewH = 0, 0
 		pg.mu.Unlock()
 		pg.navigated()
 		pg.failAll(&renderer.ConnectionLostError{Msg: "the WebView2 content process ended"})
@@ -487,9 +490,20 @@ func (pg *page) cdp(ctx context.Context, method string, params any) (json.RawMes
 }
 
 func (pg *page) SetViewport(ctx context.Context, width, height int) error {
+	pg.mu.Lock()
+	same := !pg.crashed && pg.viewW == width && pg.viewH == height
+	pg.mu.Unlock()
+	if same {
+		return nil
+	}
 	_, err := pg.cdp(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false,
 	})
+	if err == nil {
+		pg.mu.Lock()
+		pg.viewW, pg.viewH = width, height
+		pg.mu.Unlock()
+	}
 	return err
 }
 
@@ -552,6 +566,9 @@ func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) 
 // PrintPDF prints the document to a vector PDF through the DevTools protocol, as headless Chrome does: one sheet per
 // CSS page, at the sizes its @page rules give (renderer.PDFPrinter).
 func (pg *page) PrintPDF(ctx context.Context) ([]byte, error) {
+	pg.mu.Lock()
+	pg.viewW, pg.viewH = 0, 0
+	pg.mu.Unlock()
 	raw, err := pg.cdp(ctx, "Page.printToPDF", map[string]any{
 		"printBackground":   true,
 		"preferCSSPageSize": true,

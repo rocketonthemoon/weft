@@ -11,8 +11,11 @@ const srcDir = path.join(repoRoot, "public");
 const dstDir = path.join(desktopDir, "assets");
 
 if (process.argv.includes("--build")) {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  execFileSync(npm, ["run", "build"], { cwd: repoRoot, stdio: "inherit" });
+  if (process.platform === "win32") {
+    execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm", "run", "build"], { cwd: repoRoot, stdio: "inherit" });
+  } else {
+    execFileSync("npm", ["run", "build"], { cwd: repoRoot, stdio: "inherit" });
+  }
 }
 
 if (!fs.existsSync(path.join(srcDir, "index.html"))) {
