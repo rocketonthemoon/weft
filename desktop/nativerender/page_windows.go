@@ -32,13 +32,25 @@ const (
 	newPageTimeout  = 30 * time.Second
 	navigateTimeout = 10 * time.Second
 	callTimeout     = 60 * time.Second
+	closeTimeout    = 5 * time.Second
 
 	// Vtable slots (IUnknown's three first) from the WebView2 SDK's WebView2.h.
+	slotQueryInterface             = 0
+	slotRelease                    = 2
 	slotCallDevToolsProtocolMethod = 3 + 33 // ICoreWebView2
+	slotPutMemoryUsageTargetLevel  = 120    // ICoreWebView2_19::put_MemoryUsageTargetLevel
 	slotControllerClose            = 3 + 21 // ICoreWebView2Controller
 
 	wmRunQueued = 0x8000 + 1 // WM_APP + 1, posted to the page's thread to run queued work
 )
+
+// IID_ICoreWebView2_19 {6921F954-79B0-437F-A997-C85811897C68} (WebView2 Runtime 116+).
+var iidICoreWebView2_19 = windows.GUID{
+	Data1: 0x6921F954,
+	Data2: 0x79B0,
+	Data3: 0x437F,
+	Data4: [8]byte{0xA9, 0x97, 0xC8, 0x58, 0x11, 0x89, 0x7C, 0x68},
+}
 
 var (
 	user32               = windows.NewLazySystemDLL("user32.dll")
@@ -194,17 +206,20 @@ type page struct {
 	threadID uint32
 	work     chan func()
 	quit     chan struct{}
+	done     chan struct{}
 	dataDir  string
 
 	chromium   *edge.Chromium
 	controller *edge.ICoreWebView2Controller
 	webview    unsafe.Pointer // ICoreWebView2*
+	webview19  unsafe.Pointer // ICoreWebView2_19* (optional; nil on runtimes older than 116)
 
-	mu      sync.Mutex
-	nextID  uint64
-	pending map[uint64]chan callResult
-	navDone chan struct{}
-	crashed bool
+	mu        sync.Mutex
+	closeOnce sync.Once
+	nextID    uint64
+	pending   map[uint64]chan callResult
+	navDone   chan struct{}
+	crashed   bool
 }
 
 // NewPage opens a hidden WebView2 on a thread of its own, with a message loop of its own.
@@ -216,7 +231,13 @@ func NewPage(ctx context.Context) (renderer.Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	pg := &page{work: make(chan func(), 16), quit: make(chan struct{}), dataDir: dataDir, pending: map[uint64]chan callResult{}}
+	pg := &page{
+		work:    make(chan func(), 16),
+		quit:    make(chan struct{}),
+		done:    make(chan struct{}),
+		dataDir: dataDir,
+		pending: map[uint64]chan callResult{},
+	}
 	ready := make(chan error, 1)
 	go pg.run(ready)
 	t := time.NewTimer(newPageTimeout)
@@ -247,7 +268,7 @@ func (pg *page) run(ready chan<- error) {
 			}
 		}
 		pg.failAll(&renderer.ConnectionLostError{Msg: "the WebView2 page closed"})
-		go removeDataDir(pg.dataDir)
+		close(pg.done)
 	}()
 	_ = windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
 	defer windows.CoUninitialize()
@@ -265,6 +286,11 @@ func (pg *page) run(ready chan<- error) {
 	var initErr error
 	ch := edge.NewChromium()
 	ch.DataPath = pg.dataDir
+	ch.AdditionalBrowserArgs = []string{
+		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-sync",
+	}
 	ch.SetErrorCallback(func(err error) {
 		if initErr == nil {
 			initErr = err
@@ -293,6 +319,10 @@ func (pg *page) run(ready chan<- error) {
 		ready <- fmt.Errorf("WebView2: %v", err)
 		return
 	}
+	var wv19 unsafe.Pointer
+	if hr := vtblCall(unsafe.Pointer(wv), slotQueryInterface, uintptr(unsafe.Pointer(&iidICoreWebView2_19)), uintptr(unsafe.Pointer(&wv19))); int32(hr) >= 0 {
+		pg.webview19 = wv19
+	}
 	pg.chromium, pg.controller, pg.webview = ch, controller, unsafe.Pointer(wv)
 	ready <- nil
 
@@ -308,6 +338,10 @@ func (pg *page) run(ready chan<- error) {
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	}
+	if pg.webview19 != nil {
+		vtblCall(pg.webview19, slotRelease)
+		pg.webview19 = nil
 	}
 	vtblCall(unsafe.Pointer(controller), slotControllerClose)
 }
@@ -338,9 +372,34 @@ func (pg *page) onThread(fn func()) error {
 }
 
 func vtblCall(obj unsafe.Pointer, slot int, args ...uintptr) uintptr {
-	vtbl := *(**[64]uintptr)(obj)
+	vtbl := *(**[256]uintptr)(obj)
 	hr, _, _ := syscall.SyscallN(vtbl[slot], append([]uintptr{uintptr(obj)}, args...)...)
 	return hr
+}
+
+// SetLowMemory adjusts ICoreWebView2_19::put_MemoryUsageTargetLevel on the page thread so an idle
+// render host swaps out working set without terminating its process tree, and restores NORMAL on active jobs.
+func (pg *page) SetLowMemory(low bool) {
+	level := uintptr(0) // COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+	if low {
+		level = 1 // COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+	}
+	done := make(chan struct{})
+	if err := pg.onThread(func() {
+		defer close(done)
+		if pg.webview19 != nil {
+			vtblCall(pg.webview19, slotPutMemoryUsageTargetLevel, level)
+		}
+	}); err != nil {
+		return
+	}
+	t := time.NewTimer(time.Second)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-pg.quit:
+	case <-t.C:
+	}
 }
 
 func (pg *page) finish(id uint64, data []byte, err error) {
@@ -514,18 +573,39 @@ func (pg *page) PrintPDF(ctx context.Context) ([]byte, error) {
 }
 
 func (pg *page) Close() {
-	select {
-	case <-pg.quit:
-		return
-	default:
-	}
-	_ = pg.onThread(func() { procPostQuitMessage.Call(0) })
-	close(pg.quit)
+	pg.closeOnce.Do(func() {
+		_ = pg.onThread(func() { procPostQuitMessage.Call(0) })
+		close(pg.quit)
+		t := time.NewTimer(closeTimeout)
+		defer t.Stop()
+		select {
+		case <-pg.done:
+		case <-t.C:
+		}
+		if !removeDataDir(pg.dataDir) {
+			go removeDataDirDelayed(pg.dataDir)
+		}
+	})
 }
 
-// removeDataDir deletes the page's WebView2 profile once its browser processes have let go of it.
-func removeDataDir(dir string) {
-	for _, d := range []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second} {
+// removeDataDir deletes the page's WebView2 profile once its browser processes have released locks on it.
+func removeDataDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	for _, d := range []time.Duration{0, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond} {
+		if d > 0 {
+			time.Sleep(d)
+		}
+		if os.RemoveAll(dir) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func removeDataDirDelayed(dir string) {
+	for _, d := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
 		time.Sleep(d)
 		if os.RemoveAll(dir) == nil {
 			return
