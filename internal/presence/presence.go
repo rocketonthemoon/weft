@@ -435,6 +435,16 @@ type RequestHeaders struct {
 	MCPSessionID   string
 }
 
+// AgentKey returns the key an MCP client is known by: its weft client id, its MCP session, else its user agent.
+func AgentKey(h RequestHeaders, issuedKey string) string {
+	for _, k := range []string{h.WeftClient, issuedKey, h.MCPSessionID, h.UserAgent} {
+		if k != "" {
+			return k
+		}
+	}
+	return "mcp-default"
+}
+
 // AgentFromHeaders resolves or registers a persistent AgentSession for an MCP request.
 func (m *Manager) AgentFromHeaders(h RequestHeaders, initClientName, issuedKey string) AgentSession {
 	nowMs := time.Now().UnixMilli()
@@ -467,19 +477,7 @@ func (m *Manager) AgentFromHeaders(h RequestHeaders, initClientName, issuedKey s
 		resolvedName = m.lastClientByUA[ua]
 	}
 
-	key := h.WeftClient
-	if key == "" {
-		key = issuedKey
-	}
-	if key == "" {
-		key = h.MCPSessionID
-	}
-	if key == "" {
-		key = ua
-	}
-	if key == "" {
-		key = "mcp-default"
-	}
+	key := AgentKey(h, issuedKey)
 
 	sess, exists := m.agentSessions[key]
 	if !exists {
