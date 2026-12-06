@@ -5,6 +5,7 @@
   import { weft, live, api, toast, clock, stamp, fullStamp } from "../lib/bridge.svelte.ts";
   import Bookmark from "./Bookmark.svelte";
   import GitIcon from "./GitIcon.svelte";
+  import { youLabel } from "../lib/profile.ts";
 
 
   const hist = $derived(live.history);
@@ -119,10 +120,11 @@
   // Steps are listed newest first and grouped into runs: consecutive steps by the same author (you, or one agent)
   // share a header with that author's avatar, in the agent's own colour (the colour of its cursor on the canvas).
   type Author = { key: string; name: string; color: string; agent: boolean };
-  const YOU: Author = { key: "you", name: "You", color: "", agent: false };
+  let you = $state(youLabel());
+  weft.events.addEventListener("profile", () => { you = youLabel(); });
   const authorOf = (e: HistorySummary): Author => e.source === "mcp"
     ? { key: `agent:${e.agentId || e.agentName || "Agent"}`, name: e.agentName || "Agent", color: e.agentColor || "var(--agent)", agent: true }
-    : YOU;
+    : { key: "you", name: you, color: "", agent: false };
   // "Claude" → "C", "Claude 2" → "C2".
   const initials = (name: string) => {
     const n = name.trim();

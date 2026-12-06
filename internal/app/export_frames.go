@@ -63,12 +63,12 @@ func (r ExportRequest) progress(done, total int) {
 
 // ExportProgress returns an ExportRequest.Progress that sends editors an "export" event,
 // { token, done, total }, so the tab that started the export (it chose token) can show how far it got.
-func (a *App) ExportProgress(token string) func(done, total int) {
+func (a *Project) ExportProgress(token string) func(done, total int) {
 	if token == "" {
 		return nil
 	}
 	return func(done, total int) {
-		a.SSE.SendEditorEvent("export", map[string]any{"token": token, "done": done, "total": total})
+		a.SSE.SendEditorEvent(a.id, "export", map[string]any{"token": token, "done": done, "total": total})
 	}
 }
 
@@ -84,7 +84,7 @@ type exportTarget struct {
 // Rendering is serial (one browser page), so it is the slow part, and most of it is Chrome compressing each PNG. It
 // captures with light compression instead, about twice as fast, and recompresses each PNG on the other CPU cores while
 // the next one renders, so the files end up no bigger.
-func (a *App) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileExport, error) {
+func (a *Project) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileExport, error) {
 	scale := req.Scale
 	if scale == 0 {
 		scale = 1
@@ -236,7 +236,7 @@ func recompressPNG(in []byte) ([]byte, error) {
 
 // exportTargets returns the published document and the de-duplicated layers to export: ids, or else the scope's
 // artboards (the current page's, or every page's in page order, with the page names).
-func (a *App) exportTargets(ids []string, scope string) (*types.Doc, []exportTarget, error) {
+func (a *Project) exportTargets(ids []string, scope string) (*types.Doc, []exportTarget, error) {
 	doc := a.PublishedState()
 	if doc == nil {
 		return nil, nil, model.NewHttpError(http.StatusNotFound, "No project open")
@@ -312,7 +312,7 @@ type pdfFrame struct {
 
 // pdfFrames resolves ids (any layers; scope's artboards when empty) to their artboards, in order and without repeats,
 // with their sizes.
-func (a *App) pdfFrames(ids []string, scope string) (*types.Doc, []pdfFrame, error) {
+func (a *Project) pdfFrames(ids []string, scope string) (*types.Doc, []pdfFrame, error) {
 	doc, targets, err := a.exportTargets(ids, scope)
 	if err != nil {
 		return nil, nil, err
@@ -344,7 +344,7 @@ func (a *App) pdfFrames(ids []string, scope string) (*types.Doc, []pdfFrame, err
 
 // resolvePDFFrames ensures the renderer is available and measures any non-px/fit-content artboards
 // via the renderer before PDF page boxes or @page sizes are generated.
-func (a *App) resolvePDFFrames(ctx context.Context, ids []string, scope string) (*types.Doc, []pdfFrame, error) {
+func (a *Project) resolvePDFFrames(ctx context.Context, ids []string, scope string) (*types.Doc, []pdfFrame, error) {
 	doc, frames, err := a.pdfFrames(ids, scope)
 	if err != nil {
 		return nil, nil, err
@@ -376,13 +376,13 @@ func (a *App) resolvePDFFrames(ctx context.Context, ids []string, scope string) 
 
 // PrintHTML is the page the renderer prints to PDF: each artboard of ids (any layers; every artboard on the page
 // when empty) in a same-origin frame, on its own CSS page sized to the artboard.
-func (a *App) PrintHTML(ids []string) (string, error) {
+func (a *Project) PrintHTML(ids []string) (string, error) {
 	return a.PrintHTMLWithSizes(ids, "")
 }
 
 // PrintHTMLWithSizes renders PrintHTML, overriding frame sizes with comma-separated WxH CSS-pixel pairs
 // when provided by ExportFramesPDF (e.g. for fit-content artboards measured prior to printing).
-func (a *App) PrintHTMLWithSizes(ids []string, rawSizes string) (string, error) {
+func (a *Project) PrintHTMLWithSizes(ids []string, rawSizes string) (string, error) {
 	_, frames, err := a.pdfFrames(ids, ScopePage)
 	if err != nil {
 		return "", err
@@ -467,7 +467,7 @@ func cssNum(f float64) string {
 // ExportFramesPDF prints the artboards of the request (a layer stands for its artboard) to one PDF with a page per
 // artboard, each page the artboard's size. Headless Chrome and the desktop app's built-in engines print vector pages
 // (selectable text); where the engine cannot print, the PDF is of 2× images instead, and the result's Note says so.
-func (a *App) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExport, error) {
+func (a *Project) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileExport, error) {
 	doc, frames, err := a.resolvePDFFrames(ctx, req.IDs, req.Scope)
 	if err != nil {
 		return FileExport{}, err

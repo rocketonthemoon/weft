@@ -214,6 +214,9 @@ type HistorySummaryView struct {
 
 // Deps injects state, projects persistence, and broadcast hooks into Manager.
 type Deps struct {
+	// OpenProjectAgents reports whether project id is open and whether an agent is working in it. When set,
+	// activity sessions of any open project can show as live (several projects can be open at once).
+	OpenProjectAgents    func(id string) (open, agents bool)
 	GetState             func() *types.Doc
 	GetStateSnapshot     func() *types.Doc
 	GetWorkspaceProjects func() []types.ProjectMeta
@@ -913,6 +916,34 @@ func (m *Manager) PrepareProjectHistory(id string, doc *types.Doc) func() {
 	}
 }
 
+// UndoStash is a closed project's undo timeline, kept while the project isn't open (see DetachUndo).
+type UndoStash struct{ h closedHistory }
+
+// DetachUndo takes the undo timeline of doc's project out of the manager, to keep it while the project is
+// closed; AttachUndo hands it to the manager that opens the project next. ok is false when there's nothing
+// to keep.
+func (m *Manager) DetachUndo(doc *types.Doc) (UndoStash, bool) {
+	if doc == nil {
+		return UndoStash{}, false
+	}
+	m.StashHistoryOnClose(doc)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.closedHistories[doc.ID]
+	delete(m.closedHistories, doc.ID)
+	m.closedOrder = slices.DeleteFunc(m.closedOrder, func(s string) bool { return s == doc.ID })
+	return UndoStash{h: h}, ok
+}
+
+// AttachUndo gives the manager project id's kept undo timeline; PrepareProjectHistory uses it if the
+// document is unchanged since.
+func (m *Manager) AttachUndo(id string, st UndoStash) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closedHistories[id] = st.h
+	m.closedOrder = append(slices.DeleteFunc(m.closedOrder, func(s string) bool { return s == id }), id)
+}
+
 // MakeCheckpointEntry constructs a new Checkpoint metadata struct for doc.
 func (m *Manager) MakeCheckpointEntry(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint {
 	if doc == nil {
@@ -1497,7 +1528,11 @@ func (m *Manager) AllActivitySessions() []types.ActivitySession {
 		if up, err := time.Parse(time.RFC3339Nano, s.UpdatedAt); err == nil {
 			recent = now.Sub(up) < SessionGap
 		}
-		cp.Live = s.Source == "mcp" && s.Live && !s.Reverted && state != nil && s.ProjectID == state.ID && (presSize > 0 || recent)
+		open, agents := state != nil && s.ProjectID == state.ID, presSize > 0
+		if m.deps.OpenProjectAgents != nil {
+			open, agents = m.deps.OpenProjectAgents(s.ProjectID)
+		}
+		cp.Live = s.Source == "mcp" && s.Live && !s.Reverted && open && (agents || recent)
 		out[i] = cp
 	}
 	return out

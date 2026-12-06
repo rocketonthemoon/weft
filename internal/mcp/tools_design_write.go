@@ -28,7 +28,8 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			"format":  enumProp(rootCssFormats, "names = counts + name lists only (cheapest); summary = compact counts/names + per-class usage map; css = scoped CSS string + counts; full = full object (default)"),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Include []string `json:"include"`
 				Classes []string `json:"classes"`
@@ -89,6 +90,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				CSS         *string        `json:"css"`
 				Vars        map[string]any `json:"vars"`
@@ -130,6 +132,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "sourceProjectId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				SourceProjectID *string  `json:"sourceProjectId"`
 				Mode            string   `json:"mode"`
@@ -169,7 +172,8 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		"Export the open project's :root CSS variables as a W3C Design Tokens (DTCG) JSON object ($value, $type, {group.token} references). Also included as tokens.json in the project .zip export.",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -193,6 +197,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "tokens"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Tokens  any    `json:"tokens"`
 				Mode    string `json:"mode"`
@@ -239,6 +244,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "parentId", "name"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ParentID string   `json:"parentId"`
 				Name     string   `json:"name"`
@@ -289,6 +295,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "html"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				HTML         *string `json:"html"`
 				ParentID     string  `json:"parentId"`
@@ -363,6 +370,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Name          string         `json:"name"`
 				Width         any            `json:"width"`
@@ -421,6 +429,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "parentId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ParentID *string           `json:"parentId"`
 				Name     string            `json:"name"`
@@ -498,6 +507,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "updates"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Updates []json.RawMessage `json:"updates"`
 				Lint    *bool             `json:"lint"`
@@ -573,6 +583,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(updateNodeSchemaProps),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeID  *string           `json:"nodeId"`
 				Updates []json.RawMessage `json:"updates"`
@@ -706,6 +717,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ArtboardIDs   []string       `json:"artboardIds"`
 				PageID        string         `json:"pageId"`
@@ -782,6 +794,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "updates"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Updates []json.RawMessage `json:"updates"`
 			}
@@ -827,6 +840,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "updates"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Updates []json.RawMessage `json:"updates"`
 			}
@@ -867,6 +881,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"nodeIds": idsProp("")}, "nodeIds"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs []string `json:"nodeIds"`
 			}
@@ -897,6 +912,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"nodeId": strProp("")}, "nodeId"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeID *string `json:"nodeId"`
 			}
@@ -920,6 +936,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"nodeIds": idsProp("")}, "nodeIds"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs []string `json:"nodeIds"`
 			}
@@ -947,6 +964,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "nodeIds", "parentId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs  []string `json:"nodeIds"`
 				ParentID *string  `json:"parentId"`
@@ -974,7 +992,8 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		"List reusable components in the open project (id, name, rootTag, classes, slots, instanceCount).",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -994,6 +1013,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "name"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Name       *string `json:"name"`
 				NodeID     string  `json:"nodeId"`
@@ -1052,6 +1072,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "component"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Component *string                    `json:"component"`
 				ParentID  string                     `json:"parentId"`
@@ -1147,6 +1168,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "component"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Component  *string           `json:"component"`
 				HTML       *string           `json:"html"`
@@ -1268,6 +1290,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}, "component"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Component *string `json:"component"`
 				Detach    *bool   `json:"detach"`
@@ -1303,6 +1326,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Icons   []json.RawMessage `json:"icons"`
 				Name    string            `json:"name"`
@@ -1353,7 +1377,8 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		"List registered SVG icons in the open project (name, viewBox, shape count).",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -1367,6 +1392,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"name": minStrProp(1, "")}, "name"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Name *string `json:"name"`
 			}

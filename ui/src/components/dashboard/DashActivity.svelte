@@ -16,7 +16,7 @@
     {#each [["all", "All"], ["agent", "Agent"], ["you", "You"]] as [f, label] (f)}<button type="button" data-act-filter={f} class={filter === f ? "on" : ""} onclick={() => (filter = f)}>{label}</button>{/each}
   </div>
 </div>
-{#each shown.slice(0, 8) as s (s.id)}
+{#each shown as s (s.id)}
   <div class="dash-act-row">
     <span class="dash-act-ic" class:live={s.live}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg></span>
     <div class="dash-act-info">

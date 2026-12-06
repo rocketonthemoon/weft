@@ -56,6 +56,10 @@ type BackendOptions struct {
 	PreferredPort *int
 	ChromePath    string
 	AllowedHosts  []string
+	// OpenWorkspaceOnStart opens a folder at launch without asking: the last workspace used, or the default
+	// folder (~/Documents/Weft) on first run. The picker only appears if that folder can't be opened. The app
+	// sets it; tests leave it off so they never touch the real home folder.
+	OpenWorkspaceOnStart bool
 }
 
 // DesktopApp bridges the embedded weft App/HTTP/MCP server to the Wails v2 runtime.
@@ -206,7 +210,7 @@ func writeDesktopJSON(w http.ResponseWriter, status int, payload any) {
 
 // Init initializes the embedded weft backend using environment/desktop defaults.
 func (d *DesktopApp) Init() error {
-	return d.InitWithOptions(BackendOptions{})
+	return d.InitWithOptions(BackendOptions{OpenWorkspaceOnStart: true})
 }
 
 // InitWithOptions starts the loopback HTTP/MCP listener and optionally mounts an initial workspace.
@@ -315,6 +319,10 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		initialDir = settings.DefaultWorkspaceDir
 		strictInitial = false
 	}
+	if initialDir == "" && opts.OpenWorkspaceOnStart {
+		initialDir = startupWorkspace(settings)
+		strictInitial = false
+	}
 
 	if initialDir != "" {
 		if _, err := d.selectWorkspaceLocked(initialDir); err != nil {
@@ -327,6 +335,20 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		}
 	}
 	return nil
+}
+
+// startupWorkspace picks the folder to open at launch when none was given: the last workspace if it still
+// exists, otherwise the default folder (created if needed). Changing it is left to Settings.
+func startupWorkspace(s DesktopSettings) string {
+	if last := strings.TrimSpace(s.LastWorkspaceDir); last != "" {
+		if info, err := os.Stat(last); err == nil && info.IsDir() {
+			return last
+		}
+	}
+	if def := strings.TrimSpace(s.DefaultWorkspaceDir); def != "" {
+		return def
+	}
+	return defaultWorkspaceLocation()
 }
 
 // Startup is called by Wails once the desktop runtime context is ready.
@@ -371,10 +393,7 @@ func (d *DesktopApp) CurrentProjectID() string {
 	if a == nil {
 		return ""
 	}
-	if doc := a.PublishedState(); doc != nil {
-		return doc.ID
-	}
-	return ""
+	return a.Projects.ActiveID()
 }
 
 func (d *DesktopApp) emitEvent(name string, args ...any) {
@@ -473,7 +492,11 @@ func (d *DesktopApp) GetSyncSnapshot() (map[string]any, error) {
 	if a == nil {
 		return nil, errors.New("no workspace folder selected")
 	}
-	doc := a.StateSnapshot()
+	p := a.Active()
+	if p == nil {
+		return nil, errors.New("no project is open")
+	}
+	doc := p.StateSnapshot()
 	commentsList := []types.Comment{}
 	if doc != nil && doc.Comments != nil {
 		commentsList = doc.Comments
@@ -490,8 +513,8 @@ func (d *DesktopApp) GetSyncSnapshot() (map[string]any, error) {
 		"state":    map[string]any{"source": "init", "state": doc},
 		"projects": map[string]any{"projects": a.Projects.ProjectList()},
 		"fonts":    map[string]any{"fonts": fontsList, "v": 0, "rev": a.FontsRev()},
-		"presence": a.Presence.Payload(),
-		"history":  a.HistoryPayload(),
+		"presence": p.Presence.Payload(),
+		"history":  p.HistoryPayload(),
 		"comments": map[string]any{"comments": commentsList},
 		"activity": map[string]any{"sessions": sessions},
 	}, nil
@@ -762,7 +785,15 @@ func (d *DesktopApp) SaveZipExport(projectID, format string) (string, error) {
 		return "", errors.New("no workspace folder selected")
 	}
 
-	res, err := a.ExportProjectZIP(context.Background(), projectID, format)
+	if projectID == "" {
+		projectID = a.Projects.ActiveID()
+	}
+	p, release, err := a.Use(projectID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	res, err := p.ExportProjectZIP(context.Background(), projectID, format)
 	if err != nil {
 		return "", err
 	}
@@ -781,7 +812,12 @@ func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64, scope, progress 
 	if a == nil {
 		return "", errors.New("no workspace folder selected")
 	}
-	res, err := a.ExportFramesPNG(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Scale: scale, Progress: a.ExportProgress(progress)})
+	p, release, err := projectForLayers(a, ids)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	res, err := p.ExportFramesPNG(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Scale: scale, Progress: p.ExportProgress(progress)})
 	if err != nil {
 		return "", err
 	}
@@ -799,7 +835,12 @@ func (d *DesktopApp) SaveFramesPDF(ids []string, scope, progress string) (string
 	if a == nil {
 		return "", errors.New("no workspace folder selected")
 	}
-	res, err := a.ExportFramesPDF(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Progress: a.ExportProgress(progress)})
+	p, release, err := projectForLayers(a, ids)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	res, err := p.ExportFramesPDF(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Progress: p.ExportProgress(progress)})
 	if err != nil {
 		return "", err
 	}
@@ -808,6 +849,17 @@ func (d *DesktopApp) SaveFramesPDF(ids []string, scope, progress string) (string
 		d.emitToast(res.Note)
 	}
 	return saved, err
+}
+
+// projectForLayers opens the project holding layers ids (the active one when ids is empty or unknown).
+func projectForLayers(a *app.App, ids []string) (*app.Project, func(), error) {
+	id := a.Projects.ActiveID()
+	if len(ids) > 0 {
+		if p := a.ProjectOfNode(ids[0]); p != nil {
+			id = p.ID()
+		}
+	}
+	return a.Use(id)
 }
 
 // saveWithDialog asks where to save data (suggesting fileName) and writes it there. Returns "" if the user canceled.

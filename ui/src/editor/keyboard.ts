@@ -1,5 +1,4 @@
 // Keyboard shortcuts for the canvas (tools, nudging, undo / redo, zoom, copy / paste, …).
-import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, $input, api, commentThreadEl, isTextNode, num, patchStyles, setSmartGuides, setSnap, snapInput, stage, toast, topmostSelected, nodeOf } from "./core.ts";
 import { renderGuidesOverlay } from "./guides.ts";
@@ -12,7 +11,7 @@ import { dashEl, openDashboard } from "./dashboard.ts";
 import { closeDashModal, dashModal } from "./modals.ts";
 import { exportMenu, openExportMenu, setUiHidden, setZoomMenuOpen } from "./chrome.ts";
 import { closeCommentThread } from "./comments.ts";
-import { desktopSettingsEl, openDesktopSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
+import { settingsEl, openSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
 
 const typing = (e: KeyboardEvent) => {
   const t = (e.target as HTMLElement | null);
@@ -99,17 +98,17 @@ export function setup() {
     if (altChanged && !typing(e)) renderGuidesOverlay();
 
     const k = e.key.toLowerCase();
-    if (!desktopSettingsEl.hidden) {
-      if (e.key === "Escape") { e.preventDefault(); openDesktopSettings(false); }
+    if (!settingsEl.hidden) {
+      if (e.key === "Escape") { e.preventDefault(); openSettings(false); }
       return;
     }
     if (!workspacePickerEl.hidden) {
       if (e.key === "Escape" && !ed.desktopInfo.needsWorkspace) { e.preventDefault(); openWorkspacePicker(false); }
       return;
     }
-    if (isDesktop() && mod && k === ",") {
+    if (mod && k === ",") {
       e.preventDefault();
-      return openDesktopSettings(true);
+      return openSettings(true);
     }
     if (mod && k === "k") {
       e.preventDefault();

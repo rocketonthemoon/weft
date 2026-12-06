@@ -155,3 +155,18 @@ func TestWithMissingMarksUnavailableRecents(t *testing.T) {
 		t.Fatal("MissingWorkspaces must not be saved")
 	}
 }
+
+func TestStartupWorkspacePrefersLastThenDefault(t *testing.T) {
+	last := t.TempDir()
+	def := filepath.Join(t.TempDir(), "Weft")
+	if got := startupWorkspace(DesktopSettings{LastWorkspaceDir: last, DefaultWorkspaceDir: def}); got != last {
+		t.Fatalf("expected last workspace %q, got %q", last, got)
+	}
+	gone := filepath.Join(t.TempDir(), "unplugged")
+	if got := startupWorkspace(DesktopSettings{LastWorkspaceDir: gone, DefaultWorkspaceDir: def}); got != def {
+		t.Fatalf("expected default %q when last is missing, got %q", def, got)
+	}
+	if got := startupWorkspace(DesktopSettings{DefaultWorkspaceDir: def}); got != def {
+		t.Fatalf("expected default %q on first run, got %q", def, got)
+	}
+}

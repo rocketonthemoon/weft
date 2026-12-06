@@ -70,11 +70,11 @@ func TestAppLifecycleHostGuardAndSSEHub(t *testing.T) {
 	defer editor.Close()
 	defer preview.Close()
 
-	if a.SSE.ClientCount() != 2 || a.SSE.EditorCount() != 1 {
-		t.Fatalf("unexpected SSE counts: clients=%d editors=%d", a.SSE.ClientCount(), a.SSE.EditorCount())
+	if a.SSE.ClientCount() != 2 || a.SSE.EditorCount(a.Projects.ActiveID()) != 1 {
+		t.Fatalf("unexpected SSE counts: clients=%d editors=%d", a.SSE.ClientCount(), a.SSE.EditorCount(a.Projects.ActiveID()))
 	}
 
-	doc := a.StateSnapshot()
+	doc := a.Active().StateSnapshot()
 	a.SSE.BroadcastState("init", doc)
 
 	msg := <-editor.Messages()
@@ -99,7 +99,7 @@ func TestAppLifecycleHostGuardAndSSEHub(t *testing.T) {
 	<-preview.Messages()
 
 	// Editor-only event does NOT go to preview listener.
-	a.SSE.SendEditorEvent("measure", map[string]any{"id": "m1"})
+	a.SSE.SendEditorEvent(a.Projects.ActiveID(), "measure", map[string]any{"id": "m1"})
 	select {
 	case em := <-editor.Messages():
 		if em.Event != "measure" {
@@ -136,13 +136,13 @@ func TestAppPagesNodesArtboardsAndWriteHTML(t *testing.T) {
 	ctx := context.Background()
 
 	// Register icon + CSS class first.
-	if _, err := a.UpdateRootCss(ctx, designsystem.UpdateRootCssOptions{
+	if _, err := a.Active().UpdateRootCss(ctx, designsystem.UpdateRootCssOptions{
 		Vars:  map[string]any{"--brand": "#1155ff"},
 		Rules: []model.RawRuleInput{{Selector: ".btn", Styles: map[string]any{"padding": "8px 16px", "backgroundColor": "var(--brand)"}}},
 	}, "mcp"); err != nil {
 		t.Fatalf("UpdateRootCss: %v", err)
 	}
-	if _, err := a.RegisterIcons(ctx, designsystem.RegisterIconsOptions{
+	if _, err := a.Active().RegisterIcons(ctx, designsystem.RegisterIconsOptions{
 		Icons: []designsystem.IconInput{{
 			Name: "star",
 			SVG:  `<svg viewBox="0 0 24 24"><path d="M12 2L15 9H22L16 14L18 21L12 17L6 21L8 14L2 9H9Z"/></svg>`,
@@ -152,28 +152,28 @@ func TestAppPagesNodesArtboardsAndWriteHTML(t *testing.T) {
 	}
 
 	// Create second page and verify undo timeline grew, while SwitchPage doesn't push undo step.
-	p1ID := a.PublishedState().RootID
-	p2, err := a.CreatePage(ctx, "Settings", "api")
+	p1ID := a.Active().PublishedState().RootID
+	p2, err := a.Active().CreatePage(ctx, "Settings", "api")
 	if err != nil {
 		t.Fatalf("CreatePage: %v", err)
 	}
-	histBefore := a.History.GetHistoryState()
-	if _, err := a.SwitchPage(ctx, p1ID, "api"); err != nil {
+	histBefore := a.Active().History.GetHistoryState()
+	if _, err := a.Active().SwitchPage(ctx, p1ID, "api"); err != nil {
 		t.Fatalf("SwitchPage: %v", err)
 	}
-	histAfter := a.History.GetHistoryState()
+	histAfter := a.Active().History.GetHistoryState()
 	if histAfter.Cursor != histBefore.Cursor {
 		t.Fatalf("SwitchPage should not add history step")
 	}
-	if _, err := a.UpdatePage(ctx, p2.ID, strPtr("Preferences"), intPtr(0), "api"); err != nil {
+	if _, err := a.Active().UpdatePage(ctx, p2.ID, strPtr("Preferences"), intPtr(0), "api"); err != nil {
 		t.Fatalf("UpdatePage: %v", err)
 	}
-	if snap := a.PublishedState(); snap.Pages[0] != p2.ID || snap.Nodes[p2.ID].Name != "Preferences" {
+	if snap := a.Active().PublishedState(); snap.Pages[0] != p2.ID || snap.Nodes[p2.ID].Name != "Preferences" {
 		t.Fatalf("unexpected page order/name: %+v", snap.Pages)
 	}
 
 	// Create Artboard + write_html inside it with <icon> + class + bulk match.
-	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{
+	ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{
 		Name:   "Home",
 		Width:  390,
 		Height: 844,
@@ -181,7 +181,7 @@ func TestAppPagesNodesArtboardsAndWriteHTML(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateArtboard: %v", err)
 	}
-	res, err := a.WriteHTML(ctx, WriteHTMLOpts{
+	res, err := a.Active().WriteHTML(ctx, WriteHTMLOpts{
 		ParentID: ab.ID,
 		HTML:     `<section data-name="Hero"><button class="btn">Click</button><icon name="star" size="20" /></section>`,
 	}, "mcp")
@@ -193,7 +193,7 @@ func TestAppPagesNodesArtboardsAndWriteHTML(t *testing.T) {
 	}
 
 	// UpdateNodesMatching updates .btn color.
-	bulk, err := a.UpdateNodesMatching(ctx, UpdateNodesMatchingOpts{
+	bulk, err := a.Active().UpdateNodesMatching(ctx, UpdateNodesMatchingOpts{
 		PageID:   p1ID,
 		HasClass: ".btn",
 		Styles:   map[string]any{"color": "#ffffff"},
@@ -203,22 +203,22 @@ func TestAppPagesNodesArtboardsAndWriteHTML(t *testing.T) {
 	}
 
 	// Outline shows the created hierarchy cleanly.
-	outStr, err := a.Outline(ab.ID, 4, 400, 40)
+	outStr, err := a.Active().Outline(ab.ID, 4, 400, 40)
 	if err != nil || !strings.Contains(outStr, "Hero") || !strings.Contains(outStr, `<button>`) || !strings.Contains(outStr, `<svg>`) {
 		t.Fatalf("unexpected Outline:\n%s\nerr=%v", outStr, err)
 	}
 
 	// UpdateNode ancestor cycle & void-tag errors return 400.
 	heroID := res.Created[0].ID
-	if _, err := a.UpdateNode(ctx, ab.ID, map[string]any{"parentId": heroID}, "api", nil); model.AsHttpError(err) == nil || model.AsHttpError(err).Status != 400 {
+	if _, err := a.Active().UpdateNode(ctx, ab.ID, map[string]any{"parentId": heroID}, "api", nil); model.AsHttpError(err) == nil || model.AsHttpError(err).Status != 400 {
 		t.Fatalf("expected 400 on moving node inside itself, got %v", err)
 	}
 
 	// Delete last page fails when only 1 page remains.
-	if _, err := a.DeletePage(ctx, p2.ID, "api"); err != nil {
+	if _, err := a.Active().DeletePage(ctx, p2.ID, "api"); err != nil {
 		t.Fatalf("DeletePage p2: %v", err)
 	}
-	if _, err := a.DeletePage(ctx, p1ID, "api"); model.AsHttpError(err) == nil || model.AsHttpError(err).Status != 400 {
+	if _, err := a.Active().DeletePage(ctx, p1ID, "api"); model.AsHttpError(err) == nil || model.AsHttpError(err).Status != 400 {
 		t.Fatalf("expected 400 deleting last remaining page, got %v", err)
 	}
 }
@@ -227,7 +227,7 @@ func TestAppLinkedArtboardsSyncAndDetach(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
 
-	abDesktop, err := a.CreateArtboard(ctx, CreateArtboardOpts{
+	abDesktop, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{
 		Name:   "Desktop",
 		Width:  1280,
 		Height: 800,
@@ -235,7 +235,7 @@ func TestAppLinkedArtboardsSyncAndDetach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := a.CreateNode(ctx, CreateNodeInput{
+	child, err := a.Active().CreateNode(ctx, CreateNodeInput{
 		ParentID: abDesktop.ID,
 		Tag:      "div",
 		Name:     "SharedCard",
@@ -243,7 +243,7 @@ func TestAppLinkedArtboardsSyncAndDetach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	abMobile, err := a.CreateArtboard(ctx, CreateArtboardOpts{
+	abMobile, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{
 		Name:     "Mobile",
 		Width:    390,
 		Height:   800,
@@ -254,7 +254,7 @@ func TestAppLinkedArtboardsSyncAndDetach(t *testing.T) {
 	}
 
 	// Adding child to mobile routes to canonical linked source and syncs both children lists.
-	child2, err := a.CreateNode(ctx, CreateNodeInput{
+	child2, err := a.Active().CreateNode(ctx, CreateNodeInput{
 		ParentID: abMobile.ID,
 		Tag:      "p",
 		Name:     "Copy",
@@ -264,16 +264,16 @@ func TestAppLinkedArtboardsSyncAndDetach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := a.PublishedState()
+	snap := a.Active().PublishedState()
 	if len(snap.Nodes[abDesktop.ID].Children) != 2 || len(snap.Nodes[abMobile.ID].Children) != 2 {
 		t.Fatalf("linked siblings children out of sync: desktop=%v mobile=%v", snap.Nodes[abDesktop.ID].Children, snap.Nodes[abMobile.ID].Children)
 	}
 
 	// Deleting desktop artboard detaches safely without deleting shared children, and clears linkedGroupId when 1 remains.
-	if _, err := a.DeleteNode(ctx, abDesktop.ID, "api"); err != nil {
+	if _, err := a.Active().DeleteNode(ctx, abDesktop.ID, "api"); err != nil {
 		t.Fatalf("DeleteNode desktop: %v", err)
 	}
-	snap2 := a.PublishedState()
+	snap2 := a.Active().PublishedState()
 	if snap2.Nodes[abDesktop.ID] != nil {
 		t.Fatalf("expected desktop removed")
 	}
@@ -285,7 +285,7 @@ func TestAppLinkedArtboardsSyncAndDetach(t *testing.T) {
 	}
 
 	// DuplicateNode on artboard produces independent non-overlapping copy.
-	dup, err := a.DuplicateNode(ctx, abMobile.ID, "api")
+	dup, err := a.Active().DuplicateNode(ctx, abMobile.ID, "api")
 	if err != nil || dup.Name != "Mobile copy" || len(dup.Children) != 2 {
 		t.Fatalf("DuplicateNode failed: %+v err=%v", dup, err)
 	}
@@ -300,15 +300,15 @@ func TestAppComponentsTabMeasureAndExplainAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Board", Width: 400, Height: 400}, "mcp")
+	ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Board", Width: 400, Height: 400}, "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	outer, err := a.CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: "Outer"}, "mcp", nil)
+	outer, err := a.Active().CreateNode(ctx, CreateNodeInput{ParentID: ab.ID, Tag: "div", Name: "Outer"}, "mcp", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inner, err := a.CreateNode(ctx, CreateNodeInput{ParentID: outer.ID, Tag: "p", Name: "TooWide", Text: "Wide", HasText: true}, "mcp", nil)
+	inner, err := a.Active().CreateNode(ctx, CreateNodeInput{ParentID: outer.ID, Tag: "p", Name: "TooWide", Text: "Wide", HasText: true}, "mcp", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestAppComponentsTabMeasureAndExplainAudit(t *testing.T) {
 			"lowContrast":   0,
 		},
 	}
-	explained := a.ExplainAudit(report)
+	explained := a.Active().ExplainAudit(report)
 	sum := explained["summary"].(map[string]any)
 	if intFromAny(sum["overflows"]) != 1 {
 		t.Fatalf("expected causedBy suppression to leave 1 root overflow, got %v", sum["overflows"])
@@ -348,14 +348,14 @@ func TestAppComponentsTabMeasureAndExplainAudit(t *testing.T) {
 	}
 
 	// Component create + instantiate + update via App lock wrapper.
-	cr, err := a.CreateComponent(ctx, components.CreateOptions{
+	cr, err := a.Active().CreateComponent(ctx, components.CreateOptions{
 		Name: "Card",
 		HTML: `<div data-name="Card"><p data-slot="title" data-name="Title">Default</p></div>`,
 	}, "mcp")
 	if err != nil || cr.ID != "Card" {
 		t.Fatalf("CreateComponent: %+v err=%v", cr, err)
 	}
-	inst, err := a.InstantiateComponent(ctx, components.InstantiateOptions{
+	inst, err := a.Active().InstantiateComponent(ctx, components.InstantiateOptions{
 		Component: "Card",
 		ParentID:  ab.ID,
 		Overrides: components.Overrides{"title": "Custom"},
@@ -376,13 +376,13 @@ func TestAppComponentsTabMeasureAndExplainAudit(t *testing.T) {
 					Version int    `json:"version"`
 				}
 				_ = json.Unmarshal(msg.Data, &req)
-				a.AnswerTabMeasure(req.ID, req.Version, map[string]any{"box": map[string]any{"width": 100}})
+				a.Active().AnswerTabMeasure(req.ID, req.Version, map[string]any{"box": map[string]any{"width": 100}})
 				return
 			}
 		}
 	}()
 
-	measured := a.MeasureInTab(ctx, ab.ID, []string{outer.ID}, []string{"width"})
+	measured := a.Active().MeasureInTab(ctx, ab.ID, []string{outer.ID}, []string{"width"})
 	if measured == nil || measured["box"] == nil {
 		t.Fatalf("expected MeasureInTab result from editor tab, got %v", measured)
 	}
@@ -415,19 +415,19 @@ func TestAppConcurrencyRace(t *testing.T) {
 				Tool:  "create_node",
 			})
 			for j := 0; j < 10; j++ {
-				n, err := a.CreateNode(mcpCtx, CreateNodeInput{
+				n, err := a.Active().CreateNode(mcpCtx, CreateNodeInput{
 					Tag:  "div",
 					Name: fmt.Sprintf("Box-%d-%d", idx, j),
 				}, "mcp", nil)
 				if err != nil {
 					continue
 				}
-				_, _ = a.UpdateNode(mcpCtx, n.ID, map[string]any{"styles": map[string]any{"padding": "8px"}}, "mcp", nil)
-				a.Presence.Touch(mcpCtx, []string{n.ID}, "update_node", n.Name)
-				_ = a.Presence.Payload()
-				_, _ = a.Outline("", 3, 200, 20)
+				_, _ = a.Active().UpdateNode(mcpCtx, n.ID, map[string]any{"styles": map[string]any{"padding": "8px"}}, "mcp", nil)
+				a.Active().Presence.Touch(mcpCtx, []string{n.ID}, "update_node", n.Name)
+				_ = a.Active().Presence.Payload()
+				_, _ = a.Active().Outline("", 3, 200, 20)
 				_ = a.Projects.ProjectList()
-				a.Presence.FinishWorking(mcpCtx, []string{n.ID})
+				a.Active().Presence.FinishWorking(mcpCtx, []string{n.ID})
 			}
 		}(i)
 	}

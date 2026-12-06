@@ -92,7 +92,7 @@ func withHistoryID(val any, historyID *string) map[string]any {
 	return out
 }
 
-func writeResult(a *app.App, val any) (*sdkmcp.CallToolResult, error) {
+func writeResult(a *app.Project, val any) (*sdkmcp.CallToolResult, error) {
 	return textResult(withHistoryID(val, a.LastHistoryID()))
 }
 

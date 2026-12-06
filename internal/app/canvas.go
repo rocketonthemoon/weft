@@ -47,14 +47,14 @@ var artboardDefaultOrder = []string{
 
 // requireDocLocked returns a 409 when no project document is loaded (between a failed open and the next one,
 // or while a desktop workspace is switching), instead of letting callers dereference a nil a.state.
-func (a *App) requireDocLocked() error {
+func (a *Project) requireDocLocked() error {
 	if a.state == nil {
 		return model.NewHttpError(409, "No project is open")
 	}
 	return nil
 }
 
-func (a *App) peekNodesLocked() map[string]*types.Layer {
+func (a *Project) peekNodesLocked() map[string]*types.Layer {
 	if n := a.History.PeekNodes(); n != nil {
 		return n
 	}
@@ -64,7 +64,7 @@ func (a *App) peekNodesLocked() map[string]*types.Layer {
 	return nil
 }
 
-func (a *App) peekNodeLocked(id string) *types.Layer {
+func (a *Project) peekNodeLocked(id string) *types.Layer {
 	if n := a.History.PeekNode(id); n != nil {
 		return n
 	}
@@ -74,11 +74,11 @@ func (a *App) peekNodeLocked(id string) *types.Layer {
 	return nil
 }
 
-func (a *App) isPageLocked(id string) bool {
+func (a *Project) isPageLocked(id string) bool {
 	return a.state != nil && slices.Contains(a.state.Pages, id)
 }
 
-func (a *App) safeOrErrPageOfLocked(id string) string {
+func (a *Project) safeOrErrPageOfLocked(id string) string {
 	pid, err := a.pageOfLocked(id)
 	if err != nil {
 		return ""
@@ -86,7 +86,7 @@ func (a *App) safeOrErrPageOfLocked(id string) string {
 	return pid
 }
 
-func (a *App) pageNamedItemsLocked() []model.NamedItem {
+func (a *Project) pageNamedItemsLocked() []model.NamedItem {
 	items := make([]model.NamedItem, 0, len(a.state.Pages))
 	for _, pid := range a.state.Pages {
 		if n := a.state.Nodes[pid]; n != nil {
@@ -96,7 +96,7 @@ func (a *App) pageNamedItemsLocked() []model.NamedItem {
 	return items
 }
 
-func (a *App) nonPageNamedItemsLocked() []model.NamedItem {
+func (a *Project) nonPageNamedItemsLocked() []model.NamedItem {
 	items := make([]model.NamedItem, 0, len(a.state.Nodes))
 	for id, n := range a.state.Nodes {
 		if n != nil && !a.isPageLocked(id) {
@@ -106,7 +106,7 @@ func (a *App) nonPageNamedItemsLocked() []model.NamedItem {
 	return items
 }
 
-func (a *App) getPageLocked(id string) (*types.Layer, error) {
+func (a *Project) getPageLocked(id string) (*types.Layer, error) {
 	if !a.isPageLocked(id) {
 		hint := model.DidYouMean("page", id, a.pageNamedItemsLocked())
 		notPage := ""
@@ -120,7 +120,7 @@ func (a *App) getPageLocked(id string) (*types.Layer, error) {
 	return a.state.Nodes[id], nil
 }
 
-func (a *App) getNodeLocked(id string) (*types.Layer, error) {
+func (a *Project) getNodeLocked(id string) (*types.Layer, error) {
 	if a.state == nil {
 		return nil, model.NewHttpError(404, fmt.Sprintf(`Node "%s" not found`, id))
 	}
@@ -135,7 +135,7 @@ func (a *App) getNodeLocked(id string) (*types.Layer, error) {
 	return nil, model.NewHttpError(404, fmt.Sprintf(`Node "%s" not found in the open project "%s"%s`, id, a.state.Name, suffix))
 }
 
-func (a *App) pageOfLocked(id string) (string, error) {
+func (a *Project) pageOfLocked(id string) (string, error) {
 	nodes := a.peekNodesLocked()
 	n := nodes[id]
 	if n == nil {
@@ -155,7 +155,7 @@ func (a *App) pageOfLocked(id string) (string, error) {
 	return n.ID, nil
 }
 
-func (a *App) artboardOfLocked(id string) (string, error) {
+func (a *Project) artboardOfLocked(id string) (string, error) {
 	nodes := a.peekNodesLocked()
 	n := nodes[id]
 	if n == nil {
@@ -179,21 +179,21 @@ func (a *App) artboardOfLocked(id string) (string, error) {
 }
 
 // ArtboardOf returns the containing top-level artboard ID for node id.
-func (a *App) ArtboardOf(id string) (string, error) {
+func (a *Project) ArtboardOf(id string) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.artboardOfLocked(id)
 }
 
 // PageOf returns the containing root page ID for node id.
-func (a *App) PageOf(id string) (string, error) {
+func (a *Project) PageOf(id string) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.pageOfLocked(id)
 }
 
 // GetNode returns a cloned Layer by ID or a 404 HttpError with suggestions.
-func (a *App) GetNode(id string) (*types.Layer, error) {
+func (a *Project) GetNode(id string) (*types.Layer, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	n, err := a.getNodeLocked(id)
@@ -204,13 +204,13 @@ func (a *App) GetNode(id string) (*types.Layer, error) {
 }
 
 // IsPage reports whether id is a page in the open project.
-func (a *App) IsPage(id string) bool {
+func (a *Project) IsPage(id string) bool {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.isPageLocked(id)
 }
 
-func (a *App) isAncestorLocked(ancestorID, id string) bool {
+func (a *Project) isAncestorLocked(ancestorID, id string) bool {
 	nodes := a.peekNodesLocked()
 	cur := nodes[id]
 	for cur != nil {
@@ -225,7 +225,7 @@ func (a *App) isAncestorLocked(ancestorID, id string) bool {
 	return false
 }
 
-func (a *App) nestErrorLocked(parent *types.Layer, childTag string, artboard bool) string {
+func (a *Project) nestErrorLocked(parent *types.Layer, childTag string, artboard bool) string {
 	if parent == nil {
 		return "its parent layer no longer exists"
 	}
@@ -257,14 +257,14 @@ func (a *App) nestErrorLocked(parent *types.Layer, childTag string, artboard boo
 	return ""
 }
 
-func (a *App) assertCanNestLocked(parent *types.Layer, childTag string, artboard bool) error {
+func (a *Project) assertCanNestLocked(parent *types.Layer, childTag string, artboard bool) error {
 	if why := a.nestErrorLocked(parent, childTag, artboard); why != "" {
 		return model.NewHttpError(400, why)
 	}
 	return nil
 }
 
-func (a *App) insertChildLocked(parent *types.Layer, id string, index *int) {
+func (a *Project) insertChildLocked(parent *types.Layer, id string, index *int) {
 	a.History.TouchNode(parent.ID)
 	idx := len(parent.Children)
 	if index != nil {
@@ -282,7 +282,7 @@ func (a *App) insertChildLocked(parent *types.Layer, id string, index *int) {
 	}
 }
 
-func (a *App) syncLinkedChildrenLocked(s *types.Doc, abID string) {
+func (a *Project) syncLinkedChildrenLocked(s *types.Doc, abID string) {
 	rawNodes := a.peekNodesLocked()
 	if s != a.state || rawNodes == nil {
 		rawNodes = s.Nodes
@@ -301,7 +301,7 @@ func (a *App) syncLinkedChildrenLocked(s *types.Doc, abID string) {
 	}
 }
 
-func (a *App) syncLinkedChildrenOrDeferLocked(s *types.Doc, abID string) {
+func (a *Project) syncLinkedChildrenOrDeferLocked(s *types.Doc, abID string) {
 	if a.deferredLinkedParents != nil {
 		a.deferredLinkedParents[abID] = struct{}{}
 		return
@@ -309,7 +309,7 @@ func (a *App) syncLinkedChildrenOrDeferLocked(s *types.Doc, abID string) {
 	a.syncLinkedChildrenLocked(s, abID)
 }
 
-func (a *App) flushDeferredLinkedSyncLocked() {
+func (a *Project) flushDeferredLinkedSyncLocked() {
 	if len(a.deferredLinkedParents) == 0 {
 		return
 	}
@@ -319,7 +319,7 @@ func (a *App) flushDeferredLinkedSyncLocked() {
 	clear(a.deferredLinkedParents)
 }
 
-func (a *App) withDeferredLinkedSyncLocked(fn func() error) error {
+func (a *Project) withDeferredLinkedSyncLocked(fn func() error) error {
 	if a.deferredLinkedParents != nil {
 		return fn()
 	}
@@ -341,7 +341,7 @@ func (a *App) withDeferredLinkedSyncLocked(fn func() error) error {
 	return nil
 }
 
-func (a *App) runBatchLocked(ctx context.Context, source string, fn func() error, meta *history.EditMeta) error {
+func (a *Project) runBatchLocked(ctx context.Context, source string, fn func() error, meta *history.EditMeta) error {
 	// History rolls back layers, not comments: put back any thread the batch re-pinned if it fails.
 	type pin struct {
 		nodeID string
@@ -368,7 +368,7 @@ func (a *App) runBatchLocked(ctx context.Context, source string, fn func() error
 	return err
 }
 
-func (a *App) linkedSourceLocked(parentID string) string {
+func (a *Project) linkedSourceLocked(parentID string) string {
 	if parentID == "" {
 		return parentID
 	}
@@ -398,25 +398,25 @@ func parsePxFloat(s string, fallback float64) float64 {
 }
 
 // ArtboardSize returns parsed pixel dimensions (defaulting to 1280x900 for non-px/auto artboards).
-func (a *App) ArtboardSize(id string) (width float64, height float64) {
+func (a *Project) ArtboardSize(id string) (width float64, height float64) {
 	w, h, _, _ := a.ArtboardSizeFixed(id)
 	return w, h
 }
 
 // ArtboardSizeFixed returns parsed pixel dimensions (defaulting to 1280x900 for non-px/auto artboards)
 // and whether width and height are explicit positive pixel values.
-func (a *App) ArtboardSizeFixed(id string) (width float64, height float64, fixedW bool, fixedH bool) {
+func (a *Project) ArtboardSizeFixed(id string) (width float64, height float64, fixedW bool, fixedH bool) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.artboardSizeFixedLocked(id)
 }
 
-func (a *App) artboardSizeLocked(id string) (float64, float64) {
+func (a *Project) artboardSizeLocked(id string) (float64, float64) {
 	w, h, _, _ := a.artboardSizeFixedLocked(id)
 	return w, h
 }
 
-func (a *App) artboardSizeFixedLocked(id string) (float64, float64, bool, bool) {
+func (a *Project) artboardSizeFixedLocked(id string) (float64, float64, bool, bool) {
 	n := a.peekNodeLocked(id)
 	if n == nil && a.state != nil {
 		n = a.state.Nodes[id]
@@ -443,7 +443,7 @@ func artboardRect(st types.StyleMap) (x, y, w, h float64) {
 	return parsePxFloat(st["left"], 0), parsePxFloat(st["top"], 0), parsePxFloat(st["width"], 390), parsePxFloat(st["height"], 844)
 }
 
-func (a *App) artboardOverlapsLocked(pageID string, board *types.Layer, ignoreID string) bool {
+func (a *Project) artboardOverlapsLocked(pageID string, board *types.Layer, ignoreID string) bool {
 	nodes := a.peekNodesLocked()
 	page := nodes[pageID]
 	if page == nil {
@@ -466,7 +466,7 @@ func (a *App) artboardOverlapsLocked(pageID string, board *types.Layer, ignoreID
 	return false
 }
 
-func (a *App) nextArtboardPositionTupleLocked(pageID string) (int, int) {
+func (a *Project) nextArtboardPositionTupleLocked(pageID string) (int, int) {
 	if pageID == "" {
 		pageID = a.state.RootID
 	}
@@ -502,7 +502,7 @@ func (a *App) nextArtboardPositionTupleLocked(pageID string) (int, int) {
 // ---------------------------------------------------------------------------
 
 // CreatePage appends a new empty page and switches RootID to it.
-func (a *App) CreatePage(ctx context.Context, name, source string) (types.Layer, error) {
+func (a *Project) CreatePage(ctx context.Context, name, source string) (types.Layer, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -531,7 +531,7 @@ func (a *App) CreatePage(ctx context.Context, name, source string) (types.Layer,
 }
 
 // SwitchPage sets state.RootID to page id without adding an undo entry.
-func (a *App) SwitchPage(ctx context.Context, id, source string) (types.Layer, error) {
+func (a *Project) SwitchPage(ctx context.Context, id, source string) (types.Layer, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -540,7 +540,7 @@ func (a *App) SwitchPage(ctx context.Context, id, source string) (types.Layer, e
 	return a.switchPageLocked(id, source)
 }
 
-func (a *App) switchPageLocked(id, source string) (types.Layer, error) {
+func (a *Project) switchPageLocked(id, source string) (types.Layer, error) {
 	if err := a.requireDocLocked(); err != nil {
 		return types.Layer{}, err
 	}
@@ -552,14 +552,14 @@ func (a *App) switchPageLocked(id, source string) (types.Layer, error) {
 		a.state.RootID = id
 		a.Presence.SetUISelection(nil)
 		a.publishSnapshotLocked()
-		a.Projects.Persist(false)
+		a.Projects.Persist(a.id, a.PublishedState, false)
 		a.SSE.BroadcastPatch(source, a.state, []string{}, baseVer)
 	}
 	return *history.CloneLayer(a.state.Nodes[id]), nil
 }
 
 // UpdatePage renames or reorders a page.
-func (a *App) UpdatePage(ctx context.Context, id string, name *string, index *int, source string) (types.Layer, error) {
+func (a *Project) UpdatePage(ctx context.Context, id string, name *string, index *int, source string) (types.Layer, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -608,7 +608,7 @@ func (a *App) UpdatePage(ctx context.Context, id string, name *string, index *in
 }
 
 // DeletePage removes a page (detaching any linked artboard siblings first) and switches RootID if needed.
-func (a *App) DeletePage(ctx context.Context, id, source string) (string, error) {
+func (a *Project) DeletePage(ctx context.Context, id, source string) (string, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -717,7 +717,7 @@ type CreateNodeInput struct {
 }
 
 // CreateNode validates, creates, and inserts a new layer (or artboard if parent is a page).
-func (a *App) CreateNode(ctx context.Context, input CreateNodeInput, source string, meta *history.EditMeta) (*types.Layer, error) {
+func (a *Project) CreateNode(ctx context.Context, input CreateNodeInput, source string, meta *history.EditMeta) (*types.Layer, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -726,7 +726,7 @@ func (a *App) CreateNode(ctx context.Context, input CreateNodeInput, source stri
 	return a.createNodeLocked(ctx, input, source, meta)
 }
 
-func (a *App) createNodeLocked(ctx context.Context, input CreateNodeInput, source string, meta *history.EditMeta) (*types.Layer, error) {
+func (a *Project) createNodeLocked(ctx context.Context, input CreateNodeInput, source string, meta *history.EditMeta) (*types.Layer, error) {
 	rawParentID := strings.TrimSpace(input.ParentID)
 	if rawParentID == "" {
 		rawParentID = a.state.RootID
@@ -841,7 +841,7 @@ type UpdateNodeOpts struct {
 }
 
 // UpdateNode applies partial layer updates (styles, attrs, classes, text, name, tag, reparenting, detachComponent).
-func (a *App) UpdateNode(ctx context.Context, id string, patch map[string]any, source string, opts *UpdateNodeOpts) (*types.Layer, error) {
+func (a *Project) UpdateNode(ctx context.Context, id string, patch map[string]any, source string, opts *UpdateNodeOpts) (*types.Layer, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -875,7 +875,7 @@ func asIntPtr(v any) (*int, bool) {
 	}
 }
 
-func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]any, source string, opts *UpdateNodeOpts) (*types.Layer, error) {
+func (a *Project) updateNodeLocked(ctx context.Context, id string, patch map[string]any, source string, opts *UpdateNodeOpts) (*types.Layer, error) {
 	node, err := a.getNodeLocked(id)
 	if err != nil {
 		return nil, err
@@ -1308,7 +1308,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 	return out, err
 }
 
-func (a *App) documentOrderLocked() []*types.Layer {
+func (a *Project) documentOrderLocked() []*types.Layer {
 	out := make([]*types.Layer, 0, len(a.state.Nodes))
 	var walk func(id string)
 	walk = func(id string) {
@@ -1353,7 +1353,7 @@ type UpdateNodesMatchingResult struct {
 }
 
 // UpdateNodesMatching filters matching non-page nodes and updates them in one undo batch.
-func (a *App) UpdateNodesMatching(ctx context.Context, opts UpdateNodesMatchingOpts, source string) (UpdateNodesMatchingResult, error) {
+func (a *Project) UpdateNodesMatching(ctx context.Context, opts UpdateNodesMatchingOpts, source string) (UpdateNodesMatchingResult, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1488,7 +1488,7 @@ func (a *App) UpdateNodesMatching(ctx context.Context, opts UpdateNodesMatchingO
 	}, nil
 }
 
-func (a *App) detachLinkedArtboardLocked(s *types.Doc, id, pid string, siblings []*types.Layer, removed *[]string) {
+func (a *Project) detachLinkedArtboardLocked(s *types.Doc, id, pid string, siblings []*types.Layer, removed *[]string) {
 	target := s.Nodes[id]
 	if target == nil {
 		return
@@ -1544,7 +1544,7 @@ func (a *App) detachLinkedArtboardLocked(s *types.Doc, id, pid string, siblings 
 }
 
 // DeleteNode deletes node id (and its subtree, unless detaching a linked artboard).
-func (a *App) DeleteNode(ctx context.Context, id, source string) ([]string, error) {
+func (a *Project) DeleteNode(ctx context.Context, id, source string) ([]string, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -1553,7 +1553,7 @@ func (a *App) DeleteNode(ctx context.Context, id, source string) ([]string, erro
 	return a.deleteNodeLocked(ctx, id, source)
 }
 
-func (a *App) deleteNodeLocked(ctx context.Context, id, source string) ([]string, error) {
+func (a *Project) deleteNodeLocked(ctx context.Context, id, source string) ([]string, error) {
 	if a.isPageLocked(id) {
 		return nil, model.NewHttpError(400, "Use delete_page to remove a page")
 	}
@@ -1637,7 +1637,7 @@ func (a *App) deleteNodeLocked(ctx context.Context, id, source string) ([]string
 }
 
 // DuplicateNode clones a layer (or creates an independent artboard copy if parent is a page).
-func (a *App) DuplicateNode(ctx context.Context, id, source string) (*types.Layer, error) {
+func (a *Project) DuplicateNode(ctx context.Context, id, source string) (*types.Layer, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -1646,7 +1646,7 @@ func (a *App) DuplicateNode(ctx context.Context, id, source string) (*types.Laye
 	return a.duplicateNodeLocked(ctx, id, source, nil)
 }
 
-func (a *App) duplicateNodeLocked(ctx context.Context, id, source string, meta *history.EditMeta) (*types.Layer, error) {
+func (a *Project) duplicateNodeLocked(ctx context.Context, id, source string, meta *history.EditMeta) (*types.Layer, error) {
 	if a.isPageLocked(id) {
 		return nil, model.NewHttpError(400, "Pages cannot be duplicated")
 	}
@@ -1772,7 +1772,7 @@ type CreateArtboardOpts struct {
 }
 
 // CreateArtboard creates a new artboard (or linked sibling artboard) on the active/specified page.
-func (a *App) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, source string) (*types.Layer, error) {
+func (a *Project) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, source string) (*types.Layer, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1917,7 +1917,7 @@ type artboardRowCursor struct {
 	right float64
 }
 
-func (a *App) artboardRowCursorLocked(pageID string) *artboardRowCursor {
+func (a *Project) artboardRowCursorLocked(pageID string) *artboardRowCursor {
 	nodes := a.peekNodesLocked()
 	page := nodes[pageID]
 	if page == nil || len(page.Children) == 0 {
@@ -1962,7 +1962,7 @@ func specTag(spec types.LayerSpec) string {
 	return tag
 }
 
-func (a *App) addSubtreeLocked(
+func (a *Project) addSubtreeLocked(
 	spec types.LayerSpec,
 	parentID string,
 	index *int,
@@ -2150,7 +2150,7 @@ type WriteHTMLResult struct {
 }
 
 // WriteHTML parses an HTML/JSX snippet, expands icons and component instances, validates nesting, and inserts nodes in one undo step.
-func (a *App) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) (WriteHTMLResult, error) {
+func (a *Project) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) (WriteHTMLResult, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -2339,7 +2339,7 @@ func (a *App) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) 
 }
 
 // Outline returns an indented tree outline starting at nodeID (defaults to RootID).
-func (a *App) Outline(nodeID string, depth, maxLines, maxChildren int) (string, error) {
+func (a *Project) Outline(nodeID string, depth, maxLines, maxChildren int) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 
@@ -2436,7 +2436,7 @@ type AuditArtboardsOpts struct {
 }
 
 // AuditArtboards runs cached/headless DOM diagnostics across selected or current-page artboards.
-func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[string]any, error) {
+func (a *Project) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[string]any, error) {
 	type abTask struct {
 		id         string
 		name       string
@@ -2660,13 +2660,13 @@ func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[
 }
 
 // ExplainAudit annotates audit findings with layer/parent names and container overflow root-causes.
-func (a *App) ExplainAudit(report map[string]any) map[string]any {
+func (a *Project) ExplainAudit(report map[string]any) map[string]any {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.explainAuditLocked(report)
 }
 
-func (a *App) explainAuditLocked(report map[string]any) map[string]any {
+func (a *Project) explainAuditLocked(report map[string]any) map[string]any {
 	if report == nil || a.state == nil {
 		return report
 	}
@@ -2811,7 +2811,7 @@ type StyleUpdateItem struct {
 }
 
 // UpdateStyles applies style patches across multiple node lists in one undo step.
-func (a *App) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint bool, source string) (touched []string, hints []string, err error) {
+func (a *Project) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint bool, source string) (touched []string, hints []string, err error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -2876,7 +2876,7 @@ type NodeBatchUpdateItem struct {
 }
 
 // UpdateNodeBatch applies heterogeneous patches to multiple nodes in one undo step.
-func (a *App) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdateItem, source string) (updated []*types.Layer, hints []string, err error) {
+func (a *Project) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdateItem, source string) (updated []*types.Layer, hints []string, err error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -2941,7 +2941,7 @@ type TextUpdateItem struct {
 }
 
 // SetTextContent sets text on one or more layers in a single undo step.
-func (a *App) SetTextContent(ctx context.Context, updates []TextUpdateItem, source string) (int, error) {
+func (a *Project) SetTextContent(ctx context.Context, updates []TextUpdateItem, source string) (int, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -2985,7 +2985,7 @@ type RenameUpdateItem struct {
 }
 
 // RenameNodes renames one or more layers in a single undo step.
-func (a *App) RenameNodes(ctx context.Context, updates []RenameUpdateItem, source string) (int, error) {
+func (a *Project) RenameNodes(ctx context.Context, updates []RenameUpdateItem, source string) (int, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -3020,7 +3020,7 @@ func (a *App) RenameNodes(ctx context.Context, updates []RenameUpdateItem, sourc
 }
 
 // DuplicateNodes duplicates nodeIDs next to the originals in one undo step.
-func (a *App) DuplicateNodes(ctx context.Context, nodeIDs []string, source string) ([]*types.Layer, error) {
+func (a *Project) DuplicateNodes(ctx context.Context, nodeIDs []string, source string) ([]*types.Layer, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -3060,7 +3060,7 @@ func (a *App) DuplicateNodes(ctx context.Context, nodeIDs []string, source strin
 }
 
 // DeleteArtboard validates nodeID is a top-level artboard and deletes it in one undo step.
-func (a *App) DeleteArtboard(ctx context.Context, nodeID, source string) ([]string, error) {
+func (a *Project) DeleteArtboard(ctx context.Context, nodeID, source string) ([]string, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -3097,7 +3097,7 @@ func (a *App) DeleteArtboard(ctx context.Context, nodeID, source string) ([]stri
 }
 
 // DeleteNodes verifies all nodeIDs exist, then deletes them (and descendants) in one undo step.
-func (a *App) DeleteNodes(ctx context.Context, nodeIDs []string, source string) ([]string, error) {
+func (a *Project) DeleteNodes(ctx context.Context, nodeIDs []string, source string) ([]string, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -3147,7 +3147,7 @@ func (a *App) DeleteNodes(ctx context.Context, nodeIDs []string, source string) 
 }
 
 // MoveNodes deduplicates nodeIDs and reparents them into parentID in order within one undo step.
-func (a *App) MoveNodes(ctx context.Context, given []string, parentID string, index *int, source string) (int, error) {
+func (a *Project) MoveNodes(ctx context.Context, given []string, parentID string, index *int, source string) (int, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -3206,7 +3206,7 @@ type NodeBatchOp struct {
 }
 
 // NodesBatch runs 1-500 update/delete/duplicate operations as a single undo step.
-func (a *App) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) ([]any, error) {
+func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) ([]any, error) {
 	if len(ops) == 0 || len(ops) > 500 {
 		return nil, model.NewHttpError(400, "ops: a list of 1–500 operations")
 	}
@@ -3306,7 +3306,7 @@ var errNoRenderer = errors.New("no Chrome/Chromium/Edge found for rendering, and
 
 // auditArtboardInTab audits artboard id in an open editor tab. A tab lays the artboard out at its own width only,
 // so an audit at another width (opts.Width) can't be answered there.
-func (a *App) auditArtboardInTab(ctx context.Context, id string, width float64, opts AuditArtboardsOpts) map[string]any {
+func (a *Project) auditArtboardInTab(ctx context.Context, id string, width float64, opts AuditArtboardsOpts) map[string]any {
 	own := int(math.Round(width))
 	if opts.Width > 0 && opts.Width != own {
 		return nil

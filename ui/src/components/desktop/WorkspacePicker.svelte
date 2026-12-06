@@ -88,7 +88,7 @@
       <div class="ws-default-bar">
         <span class="ws-default-label">Default</span>
         <code class="ws-default-path" title={defaultDir}>{defaultDir}</code>
-        <button type="button" class="link-toggle" id="ws-change-default-btn" onclick={() => weft.openDesktopSettings(true)}>Change</button>
+        <button type="button" class="link-toggle" id="ws-change-default-btn" onclick={() => weft.openSettings(true, "workspace")}>Change</button>
       </div>
     {/if}
 
@@ -138,7 +138,7 @@
     </div>
 
     <div class="desktop-dialog-foot">
-      <button type="button" class="btn subtle" id="ws-open-settings-btn" disabled={busy} onclick={() => weft.openDesktopSettings(true)}>
+      <button type="button" class="btn subtle" id="ws-open-settings-btn" disabled={busy} onclick={() => weft.openSettings(true, "workspace")}>
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/>
           <path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.75 3.75l1 1M11.25 11.25l1 1M12.25 3.75l-1 1M4.75 11.25l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>

@@ -63,11 +63,11 @@ func TestPDFExportTakesPixelsFromAnEngineThatGivesThem(t *testing.T) {
 		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return &pixelPage{paintPage{w: 200, h: 100}}, nil }
 	})
 	ctx := context.Background()
-	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Pixels", Width: 200, Height: 100}, "mcp")
+	ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Pixels", Width: 200, Height: 100}, "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+	out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,15 +145,15 @@ func TestPDFExportPrintsSheetBySheetWhereTheEngineNeedsIt(t *testing.T) {
 		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 	})
 	ctx := context.Background()
-	one, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "One", Width: 400, Height: 300}, "mcp")
+	one, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "One", Width: 400, Height: 300}, "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Two", Width: 200, Height: 100}, "mcp")
+	two, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Two", Width: 200, Height: 100}, "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{one.ID, two.ID}})
+	out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{one.ID, two.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestPDFExportPrintsSheetBySheetWhereTheEngineNeedsIt(t *testing.T) {
 
 	// An engine that fails to print falls back to images rather than failing the export.
 	page.fail = true
-	out, err = a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{one.ID}})
+	out, err = a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{one.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +189,11 @@ func TestPDFExportMeasuresFitContentArtboardsAcrossAllPaths(t *testing.T) {
 		a := newTestApp(t, func(c *Config) {
 			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 		})
-		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
+		ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,17 +211,17 @@ func TestPDFExportMeasuresFitContentArtboardsAcrossAllPaths(t *testing.T) {
 		page := &pdfPrinterPage{
 			paintPage: paintPage{w: 1440, h: 2073},
 			printHTML: func(ids, sizes string) (string, error) {
-				return a.PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
+				return a.Active().PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
 			},
 		}
 		a = newTestApp(t, func(c *Config) {
 			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 		})
-		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
+		ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,11 +241,11 @@ func TestPDFExportMeasuresFitContentArtboardsAcrossAllPaths(t *testing.T) {
 		a := newTestApp(t, func(c *Config) {
 			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 		})
-		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
+		ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 1440, Height: "fit-content"}, "mcp")
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,11 +260,11 @@ func TestPDFExportMeasuresFitContentArtboardsAcrossAllPaths(t *testing.T) {
 		a := newTestApp(t, func(c *Config) {
 			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 		})
-		ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "TooTall", Width: 390, Height: "fit-content"}, "mcp")
+		ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "TooTall", Width: 390, Height: "fit-content"}, "mcp")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
+		_, err = a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{ab.ID}})
 		if err == nil || !strings.Contains(err.Error(), "at most 19200 px") {
 			t.Fatalf("want MaxPDFSide error, got %v", err)
 		}
@@ -277,17 +277,17 @@ func TestPDFExportFallsBackToImagesWhenTheEngineCannotPrint(t *testing.T) {
 		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 	})
 	ctx := context.Background()
-	ab, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Cover Page", Width: 400, Height: 300}, "mcp")
+	ab, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Cover Page", Width: 400, Height: 300}, "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := a.WriteHTML(ctx, WriteHTMLOpts{ParentID: ab.ID, HTML: `<p data-name="Text">Hi</p>`}, "mcp")
+	res, err := a.Active().WriteHTML(ctx, WriteHTMLOpts{ParentID: ab.ID, HTML: `<p data-name="Text">Hi</p>`}, "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Any layer stands for its artboard; asking twice gives one page.
-	out, err := a.ExportFramesPDF(ctx, ExportRequest{IDs: []string{res.Created[0].ID, ab.ID}})
+	out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{IDs: []string{res.Created[0].ID, ab.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestPDFExportFallsBackToImagesWhenTheEngineCannotPrint(t *testing.T) {
 	}
 
 	// The print page puts each artboard in a frame on a page of its own size (plus 1 px that FitPages crops).
-	html, err := a.PrintHTML([]string{ab.ID})
+	html, err := a.Active().PrintHTML([]string{ab.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,10 +316,10 @@ func TestPDFExportFallsBackToImagesWhenTheEngineCannotPrint(t *testing.T) {
 
 func TestPDFExportRefusesPagesPastThePDFLimit(t *testing.T) {
 	a := newTestApp(t)
-	if _, err := a.CreateArtboard(context.Background(), CreateArtboardOpts{Name: "Long", Width: 390, Height: 20000}, "mcp"); err != nil {
+	if _, err := a.Active().CreateArtboard(context.Background(), CreateArtboardOpts{Name: "Long", Width: 390, Height: 20000}, "mcp"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := a.ExportFramesPDF(context.Background(), ExportRequest{})
+	_, err := a.Active().ExportFramesPDF(context.Background(), ExportRequest{})
 	if err == nil || !strings.Contains(err.Error(), "at most 19200 px") {
 		t.Fatalf("want a size error, got %v", err)
 	}
@@ -331,14 +331,14 @@ func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
 		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 	})
 	ctx := context.Background()
-	if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 200, Height: 100}, "mcp"); err != nil {
+	if _, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Home", Width: 200, Height: 100}, "mcp"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.CreatePage(ctx, "Mobile Screens", "mcp"); err != nil {
+	if _, err := a.Active().CreatePage(ctx, "Mobile Screens", "mcp"); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"Home", "Home"} {
-		if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
+		if _, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -351,7 +351,7 @@ func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
 		}
 		steps = append(steps, done)
 	}}
-	res, err := a.ExportFramesPNG(ctx, req)
+	res, err := a.Active().ExportFramesPNG(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
 	for _, f := range zr.File {
 		names = append(names, f.Name)
 	}
-	pageOne := export.SlugName(a.PublishedState().Nodes[a.PublishedState().Pages[0]].Name, "page")
+	pageOne := export.SlugName(a.Active().PublishedState().Nodes[a.Active().PublishedState().Pages[0]].Name, "page")
 	if want := []string{pageOne + "/home.png", "mobile-screens/home.png", "mobile-screens/home-2.png"}; strings.Join(names, " ") != strings.Join(want, " ") {
 		t.Fatalf("zip = %v, want %v", names, want)
 	}
@@ -371,7 +371,7 @@ func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
 		t.Errorf("progress = %v, want [0 1 2 3]", steps)
 	}
 
-	pageOnly, err := a.ExportFramesPNG(ctx, ExportRequest{})
+	pageOnly, err := a.Active().ExportFramesPNG(ctx, ExportRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
 		t.Fatalf("current page: want home.png and home-2.png without folders, got %d files starting %s", len(zr.File), zr.File[0].Name)
 	}
 
-	pdf, err := a.ExportFramesPDF(ctx, ExportRequest{Scope: ScopeProject})
+	pdf, err := a.Active().ExportFramesPDF(ctx, ExportRequest{Scope: ScopeProject})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,10 +388,10 @@ func TestWholeProjectExportCoversEveryPageInOrder(t *testing.T) {
 		t.Fatalf("project PDF has %d pages, want 3", n)
 	}
 
-	if _, err := a.ExportFramesPNG(ctx, ExportRequest{IDs: []string{"x"}, Scope: ScopeProject}); err == nil || !strings.Contains(err.Error(), "leave out the layer ids") {
+	if _, err := a.Active().ExportFramesPNG(ctx, ExportRequest{IDs: []string{"x"}, Scope: ScopeProject}); err == nil || !strings.Contains(err.Error(), "leave out the layer ids") {
 		t.Errorf("ids with project scope: got %v", err)
 	}
-	if _, err := a.ExportFramesPNG(ctx, ExportRequest{Scope: "everything"}); err == nil || !strings.Contains(err.Error(), `scope must be "page" or "project"`) {
+	if _, err := a.Active().ExportFramesPNG(ctx, ExportRequest{Scope: "everything"}); err == nil || !strings.Contains(err.Error(), `scope must be "page" or "project"`) {
 		t.Errorf("unknown scope: got %v", err)
 	}
 }
@@ -440,12 +440,12 @@ func TestPDFExportReportsProgressOnVectorPrint(t *testing.T) {
 			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 		})
 		for _, n := range []string{"One", "Two", "Three"} {
-			if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
+			if _, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var steps []int
-		_, err := a.ExportFramesPDF(ctx, ExportRequest{
+		_, err := a.Active().ExportFramesPDF(ctx, ExportRequest{
 			Progress: func(done, total int) {
 				if total != 3 {
 					t.Errorf("total = %d, want 3", total)
@@ -466,19 +466,19 @@ func TestPDFExportReportsProgressOnVectorPrint(t *testing.T) {
 		page := &pdfPrinterPage{
 			paintPage: paintPage{w: 200, h: 100},
 			printHTML: func(ids, sizes string) (string, error) {
-				return a.PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
+				return a.Active().PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
 			},
 		}
 		a = newTestApp(t, func(c *Config) {
 			c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
 		})
 		for _, n := range []string{"One", "Two", "Three"} {
-			if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
+			if _, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: n, Width: 200, Height: 100}, "mcp"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var steps []int
-		_, err := a.ExportFramesPDF(ctx, ExportRequest{
+		_, err := a.Active().ExportFramesPDF(ctx, ExportRequest{
 			Progress: func(done, total int) {
 				if total != 3 {
 					t.Errorf("total = %d, want 3", total)
@@ -501,7 +501,7 @@ func TestPDFExportBatchesLargeProjectsForVectorPrint(t *testing.T) {
 	page := &pdfPrinterPage{
 		paintPage: paintPage{w: 320, h: 200},
 		printHTML: func(ids, sizes string) (string, error) {
-			return a.PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
+			return a.Active().PrintHTMLWithSizes(strings.Split(ids, ","), sizes)
 		},
 	}
 	a = newTestApp(t, func(c *Config) {
@@ -509,13 +509,13 @@ func TestPDFExportBatchesLargeProjectsForVectorPrint(t *testing.T) {
 	})
 
 	for i := 0; i < 18; i++ {
-		if _, err := a.CreateArtboard(ctx, CreateArtboardOpts{Name: fmt.Sprintf("Screen %d", i+1), Width: 320, Height: 200}, "mcp"); err != nil {
+		if _, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: fmt.Sprintf("Screen %d", i+1), Width: 320, Height: 200}, "mcp"); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	var steps []int
-	out, err := a.ExportFramesPDF(ctx, ExportRequest{
+	out, err := a.Active().ExportFramesPDF(ctx, ExportRequest{
 		Scope: ScopeProject,
 		Progress: func(done, total int) {
 			if total != 18 {

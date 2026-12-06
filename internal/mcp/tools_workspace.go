@@ -22,6 +22,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"nodeIds": arrProp(strProp(""), nil, nil, "")}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs []string `json:"nodeIds"`
 			}
@@ -42,6 +43,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "nodeIds"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				NodeIDs []string `json:"nodeIds"`
 				Zoom    *bool    `json:"zoom"`
@@ -84,7 +86,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			"markRead":    boolProp("Mark open threads as read (default false). Pass true when the agent is genuinely reading them."),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Status      any    `json:"status"`
 				NodeID      string `json:"nodeId"`
@@ -143,6 +146,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "text"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ID        *string `json:"id"`
 				CommentID *string `json:"commentId"`
@@ -189,6 +193,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Text  *string `json:"text"`
 				Title *string `json:"title"`
@@ -227,7 +232,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		"Save a named restore point of the open project that persists across restarts.",
 		objSchema(map[string]any{"name": minStrProp(1, "")}, "name"),
 		writeAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Name *string `json:"name"`
 			}
@@ -257,7 +263,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			"kind":  enumProp(checkpointKinds, "Filter by checkpoint kind"),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Limit *int   `json:"limit"`
 				Since string `json:"since"`
@@ -293,6 +300,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "id"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ID    *string `json:"id"`
 				Force bool    `json:"force"`
@@ -316,7 +324,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		"Whether the open project's checkpoints are synced to a git remote (GitHub, GitLab, …): URL, auto-push, last push/pull, last error. The token is never shown.",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -334,6 +343,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		emptySchema(),
 		openWorldWriteAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -351,6 +361,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		emptySchema(),
 		openWorldWriteAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -367,7 +378,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		"All projects (files) in the workspace, most recently edited first; the open one is marked active.",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -384,6 +396,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "name"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Name *string `json:"name"`
 				Open *bool   `json:"open"`
@@ -411,6 +424,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"projectId": strProp("")}, "projectId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ProjectID *string `json:"projectId"`
 			}
@@ -441,6 +455,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "projectId", "name"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ProjectID *string `json:"projectId"`
 				Name      *string `json:"name"`
@@ -471,6 +486,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "projectId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ProjectID *string `json:"projectId"`
 				Name      string  `json:"name"`
@@ -495,6 +511,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"projectId": strProp("")}, "projectId"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				ProjectID *string `json:"projectId"`
 			}
@@ -518,6 +535,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"name": strProp("")}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Name string `json:"name"`
 			}
@@ -538,6 +556,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"pageId": strProp("")}, "pageId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				PageID *string `json:"pageId"`
 			}
@@ -565,6 +584,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}, "pageId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				PageID *string `json:"pageId"`
 				Name   *string `json:"name"`
@@ -590,6 +610,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		objSchema(map[string]any{"pageId": strProp("")}, "pageId"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				PageID *string `json:"pageId"`
 			}
@@ -612,7 +633,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		"Font library: built-in Geist / Geist Mono, uploaded font files and Google Fonts. Use cssFamily as the fontFamily style.",
 		emptySchema(),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
 				return errResult(err)
 			}
@@ -635,6 +657,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		openWorldWriteAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Family     string `json:"family"`
 				Axes       string `json:"axes"`
@@ -696,7 +719,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		"Remove a font from the library (layers using it fall back to their fallback fonts).",
 		objSchema(map[string]any{"fontId": strProp("")}, "fontId"),
 		destructiveAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				FontID *string `json:"fontId"`
 			}
@@ -722,7 +746,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			"kind": enumProp(assetKinds, "Filter by kind (default: both)"),
 		}),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				Kind string `json:"kind"`
 			}
@@ -735,7 +760,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			list := a.Assets.List(in.Kind)
 			out := make([]map[string]any, len(list))
 			for i, ast := range list {
-				out[i] = assetWithURL(a, ast)
+				out[i] = assetWithURL(a.App, ast)
 			}
 			return textResult(out)
 		},
@@ -754,6 +779,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		}),
 		openWorldWriteAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				URL        string `json:"url"`
 				FilePath   string `json:"filePath"`
@@ -788,7 +814,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			if err != nil {
 				return errResult(err)
 			}
-			return writeNullHistory(assetWithURL(a, ast))
+			return writeNullHistory(assetWithURL(a.App, ast))
 		},
 	)
 
@@ -797,7 +823,8 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		"Remove an uploaded asset from the library (layers using it fall back to a broken image).",
 		objSchema(map[string]any{"assetId": strProp("")}, "assetId"),
 		destructiveAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				AssetID *string `json:"assetId"`
 			}
@@ -828,6 +855,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		historyStepSchema,
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				IncludeUserEdits        bool `json:"includeUserEdits"`
 				IncludeOtherAgentsEdits bool `json:"includeOtherAgentsEdits"`
@@ -848,6 +876,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		historyStepSchema,
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			a := a.ProjectFrom(ctx)
 			var in struct {
 				IncludeUserEdits        bool `json:"includeUserEdits"`
 				IncludeOtherAgentsEdits bool `json:"includeOtherAgentsEdits"`

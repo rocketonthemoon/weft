@@ -11,6 +11,7 @@ export type AgentCursor = { id: string, name: string, color: string, nodeIds: st
 // The placeholder an agent put up for the one section it is about to write (start_section).
 export type AgentPending = { id: string, agent: string, color: string, parentId: string, index?: number, label: string, height: number, at: number };
 export type AgentActivity = { id: string, name: string, color: string, tool: string, detail: string, phase: string, mode: "plan" | "build" | "edit" | "look", at: number };
+export type SettingsSection = "profile" | "mcp" | "workspace";
 export type ToastModel = { msg: string, agent: boolean, action: string | null, onAction: (() => unknown) | null };
 export type DashModalOpts = { title: string, message?: string, value?: string, okText?: string, danger?: boolean, input?: boolean,
   onOk?: (value: string | true) => unknown, onCancel?: () => unknown };
@@ -78,9 +79,10 @@ export const ed = {
   dashModalOpts: (null) as DashModalOpts | null,
   rightTab: store.get("weft:right-tab") || "design",
   renderRightPanels: (null) as (() => void) | null, // extended by later tabs (comments)
-  // Desktop-only workspace/settings state (ignored when !isDesktop()).
+  // Workspace state is desktop-only (ignored when !isDesktop()); Settings opens in the browser too.
   desktopInfo: ({ publicUrl: "", mcpUrl: "", dataDir: "", needsWorkspace: false }) as DesktopServerInfo,
   desktopSettings: (null) as DesktopSettings | null,
   workspacePickerOpen: false,
-  desktopSettingsOpen: false,
+  settingsOpen: false,
+  settingsSection: "profile" as SettingsSection,
 };

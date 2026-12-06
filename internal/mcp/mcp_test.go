@@ -257,7 +257,7 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	if len(rcSum["definedClasses"].([]any)) < 1 || rcSum["rulesCount"].(float64) < 1 {
 		t.Fatalf("expected definedClasses and rulesCount >= 1, got %v", rcSum)
 	}
-	origProjID := a.PublishedState().ID
+	origProjID := a.Active().PublishedState().ID
 	donor := callToolJSON(t, cs, "create_project", map[string]any{"name": "Donor"})
 	donorID := donor["id"].(string)
 	callToolJSON(t, cs, "update_root_css", map[string]any{"css": `.pill { border-radius: 999px; }`})
@@ -302,7 +302,7 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 		"styles":   map[string]any{"width": "120", "colour": "red"},
 	})
 	nID := n["id"].(string)
-	doc := a.PublishedState()
+	doc := a.Active().PublishedState()
 	if doc.Nodes[nID].Styles["width"] != "120px" {
 		t.Fatalf("expected width=120px, got %q", doc.Nodes[nID].Styles["width"])
 	}
@@ -329,20 +329,20 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	// start_section shows a placeholder for the next section only; the write_html that follows replaces it.
 	callToolErr(t, cs, "start_section", map[string]any{"parentId": "nope", "name": "Hero"}, "not found")
 	callToolErr(t, cs, "start_section", map[string]any{"parentId": abAID, "name": "  "}, "name is required")
-	callToolErr(t, cs, "start_section", map[string]any{"parentId": a.StateSnapshot().Pages[0], "name": "Hero"}, "create_artboard first")
-	lastStep := a.LastHistoryID()
+	callToolErr(t, cs, "start_section", map[string]any{"parentId": a.Active().StateSnapshot().Pages[0], "name": "Hero"}, "create_artboard first")
+	lastStep := a.Active().LastHistoryID()
 	ss := callToolJSON(t, cs, "start_section", map[string]any{"parentId": abAID, "name": "Hero", "height": 420})
 	if !strings.Contains(fmt.Sprint(ss["next"]), "write_html") {
 		t.Fatalf("start_section result: %v", ss)
 	}
-	if p := a.Presence.Payload().Pending; len(p) != 1 || p[0].Label != "Hero" || p[0].ParentID != abAID || p[0].Height != 420 {
+	if p := a.Active().Presence.Payload().Pending; len(p) != 1 || p[0].Label != "Hero" || p[0].ParentID != abAID || p[0].Height != 420 {
 		t.Fatalf("pending after start_section: %+v", p)
 	}
-	if now := a.LastHistoryID(); (now == nil) != (lastStep == nil) || (now != nil && *now != *lastStep) {
+	if now := a.Active().LastHistoryID(); (now == nil) != (lastStep == nil) || (now != nil && *now != *lastStep) {
 		t.Fatalf("start_section must not add an undo step")
 	}
 	callToolJSON(t, cs, "write_html", map[string]any{"parentId": abAID, "html": `<section data-name="Hero"><h1>Hi</h1></section>`})
-	if p := a.Presence.Payload().Pending; len(p) != 0 {
+	if p := a.Active().Presence.Payload().Pending; len(p) != 0 {
 		t.Fatalf("write_html should replace the placeholder: %+v", p)
 	}
 
@@ -462,7 +462,7 @@ func TestArtboardAutoPlacementAndAttrOrderRoundTrip(t *testing.T) {
 	if ab1["width"] != "800px" {
 		t.Fatalf("expected ab1 width 800px, got %v", ab1["width"])
 	}
-	doc := a.PublishedState()
+	doc := a.Active().PublishedState()
 	if got := doc.Nodes[ab1ID].Styles["left"]; got != "0px" {
 		t.Fatalf("expected ab1 left=0px, got %q", got)
 	}
@@ -478,7 +478,7 @@ func TestArtboardAutoPlacementAndAttrOrderRoundTrip(t *testing.T) {
 	updArgs := json.RawMessage(`{"nodeId":` + string(mustJSON(btnID)) + `,"attrs":{"aria-pressed":"true","aria-label":"Dark mode"}}`)
 	callToolJSON(t, cs, "update_node", updArgs)
 
-	htmlOut, err := a.ExportCode("html", ab1ID)
+	htmlOut, err := a.Active().ExportCode("html", ab1ID)
 	if err != nil {
 		t.Fatalf("ExportCode html: %v", err)
 	}
@@ -527,7 +527,7 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	ab := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "Temp"})
 	abID := ab["id"].(string)
 	callToolJSON(t, cs, "restore_checkpoint", map[string]any{"id": cp["id"]})
-	if a.PublishedState().Nodes[abID] != nil {
+	if a.Active().PublishedState().Nodes[abID] != nil {
 		t.Fatalf("expected Temp artboard gone after restoring v1")
 	}
 	gs := callToolJSON(t, cs, "git_status", nil)
@@ -538,12 +538,12 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	// Comments (visible vs hidden from agent)
 	ab2 := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "Comments"})
 	ab2ID := ab2["id"].(string)
-	visible, err := a.AddComment(comments.AddCommentOptions{NodeID: ab2ID, Text: "Fix contrast"})
+	visible, err := a.Active().AddComment(comments.AddCommentOptions{NodeID: ab2ID, Text: "Fix contrast"})
 	if err != nil {
 		t.Fatalf("AddComment: %v", err)
 	}
 	hidden := false
-	if _, err := a.AddComment(comments.AddCommentOptions{NodeID: ab2ID, Text: "Secret", AgentsCanSee: &hidden}); err != nil {
+	if _, err := a.Active().AddComment(comments.AddCommentOptions{NodeID: ab2ID, Text: "Secret", AgentsCanSee: &hidden}); err != nil {
 		t.Fatalf("AddComment hidden: %v", err)
 	}
 	commentList := callToolJSONArray(t, cs, "get_comments", map[string]any{"nodeId": ab2ID})
@@ -557,7 +557,7 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	if len(setSel["selected"].([]any)) != 1 {
 		t.Fatalf("expected 1 selected node, got %v", setSel)
 	}
-	a.Presence.SetUISelection([]string{ab2ID})
+	a.Active().Presence.SetUISelection([]string{ab2ID})
 	sel := callToolJSON(t, cs, "get_selection", nil)
 	if len(sel["nodes"].([]any)) != 1 {
 		t.Fatalf("expected 1 selected node in get_selection, got %v", sel)
@@ -586,12 +586,12 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 		"updates": []map[string]any{{"nodeIds": []string{boxID}, "styles": map[string]any{"width": "80px", "color": "red"}}},
 	})
 	// Simulate UI user edit directly (non-MCP context)
-	if _, err := a.UpdateNode(context.Background(), boxID, map[string]any{"styles": map[string]any{"color": "green"}}, "user", nil); err != nil {
+	if _, err := a.Active().UpdateNode(context.Background(), boxID, map[string]any{"styles": map[string]any{"color": "green"}}, "user", nil); err != nil {
 		t.Fatalf("user edit: %v", err)
 	}
 	// Agent undo refuses by default if user step is latest? No, agent undo skips user step and undoes agent step keeping user's color!
 	callToolJSON(t, cs, "undo", nil)
-	docAfterUndo := a.PublishedState()
+	docAfterUndo := a.Active().PublishedState()
 	if docAfterUndo.Nodes[boxID].Styles["width"] != "40px" {
 		t.Fatalf("expected width reverted to 40px, got %q", docAfterUndo.Nodes[boxID].Styles["width"])
 	}
@@ -599,7 +599,7 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 		t.Fatalf("expected user's color=green preserved, got %q", docAfterUndo.Nodes[boxID].Styles["color"])
 	}
 	callToolJSON(t, cs, "redo", nil)
-	if a.PublishedState().Nodes[boxID].Styles["width"] != "80px" {
+	if a.Active().PublishedState().Nodes[boxID].Styles["width"] != "80px" {
 		t.Fatalf("expected width redone to 80px")
 	}
 }
@@ -621,7 +621,7 @@ func TestStreamableHTTPPoolConcurrentAgentsAndRaceSafety(t *testing.T) {
 		JSONResponse: true,
 	})
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		agent := a.Presence.AgentFromHeaders(presence.RequestHeaders{WeftClient: r.Header.Get("x-weft-client")}, "", "")
+		agent := a.Active().Presence.AgentFromHeaders(presence.RequestHeaders{WeftClient: r.Header.Get("x-weft-client")}, "", "")
 		store := &history.MCPStore{Agent: &history.AgentSession{ID: agent.ID, Name: agent.Name, Color: agent.Color}}
 		r = r.WithContext(history.ContextWithMCP(r.Context(), store))
 		handler.ServeHTTP(w, r)
@@ -695,7 +695,7 @@ func TestStreamableHTTPPoolConcurrentAgentsAndRaceSafety(t *testing.T) {
 		t.Fatalf("concurrent rename_nodes failed: %v", err)
 	}
 
-	entries := a.History.GetHistoryState().Timeline
+	entries := a.Active().History.GetHistoryState().Timeline
 	if len(entries) != 25 {
 		t.Fatalf("expected 25 history entries (1 + 24), got %d", len(entries))
 	}

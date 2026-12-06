@@ -11,10 +11,10 @@ import (
 // With no project document loaded, edits answer 409 instead of dereferencing a nil document.
 func TestNoOpenDocumentIsAnErrorNotAPanic(t *testing.T) {
 	a := newTestApp(t)
-	a.docMu.Lock()
-	a.state = nil
-	a.publishSnapshotLocked()
-	a.docMu.Unlock()
+	a.Active().docMu.Lock()
+	a.Active().state = nil
+	a.Active().publishSnapshotLocked()
+	a.Active().docMu.Unlock()
 	ctx := context.Background()
 
 	check := func(name string, err error) {
@@ -24,12 +24,12 @@ func TestNoOpenDocumentIsAnErrorNotAPanic(t *testing.T) {
 			t.Errorf("%s: err=%v, want 409", name, err)
 		}
 	}
-	_, err := a.CreatePage(ctx, "P", "api")
+	_, err := a.Active().CreatePage(ctx, "P", "api")
 	check("CreatePage", err)
-	_, err = a.SwitchPage(ctx, "x", "api")
+	_, err = a.Active().SwitchPage(ctx, "x", "api")
 	check("SwitchPage", err)
-	check("FocusNodes", a.FocusNodes(ctx, []string{"x"}, false))
-	_, err = a.AuditArtboards(ctx, AuditArtboardsOpts{})
+	check("FocusNodes", a.Active().FocusNodes(ctx, []string{"x"}, false))
+	_, err = a.Active().AuditArtboards(ctx, AuditArtboardsOpts{})
 	check("AuditArtboards", err)
 }
 

@@ -23,15 +23,19 @@ func TestPendingWriteSurvivesProjectSwitchDuringFlush(t *testing.T) {
 	s := NewStore(Deps{
 		DataDir:           dir,
 		PersistThrottleMs: 60_000, // the test drives the flushes itself
-		GetState:          func() *types.Doc { return cur.Load() },
-		GetStateSnapshot:  func() *types.Doc { return cur.Load() },
+		Snapshot: func(id string) *types.Doc {
+			if d := cur.Load(); d != nil && d.ID == id {
+				return d
+			}
+			return nil
+		},
 	})
 	t.Cleanup(func() { _ = s.Close() })
 
 	docA := &types.Doc{ID: "projA", Name: "A", Version: 7, Pages: []string{}, Nodes: map[string]*types.Layer{}}
 	docB := &types.Doc{ID: "projB", Name: "B", Pages: []string{}, Nodes: map[string]*types.Layer{}}
 	cur.Store(docA)
-	s.Persist(true) // the last edit to A, waiting for the throttle
+	s.Persist("projA", func() *types.Doc { return docA }, true) // the last edit to A, waiting for the throttle
 
 	// Another disk job is running, so the timer flush below has to wait for the disk.
 	s.diskMu.Lock()

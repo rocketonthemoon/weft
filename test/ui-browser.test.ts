@@ -1092,12 +1092,18 @@ test("browser: dashboard (Svelte): thumbnails kept across unrelated updates, act
   await waitFor(`${card(other.id)}?.querySelector(".dash-name").textContent === "Other renamed"`, "rename shown");
   assert.equal(await cdp.evalJs(`${card(a.id)}.querySelector(".dash-thumb-world").firstElementChild.__probe`), 1, "thumbnail not redrawn");
 
-  // Activity filter.
+  // Activity lives in its own left-sidebar section rather than at the bottom of All projects.
+  assert.equal(await cdp.evalJs(`document.getElementById("dash-activity").hidden`), true, "activity hidden on All projects");
+  await cdp.evalJs(`document.getElementById("dash-nav-activity").click()`);
+  await waitFor(`!document.getElementById("dash-activity").hidden && document.getElementById("dash-content").hidden`, "activity view open");
+  assert.equal(await cdp.evalJs(`document.getElementById("dash-heading").textContent`), "Agent activity");
   await waitFor(`document.querySelectorAll("#dash-activity .dash-act-row").length === 1`, "one session (from You)");
   await cdp.evalJs(`document.querySelector('#dash-activity [data-act-filter="agent"]').click()`);
   await waitFor(`document.querySelector("#dash-activity .dash-act-empty")`, "agent filter: none");
   await cdp.evalJs(`document.querySelector('#dash-activity [data-act-filter="you"]').click()`);
   await waitFor(`document.querySelectorAll("#dash-activity .dash-act-row").length === 1`, "you filter");
+  await cdp.evalJs(`document.getElementById("dash-nav-projects").click()`);
+  await waitFor(`document.getElementById("dash-activity").hidden && !document.getElementById("dash-content").hidden`, "back on All projects");
 
   // Search with no match → empty state → Clear search brings the cards back.
   await cdp.evalJs(`(() => { const i = document.getElementById("dash-search"); i.value = "nothing like this"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);

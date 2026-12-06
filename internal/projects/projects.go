@@ -65,25 +65,31 @@ type CreateProjectOpts struct {
 
 // Deps injects runtime state and history/broadcast hooks into Store (no global state).
 type Deps struct {
-	DataDir               string
-	PersistThrottleMs     int
-	ProjectColors         []string
-	GetState              func() *types.Doc
-	GetStateSnapshot      func() *types.Doc // optional immutable snapshot for background timer flushes
-	SetState              func(doc *types.Doc)
-	GetProjectSessions    func() []types.ActivitySession
-	GetPresenceSize       func() int
-	StashHistoryOnClose   func(prevDoc *types.Doc)
-	PrepareProjectHistory func(id string, doc *types.Doc) func()
-	DropClosedHistory     func(id string)
-	MakeCheckpointEntry   func(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint
-	CommitCheckpoint      func(projectID string, cp *types.Checkpoint, doc *types.Doc) <-chan string
-	OnProjectOpened       func(ctx context.Context)
-	Broadcast             func(source string)
-	BroadcastPatch        func(source string, ids []string, baseVersion int)
-	SendEvent             func(event string, data any)
-	SendHistory           func()
-	SendActivity          func(immediate bool)
+	DataDir           string
+	PersistThrottleMs int
+	ProjectColors     []string
+	// Several projects can be open at once (see app.App). The store keeps the project list and files; these
+	// hooks reach the open ones.
+
+	// Snapshot returns the published (immutable) document of project id while it is open, else nil.
+	Snapshot func(id string) *types.Doc
+	// LiveSessions returns the activity sessions of project id while it is open.
+	LiveSessions func(id string) ([]types.ActivitySession, bool)
+	// AgentEditing reports whether an agent is working in open project id.
+	AgentEditing func(id string) bool
+	// Load opens project id (reading it from disk unless it is open already) and returns its document.
+	Load func(ctx context.Context, id string) (*types.Doc, error)
+	// Activated is told that project id became the active project (the default for clients that don't name one).
+	Activated func(id, source string)
+	// RenameOpen renames the document of open project id and persists it; false if it isn't open.
+	RenameOpen func(id, name, source string) bool
+	// Drop closes open project id without saving it: it is being deleted.
+	Drop func(id string)
+
+	MakeCheckpointEntry func(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint
+	CommitCheckpoint    func(projectID string, cp *types.Checkpoint, doc *types.Doc) <-chan string
+	SendEvent           func(event string, data any)
+	SendActivity        func(immediate bool)
 }
 
 type pendingWrite struct {
@@ -115,7 +121,7 @@ type Store struct {
 	pendingLogLines          map[string][]string
 	previewCache             map[string]cachedPreview
 	previewOrder             []string
-	dirtySummaryProjectID    string
+	dirtySummaries           map[string]func() *types.Doc // projects whose card summary is stale: id -> its snapshot
 	pendingProjectsBroadcast bool
 	flushTimer               *time.Timer
 	closed                   bool
@@ -136,6 +142,7 @@ func NewStore(deps Deps) *Store {
 		workspaceFile:       filepath.Join(deps.DataDir, "workspace.json"),
 		legacyFile:          filepath.Join(deps.DataDir, "canvas.json"),
 		workspace:           types.Workspace{ActiveProjectID: nil, Projects: []types.ProjectMeta{}},
+		dirtySummaries:      map[string]func() *types.Doc{},
 		sessionsCache:       map[string][]types.ActivitySession{},
 		sortedSessionsCache: map[string][]types.ActivitySession{},
 		sessionsGen:         map[string]int{},
@@ -378,31 +385,43 @@ func applySummary(m *types.ProjectMeta, doc *types.Doc) {
 	m.BG = bg
 }
 
-func (s *Store) stateForBg() *types.Doc {
-	if s.deps.GetStateSnapshot != nil {
-		return s.deps.GetStateSnapshot()
+// openDoc returns the published document of project id if it is open.
+func (s *Store) openDoc(id string) *types.Doc {
+	if s.deps.Snapshot == nil || id == "" {
+		return nil
 	}
-	if s.deps.GetState != nil {
-		return s.deps.GetState()
-	}
-	return nil
+	return s.deps.Snapshot(id)
 }
 
-func (s *Store) refreshActiveProjectMeta() {
-	state := s.stateForBg()
+// ActiveID returns the active project: the one last opened, used by clients and agents that don't name one.
+func (s *Store) ActiveID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if state == nil || s.dirtySummaryProjectID != state.ID {
-		s.dirtySummaryProjectID = ""
-		return
+	if s.workspace.ActiveProjectID == nil {
+		return ""
 	}
-	for i := range s.workspace.Projects {
-		if s.workspace.Projects[i].ID == state.ID {
-			applySummary(&s.workspace.Projects[i], state)
-			break
+	return *s.workspace.ActiveProjectID
+}
+
+func (s *Store) refreshDirtySummaries() {
+	s.mu.Lock()
+	dirty := s.dirtySummaries
+	s.dirtySummaries = map[string]func() *types.Doc{}
+	s.mu.Unlock()
+	for id, snap := range dirty {
+		doc := snap()
+		if doc == nil || doc.ID != id {
+			continue
 		}
+		s.mu.Lock()
+		for i := range s.workspace.Projects {
+			if s.workspace.Projects[i].ID == id {
+				applySummary(&s.workspace.Projects[i], doc)
+				break
+			}
+		}
+		s.mu.Unlock()
 	}
-	s.dirtySummaryProjectID = ""
 }
 
 func (s *Store) emitProjects() {
@@ -471,7 +490,7 @@ func (s *Store) ScheduleLogAppend(id string, entry map[string]any) error {
 
 // FlushWrites writes all pending throttled logs and files sequentially to disk.
 func (s *Store) FlushWrites() error {
-	s.refreshActiveProjectMeta()
+	s.refreshDirtySummaries()
 
 	// Hold the disk lock while taking the pending writes and writing them. A flush that has taken writes
 	// therefore still holds the lock when another FlushWrites starts, and that one waits for it to finish.
@@ -597,13 +616,8 @@ func (s *Store) noteWorkspaceWrite(data []byte, err error) {
 
 // SaveSessions schedules persisting a project's activity sessions.
 func (s *Store) SaveSessions(id string, list []types.ActivitySession) error {
-	if id == "" {
-		if st := s.deps.GetState(); st != nil {
-			id = st.ID
-		}
-	}
-	if list == nil && s.deps.GetProjectSessions != nil {
-		list = s.deps.GetProjectSessions()
+	if list == nil && s.deps.LiveSessions != nil {
+		list, _ = s.deps.LiveSessions(id)
 	}
 	if list == nil {
 		list = []types.ActivitySession{}
@@ -629,8 +643,10 @@ func (s *Store) SaveSessions(id string, list []types.ActivitySession) error {
 
 // SessionsOf returns sessions for project id (live sessions if open, otherwise cached/on-disk).
 func (s *Store) SessionsOf(id string) ([]types.ActivitySession, error) {
-	if st := s.deps.GetState(); st != nil && st.ID == id && s.deps.GetProjectSessions != nil {
-		return s.deps.GetProjectSessions(), nil
+	if s.deps.LiveSessions != nil {
+		if list, ok := s.deps.LiveSessions(id); ok {
+			return list, nil
+		}
 	}
 	return s.StoredSessions(id)
 }
@@ -838,11 +854,8 @@ func (s *Store) ProjectPreview(id string) (PreviewData, error) {
 	}
 	s.mu.Unlock()
 
-	state := s.stateForBg() // the immutable snapshot: callers needn't hold docMu
-	var doc *types.Doc
-	if state != nil && state.ID == id {
-		doc = state
-	} else {
+	doc := s.openDoc(id) // the immutable snapshot: callers needn't hold docMu
+	if doc == nil {
 		loaded, err := s.ReadProject(id)
 		if err != nil {
 			return PreviewData{}, err
@@ -865,26 +878,29 @@ func (s *Store) ProjectPreview(id string) (PreviewData, error) {
 	return data, nil
 }
 
-// Persist marks the active project dirty and schedules throttled project & workspace writes.
-func (s *Store) Persist(touchUpdatedAt bool) {
-	state := s.deps.GetState()
-	if state == nil {
+// Persist marks open project id dirty and schedules throttled project & workspace writes. snap returns the
+// project's published document; the write serialises whatever it returns when the write runs.
+func (s *Store) Persist(id string, snap func() *types.Doc, touchUpdatedAt bool) {
+	if id == "" || snap == nil {
 		return
 	}
-	id := state.ID
 	pfile, err := s.ProjectFile(id)
 	if err != nil {
 		return
 	}
 
 	s.mu.Lock()
+	if s.deleted[id] {
+		s.mu.Unlock()
+		return // a late write from a project being deleted must not bring its file back
+	}
 	for i := range s.workspace.Projects {
 		if s.workspace.Projects[i].ID == id {
 			if touchUpdatedAt {
 				s.workspace.Projects[i].UpdatedAt = nowISO()
 				s.workspace.Projects[i].Placeholder = false
 			}
-			s.dirtySummaryProjectID = id
+			s.dirtySummaries[id] = snap
 			break
 		}
 	}
@@ -893,7 +909,7 @@ func (s *Store) Persist(touchUpdatedAt bool) {
 	s.mu.Unlock()
 
 	_ = s.ScheduleWrite("project:"+id, pfile, func() ([]byte, bool) {
-		cur := s.stateForBg()
+		cur := snap()
 		if cur == nil || cur.ID != id {
 			return nil, false
 		}
@@ -916,12 +932,8 @@ func (s *Store) Persist(touchUpdatedAt bool) {
 
 // ProjectList returns all workspace projects sorted newest-updated first with active/agentEditing flags.
 func (s *Store) ProjectList() []ProjectListItem {
-	s.refreshActiveProjectMeta()
-	state := s.stateForBg()
-	hasEditing := false
-	if s.deps.GetPresenceSize != nil {
-		hasEditing = s.deps.GetPresenceSize() > 0
-	}
+	s.refreshDirtySummaries()
+	activeID := s.ActiveID()
 
 	s.mu.Lock()
 	projs := slices.Clone(s.workspace.Projects)
@@ -938,7 +950,7 @@ func (s *Store) ProjectList() []ProjectListItem {
 		if color == "" {
 			color = defaultColor
 		}
-		active := state != nil && p.ID == state.ID
+		active := p.ID == activeID
 		out[i] = ProjectListItem{
 			ID:           p.ID,
 			Name:         p.Name,
@@ -951,7 +963,7 @@ func (s *Store) ProjectList() []ProjectListItem {
 			Pages:        p.Pages,
 			BG:           p.BG,
 			Active:       active,
-			AgentEditing: active && hasEditing,
+			AgentEditing: s.deps.AgentEditing != nil && s.deps.AgentEditing(p.ID),
 		}
 	}
 	return out
@@ -1163,7 +1175,7 @@ func (s *Store) ReadProject(id string) (*types.Doc, error) {
 		return nil, err
 	}
 	// The published snapshot (not the live doc) so this is safe without docMu, e.g. from a ZIP export.
-	if st := s.stateForBg(); st != nil && st.ID == id {
+	if st := s.openDoc(id); st != nil {
 		doc := history.CloneSnapshot(st)
 		out := &types.Doc{
 			Version:    st.Version,
@@ -1218,52 +1230,26 @@ func (s *Store) OpenProject(ctx context.Context, id, source string) (*types.Doc,
 	if _, err := s.MetaOf(id); err != nil {
 		return nil, err
 	}
-	if st := s.deps.GetState(); st != nil && st.ID == id {
-		return st, nil
+	if s.deps.Load == nil {
+		return nil, errors.New("projects: no loader")
 	}
-	doc, err := s.ReadProject(id)
+	doc, err := s.deps.Load(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if prev := s.deps.GetState(); prev != nil {
-		_ = s.FlushWrites()
-		if s.deps.StashHistoryOnClose != nil {
-			s.deps.StashHistoryOnClose(prev)
+	if s.ActiveID() != id {
+		s.mu.Lock()
+		pid := id
+		s.workspace.ActiveProjectID = &pid
+		s.mu.Unlock()
+		if err := s.SaveWorkspace(); err != nil {
+			return nil, err
 		}
 	}
-
-	var loadExtras func()
-	if s.deps.PrepareProjectHistory != nil {
-		loadExtras = s.deps.PrepareProjectHistory(id, doc)
-	}
-	if s.deps.SetState != nil {
-		s.deps.SetState(doc)
-	}
-	if loadExtras != nil {
-		loadExtras()
-	}
-	if s.deps.OnProjectOpened != nil {
-		s.deps.OnProjectOpened(ctx)
-	}
-
-	s.mu.Lock()
-	pid := id
-	s.workspace.ActiveProjectID = &pid
-	s.mu.Unlock()
-	if err := s.SaveWorkspace(); err != nil {
-		return nil, err
-	}
-
-	if s.deps.Broadcast != nil {
-		s.deps.Broadcast(source)
+	if s.deps.Activated != nil {
+		s.deps.Activated(id, source)
 	}
 	s.emitProjects()
-	if s.deps.SendHistory != nil {
-		s.deps.SendHistory()
-	}
-	if s.deps.SendActivity != nil {
-		s.deps.SendActivity(true)
-	}
 	return doc, nil
 }
 
@@ -1375,15 +1361,7 @@ func (s *Store) RenameProject(id, name, source string) (ProjectRef, error) {
 	}
 	s.mu.Unlock()
 
-	state := s.deps.GetState()
-	if state != nil && state.ID == id {
-		state.Name = newName
-		// BroadcastPatch publishes the snapshot the scheduled write serialises, so it goes first.
-		if s.deps.BroadcastPatch != nil {
-			s.deps.BroadcastPatch(source, nil, state.Version)
-		}
-		s.Persist(true)
-	} else {
+	if s.deps.RenameOpen == nil || !s.deps.RenameOpen(id, newName, source) {
 		doc, err := s.ReadProject(id)
 		if err != nil {
 			return ProjectRef{}, err
@@ -1497,7 +1475,7 @@ func (s *Store) DeleteProject(ctx context.Context, id, source string) (string, e
 	isLast := len(s.workspace.Projects) == 1 && s.workspace.Projects[0].ID == id
 	s.mu.Unlock()
 
-	if st := s.deps.GetState(); st != nil && st.ID == id {
+	if s.ActiveID() == id {
 		for _, p := range s.ProjectList() {
 			if p.ID != id {
 				if _, err := s.OpenProject(ctx, p.ID, source); err != nil {
@@ -1529,8 +1507,8 @@ func (s *Store) DeleteProject(ctx context.Context, id, source string) (string, e
 	s.deleted[id] = true
 	s.mu.Unlock()
 
-	if s.deps.DropClosedHistory != nil {
-		s.deps.DropClosedHistory(id)
+	if s.deps.Drop != nil {
+		s.deps.Drop(id)
 	}
 
 	pfile, _ := s.ProjectFile(id)

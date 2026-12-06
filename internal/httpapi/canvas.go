@@ -15,6 +15,7 @@ import (
 
 func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("POST /api/measure/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Version int            `json:"version"`
 			Result  map[string]any `json:"result"`
@@ -26,11 +27,13 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		return map[string]bool{"ok": ok}, nil
 	}))
 
-	mux.HandleFunc("GET /api/root-css", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/root-css", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.GetRootCss(designsystem.GetRootCssOptions{})
 	}))
 
 	mux.HandleFunc("PATCH /api/root-css", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Vars        map[string]any       `json:"vars"`
 			Classes     map[string]any       `json:"classes"`
@@ -65,6 +68,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/root-css/import", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			SourceProjectID string   `json:"sourceProjectId"`
 			Mode            string   `json:"mode"`
@@ -84,7 +88,8 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		}, who(r))
 	}))
 
-	mux.HandleFunc("GET /api/icons", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/icons", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		list := a.ListIcons()
 		if list == nil {
 			list = []designsystem.IconSummary{}
@@ -93,6 +98,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/icons", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Icons   []designsystem.IconInput `json:"icons"`
 			Name    string                   `json:"name"`
@@ -111,14 +117,17 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("DELETE /api/icons/{name}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.DeleteIcon(r.Context(), r.PathValue("name"), who(r))
 	}))
 
-	mux.HandleFunc("GET /api/tokens", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	mux.HandleFunc("GET /api/tokens", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.ExportDesignTokens(), nil
 	}))
 
 	mux.HandleFunc("POST /api/tokens", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Tokens  any    `json:"tokens"`
 			Mode    string `json:"mode"`
@@ -135,6 +144,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/nodes", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			ParentID string         `json:"parentId"`
 			Tag      string         `json:"tag"`
@@ -171,6 +181,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/nodes/batch", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			Ops json.RawMessage `json:"ops"`
 		}
@@ -203,6 +214,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("PATCH /api/nodes/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		patch, rawBytes, err := decodeOptionalJSONMapWithRaw(r)
 		if err != nil {
 			return nil, err
@@ -217,6 +229,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("DELETE /api/nodes/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		removed, err := a.DeleteNode(r.Context(), r.PathValue("id"), who(r))
 		if err != nil {
 			return nil, err
@@ -228,18 +241,22 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("POST /api/nodes/{id}/duplicate", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return a.DuplicateNode(r.Context(), r.PathValue("id"), who(r))
 	}))
 
 	mux.HandleFunc("POST /api/undo", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return map[string]bool{"ok": a.StepHistory(r.Context(), who(r), "undo")}, nil
 	}))
 
 	mux.HandleFunc("POST /api/redo", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		return map[string]bool{"ok": a.StepHistory(r.Context(), who(r), "redo")}, nil
 	}))
 
 	mux.HandleFunc("POST /api/selection", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
 		var body struct {
 			IDs []any `json:"ids"`
 		}
@@ -257,6 +274,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("GET /preview/{id}/frame", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		fill := r.URL.Query().Get("fill") == "1"
 		html, err := a.PreviewFrameHTML(r.PathValue("id"), fill)
 		if err != nil {
@@ -270,6 +288,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /preview/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		html, err := a.PreviewShellHTML(r.PathValue("id"))
 		if err != nil {
 			writeError(w, err)
@@ -282,6 +301,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /render/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		var widthPtr *int
 		if rawW := strings.TrimSpace(r.URL.Query().Get("width")); rawW != "" {
 			if f, err := strconv.ParseFloat(rawW, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 {
@@ -300,6 +320,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		format := firstNonEmpty(q.Get("format"), "html")
 		nodeID := q.Get("nodeId")
@@ -314,6 +335,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export/png", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		ids := splitIDs(q.Get("ids"))
 		scale := 1.0
@@ -334,6 +356,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /print", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		html, err := a.PrintHTMLWithSizes(splitIDs(q.Get("ids")), q.Get("sizes"))
 		if err != nil {
@@ -347,6 +370,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export/pdf", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		res, err := a.ExportFramesPDF(r.Context(), app.ExportRequest{IDs: splitIDs(q.Get("ids")), Scope: q.Get("scope"), Progress: a.ExportProgress(q.Get("progress"))})
 		if err != nil {
@@ -357,6 +381,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export/zip", func(w http.ResponseWriter, r *http.Request) {
+		a := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		projectID := q.Get("projectId")
 		format := firstNonEmpty(q.Get("format"), "html")
