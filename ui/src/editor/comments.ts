@@ -1,6 +1,7 @@
 // Comments on the canvas: pins and the thread popover (../components/comments), the Comments tab's rows, and
 // following the agent (Follow agent button, clicking an agent's cursor).
 import { store } from "../lib/storage.ts";
+import { userInitials, youLabel } from "../lib/profile.ts";
 import { ed } from "./state.ts";
 import { $, nodeOf, ago, api, clock, commentThreadEl, commentsPanelEl, elOf, plural, stage, toast } from "./core.ts";
 import { commentPageId, commentPinMap, iconFor, pageCommentsList, rectOnStage, render, renderLayers } from "./render.ts";
@@ -157,8 +158,8 @@ export function commentThread() {
       const isAi = m.author !== "you";
       return {
         isAi,
-        initial: isAi ? (m.author || "A")[0].toUpperCase() : "Y",
-        author: isAi ? m.author : "You",
+        initial: isAi ? (m.author || "A")[0].toUpperCase() : userInitials()[0],
+        author: isAi ? m.author : youLabel(),
         clock: clock(m.at),
         text: m.text,
         link: m.linkedStep ? { label: `${m.linkedStep.label}${m.linkedStep.step ? ` · step ${m.linkedStep.step}` : ""}`, historyId: m.linkedStep.historyId } : null,
@@ -228,7 +229,7 @@ export function commentRows() {
       statusText: status.text,
       note: first?.text || "",
       noteAt: first ? ago(first.at) : "",
-      reply: reply ? { author: replyIsAgent ? reply.author : "You", agent: replyIsAgent, color: reply.color || "", text: reply.text, at: ago(reply.at) } : null,
+      reply: reply ? { author: replyIsAgent ? reply.author : youLabel(), agent: replyIsAgent, color: reply.color || "", text: reply.text, at: ago(reply.at) } : null,
       // Earlier messages between your note and the newest one.
       more: Math.max(0, msgs.length - 2),
       linkedCount,

@@ -12,8 +12,8 @@ import (
 // otherwise land on the new project (an undo there undoes someone else's edit).
 const ProjectHeader = "X-Project-Id"
 
-// Routes that don't act on the open document: projects, the font and asset libraries, MCP.
-var workspaceRoutes = []string{"/api/projects", "/api/fonts", "/api/assets", "/mcp"}
+// Routes that don't act on the open document: projects, the font and asset libraries, MCP and its settings.
+var workspaceRoutes = []string{"/api/projects", "/api/fonts", "/api/assets", "/api/mcp", "/mcp"}
 
 // ProjectMismatch reports whether r is a state-changing request for a project that is no longer the open one.
 // Requests without the header (MCP, scripts, older clients) are not checked.

@@ -102,6 +102,8 @@ type App struct {
 	fontsRev  atomic.Int64
 	assetsRev atomic.Int64
 
+	mcpAccess mcpAccess
+
 	tabMu       sync.Mutex
 	tabMeasures map[string]*tabMeasureWaiter
 	tabSeq      atomic.Int64

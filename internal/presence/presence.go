@@ -541,6 +541,20 @@ func (m *Manager) DeleteSession(key string) bool {
 	return true
 }
 
+// DeleteSessionByID deletes the session whose public agent id is id (see DeleteSession).
+func (m *Manager) DeleteSessionByID(id string) bool {
+	m.mu.Lock()
+	key := ""
+	for k, s := range m.agentSessions {
+		if s.ID == id {
+			key = k
+			break
+		}
+	}
+	m.mu.Unlock()
+	return key != "" && m.DeleteSession(key)
+}
+
 // presenceListLocked returns the live outlines, pruning expired ones and those on deleted layers. The list is
 // cached until presence changes, the document changes or an outline expires; callers must not modify it.
 func (m *Manager) presenceListLocked() []PublicOutline {

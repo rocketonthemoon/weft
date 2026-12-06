@@ -14,7 +14,7 @@ import {
   handleSettingsChanged,
   handleWorkspaceChanged,
   markInitialWorkspaceConnected,
-  openDesktopSettings,
+  openSettings,
   openWorkspacePicker,
   syncWorkspaceUI,
 } from "./workspace.ts";
@@ -35,7 +35,7 @@ export function setup() {
       if (!ed.desktopInfo.needsWorkspace) promptNewProject();
     });
     window.runtime?.EventsOn?.("desktop:open-workspace-picker", () => openWorkspacePicker(true));
-    window.runtime?.EventsOn?.("desktop:open-settings", () => openDesktopSettings(true));
+    window.runtime?.EventsOn?.("desktop:open-settings", () => openSettings(true));
     window.runtime?.EventsOn?.("desktop:workspace-changed", (payload) => {
       if (!payload || typeof payload !== "object") return;
       const p = payload as { server?: Partial<DesktopServerInfo>, settings?: Partial<DesktopSettings> };

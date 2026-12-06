@@ -8,7 +8,7 @@ import {
   type DesktopServerInfo,
   type DesktopSettings,
 } from "../lib/desktop.ts";
-import { ed } from "./state.ts";
+import { ed, type SettingsSection } from "./state.ts";
 import { $, errMsg, toast } from "./core.ts";
 import { clearDashPreviews, dashEl, renderDashboard } from "./dashboard.ts";
 import { closeDashModal } from "./modals.ts";
@@ -21,7 +21,7 @@ let activeWorkspaceDir = "";
 let hasConnectedSSE = false;
 
 export const workspacePickerEl = $("#workspace-picker");
-export const desktopSettingsEl = $("#desktop-settings-modal");
+export const settingsEl = $("#settings-modal");
 
 export function desktopStateModel() {
   return {
@@ -29,7 +29,8 @@ export function desktopStateModel() {
     info: ed.desktopInfo,
     settings: ed.desktopSettings,
     pickerOpen: ed.workspacePickerOpen,
-    settingsOpen: ed.desktopSettingsOpen,
+    settingsOpen: ed.settingsOpen,
+    settingsSection: ed.settingsSection,
     pickerBusy: false,
     error: pickerError,
   };
@@ -41,23 +42,8 @@ let pickerError = "";
 
 export function syncWorkspaceUI() {
   workspacePickerEl.hidden = !ed.workspacePickerOpen;
-  desktopSettingsEl.hidden = !ed.desktopSettingsOpen;
+  settingsEl.hidden = !ed.settingsOpen;
 
-  const wsCard = document.getElementById("dash-workspace-card");
-  if (wsCard) {
-    wsCard.hidden = !isDesktop();
-    if (isDesktop()) {
-      const activeDir = ed.desktopInfo.dataDir || "";
-      const nameEl = document.getElementById("dash-workspace-name");
-      const pathEl = document.getElementById("dash-workspace-path");
-      if (nameEl) nameEl.textContent = activeDir ? folderDisplayName(activeDir) : "No workspace";
-      if (pathEl) {
-        const display = activeDir || ed.desktopSettings?.defaultWorkspaceDir || "Choose a folder…";
-        pathEl.textContent = display;
-        pathEl.title = display;
-      }
-    }
-  }
   window.weft?.events.dispatchEvent(new Event("desktop-state"));
 }
 
@@ -89,9 +75,11 @@ export function openWorkspacePicker(open = !ed.workspacePickerOpen) {
   syncWorkspaceUI();
 }
 
-export function openDesktopSettings(open = !ed.desktopSettingsOpen) {
-  if (!isDesktop()) return;
-  ed.desktopSettingsOpen = open;
+// Settings (SettingsModal.svelte): profile, MCP integrations and, in the desktop app, the workspace folder.
+export function openSettings(open = !ed.settingsOpen, section?: SettingsSection) {
+  if (section) ed.settingsSection = section;
+  if (ed.settingsSection === "workspace" && !isDesktop()) ed.settingsSection = "profile";
+  ed.settingsOpen = open;
   if (open) {
     openProjectMenu(false);
     openExportMenu(false);
@@ -127,7 +115,7 @@ export function handleWorkspaceChanged(
     activeWorkspaceDir = nextDir;
     hasConnectedSSE = true;
     ed.workspacePickerOpen = false;
-    ed.desktopSettingsOpen = false;
+    ed.settingsOpen = false;
 
     if (wasOpen) {
       ed.S = null;
@@ -230,9 +218,8 @@ export async function saveDesktopSettings(next: DesktopSettings): Promise<boolea
     if (saved) {
       ed.desktopSettings = normalizeDesktopSettings(saved);
     }
-    ed.desktopSettingsOpen = false;
     syncWorkspaceUI();
-    toast("Desktop settings saved", { ms: 2200 });
+    toast("Settings saved", { ms: 2200 });
     return true;
   } catch (err) {
     toast(errMsg(err), { ms: 4500 });
@@ -277,11 +264,8 @@ export function setup() {
   workspacePickerEl.addEventListener("pointerdown", (e) => {
     if (e.target === workspacePickerEl && !ed.desktopInfo.needsWorkspace) openWorkspacePicker(false);
   });
-  desktopSettingsEl.addEventListener("pointerdown", (e) => {
-    if (e.target === desktopSettingsEl) openDesktopSettings(false);
+  settingsEl.addEventListener("pointerdown", (e) => {
+    if (e.target === settingsEl) openSettings(false);
   });
-  document.getElementById("dash-switch-workspace")?.addEventListener("click", () => openWorkspacePicker(true));
-  document.getElementById("dash-workspace-settings")?.addEventListener("click", () => openDesktopSettings(true));
-  document.getElementById("dash-open-workspace")?.addEventListener("click", () => openFolderInOS());
   syncWorkspaceUI();
 }

@@ -56,6 +56,10 @@ type BackendOptions struct {
 	PreferredPort *int
 	ChromePath    string
 	AllowedHosts  []string
+	// OpenWorkspaceOnStart opens a folder at launch without asking: the last workspace used, or the default
+	// folder (~/Documents/Weft) on first run. The picker only appears if that folder can't be opened. The app
+	// sets it; tests leave it off so they never touch the real home folder.
+	OpenWorkspaceOnStart bool
 }
 
 // DesktopApp bridges the embedded weft App/HTTP/MCP server to the Wails v2 runtime.
@@ -206,7 +210,7 @@ func writeDesktopJSON(w http.ResponseWriter, status int, payload any) {
 
 // Init initializes the embedded weft backend using environment/desktop defaults.
 func (d *DesktopApp) Init() error {
-	return d.InitWithOptions(BackendOptions{})
+	return d.InitWithOptions(BackendOptions{OpenWorkspaceOnStart: true})
 }
 
 // InitWithOptions starts the loopback HTTP/MCP listener and optionally mounts an initial workspace.
@@ -315,6 +319,10 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		initialDir = settings.DefaultWorkspaceDir
 		strictInitial = false
 	}
+	if initialDir == "" && opts.OpenWorkspaceOnStart {
+		initialDir = startupWorkspace(settings)
+		strictInitial = false
+	}
 
 	if initialDir != "" {
 		if _, err := d.selectWorkspaceLocked(initialDir); err != nil {
@@ -327,6 +335,20 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		}
 	}
 	return nil
+}
+
+// startupWorkspace picks the folder to open at launch when none was given: the last workspace if it still
+// exists, otherwise the default folder (created if needed). Changing it is left to Settings.
+func startupWorkspace(s DesktopSettings) string {
+	if last := strings.TrimSpace(s.LastWorkspaceDir); last != "" {
+		if info, err := os.Stat(last); err == nil && info.IsDir() {
+			return last
+		}
+	}
+	if def := strings.TrimSpace(s.DefaultWorkspaceDir); def != "" {
+		return def
+	}
+	return defaultWorkspaceLocation()
 }
 
 // Startup is called by Wails once the desktop runtime context is ready.

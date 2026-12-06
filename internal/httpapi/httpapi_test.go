@@ -504,3 +504,65 @@ func TestPrintEndpointHonorsResolvedSizes(t *testing.T) {
 		t.Fatalf("GET /print did not apply sizes override:\n%s", html)
 	}
 }
+
+func TestMCPAccessToggleAndAgents(t *testing.T) {
+	a, ts := setupTestServer(t)
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"access-test","version":"1.0"}}}`
+	postInit := func() int {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(initBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /mcp: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	status, body, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/mcp", nil)
+	if status != 200 || body["enabled"] != true {
+		t.Fatalf("GET /api/mcp: %d %v", status, body)
+	}
+	if got := postInit(); got != 200 {
+		t.Fatalf("initialize while enabled: %d", got)
+	}
+	_, body, _ = doJSONReq(t, http.MethodGet, ts.URL+"/api/mcp", nil)
+	agents, _ := body["agents"].([]any)
+	if len(agents) != 1 {
+		t.Fatalf("expected one agent, got %v", body["agents"])
+	}
+
+	status, body, _ = doJSONReq(t, http.MethodPatch, ts.URL+"/api/mcp", map[string]any{"enabled": false})
+	if status != 200 || body["enabled"] != false || a.MCPEnabled() {
+		t.Fatalf("PATCH disable: %d %v", status, body)
+	}
+	if got := postInit(); got != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 while disabled, got %d", got)
+	}
+
+	id, _ := agents[0].(map[string]any)["id"].(string)
+	if status, _, _ := doJSONReq(t, http.MethodDelete, ts.URL+"/api/mcp/agents/"+id, nil); status != 200 {
+		t.Fatalf("DELETE agent: %d", status)
+	}
+	if status, _, _ := doJSONReq(t, http.MethodDelete, ts.URL+"/api/mcp/agents/"+id, nil); status != 404 {
+		t.Fatalf("DELETE missing agent: %d", status)
+	}
+
+	// The choice is saved with the workspace.
+	b := app.Config{DataDir: a.Config().DataDir}
+	a2, err := app.New(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a2.MCPEnabled() {
+		t.Fatal("expected disabled access to persist")
+	}
+	if _, body, _ = doJSONReq(t, http.MethodPatch, ts.URL+"/api/mcp", map[string]any{"enabled": true}); body["enabled"] != true {
+		t.Fatalf("PATCH enable: %v", body)
+	}
+	if got := postInit(); got != 200 {
+		t.Fatalf("initialize after re-enable: %d", got)
+	}
+}

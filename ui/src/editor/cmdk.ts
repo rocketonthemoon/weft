@@ -13,7 +13,7 @@ import { openDashboard } from "./dashboard.ts";
 import { openExportMenu, setUiHidden } from "./chrome.ts";
 import { openCommentThread, openNewComment } from "./comments.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl } from "./imageAdd.ts";
-import { openDesktopSettings, openFolderInOS, openWorkspacePicker } from "./workspace.ts";
+import { openSettings, openFolderInOS, openWorkspacePicker } from "./workspace.ts";
 
 export type CmdkEntry = {
   group: string, icon?: string, pinNum?: string | number, label: string, dim?: string, kbd: string,
@@ -93,8 +93,8 @@ export function buildCmdkEntries() {
   if (isDesktop()) {
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.folder, label: "Choose workspace folder…", kbd: "", search: "workspace folder switch open directory".toLowerCase(), run: () => openWorkspacePicker(true) });
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.folder, label: "Open current workspace folder", kbd: "", search: "workspace reveal finder explorer folder".toLowerCase(), run: () => openFolderInOS() });
-    entries.push({ group: "Quick actions", icon: CMDK_ICONS.panel, label: "Desktop settings (default folder)…", kbd: "Ctrl ,", isKbd: true, search: "settings default workspace location preferences".toLowerCase(), run: () => openDesktopSettings(true) });
   }
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.panel, label: "Settings…", kbd: "Ctrl ,", isKbd: true, search: "settings preferences profile name mcp agents integrations default workspace folder", run: () => openSettings(true) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New artboard", kbd: "", run: () => $("#add-artboard").click() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New page", kbd: "", run: () => api("POST", "/api/pages", {}) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from URL", kbd: "", search: "image add url upload picture photo".toLowerCase(), run: () => promptAndAddImageFromUrl() });

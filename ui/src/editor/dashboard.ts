@@ -2,11 +2,10 @@
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
 import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
-import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, once, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
-import { copyText, downloadZip } from "./inspector.ts";
+import { downloadZip } from "./inspector.ts";
 import { dashModal, closeDashModal, openDashModal } from "./modals.ts";
 import type { Layer, RootCss } from "../lib/types.ts";
 
@@ -127,8 +126,6 @@ export function renderDashboard() {
   $("#dash-summary").textContent = dashQuery.trim()
     ? `${plural(list.length, "matching project")} · ${projects.length} total`
     : projects.length ? `${plural(projects.length, "project")} · ${totalLayers.toLocaleString()} layers` : "No projects yet";
-  const mcpUrlEl = $("#dash-mcp-url");
-  if (mcpUrlEl) mcpUrlEl.textContent = `${publicOrigin()}/mcp`;
   window.weft.events.dispatchEvent(new Event("dashboard"));
 }
 
@@ -266,9 +263,6 @@ export function setup() {
   }));
   $("#dash-new").addEventListener("click", promptNewProject);
 
-  $("#dash-copy-mcp")?.addEventListener("click", () => {
-    copyText(`claude mcp add --transport http weft ${publicOrigin()}/mcp`, "Copied MCP command");
-  });
   dashModal.addEventListener("pointerdown", (e) => { if (e.target === dashModal) closeDashModal(); });
   document.addEventListener("pointerdown", (e) => { if (!dashMenu.hidden && !closestTo(e, "#dash-menu, [data-dash-menu]")) closeDashMenu(); });
   window.addEventListener("hashchange", () => openDashboard(location.hash === "#dashboard"));

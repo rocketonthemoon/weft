@@ -87,8 +87,8 @@
   <button data-act="export-zip" onclick={() => { close(); weft.downloadZip(cur.id); }}>Export .zip</button>
   <button data-act="delete" class="danger" onclick={remove}>Delete…</button>
   {#if desktopMode}
-    <div class="sep"></div>
     <button data-act="workspace-picker" onclick={() => { close(); weft.openWorkspacePicker(true); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="pn">Switch workspace…</span></button>
-    <button data-act="desktop-settings" onclick={() => { close(); weft.openDesktopSettings(true); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="pn">Desktop settings…</span></button>
   {/if}
+  <div class="sep"></div>
+  <button data-act="settings" onclick={() => { close(); weft.openSettings(true); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="pn">Settings…</span></button>
 {/if}

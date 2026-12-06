@@ -253,7 +253,49 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	mcpStatus := func() map[string]any {
+		return map[string]any{
+			"enabled": a.MCPEnabled(),
+			"url":     publicURL + "/mcp",
+			"agents":  a.MCPAgents(),
+		}
+	}
+	mux.HandleFunc("GET /api/mcp", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+		return mcpStatus(), nil
+	}))
+	mux.HandleFunc("PATCH /api/mcp", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		if body.Enabled != nil {
+			if err := a.SetMCPEnabled(*body.Enabled); err != nil {
+				return nil, err
+			}
+		}
+		return mcpStatus(), nil
+	}))
+	mux.HandleFunc("DELETE /api/mcp/agents/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if err := a.ForgetMCPAgent(r.PathValue("id")); err != nil {
+			return nil, err
+		}
+		return mcpStatus(), nil
+	}))
+
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+		if !a.MCPEnabled() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"jsonrpc": "2.0",
+				"error": map[string]any{
+					"code":    -32001,
+					"message": "Agent access is turned off in Weft (Settings → MCP integrations)",
+				},
+				"id": nil,
+			})
+			return
+		}
 		rawBody, err := readLimitedBody(r, maxJSONBodyBytes, "Request entity too large")
 		if err != nil {
 			writeError(w, err)
