@@ -12,6 +12,7 @@ import { renderPages } from "./pages.ts";
 import { measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
 import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
 import { createCanvasCssCache } from "./css-cache.ts";
+import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
 import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../lib/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
@@ -748,6 +749,7 @@ export function updateOverlay() {
   renderCommentPins(commentPlan);
   placeBox($("#hover-box"), hovRect);
   applyGuidesOverlay(guidesPlan);
+  if (ed.tool === "pen" && isPenActive()) renderPenOverlay();
 }
 
 export const ICONS = {

@@ -666,17 +666,17 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.deepEqual(await ui.evalJs("window.__opened"), [[`/preview/${board}`, "_blank"]]);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.startsWith("Previewing")`), "toast");
 
-    // Inside a screen: the context bar stays compact, but P and the inspector header still preview the screen.
+    // Inside a screen: the context bar stays compact, but Shift+P and the inspector header still preview the screen.
     await pick(rectId);
     await waitFor(() => ui.evalJs(`getComputedStyle(document.getElementById("ctx-preview")).display === "none"`), "no context-bar Preview on a layer");
     await ui.evalJs(`document.querySelector('#right-head [data-action="preview"]').click()`);
     await ui.evalJs("document.activeElement.blur()");
-    await ui.key("p");
+    await ui.key("p", 8);
     assert.deepEqual((await ui.evalJs("window.__opened")).slice(1), [[`/preview/${board}`, "_blank"], [`/preview/${board}`, "_blank"]]);
 
     // A blocked pop-up is explained.
     await ui.evalJs(`window.open = () => null`);
-    await ui.key("p");
+    await ui.key("p", 8);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.includes("blocked the preview tab")`), "pop-up blocked message");
 
     // The preview page itself: the screen at its width, live-reloading when the screen changes.
@@ -1996,6 +1996,81 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     })()`), "agent dot strip clamps inside visible stage top edge");
     await mcp(B, "finish_working_on_nodes", {});
     await ui.key("0", 8);
+  });
+
+  await t.test("vector drawing tools: Ellipse (O), Line (L), Pen (P), Pencil (B) create atomic SVG layers", async () => {
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="design"]').click(); true`);
+    await pick(board);
+    const b = await nodeRect(board);
+    const createdIds: string[] = [];
+
+    // 1. Ellipse (O) with Shift -> circle
+    await ui.key("o");
+    assert.equal(await ui.evalJs("tool"), "ellipse");
+    await ui.move(b.x + 20, b.y + 180);
+    await ui.mouse("mousePressed", b.x + 20, b.y + 180, { modifiers: 8 });
+    for (let i = 1; i <= 5; i++) {
+      await ui.mouse("mouseMoved", b.x + 20 + i * 12, b.y + 180 + i * 8, { buttons: 1, modifiers: 8 });
+      await sleep(16);
+    }
+    await ui.mouse("mouseReleased", b.x + 80, b.y + 220, { modifiers: 8 });
+    const ellSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Ellipse"), "ellipse svg created");
+    createdIds.push(ellSvg.id);
+    const ellChild = await nodeBy((n) => n.id === ellSvg.children[0]);
+    assert.equal(ellChild.tag, "ellipse");
+    assert.equal(ellChild.attrs.rx, ellChild.attrs.ry, "Shift+drag ellipse constrains rx === ry");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse returns to select");
+
+    // 2. Line (L)
+    await ui.key("l");
+    assert.equal(await ui.evalJs("tool"), "line");
+    await ui.drag(b.x + 20, b.y + 260, b.x + 120, b.y + 260);
+    const lineSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Line"), "line svg created");
+    createdIds.push(lineSvg.id);
+    const lineChild = await nodeBy((n) => n.id === lineSvg.children[0]);
+    assert.equal(lineChild.tag, "line");
+    assert.equal(lineChild.attrs.y1, lineChild.attrs.y2);
+
+    // 3. Pen (P) closed curve -> click P0, drag P1 (Bezier handles), click P2, click P0 to close
+    await ui.key("p");
+    assert.equal(await ui.evalJs("tool"), "pen");
+    await ui.click(b.x + 150, b.y + 190);
+    await ui.drag(b.x + 210, b.y + 190, b.x + 230, b.y + 220, 4);
+    await ui.click(b.x + 180, b.y + 250);
+    await ui.click(b.x + 150, b.y + 190); // close loop at first anchor
+    const penSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Vector"), "pen svg created");
+    const penChild = await nodeBy((n) => n.id === penSvg.children[0]);
+    assert.equal(penChild.tag, "path");
+    assert.match(penChild.attrs.d, /C/, "pen drag emits cubic Bezier segment");
+    assert.ok(penChild.attrs.d.trim().endsWith("Z"), "clicking first anchor closes path with Z");
+
+    // Ctrl+Z undoes atomic <svg>+<path> creation in one step
+    await ui.key("z", 2);
+    await waitFor(async () => !(await nodeBy((n) => n.id === penSvg.id)), "single undo removes pen svg + path");
+
+    // 4. Pencil (B) freehand curve + Escape exits tool
+    await ui.key("b");
+    assert.equal(await ui.evalJs("tool"), "pencil");
+    await ui.move(b.x + 150, b.y + 280);
+    await ui.mouse("mousePressed", b.x + 150, b.y + 280);
+    for (let i = 1; i <= 10; i++) {
+      const px = b.x + 150 + i * 10;
+      const py = b.y + 280 + Math.round(Math.sin(i * 0.6) * 20);
+      await ui.move(px, py, 1);
+      await sleep(14);
+    }
+    await ui.mouse("mouseReleased", b.x + 250, b.y + 275);
+    const pencilSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Pencil Path"), "pencil svg created");
+    createdIds.push(pencilSvg.id);
+    const pencilChild = await nodeBy((n) => n.id === pencilSvg.children[0]);
+    assert.equal(pencilChild.tag, "path");
+    assert.match(pencilChild.attrs.d, /C/, "pencil stroke simplifies into cubic segments");
+    await ui.key("Escape");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "Escape exits pencil tool");
+
+    // Clean up created vector nodes
+    await mcp(B, "delete_nodes", { nodeIds: createdIds });
+    await waitFor(async () => !(await nodeBy((n) => createdIds.includes(n.id))), "vector cleanup");
   });
 
   await t.test("no runtime errors in the UI and none logged by the server", () => {
