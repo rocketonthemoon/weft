@@ -1,0 +1,238 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  applyPointModeConstraint,
+  bendSegmentHandles,
+  closestPointOnCubic,
+  closestPointOnLine,
+  cubicBounds,
+  evalCubic,
+  setPointMode,
+  snapAngle45,
+  snapHalfPixel,
+  splitCubicAt,
+} from "../ui/src/editor/vector/bezier.ts";
+import {
+  deletePoint,
+  ellipseToSubpaths,
+  findClosestSegment,
+  fitSubpathsToBox,
+  getPathBounds,
+  insertPointOnSegment,
+  lineToSubpaths,
+  parsePathD,
+  polygonToSubpaths,
+  rectToSubpaths,
+  serializePath,
+  splitSubpaths,
+} from "../ui/src/editor/vector/path-codec.ts";
+import { fitCurves, rdpSimplify, simplifyPencilStroke } from "../ui/src/editor/vector/simplify.ts";
+
+function approxEqual(a: number, b: number, tol = 1e-2, msg?: string) {
+  assert.ok(Math.abs(a - b) <= tol, msg ?? `Expected ${a} to be within ${tol} of ${b}`);
+}
+
+test("path-codec: parse and serialize M/L/H/V/C/S/Q/T/A/Z commands", () => {
+  // 1. Triangle via H/V/Z with relative commands
+  const tri = parsePathD("M 10 10 h 40 v 30 z");
+  assert.equal(tri.length, 1);
+  assert.equal(tri[0].closed, true);
+  assert.equal(tri[0].points.length, 3);
+  assert.deepEqual(
+    tri[0].points.map((p) => [p.x, p.y, p.mode]),
+    [
+      [10, 10, "straight"],
+      [50, 10, "straight"],
+      [50, 40, "straight"],
+    ],
+  );
+  assert.equal(serializePath(tri), "M 10 10 L 50 10 L 50 40 Z");
+
+  // 2. Cubic C + S mirrored inference
+  const wave = parsePathD("M 0 50 C 20 10 40 10 60 50 S 100 90 120 50");
+  assert.equal(wave.length, 1);
+  assert.equal(wave[0].closed, false);
+  assert.equal(wave[0].points.length, 3);
+  assert.equal(wave[0].points[1].mode, "mirrored");
+  approxEqual(wave[0].points[1].outDx, 20);
+  approxEqual(wave[0].points[1].outDy, 40);
+
+  // 3. Quadratic Q + T elevation preserves midpoint
+  const quad = parsePathD("M 0 0 Q 50 100 100 0 T 200 0");
+  assert.equal(quad[0].points.length, 3);
+  const seg0 = quad[0].points;
+  const mid = evalCubic(
+    { x: seg0[0].x, y: seg0[0].y },
+    { x: seg0[0].x + seg0[0].outDx, y: seg0[0].y + seg0[0].outDy },
+    { x: seg0[1].x + seg0[1].inDx, y: seg0[1].y + seg0[1].inDy },
+    { x: seg0[1].x, y: seg0[1].y },
+    0.5,
+  );
+  approxEqual(mid.x, 50, 1e-3);
+  approxEqual(mid.y, 50, 1e-3); // Quadratic at t=0.5 has y = 0.5*100 = 50
+
+  // 4. Arc command including compact flag syntax (0150 without spaces)
+  const arc = parsePathD("M 10 50 A 40 40 0 0190 50");
+  assert.equal(arc.length, 1);
+  assert.ok(arc[0].points.length >= 3);
+  const endPt = arc[0].points[arc[0].points.length - 1];
+  approxEqual(endPt.x, 90, 1e-2);
+  approxEqual(endPt.y, 50, 1e-2);
+  const bb = getPathBounds(arc);
+  approxEqual(bb.minX, 10, 0.5);
+  approxEqual(bb.maxX, 90, 0.5);
+  approxEqual(bb.minY, 10, 0.5);
+});
+
+test("path-codec: closed cubic merges last point onto first & supports split", () => {
+  const ellipse = ellipseToSubpaths(50, 40, 30, 20);
+  const d = serializePath(ellipse);
+  const reparsed = parsePathD(d);
+  assert.equal(reparsed.length, 1);
+  assert.equal(reparsed[0].closed, true);
+  assert.equal(reparsed[0].points.length, 4);
+  assert.equal(reparsed[0].points[0].mode, "mirrored");
+
+  const compound = parsePathD("M 0 0 L 10 0 L 10 10 Z M 20 20 L 30 20 L 30 30 Z");
+  assert.equal(compound.length, 2);
+  const split = splitSubpaths(compound);
+  assert.equal(split.length, 2);
+  assert.equal(serializePath(split[0]), "M 0 0 L 10 0 L 10 10 Z");
+  assert.equal(serializePath(split[1]), "M 20 20 L 30 20 L 30 30 Z");
+});
+
+test("bezier: splitCubicAt preserves curve & insertPointOnSegment keeps exact shape", () => {
+  const p0 = { x: 0, y: 0 };
+  const p1 = { x: 20, y: 80 };
+  const p2 = { x: 80, y: 80 };
+  const p3 = { x: 100, y: 0 };
+  const [left, right] = splitCubicAt(p0, p1, p2, p3, 0.35);
+
+  const origAt0175 = evalCubic(p0, p1, p2, p3, 0.35 * 0.5);
+  const leftAt05 = evalCubic(left[0], left[1], left[2], left[3], 0.5);
+  approxEqual(origAt0175.x, leftAt05.x, 1e-4);
+  approxEqual(origAt0175.y, leftAt05.y, 1e-4);
+
+  const origAtSplit = evalCubic(p0, p1, p2, p3, 0.35);
+  approxEqual(left[3].x, origAtSplit.x, 1e-4);
+  approxEqual(right[0].y, origAtSplit.y, 1e-4);
+
+  // Curve bounds strictly tighter than control hull (p1.y = p2.y = 80, peak at t=0.5 is y=60)
+  const bb = cubicBounds(p0, p1, p2, p3);
+  approxEqual(bb.minX, 0, 1e-3);
+  approxEqual(bb.maxX, 100, 1e-3);
+  approxEqual(bb.minY, 0, 1e-3);
+  approxEqual(bb.maxY, 60, 1e-3);
+
+  // Closest point & segment insertion
+  const sub = parsePathD("M 0 0 C 20 80 80 80 100 0");
+  const hit = findClosestSegment(sub, { x: 50, y: 62 }, 20);
+  assert.ok(hit);
+  approxEqual(hit.t, 0.5, 0.02);
+  const inserted = insertPointOnSegment(sub, 0, 0, 0.5);
+  assert.equal(inserted.subpaths[0].points.length, 3);
+  approxEqual(inserted.subpaths[0].points[1].x, 50, 1e-2);
+  approxEqual(inserted.subpaths[0].points[1].y, 60, 1e-2);
+
+  const afterDel = deletePoint(inserted.subpaths, 0, 1);
+  assert.equal(afterDel[0].points.length, 2);
+});
+
+test("bezier: Sketch 4 point modes, segment bending, angle/half-pixel snapping", () => {
+  // Mirrored mode locks equal length & opposite angle
+  let pt = applyPointModeConstraint(
+    { x: 50, y: 50, inDx: -10, inDy: 0, outDx: 10, outDy: 0, mode: "mirrored" },
+    "out",
+    20,
+    10,
+  );
+  approxEqual(pt.inDx, -20);
+  approxEqual(pt.inDy, -10);
+
+  // Asymmetric (Mirror Angle) preserves opposite handle length while aligning 180 deg
+  pt = setPointMode({ x: 50, y: 50, inDx: -10, inDy: 0, outDx: 30, outDy: 0, mode: "independent" }, "asymmetric");
+  pt = applyPointModeConstraint(pt, "out", 0, 40);
+  approxEqual(pt.inDx, 0, 1e-3);
+  approxEqual(pt.inDy, -10, 1e-3);
+
+  // Break to independent with Cmd/Alt flag
+  pt = applyPointModeConstraint(pt, "in", 15, 15, true);
+  assert.equal(pt.mode, "independent");
+  approxEqual(pt.outDx, 0);
+  approxEqual(pt.outDy, 40);
+
+  // Straight clears handles
+  const straight = setPointMode(pt, "straight");
+  assert.equal(straight.inDx, 0);
+  assert.equal(straight.outDy, 0);
+
+  // Segment bending shifts curve point by desired delta
+  const sub = parsePathD("M 0 0 L 100 0");
+  const bent = bendSegmentHandles(sub[0].points[0], sub[0].points[1], 0.5, 0, 30);
+  const newMid = evalCubic(
+    { x: 0, y: 0 },
+    { x: bent.outDx, y: bent.outDy },
+    { x: 100 + bent.inDx, y: bent.inDy },
+    { x: 100, y: 0 },
+    0.5,
+  );
+  approxEqual(newMid.x, 50, 0.1);
+  approxEqual(newMid.y, 30, 0.1);
+
+  // Closest point on line + snapping
+  const lineHit = closestPointOnLine({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 25, y: 10 });
+  approxEqual(lineHit.t, 0.25);
+  approxEqual(lineHit.dist, 10);
+
+  const cubicHit = closestPointOnCubic({ x: 0, y: 0 }, { x: 0, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 0 }, { x: 50, y: 37.5 });
+  approxEqual(cubicHit.t, 0.5, 0.02);
+
+  const snapped = snapAngle45({ x: 0, y: 0 }, { x: 100, y: 92 });
+  approxEqual(snapped.x, snapped.y, 1e-2);
+  assert.equal(snapHalfPixel(10.3, true), 10.5);
+  assert.equal(snapHalfPixel(10.3, false), 10.3);
+});
+
+test("path-codec: fitSubpathsToBox and primitive converters", () => {
+  const shifted = parsePathD("M 120 240 L 220 240 L 220 300 Z");
+  const fitted = fitSubpathsToBox(shifted);
+  assert.equal(fitted.viewBox, "0 0 100 60");
+  approxEqual(fitted.offsetX, 120);
+  approxEqual(fitted.offsetY, 240);
+  assert.equal(serializePath(fitted.subpaths), "M 0 0 L 100 0 L 100 60 Z");
+
+  const rr = rectToSubpaths(0, 0, 100, 50, 10, 10);
+  assert.equal(rr[0].closed, true);
+  assert.equal(rr[0].points.length, 8);
+
+  const ln = lineToSubpaths(5, 5, 45, 25);
+  assert.equal(serializePath(ln), "M 5 5 L 45 25");
+
+  const poly = polygonToSubpaths("0,0 50,0 25,40", true);
+  assert.equal(serializePath(poly), "M 0 0 L 50 0 L 25 40 Z");
+});
+
+test("simplify: RDP and Philip Schneider Bezier curve fitting", () => {
+  // Collinear points simplify to just endpoints
+  const line = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0.1 },
+    { x: 20, y: -0.1 },
+    { x: 30, y: 0 },
+  ];
+  assert.equal(rdpSimplify(line, 0.5).length, 2);
+
+  // Sample half circle and verify fitCurves matches within tolerance with minimal anchors
+  const samples = Array.from({ length: 41 }, (_, i) => {
+    const theta = (i / 40) * Math.PI;
+    return { x: 50 + Math.cos(theta) * 50, y: 50 + Math.sin(theta) * 50 };
+  });
+  const fitted = fitCurves(samples, 1.5);
+  assert.ok(fitted.length >= 1 && fitted.length <= 4, `Expected compact fit, got ${fitted.length} segments`);
+
+  const stroke = simplifyPencilStroke(samples, { tolerance: 1.5 });
+  assert.ok(stroke.points.length >= 2 && stroke.points.length <= 6);
+  approxEqual(stroke.points[0].x, 100, 1);
+  approxEqual(stroke.points[stroke.points.length - 1].x, 0, 1);
+});
