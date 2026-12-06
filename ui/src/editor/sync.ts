@@ -16,6 +16,7 @@ import { fontStack, renderFontList } from "./fonts.ts";
 import { pagesModel } from "./pages.ts";
 import { openProjectMenu, projectMenuModel } from "./projects.ts";
 import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
+import { activateTab, closeTab, ensureTab, goHome, moveTab, newProjectTab, pruneTabs, renameProject, tabsModel } from "./tabs.ts";
 import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, openProjectFromDash, renderDashActivity, renderDashboard, revertSession } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
@@ -65,7 +66,7 @@ function applyState(source: string, state: import("./state.ts").Doc) {
     if (freshIds.length) markMcpFreshNodes(freshIds);
   }
   ed.S = state;
-  if (!dashEl.hidden) $("#dash-back-label").textContent = "Back to canvas";
+  if (prevProject !== state.id) ensureTab(state.id);
   if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
@@ -140,6 +141,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
         if (!location.hash && dashEl.hidden && ed.projects.length === 1 && ed.projects[0].placeholder) openDashboard(true);
       }
       window.weft.events.dispatchEvent(new Event("projects"));
+      pruneTabs();
       if (!dashEl.hidden) renderDashboard();
       break;
     case "activity":
@@ -456,6 +458,14 @@ export function weftBridge() {
     removeRecentWorkspace: (dir: string) => removeRecentWorkspace(dir),
     openFolderInOS: (dir?: string) => openFolderInOS(dir),
     folderDisplayName: (dir: string) => folderDisplayName(dir),
+    // Window tabs (TabBar.svelte)
+    tabs: () => tabsModel(),
+    activateTab: (id: string) => activateTab(id),
+    closeTab: (id: string) => closeTab(id),
+    goHome: () => goHome(),
+    moveTab: (id: string, to: number) => moveTab(id, to),
+    newProjectTab: () => newProjectTab(),
+    renameProject: (id: string, name: string) => renameProject(id, name),
     // Dashboard (dashboard/*.svelte)
     dashboard: () => dashModel(),
     loadThumb: (el: HTMLElement, p: import("./state.ts").ProjectRow) => loadThumb(el, p),

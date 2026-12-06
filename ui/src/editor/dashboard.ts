@@ -30,6 +30,7 @@ function closeDashMenu() {
 export function openDashboard(open = dashEl.hidden) {
   dashEl.hidden = !open;
   closeDashMenu();
+  window.weft?.events.dispatchEvent(new Event("tabs"));
   if (open) {
     if (location.hash !== "#dashboard") history.replaceState(null, "", "#dashboard");
     renderDashboard();
@@ -119,7 +120,6 @@ export function renderDashboard() {
   const projects = userProjects();
   $("#dash-count").textContent = String(projects.length);
   $("#dash-recent-h").hidden = !projects.length;
-  $("#dash-back-label").textContent = "Back to canvas";
   const totalLayers = projects.reduce((a, p) => a + (p.layers || 0), 0);
   const list = sortedProjects();
   $("#dash-heading").textContent = "All projects";
