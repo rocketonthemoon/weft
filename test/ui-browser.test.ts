@@ -329,7 +329,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     const rh = document.getElementById("right-head");
     const foot = document.getElementById("inspector-foot");
     const cssJson = document.getElementById("css-json");
-    const colorInput = document.querySelector('.swatch input[data-style="backgroundColor"]');
+    const colorInput = document.querySelector('#inspector [data-section="node-fill"] .swatch input[type="color"]');
     const mcpBadge = rh.querySelector(".mcp-badge");
     return {
       ctxDisplay: getComputedStyle(ctx).display,
@@ -395,7 +395,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   await sleep(150);
   const imgCheck = await cdp.evalJs(`({
     ctxFlexHidden: document.getElementById("ctx-flex").hidden,
-    emptySwatch: Boolean(document.querySelector('.swatch.empty input[data-style="backgroundColor"]'))
+    emptySwatch: Boolean(document.querySelector('#inspector [data-section="node-fill"] [data-fx-add="fill"]')) && !document.querySelector('#inspector [data-section="node-fill"] .fx-item')
   })`);
   assert.equal(imgCheck.ctxFlexHidden, true);
   assert.equal(imgCheck.emptySwatch, true);

@@ -489,7 +489,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await nodeBy((n) => n.id === rectId)).name === "Card", "renamed");
     await setField('input[data-style="width"]', "222");
     await waitFor(async () => (await styles()).width === "222px", "width");
-    await setField('input[data-style="backgroundColor"]:not([type=color])', "#0000ff");
+    await setField('[data-section="node-fill"] .fx-color-fld input[data-mono]', "#0000ff");
     await waitFor(async () => (await styles()).backgroundColor === "#0000ff", "fill");
     await setField('input[data-style="opacity"]', "50");
     await waitFor(async () => (await styles()).opacity === "0.5", "opacity");
@@ -497,7 +497,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await styles()).borderRadius === "12px", "radius");
 
     // Values CSS would reject are refused (the field shows the real value again); simple sums are worked out.
-    for (const [sel, bad] of [['input[data-style="width"]', "abc"], ['input[data-style="width"]', "-40"], ['input[data-style="backgroundColor"]:not([type=color])', "notacolor"]]) {
+    for (const [sel, bad] of [['input[data-style="width"]', "abc"], ['input[data-style="width"]', "-40"], ['[data-section="node-fill"] .fx-color-fld input[data-mono]', "notacolor"]]) {
       const before = await styles();
       await setField(sel, bad);
       await waitFor(() => ui.evalJs(`/isn't a valid/.test(document.querySelector("#toast .toast-msg")?.textContent || "")`), `"${bad}" refused`);
@@ -505,7 +505,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       assert.deepEqual(await styles(), before, `"${bad}" changed nothing`);
       assert.notEqual(await ui.evalJs(`document.querySelector('#inspector ${sel}').value`), bad, "the field shows the real value again");
     }
-    assert.match(await ui.evalJs(`document.querySelector("#toast .toast-msg").textContent`), /“notacolor” isn't a valid background color value/);
+    assert.match(await ui.evalJs(`document.querySelector("#toast .toast-msg").textContent`), /“notacolor” isn't a valid color/);
     await setField('input[data-style="width"]', "(100 + 11) * 2");
     await waitFor(async () => (await styles()).width === "222px", "a sum in a number field");
 
@@ -591,6 +591,61 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`(() => { const f = document.querySelector(${JSON.stringify(q(`${shadows} input[data-style="boxShadow"]:not([type=hidden])`))}); return Boolean(f && f.value === "0 var(--lift, 2px) 4px #000") && !document.querySelector(${JSON.stringify(q(inner))}); })()`), "raw field for a var() length");
     await fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: { boxShadow: null } }) });
     await waitFor(async () => !(await styles()).boxShadow, "cleaned up");
+  });
+
+  await t.test("inspector: Fills edit solid, linear and radial fills, their stops and order", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const q = (sel) => `#inspector [data-section="node-fill"] ${sel}`;
+    const setField = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q(sel))}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
+    const patchNode = (st) => fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: st }) });
+    const bg = async () => { const st = await styles(); return [st.background ?? null, st.backgroundImage ?? null, st.backgroundColor ?? null]; };
+
+    // The fill from the earlier test is one solid fill.
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(".fx-item"))}).length === 1 && document.querySelector(${JSON.stringify(q('.fx-item[data-kind="solid"] .fx-color-fld input[data-mono]'))})?.value === "#0000ff"`), "one solid fill");
+
+    // Solid → Linear keeps the colour and fades it out; then angle, a stop, a stop colour.
+    await setField('select[data-fx="kind"]', "linear");
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, "linear-gradient(180deg, #0000ff 0%, rgba(0, 0, 255, 0) 100%)", null]), "linear fill");
+    await setField('input[data-fx="angle"]', "90");
+    await waitFor(async () => (await styles()).backgroundImage === "linear-gradient(90deg, #0000ff 0%, rgba(0, 0, 255, 0) 100%)", "angle");
+    await click('[data-fx-add="stop"]');
+    await waitFor(async () => (await styles()).backgroundImage === "linear-gradient(90deg, #0000ff 0%, #0000ff 50%, rgba(0, 0, 255, 0) 100%)", "stop added in the widest gap");
+    await setField('[data-fx-stop="2"] .fx-color-fld input[data-mono]', "#ff0000");
+    await waitFor(async () => (await styles()).backgroundImage === "linear-gradient(90deg, #0000ff 0%, #0000ff 50%, #ff0000 100%)", "a hex typed on a fully transparent stop is opaque");
+    await setField('[data-fx-stop="1"] input[data-fx="pos"]', "30");
+    await waitFor(async () => (await styles()).backgroundImage === "linear-gradient(90deg, #0000ff 0%, #0000ff 30%, #ff0000 100%)", "stop position");
+    assert.equal(await ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(".fx-grad-bar i"))}).length`), 3, "a marker per stop on the preview bar");
+
+    // + puts a solid fill on top; moving it down makes it background-color again.
+    await click('[data-fx-add="fill"]');
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, "linear-gradient(#d9d9d9, #d9d9d9), linear-gradient(90deg, #0000ff 0%, #0000ff 30%, #ff0000 100%)", null]), "new fill on top");
+    await click('[data-fx-fill="0"] [aria-label="Move fill down"]');
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, "linear-gradient(90deg, #0000ff 0%, #0000ff 30%, #ff0000 100%)", "#d9d9d9"]), "solid at the bottom is background-color");
+    await setField('[data-fx-fill="0"] select[data-fx="kind"]', "radial");
+    await waitFor(async () => (await styles()).backgroundImage === "radial-gradient(ellipse, #0000ff 0%, #0000ff 30%, #ff0000 100%)", "radial keeps the stops");
+    await setField('select[data-fx="shape"]', "circle");
+    await waitFor(async () => (await styles()).backgroundImage === "radial-gradient(circle, #0000ff 0%, #0000ff 30%, #ff0000 100%)", "circle");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.querySelector('#world [data-node-id="${rectId}"]')).backgroundImage.startsWith("radial-gradient(circle")`), true, "drawn on the canvas");
+
+    // Removing is one change: one undo brings both properties back.
+    await click('[data-fx-fill="0"] [data-fx-remove]');
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, null, "#d9d9d9"]), "gradient removed");
+    await ui.key("z", 2);
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, "radial-gradient(circle, #0000ff 0%, #0000ff 30%, #ff0000 100%)", "#d9d9d9"]), "one undo restores it");
+
+    // The `background` shorthand an agent writes shows as fills, and editing it moves to the longhands.
+    await patchNode({ background: "#fff", backgroundImage: null, backgroundColor: null });
+    await waitFor(() => ui.evalJs(`document.querySelector(${JSON.stringify(q('.fx-item[data-kind="solid"] .fx-color-fld input[data-mono]'))})?.value === "#ffffff"`), "agent's background shows as a fill");
+    await setField('.fx-alpha input', "50");
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, null, "rgba(255, 255, 255, 0.5)"]), "edited into background-color");
+
+    // A background the fields can't show is edited as text.
+    await patchNode({ background: "url(/x.png) center / cover no-repeat", backgroundColor: null });
+    await waitFor(() => ui.evalJs(`document.querySelector(${JSON.stringify(q('input[data-style="background"]'))})?.value === "url(/x.png) center / cover no-repeat"`), "raw field");
+    await patchNode({ background: null, backgroundImage: null, backgroundColor: "#0000ff" });
+    await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, null, "#0000ff"]), "restored");
   });
 
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {

@@ -8,6 +8,7 @@
   import ColorFld from "./ColorFld.svelte";
   import Section from "./Section.svelte";
   import BorderSection from "./BorderSection.svelte";
+  import FillsSection from "./FillsSection.svelte";
   import ShadowsSection from "./ShadowsSection.svelte";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -112,12 +113,7 @@
   <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
 </Section>
 
-<Section key="node-fill" title="Fill" collapsible={false}>
-  {#snippet actions()}
-    {#if st.backgroundColor}<button class="icon-btn" data-action="clear" data-key="backgroundColor" title="Remove fill" aria-label="Remove fill"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>{/if}
-  {/snippet}
-  <ColorFld key="backgroundColor" value={st.backgroundColor} placeholder={ph("backgroundColor", "none")} fallback={fromClasses.backgroundColor || ""} />
-</Section>
+<FillsSection styles={st} inherited={fromClasses} />
 
 <Section key="node-appearance" collapsible={false} title="Appearance">
   <div class="grid2"><Fld label="Radius" key="borderRadius" value={st.borderRadius} placeholder={ph("borderRadius", "0")} /><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label></div>
