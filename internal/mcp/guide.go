@@ -20,10 +20,12 @@ const Guide = `# weft MCP guide
 
 
 ## Workspace
-- Projects (files) hold pages; pages hold artboards; artboards hold layers. One project is open at a time and the user's UI
-  shows the same project and page you work on. list_projects / create_project / open_project / rename_project /
+- Projects (files) hold pages; pages hold artboards; artboards hold layers. The user has several projects open as tabs.
+  You start in the project the user opened last; open_project / create_project make another project your current one
+  and show it to the user as a background tab (their view doesn't move). list_projects / rename_project /
   duplicate_project / delete_project manage files; create_page / switch_page / update_page / delete_page manage pages.
-- Tools act on the open project and the current page unless you pass ids from elsewhere.
+- Tools act on your current project and its current page. Pass projectId to any tool to act on another project
+  for that one call.
 - Fonts: list_fonts shows the font library (Geist + Geist Mono built in, plus user-uploaded files and Google Fonts).
   Use the returned cssFamily as fontFamily. add_font adds a Google family or a local .woff2/.woff/.ttf/.otf file.
 - Assets / Images: NEVER base64-encode local or generated images into upload_asset (it burns LLM tokens and > 4 KB is refused). Use upload_asset({ url }) for remote URLs, or upload local/generated files directly over HTTP with zero tokens: curl -sS -F "file=@/path/to/image.jpg" <canvas>/api/assets (returns { url } for <img src="…">).

@@ -102,6 +102,7 @@ type App struct {
 	projMu     sync.Mutex
 	open       map[string]*Project
 	loading    map[string]chan struct{}     // projects being opened
+	agents     agentProjects                // each agent's current project (agents.go)
 	closedUndo map[string]history.UndoStash // undo timelines of projects closed this run
 	undoOrder  []string
 	stopIdle   chan struct{}

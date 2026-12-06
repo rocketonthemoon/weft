@@ -389,7 +389,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 
 	// 52. create_project
 	registerTool(srv, "create_project",
-		"Create a new empty project (one empty page). Opens it by default, which also switches the user's UI to it.",
+		"Create a new empty project (one empty page). Opens it by default: it becomes your current project and the user sees it as a new tab in the background (their view doesn't move).",
 		objSchema(map[string]any{
 			"name": minStrProp(1, ""),
 			"open": boolProp(""),
@@ -407,12 +407,18 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			if in.Name == nil || len(*in.Name) == 0 {
 				return errMsgResult("name is required and cannot be empty")
 			}
+			dontOpen := false
 			res, err := a.CreateProject(ctx, *in.Name, projects.CreateProjectOpts{
-				Open:   in.Open,
+				Open:   &dontOpen,
 				Source: "mcp",
 			})
 			if err != nil {
 				return errResult(err)
+			}
+			if in.Open == nil || *in.Open {
+				if _, err := a.OpenProjectFor(ctx, res.ID, "mcp"); err != nil {
+					return errResult(err)
+				}
 			}
 			return writeNullHistory(res)
 		},
@@ -420,7 +426,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 
 	// 53. open_project
 	registerTool(srv, "open_project",
-		"Open a project. The user's UI follows. Undo history is per open session.",
+		"Make a project your current project: tools act on it from now on. The user sees it as a tab in the background (their view doesn't move). Undo history is per project.",
 		objSchema(map[string]any{"projectId": strProp("")}, "projectId"),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
@@ -434,7 +440,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 			if in.ProjectID == nil {
 				return errMsgResult("projectId is required")
 			}
-			doc, err := a.OpenProject(ctx, *in.ProjectID, "mcp")
+			doc, err := a.OpenProjectFor(ctx, *in.ProjectID, "mcp")
 			if err != nil {
 				return errResult(err)
 			}

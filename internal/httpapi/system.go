@@ -355,14 +355,6 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			}
 		}
 
-		// The agent works in the active project.
-		p, release, err := a.Use(a.Projects.ActiveID())
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		defer release()
-
 		weftClient := r.Header.Get("X-Weft-Client")
 		mcpSessionID := r.Header.Get("Mcp-Session-Id")
 		var issuedKey string
@@ -370,13 +362,23 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			issuedKey = "weft-" + randomUUID()
 			w.Header().Set("Mcp-Session-Id", issuedKey)
 		}
-
-		agent := p.Presence.AgentFromHeaders(presence.RequestHeaders{
+		headers := presence.RequestHeaders{
 			WeftClient:     weftClient,
 			WeftClientName: r.Header.Get("X-Weft-Client-Name"),
 			MCPSessionID:   mcpSessionID,
 			UserAgent:      r.Header.Get("User-Agent"),
-		}, firstNonEmpty(initClientName, r.Header.Get("X-Weft-Client-Name")), issuedKey)
+		}
+
+		// Each agent works in a project of its own: the one it last opened, else the active one.
+		agentKey := presence.AgentKey(headers, issuedKey)
+		p, release, err := a.Use(a.AgentProject(agentKey))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		defer release()
+
+		agent := p.Presence.AgentFromHeaders(headers, firstNonEmpty(initClientName, r.Header.Get("X-Weft-Client-Name")), issuedKey)
 
 		store := &history.MCPStore{
 			Agent: &history.AgentSession{
@@ -387,7 +389,7 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			Tool:   tool,
 			Detail: detail,
 		}
-		ctx := app.WithProject(history.ContextWithMCP(r.Context(), store), p)
+		ctx := app.WithAgent(app.WithProject(history.ContextWithMCP(r.Context(), store), p), agentKey)
 		if tool != "" {
 			p.Presence.NoteMCPActivity(ctx, tool, detail)
 		}

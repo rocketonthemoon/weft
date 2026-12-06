@@ -445,6 +445,17 @@ func AgentKey(h RequestHeaders, issuedKey string) string {
 	return "mcp-default"
 }
 
+// AgentByKey returns a copy of the agent session stored under key (see AgentKey), or nil.
+func (m *Manager) AgentByKey(key string) *AgentSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.agentSessions[key]; s != nil {
+		c := *s
+		return &c
+	}
+	return nil
+}
+
 // AgentFromHeaders resolves or registers a persistent AgentSession for an MCP request.
 func (m *Manager) AgentFromHeaders(h RequestHeaders, initClientName, issuedKey string) AgentSession {
 	nowMs := time.Now().UnixMilli()
