@@ -400,7 +400,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.equal(imgCheck.ctxFlexHidden, true);
   assert.equal(imgCheck.emptySwatch, true);
 
-  // 4. Floating HUD: Snap toggle + Hide UI + Show UI
+  // 4. Bottom canvas bar and the tool rail (both stay when the UI is hidden): Snap toggle + Hide UI + Show UI
   await cdp.evalJs(`document.getElementById("snap-btn").click()`);
   assert.equal(await cdp.evalJs(`document.getElementById("snap-btn").classList.contains("snap-on")`), true);
 
@@ -409,9 +409,10 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.deepEqual(await cdp.evalJs(`({
     hidden: document.getElementById("app").classList.contains("ui-hidden"),
     hudDisplay: getComputedStyle(document.getElementById("stage-hud")).display,
+    railShown: document.getElementById("rail").getBoundingClientRect().width > 30 && getComputedStyle(document.getElementById("rail")).flexDirection === "column",
     hudToggle: document.getElementById("hud-hide-ui").textContent,
     showUiDisplay: getComputedStyle(document.getElementById("show-ui")).display
-  })`), { hidden: true, hudDisplay: "flex", hudToggle: "Show UI", showUiDisplay: "flex" });
+  })`), { hidden: true, hudDisplay: "flex", railShown: true, hudToggle: "Show UI", showUiDisplay: "flex" });
 
   await cdp.evalJs(`document.getElementById("show-ui").click()`);
   await sleep(60);
@@ -1165,12 +1166,16 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   const bar = await cdp.evalJs(`(() => { const b = document.getElementById("ctx-bar").getBoundingClientRect(), c = document.querySelector('#world [data-node-id="${card.id}"]').getBoundingClientRect(); return { show: getComputedStyle(document.getElementById("ctx-bar")).display, above: b.bottom <= c.top }; })()`);
   assert.deepEqual(bar, { show: "flex", above: true }, "bar shown above the layer");
 
-  // An agent working on the card: clean artboard ring & dot strip (no overlay on top of layers); clicking the topbar agent avatar selects the layer.
+  // An agent working on the card: its cursor (click-through) & dot strip, nothing covering the layers; clicking the topbar agent avatar selects the layer.
   await cdp.evalJs(`select(null)`);
   await mcpCall(srv.baseUrl, "update_styles", { updates: [{ nodeIds: [card.id], styles: { opacity: 0.9 } }] });
-  await waitFor(`document.querySelectorAll("#agents .agent-ab-ring").length === 1 && document.querySelectorAll("#agents .agent-dots i").length === 32 && !document.querySelector("#agents .agent-box") && !document.querySelector("#agents .agent-cursor") && Boolean(document.querySelector("#top-agent-chip .agent-avatar"))`, "agent ring, dot strip & top avatar without canvas overlays");
+  await waitFor(`!document.querySelector("#agents .agent-ab-ring") && document.querySelectorAll("#agents .agent-dots i").length === 32 && !document.querySelector("#agents .agent-box") && document.querySelectorAll("#agents .agent-cursor").length === 1 && getComputedStyle(document.querySelector("#agents .agent-cursor")).pointerEvents === "none" && Boolean(document.querySelector("#top-agent-chip .agent-avatar"))`, "agent cursor, dot strip & top avatar; nothing covering the artboard");
+  // Clicking the avatar follows that agent (ring on the avatar, frame around the canvas); Esc stops.
   await cdp.evalJs(`document.querySelector("#top-agent-chip .agent-avatar").click()`);
-  await waitFor(`sel === ${JSON.stringify(card.id)}`, "top agent avatar click selects");
+  await waitFor(`document.querySelector("#top-agent-chip .agent-avatar.following") && document.getElementById("stage").classList.contains("following")`, "top agent avatar click follows the agent");
+  await cdp.evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await waitFor(`!document.querySelector("#top-agent-chip .agent-avatar.following") && !document.getElementById("stage").classList.contains("following")`, "Esc stops following");
+  await cdp.evalJs(`select(${JSON.stringify(card.id)})`);
 
   // Export menu (ExportMenu.svelte): the selection's preview, and the ZIP format is kept between openings.
   await cdp.evalJs(`document.getElementById("export-btn").click()`);

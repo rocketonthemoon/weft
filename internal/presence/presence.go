@@ -435,6 +435,27 @@ type RequestHeaders struct {
 	MCPSessionID   string
 }
 
+// AgentKey returns the key an MCP client is known by: its weft client id, its MCP session, else its user agent.
+func AgentKey(h RequestHeaders, issuedKey string) string {
+	for _, k := range []string{h.WeftClient, issuedKey, h.MCPSessionID, h.UserAgent} {
+		if k != "" {
+			return k
+		}
+	}
+	return "mcp-default"
+}
+
+// AgentByKey returns a copy of the agent session stored under key (see AgentKey), or nil.
+func (m *Manager) AgentByKey(key string) *AgentSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.agentSessions[key]; s != nil {
+		c := *s
+		return &c
+	}
+	return nil
+}
+
 // AgentFromHeaders resolves or registers a persistent AgentSession for an MCP request.
 func (m *Manager) AgentFromHeaders(h RequestHeaders, initClientName, issuedKey string) AgentSession {
 	nowMs := time.Now().UnixMilli()
@@ -467,19 +488,7 @@ func (m *Manager) AgentFromHeaders(h RequestHeaders, initClientName, issuedKey s
 		resolvedName = m.lastClientByUA[ua]
 	}
 
-	key := h.WeftClient
-	if key == "" {
-		key = issuedKey
-	}
-	if key == "" {
-		key = h.MCPSessionID
-	}
-	if key == "" {
-		key = ua
-	}
-	if key == "" {
-		key = "mcp-default"
-	}
+	key := AgentKey(h, issuedKey)
 
 	sess, exists := m.agentSessions[key]
 	if !exists {
@@ -539,6 +548,23 @@ func (m *Manager) DeleteSession(key string) bool {
 	m.mu.Unlock()
 	m.EmitPresence(false)
 	return true
+}
+
+// Leave clears what the agent stored under key shows in this project (its cursor, activity and pending
+// sections) when it moves to another project. It keeps the agent's identity, so its undo history here still
+// counts as its own when it comes back.
+func (m *Manager) Leave(key string) {
+	m.mu.Lock()
+	s, ok := m.agentSessions[key]
+	if ok {
+		delete(m.agentCursors, s.ID)
+		delete(m.activeAgents, s.ID)
+		delete(m.pending, s.ID)
+	}
+	m.mu.Unlock()
+	if ok {
+		m.EmitPresence(false)
+	}
 }
 
 // DeleteSessionByID deletes the session whose public agent id is id (see DeleteSession).

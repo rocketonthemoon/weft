@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"regexp"
@@ -29,6 +30,7 @@ func NewServer(a *app.App) *sdkmcp.Server {
 		Instructions: ServerInstructions,
 	})
 
+	srv.AddReceivingMiddleware(projectArg(a))
 	registerReadTools(srv, a)
 	registerDesignAndWriteTools(srv, a)
 	registerWorkspaceTools(srv, a)
@@ -100,7 +102,71 @@ func writeNullHistory(val any) (*sdkmcp.CallToolResult, error) {
 	return textResult(withHistoryID(val, nil))
 }
 
+// workspaceTools act on the workspace (or take a project id of their own), not on one project, so they don't
+// get the optional projectId argument every other tool has.
+var workspaceTools = map[string]bool{
+	"get_guide": true, "list_projects": true, "create_project": true, "open_project": true, "rename_project": true,
+	"duplicate_project": true, "delete_project": true, "list_fonts": true, "add_font": true, "remove_font": true,
+	"list_assets": true, "upload_asset": true, "remove_asset": true,
+}
+
+const projectArgDesc = "Project to act on (from list_projects). Defaults to your current project: the one you last opened or created."
+
+// projectArg runs a tool call that passes projectId in that project instead of the agent's current one.
+func projectArg(a *app.App) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			call, ok := req.(*sdkmcp.CallToolRequest)
+			if !ok || method != "tools/call" || call.Params == nil || workspaceTools[call.Params.Name] || len(call.Params.Arguments) == 0 {
+				return next(ctx, method, req)
+			}
+			var args map[string]json.RawMessage
+			if json.Unmarshal(call.Params.Arguments, &args) != nil {
+				return next(ctx, method, req)
+			}
+			raw, has := args["projectId"]
+			if !has {
+				return next(ctx, method, req)
+			}
+			delete(args, "projectId")
+			var id string
+			if json.Unmarshal(raw, &id) != nil {
+				return errMsgResult("projectId must be a string")
+			}
+			if b, err := json.Marshal(args); err == nil {
+				call.Params.Arguments = b
+			}
+			if id == "" {
+				return next(ctx, method, req)
+			}
+			p, release, err := a.Use(id)
+			if err != nil {
+				return errResult(err)
+			}
+			defer release()
+			return next(app.WithProject(ctx, p), method, req)
+		}
+	}
+}
+
 func registerTool(srv *sdkmcp.Server, name, desc string, schema map[string]any, ann *sdkmcp.ToolAnnotations, fn sdkmcp.ToolHandler) {
+	if !workspaceTools[name] {
+		if props, ok := schema["properties"].(map[string]any); ok {
+			if _, taken := props["projectId"]; !taken {
+				withProject := make(map[string]any, len(props)+1)
+				for k, v := range props {
+					withProject[k] = v
+				}
+				withProject["projectId"] = strProp(projectArgDesc)
+				out := make(map[string]any, len(schema))
+				for k, v := range schema {
+					out[k] = v
+				}
+				out["properties"] = withProject
+				schema = out
+			}
+		}
+	}
 	srv.AddTool(&sdkmcp.Tool{
 		Name:        name,
 		Description: desc,

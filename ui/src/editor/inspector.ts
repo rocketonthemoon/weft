@@ -5,7 +5,7 @@ import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
+import { $, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, projectOfWindow, px, setSmartGuides, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
 import { classUsage, definedClassList, effectiveClassStyles, rootOf, setViewportOverride } from "./render.ts";
@@ -229,10 +229,10 @@ export function openPreview(id: string) {
   const ab = screenOf(id);
   if (!ab || !S) return toast("Select a screen to preview");
   if (isDesktop() && window.runtime?.BrowserOpenURL) {
-    window.runtime.BrowserOpenURL(`${publicOrigin()}/preview/${encodeURIComponent(ab)}`);
+    window.runtime.BrowserOpenURL(`${publicOrigin()}/preview/${encodeURIComponent(ab)}?project=${encodeURIComponent(S.id)}`);
     return toast(`Previewing ${S.nodes[ab].name} in your browser`);
   }
-  const w = window.open(`/preview/${encodeURIComponent(ab)}`, "_blank");
+  const w = window.open(`/preview/${encodeURIComponent(ab)}?project=${encodeURIComponent(S.id)}`, "_blank");
   if (!w) return toast("The browser blocked the preview tab; allow pop-ups for weft and try again", { ms: 5000 });
   w.opener = null; // the preview never needs to reach back into the editor
   toast(`Previewing ${S.nodes[ab].name} in a new tab`);
@@ -365,7 +365,8 @@ async function downloadPdfNow(ids: string[], scope = "page") {
 // the server sends along (X-Weft-Export-Note) follows the "Exported" toast.
 async function downloadFrom(url: string, fallbackName: string) {
   try {
-    const res = await fetch(url);
+    const project = projectOfWindow();
+    const res = await fetch(url, { headers: project ? { "x-project-id": project } : {} });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || res.statusText);

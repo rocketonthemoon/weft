@@ -1,10 +1,10 @@
 // Comments on the canvas: pins and the thread popover (../components/comments), the Comments tab's rows, and
-// following the agent (Follow agent button, clicking an agent's cursor).
+// following an agent (the Follow button, or clicking an agent's avatar in the top bar).
 import { store } from "../lib/storage.ts";
 import { userInitials, youLabel } from "../lib/profile.ts";
 import { ed } from "./state.ts";
-import { $, nodeOf, ago, api, clock, commentThreadEl, commentsPanelEl, elOf, plural, stage, toast } from "./core.ts";
-import { commentPageId, commentPinMap, iconFor, pageCommentsList, rectOnStage, render, renderLayers } from "./render.ts";
+import { $, nodeOf, ago, api, clock, commentThreadEl, commentsPanelEl, elOf, plural, stage, toast, world } from "./core.ts";
+import { applyView, commentPageId, commentPinMap, iconFor, pageCommentsList, rectOnStage, render, renderLayers } from "./render.ts";
 import { select } from "./selection.ts";
 import { fitTo, worldBounds, zoomCmd } from "./view.ts";
 
@@ -17,12 +17,81 @@ export type CommentPinsSnapshot = {
 let activePinSnapshot: CommentPinItem[] | null = null;
 
 const followBtn = $("#follow-agent-btn");
-export function setFollowAgent(on: boolean, notify: boolean = false) {
+// Follow keeps the view on one agent, like following a collaborator in Figma: the agent clicked in the top bar
+// (id), or with the bottom bar's Follow button whichever agent acted last (id ""). Panning or zooming yourself,
+// Esc, or clicking the avatar again stops it.
+export function setFollowAgent(on: boolean, notify: boolean = false, id: string = "") {
   ed.followAgent = Boolean(on);
-  store.set("weft:follow-agent", ed.followAgent ? "1" : "0");
+  ed.followId = ed.followAgent ? id : "";
+  store.set("weft:follow-agent", ed.followAgent && !id ? "1" : "0");
   followBtn.classList.toggle("follow-on", ed.followAgent);
   followBtn.setAttribute("aria-pressed", String(ed.followAgent));
-  if (notify && !ed.followAgent) toast("Follow agent paused");
+  for (const b of document.querySelectorAll<HTMLElement>("#top-agent-chip .agent-avatar")) {
+    b.classList.toggle("following", ed.followAgent && b.dataset.agentId === followedAgentId());
+  }
+  stage.classList.toggle("following", ed.followAgent);
+  paintFollowColor();
+  if (notify && !ed.followAgent) toast("Stopped following");
+  if (ed.followAgent) { ed.followTimer = 0; followAgentTick(); }
+}
+
+function paintFollowColor() {
+  const id = followedAgentId();
+  stage.style.setProperty("--follow-color", ed.agentActive.find((a) => a.id === id)?.color || ed.agentCursors.find((c) => c.id === id)?.color || "var(--ai)");
+}
+
+function agentName(id: string) {
+  return ed.agentActive.find((a) => a.id === id)?.name || ed.agentCursors.find((c) => c.id === id)?.name || "agent";
+}
+
+// The agent Follow is on: the chosen one, else the one that acted last (writing before reading).
+export function followedAgentId(): string {
+  if (ed.followId) return ed.followId;
+  const live = [...ed.agentActive].sort((a, b) => (a.mode === "look" ? 1 : 0) - (b.mode === "look" ? 1 : 0) || b.at - a.at)[0];
+  return live?.id || [...ed.agentCursors].sort((a, b) => b.at - a.at)[0]?.id || "";
+}
+
+/** Clicking an agent's avatar follows it; clicking it again stops. */
+export function toggleFollow(id: string) {
+  if (ed.followAgent && followedAgentId() === id) { setFollowAgent(false); toast(`Stopped following ${agentName(id)}`); return; }
+  setFollowAgent(true, false, id);
+  toast(`Following ${agentName(id)} · Esc to stop`);
+}
+
+// Where the agent is: the section it is forming, else the layer it last touched.
+function followTarget(id: string): HTMLElement | null {
+  if (!id) return null;
+  const pend = world.querySelector<HTMLElement>(`.weft-pending[data-pending-agent="${CSS.escape(id)}"]`);
+  if (pend) return pend;
+  for (const nid of ed.agentCursors.find((c) => c.id === id)?.nodeIds || []) { const el = elOf(nid); if (el) return el; }
+  return null;
+}
+
+/** Keeps the followed agent's work in view: pans only when it leaves the view, and never zooms in on you. */
+export function followAgentTick() {
+  if (!ed.followAgent || !ed.S) return;
+  paintFollowColor();
+  const now = Date.now();
+  if (now - Number(ed.followTimer) < 350) return;
+  const el = followTarget(followedAgentId());
+  if (!el) return;
+  ed.followTimer = now;
+  requestAnimationFrame(() => {
+    if (!ed.followAgent || !el.isConnected) return;
+    const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const m = 48;
+    if (r.left >= s.left + m && r.right <= s.right - m && r.top >= s.top + m && r.bottom <= s.bottom - m) return;
+    // Too wide or tall for the view at this zoom: zoom out until it fits, but no further than a quarter.
+    const fitZ = Math.min((s.width - m * 2) / Math.max(1, r.width / ed.view.z), (s.height - m * 2) / Math.max(1, r.height / ed.view.z));
+    if (fitZ < ed.view.z && r.width > s.width - m * 2) {
+      fitTo(worldBounds([el]), ed.view.z);
+      return;
+    }
+    // Center it; a section taller than the view keeps its top a quarter of the way down, where the cursor is.
+    ed.view.x += s.left + s.width / 2 - (r.left + r.width / 2);
+    ed.view.y += r.height > s.height - m * 2 ? s.top + s.height * 0.25 - r.top : s.top + s.height / 2 - (r.top + r.height / 2);
+    applyView();
+  });
 }
 
 export function updateCommentsBadge() {
@@ -256,7 +325,8 @@ export function setup() {
   setFollowAgent(ed.followAgent);
   followBtn.addEventListener("click", () => {
     setFollowAgent(!ed.followAgent);
-    toast(ed.followAgent ? "Following agent" : "Follow agent off");
+    if (ed.followAgent) toast(`Following ${agentName(followedAgentId())} · Esc to stop`);
+    else toast("Stopped following");
   });
 
   commentThreadEl.addEventListener("pointerdown", (e) => e.stopPropagation());

@@ -86,8 +86,20 @@ func (a *App) Use(id string) (p *Project, release func(), err error) {
 	}
 	return p, func() {
 		p.touch()
-		p.uses.Add(-1)
+		if p.uses.Add(-1) == 0 {
+			a.trimOpen() // opened past the cap while every open project was in use
+		}
 	}, nil
+}
+
+// trimOpen closes the least recently used idle projects while more than the cap are open.
+func (a *App) trimOpen() {
+	a.projMu.Lock()
+	victims := a.evictLocked()
+	a.projMu.Unlock()
+	for _, v := range victims {
+		v.close(true)
+	}
 }
 
 // Active returns the active project, opening it if needed; nil before the workspace is loaded.

@@ -13,8 +13,10 @@ import { cmdkEl, openCmdk } from "./cmdk.ts";
 import { dashEl, openDashboard } from "./dashboard.ts";
 import { closeDashModal, dashModal } from "./modals.ts";
 import { exportMenu, openExportMenu, setUiHidden, setZoomMenuOpen } from "./chrome.ts";
-import { closeCommentThread } from "./comments.ts";
+import { closeCommentThread, setFollowAgent } from "./comments.ts";
 import { settingsEl, openSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
+import { activeTab, closeTab, cycleTab, newProjectTab, tabByNumber } from "./tabs.ts";
+import { isDesktop } from "../lib/desktop.ts";
 
 const typing = (e: KeyboardEvent) => {
   const t = (e.target as HTMLElement | null);
@@ -101,6 +103,22 @@ export function setup() {
     if (altChanged && !typing(e)) renderGuidesOverlay();
 
     const k = e.key.toLowerCase();
+    // Tabs, as in a browser. The browser keeps Ctrl+Tab, Ctrl+1–9, Ctrl+T and Ctrl+W for its own tabs, so in
+    // a browser only Ctrl+PageUp / PageDown reach here (where it lets them).
+    if (mod && !e.altKey && !ed.desktopInfo.needsWorkspace && workspacePickerEl.hidden) {
+      const desktop = isDesktop();
+      if (e.key === "PageDown" || e.key === "PageUp") { e.preventDefault(); return cycleTab(e.key === "PageDown" ? 1 : -1); }
+      if (desktop && e.key === "Tab") { e.preventDefault(); return cycleTab(e.shiftKey ? -1 : 1); }
+      if (desktop && !e.shiftKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); return tabByNumber(Number(e.key)); }
+      if (desktop && !e.shiftKey && k === "t") { e.preventDefault(); return newProjectTab(); }
+      if (desktop && !e.shiftKey && k === "w") {
+        e.preventDefault();
+        if (!settingsEl.hidden) return openSettings(false);
+        const cur = activeTab();
+        if (cur !== "home") void closeTab(cur);
+        return;
+      }
+    }
     if (!settingsEl.hidden) {
       if (e.key === "Escape") { e.preventDefault(); openSettings(false); }
       return;
@@ -163,6 +181,7 @@ export function setup() {
     if (e.shiftKey && k === "g") { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return; }
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
+    if (ed.followAgent && k === "escape") { e.preventDefault(); setFollowAgent(false, true); return; }
     // An open comment thread is in front of the layer: Delete / Backspace there must not delete the layer.
     if (!commentThreadEl.hidden && (k === "delete" || k === "backspace")) { e.preventDefault(); return; }
     if (ed.tool === "pen" && isPenActive()) {

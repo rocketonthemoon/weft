@@ -1,43 +1,76 @@
 // Browser-style tabs across the top of the window (#tabbar, ../components/TabBar.svelte): Home (the projects
-// dashboard), one tab per project you've opened, and Settings while it's open.
+// dashboard), one tab per open project, and Settings while it's open.
 //
-// The server has one open project shared by every window and agent, so a project tab is a quick way back to a
-// project, not a separate session: clicking it opens that project for everyone (agents included). A project an
-// agent switches to gets a tab too. Open tabs are remembered on this computer.
+// Each tab is a project of its own: switching tabs shows that project in this window only. Other windows keep
+// theirs, and agents keep the project they work in. A project an agent opens appears as a tab in the background.
+// A project has at most one tab; at most MAX_TABS are open, and opening one more closes the one used longest ago.
+// The open tabs and the shown one are remembered per workspace folder and per browser window (sessionStorage);
+// a new window starts with the tabs saved last.
 import { store } from "../lib/storage.ts";
+import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { api } from "./core.ts";
-import { dashEl, openDashboard, openProjectFromDash, promptNewProject } from "./dashboard.ts";
+import { api, toast } from "./core.ts";
+import { dashEl, openDashboard, promptNewProject } from "./dashboard.ts";
 import { openSettings } from "./workspace.ts";
+import { connect } from "./sync.ts";
+
+export const MAX_TABS = 10;
 
 // Tabs belong to a workspace folder (desktop app): each folder has its own projects.
-const keyFor = () => `weft:tabs${ed.desktopInfo.dataDir ? `:${ed.desktopInfo.dataDir}` : ""}`;
+const suffix = () => (ed.desktopInfo.dataDir ? `:${ed.desktopInfo.dataDir}` : "");
+const keyFor = () => `weft:tabs${suffix()}`;
 let loadedKey = "";
 let ids: string[] = [];
+// Most recently shown last: which tab closes when there are too many.
+const recent: string[] = [];
 
 function openIdsList(): string[] {
   const key = keyFor();
   if (key !== loadedKey) {
     loadedKey = key;
     try {
-      const raw = JSON.parse(store.get(key) || "[]");
+      // Each browser window has its own tabs; a new window starts with the tabs last saved by any window.
+      let own: string | null = null;
+      try { own = sessionStorage.getItem(key); } catch { /* private mode */ }
+      const raw = JSON.parse(own ?? store.get(key) ?? "[]");
       ids = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
     } catch {
       ids = [];
     }
+    recent.length = 0;
   }
   return ids;
 }
 
-const save = () => store.set(loadedKey, JSON.stringify(ids));
+const save = () => {
+  const json = JSON.stringify(ids);
+  store.set(loadedKey, json);
+  try { sessionStorage.setItem(loadedKey, json); } catch { /* private mode */ }
+};
 export const notifyTabs = () => window.weft?.events.dispatchEvent(new Event("tabs"));
+
+/** The project this window shows (or is switching to). */
+export function shownId(): string {
+  if (!isDesktop() && ed.shownProject) return ed.shownProject;
+  return ed.S?.id || "";
+}
+
+// The shown project of this browser window, kept across reloads.
+const SHOWN_KEY = () => `weft:shown${suffix()}`;
+export function savedShown(): string {
+  try { return sessionStorage.getItem(SHOWN_KEY()) || ""; } catch { return ""; }
+}
+function setShown(id: string) {
+  ed.shownProject = id;
+  try { sessionStorage.setItem(SHOWN_KEY(), id); } catch { /* private mode */ }
+}
 
 export type TabRow = { id: string; name: string; color: string; agent: boolean; active: boolean };
 
 export function activeTab(): string {
   if (ed.settingsOpen) return "settings";
   if (!dashEl.hidden) return "home";
-  return ed.S?.id || "home";
+  return shownId() || "home";
 }
 
 export function tabsModel() {
@@ -57,32 +90,85 @@ export function tabsModel() {
       active: active === id,
     });
   }
-  return { tabs: rows, active, settingsOpen: ed.settingsOpen, homeActive: active === "home" };
+  return { tabs: rows, active, settingsOpen: ed.settingsOpen, homeActive: active === "home", max: MAX_TABS };
 }
 
-/** Give the open project a tab (called whenever the open project changes). */
+function touch(id: string) {
+  const i = recent.indexOf(id);
+  if (i >= 0) recent.splice(i, 1);
+  recent.push(id);
+}
+
+// Adds a tab for id (at the end) unless it has one; past MAX_TABS the tab used longest ago closes.
+function addTab(id: string): boolean {
+  const openIds = openIdsList();
+  if (openIds.includes(id)) return false;
+  openIds.push(id);
+  const keep = new Set([id, shownId()]);
+  while (openIds.length > MAX_TABS) {
+    // Tabs never shown in this window count as oldest, leftmost first.
+    const victim = openIds.find((x) => !keep.has(x) && !recent.includes(x)) ?? recent.find((x) => !keep.has(x) && openIds.includes(x));
+    if (!victim) break;
+    openIds.splice(openIds.indexOf(victim), 1);
+  }
+  save();
+  return true;
+}
+
+/** Give the shown project a tab (called whenever the window's project changes). */
 export function ensureTab(id: string | undefined) {
   if (!id) return;
   const p = ed.projects.find((x) => x.id === id);
   if (p?.placeholder) return;
-  const openIds = openIdsList();
-  if (!openIds.includes(id)) {
-    openIds.push(id);
-    save();
-  }
+  touch(id);
+  addTab(id);
   notifyTabs();
 }
 
-/** Forget tabs for projects that no longer exist. */
+/** Forget tabs for projects that no longer exist; a window showing a deleted project moves to another tab. */
 export function pruneTabs() {
   if (!ed.projects.length) return;
   const live = new Set(ed.projects.filter((p) => !p.placeholder).map((p) => p.id));
-  const before = openIdsList().length;
-  ids = ids.filter((id) => live.has(id));
+  const all = new Set(ed.projects.map((p) => p.id));
+  const openIds = openIdsList();
+  const shown = shownId();
+  const shownIndex = openIds.indexOf(shown);
+  const before = openIds.length;
+  ids = openIds.filter((id) => live.has(id));
   if (ids.length !== before) save();
-  // The open project may have arrived before the list said whether it's a placeholder.
-  if (ed.S?.id && live.has(ed.S.id) && !ids.includes(ed.S.id)) { ids.push(ed.S.id); save(); }
+  // The shown project may have arrived before the list said whether it's a placeholder.
+  if (shown && live.has(shown) && !ids.includes(shown)) { ids.push(shown); save(); }
   notifyTabs();
+  // Deleted (in another window, or by an agent) while this window showed it.
+  if (!isDesktop() && shown && !all.has(shown)) {
+    const next = ids[Math.min(Math.max(shownIndex, 0), ids.length - 1)];
+    const fallback = next || ed.projects.find((p) => p.active)?.id || ed.projects[0]?.id;
+    if (fallback) void showProject(fallback);
+    if (!next) openDashboard(true);
+  }
+}
+
+/**
+ * Shows project id in this window. The browser reconnects its live updates to that project; the desktop app opens
+ * it (it shows the active project). Either way it becomes the project agents start in.
+ */
+export async function showProject(id: string): Promise<boolean> {
+  if (isDesktop()) {
+    if (id === ed.S?.id) return true;
+    return Boolean(await api("POST", `/api/projects/${encodeURIComponent(id)}/open`));
+  }
+  if (id !== ed.shownProject || !ed.S || ed.S.id !== id) {
+    setShown(id);
+    connect();
+  }
+  // "Last opened", for agents and new windows; this window doesn't wait for it.
+  void api("POST", `/api/projects/${encodeURIComponent(id)}/open`, undefined, { onError: () => true });
+  return true;
+}
+
+/** Called once the browser knows which project to show at startup. */
+export function initShown(id: string) {
+  setShown(id);
 }
 
 export function goHome() {
@@ -91,10 +177,20 @@ export function goHome() {
   notifyTabs();
 }
 
+let switching = false;
 export async function activateTab(id: string) {
-  if (ed.settingsOpen) openSettings(false);
-  await openProjectFromDash(id);
-  notifyTabs();
+  if (switching) return;
+  switching = true;
+  try {
+    if (ed.settingsOpen) openSettings(false);
+    touch(id);
+    if (addTab(id)) notifyTabs();
+    if (!(await showProject(id))) return;
+    openDashboard(false);
+    notifyTabs();
+  } finally {
+    switching = false;
+  }
 }
 
 export async function closeTab(id: string) {
@@ -102,15 +198,19 @@ export async function closeTab(id: string) {
   const i = openIds.indexOf(id);
   if (i < 0) return;
   const wasActive = activeTab() === id;
+  const wasShown = shownId() === id;
   openIds.splice(i, 1);
+  const r = recent.indexOf(id);
+  if (r >= 0) recent.splice(r, 1);
   save();
   notifyTabs();
-  if (!wasActive) return;
+  if (!wasActive && !wasShown) return;
   // Like a browser: move to the tab on the right, else the one on the left, else Home.
   const live = new Set(ed.projects.map((p) => p.id));
   const remaining = openIds.filter((x) => live.has(x));
   const next = remaining[Math.min(i, remaining.length - 1)];
-  if (next) await activateTab(next);
+  if (next && wasActive) await activateTab(next);
+  else if (next) await showProject(next);
   else goHome();
 }
 
@@ -133,6 +233,13 @@ export function cycleTab(dir: 1 | -1) {
   else void activateTab(next);
 }
 
+/** Ctrl+1–8: the nth project tab; Ctrl+9: the last one (as in browsers). */
+export function tabByNumber(n: number) {
+  const tabs = tabsModel().tabs;
+  const t = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1];
+  if (t) void activateTab(t.id);
+}
+
 export function newProjectTab() {
   promptNewProject();
 }
@@ -141,4 +248,15 @@ export async function renameProject(id: string, name: string) {
   const clean = name.trim();
   if (!clean) return;
   await api("PATCH", `/api/projects/${encodeURIComponent(id)}`, { name: clean });
+}
+
+/** "agent-project": an agent started working in a project. It gets a tab in the background. */
+export function agentOpenedProject(data: { projectId?: string, agentName?: string } | null) {
+  const id = data?.projectId;
+  if (!id || ed.desktopInfo.needsWorkspace) return;
+  if (!addTab(id)) return;
+  notifyTabs();
+  if (id === shownId()) return;
+  const name = ed.projects.find((p) => p.id === id)?.name || "a project";
+  toast(`${data?.agentName || "An agent"} opened “${name}” in a new tab`, { agent: true, action: "Show", onAction: () => activateTab(id), ms: 5000 });
 }

@@ -28,6 +28,7 @@ import DashDialog from "./components/dashboard/DashDialog.svelte";
 import WorkspacePicker from "./components/desktop/WorkspacePicker.svelte";
 import SettingsModal from "./components/settings/SettingsModal.svelte";
 import DashProfile from "./components/dashboard/DashProfile.svelte";
+import TabBar from "./components/TabBar.svelte";
 
 // Every mount point is in ui/index.html (test/lint.ts checks the ids exist).
 const byId = (id: string) => (document.getElementById(id) as HTMLElement);
@@ -58,6 +59,7 @@ mount(DashDialog, { target: byId("dash-modal") });
 mount(WorkspacePicker, { target: byId("workspace-picker") });
 mount(SettingsModal, { target: byId("settings-modal") });
 mount(DashProfile, { target: byId("dash-me") });
+mount(TabBar, { target: byId("tabbar") });
 
 // The editor engine (src/editor) starts first (this module loads after it), so it may already have sent data, or the user may
 // have opened the palette, before these components listened. Replay the current state now.
@@ -80,3 +82,4 @@ replay("comment-pins");
 replay("comment-thread");
 if (!byId("cmdk").hidden) replay("cmdk-open");
 replay("desktop-state");
+replay("tabs");

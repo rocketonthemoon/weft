@@ -97,5 +97,7 @@ export function setup() {
     busy: () => ed.busy, pointerHeld: () => ed.pointerHeld, pendingRender: () => ed.pendingRender, activeThreadId: () => ed.activeThreadId, projects: () => ed.projects,
     comments: () => ed.comments, eventSource: currentEventSource,
   })) Object.defineProperty(window, name, { get, configurable: true });
+  // The project this window shows (writable, so tests can pretend another window deleted it).
+  Object.defineProperty(window, "shownProject", { get: () => ed.shownProject, set: (v: string) => { ed.shownProject = v; }, configurable: true });
   Object.assign(window, { interact, app, stage, api, toast, render, select, setTool, openDashboard, openNewComment, renderCommentPins });
 }

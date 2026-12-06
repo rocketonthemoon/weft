@@ -12,12 +12,13 @@ import (
 func main() {
 	desktopApp := NewDesktopApp(desktopStaticFS())
 
+	// The minimum size keeps the canvas roomy beside the docked panels; 700 tall still fits a 1366×768 laptop.
 	err := wails.Run(&options.App{
 		Title:     "Weft",
 		Width:     1440,
 		Height:    900,
-		MinWidth:  960,
-		MinHeight: 640,
+		MinWidth:  1200,
+		MinHeight: 700,
 		Menu:      buildDesktopMenu(desktopApp),
 		AssetServer: &assetserver.Options{
 			Assets:  desktopApp.AssetsFS(),

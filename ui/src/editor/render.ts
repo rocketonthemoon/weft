@@ -21,12 +21,11 @@ export type StageRect = { x: number, y: number, w: number, h: number };
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
 export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
-export type OverlayCursor = { nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
+export type OverlayCursor = { id: string, nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
 export type OverlayShimmer = { id: string, x: number, y: number, w: number, h: number, color: string, name: string, phase: string, compact: boolean };
 export type OverlayGhost = { color: string, name: string, phase: string } | null;
 export type OverlayDotStrip = { id: string, x: number, y: number, scale: number, color: string };
-export type OverlayAbRing = { id: string, x: number, y: number, w: number, h: number, color: string };
-export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[], abRings: OverlayAbRing[] },
+export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[] },
   crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null };
@@ -174,6 +173,7 @@ function pendingEl(p: AgentPending): HTMLElement {
   const el = document.createElement("div");
   el.className = "weft-pending";
   el.dataset.pendingFor = p.label;
+  el.dataset.pendingAgent = p.id;
   el.title = `${p.agent} is writing ${p.label}`;
   el.setAttribute("aria-hidden", "true");
   el.style.height = `${p.height}px`;
@@ -509,6 +509,36 @@ export function commentPinMap() {
 
 let lastCtxSig: string | null = null;
 
+// Figma-style cursors, one per working agent, at what it is working on: the section it announced (start_section),
+// else the layer it touched last. Clamped to the canvas so an agent working off-screen still shows which way it is.
+function agentCursorsOnStage(stageRect: DOMRect, stageW: number, stageH: number): OverlayCursor[] {
+  type Who = { id: string, name: string, color: string, look: boolean, sub: string, target: HTMLElement | null, nodeId: string };
+  const byId = new Map<string, Who>();
+  const phaseOf = (id: string) => ed.agentActive.find((a) => a.id === id);
+  for (const c of ed.agentCursors) {
+    const nodeId = (c.nodeIds || []).find((nid) => elOf(nid)) || "";
+    const act = phaseOf(c.id);
+    byId.set(c.id, { id: c.id, name: c.name || "Agent", color: c.color || "", look: c.mode === "look", sub: act?.phase || c.tool || "", target: nodeId ? elOf(nodeId) : null, nodeId });
+  }
+  for (const p of ed.agentPending) {
+    const el = world.querySelector<HTMLElement>(`.weft-pending[data-pending-agent="${CSS.escape(p.id)}"]`);
+    if (!el) continue;
+    const prev = byId.get(p.id);
+    const act = phaseOf(p.id);
+    byId.set(p.id, { id: p.id, name: prev?.name || p.agent || "Agent", color: prev?.color || p.color || "", look: false, sub: act?.phase || `Writing ${p.label}`, target: el, nodeId: p.parentId });
+  }
+  const out: OverlayCursor[] = [];
+  for (const w of byId.values()) {
+    if (!w.target || !w.target.isConnected) continue;
+    const r = rectOnStage(w.target, stageRect);
+    // The arrow's tip sits just inside the top-left corner, like a pointer about to click it.
+    const x = Math.round(Math.max(4, Math.min(stageW - 24, r.x + Math.min(14, r.w / 3))));
+    const y = Math.round(Math.max(4, Math.min(stageH - 28, r.y + Math.min(12, r.h / 3))));
+    out.push({ id: w.id, nodeId: w.nodeId, look: w.look, color: w.color, name: w.name, sub: w.sub, x, y, flipX: x > stageW - 240, flipY: y > stageH - 60 });
+  }
+  return out;
+}
+
 // The overlay's labels, context-bar contents, agent boxes and cursors, and the breadcrumb are
 // ui/src/components/canvas/*.svelte. This measures where everything sits (it owns the canvas DOM and view), hands that
 // over as window.weft.overlay, and still places the selection and hover boxes and the context bar itself.
@@ -610,38 +640,22 @@ export function updateOverlay() {
     }
   }
   const labelByAb = new Map(labels.map((l) => [l.id, l]));
+  // A dot strip above each artboard an agent is working in. No box over the artboard itself: the agent's cursor
+  // shows where it is, and new layers draw their own outline before they fade in.
   const dots: OverlayDotStrip[] = [];
-  const abRings: OverlayAbRing[] = [];
   for (const ab of abItems) {
     const color = activeAbColors.get(ab.id);
-    if (!color) continue;
-    if (ab.r.w >= 38) {
-      const lbl = labelByAb.get(ab.id);
-      const scale = Number(Math.max(0.32, Math.min(1, ed.view.z, (ab.r.w - 4) / 101)).toFixed(3));
-      const yOffset = lbl?.occluded ? 8 + 10 * scale : 27 + 10 * scale;
-      const rawY = Math.round(ab.r.y - yOffset);
-      dots.push({
-        id: ab.id,
-        x: Math.round(ab.r.x),
-        y: rawY < 4 && ab.r.y + ab.r.h > 20 ? 4 : rawY,
-        scale,
-        color,
-      });
-    }
-    abRings.push({
-      id: ab.id,
-      x: Math.round(ab.r.x),
-      y: Math.round(ab.r.y),
-      w: Math.round(ab.r.w),
-      h: Math.round(ab.r.h),
-      color,
-    });
+    if (!color || ab.r.w < 38) continue;
+    const lbl = labelByAb.get(ab.id);
+    const scale = Number(Math.max(0.32, Math.min(1, ed.view.z, (ab.r.w - 4) / 101)).toFixed(3));
+    const yOffset = lbl?.occluded ? 8 + 10 * scale : 27 + 10 * scale;
+    const rawY = Math.round(ab.r.y - yOffset);
+    dots.push({ id: ab.id, x: Math.round(ab.r.x), y: rawY < 4 && ab.r.y + ab.r.h > 20 ? 4 : rawY, scale, color });
   }
-  // Keep canvas artboards completely free of blocking overlays (Paper-style): no boxes, shimmers, ghost card, or cursor tags over designs.
   const boxes: OverlayBox[] = [];
   const shimmers: OverlayShimmer[] = [];
   const ghost: OverlayGhost = null;
-  const cursors: OverlayCursor[] = [];
+  const cursors = agentCursorsOnStage(stageRect, stageW, stageH);
   const root = S.nodes[S.rootId];
   let ab = nodeOf(ed.sel);
   while (ab && ab.parentId !== S.rootId) ab = nodeOf(ab.parentId);
@@ -683,7 +697,7 @@ export function updateOverlay() {
   }
 
   // Phase 2: Commit DOM / Svelte mutations; only re-measure pills if their content or visibility changed.
-  window.weft.overlay = { labels, ctx, agents: { boxes, cursors, shimmers, ghost, dots, abRings }, crumbs };
+  window.weft.overlay = { labels, ctx, agents: { boxes, cursors, shimmers, ghost, dots }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
   syncEmptyOnboarding(Boolean(S.nodes[S.rootId].children.length === 0 && activeWorking.length > 0));
 
