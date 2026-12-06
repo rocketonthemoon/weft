@@ -193,15 +193,29 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 			_ = json.Unmarshal(body.Ops, &ops)
 			if opOrders := types.ExtractArrayObjectKeys(body.Ops, "", "patch", "styles"); len(opOrders) > 0 {
 				for i := range ops {
-					if i < len(opOrders) {
+					if i < len(opOrders) && len(opOrders[i]) > 0 {
 						ops[i].StyleOrder = opOrders[i]
 					}
 				}
 			}
 			if attrOrders := types.ExtractArrayObjectKeys(body.Ops, "", "patch", "attrs"); len(attrOrders) > 0 {
 				for i := range ops {
-					if i < len(attrOrders) {
+					if i < len(attrOrders) && len(attrOrders[i]) > 0 {
 						ops[i].AttrOrder = attrOrders[i]
+					}
+				}
+			}
+			if createStyles := types.ExtractArrayObjectKeys(body.Ops, "", "styles"); len(createStyles) > 0 {
+				for i := range ops {
+					if i < len(createStyles) && len(ops[i].StyleOrder) == 0 && len(createStyles[i]) > 0 {
+						ops[i].StyleOrder = createStyles[i]
+					}
+				}
+			}
+			if createAttrs := types.ExtractArrayObjectKeys(body.Ops, "", "attrs"); len(createAttrs) > 0 {
+				for i := range ops {
+					if i < len(createAttrs) && len(ops[i].AttrOrder) == 0 && len(createAttrs[i]) > 0 {
+						ops[i].AttrOrder = createAttrs[i]
 					}
 				}
 			}

@@ -345,3 +345,72 @@ func TestExportsShareRulesIconsComponentsAndAssets(t *testing.T) {
 		t.Fatalf("expected SVG sprite disabled when root CSS targets path")
 	}
 }
+
+func TestExportSVGVectorAttrsAndBooleanCleanup(t *testing.T) {
+	doc := model.EmptyProject("pvec", "Vector Export")
+	sv := New(Deps{
+		GetState: func() *types.Doc { return &doc },
+	})
+	pRoot := doc.RootID
+	abID := "ab_vec"
+	svgID := "svg_vec"
+	grpID := "grp_bool"
+	srcID := "rect_src"
+	resID := "path_res"
+
+	doc.Nodes[pRoot].Children = append(doc.Nodes[pRoot].Children, abID)
+	doc.Nodes[abID] = &types.Layer{
+		ID: abID, Name: "Board", Tag: "div", ParentID: &pRoot,
+		Children: []string{svgID},
+		Styles:   types.StyleMap{"width": "400px", "height": "400px"},
+		Attrs:    types.StyleMap{},
+	}
+	doc.Nodes[svgID] = &types.Layer{
+		ID: svgID, Name: "Vector", Tag: "svg", ParentID: &abID,
+		Children: []string{grpID},
+		Styles:   types.StyleMap{"width": "100px", "height": "100px"},
+		Attrs:    types.StyleMap{"viewBox": "0 0 100 100", "fill": "none"},
+	}
+	doc.Nodes[grpID] = &types.Layer{
+		ID: grpID, Name: "Union", Tag: "g", ParentID: &svgID,
+		Children: []string{srcID, resID},
+		Attrs:    types.StyleMap{"data-bool": "union"},
+	}
+	doc.Nodes[srcID] = &types.Layer{
+		ID: srcID, Name: "Source", Tag: "rect", ParentID: &grpID,
+		Styles: types.StyleMap{"display": "none"},
+		Attrs:  types.StyleMap{"x": "0", "y": "0", "width": "50", "height": "50", "data-bool-role": "source"},
+	}
+	doc.Nodes[resID] = &types.Layer{
+		ID: resID, Name: "Result", Tag: "path", ParentID: &grpID,
+		Attrs: types.StyleMap{
+			"d":                 "M 0 0 H 100 V 100 Z",
+			"stroke":            "#0a0b0d",
+			"vector-effect":     "non-scaling-stroke",
+			"stroke-dashoffset": "3",
+			"data-bool-role":    "result",
+		},
+	}
+
+	htmlOut, err := sv.ExportCode("html", abID)
+	if err != nil {
+		t.Fatalf("ExportCode html: %v", err)
+	}
+	if strings.Contains(htmlOut, "data-bool") || strings.Contains(htmlOut, "<rect") {
+		t.Fatalf("HTML export leaked internal bool attrs or source shape:\n%s", htmlOut)
+	}
+	if !strings.Contains(htmlOut, `vector-effect="non-scaling-stroke"`) || !strings.Contains(htmlOut, `stroke-dashoffset="3"`) {
+		t.Fatalf("HTML export missing SVG vector attrs:\n%s", htmlOut)
+	}
+
+	jsxOut, err := sv.ExportCode("jsx", abID)
+	if err != nil {
+		t.Fatalf("ExportCode jsx: %v", err)
+	}
+	if strings.Contains(jsxOut, "dataBool") || strings.Contains(jsxOut, "data-bool") || strings.Contains(jsxOut, "<rect") {
+		t.Fatalf("JSX export leaked internal bool attrs or source shape:\n%s", jsxOut)
+	}
+	if !strings.Contains(jsxOut, `vectorEffect="non-scaling-stroke"`) || !strings.Contains(jsxOut, `strokeDashoffset="3"`) {
+		t.Fatalf("JSX export missing camelCased SVG vector attrs:\n%s", jsxOut)
+	}
+}
