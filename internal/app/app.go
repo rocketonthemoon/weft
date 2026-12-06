@@ -57,8 +57,8 @@ type Config struct {
 	// NewRenderPage, when set, renders screenshots, audits and computed styles in this page instead of
 	// headless Chrome (the desktop app's built-in web engine). See renderer.Opts.NewPage.
 	NewRenderPage func(context.Context) (renderer.Page, error)
-	StaticFS          fs.FS
-	OnEvent           func(event string, data any)
+	StaticFS      fs.FS
+	OnEvent       func(event string, data any)
 	// VerifySnapshots compares every incrementally published snapshot with a full deep clone and panics on
 	// a difference. Tests and the undo fuzzer turn it on; it costs a full clone per edit.
 	VerifySnapshots bool
@@ -71,17 +71,35 @@ type tabMeasureWaiter struct {
 	done    bool
 }
 
-// App owns the active project document, persistence, history, presence, design system,
-// components, comments, export/preview pipelines, headless renderer, and SSE hub.
+// App is a weft workspace: the parts every open project shares (project list and files, fonts, assets, the
+// headless renderer, the SSE hub, agent access). Each open project's document and the services built around it
+// (history, presence, comments, design system, components, export) live in a Project.
+//
+// App embeds the project it has open, so code written against the single-project server keeps working.
 type App struct {
+	*Project
+
 	cfg          Config
 	wsLock       *wslock.Lock // held from Start to Shutdown: one process per workspace folder
 	allowedHosts map[string]struct{}
 
-	SSE           *SSEHub
-	Fonts         *fonts.FontLibrary
-	Assets        *assets.AssetLibrary
-	Projects      *projects.Store
+	SSE      *SSEHub
+	Fonts    *fonts.FontLibrary
+	Assets   *assets.AssetLibrary
+	Projects *projects.Store
+	Renderer *renderer.Renderer
+
+	fontsRev  atomic.Int64
+	assetsRev atomic.Int64
+
+	mcpAccess mcpAccess
+}
+
+// Project is one open project: its document and the services that read and change it. Everything that touches
+// the document holds docMu.
+type Project struct {
+	*App
+
 	History       *history.Manager
 	Presence      *presence.Manager
 	Comments      *comments.Service
@@ -89,7 +107,6 @@ type App struct {
 	Components    *components.Engine
 	Export        *export.Service
 	Preview       *preview.Service
-	Renderer      *renderer.Renderer
 	Linked        *linked.Index
 	ContentHasher *cache.ArtboardContentHasher
 	AuditCache    *cache.LRUCache[map[string]any]
@@ -98,11 +115,6 @@ type App struct {
 	state                 *types.Doc
 	publishedState        atomic.Pointer[types.Doc]
 	deferredLinkedParents map[string]struct{}
-
-	fontsRev  atomic.Int64
-	assetsRev atomic.Int64
-
-	mcpAccess mcpAccess
 
 	tabMu       sync.Mutex
 	tabMeasures map[string]*tabMeasureWaiter
@@ -152,254 +164,66 @@ func New(cfg Config) (*App, error) {
 	}
 
 	a := &App{
-		cfg:           cfg,
-		allowedHosts:  allowed,
-		SSE:           NewSSEHub(cfg.OnEvent),
-		Fonts:         fonts.NewLibrary(filepath.Join(cfg.DataDir, "fonts")),
-		Assets:        assets.NewLibrary(filepath.Join(cfg.DataDir, "assets")),
-		Linked:        linked.NewIndex(),
-		ContentHasher: cache.NewArtboardContentHasher(),
-		AuditCache:    cache.NewAuditCache[map[string]any](32, nil),
-		tabMeasures:   map[string]*tabMeasureWaiter{},
+		cfg:          cfg,
+		allowedHosts: allowed,
+		SSE:          NewSSEHub(cfg.OnEvent),
+		Fonts:        fonts.NewLibrary(filepath.Join(cfg.DataDir, "fonts")),
+		Assets:       assets.NewLibrary(filepath.Join(cfg.DataDir, "assets")),
 	}
-
-	// Helpers capturing `a`: note that doc-state callbacks are called while docMu is held,
-	// whereas background timer callbacks read `a.PublishedState()`.
-	getState := func() *types.Doc { return a.state }
-	setState := func(doc *types.Doc) {
-		a.state = doc
-		a.publishSnapshotLocked()
-	}
-	isPage := func(id string) bool {
-		return a.state != nil && slices.Contains(a.state.Pages, id)
-	}
-	safePageOf := func(id string) string {
-		if a.state == nil {
-			return ""
-		}
-		nodes := a.History.PeekNodes()
-		if nodes == nil {
-			nodes = a.state.Nodes
-		}
-		n := nodes[id]
-		for n != nil && n.ParentID != nil && nodes[*n.ParentID] != nil {
-			n = nodes[*n.ParentID]
-		}
-		if n != nil && isPage(n.ID) {
-			return n.ID
-		}
-		return ""
-	}
-	persistFn := func(touchUpdatedAt bool) {
-		a.publishSnapshotLocked()
-		a.Projects.Persist(touchUpdatedAt)
-	}
+	a.Project = a.newProject()
+	p := a.Project
+	helpers := p.docHelpers()
 
 	a.Projects = projects.NewStore(projects.Deps{
 		DataDir:           cfg.DataDir,
 		PersistThrottleMs: persistMs,
 		ProjectColors:     DefaultProjectColors,
-		GetState:          getState,
-		GetStateSnapshot:  a.PublishedState,
-		SetState:          setState,
+		GetState:          helpers.getState,
+		GetStateSnapshot:  p.PublishedState,
+		SetState:          helpers.setState,
 		GetProjectSessions: func() []types.ActivitySession {
-			return a.History.GetProjectSessions()
+			return p.History.GetProjectSessions()
 		},
 		GetPresenceSize: func() int {
-			return a.Presence.PresenceCount()
+			return p.Presence.PresenceCount()
 		},
 		StashHistoryOnClose: func(prevDoc *types.Doc) {
-			a.History.StashHistoryOnClose(prevDoc)
+			p.History.StashHistoryOnClose(prevDoc)
 		},
 		PrepareProjectHistory: func(id string, doc *types.Doc) func() {
-			return a.History.PrepareProjectHistory(id, doc)
+			return p.History.PrepareProjectHistory(id, doc)
 		},
 		DropClosedHistory: func(id string) {
-			a.History.DropClosedHistory(id)
+			p.History.DropClosedHistory(id)
 		},
 		MakeCheckpointEntry: func(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint {
-			return a.History.MakeCheckpointEntry(name, auto, kind, doc, historyID)
+			return p.History.MakeCheckpointEntry(name, auto, kind, doc, historyID)
 		},
 		CommitCheckpoint: func(projectID string, cp *types.Checkpoint, doc *types.Doc) <-chan string {
-			return a.History.CommitCheckpoint(projectID, cp, doc)
+			return p.History.CommitCheckpoint(projectID, cp, doc)
 		},
 		OnProjectOpened: func(ctx context.Context) {
-			a.Linked.Invalidate()
-			a.Presence.ClearOnProjectSwitch(history.MCPFromContext(ctx) != nil)
+			p.Linked.Invalidate()
+			p.Presence.ClearOnProjectSwitch(history.MCPFromContext(ctx) != nil)
 		},
 		Broadcast: func(source string) {
-			a.publishSnapshotLocked()
-			a.SSE.BroadcastState(source, a.state)
+			p.publishSnapshotLocked()
+			a.SSE.BroadcastState(source, p.state)
 		},
 		BroadcastPatch: func(source string, ids []string, baseVersion int) {
-			a.publishSnapshotLocked()
-			a.SSE.BroadcastPatch(source, a.state, ids, baseVersion)
+			p.publishSnapshotLocked()
+			a.SSE.BroadcastPatch(source, p.state, ids, baseVersion)
 		},
 		SendEvent: a.SSE.SendEvent,
 		SendHistory: func() {
-			a.History.SendHistory()
+			p.History.SendHistory()
 		},
 		SendActivity: func(immediate bool) {
-			a.History.SendActivity(immediate)
+			p.History.SendActivity(immediate)
 		},
 	})
 
-	a.History = history.NewManager(history.Deps{
-		GetState:             getState,
-		GetStateSnapshot:     a.PublishedState,
-		GetWorkspaceProjects: a.Projects.GetWorkspaceProjects,
-		ProjectColors:        DefaultProjectColors,
-		IsPage:               isPage,
-		SafePageOf:           safePageOf,
-		GetMCPStore:          history.MCPFromContext,
-		GetPresenceSize: func() int {
-			return a.Presence.PresenceCount()
-		},
-		DeleteAgentCursor: func(agentID string) bool {
-			return a.Presence.DeleteAgentCursor(agentID)
-		},
-		EmitPresence: func(includeNodes bool) {
-			a.Presence.EmitPresence(includeNodes)
-		},
-		TouchPresenceCtx: func(ctx context.Context, ids []string, verb, label string) {
-			a.Presence.Touch(ctx, ids, verb, label)
-		},
-		RepoOf: func(id string) *checkpoint.Repo {
-			repo, _ := a.Projects.RepoOf(id)
-			return repo
-		},
-		HistoryLogFile: func(id string) string {
-			p, _ := a.Projects.HistoryLogFile(id)
-			return p
-		},
-		LegacyCheckpointFile: func(id string) string {
-			p, _ := a.Projects.LegacyCheckpointFile(id)
-			return p
-		},
-		PersistThrottleMs: persistMs,
-		SessionsOf:        a.Projects.SessionsOf,
-		SortedSessionsOf:  a.Projects.SortedSessionsOf,
-		StoredSessions:    a.Projects.StoredSessions,
-		CacheSessions:     a.Projects.CacheSessions,
-		DeleteCachedSessions: func(id string) {
-			a.Projects.DeleteCachedSessions(id)
-		},
-		SaveSessions: func(id string, list []types.ActivitySession) {
-			_ = a.Projects.SaveSessions(id, list)
-		},
-		ScheduleLogAppend: func(id string, entry map[string]any) {
-			_ = a.Projects.ScheduleLogAppend(id, entry)
-		},
-		QueueDisk:    a.Projects.QueueDisk,
-		WriteAtomic:  projects.WriteAtomic,
-		FlushWrites:  a.Projects.FlushWrites,
-		LayerCountOf: projects.LayerCountOf,
-		// History publishes the snapshot itself (Publish, before Persist), so these two don't re-clone it.
-		Persist: func(touchUpdatedAt bool) { a.Projects.Persist(touchUpdatedAt) },
-		Publish: a.publishPatchLocked,
-		BroadcastPatch: func(source string, ids []string, baseVersion int) {
-			a.SSE.BroadcastPatch(source, a.state, ids, baseVersion)
-		},
-		BroadcastPatchChanges: func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged bool) {
-			a.SSE.BroadcastPatchChanges(source, a.state, ids, baseVersion, rootCssChanged, componentsChanged)
-		},
-		SendEvent: a.SSE.SendEvent,
-		OpenProject: func(ctx context.Context, id, source string) (*types.Doc, error) {
-			return a.Projects.OpenProject(ctx, id, source)
-		},
-	})
-
-	a.Presence = presence.New(presence.Deps{
-		GetState: a.PublishedState,
-		IsPage: func(id string) bool {
-			doc := a.PublishedState()
-			return doc != nil && slices.Contains(doc.Pages, id)
-		},
-		GetMCPStore:          history.MCPFromContext,
-		ProjectList:          func() any { return a.Projects.ProjectList() },
-		ClearLiveMCPSessions: a.History.ClearLiveMCPSessions,
-		SendEvent:            a.SSE.SendEvent,
-	})
-
-	a.DesignSystem = designsystem.New(designsystem.Deps{
-		GetState:        getState,
-		TouchNode:       a.History.TouchNode,
-		TouchIcons:      a.History.TouchIcons,
-		TouchComponents: a.History.TouchComponents,
-		Mutate: func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
-			var out any
-			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
-				res, err := fn(s)
-				out = res
-				return err
-			}, editMetaFromMap(meta))
-			return out, err
-		},
-		FlushWrites: func(context.Context) error {
-			return a.Projects.FlushWrites()
-		},
-		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
-			return a.Projects.ReadProject(id)
-		},
-	})
-
-	a.Components = components.New(components.Deps{
-		GetState:             getState,
-		PeekNodes:            a.History.PeekNodes,
-		TouchNode:            a.History.TouchNode,
-		GetNode:              a.getNodeLocked,
-		IsPage:               isPage,
-		SafePageOf:           safePageOf,
-		NestError:            a.nestErrorLocked,
-		InsertChild:          a.insertChildLocked,
-		NextArtboardPosition: a.nextArtboardPositionTupleLocked,
-		DefinedClasses:       a.DesignSystem.DefinedClasses,
-		Mutate: func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
-			var out any
-			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
-				res, err := fn(s)
-				out = res
-				return err
-			}, editMetaFromMap(meta))
-			return out, err
-		},
-		SpecTag: specTag,
-	})
-
-	a.Comments = comments.New(comments.Deps{
-		GetState: getState,
-		GetHistory: func() ([]comments.TimelineSummary, int) {
-			hs := a.History.GetHistoryState()
-			out := make([]comments.TimelineSummary, len(hs.Timeline))
-			for i, e := range hs.Timeline {
-				out[i] = comments.TimelineSummary{
-					ID:      e.ID,
-					Source:  e.Source,
-					Label:   e.Label,
-					NodeIDs: e.NodeIDs,
-				}
-			}
-			return out, hs.Cursor
-		},
-		GetNode:   a.getNodeLocked,
-		IsPage:    isPage,
-		PageOf:    a.safeOrErrPageOfLocked,
-		Persist:   persistFn,
-		SendEvent: a.SSE.SendEvent,
-	})
-
-	a.Export = export.New(export.Deps{
-		GetState:    getState,
-		GetSnapshot: a.PublishedState,
-		GetFonts:    func() *fonts.FontLibrary { return a.Fonts },
-		GetFontsRev: func() int { return int(a.fontsRev.Load()) },
-		PublicURL:   cfg.PublicURL,
-		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
-			return a.Projects.ReadProject(id)
-		},
-		DataDir: cfg.DataDir,
-	})
-	a.Preview = preview.New(a.Export)
+	p.wireServices(helpers)
 	// Checkpoint commits carry readable HTML screens, CSS and a README next to the design data, so a project
 	// pushed to GitHub reads like a project. If the export fails, the commit just has the design data.
 	a.Projects.SetReadableFiles(func(cp types.Checkpoint, snap checkpoint.Snapshot) []checkpoint.File {
@@ -407,7 +231,7 @@ func New(cfg Config) (*App, error) {
 			ID: snap.ID, Name: snap.Name, Pages: snap.Pages, RootID: snap.RootID, Nodes: snap.Nodes,
 			RootCss: snap.RootCss, Icons: snap.Icons, Components: snap.Components,
 		}
-		entries, err := a.Export.RepoFiles(doc)
+		entries, err := p.Export.RepoFiles(doc)
 		if err != nil {
 			return nil
 		}
@@ -558,25 +382,25 @@ func (a *App) Shutdown(context.Context) error {
 }
 
 // PublishedState returns an immutable deep snapshot of the active document safe for concurrent reads.
-func (a *App) PublishedState() *types.Doc {
+func (a *Project) PublishedState() *types.Doc {
 	return a.publishedState.Load()
 }
 
 // StateSnapshot returns an independent deep clone of the current document under docMu.
-func (a *App) StateSnapshot() *types.Doc {
+func (a *Project) StateSnapshot() *types.Doc {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return cloneDoc(a.state)
 }
 
 // WithDoc executes fn while holding the exclusive document lock.
-func (a *App) WithDoc(ctx context.Context, fn func(doc *types.Doc) error) error {
+func (a *Project) WithDoc(ctx context.Context, fn func(doc *types.Doc) error) error {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return fn(a.state)
 }
 
-func (a *App) publishSnapshotLocked() {
+func (a *Project) publishSnapshotLocked() {
 	if a.state == nil {
 		a.publishedState.Store(nil)
 		return
@@ -635,7 +459,7 @@ func cloneComments(in []types.Comment) []types.Comment {
 // deep-cloning the whole document: published snapshots are immutable, so the new one shares every unchanged
 // layer (and unchanged rootCss / icons / components) with the previous one and clones only what the step
 // changed. A nil patch, or a previous snapshot of another project, falls back to a full clone.
-func (a *App) publishPatchLocked(p *types.Patch) {
+func (a *Project) publishPatchLocked(p *types.Patch) {
 	prev := a.publishedState.Load()
 	st := a.state
 	if p == nil || prev == nil || st == nil || prev.ID != st.ID {
@@ -910,7 +734,7 @@ func (a *App) RemoveAsset(id string) (types.Asset, error) {
 
 // MeasureInTab asks any connected editor tab SSE clients to return computed styles for artboardID/nodeIDs.
 // Returns nil without error if disabled, no editor clients are connected, or the tab times out.
-func (a *App) MeasureInTab(ctx context.Context, artboardID string, nodeIDs, properties []string) map[string]any {
+func (a *Project) MeasureInTab(ctx context.Context, artboardID string, nodeIDs, properties []string) map[string]any {
 	return a.askTab(ctx, "measure", artboardID, time.Duration(a.cfg.TabMeasureMs)*time.Millisecond, map[string]any{
 		"nodeIds":    nodeIDs,
 		"properties": properties,
@@ -923,7 +747,7 @@ const tabAuditTimeout = 5 * time.Second
 // AuditInTab runs the DOM audit (audit.BuildDomAuditFunction) in a connected editor tab, which answers only when
 // its canvas shows exactly the published document at the artboard's own width. Used when headless rendering is
 // unavailable. Returns nil if disabled, no editor tab is connected, none can answer, or they time out.
-func (a *App) AuditInTab(ctx context.Context, opts audit.DomAuditOptions) map[string]any {
+func (a *Project) AuditInTab(ctx context.Context, opts audit.DomAuditOptions) map[string]any {
 	if a.cfg.TabMeasureMs <= 0 {
 		return nil
 	}
@@ -934,7 +758,7 @@ func (a *App) AuditInTab(ctx context.Context, opts audit.DomAuditOptions) map[st
 }
 
 // askTab sends an SSE event to every editor tab and waits for the first usable answer (see AnswerTabMeasure).
-func (a *App) askTab(ctx context.Context, event, artboardID string, timeout time.Duration, fields map[string]any) map[string]any {
+func (a *Project) askTab(ctx context.Context, event, artboardID string, timeout time.Duration, fields map[string]any) map[string]any {
 	waiting := a.SSE.EditorCount()
 	if timeout <= 0 || waiting == 0 {
 		return nil
@@ -977,7 +801,7 @@ func (a *App) askTab(ctx context.Context, event, artboardID string, timeout time
 	}
 }
 
-func (a *App) resolveTabMeasure(id string, result map[string]any) {
+func (a *Project) resolveTabMeasure(id string, result map[string]any) {
 	a.tabMu.Lock()
 	w, ok := a.tabMeasures[id]
 	if !ok || w.done {
@@ -996,7 +820,7 @@ func (a *App) resolveTabMeasure(id string, result map[string]any) {
 
 // AnswerTabMeasure delivers a measurement response from an editor tab.
 // Returns false if the measurement request already timed out or finished.
-func (a *App) AnswerTabMeasure(id string, version int, result map[string]any) bool {
+func (a *Project) AnswerTabMeasure(id string, version int, result map[string]any) bool {
 	doc := a.PublishedState()
 	currentVersion := 0
 	if doc != nil {
@@ -1076,119 +900,119 @@ func (a *App) DeleteProject(ctx context.Context, id, source string) (string, err
 }
 
 // StepHistory steps undo/redo under the document lock.
-func (a *App) StepHistory(ctx context.Context, source, direction string) bool {
+func (a *Project) StepHistory(ctx context.Context, source, direction string) bool {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.StepHistory(source, direction)
 }
 
 // AgentHistoryStep performs an MCP agent-scoped undo or redo under the document lock.
-func (a *App) AgentHistoryStep(ctx context.Context, direction string, includeUserEdits, includeOtherAgentsEdits bool) (history.AgentStepResult, error) {
+func (a *Project) AgentHistoryStep(ctx context.Context, direction string, includeUserEdits, includeOtherAgentsEdits bool) (history.AgentStepResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.AgentHistoryStep(ctx, direction, includeUserEdits, includeOtherAgentsEdits)
 }
 
 // JumpHistory jumps to a timeline index under the document lock.
-func (a *App) JumpHistory(ctx context.Context, source string, targetIndex int) (history.JumpResult, error) {
+func (a *Project) JumpHistory(ctx context.Context, source string, targetIndex int) (history.JumpResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.JumpHistory(source, targetIndex)
 }
 
 // UndoLastAgentRun reverts the last agent session run under the document lock.
-func (a *App) UndoLastAgentRun(ctx context.Context, source string) history.UndoLastRunResult {
+func (a *Project) UndoLastAgentRun(ctx context.Context, source string) history.UndoLastRunResult {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.UndoLastAgentRun(source)
 }
 
 // RestoreCheckpoint restores a checkpoint for UI/API under the document lock.
-func (a *App) RestoreCheckpoint(ctx context.Context, id, source string) (history.CheckpointRef, error) {
+func (a *Project) RestoreCheckpoint(ctx context.Context, id, source string) (history.CheckpointRef, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.RestoreCheckpointByID(ctx, id, source)
 }
 
 // RestoreCheckpointForMCP restores a checkpoint for MCP with conflict guard under the document lock.
-func (a *App) RestoreCheckpointForMCP(ctx context.Context, id string, force bool) (history.CheckpointRef, error) {
+func (a *Project) RestoreCheckpointForMCP(ctx context.Context, id string, force bool) (history.CheckpointRef, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.RestoreCheckpointForMCP(ctx, id, force)
 }
 
 // RevertActivitySession reverts an activity session under the document lock.
-func (a *App) RevertActivitySession(ctx context.Context, sid, mode string, force bool, source string) (history.SessionRevertResult, error) {
+func (a *Project) RevertActivitySession(ctx context.Context, sid, mode string, force bool, source string) (history.SessionRevertResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.RevertActivitySession(ctx, sid, mode, force, source)
 }
 
 // UpdateRootCss updates Root CSS tokens and rules under the document lock.
-func (a *App) UpdateRootCss(ctx context.Context, opts designsystem.UpdateRootCssOptions, source string) (map[string]any, error) {
+func (a *Project) UpdateRootCss(ctx context.Context, opts designsystem.UpdateRootCssOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.UpdateRootCss(ctx, opts, source)
 }
 
 // ImportRootCss imports Root CSS (and optional icons/components) from another project under the document lock.
-func (a *App) ImportRootCss(ctx context.Context, opts designsystem.ImportRootCssOptions, source string) (map[string]any, error) {
+func (a *Project) ImportRootCss(ctx context.Context, opts designsystem.ImportRootCssOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.ImportRootCss(ctx, opts, source)
 }
 
 // ApplyDesignTokens imports W3C design tokens into Root CSS under the document lock.
-func (a *App) ApplyDesignTokens(ctx context.Context, opts designsystem.ApplyDesignTokensOptions, source string) (map[string]any, error) {
+func (a *Project) ApplyDesignTokens(ctx context.Context, opts designsystem.ApplyDesignTokensOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.ApplyDesignTokens(ctx, opts, source)
 }
 
 // RegisterIcons adds or updates SVG icons under the document lock.
-func (a *App) RegisterIcons(ctx context.Context, opts designsystem.RegisterIconsOptions, source string) (map[string]any, error) {
+func (a *Project) RegisterIcons(ctx context.Context, opts designsystem.RegisterIconsOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.RegisterIcons(ctx, opts, source)
 }
 
 // DeleteIcon removes an SVG icon under the document lock.
-func (a *App) DeleteIcon(ctx context.Context, name, source string) (map[string]any, error) {
+func (a *Project) DeleteIcon(ctx context.Context, name, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.DeleteIcon(ctx, name, source)
 }
 
 // CreateComponent creates or updates a reusable component under the document lock.
-func (a *App) CreateComponent(ctx context.Context, opts components.CreateOptions, source string) (components.CreateResult, error) {
+func (a *Project) CreateComponent(ctx context.Context, opts components.CreateOptions, source string) (components.CreateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Components.Create(ctx, opts, source)
 }
 
 // InstantiateComponent instantiates a component under the document lock.
-func (a *App) InstantiateComponent(ctx context.Context, opts components.InstantiateOptions, source string) (components.InstantiateResult, error) {
+func (a *Project) InstantiateComponent(ctx context.Context, opts components.InstantiateOptions, source string) (components.InstantiateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Components.Instantiate(ctx, opts, source)
 }
 
 // UpdateComponent updates a component template and propagates changes to instances under the document lock.
-func (a *App) UpdateComponent(ctx context.Context, opts components.UpdateOptions, source string) (components.UpdateResult, error) {
+func (a *Project) UpdateComponent(ctx context.Context, opts components.UpdateOptions, source string) (components.UpdateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Components.Update(ctx, opts, source)
 }
 
 // RemoveComponent deletes a component definition under the document lock.
-func (a *App) RemoveComponent(ctx context.Context, opts components.RemoveOptions, source string) (components.RemoveResult, error) {
+func (a *Project) RemoveComponent(ctx context.Context, opts components.RemoveOptions, source string) (components.RemoveResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Components.Remove(ctx, opts, source)
 }
 
 // Selection returns the UI selection filtered to layers still present in the open project.
-func (a *App) Selection() presence.UISelection {
+func (a *Project) Selection() presence.UISelection {
 	sel := a.Presence.GetUISelection()
 	doc := a.PublishedState()
 	if doc == nil {
@@ -1206,7 +1030,7 @@ func (a *App) Selection() presence.UISelection {
 }
 
 // FocusNodes focuses node IDs in the editor UI, switching pages if the first node is on another page.
-func (a *App) FocusNodes(ctx context.Context, ids []string, zoom bool) error {
+func (a *Project) FocusNodes(ctx context.Context, ids []string, zoom bool) error {
 	if len(ids) == 0 {
 		a.SSE.SendEvent("focus", map[string]any{"ids": []string{}, "zoom": false})
 		return nil
@@ -1233,7 +1057,7 @@ func (a *App) FocusNodes(ctx context.Context, ids []string, zoom bool) error {
 }
 
 // LastHistoryID returns the most recent timeline entry ID, or nil when empty.
-func (a *App) LastHistoryID() *string {
+func (a *Project) LastHistoryID() *string {
 	hs := a.History.GetHistoryState()
 	if len(hs.Timeline) == 0 {
 		return nil
@@ -1243,63 +1067,63 @@ func (a *App) LastHistoryID() *string {
 }
 
 // ExportCode renders a node/page as standalone "jsx" or "html" under docMu.
-func (a *App) ExportCode(format, nodeID string) (string, error) {
+func (a *Project) ExportCode(format, nodeID string) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Export.ExportCode(format, nodeID)
 }
 
 // OpenCommentCount returns the number of agent-visible unresolved comments.
-func (a *App) OpenCommentCount() int {
+func (a *Project) OpenCommentCount() int {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.OpenCommentCount()
 }
 
 // MCPGetComments lists reviewer comments for MCP under docMu.
-func (a *App) MCPGetComments(opts comments.MCPGetCommentsOptions) []map[string]any {
+func (a *Project) MCPGetComments(opts comments.MCPGetCommentsOptions) []map[string]any {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.MCPGetComments(opts)
 }
 
 // ReplyComment appends a reply to a comment thread under docMu.
-func (a *App) ReplyComment(id string, opts comments.ReplyOptions) (comments.ReplyResult, error) {
+func (a *Project) ReplyComment(id string, opts comments.ReplyOptions) (comments.ReplyResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.ReplyComment(id, opts)
 }
 
 // UpdateComment updates comment thread status/visibility under docMu.
-func (a *App) UpdateComment(id string, opts comments.UpdateOptions) (types.Comment, error) {
+func (a *Project) UpdateComment(id string, opts comments.UpdateOptions) (types.Comment, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.UpdateComment(id, opts)
 }
 
 // ListComments lists comments under docMu.
-func (a *App) ListComments(opts comments.ListOptions) []types.Comment {
+func (a *Project) ListComments(opts comments.ListOptions) []types.Comment {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.ListComments(opts)
 }
 
 // AddComment attaches a new comment thread under docMu.
-func (a *App) AddComment(opts comments.AddCommentOptions) (types.Comment, error) {
+func (a *Project) AddComment(opts comments.AddCommentOptions) (types.Comment, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.AddComment(opts)
 }
 
 // DeleteComment removes a comment thread under docMu.
-func (a *App) DeleteComment(id string) error {
+func (a *Project) DeleteComment(id string) error {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.Comments.DeleteComment(id)
 }
 
 // MCPReplyComment enforces agent visibility and replies to a comment thread under docMu.
-func (a *App) MCPReplyComment(ctx context.Context, id, text string, linkStep, reopen bool) (comments.ReplyResult, error) {
+func (a *Project) MCPReplyComment(ctx context.Context, id, text string, linkStep, reopen bool) (comments.ReplyResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	if _, err := a.Comments.AgentVisibleComment(id); err != nil {
@@ -1322,29 +1146,29 @@ func (a *App) MCPReplyComment(ctx context.Context, id, text string, linkStep, re
 }
 
 // SaveCheckpoint creates and commits a named checkpoint under docMu.
-func (a *App) SaveCheckpoint(name string, auto bool, kind string) types.Checkpoint {
+func (a *Project) SaveCheckpoint(name string, auto bool, kind string) types.Checkpoint {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.CreateCheckpoint(name, auto, kind)
 }
 
 // GitStatus returns remote sync status, branch, and checkpoint count.
-func (a *App) GitStatus() (history.GitStatusResponse, error) {
+func (a *Project) GitStatus() (history.GitStatusResponse, error) {
 	return a.History.GitStatus()
 }
 
 // GitPush pushes checkpoints to the active project's connected git remote.
-func (a *App) GitPush(ctx context.Context) (checkpoint.PushResult, error) {
+func (a *Project) GitPush(ctx context.Context) (checkpoint.PushResult, error) {
 	return a.History.GitPush(ctx)
 }
 
 // GitPull pulls checkpoints from the active project's connected git remote.
-func (a *App) GitPull(ctx context.Context) (history.GitPullResponse, error) {
+func (a *Project) GitPull(ctx context.Context) (history.GitPullResponse, error) {
 	return a.History.GitPull(ctx)
 }
 
 // LinkedSiblings returns the IDs of all other linked artboards sharing artboardID's group.
-func (a *App) LinkedSiblings(doc *types.Doc, artboardID string) []string {
+func (a *Project) LinkedSiblings(doc *types.Doc, artboardID string) []string {
 	if doc == nil {
 		return nil
 	}
@@ -1376,7 +1200,7 @@ func (a *App) ProjectPreview(id string) (projects.PreviewData, error) {
 }
 
 // ReplaceState validates raw project JSON via NormalizeProject and replaces pages/rootId/nodes atomically.
-func (a *App) ReplaceState(ctx context.Context, raw map[string]any, source string, rawJSON ...[]byte) (*types.Doc, error) {
+func (a *Project) ReplaceState(ctx context.Context, raw map[string]any, source string, rawJSON ...[]byte) (*types.Doc, error) {
 	if source == "" {
 		source = "api"
 	}
@@ -1419,7 +1243,7 @@ func (a *App) ReplaceState(ctx context.Context, raw map[string]any, source strin
 }
 
 // PreviewFrameHTML builds /preview/:id/frame HTML under docMu.
-func (a *App) PreviewFrameHTML(id string, fill bool) (string, error) {
+func (a *Project) PreviewFrameHTML(id string, fill bool) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	ab, err := a.artboardOfLocked(id)
@@ -1434,7 +1258,7 @@ func (a *App) PreviewFrameHTML(id string, fill bool) (string, error) {
 }
 
 // PreviewShellHTML builds /preview/:id shell HTML under docMu.
-func (a *App) PreviewShellHTML(id string) (string, error) {
+func (a *Project) PreviewShellHTML(id string) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	ab, err := a.artboardOfLocked(id)
@@ -1457,7 +1281,7 @@ func (a *App) PreviewShellHTML(id string) (string, error) {
 }
 
 // RenderPageHTML builds /render/:id HTML for headless Chromium capture under docMu.
-func (a *App) RenderPageHTML(id string, width *int) (string, error) {
+func (a *Project) RenderPageHTML(id string, width *int) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	ab, err := a.artboardOfLocked(id)
@@ -1470,7 +1294,7 @@ func (a *App) RenderPageHTML(id string, width *int) (string, error) {
 // ExportProjectZIP builds the project ZIP archive from the published snapshot (or, for another project,
 // from disk) without holding docMu: an export of a large project with many assets no longer stalls every
 // edit and MCP call while it zips.
-func (a *App) ExportProjectZIP(ctx context.Context, projectID, format string) (export.ZipResult, error) {
+func (a *Project) ExportProjectZIP(ctx context.Context, projectID, format string) (export.ZipResult, error) {
 	if projectID == "" {
 		if doc := a.PublishedState(); doc != nil {
 			projectID = doc.ID
@@ -1490,56 +1314,56 @@ func (a *App) AddAssetUpload(opts assets.AddUploadOptions) (types.Asset, error) 
 }
 
 // HistoryPayload returns the GET /api/history payload safely under docMu.
-func (a *App) HistoryPayload() types.HistoryState {
+func (a *Project) HistoryPayload() types.HistoryState {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.HistoryPayload()
 }
 
 // FindHistoryIndex locates an entry index by ID under docMu.
-func (a *App) FindHistoryIndex(id string) int {
+func (a *Project) FindHistoryIndex(id string) int {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.FindHistoryIndex(id)
 }
 
 // SearchHistory queries persistent history entries under docMu.
-func (a *App) SearchHistory(opts history.SearchHistoryOpts) (history.SearchHistoryResult, error) {
+func (a *Project) SearchHistory(opts history.SearchHistoryOpts) (history.SearchHistoryResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.SearchHistory(opts)
 }
 
 // PublicCheckpoints returns the public checkpoint list under docMu.
-func (a *App) PublicCheckpoints(f history.CheckpointFilter) []types.Checkpoint {
+func (a *Project) PublicCheckpoints(f history.CheckpointFilter) []types.Checkpoint {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.PublicCheckpoints(f)
 }
 
 // AllActivitySessions returns workspace-wide recent sessions under docMu.
-func (a *App) AllActivitySessions() []types.ActivitySession {
+func (a *Project) AllActivitySessions() []types.ActivitySession {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.AllActivitySessions()
 }
 
 // GitConnect updates the active project's remote config under docMu.
-func (a *App) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, error) {
+func (a *Project) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.GitConnect(p)
 }
 
 // GitDisconnect removes the active project's remote config under docMu.
-func (a *App) GitDisconnect() (types.RemoteStatus, error) {
+func (a *Project) GitDisconnect() (types.RemoteStatus, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.History.GitDisconnect()
 }
 
 // SetUISelectionFiltered filters ids to existing nodes (max 200) and updates Presence UI selection.
-func (a *App) SetUISelectionFiltered(ids []string) presence.UISelection {
+func (a *Project) SetUISelectionFiltered(ids []string) presence.UISelection {
 	doc := a.PublishedState()
 	filtered := make([]string, 0, min(len(ids), 200))
 	if doc != nil {
@@ -1556,22 +1380,244 @@ func (a *App) SetUISelectionFiltered(ids []string) presence.UISelection {
 }
 
 // GetRootCss returns the active project's root CSS payload under docMu.
-func (a *App) GetRootCss(opts designsystem.GetRootCssOptions) (map[string]any, error) {
+func (a *Project) GetRootCss(opts designsystem.GetRootCssOptions) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.GetRootCss(opts, a.state)
 }
 
 // ListIcons returns the active project's registered icons under docMu.
-func (a *App) ListIcons() []designsystem.IconSummary {
+func (a *Project) ListIcons() []designsystem.IconSummary {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return a.DesignSystem.ListIcons(a.state)
 }
 
 // ExportDesignTokens exports W3C design tokens for the active project under docMu.
-func (a *App) ExportDesignTokens() map[string]any {
+func (a *Project) ExportDesignTokens() map[string]any {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 	return designtokens.ExportDesignTokens(a.state)
+}
+
+// newProject makes an empty project of workspace a; wireServices then builds its services once the
+// workspace's project store exists.
+func (a *App) newProject() *Project {
+	return &Project{
+		App:           a,
+		Linked:        linked.NewIndex(),
+		ContentHasher: cache.NewArtboardContentHasher(),
+		AuditCache:    cache.NewAuditCache[map[string]any](32, nil),
+		tabMeasures:   map[string]*tabMeasureWaiter{},
+	}
+}
+
+// docFuncs are the document accessors a project hands its services. The doc-state callbacks are called while
+// docMu is held, whereas background timer callbacks read PublishedState().
+type docFuncs struct {
+	getState   func() *types.Doc
+	setState   func(doc *types.Doc)
+	isPage     func(id string) bool
+	safePageOf func(id string) string
+	persist    func(touchUpdatedAt bool)
+}
+
+func (p *Project) docHelpers() docFuncs {
+	a := p
+	h := docFuncs{}
+	h.getState = func() *types.Doc { return a.state }
+	h.setState = func(doc *types.Doc) {
+		a.state = doc
+		a.publishSnapshotLocked()
+	}
+	h.isPage = func(id string) bool {
+		return a.state != nil && slices.Contains(a.state.Pages, id)
+	}
+	h.safePageOf = func(id string) string {
+		if a.state == nil {
+			return ""
+		}
+		nodes := a.History.PeekNodes()
+		if nodes == nil {
+			nodes = a.state.Nodes
+		}
+		n := nodes[id]
+		for n != nil && n.ParentID != nil && nodes[*n.ParentID] != nil {
+			n = nodes[*n.ParentID]
+		}
+		if n != nil && h.isPage(n.ID) {
+			return n.ID
+		}
+		return ""
+	}
+	h.persist = func(touchUpdatedAt bool) {
+		a.publishSnapshotLocked()
+		a.Projects.Persist(touchUpdatedAt)
+	}
+
+	return h
+}
+
+// wireServices builds the project's history, presence, comments, design system, components and export.
+func (p *Project) wireServices(h docFuncs) {
+	a := p
+	cfg := a.cfg
+	persistMs := cfg.PersistThrottleMs
+	getState, isPage, safePageOf, persistFn := h.getState, h.isPage, h.safePageOf, h.persist
+	a.History = history.NewManager(history.Deps{
+		GetState:             getState,
+		GetStateSnapshot:     a.PublishedState,
+		GetWorkspaceProjects: a.Projects.GetWorkspaceProjects,
+		ProjectColors:        DefaultProjectColors,
+		IsPage:               isPage,
+		SafePageOf:           safePageOf,
+		GetMCPStore:          history.MCPFromContext,
+		GetPresenceSize: func() int {
+			return a.Presence.PresenceCount()
+		},
+		DeleteAgentCursor: func(agentID string) bool {
+			return a.Presence.DeleteAgentCursor(agentID)
+		},
+		EmitPresence: func(includeNodes bool) {
+			a.Presence.EmitPresence(includeNodes)
+		},
+		TouchPresenceCtx: func(ctx context.Context, ids []string, verb, label string) {
+			a.Presence.Touch(ctx, ids, verb, label)
+		},
+		RepoOf: func(id string) *checkpoint.Repo {
+			repo, _ := a.Projects.RepoOf(id)
+			return repo
+		},
+		HistoryLogFile: func(id string) string {
+			p, _ := a.Projects.HistoryLogFile(id)
+			return p
+		},
+		LegacyCheckpointFile: func(id string) string {
+			p, _ := a.Projects.LegacyCheckpointFile(id)
+			return p
+		},
+		PersistThrottleMs: persistMs,
+		SessionsOf:        a.Projects.SessionsOf,
+		SortedSessionsOf:  a.Projects.SortedSessionsOf,
+		StoredSessions:    a.Projects.StoredSessions,
+		CacheSessions:     a.Projects.CacheSessions,
+		DeleteCachedSessions: func(id string) {
+			a.Projects.DeleteCachedSessions(id)
+		},
+		SaveSessions: func(id string, list []types.ActivitySession) {
+			_ = a.Projects.SaveSessions(id, list)
+		},
+		ScheduleLogAppend: func(id string, entry map[string]any) {
+			_ = a.Projects.ScheduleLogAppend(id, entry)
+		},
+		QueueDisk:    a.Projects.QueueDisk,
+		WriteAtomic:  projects.WriteAtomic,
+		FlushWrites:  a.Projects.FlushWrites,
+		LayerCountOf: projects.LayerCountOf,
+		// History publishes the snapshot itself (Publish, before Persist), so these two don't re-clone it.
+		Persist: func(touchUpdatedAt bool) { a.Projects.Persist(touchUpdatedAt) },
+		Publish: a.publishPatchLocked,
+		BroadcastPatch: func(source string, ids []string, baseVersion int) {
+			a.SSE.BroadcastPatch(source, a.state, ids, baseVersion)
+		},
+		BroadcastPatchChanges: func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged bool) {
+			a.SSE.BroadcastPatchChanges(source, a.state, ids, baseVersion, rootCssChanged, componentsChanged)
+		},
+		SendEvent: a.SSE.SendEvent,
+		OpenProject: func(ctx context.Context, id, source string) (*types.Doc, error) {
+			return a.Projects.OpenProject(ctx, id, source)
+		},
+	})
+
+	a.Presence = presence.New(presence.Deps{
+		GetState: a.PublishedState,
+		IsPage: func(id string) bool {
+			doc := a.PublishedState()
+			return doc != nil && slices.Contains(doc.Pages, id)
+		},
+		GetMCPStore:          history.MCPFromContext,
+		ProjectList:          func() any { return a.Projects.ProjectList() },
+		ClearLiveMCPSessions: a.History.ClearLiveMCPSessions,
+		SendEvent:            a.SSE.SendEvent,
+	})
+
+	a.DesignSystem = designsystem.New(designsystem.Deps{
+		GetState:        getState,
+		TouchNode:       a.History.TouchNode,
+		TouchIcons:      a.History.TouchIcons,
+		TouchComponents: a.History.TouchComponents,
+		Mutate: func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
+			var out any
+			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
+				res, err := fn(s)
+				out = res
+				return err
+			}, editMetaFromMap(meta))
+			return out, err
+		},
+		FlushWrites: func(context.Context) error {
+			return a.Projects.FlushWrites()
+		},
+		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
+			return a.Projects.ReadProject(id)
+		},
+	})
+
+	a.Components = components.New(components.Deps{
+		GetState:             getState,
+		PeekNodes:            a.History.PeekNodes,
+		TouchNode:            a.History.TouchNode,
+		GetNode:              a.getNodeLocked,
+		IsPage:               isPage,
+		SafePageOf:           safePageOf,
+		NestError:            a.nestErrorLocked,
+		InsertChild:          a.insertChildLocked,
+		NextArtboardPosition: a.nextArtboardPositionTupleLocked,
+		DefinedClasses:       a.DesignSystem.DefinedClasses,
+		Mutate: func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
+			var out any
+			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
+				res, err := fn(s)
+				out = res
+				return err
+			}, editMetaFromMap(meta))
+			return out, err
+		},
+		SpecTag: specTag,
+	})
+
+	a.Comments = comments.New(comments.Deps{
+		GetState: getState,
+		GetHistory: func() ([]comments.TimelineSummary, int) {
+			hs := a.History.GetHistoryState()
+			out := make([]comments.TimelineSummary, len(hs.Timeline))
+			for i, e := range hs.Timeline {
+				out[i] = comments.TimelineSummary{
+					ID:      e.ID,
+					Source:  e.Source,
+					Label:   e.Label,
+					NodeIDs: e.NodeIDs,
+				}
+			}
+			return out, hs.Cursor
+		},
+		GetNode:   a.getNodeLocked,
+		IsPage:    isPage,
+		PageOf:    a.safeOrErrPageOfLocked,
+		Persist:   persistFn,
+		SendEvent: a.SSE.SendEvent,
+	})
+
+	a.Export = export.New(export.Deps{
+		GetState:    getState,
+		GetSnapshot: a.PublishedState,
+		GetFonts:    func() *fonts.FontLibrary { return a.Fonts },
+		GetFontsRev: func() int { return int(a.fontsRev.Load()) },
+		PublicURL:   cfg.PublicURL,
+		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
+			return a.Projects.ReadProject(id)
+		},
+		DataDir: cfg.DataDir,
+	})
+	a.Preview = preview.New(a.Export)
 }
