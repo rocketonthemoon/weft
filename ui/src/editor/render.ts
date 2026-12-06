@@ -12,6 +12,9 @@ import { renderPages } from "./pages.ts";
 import { measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
 import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
 import { createCanvasCssCache } from "./css-cache.ts";
+import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
+import { clearVectorOverlay } from "./vector/canvas-utils.ts";
+import { syncVectorEditFromDoc } from "./vector/edit.ts";
 import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../lib/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
@@ -392,7 +395,7 @@ export function requestOverlay() {
 
 export function updateHoverBox() {
   hoverDirty = false;
-  const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
+  const hovEl = !ed.vectorEdit && ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
   placeBox($("#hover-box"), hovEl ? rectOnStage(hovEl) : null);
 }
 
@@ -575,7 +578,7 @@ export function updateOverlay() {
     const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y));
     return { x: x0, y: y0, w: Math.max(...rs.map((r) => r.x + r.w)) - x0, h: Math.max(...rs.map((r) => r.y + r.h)) - y0 };
   };
-  const selRect = multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl, stageRect) : null;
+  const selRect = ed.vectorEdit ? null : (multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl, stageRect) : null);
   let selSizeText: string | null = null;
   if (multiRects.length) selSizeText = `${ed.multi.length} layers`;
   else if (selEl) { const { w, h } = layoutSize(selEl); selSizeText = `${Math.round(w)} × ${Math.round(h)}`; }
@@ -583,7 +586,7 @@ export function updateOverlay() {
   const selNode = nodeOf(ed.sel);
   const onStage = selRect && selRect.x + selRect.w > 0 && selRect.x < stageW && selRect.y + selRect.h > 44 && selRect.y < stageH;
   const isMultiCtx = multiRects.length >= 2;
-  const showCtx = Boolean(onStage && (selNode || isMultiCtx) && !ed.busy && !ed.editingId && ed.tool === "select");
+  const showCtx = Boolean(onStage && (selNode || isMultiCtx) && !ed.busy && !ed.editingId && !ed.vectorEdit && ed.tool === "select");
   let ctx: OverlayCtx | null = null;
   if (showCtx) {
     const am = alignContextModel();
@@ -762,6 +765,9 @@ export function updateOverlay() {
   renderCommentPins(commentPlan);
   placeBox($("#hover-box"), hovRect);
   applyGuidesOverlay(guidesPlan);
+  if (ed.vectorEdit) syncVectorEditFromDoc();
+  else if (ed.tool === "pen" && isPenActive()) renderPenOverlay();
+  else if (!ed.busy) clearVectorOverlay();
 }
 
 export const ICONS = {

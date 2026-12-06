@@ -5,6 +5,9 @@ import { renderGuidesOverlay } from "./guides.ts";
 import { copyExport, openPreview, toggleFlex } from "./inspector.ts";
 import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTool, startEdit } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
+import { render } from "./render.ts";
+import { cancelPenSession, finishPenSession, isPenActive, undoPenLastPoint } from "./vector/pen.ts";
+import { enterVectorEdit, findEditableVectorTarget, handleVectorEditKeyDown } from "./vector/edit.ts";
 import { openProjectMenu, projectMenu } from "./projects.ts";
 import { cmdkEl, openCmdk } from "./cmdk.ts";
 import { dashEl, openDashboard } from "./dashboard.ts";
@@ -181,7 +184,17 @@ export function setup() {
     if (ed.followAgent && k === "escape") { e.preventDefault(); setFollowAgent(false, true); return; }
     // An open comment thread is in front of the layer: Delete / Backspace there must not delete the layer.
     if (!commentThreadEl.hidden && (k === "delete" || k === "backspace")) { e.preventDefault(); return; }
-    const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", t: "text", c: "comment" };
+    if (ed.tool === "pen" && isPenActive()) {
+      if (k === "enter") { e.preventDefault(); void finishPenSession(render); return; }
+      if (k === "escape") { e.preventDefault(); void finishPenSession(render).then(() => setTool("select")); return; }
+      if (k === "backspace" || k === "delete") { e.preventDefault(); undoPenLastPoint(); return; }
+    } else if ((ed.tool === "pen" || ed.tool === "pencil" || ed.tool === "ellipse" || ed.tool === "line") && k === "escape") {
+      e.preventDefault();
+      cancelPenSession();
+      return setTool("select");
+    }
+    if (ed.vectorEdit && handleVectorEditKeyDown(e)) return;
+    const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", o: "ellipse", l: "line", p: "pen", b: "pencil", t: "text", c: "comment" };
     if (!e.shiftKey && tools[k]) return setTool(tools[k]);
     const S = ed.S;
     if (!ed.sel || !S) return;
@@ -196,13 +209,20 @@ export function setup() {
       }
       return;
     }
-    if (!e.shiftKey && k === "p") return openPreview(ed.sel);
+    if (e.shiftKey && k === "p") { e.preventDefault(); return openPreview(ed.sel); }
     // The selected layer can be gone (an agent deleted it) before the deferred render clears the selection.
     const n = nodeOf(ed.sel);
     if (!n) { if (k === "escape") select(null); return; }
     if (k === "delete" || k === "backspace") { e.preventDefault(); return removeSelected(); }
     if (k === "escape" || (k === "enter" && e.shiftKey)) return select(n.parentId === S.rootId || !nodeOf(n.parentId) ? null : n.parentId);
-    if (k === "enter") { e.preventDefault(); if (isTextNode(ed.sel)) return startEdit(ed.sel); if (n.children[0]) select(n.children[0]); return; }
+    if (k === "enter") {
+      e.preventDefault();
+      if (isTextNode(ed.sel)) return startEdit(ed.sel);
+      const vt = findEditableVectorTarget(ed.sel);
+      if (vt && (n.tag !== "svg" || n.children.length === 1)) { enterVectorEdit(vt.shapeId); return; }
+      if (n.children[0]) select(n.children[0]);
+      return;
+    }
     if (arrows[k] && n.styles.position === "absolute") {
       e.preventDefault();
       nudge([ed.sel], arrows[k][0] * step, arrows[k][1] * step);

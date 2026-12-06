@@ -1,11 +1,20 @@
 // Pointer handling on the canvas: click to select, Shift/Ctrl/Cmd+click to add or remove a layer, drag a marquee to
-// select several, double-click to edit text, hover, comment placement, and the artboard labels.
+// select several, double-click to edit text or vector paths, hover, comment placement, and the artboard labels.
 import { ed } from "./state.ts";
 import { $, closestTo, tgt, commentThreadEl, elOf, isArtboard, isTextNode, selectedIds, stage } from "./core.ts";
 import { placeBox, rectOnStage, render, scheduleHoverBox } from "./render.ts";
 import { finishEdit, pathTo, pickTarget, previewSelection, select, selectMany, setTool, startEdit, toggleSelected } from "./selection.ts";
 import { startPan } from "./view.ts";
 import { startCreate } from "./draw.ts";
+import { handlePenDblClick, handlePenPointerDown, updatePenHover } from "./vector/pen.ts";
+import { startPencilDraw } from "./vector/pencil.ts";
+import {
+  enterVectorEdit,
+  findEditableVectorTarget,
+  handleVectorEditDblClick,
+  handleVectorEditPointerDown,
+  updateVectorEditHover,
+} from "./vector/edit.ts";
 import { closeCommentThread, openNewComment } from "./comments.ts";
 
 function releasePointer() {
@@ -93,6 +102,12 @@ export function setup() {
       return;
     }
     if ((ed.activeThreadId || ed.draftCommentNodeId) && !commentThreadEl.contains(tgt(e))) closeCommentThread();
+    if (ed.tool === "pen") { e.preventDefault(); return handlePenPointerDown(e, render); }
+    if (ed.tool === "pencil") { e.preventDefault(); return startPencilDraw(e, render); }
+    if (ed.vectorEdit) {
+      e.preventDefault();
+      if (handleVectorEditPointerDown(e)) return;
+    }
     if (ed.tool !== "select") { e.preventDefault(); return startCreate(e); }
     const hit = closestTo(e, "#world [data-node-id]");
     const target = hit?.dataset.nodeId ? pickTarget(hit.dataset.nodeId) : null;
@@ -106,6 +121,11 @@ export function setup() {
 
   stage.addEventListener("dblclick", (e) => {
     if (closestTo(e, "#stage-hud, #ctx-bar, #stage-pill")) return;
+    if (ed.tool === "pen") { e.preventDefault(); void handlePenDblClick(render); return; }
+    if (ed.vectorEdit) {
+      if (handleVectorEditDblClick(e)) { e.preventDefault(); }
+      return;
+    }
     if (ed.tool !== "select" || ed.editingId) return;
     const hit = closestTo(e, "#world [data-node-id]");
     if (!hit?.dataset.nodeId) return;
@@ -113,6 +133,8 @@ export function setup() {
     const deepest = path[path.length - 1];
     const i = path.indexOf(ed.sel ?? "");
     if (isTextNode(deepest) && (ed.sel === deepest || i === path.length - 2)) return startEdit(deepest);
+    const vecTarget = findEditableVectorTarget(deepest);
+    if (vecTarget && enterVectorEdit(vecTarget.shapeId)) { e.preventDefault(); return; }
     if (i >= 0 && i < path.length - 1) select(path[i + 1]);
     else if (ed.sel === deepest && isTextNode(deepest)) startEdit(deepest);
   });
@@ -135,6 +157,8 @@ export function setup() {
       return;
     }
     if (placingEl) placingEl.style.display = "none";
+    if (ed.tool === "pen") { updatePenHover(e); return; }
+    if (ed.vectorEdit) { updateVectorEditHover(e); return; }
     if (ed.busy || ed.tool !== "select") return;
     const hit = closestTo(e, "#world [data-node-id]");
     const id = hit?.dataset.nodeId ? pickHover(hit.dataset.nodeId) : null;

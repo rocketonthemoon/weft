@@ -85,7 +85,7 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
   const S = ed.S;
   if (!S) { e.interaction.stop(); return; }
   const n = id ? S.nodes[id] : undefined;
-  if (id && n && ed.multi.includes(id) && ed.tool === "select" && !ed.spaceDown && !ed.editingId) {
+  if (id && n && ed.multi.includes(id) && ed.tool === "select" && !ed.spaceDown && !ed.editingId && !ed.vectorEdit) {
     const items = topmostSelected().filter((sid) => S.nodes[sid]?.styles.position === "absolute" && elOf(sid)).map((sid) => {
       const el = (elOf(sid) as HTMLElement), st = S.nodes[sid].styles; // the filter kept only rendered layers
       markStale(el);
@@ -100,7 +100,7 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
     ed.moveEpoch++;
     return;
   }
-  if (!id || !n || ed.tool !== "select" || ed.spaceDown || ed.editingId || n.styles.position !== "absolute" || (!fromLabel && id !== ed.sel)) {
+  if (!id || !n || ed.tool !== "select" || ed.spaceDown || ed.editingId || ed.vectorEdit || n.styles.position !== "absolute" || (!fromLabel && id !== ed.sel)) {
     e.interaction.stop();
     return;
   }
@@ -225,7 +225,7 @@ function dragEnd() {
 // Start resizing layer `id` (it must be the selected one); false when it can't be resized right now.
 function beginResize(id: string | undefined, el: HTMLElement | null) {
   const n = id ? ed.S?.nodes[id] : undefined;
-  if (!id || !n || !el || id !== ed.sel || ed.tool !== "select" || ed.spaceDown || ed.editingId || ed.multi.length) return false;
+  if (!id || !n || !el || id !== ed.sel || ed.tool !== "select" || ed.spaceDown || ed.editingId || ed.vectorEdit || ed.multi.length) return false;
   markStale(el); // the resize preview sets inline width/height
   const sz = layoutSize(el);
   const rx = num(n.styles.left, el.offsetLeft);

@@ -40,6 +40,10 @@ const CMDK_ICONS = {
   select: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 1.5v12.2l3.3-3.1 2.2 4.9 2-.9-2.2-4.8 4.5-.3z"/></svg>`,
   hand: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 8.5V4a1 1 0 012 0v3.5M7 7V2.75a1 1 0 012 0V7M9 7V3.5a1 1 0 012 0V9c0 3-1.8 5-4.3 5C4.6 14 3.5 12.4 2.7 10.6L2 9.2a1 1 0 011.7-1L5 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   rect: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/></svg>`,
+  ellipse: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/></svg>`,
+  line: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  pen: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.5 2L14 3.5 9.5 11 3.5 12.5 5 6.5 12.5 2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M3.5 12.5L7.5 8.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+  pencil: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10.8 2.8a1.5 1.5 0 012.1 2.1L5.6 12.2l-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
   folder: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
 };
 
@@ -101,7 +105,7 @@ export function buildCmdkEntries() {
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from URL", kbd: "", search: "image add url upload picture photo".toLowerCase(), run: () => promptAndAddImageFromUrl() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from file", kbd: "", search: "image add file upload picture photo".toLowerCase(), run: () => pickAndAddImages() });
   const previewId = ed.sel && S.nodes[ed.sel] && !S.pages.includes(ed.sel) ? screenOf(ed.sel) : S.nodes[S.rootId].children[0];
-  if (previewId) entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: `Preview “${S.nodes[previewId].name}” in a new tab`, kbd: ed.sel ? "P" : "", isKbd: Boolean(ed.sel), run: () => openPreview(previewId) });
+  if (previewId) entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: `Preview “${S.nodes[previewId].name}” in a new tab`, kbd: ed.sel ? "Shift P" : "", isKbd: Boolean(ed.sel), run: () => openPreview(previewId) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export project (.zip)", kbd: "", run: () => downloadZip(S.id, "html") });
   const pngIds = (ed.multi.length ? ed.multi : ed.sel ? [ed.sel] : []).filter((id) => S.nodes[id]);
   const pngDim = pngIds.length === 1 ? S.nodes[pngIds[0]].name : pngIds.length ? `${pngIds.length} layers` : "all artboards";
@@ -133,8 +137,8 @@ export function buildCmdkEntries() {
     });
   });
 
-  const toolIcons: Record<string, string> = { select: CMDK_ICONS.select, hand: CMDK_ICONS.hand, frame: ICONS.frame, rect: CMDK_ICONS.rect, text: ICONS.text, comment: CMDK_ICONS.comment };
-  for (const [label, t, kbd] of [["Tool: Select", "select", "V"], ["Tool: Hand", "hand", "H"], ["Tool: Frame", "frame", "F"], ["Tool: Rectangle", "rect", "R"], ["Tool: Text", "text", "T"], ["Tool: Comment", "comment", "C"]]) {
+  const toolIcons: Record<string, string> = { select: CMDK_ICONS.select, hand: CMDK_ICONS.hand, frame: ICONS.frame, rect: CMDK_ICONS.rect, ellipse: CMDK_ICONS.ellipse, line: CMDK_ICONS.line, pen: CMDK_ICONS.pen, pencil: CMDK_ICONS.pencil, text: ICONS.text, comment: CMDK_ICONS.comment };
+  for (const [label, t, kbd] of [["Tool: Select", "select", "V"], ["Tool: Hand", "hand", "H"], ["Tool: Frame", "frame", "F"], ["Tool: Rectangle", "rect", "R"], ["Tool: Ellipse", "ellipse", "O"], ["Tool: Line", "line", "L"], ["Tool: Pen", "pen", "P"], ["Tool: Pencil", "pencil", "B"], ["Tool: Text", "text", "T"], ["Tool: Comment", "comment", "C"]]) {
     entries.push({ group: "Tools", icon: toolIcons[t], label, kbd: ed.tool === t ? `Active · ${kbd}` : kbd, isKbd: ed.tool !== t, run: () => setTool(t) });
   }
 

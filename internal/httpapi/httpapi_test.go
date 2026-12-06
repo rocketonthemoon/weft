@@ -566,3 +566,116 @@ func TestMCPAccessToggleAndAgents(t *testing.T) {
 		t.Fatalf("initialize after re-enable: %d", got)
 	}
 }
+
+func TestBatchCreateSVGWithRefAndSingleStepUndo(t *testing.T) {
+	_, ts := setupTestServer(t)
+
+	_, state0, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	rootID, _ := state0["rootId"].(string)
+
+	code, ab, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/nodes", map[string]any{
+		"parentId": rootID,
+		"tag":      "div",
+		"name":     "Canvas",
+		"styles":   map[string]any{"width": "800px", "height": "600px"},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("create artboard status=%d body=%v", code, ab)
+	}
+	abID, _ := ab["id"].(string)
+
+	// Atomic <svg> + <path> creation using $svg ref.
+	code, batchRes, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/nodes/batch", `{
+		"ops": [
+			{
+				"op": "create",
+				"ref": "$svg",
+				"parentId": "`+abID+`",
+				"tag": "svg",
+				"name": "Vector",
+				"styles": {"position": "absolute", "left": "10px", "top": "20px", "width": "120px", "height": "80px"},
+				"attrs": {"viewBox": "0 0 120 80", "fill": "none"}
+			},
+			{
+				"op": "create",
+				"parentId": "$svg",
+				"tag": "path",
+				"name": "Path",
+				"attrs": {"d": "M 0 0 L 120 80", "stroke": "#0a0b0d", "stroke-width": "2", "vector-effect": "non-scaling-stroke", "stroke-dashoffset": "4"}
+			}
+		]
+	}`)
+	if code != http.StatusOK {
+		t.Fatalf("batch create status=%d body=%v", code, batchRes)
+	}
+	results, _ := batchRes["results"].([]any)
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %v", batchRes)
+	}
+	svgID, _ := results[0].(map[string]any)["id"].(string)
+	pathObj, _ := results[1].(map[string]any)
+	pathID, _ := pathObj["id"].(string)
+	if svgID == "" || pathID == "" || pathObj["parentId"] != svgID {
+		t.Fatalf("unexpected svg/path hierarchy: svg=%v path=%v", results[0], pathObj)
+	}
+
+	// Single undo removes both <svg> and <path>.
+	code, undoRes, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/undo", nil)
+	if code != http.StatusOK || undoRes["ok"] != true {
+		t.Fatalf("undo failed: %d %v", code, undoRes)
+	}
+	_, stateAfterUndo, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	nodesUndo, _ := stateAfterUndo["nodes"].(map[string]any)
+	if nodesUndo[svgID] != nil || nodesUndo[pathID] != nil {
+		t.Fatalf("single undo should remove both svg and path")
+	}
+
+	// Single redo restores both.
+	code, redoRes, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/redo", nil)
+	if code != http.StatusOK || redoRes["ok"] != true {
+		t.Fatalf("redo failed: %d %v", code, redoRes)
+	}
+	_, stateAfterRedo, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	nodesRedo, _ := stateAfterRedo["nodes"].(map[string]any)
+	if nodesRedo[svgID] == nil || nodesRedo[pathID] == nil {
+		t.Fatalf("single redo should restore both svg and path")
+	}
+
+	// Failed second op rolls back the first created node atomically.
+	code, _, _ = doJSONReq(t, http.MethodPost, ts.URL+"/api/nodes/batch", map[string]any{
+		"ops": []any{
+			map[string]any{"op": "create", "ref": "$g", "parentId": svgID, "tag": "g", "name": "TempGroup"},
+			map[string]any{"op": "create", "parentId": "$g", "tag": "path", "attrs": map[string]any{"onclick": "alert(1)"}},
+		},
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid second batch op, got %d", code)
+	}
+	_, stateRollback, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	nodesRB, _ := stateRollback["nodes"].(map[string]any)
+	svgMap, _ := nodesRB[svgID].(map[string]any)
+	svgKids, _ := svgMap["children"].([]any)
+	if len(svgKids) != 1 || svgKids[0] != pathID {
+		t.Fatalf("failed batch should roll back <g>, got svg children=%v", svgKids)
+	}
+
+	// Reparent existing layer into a newly created $bool group + create result in one step.
+	code, boolRes, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/nodes/batch", map[string]any{
+		"ops": []any{
+			map[string]any{"op": "create", "ref": "$bool", "parentId": svgID, "tag": "g", "name": "Union", "attrs": map[string]any{"data-bool": "union"}},
+			map[string]any{"op": "update", "id": pathID, "patch": map[string]any{"parentId": "$bool", "styles": map[string]any{"display": "none"}, "attrs": map[string]any{"data-bool-role": "source"}}},
+			map[string]any{"op": "create", "parentId": "$bool", "tag": "path", "name": "Result", "attrs": map[string]any{"d": "M 0 0 H 100 V 80 Z", "data-bool-role": "result"}},
+		},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("boolean group batch failed: %d %v", code, boolRes)
+	}
+	boolResults, _ := boolRes["results"].([]any)
+	groupID, _ := boolResults[0].(map[string]any)["id"].(string)
+	resultID, _ := boolResults[2].(map[string]any)["id"].(string)
+	_, stateBool, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	nodesBool, _ := stateBool["nodes"].(map[string]any)
+	if nodesBool[pathID].(map[string]any)["parentId"] != groupID || nodesBool[resultID].(map[string]any)["parentId"] != groupID {
+		t.Fatalf("expected source and result reparented under %s", groupID)
+	}
+}

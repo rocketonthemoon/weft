@@ -170,6 +170,27 @@ func exportStyles(node Styled, doc *types.Doc) (types.StyleMap, []string) {
 	return st, order
 }
 
+func isInternalBoolAttr(k string) bool {
+	return k == "data-bool" || k == "data-bool-role"
+}
+
+func isBoolSourceLayer(n *types.Layer) bool {
+	return n != nil && n.Attrs["data-bool-role"] == "source"
+}
+
+func cleanExportAttrs(attrs types.StyleMap) types.StyleMap {
+	if len(attrs) == 0 {
+		return types.StyleMap{}
+	}
+	out := make(types.StyleMap, len(attrs))
+	for k, v := range attrs {
+		if !isInternalBoolAttr(k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func styledFromLayer(n *types.Layer) Styled {
 	return Styled{
 		Name:       n.Name,
@@ -558,13 +579,12 @@ func subtreeKeyFunc(doc *types.Doc) func(string) string {
 		if classes == nil {
 			classes = []string{}
 		}
-		attrs := n.Attrs
-		if attrs == nil {
-			attrs = types.StyleMap{}
-		}
-		kidKeys := make([]string, len(n.Children))
-		for i, cid := range n.Children {
-			kidKeys[i] = keyOf(cid)
+		attrs := cleanExportAttrs(n.Attrs)
+		kidKeys := make([]string, 0, len(n.Children))
+		for _, cid := range n.Children {
+			if !isBoolSourceLayer(doc.Nodes[cid]) {
+				kidKeys = append(kidKeys, keyOf(cid))
+			}
 		}
 		delete(visiting, id)
 		exStyles, _ := exportStyles(styledFromLayer(n), doc)
@@ -693,6 +713,9 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 
 		var attrBuf strings.Builder
 		for _, k := range types.OrderedKeys(n.Attrs, n.AttrOrder) {
+			if isInternalBoolAttr(k) {
+				continue
+			}
 			fmt.Fprintf(&attrBuf, ` %s="%s"`, k, EscHtml(n.Attrs[k]))
 		}
 		clsAttr := ""
@@ -715,9 +738,11 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 				if v, has := n.Attrs["viewBox"]; has && v != "" {
 					vb = fmt.Sprintf(` viewBox="%s"`, EscHtml(v))
 				}
-				inner := make([]string, len(n.Children))
-				for i, cid := range n.Children {
-					inner[i] = markup(cid, 2)
+				inner := make([]string, 0, len(n.Children))
+				for _, cid := range n.Children {
+					if !isBoolSourceLayer(doc.Nodes[cid]) {
+						inner = append(inner, markup(cid, 2))
+					}
 				}
 				symID := fmt.Sprintf("icon-%d", len(symbols)+1)
 				sym = symbolDef{
@@ -729,9 +754,11 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 			}
 			return fmt.Sprintf(`%s<use href="#%s"/></svg>`, open, sym.id)
 		}
-		kids := make([]string, len(n.Children))
-		for i, cid := range n.Children {
-			kids[i] = markup(cid, depth+1)
+		kids := make([]string, 0, len(n.Children))
+		for _, cid := range n.Children {
+			if !isBoolSourceLayer(doc.Nodes[cid]) {
+				kids = append(kids, markup(cid, depth+1))
+			}
 		}
 		if len(kids) == 0 {
 			return fmt.Sprintf("%s%s</%s>", open, EscHtml(n.Text), n.Tag)
@@ -812,14 +839,14 @@ func iconSprite(doc *types.Doc) string {
 		}
 		var kids []spriteShape
 		for _, cid := range n.Children {
-			if doc.Nodes[cid] != nil {
+			if cn := doc.Nodes[cid]; cn != nil && !isBoolSourceLayer(cn) {
 				kids = append(kids, fromNode(cid))
 			}
 		}
 		exSt, exOrder := exportStyles(styledFromLayer(n), doc)
 		return spriteShape{
 			tag:        n.Tag,
-			attrs:      n.Attrs,
+			attrs:      cleanExportAttrs(n.Attrs),
 			attrOrder:  n.AttrOrder,
 			styles:     exSt,
 			styleOrder: exOrder,
@@ -862,7 +889,7 @@ func iconSprite(doc *types.Doc) string {
 		}
 		var b strings.Builder
 		for _, k := range types.OrderedKeys(x.attrs, x.attrOrder) {
-			if skip[k] {
+			if skip[k] || isInternalBoolAttr(k) {
 				continue
 			}
 			fmt.Fprintf(&b, ` %s="%s"`, k, EscHtml(x.attrs[k]))
@@ -1346,6 +1373,9 @@ func (jb *jsxBuilder) formatAttrs(attrs types.StyleMap, attrOrder []string) stri
 	}
 	var b strings.Builder
 	for _, k := range types.OrderedKeys(attrs, attrOrder) {
+		if isInternalBoolAttr(k) {
+			continue
+		}
 		fmt.Fprintf(&b, " %s=%s", jsxAttrName(k), jsonString(attrs[k]))
 	}
 	return b.String()
@@ -1475,7 +1505,13 @@ func (jb *jsxBuilder) render(id string, depth int, addDep func(*jsxComp), self s
 	if _, ok := model.VoidTags[n.Tag]; ok {
 		return open + " />"
 	}
-	if len(n.Children) == 0 {
+	visibleKids := make([]string, 0, len(n.Children))
+	for _, cid := range n.Children {
+		if !isBoolSourceLayer(jb.doc.Nodes[cid]) {
+			visibleKids = append(visibleKids, cid)
+		}
+	}
+	if len(visibleKids) == 0 {
 		if n.Text != "" {
 			return fmt.Sprintf("%s>{%s}</%s>", open, jsonString(n.Text), n.Tag)
 		}
@@ -1485,7 +1521,7 @@ func (jb *jsxBuilder) render(id string, depth int, addDep func(*jsxComp), self s
 	if n.Text != "" {
 		lines = append(lines, pad+"  {"+jsonString(n.Text)+"}")
 	}
-	for _, cid := range n.Children {
+	for _, cid := range visibleKids {
 		lines = append(lines, jb.render(cid, depth+1, addDep, self))
 	}
 	lines = append(lines, fmt.Sprintf("%s</%s>", pad, n.Tag))

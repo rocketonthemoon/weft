@@ -4,6 +4,7 @@ import { store } from "../lib/storage.ts";
 import type { Doc, Comment, Font as FontEntry } from "../lib/types.ts";
 import type { DesktopServerInfo, DesktopSettings } from "../lib/desktop.ts";
 import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
+import type { SegmentHit, VectorSubpath } from "./vector/types.ts";
 export type { Doc, Comment, FontEntry };
 export type ProjectRow = import("../lib/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
 export type AgentNode = { id: string, label: string, color: string };
@@ -22,6 +23,20 @@ export type ActiveGuideState = {
   gaps: GapGuide[],
   distances: DistanceGuide[],
   hud: { x: number, y: number, text: string, centered?: boolean } | null,
+} | null;
+
+export type VectorPointRef = { subpathIdx: number, pointIdx: number };
+export type VectorEditState = {
+  svgId: string,
+  shapeId: string,
+  originalTag: string,
+  subpaths: VectorSubpath[],
+  selectedPoints: VectorPointRef[],
+  hoveredSegment: SegmentHit | null,
+  activeSubpath: number,
+  hoveringFirstAnchor: boolean,
+  pendingHandleOut: { dx: number, dy: number } | null,
+  dragKind: null | "anchor" | "handleIn" | "handleOut" | "bend" | "penPreview",
 } | null;
 
 export const ed = {
@@ -57,6 +72,7 @@ export const ed = {
   smartGuides: store.get("weft:smart-guides") !== "0",
   alignScope: (store.get("weft:align-scope") === "parent" ? "parent" : "selection") as "parent" | "selection",
   guides: (null) as ActiveGuideState,
+  vectorEdit: (null) as VectorEditState,
   inspectorDirty: false,
   cssJsonOpen: false, // UX #03: collapsed raw CSS JSON by default
   rootCssOpen: false,
