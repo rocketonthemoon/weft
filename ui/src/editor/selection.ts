@@ -4,6 +4,7 @@ import { nodeOf, api, elOf, expanded, isTextNode, markSelected, patch, saveExpan
 import { confirmAction } from "./modals.ts";
 import { markStale, render, renderLayers, updateOverlay } from "./render.ts";
 import { renderInspector } from "./inspector.ts";
+import { cancelPenSession, finishPenSession, isPenActive } from "./vector/pen.ts";
 
 export function select(id: string | null) {
   ed.pendingSel = null; // an explicit choice wins over a selection still waiting on the server (e.g. a fresh duplicate)
@@ -204,6 +205,10 @@ export async function createNode(body: Record<string, unknown>, { edit = false }
 }
 
 export function setTool(t: string) {
+  if (ed.tool === "pen" && t !== "pen") {
+    if (isPenActive()) void finishPenSession(render);
+    else cancelPenSession();
+  }
   ed.tool = t;
   ed.toolEpoch += 1;
   (document.querySelectorAll(".tool") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.tool === t));

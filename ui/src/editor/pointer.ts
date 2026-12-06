@@ -6,6 +6,8 @@ import { placeBox, rectOnStage, render, scheduleHoverBox } from "./render.ts";
 import { finishEdit, pathTo, pickTarget, previewSelection, select, selectMany, setTool, startEdit, toggleSelected } from "./selection.ts";
 import { startPan } from "./view.ts";
 import { startCreate } from "./draw.ts";
+import { handlePenDblClick, handlePenPointerDown, updatePenHover } from "./vector/pen.ts";
+import { startPencilDraw } from "./vector/pencil.ts";
 import { closeCommentThread, openNewComment } from "./comments.ts";
 
 function releasePointer() {
@@ -93,6 +95,8 @@ export function setup() {
       return;
     }
     if ((ed.activeThreadId || ed.draftCommentNodeId) && !commentThreadEl.contains(tgt(e))) closeCommentThread();
+    if (ed.tool === "pen") { e.preventDefault(); return handlePenPointerDown(e, render); }
+    if (ed.tool === "pencil") { e.preventDefault(); return startPencilDraw(e, render); }
     if (ed.tool !== "select") { e.preventDefault(); return startCreate(e); }
     const hit = closestTo(e, "#world [data-node-id]");
     const target = hit?.dataset.nodeId ? pickTarget(hit.dataset.nodeId) : null;
@@ -106,6 +110,7 @@ export function setup() {
 
   stage.addEventListener("dblclick", (e) => {
     if (closestTo(e, "#stage-hud, #ctx-bar, #stage-pill")) return;
+    if (ed.tool === "pen") { e.preventDefault(); void handlePenDblClick(render); return; }
     if (ed.tool !== "select" || ed.editingId) return;
     const hit = closestTo(e, "#world [data-node-id]");
     if (!hit?.dataset.nodeId) return;
@@ -135,6 +140,7 @@ export function setup() {
       return;
     }
     if (placingEl) placingEl.style.display = "none";
+    if (ed.tool === "pen") { updatePenHover(e); return; }
     if (ed.busy || ed.tool !== "select") return;
     const hit = closestTo(e, "#world [data-node-id]");
     const id = hit?.dataset.nodeId ? pickHover(hit.dataset.nodeId) : null;

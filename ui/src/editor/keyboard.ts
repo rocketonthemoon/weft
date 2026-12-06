@@ -5,6 +5,8 @@ import { renderGuidesOverlay } from "./guides.ts";
 import { copyExport, openPreview, toggleFlex } from "./inspector.ts";
 import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTool, startEdit } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
+import { render } from "./render.ts";
+import { cancelPenSession, finishPenSession, isPenActive, undoPenLastPoint } from "./vector/pen.ts";
 import { openProjectMenu, projectMenu } from "./projects.ts";
 import { cmdkEl, openCmdk } from "./cmdk.ts";
 import { dashEl, openDashboard } from "./dashboard.ts";
@@ -162,7 +164,16 @@ export function setup() {
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
     // An open comment thread is in front of the layer: Delete / Backspace there must not delete the layer.
     if (!commentThreadEl.hidden && (k === "delete" || k === "backspace")) { e.preventDefault(); return; }
-    const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", t: "text", c: "comment" };
+    if (ed.tool === "pen" && isPenActive()) {
+      if (k === "enter") { e.preventDefault(); void finishPenSession(render); return; }
+      if (k === "escape") { e.preventDefault(); void finishPenSession(render).then(() => setTool("select")); return; }
+      if (k === "backspace" || k === "delete") { e.preventDefault(); undoPenLastPoint(); return; }
+    } else if ((ed.tool === "pen" || ed.tool === "pencil" || ed.tool === "ellipse" || ed.tool === "line") && k === "escape") {
+      e.preventDefault();
+      cancelPenSession();
+      return setTool("select");
+    }
+    const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", o: "ellipse", l: "line", p: "pen", b: "pencil", t: "text", c: "comment" };
     if (!e.shiftKey && tools[k]) return setTool(tools[k]);
     const S = ed.S;
     if (!ed.sel || !S) return;
@@ -177,7 +188,7 @@ export function setup() {
       }
       return;
     }
-    if (!e.shiftKey && k === "p") return openPreview(ed.sel);
+    if (e.shiftKey && k === "p") { e.preventDefault(); return openPreview(ed.sel); }
     // The selected layer can be gone (an agent deleted it) before the deferred render clears the selection.
     const n = nodeOf(ed.sel);
     if (!n) { if (k === "escape") select(null); return; }
