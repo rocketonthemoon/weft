@@ -1084,7 +1084,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "write_html", { parentId: board, html: `<div data-name="Session Target" style="width:80px;height:30px">V1</div>` });
     await ui.key("p", 10);
     await waitFor(() => ui.evalJs(`!document.getElementById("dashboard").hidden`), "dashboard open");
-    await waitFor(() => ui.evalJs(`document.querySelectorAll("#dash-activity .dash-act-row").length >= 1`), "activity rows shown");
+    assert.equal(await ui.evalJs(`document.getElementById("dash-activity").hidden`), true, "activity hidden on All projects");
+    await ui.evalJs(`document.getElementById("dash-nav-activity").click()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("dash-activity").hidden && document.querySelectorAll("#dash-activity .dash-act-row").length >= 1`), "activity rows shown");
     const rowTitle = await ui.evalJs(`document.querySelector("#dash-activity .dash-act-info strong")?.textContent || ""`);
     assert.equal(rowTitle, "Polish Pricing Card");
     assert.equal(await ui.evalJs(`document.querySelector("#dash-activity .dash-act-pill.live")?.textContent`), "Live");

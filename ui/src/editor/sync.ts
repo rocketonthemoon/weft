@@ -17,7 +17,7 @@ import { pagesModel } from "./pages.ts";
 import { openProjectMenu, projectMenuModel } from "./projects.ts";
 import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
 import { activateTab, closeTab, ensureTab, goHome, moveTab, newProjectTab, pruneTabs, renameProject, tabsModel } from "./tabs.ts";
-import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, openProjectFromDash, renderDashActivity, renderDashboard, revertSession } from "./dashboard.ts";
+import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, openProjectFromDash, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
@@ -468,6 +468,7 @@ export function weftBridge() {
     renameProject: (id: string, name: string) => renameProject(id, name),
     // Dashboard (dashboard/*.svelte)
     dashboard: () => dashModel(),
+    setDashTab: (tab: import("./dashboard.ts").DashTab) => setDashTab(tab),
     loadThumb: (el: HTMLElement, p: import("./state.ts").ProjectRow) => loadThumb(el, p),
     clearDashSearch: () => clearDashSearch(),
     ago: (iso: string) => ago(iso),

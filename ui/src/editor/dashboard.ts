@@ -12,8 +12,9 @@ import type { Layer, RootCss } from "../lib/types.ts";
 export { dashModal, closeDashModal, openDashModal };
 export type PreviewData = { rootIds: string[], nodes: Record<string, Layer>, rootCss?: RootCss };
 
-export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMenu = $("#dash-menu");
-let dashQuery = "", dashSort = "updated", dashView = migrateLSKey("weft:dash-view", "paper-lite:dash-view") || "grid";
+export type DashTab = "projects" | "activity";
+export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashActivityEl = $("#dash-activity"), dashMenu = $("#dash-menu");
+let dashQuery = "", dashSort = "updated", dashView = migrateLSKey("weft:dash-view", "paper-lite:dash-view") || "grid", dashTab: DashTab = "projects";
 const dashPreviews: Map<string, { key: string, data: PreviewData }> = new Map();
 
 export function clearDashPreviews() {
@@ -22,16 +23,38 @@ export function clearDashPreviews() {
 
 const applyDashViewSeg = () => (document.querySelectorAll("[data-dash-view]") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
 
+function applyDashTab() {
+  const isActivity = dashTab === "activity";
+  (document.querySelectorAll("[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => {
+    const on = b.dataset.dashTab === dashTab;
+    b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  dashContent.hidden = isActivity;
+  dashActivityEl.hidden = !isActivity;
+  $("#dash-sort-wrap").hidden = isActivity;
+  $("#dash-view-seg").hidden = isActivity;
+}
+
+export function setDashTab(tab: DashTab) {
+  if (dashTab === tab) return;
+  dashTab = tab;
+  closeDashMenu();
+  renderDashboard();
+}
+
 function closeDashMenu() {
   dashMenu.hidden = true;
   dashContent.querySelectorAll('[data-dash-menu][aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
 }
 
-export function openDashboard(open = dashEl.hidden) {
+export function openDashboard(open = dashEl.hidden, tab: DashTab = "projects") {
   dashEl.hidden = !open;
   closeDashMenu();
   window.weft?.events.dispatchEvent(new Event("tabs"));
   if (open) {
+    dashTab = tab;
     if (location.hash !== "#dashboard") history.replaceState(null, "", "#dashboard");
     renderDashboard();
     api("GET", "/api/activity").then((d) => {
@@ -106,7 +129,20 @@ export function dashModel() {
     sessions: ed.activitySessions,
   };
 }
+function updateActivityNav() {
+  const sessions = ed.activitySessions;
+  const liveCount = sessions.filter((s) => s.live).length;
+  $("#dash-act-count").textContent = String(sessions.length);
+  $("#dash-act-live").hidden = liveCount === 0;
+  if (dashTab === "activity" && !dashEl.hidden) {
+    $("#dash-summary").textContent = sessions.length
+      ? liveCount ? `${plural(sessions.length, "session")} · ${liveCount} live` : `${plural(sessions.length, "session")} · today`
+      : "No activity sessions yet";
+  }
+}
+
 export function renderDashActivity() {
+  updateActivityNav();
   window.weft.events.dispatchEvent(new Event("dashboard"));
 }
 export function clearDashSearch() {
@@ -117,15 +153,21 @@ export function clearDashSearch() {
 
 export function renderDashboard() {
   if (dashEl.hidden) return;
+  applyDashTab();
   const projects = userProjects();
   $("#dash-count").textContent = String(projects.length);
   $("#dash-recent-h").hidden = !projects.length;
-  const totalLayers = projects.reduce((a, p) => a + (p.layers || 0), 0);
-  const list = sortedProjects();
-  $("#dash-heading").textContent = "All projects";
-  $("#dash-summary").textContent = dashQuery.trim()
-    ? `${plural(list.length, "matching project")} · ${projects.length} total`
-    : projects.length ? `${plural(projects.length, "project")} · ${totalLayers.toLocaleString()} layers` : "No projects yet";
+  updateActivityNav();
+  if (dashTab === "activity") {
+    $("#dash-heading").textContent = "Agent activity";
+  } else {
+    const totalLayers = projects.reduce((a, p) => a + (p.layers || 0), 0);
+    const list = sortedProjects();
+    $("#dash-heading").textContent = "All projects";
+    $("#dash-summary").textContent = dashQuery.trim()
+      ? `${plural(list.length, "matching project")} · ${projects.length} total`
+      : projects.length ? `${plural(projects.length, "project")} · ${totalLayers.toLocaleString()} layers` : "No projects yet";
+  }
   window.weft.events.dispatchEvent(new Event("dashboard"));
 }
 
@@ -240,10 +282,15 @@ export function setup() {
 
   $("#dash-btn").addEventListener("click", () => openDashboard(true));
   $("#dash-back").addEventListener("click", () => openDashboard(false));
+  (document.querySelectorAll("[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
+    const tab = b.dataset.dashTab;
+    if (tab === "projects" || tab === "activity") setDashTab(tab);
+  }));
   $("#dash-search").addEventListener("input", (e) => {
     dashQuery = (e.target as HTMLInputElement).value;
     $("#dash-search-clear").hidden = !dashQuery;
     $("#dash-search-kbd").hidden = Boolean(dashQuery);
+    if (dashQuery && dashTab !== "projects") dashTab = "projects";
     renderDashboard();
   });
   $("#dash-search").addEventListener("keydown", (e) => {
