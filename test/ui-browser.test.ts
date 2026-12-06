@@ -1169,8 +1169,12 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   await cdp.evalJs(`select(null)`);
   await mcpCall(srv.baseUrl, "update_styles", { updates: [{ nodeIds: [card.id], styles: { opacity: 0.9 } }] });
   await waitFor(`!document.querySelector("#agents .agent-ab-ring") && document.querySelectorAll("#agents .agent-dots i").length === 32 && !document.querySelector("#agents .agent-box") && document.querySelectorAll("#agents .agent-cursor").length === 1 && getComputedStyle(document.querySelector("#agents .agent-cursor")).pointerEvents === "none" && Boolean(document.querySelector("#top-agent-chip .agent-avatar"))`, "agent cursor, dot strip & top avatar; nothing covering the artboard");
+  // Clicking the avatar follows that agent (ring on the avatar, frame around the canvas); Esc stops.
   await cdp.evalJs(`document.querySelector("#top-agent-chip .agent-avatar").click()`);
-  await waitFor(`sel === ${JSON.stringify(card.id)}`, "top agent avatar click selects");
+  await waitFor(`document.querySelector("#top-agent-chip .agent-avatar.following") && document.getElementById("stage").classList.contains("following")`, "top agent avatar click follows the agent");
+  await cdp.evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await waitFor(`!document.querySelector("#top-agent-chip .agent-avatar.following") && !document.getElementById("stage").classList.contains("following")`, "Esc stops following");
+  await cdp.evalJs(`select(${JSON.stringify(card.id)})`);
 
   // Export menu (ExportMenu.svelte): the selection's preview, and the ZIP format is kept between openings.
   await cdp.evalJs(`document.getElementById("export-btn").click()`);

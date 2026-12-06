@@ -1133,6 +1133,19 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.getElementById("follow-agent-btn").click()`);
     assert.equal(await ui.evalJs(`document.getElementById("follow-agent-btn").classList.contains("follow-on")`), true);
     await ui.evalJs(`document.getElementById("follow-agent-btn").click()`);
+
+    // Following one agent: clicking its avatar rings it, and when it works off-screen the view goes to it.
+    await ui.evalJs(`(stage.dispatchEvent(new WheelEvent("wheel", { deltaX: 6000, bubbles: true, cancelable: true })), true)`);
+    await ui.evalJs(`document.querySelector('#top-agent-chip .agent-avatar[aria-label^="Claude"]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll("#top-agent-chip .agent-avatar.following").length === 1 && document.getElementById("stage").classList.contains("following")`), "the clicked agent is followed");
+    await callAsAgent("agent-primary", "Claude", "update_styles", { updates: [{ nodeIds: [tid], styles: { opacity: 0.9 } }] });
+    await waitFor(() => ui.evalJs(`(() => {
+      const s = document.getElementById("stage").getBoundingClientRect(), r = document.querySelector('#world [data-node-id=' + JSON.stringify(${JSON.stringify(tid)}) + ']').getBoundingClientRect();
+      return r.right > s.left && r.left < s.right && r.bottom > s.top && r.top < s.bottom;
+    })()`), "the view went to the followed agent's layer");
+    assert.match(await ui.evalJs(`document.querySelector("#top-agent-chip .agent-avatar.following").getAttribute("aria-label")`), /^Claude/);
+    await ui.evalJs(`document.querySelector("#top-agent-chip .agent-avatar.following").click()`);
+    await waitFor(() => ui.evalJs(`!document.querySelector("#top-agent-chip .agent-avatar.following") && !document.getElementById("stage").classList.contains("following")`), "clicking the avatar again stops following");
     await callAsAgent("agent-primary", "Claude", "finish_working_on_nodes", {});
     await callAsAgent("agent-reader", "Reviewer", "finish_working_on_nodes", {});
   });
@@ -1402,10 +1415,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     })()`), "top chip shown without canvas ghost card on node-less MCP call");
     const preState = await ui.evalJs(`({
       status: document.getElementById("agent-status")?.textContent,
-      pill: document.querySelector("#top-agent-chip .agent-live-pill")?.textContent,
+      pill: Boolean(document.querySelector("#top-agent-chip .agent-live-pill")),
+      avatar: document.querySelector("#top-agent-chip .agent-avatar")?.title,
     })`);
     assert.equal(preState.status, "MCP · active");
-    assert.match(preState.pill || "", /Setting tokens/);
+    assert.equal(preState.pill, false, "just the avatar in the top bar: the cursor says what the agent does");
+    assert.match(preState.avatar || "", /Setting tokens/, "the avatar tooltip says it");
 
     // 2. Artboard scaffold renders dot strip above artboard (no ring, shimmer or pill covering the artboard)
     const ab = await callNamed("create_artboard", { name: "Hero Shell", width: 800, height: 500, styles: { backgroundColor: "#ffffff" } });
@@ -1413,11 +1428,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const scaffoldInfo = await ui.evalJs(`({
       hasShimmer: Boolean(document.querySelector("#agents .agent-shimmer")),
       hasBox: Boolean(document.querySelector("#agents .agent-box")),
-      toolText: document.querySelector("#top-agent-chip .agent-live-tool")?.textContent,
     })`);
     assert.equal(scaffoldInfo.hasShimmer, false, "no shimmer card covering artboard");
     assert.equal(scaffoldInfo.hasBox, false, "no box overlay covering artboard");
-    assert.equal(scaffoldInfo.toolText, "create_artboard", "topbar pill shows active MCP tool name");
 
     // 2b. start_section draws a plain outlined box for just the next section in the layout itself, at the top of the empty artboard
     await callNamed("start_section", { parentId: ab.id, name: "Hero", height: 200 });
@@ -1428,7 +1441,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       const el = ab.querySelector(":scope > .weft-pending");
       const p = el.getBoundingClientRect(), a = ab.getBoundingClientRect();
       return { inLayout: Boolean(el), name: el.dataset.pendingFor,
-        pill: document.querySelector("#top-agent-chip .agent-live-pill")?.textContent, overlay: Boolean(document.querySelector("#agents .agent-shimmer, #agents .agent-box")),
+        pill: document.querySelector("#top-agent-chip .agent-avatar")?.title, overlay: Boolean(document.querySelector("#agents .agent-shimmer, #agents .agent-box")),
         top: p.top - a.top, w: p.width - a.width, h: p.height / view.z, layers: S.nodes[${JSON.stringify(ab.id)}].children.length };
     })()`);
     assert.equal(ph.name, "Hero");

@@ -10,7 +10,7 @@ import { cmdkEl, openCmdk } from "./cmdk.ts";
 import { dashEl, openDashboard } from "./dashboard.ts";
 import { closeDashModal, dashModal } from "./modals.ts";
 import { exportMenu, openExportMenu, setUiHidden, setZoomMenuOpen } from "./chrome.ts";
-import { closeCommentThread } from "./comments.ts";
+import { closeCommentThread, setFollowAgent } from "./comments.ts";
 import { settingsEl, openSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
 import { activeTab, closeTab, cycleTab, newProjectTab, tabByNumber } from "./tabs.ts";
 import { isDesktop } from "../lib/desktop.ts";
@@ -178,6 +178,7 @@ export function setup() {
     if (e.shiftKey && k === "g") { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return; }
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
+    if (ed.followAgent && k === "escape") { e.preventDefault(); setFollowAgent(false, true); return; }
     // An open comment thread is in front of the layer: Delete / Backspace there must not delete the layer.
     if (!commentThreadEl.hidden && (k === "delete" || k === "backspace")) { e.preventDefault(); return; }
     const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", t: "text", c: "comment" };

@@ -20,7 +20,7 @@ import { activateTab, agentOpenedProject, closeTab, cycleTab, ensureTab, goHome,
 import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
-import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
+import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, followAgentTick, followedAgentId, toggleFollow, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
 import {
   browseAndSelectWorkspace,
   browseDesktopFolder,
@@ -200,9 +200,10 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       if (chip) {
         chip.hidden = !hasAgent;
         if (hasAgent) {
-          const byAgent = new Map<string, { id: string, name: string, color: string, live: boolean, title: string }>();
+          const byAgent = new Map<string, { agent: string, id: string, name: string, color: string, live: boolean, title: string }>();
           for (const a of ed.agentActive) {
             byAgent.set(a.id, {
+              agent: a.id,
               id: "",
               name: a.name || "Agent",
               color: a.color || "",
@@ -213,8 +214,11 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           for (const c of ed.agentCursors) {
             const prev = byAgent.get(c.id);
             const nodeId = c.nodeIds?.[0] || ed.agentNodes[0]?.id || "";
-            const title = [c.name || prev?.name || "Agent", c.tool, c.detail].filter(Boolean).join(" · ");
+            // What the agent is doing shows on hover: its canvas cursor carries the same words, so no status pill here.
+            const phase = ed.agentActive.find((a) => a.id === c.id)?.phase;
+            const title = [c.name || prev?.name || "Agent", phase || [c.tool, c.detail].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
             byAgent.set(c.id, {
+              agent: c.id,
               id: nodeId,
               name: c.name || prev?.name || "Agent",
               color: c.color || prev?.color || "",
@@ -225,6 +229,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           const items = byAgent.size
             ? [...byAgent.values()]
             : [{
+                agent: "",
                 id: ed.agentNodes[0]?.id || "",
                 name: "Agent",
                 color: ed.agentNodes[0]?.color || "",
@@ -234,38 +239,18 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           const els: HTMLElement[] = items.map((item) => {
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = `agent-avatar${item.live ? " live" : ""}`;
-            if (item.color) btn.style.background = item.color;
-            btn.title = item.title;
-            btn.setAttribute("aria-label", item.title);
+            const following = ed.followAgent && Boolean(item.agent) && item.agent === followedAgentId();
+            btn.className = `agent-avatar${item.live ? " live" : ""}${following ? " following" : ""}`;
+            if (item.color) { btn.style.background = item.color; btn.style.setProperty("--follow-color", item.color); }
+            btn.dataset.agentId = item.agent;
+            const hint = following ? "click to stop following" : "click to follow";
+            btn.title = `${item.title} · ${hint}`;
+            btn.setAttribute("aria-label", `${item.title}, ${hint}`);
+            btn.setAttribute("aria-pressed", String(following));
             btn.textContent = item.name.trim()[0]?.toUpperCase() || "A";
-            btn.onclick = () => { if (item.id) focusAgentNode(item.id); };
+            btn.onclick = () => { if (item.agent) toggleFollow(item.agent); else if (item.id) focusAgentNode(item.id); };
             return btn;
           });
-          const lead = [...ed.agentActive].sort((a, b) => (a.mode === "look" ? 1 : 0) - (b.mode === "look" ? 1 : 0) || b.at - a.at)[0];
-          if (lead) {
-            const pill = document.createElement("span");
-            pill.className = `agent-live-pill${lead.mode === "look" ? " look" : ""}`;
-            if (lead.color && lead.mode !== "look") pill.style.setProperty("--pill-accent", lead.color);
-            const dots = document.createElement("em");
-            dots.className = "agent-dot-grid";
-            dots.setAttribute("aria-hidden", "true");
-            for (let i = 0; i < 6; i++) {
-              const d = document.createElement("i");
-              if (lead.color) d.style.background = lead.color;
-              dots.append(d);
-            }
-            const label = document.createElement("span");
-            label.textContent = `${lead.name} · ${lead.phase}`;
-            pill.append(dots, label);
-            if (lead.tool && lead.mode !== "look") {
-              const toolEl = document.createElement("code");
-              toolEl.className = "agent-live-tool";
-              toolEl.textContent = lead.tool;
-              pill.append(toolEl);
-            }
-            els.push(pill);
-          }
           chip.replaceChildren(...els);
         } else {
           chip.replaceChildren();
@@ -275,14 +260,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       if (ed.S) renderRightHead();
       if (!commentsPanelEl.hidden) renderCommentsPanel();
       requestOverlay();
-      if (ed.followAgent && ed.agentNodes.length && ed.S) {
-        const now = Date.now();
-        if (now - ed.followTimer > 600) {
-          ed.followTimer = now;
-          const els = ed.agentNodes.flatMap((a) => { const el = elOf(a.id); return el ? [el] : []; });
-          if (els.length) requestAnimationFrame(() => fitTo(worldBounds(els), 2));
-        }
-      }
+      if (ed.followAgent) followAgentTick();
       break;
     }
     case "comments": {

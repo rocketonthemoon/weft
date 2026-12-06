@@ -66,6 +66,7 @@ export const ed = {
   agentActive: ([]) as AgentActivity[], // active MCP agent sessions (even before any layer exists)
   agentPending: ([]) as AgentPending[], // placeholders for the section each agent is about to write
   followAgent: store.get("weft:follow-agent") === "1",
+  followId: "", // the agent being followed; "" while on follows whichever agent acted last
   followTimer: (0) as ReturnType<typeof setTimeout> | 0,
   activeThreadId: (null) as string | null,
   draftCommentNodeId: (null) as string | null,
