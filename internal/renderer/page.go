@@ -39,3 +39,9 @@ type ImageCapturer interface {
 	// CaptureImage is Capture, returning the image rather than a PNG of it.
 	CaptureImage(ctx context.Context, clip Clip, scale float64) (image.Image, error)
 }
+
+// MemoryHintPage is an optional interface a Page can implement to trim its working set while idle
+// and restore normal allocation before active work resumes.
+type MemoryHintPage interface {
+	SetLowMemory(low bool)
+}

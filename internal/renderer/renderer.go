@@ -30,13 +30,15 @@ import (
 )
 
 const (
-	defaultStartTimeout = 15 * time.Second
-	defaultSendTimeout  = 30 * time.Second
-	defaultIdleDuration = 15 * time.Minute
-	pagePollAttempts    = 40
-	pagePollInterval    = 150 * time.Millisecond
-	pageLoadTimeout     = 8 * time.Second
-	maxWSMessageBytes   = 64 * 1024 * 1024
+	defaultStartTimeout       = 15 * time.Second
+	defaultSendTimeout        = 30 * time.Second
+	defaultIdleDuration       = 15 * time.Minute
+	defaultNativeIdleDuration = 2 * time.Minute
+	defaultLowMemoryDelay     = 5 * time.Second
+	pagePollAttempts          = 40
+	pagePollInterval          = 150 * time.Millisecond
+	pageLoadTimeout           = 8 * time.Second
+	maxWSMessageBytes         = 64 * 1024 * 1024
 )
 
 var reDevToolsListening = regexp.MustCompile(`DevTools listening on (ws://\S+)`)
@@ -216,22 +218,25 @@ type Renderer struct {
 
 	jobMu sync.Mutex
 
-	stateMu   sync.Mutex
-	proc      *exec.Cmd
-	procDone  chan struct{}
-	procAlive bool
-	cleanups  map[chan struct{}]struct{}
-	conn      *websocket.Conn
-	seq       atomic.Int64
-	pending   map[int64]chan cdpResponse
-	loadWait  chan struct{}
-	shown     *shownPage
-	profile   string
-	idleTimer *time.Timer
-	exe       string
-	disabled  bool
-	newPage   func(context.Context) (Page, error)
-	page      Page // open page from newPage
+	stateMu        sync.Mutex
+	proc           *exec.Cmd
+	procDone       chan struct{}
+	procAlive      bool
+	cleanups       map[chan struct{}]struct{}
+	conn           *websocket.Conn
+	seq            atomic.Int64
+	pending        map[int64]chan cdpResponse
+	loadWait       chan struct{}
+	shown          *shownPage
+	profile        string
+	idleTimer      *time.Timer
+	lowMemTimer    *time.Timer
+	lowMemoryDelay time.Duration
+	pageLowMemory  bool
+	exe            string
+	disabled       bool
+	newPage        func(context.Context) (Page, error)
+	page           Page // open page from newPage
 }
 
 // errDisabled is returned by every job while headless rendering is turned off.
@@ -261,7 +266,11 @@ func New(baseURL string, opts Opts) *Renderer {
 			}
 		}
 		if idle <= 0 {
-			idle = defaultIdleDuration
+			if opts.NewPage != nil {
+				idle = defaultNativeIdleDuration
+			} else {
+				idle = defaultIdleDuration
+			}
 		}
 	}
 	startTimeout := opts.StartTimeout
@@ -273,18 +282,19 @@ func New(baseURL string, opts Opts) *Renderer {
 		sendTimeout = defaultSendTimeout
 	}
 	return &Renderer{
-		baseURL:      strings.TrimRight(baseURL, "/"),
-		contentKey:   opts.ContentKey,
-		candidates:   append([]string(nil), candidates...),
-		chromeFlags:  append([]string(nil), flags...),
-		idleDuration: idle,
-		startTimeout: startTimeout,
-		sendTimeout:  sendTimeout,
-		logWarn:      opts.LogWarn,
-		pending:      map[int64]chan cdpResponse{},
-		cleanups:     map[chan struct{}]struct{}{},
-		disabled:     opts.Disabled || strings.EqualFold(strings.TrimSpace(os.Getenv("WEFT_RENDERER")), "off"),
-		newPage:      opts.NewPage,
+		baseURL:        strings.TrimRight(baseURL, "/"),
+		contentKey:     opts.ContentKey,
+		candidates:     append([]string(nil), candidates...),
+		chromeFlags:    append([]string(nil), flags...),
+		idleDuration:   idle,
+		lowMemoryDelay: defaultLowMemoryDelay,
+		startTimeout:   startTimeout,
+		sendTimeout:    sendTimeout,
+		logWarn:        opts.LogWarn,
+		pending:        map[int64]chan cdpResponse{},
+		cleanups:       map[chan struct{}]struct{}{},
+		disabled:       opts.Disabled || strings.EqualFold(strings.TrimSpace(os.Getenv("WEFT_RENDERER")), "off"),
+		newPage:        opts.NewPage,
 	}
 }
 
@@ -801,7 +811,19 @@ func (r *Renderer) run(ctx context.Context, job func() error) error {
 		r.idleTimer.Stop()
 		r.idleTimer = nil
 	}
+	if r.lowMemTimer != nil {
+		r.lowMemTimer.Stop()
+		r.lowMemTimer = nil
+	}
+	pgWake := r.page
+	wasLow := r.pageLowMemory
+	r.pageLowMemory = false
 	r.stateMu.Unlock()
+	if pgWake != nil && wasLow {
+		if mh, ok := pgWake.(MemoryHintPage); ok {
+			mh.SetLowMemory(false)
+		}
+	}
 
 	defer func() {
 		r.stateMu.Lock()
@@ -811,6 +833,36 @@ func (r *Renderer) run(ctx context.Context, job func() error) error {
 		r.idleTimer = time.AfterFunc(r.idleDuration, func() {
 			r.Stop()
 		})
+		if r.lowMemTimer != nil {
+			r.lowMemTimer.Stop()
+			r.lowMemTimer = nil
+		}
+		pgIdle := r.page
+		delay := r.lowMemoryDelay
+		if pgIdle != nil && delay > 0 && delay < r.idleDuration {
+			if _, ok := pgIdle.(MemoryHintPage); ok {
+				r.lowMemTimer = time.AfterFunc(delay, func() {
+					if !r.jobMu.TryLock() {
+						return
+					}
+					defer r.jobMu.Unlock()
+					r.stateMu.Lock()
+					cur := r.page
+					alreadyLow := r.pageLowMemory
+					if cur == pgIdle && !alreadyLow {
+						r.pageLowMemory = true
+					} else {
+						cur = nil
+					}
+					r.stateMu.Unlock()
+					if cur != nil {
+						if mh, ok := cur.(MemoryHintPage); ok {
+							mh.SetLowMemory(true)
+						}
+					}
+				})
+			}
+		}
 		r.stateMu.Unlock()
 	}()
 
@@ -1238,9 +1290,14 @@ func (r *Renderer) Stop() {
 	if pg := r.page; pg != nil {
 		r.page = nil
 		r.shown = nil
+		r.pageLowMemory = false
 		if r.idleTimer != nil {
 			r.idleTimer.Stop()
 			r.idleTimer = nil
+		}
+		if r.lowMemTimer != nil {
+			r.lowMemTimer.Stop()
+			r.lowMemTimer = nil
 		}
 		r.stateMu.Unlock()
 		pg.Close()
