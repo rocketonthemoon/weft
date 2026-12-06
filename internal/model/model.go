@@ -38,8 +38,10 @@ var (
 
 	SVGAttrs = map[string]struct{}{
 		"viewBox": {}, "aria-hidden": {}, "width": {}, "height": {}, "d": {}, "fill": {}, "fill-opacity": {}, "fill-rule": {}, "clip-rule": {}, "stroke": {}, "stroke-width": {},
-		"stroke-opacity": {}, "stroke-linecap": {}, "stroke-linejoin": {}, "stroke-dasharray": {}, "stroke-miterlimit": {}, "opacity": {}, "transform": {},
+		"stroke-opacity": {}, "stroke-linecap": {}, "stroke-linejoin": {}, "stroke-dasharray": {}, "stroke-dashoffset": {}, "stroke-miterlimit": {}, "vector-effect": {}, "shape-rendering": {}, "paint-order": {},
+		"opacity": {}, "transform": {},
 		"cx": {}, "cy": {}, "r": {}, "rx": {}, "ry": {}, "x": {}, "y": {}, "x1": {}, "y1": {}, "x2": {}, "y2": {}, "points": {}, "preserveAspectRatio": {},
+		"data-bool": {}, "data-bool-role": {},
 	}
 	Unitless = map[string]struct{}{
 		"opacity": {}, "zIndex": {}, "flexGrow": {}, "flexShrink": {}, "fontWeight": {}, "lineHeight": {}, "order": {}, "aspectRatio": {},

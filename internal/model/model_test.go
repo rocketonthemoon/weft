@@ -344,3 +344,21 @@ func TestNormalizeCommentPinTrail(t *testing.T) {
 		}
 	}
 }
+
+func TestVectorSVGAttrs(t *testing.T) {
+	got, err := MergeAttrs(nil, map[string]any{
+		"d":                 "M 0 0 C 10 0 20 10 30 30 Z",
+		"vector-effect":     "non-scaling-stroke",
+		"stroke-dashoffset": "4",
+		"shape-rendering":   "geometricPrecision",
+		"paint-order":       "stroke fill",
+		"data-bool":         "union",
+		"data-bool-role":    "result",
+	}, "path")
+	if err != nil {
+		t.Fatalf("MergeAttrs vector attrs failed: %v", err)
+	}
+	if got["vector-effect"] != "non-scaling-stroke" || got["stroke-dashoffset"] != "4" || got["data-bool"] != "union" {
+		t.Fatalf("unexpected vector attrs: %+v", got)
+	}
+}

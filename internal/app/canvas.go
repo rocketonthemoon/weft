@@ -3200,12 +3200,23 @@ func (a *Project) MoveNodes(ctx context.Context, given []string, parentID string
 type NodeBatchOp struct {
 	Op         string         `json:"op"`
 	ID         string         `json:"id"`
+	Ref        string         `json:"ref,omitempty"`
+	ParentID   string         `json:"parentId,omitempty"`
+	Tag        string         `json:"tag,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	Text       *string        `json:"text,omitempty"`
+	Styles     map[string]any `json:"styles,omitempty"`
+	Attrs      map[string]any `json:"attrs,omitempty"`
+	Classes    *[]string      `json:"classes,omitempty"`
+	Index      *int           `json:"index,omitempty"`
 	Patch      map[string]any `json:"patch"`
 	StyleOrder []string       `json:"-"`
 	AttrOrder  []string       `json:"-"`
 }
 
-// NodesBatch runs 1-500 update/delete/duplicate operations as a single undo step.
+// NodesBatch runs 1-500 create/update/delete/duplicate operations as a single undo step.
+// Earlier "create" ops with a Ref (e.g. "$svg") can be referenced by later ops' ParentID,
+// ID, or Patch["parentId"] within the same batch.
 func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) ([]any, error) {
 	if len(ops) == 0 || len(ops) > 500 {
 		return nil, model.NewHttpError(400, "ops: a list of 1–500 operations")
@@ -3222,11 +3233,12 @@ func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source stri
 	for i, op := range ops {
 		ids[i] = op.ID
 		kinds[op.Op] = struct{}{}
-		if a.state != nil && a.state.Nodes[op.ID] != nil {
+		if op.ID != "" && a.state != nil && a.state.Nodes[op.ID] != nil {
 			existingIDs = append(existingIDs, op.ID)
 		}
 	}
 	opLabels := map[string]string{
+		"create":    "Create",
 		"update":    "Edit",
 		"delete":    "Delete",
 		"duplicate": "Duplicate",
@@ -3242,36 +3254,114 @@ func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source stri
 	target := fmt.Sprintf("%d layers", len(ops))
 	if len(ops) == 1 {
 		target = "1 layer"
-		if a.state != nil && a.state.Nodes[ids[0]] != nil {
+		if ops[0].Op == "create" {
+			fallback := ops[0].Tag
+			if fallback == "" {
+				fallback = "div"
+			}
+			target = model.CleanName(ops[0].Name, fallback)
+		} else if a.state != nil && a.state.Nodes[ids[0]] != nil {
 			target = a.state.Nodes[ids[0]].Name
 		}
 	}
 
+	meta := &history.EditMeta{
+		Tool:    label,
+		Target:  target,
+		NodeIDs: existingIDs,
+	}
 	results := make([]any, 0, len(ops))
 	err := a.runBatchLocked(ctx, source, func() error {
+		refs := map[string]string{}
+		batchIDs := slices.Clone(existingIDs)
+		resolveRef := func(raw string) (string, error) {
+			if !strings.HasPrefix(raw, "$") {
+				return raw, nil
+			}
+			resolved, ok := refs[raw]
+			if !ok {
+				return "", model.NewHttpError(400, fmt.Sprintf(`Unknown batch ref %q`, raw))
+			}
+			return resolved, nil
+		}
 		for i, op := range ops {
 			id := ids[i]
 			switch op.Op {
+			case "create":
+				parentID, err := resolveRef(op.ParentID)
+				if err != nil {
+					return err
+				}
+				in := CreateNodeInput{
+					ParentID:   parentID,
+					Tag:        op.Tag,
+					Name:       op.Name,
+					Styles:     op.Styles,
+					StyleOrder: op.StyleOrder,
+					Attrs:      op.Attrs,
+					AttrOrder:  op.AttrOrder,
+					Index:      op.Index,
+				}
+				if op.Text != nil {
+					in.HasText = true
+					in.Text = *op.Text
+				}
+				if op.Classes != nil {
+					in.HasClass = true
+					in.Classes = *op.Classes
+				}
+				n, err := a.createNodeLocked(ctx, in, source, nil)
+				if err != nil {
+					return err
+				}
+				if ref := strings.TrimSpace(op.Ref); ref != "" {
+					key := ref
+					if !strings.HasPrefix(key, "$") {
+						key = "$" + key
+					}
+					if _, exists := refs[key]; exists {
+						return model.NewHttpError(400, fmt.Sprintf(`Duplicate batch ref %q`, op.Ref))
+					}
+					refs[key] = n.ID
+				}
+				batchIDs = append(batchIDs, n.ID)
+				results = append(results, n)
 			case "update":
+				resolvedID, err := resolveRef(id)
+				if err != nil {
+					return err
+				}
 				p := op.Patch
 				if p == nil {
 					p = map[string]any{}
+				}
+				if rawPid, ok := p["parentId"].(string); ok && strings.HasPrefix(rawPid, "$") {
+					resolvedPid, err := resolveRef(rawPid)
+					if err != nil {
+						return err
+					}
+					p = maps.Clone(p)
+					p["parentId"] = resolvedPid
 				}
 				var uOpts *UpdateNodeOpts
 				if len(op.StyleOrder) > 0 || len(op.AttrOrder) > 0 {
 					uOpts = &UpdateNodeOpts{StyleOrder: op.StyleOrder, AttrOrder: op.AttrOrder}
 				}
-				n, err := a.updateNodeLocked(ctx, id, p, source, uOpts)
+				n, err := a.updateNodeLocked(ctx, resolvedID, p, source, uOpts)
 				if err != nil {
 					return err
 				}
 				results = append(results, n)
 			case "delete":
-				if a.state == nil || a.state.Nodes[id] == nil {
+				resolvedID, err := resolveRef(id)
+				if err != nil {
+					return err
+				}
+				if a.state == nil || a.state.Nodes[resolvedID] == nil {
 					results = append(results, map[string]any{"deleted": []string{}})
 					continue
 				}
-				removed, err := a.deleteNodeLocked(ctx, id, source)
+				removed, err := a.deleteNodeLocked(ctx, resolvedID, source)
 				if err != nil {
 					return err
 				}
@@ -3280,21 +3370,22 @@ func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source stri
 				}
 				results = append(results, map[string]any{"deleted": removed})
 			case "duplicate":
-				n, err := a.duplicateNodeLocked(ctx, id, source, nil)
+				resolvedID, err := resolveRef(id)
+				if err != nil {
+					return err
+				}
+				n, err := a.duplicateNodeLocked(ctx, resolvedID, source, nil)
 				if err != nil {
 					return err
 				}
 				results = append(results, n)
 			default:
-				return model.NewHttpError(400, fmt.Sprintf(`Unknown op %q (use update, delete or duplicate)`, op.Op))
+				return model.NewHttpError(400, fmt.Sprintf(`Unknown op %q (use create, update, delete or duplicate)`, op.Op))
 			}
 		}
+		meta.NodeIDs = batchIDs
 		return nil
-	}, &history.EditMeta{
-		Tool:    label,
-		Target:  target,
-		NodeIDs: existingIDs,
-	})
+	}, meta)
 	if err != nil {
 		return nil, err
 	}
