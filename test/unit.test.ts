@@ -501,6 +501,15 @@ test("ui layoutfx: sizing modes, padding sides, rotation and flips", async () =>
   assert.equal(lx.flipScale({ x: -1, y: 1 }, "x"), null);
   assert.equal(lx.flipScale({ x: -1, y: 1 }, "y"), "-1");
   assert.equal(lx.flipScale({ x: 2, y: 2 }, "y"), "2 -2");
+  // Blur: the blur() in a filter list, the other functions kept as written.
+  assert.deepEqual(lx.parseBlur(""), { blur: "", rest: [] });
+  assert.deepEqual(lx.parseBlur("blur(8px)"), { blur: "8px", rest: [] });
+  assert.deepEqual(lx.parseBlur("brightness(1.2) blur(4px) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2))"), { blur: "4px", rest: ["brightness(1.2)", "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2))"] });
+  assert.equal(lx.parseBlur("url(#f)"), null);
+  assert.equal(lx.parseBlur("blur(var(--b))"), null);
+  assert.equal(lx.blurCss({ blur: "", rest: [] }, "12"), "blur(12px)");
+  assert.equal(lx.blurCss({ blur: "4px", rest: ["saturate(2)"] }, "0"), "saturate(2)");
+  assert.equal(lx.blurCss({ blur: "4px", rest: [] }, ""), null);
 });
 
 test("ui cssfx: fills read from background layers and written back", async () => {

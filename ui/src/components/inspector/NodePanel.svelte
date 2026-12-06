@@ -10,7 +10,8 @@
   import BorderSection from "./BorderSection.svelte";
   import FillsSection from "./FillsSection.svelte";
   import ShadowsSection from "./ShadowsSection.svelte";
-  import PaddingFields from "./PaddingFields.svelte";
+  import SidesFields from "./SidesFields.svelte";
+  import BlurSection from "./BlurSection.svelte";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -52,6 +53,8 @@
   const modeOf = (axis: Axis) => sizeMode(axis, eff, m.parentLayout);
   const setMode = (axis: Axis, mode: SizeMode) => commitStyles(sizeStyles(axis, mode, eff, m.parentLayout, m.size ? m.size[axis] : null));
   const sizeTitle = (axis: Axis) => `${axis === "width" ? "Width" : "Height"}: Fixed keeps the size, Hug fits the contents, Fill ${m.parentLayout === "other" ? "takes the parent's full size" : "grows to fill the auto layout"}`;
+  const BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
+  const blends = $derived(st.mixBlendMode && !BLENDS.includes(String(st.mixBlendMode)) ? [...BLENDS, String(st.mixBlendMode)] : BLENDS);
   const rot = $derived(parseRotate(st.rotate));
   const scale = $derived(parseScale(st.scale));
   const presetOn = (pw: number | null | string, ph: number | null | string) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
@@ -142,7 +145,7 @@
         <Fld label="Gap" key="gap" value={st.gap} placeholder={ph("gap", "0")} />
       </div>
     </div>
-    <PaddingFields styles={st} inherited={fromClasses} commit={commitStyles} />
+    <SidesFields kind="padding" styles={st} inherited={fromClasses} commit={commitStyles} />
     <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
   {/if}
   <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
@@ -151,12 +154,14 @@
 <FillsSection styles={st} inherited={fromClasses} />
 
 <Section key="node-appearance" collapsible={false} title="Appearance">
-  <div class="grid2"><Fld label="Radius" key="borderRadius" value={st.borderRadius} placeholder={ph("borderRadius", "0")} /><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label></div>
+  <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>
+  <SidesFields kind="borderRadius" styles={st} inherited={fromClasses} commit={commitStyles} />
 </Section>
 
 <BorderSection value={st.border} inherited={fromClasses.border} />
 <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
 <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
+<BlurSection styles={st} inherited={fromClasses} commit={commitStyles} />
 
 {#if texty}
   <Section key="node-type" collapsible={false} title="Text style">

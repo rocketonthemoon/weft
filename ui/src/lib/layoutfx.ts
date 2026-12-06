@@ -56,7 +56,10 @@ export function sizeStyles(axis: Axis, mode: SizeMode, st: Styles, parent: Paren
 }
 
 export type Padding = { top: string, right: string, bottom: string, left: string };
-/** The four sides of a padding shorthand; null when it isn't 1–4 plain lengths (var(), calc() keep the raw field). */
+/**
+ * The four values of a padding (top, right, bottom, left) or border-radius (top-left, top-right, bottom-right,
+ * bottom-left) shorthand; null when it isn't 1–4 plain lengths (var(), calc(), elliptical "/" radii keep the raw field).
+ */
 export function parsePadding(value: unknown): Padding | null {
   const v = str(value);
   if (v === "") return { top: "0", right: "0", bottom: "0", left: "0" };
@@ -65,7 +68,7 @@ export function parsePadding(value: unknown): Padding | null {
   const [t, r = t, b = t, l = r] = parts.map((p) => lengthCss(p) ?? p);
   return { top: t, right: r, bottom: b, left: l };
 }
-/** The shortest shorthand for four sides, or "" when they are all 0 (no padding). */
+/** The shortest shorthand for four values, or "" when they are all 0. */
 export function formatPadding(p: Padding): string {
   const [t, r, b, l] = [p.top, p.right, p.bottom, p.left].map((x) => lengthCss(x) ?? x);
   if ([t, r, b, l].every((x) => Number.parseFloat(x) === 0)) return "";
@@ -106,4 +109,30 @@ export function flipScale(s: { x: number, y: number }, axis: "x" | "y"): string 
   const x = axis === "x" ? -s.x : s.x, y = axis === "y" ? -s.y : s.y;
   if (x === 1 && y === 1) return null;
   return x === y ? String(x) : `${x} ${y}`;
+}
+
+/**
+ * A filter / backdrop-filter value as its blur radius and the other filter functions, which are kept as written.
+ * The blur is "" when there is none; null when the value isn't a list of filter functions (url(), var()).
+ */
+export function parseBlur(value: unknown): { blur: string, rest: string[] } | null {
+  const v = str(value);
+  if (v === "" || v === "none") return { blur: "", rest: [] };
+  const fns = splitTopLevel(v, " ");
+  if (fns.some((f) => !/^[a-z-]+\(.*\)$/i.test(f) || /^url\(/i.test(f))) return null;
+  const blurs = fns.filter((f) => /^blur\(/i.test(f));
+  if (blurs.length > 1) return null;
+  let blur = "";
+  if (blurs.length) {
+    const inner = blurs[0].slice(5, -1).trim();
+    if (inner !== "" && !LENGTH.test(inner)) return null;
+    blur = inner === "" ? "0" : lengthCss(inner) ?? inner;
+  }
+  return { blur, rest: fns.filter((f) => !/^blur\(/i.test(f)) };
+}
+/** The filter value with this blur ("" or 0 for none), the other functions kept in place; null when nothing is left. */
+export function blurCss(parsed: { blur: string, rest: string[] }, blur: string): string | null {
+  const on = blur !== "" && Number.parseFloat(blur) !== 0;
+  const list = [...(on ? [`blur(${lengthCss(blur) ?? blur})`] : []), ...parsed.rest];
+  return list.length ? list.join(" ") : null;
 }
