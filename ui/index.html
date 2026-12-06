@@ -713,14 +713,6 @@
     pointer-events: none; background: transparent; border: 1px solid rgba(80, 132, 255, 0.6);
     animation: weftWireFadeIn 0.25s ease-out both;
   }
-  .agent-ab-ring {
-    position: absolute; pointer-events: none; z-index: 7; border-radius: 2px;
-    border: 1.5px solid var(--ab-ring-color, var(--ai));
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--ab-ring-color, var(--ai)) 20%, transparent),
-      0 0 18px color-mix(in srgb, var(--ab-ring-color, var(--ai)) 18%, transparent);
-    transition: left 0.14s ease, top 0.14s ease, width 0.14s ease, height 0.14s ease;
-  }
   .agent-dots {
     position: absolute; pointer-events: none; z-index: 9; transform-origin: 0 0;
     display: grid; grid-template-columns: repeat(16, 3.5px); grid-template-rows: repeat(2, 3.5px);
@@ -1326,30 +1318,31 @@
   .exp-scope .seg { background: var(--fill-2); }
   .exp-scope .seg button { height: 26px; }
 
-  /* Live agent cursors */
+  /* Live agent cursors (AgentsLayer.svelte): Figma-style, in the agent's color */
   .agent-cursor {
-    position: absolute; pointer-events: auto; cursor: pointer; z-index: 15;
-    display: flex; flex-direction: column; align-items: flex-start;
-    transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1), top 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    /* Like a collaborator's cursor in Figma it only shows where the agent is: clicks go through to the canvas. */
+    position: absolute; z-index: 15; display: block; pointer-events: none;
+    transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1), top 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .agent-cursor svg {
-    width: 22px; height: 22px; flex-shrink: 0; max-width: none;
-    filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.22));
+    position: absolute; left: -2px; top: -2px; width: 20px; height: 22px; max-width: none; overflow: visible;
+    filter: drop-shadow(0 1.5px 2.5px rgba(15, 23, 42, 0.28));
   }
+  .agent-cursor svg path { fill: var(--cursor-color); stroke: #fff; stroke-width: 1.6; stroke-linejoin: round; }
   .agent-cursor-tag {
-    margin-left: 13px; margin-top: -5px; display: inline-flex; flex-direction: row; align-items: center; gap: 5px;
-    padding: 2px 7px; border-radius: 4px 8px 8px 8px; background: var(--ai); color: #fff; white-space: nowrap;
-    line-height: 1.2; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16); max-width: 220px;
+    position: absolute; left: 14px; top: 17px; display: inline-flex; align-items: baseline; gap: 6px;
+    padding: 3px 8px; border-radius: 3px 8px 8px 8px; background: var(--cursor-color); color: #fff;
+    white-space: nowrap; line-height: 1.25; max-width: 260px;
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--cursor-color) 30%, rgba(15, 23, 42, 0.18));
   }
-  .agent-cursor-tag strong { font-size: 10.5px; font-weight: 600; flex-shrink: 0; }
-  .agent-cursor-tag span {
-    font-family: var(--font-mono); font-size: 9.5px; font-weight: 500; opacity: 0.9; color: #ffffff;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .agent-cursor.look .agent-cursor-tag { background: rgba(255, 255, 255, 0.96); border: 1.5px solid var(--ai); color: var(--ai-text); }
-  .agent-cursor.look .agent-cursor-tag span { color: inherit; opacity: 0.88; }
-  .agent-cursor.flip-x .agent-cursor-tag { margin-left: 0; transform: translateX(calc(-100% + 10px)); border-radius: 8px 4px 8px 8px; }
-  .agent-cursor.flip-y .agent-cursor-tag { order: -1; margin-top: 0; margin-bottom: -3px; border-radius: 8px 8px 8px 4px; }
+  .agent-cursor-tag strong { font-size: 11px; font-weight: 600; flex-shrink: 0; }
+  .agent-cursor-tag span { font-size: 10.5px; font-weight: 500; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; }
+  /* Only looking (screenshots, reads): an outlined tag, the arrow hollow. */
+  .agent-cursor.look svg path { fill: #fff; stroke: var(--cursor-color); stroke-width: 1.8; }
+  .agent-cursor.look .agent-cursor-tag { background: rgba(255, 255, 255, 0.97); color: var(--ink); border: 1.5px solid var(--cursor-color); padding: 2px 7px; }
+  .agent-cursor.flip-x .agent-cursor-tag { left: auto; right: -6px; border-radius: 8px 3px 8px 8px; }
+  .agent-cursor.flip-y .agent-cursor-tag { top: auto; bottom: 6px; border-radius: 8px 8px 8px 3px; }
+  .agent-cursor.flip-x.flip-y .agent-cursor-tag { border-radius: 8px 8px 3px 8px; }
 
   /* Comments: pins, placing hint, thread popover, panel & layer indicator */
   #stage.tool-comment { cursor: crosshair; }

@@ -1165,10 +1165,10 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   const bar = await cdp.evalJs(`(() => { const b = document.getElementById("ctx-bar").getBoundingClientRect(), c = document.querySelector('#world [data-node-id="${card.id}"]').getBoundingClientRect(); return { show: getComputedStyle(document.getElementById("ctx-bar")).display, above: b.bottom <= c.top }; })()`);
   assert.deepEqual(bar, { show: "flex", above: true }, "bar shown above the layer");
 
-  // An agent working on the card: clean artboard ring & dot strip (no overlay on top of layers); clicking the topbar agent avatar selects the layer.
+  // An agent working on the card: its cursor (click-through) & dot strip, nothing covering the layers; clicking the topbar agent avatar selects the layer.
   await cdp.evalJs(`select(null)`);
   await mcpCall(srv.baseUrl, "update_styles", { updates: [{ nodeIds: [card.id], styles: { opacity: 0.9 } }] });
-  await waitFor(`document.querySelectorAll("#agents .agent-ab-ring").length === 1 && document.querySelectorAll("#agents .agent-dots i").length === 32 && !document.querySelector("#agents .agent-box") && !document.querySelector("#agents .agent-cursor") && Boolean(document.querySelector("#top-agent-chip .agent-avatar"))`, "agent ring, dot strip & top avatar without canvas overlays");
+  await waitFor(`!document.querySelector("#agents .agent-ab-ring") && document.querySelectorAll("#agents .agent-dots i").length === 32 && !document.querySelector("#agents .agent-box") && document.querySelectorAll("#agents .agent-cursor").length === 1 && getComputedStyle(document.querySelector("#agents .agent-cursor")).pointerEvents === "none" && Boolean(document.querySelector("#top-agent-chip .agent-avatar"))`, "agent cursor, dot strip & top avatar; nothing covering the artboard");
   await cdp.evalJs(`document.querySelector("#top-agent-chip .agent-avatar").click()`);
   await waitFor(`sel === ${JSON.stringify(card.id)}`, "top agent avatar click selects");
 

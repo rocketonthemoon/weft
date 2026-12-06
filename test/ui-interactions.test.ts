@@ -1102,7 +1102,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`document.getElementById("dashboard").hidden`), "returned to editor");
   });
 
-  await t.test("multi-agent presence: clean Paper artboard ring, scaled dot strip, follow button & top chip", async () => {
+  await t.test("multi-agent presence: agent cursors, scaled dot strip, follow button & top chip", async () => {
     const targetRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Cursor Target" style="position:absolute;left:24px;top:360px;width:120px;height:40px">cursor</div>` });
     const tid = targetRes.created[0].id;
     const callAsAgent = async (agentKey, name, tool, args) => {
@@ -1116,16 +1116,18 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     };
     await callAsAgent("agent-primary", "Claude", "update_styles", { updates: [{ nodeIds: [tid], styles: { opacity: 0.95 } }] });
     await callAsAgent("agent-reader", "Reviewer", "get_node_info", { nodeIds: [tid] });
-    await waitFor(() => ui.evalJs(`!document.getElementById("top-agent-chip").hidden && document.querySelectorAll("#top-agent-chip .agent-avatar").length >= 2 && Boolean(document.querySelector("#agents .agent-ab-ring"))`), "multi-agent chip avatars & active artboard ring visible");
+    await waitFor(() => ui.evalJs(`!document.getElementById("top-agent-chip").hidden && document.querySelectorAll("#top-agent-chip .agent-avatar").length >= 2 && document.querySelectorAll("#agents .agent-cursor").length >= 2`), "multi-agent chip avatars & a cursor per agent");
 
     const uiState = await ui.evalJs(`(() => ({
       hasBox: Boolean(document.querySelector("#agents .agent-box")),
-      hasCursor: Boolean(document.querySelector("#agents .agent-cursor")),
+      hasRing: Boolean(document.querySelector("#agents .agent-ab-ring")),
+      lookCursor: Boolean(document.querySelector("#agents .agent-cursor.look")),
       dots: document.querySelectorAll("#agents .agent-dots i").length,
       followPressed: document.getElementById("follow-agent-btn")?.getAttribute("aria-pressed"),
     }))()`);
     assert.equal(uiState.hasBox, false, "no obstructive .agent-box overlay over layers");
-    assert.equal(uiState.hasCursor, false, "no floating .agent-cursor over artboard");
+    assert.equal(uiState.hasRing, false, "no box covering the artboard");
+    assert.equal(uiState.lookCursor, true, "a reading agent gets a hollow cursor");
     assert.equal(uiState.dots, 32, "2x16 dot-matrix strip rendered above active artboard");
 
     await ui.evalJs(`document.getElementById("follow-agent-btn").click()`);
@@ -1138,7 +1140,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
   await t.test("presence updates measure the overlay once per frame, not once per event", async () => {
     await ui.evalJs(`window.__presenceTap = (e) => { try { window.__lastPresence = JSON.parse(e.data); } catch {} }, eventSource.addEventListener("presence", window.__presenceTap), true`);
     const res = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Presence Target" style="position:absolute;left:24px;top:480px;width:80px;height:30px">p</div>` });
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#agents .agent-ab-ring")) && Boolean(window.__lastPresence?.agents?.length)`), "the agent's artboard ring");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#agents .agent-cursor")) && Boolean(window.__lastPresence?.agents?.length)`), "the agent's cursor");
     const live = await ui.evalJs(`(eventSource.removeEventListener("presence", window.__presenceTap), window.__lastPresence)`);
     assert.ok(live.agents.length, "the agent has a cursor");
     // A burst of presence events (an agent edit sends two or three) must not force a layout per event: count
@@ -1150,11 +1152,11 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       try { for (let i = 0; i < 20; i++) eventSource.dispatchEvent(new MessageEvent("presence", { data: JSON.stringify(${JSON.stringify(payload)}) })); }
       finally { Element.prototype.getBoundingClientRect = orig; }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return { calls, ring: Boolean(document.querySelector("#agents .agent-ab-ring")) };
+      return { calls, ring: window.weft.overlay.agents.cursors.length > 0 };
     })()`);
     const cleared = await run({ nodes: [], agents: [], active: [], pending: [] });
     assert.equal(cleared.calls, 0, "no layout reads while the events are handled");
-    assert.equal(cleared.ring, false, "the overlay dropped the ring in the next frame");
+    assert.equal(cleared.ring, false, "the overlay dropped the cursor in the next frame");
     const back = await run(live);
     assert.equal(back.calls, 0);
     assert.equal(back.ring, true, "and showed it again for the live presence");
@@ -1372,7 +1374,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
   });
 
-  await t.test("progressive MCP agent loading: clean blank canvas, dot strip scaling on zoom-out, ring & cleanup", async () => {
+  await t.test("progressive MCP agent loading: clean blank canvas, dot strip scaling on zoom-out, cursor & cleanup", async () => {
     const startPage = await ui.evalJs("S.rootId");
     const emptyPg = await mcp(B, "create_page", { name: "Loading Empty Page" });
     await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(emptyPg.id)}`), "switched to empty page");
@@ -1405,9 +1407,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(preState.status, "MCP · active");
     assert.match(preState.pill || "", /Setting tokens/);
 
-    // 2. Artboard scaffold renders dot strip above artboard + crisp perimeter ring (no shimmer/pill covering artboard)
+    // 2. Artboard scaffold renders dot strip above artboard (no ring, shimmer or pill covering the artboard)
     const ab = await callNamed("create_artboard", { name: "Hero Shell", width: 800, height: 500, styles: { backgroundColor: "#ffffff" } });
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#agents .agent-ab-ring")) && document.querySelectorAll("#agents .agent-dots i").length === 32`), "dot strip and artboard ring rendered on empty artboard");
+    await waitFor(() => ui.evalJs(`!document.querySelector("#agents .agent-ab-ring") && document.querySelectorAll("#agents .agent-dots i").length === 32`), "dot strip rendered on empty artboard, no ring");
     const scaffoldInfo = await ui.evalJs(`({
       hasShimmer: Boolean(document.querySelector("#agents .agent-shimmer")),
       hasBox: Boolean(document.querySelector("#agents .agent-box")),
@@ -1434,6 +1436,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(ph.layers, 0, "the wireframe is not a layer");
     assert.match(ph.pill || "", /Starting Hero/);
     assert.ok(Math.abs(ph.top) < 2 && Math.abs(ph.w) < 2 && Math.abs(ph.h - 200) < 2, `wireframe fills the artboard top: ${JSON.stringify(ph)}`);
+    // The agent's Figma-style cursor points into the box it is forming, named with what it writes.
+    // (The box may be off-screen here: the cursor then waits at the canvas edge nearest to it.)
+    await waitFor(() => ui.evalJs(`window.weft.overlay.agents.cursors.some((c) => c.nodeId === ${JSON.stringify(ab.id)} && /Hero/.test(c.sub)) && document.querySelectorAll("#agents .agent-cursor").length === 1`), "agent cursor at the forming section");
 
     // 3. write_html streams children cleanly without canvas overlays or toast spam, and dot strip scales down on zoom-out so it never overflows artboard width
     const wrote = await callNamed("write_html", { parentId: ab.id, html: `<div data-name="Hero" style="padding:32px;font-size:24px;color:#111318">Ready</div>` });
@@ -1461,7 +1466,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`view.z < 0.45 && view.z > 0.12`), "zoomed out cleanly");
     const zoomFit = await ui.evalJs(`(() => {
       const dots = document.querySelector("#agents .agent-dots");
-      const ring = document.querySelector("#agents .agent-ab-ring");
+      const ring = document.querySelector(${abSel});
       if (!dots || !ring) return null;
       const dr = dots.getBoundingClientRect();
       const rr = ring.getBoundingClientRect();
@@ -1475,7 +1480,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const st = document.getElementById("agent-status")?.textContent;
-      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-ab-ring") && !document.querySelector("#world .weft-pending"));
+      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-cursor") && !document.querySelector("#world .weft-pending"));
     })()`), "all loading overlays and top chip cleared on finish");
 
     await mcp(B, "switch_page", { pageId: startPage });
