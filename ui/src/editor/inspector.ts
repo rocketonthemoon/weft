@@ -5,7 +5,7 @@ import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, projectOfWindow, px, setSmartGuides, toast } from "./core.ts";
+import { $, SVG_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, projectOfWindow, px, setSmartGuides, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
 import { classUsage, definedClassList, effectiveClassStyles, rootOf, setViewportOverride } from "./render.ts";
@@ -15,6 +15,10 @@ import { fontStack, uploadFonts } from "./fonts.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
 import { confirmAction, promptText } from "./modals.ts";
 import { openNewComment } from "./comments.ts";
+import { enterVectorEdit, findEditableVectorTarget, isEditableVectorTag, setSelectedVectorPointMode } from "./vector/edit.ts";
+import { canBooleanSelection, canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
+import type { BoolOp } from "./vector/boolean.ts";
+import type { PointMode } from "./vector/types.ts";
 import type { Doc, Layer } from "../lib/types.ts";
 
 
@@ -60,6 +64,97 @@ export function renderRightHead() {
 // Placement stays on the layer; everything else can become a shared class.
 const PLACEMENT = new Set(["position", "left", "top", "right", "bottom", "zIndex"]);
 export const classableStyles = (n: Layer) => Object.fromEntries(Object.entries(n.styles || {}).filter(([k]) => !PLACEMENT.has(k)));
+
+function findBoolResultShape(S: Doc, id: string): Layer | null {
+  const n = S.nodes[id];
+  if (!n) return null;
+  if (n.attrs?.["data-bool"]) {
+    for (const cid of n.children || []) {
+      const c = S.nodes[cid];
+      if (c?.attrs?.["data-bool-role"] === "result") return c;
+    }
+  }
+  for (const cid of n.children || []) {
+    const found = findBoolResultShape(S, cid);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function vectorModel(n: Layer | null) {
+  const S = ed.S;
+  if (!S || !n || !SVG_TAGS.has(n.tag)) return null;
+  let shape: Layer | null = null;
+  if (isEditableVectorTag(n.tag)) {
+    shape = n;
+  } else {
+    shape = findBoolResultShape(S, n.id);
+    if (!shape) {
+      const vt = findEditableVectorTarget(n.id);
+      shape = vt ? (S.nodes[vt.shapeId] || null) : null;
+    }
+  }
+  if (!shape) return null;
+  let vectorEdit: { selectedCount: number, pointMode: PointMode | "mixed" | null } | null = null;
+  if (ed.vectorEdit) {
+    const modes = new Set(
+      ed.vectorEdit.selectedPoints
+        .map((r) => ed.vectorEdit!.subpaths[r.subpathIdx]?.points[r.pointIdx]?.mode)
+        .filter((x): x is PointMode => Boolean(x)),
+    );
+    vectorEdit = {
+      selectedCount: ed.vectorEdit.selectedPoints.length,
+      pointMode: ed.vectorEdit.selectedPoints.length === 0 ? null : (modes.size === 1 ? [...modes][0] : "mixed"),
+    };
+  }
+  const a = shape.attrs || {};
+  const enclosingSvg = n.tag === "svg" ? n : (shape.parentId && S.nodes[shape.parentId]?.tag === "svg" ? S.nodes[shape.parentId] : null);
+  const fill = a.fill ?? (enclosingSvg?.attrs?.fill === "none" ? "none" : "");
+  const stroke = a.stroke ?? "";
+  const isBoolGroup = Boolean(n.attrs?.["data-bool"] || (n.children || []).some((cid) => S.nodes[cid]?.attrs?.["data-bool"]));
+  return {
+    shapeId: shape.id,
+    tag: shape.tag,
+    fill,
+    stroke,
+    strokeWidth: a["stroke-width"] ?? "",
+    strokeLinecap: a["stroke-linecap"] || "butt",
+    strokeLinejoin: a["stroke-linejoin"] || "miter",
+    strokeDasharray: a["stroke-dasharray"] ?? "",
+    fillRule: a["fill-rule"] || "nonzero",
+    canEditPath: isEditableVectorTag(shape.tag),
+    canFlatten: canFlattenSelection(),
+    canSplit: canSplitSelection(),
+    isBoolGroup,
+    vectorEdit,
+  };
+}
+
+export function swapVectorFillStroke(targetId = ed.sel): boolean {
+  const S = ed.S;
+  if (!S || !targetId) return false;
+  const n = S.nodes[targetId];
+  const vec = vectorModel(n || null);
+  if (!vec) return false;
+  const shape = S.nodes[vec.shapeId];
+  if (!shape) return false;
+  const a = shape.attrs || {};
+  const rawFill = (a.fill ?? "").trim();
+  const hasFill = Boolean(rawFill && rawFill !== "none" && rawFill !== "transparent");
+  const rawStroke = (a.stroke ?? "").trim();
+  const hasStroke = Boolean(rawStroke && rawStroke !== "none" && rawStroke !== "transparent");
+  if (!hasFill && !hasStroke) {
+    toast("Layer has no fill or stroke to swap");
+    return false;
+  }
+  const nextFill = hasStroke ? rawStroke : "none";
+  const nextStroke = hasFill ? rawFill : null;
+  const attrsPatch: Record<string, string | null> = { fill: nextFill, stroke: nextStroke };
+  if (nextStroke && !a["stroke-width"]) attrsPatch["stroke-width"] = "2";
+  void patch(shape.id, { attrs: attrsPatch });
+  toast("Swapped fill and stroke");
+  return true;
+}
 
 async function applyRootCssText(css: string) {
   // Classes missing from the new text are removed from their layers too; say so before doing it.
@@ -129,6 +224,7 @@ export function inspectorModel() {
         canDistribute: am.canDistribute,
         canTidy: am.canTidy,
         canWrapFlex: am.canWrapFlex,
+        canBoolean: canBooleanSelection(),
         scope: alignScopeEffective(),
         smartGuides: ed.smartGuides,
       },
@@ -140,6 +236,7 @@ export function inspectorModel() {
     node: n || null,
     artboard,
     canAlign: Boolean(n && !artboard && n.styles.position === "absolute"),
+    vector: vectorModel(n || null),
     smartGuides: ed.smartGuides,
     page: S.nodes[S.rootId],
     cssJsonOpen: ed.cssJsonOpen,
@@ -465,7 +562,54 @@ export function inspectorChange(e: Event) {
   } else if (t.dataset.field) {
     patch(sel, { [t.dataset.field]: t.value });
   } else if (t.dataset.attr) {
-    patch(sel, { attrs: { [t.dataset.attr]: t.value || null } });
+    const attrName = t.dataset.attr;
+    const attrTarget = t.dataset.attrTarget && S.nodes[t.dataset.attrTarget] ? t.dataset.attrTarget : sel;
+    const targetAttrs = S.nodes[attrTarget]?.attrs || {};
+    if (attrName === "fill" || attrName === "stroke") {
+      const v = t.value.trim();
+      if (v === "") {
+        patch(attrTarget, { attrs: { [attrName]: attrName === "fill" ? "none" : null } });
+        return;
+      }
+      if (v !== "none" && v !== "currentColor" && !validStyleValue("color", v)) {
+        toast(`“${v}” isn't a valid ${attrName} value`, { ms: 3000 });
+        t.value = targetAttrs[attrName] === "none" ? "" : (targetAttrs[attrName] || "");
+        return;
+      }
+      patch(attrTarget, { attrs: { [attrName]: v } });
+      return;
+    }
+    if (attrName === "stroke-width") {
+      const v = t.value.trim();
+      if (v === "") {
+        patch(attrTarget, { attrs: { "stroke-width": null } });
+        return;
+      }
+      const parsed = parseVal(v);
+      const nVal = typeof parsed === "number" ? parsed : Number(parsed);
+      if (!Number.isFinite(nVal) || nVal < 0) {
+        toast(`“${v}” isn't a valid stroke width value`, { ms: 3000 });
+        t.value = targetAttrs["stroke-width"] || "";
+        return;
+      }
+      patch(attrTarget, { attrs: { "stroke-width": String(nVal) } });
+      return;
+    }
+    if (attrName === "stroke-dasharray") {
+      const v = t.value.trim();
+      if (v === "" || v === "none") {
+        patch(attrTarget, { attrs: { "stroke-dasharray": null } });
+        return;
+      }
+      if (!/^[\d.\s,]+$/.test(v)) {
+        toast(`“${v}” isn't a valid dash pattern`, { ms: 3000 });
+        t.value = targetAttrs["stroke-dasharray"] || "";
+        return;
+      }
+      patch(attrTarget, { attrs: { "stroke-dasharray": v } });
+      return;
+    }
+    patch(attrTarget, { attrs: { [attrName]: t.value || null } });
   }
 }
 
@@ -493,13 +637,14 @@ export function inspectorKeydown(e: KeyboardEvent) {
     (inspector.querySelector('[data-action="apply-root-css"]') as HTMLElement | null)?.click();
     return;
   }
-  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && t.matches("input[data-style]") && t.dataset.style && STEP_KEYS.has(t.dataset.style)) {
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && ((t.matches("input[data-style]") && t.dataset.style && STEP_KEYS.has(t.dataset.style)) || t.matches('input[data-attr="stroke-width"]'))) {
     const raw = t.value.trim();
     if (/^-?\d+(\.\d+)?$/.test(raw)) {
       e.preventDefault();
       const step = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
       const next = Math.round((Number(raw) + step) * 100) / 100;
-      const floor = NON_NEGATIVE.has(t.dataset.style) || t.dataset.kind === "percent" ? 0 : -Infinity;
+      const isNonNeg = t.dataset.attr === "stroke-width" || (t.dataset.style && NON_NEGATIVE.has(t.dataset.style)) || t.dataset.kind === "percent";
+      const floor = isNonNeg ? 0 : -Infinity;
       t.value = String(t.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : Math.max(floor, next));
       t.dispatchEvent(new Event("change", { bubbles: true }));
     }
@@ -579,7 +724,36 @@ export async function inspectorAction(b: HTMLElement) {
   if (!S) return;
   if (act === "align-op" && b.dataset.op) return runAlignAction(b.dataset.op as AlignAction);
   if (act === "wrap-flex") return wrapSelectionInFlex();
+  if (act === "bool-op" && b.dataset.op) return runBooleanOp(b.dataset.op as BoolOp);
   if (!ed.sel) return;
+  if (act === "vec-edit") { enterVectorEdit(ed.sel); return; }
+  if (act === "vec-swap") { swapVectorFillStroke(b.dataset.target || ed.sel); return; }
+  if (act === "vec-clear-fill") {
+    const id = b.dataset.target || ed.sel;
+    return S.nodes[id] ? patch(id, { attrs: { fill: "none" } }) : undefined;
+  }
+  if (act === "vec-clear-stroke") {
+    const id = b.dataset.target || ed.sel;
+    return S.nodes[id] ? patch(id, { attrs: { stroke: null } }) : undefined;
+  }
+  if (act === "vec-linecap" && b.dataset.v) {
+    const id = b.dataset.target || ed.sel;
+    return S.nodes[id] ? patch(id, { attrs: { "stroke-linecap": b.dataset.v === "butt" ? null : b.dataset.v } }) : undefined;
+  }
+  if (act === "vec-linejoin" && b.dataset.v) {
+    const id = b.dataset.target || ed.sel;
+    return S.nodes[id] ? patch(id, { attrs: { "stroke-linejoin": b.dataset.v === "miter" ? null : b.dataset.v } }) : undefined;
+  }
+  if (act === "vec-fillrule" && b.dataset.v) {
+    const id = b.dataset.target || ed.sel;
+    return S.nodes[id] ? patch(id, { attrs: { "fill-rule": b.dataset.v } }) : undefined;
+  }
+  if (act === "vec-mode" && b.dataset.mode) {
+    setSelectedVectorPointMode(b.dataset.mode as PointMode);
+    return;
+  }
+  if (act === "vec-flatten") return flattenSelectedVector();
+  if (act === "vec-split") return splitSelectedVector();
   if (act === "fetch-image-url") { return promptAndFetchImageToAsset(ed.sel, S.id); }
   if (act === "zoom-sel") return zoomCmd("selection");
   if (act === "preview") return openPreview(ed.sel);
@@ -624,6 +798,10 @@ export async function inspectorAction(b: HTMLElement) {
 export function ctxAction(act: string) {
   if (!ed.sel && !ed.multi.length) return;
   if (act === "wrap-flex") return wrapSelectionInFlex();
+  if (act === "bool-union") return runBooleanOp("union");
+  if (act === "bool-subtract") return runBooleanOp("subtract");
+  if (act === "bool-intersect") return runBooleanOp("intersect");
+  if (act === "bool-difference") return runBooleanOp("difference");
   if (act === "align-left") return runAlignAction("left");
   if (act === "align-center") return runAlignAction("center");
   if (act === "align-right") return runAlignAction("right");
@@ -635,6 +813,9 @@ export function ctxAction(act: string) {
   if (act === "tidy") return runAlignAction("tidy");
   if (act === "duplicate") return duplicateSelected();
   if (!ed.sel) return;
+  if (act === "vec-edit") return enterVectorEdit(ed.sel);
+  if (act === "vec-flatten") return flattenSelectedVector();
+  if (act === "vec-split") return splitSelectedVector();
   if (act === "copy") return copyExport("html", ed.sel);
   if (act === "preview") return openPreview(ed.sel);
   if (act === "flex") return toggleFlex(ed.sel);
