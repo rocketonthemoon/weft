@@ -1,12 +1,14 @@
 <script lang="ts">
   // Inspector for the selected layer or artboard, ordered like Figma's properties panel: layout, auto layout, fill,
-  // appearance, text; shared classes; then the rarely needed details (name, tag, raw CSS) in a "Layer" section that
+  // appearance, border, shadows, inner shadows, text; shared classes; then the rarely needed details (name, tag, raw CSS) in a "Layer" section that
   // starts collapsed. Fields and buttons carry the same data-* attributes as before and are passed by Inspector.svelte
   // to the editor engine (input, change, keydown, click).
   import { weft } from "../../lib/bridge.svelte.ts";
   import Fld from "./Fld.svelte";
   import ColorFld from "./ColorFld.svelte";
   import Section from "./Section.svelte";
+  import BorderSection from "./BorderSection.svelte";
+  import ShadowsSection from "./ShadowsSection.svelte";
 
   import type { SingleModel } from "../../editor/inspector.ts";
   let { m }: { m: SingleModel } = $props();
@@ -119,9 +121,11 @@
 
 <Section key="node-appearance" collapsible={false} title="Appearance">
   <div class="grid2"><Fld label="Radius" key="borderRadius" value={st.borderRadius} placeholder={ph("borderRadius", "0")} /><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label></div>
-  <div class="grid2"><Fld label="Border" key="border" value={st.border} placeholder={ph("border", "none")} mono wide /></div>
-  <div class="grid2"><Fld label="Shadow" key="boxShadow" value={st.boxShadow} placeholder={ph("boxShadow", "none")} mono wide /></div>
 </Section>
+
+<BorderSection value={st.border} inherited={fromClasses.border} />
+<ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
+<ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
 
 {#if texty}
   <Section key="node-type" collapsible={false} title="Text style">

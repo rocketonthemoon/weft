@@ -536,6 +536,63 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(await ui.evalJs(`document.querySelector('#world [data-node-id="${rectId}"]').tagName`), "SECTION");
   });
 
+  await t.test("inspector: Border, Shadows and Inner shadows edit the CSS as fields", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const q = (sel) => `#inspector ${sel}`;
+    const setField = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q(sel))}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
+    const shadows = '[data-section="node-shadows"]', inner = '[data-section="node-inner-shadows"]', border = '[data-section="node-border"]';
+
+    // The raw-CSS test left "0 1px 2px #000": it shows as one shadow with its fields.
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(`${shadows} .fx-item`))}).length === 1`), "one shadow row");
+    assert.equal(await ui.evalJs(`document.querySelector(${JSON.stringify(q(`${shadows} input[data-fx="y"]`))}).value`), "1");
+    await setField(`${shadows} input[data-fx="y"]`, "6");
+    await waitFor(async () => (await styles()).boxShadow === "0 6px 2px 0 #000", "Y edited");
+    await ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q(`${shadows} input[data-fx="blur"]`))}); el.focus(); el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", shiftKey: true, bubbles: true })); el.blur(); return true; })()`);
+    await waitFor(async () => (await styles()).boxShadow === "0 6px 12px 0 #000", "Shift+ArrowUp steps blur by 10");
+    await setField(`${shadows} .fx-alpha input`, "50");
+    await waitFor(async () => (await styles()).boxShadow === "0 6px 12px 0 rgba(0, 0, 0, 0.5)", "opacity of the shadow colour");
+    assert.equal(await ui.evalJs(`document.querySelector(${JSON.stringify(q(`${shadows} .fx-color-fld input[data-mono]`))}).value`), "#000000", "the colour field shows the hex; opacity has its own field");
+    await setField(`${shadows} .fx-color-fld input[data-mono]`, "#ff0000");
+    await waitFor(async () => (await styles()).boxShadow === "0 6px 12px 0 rgba(255, 0, 0, 0.5)", "a typed hex keeps the opacity");
+    await setField(`${shadows} input[data-fx="blur"]`, "-3");
+    assert.equal((await styles()).boxShadow, "0 6px 12px 0 rgba(255, 0, 0, 0.5)", "a negative blur is refused");
+
+    // An inner shadow joins the same box-shadow; each section shows only its own.
+    await click(`${inner} [data-fx-add]`);
+    await waitFor(async () => (await styles()).boxShadow === "0 6px 12px 0 rgba(255, 0, 0, 0.5), inset 0 2px 4px 0 rgba(15, 23, 42, 0.12)", "inner shadow added");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(`${inner} .fx-item`))}).length === 1 && document.querySelectorAll(${JSON.stringify(q(`${shadows} .fx-item`))}).length === 1`), "one row in each section");
+    await click(`${shadows} [data-fx-remove]`);
+    await waitFor(async () => (await styles()).boxShadow === "inset 0 2px 4px 0 rgba(15, 23, 42, 0.12)", "outer shadow removed, inner kept");
+    await click(`${inner} [data-fx-remove]`);
+    await waitFor(async () => !(await styles()).boxShadow, "last shadow removed clears box-shadow");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.querySelector('#world [data-node-id="${rectId}"]')).boxShadow`), "none");
+
+    // Border: add, width, style, colour, remove, and undo brings it back.
+    await click(`${border} [data-fx-add]`);
+    await waitFor(async () => (await styles()).border === "1px solid #d4d8e0", "border added");
+    await setField(`${border} input[data-fx="width"]`, "3");
+    await waitFor(async () => (await styles()).border === "3px solid #d4d8e0", "border width");
+    await setField(`${border} select[data-fx="style"]`, "dashed");
+    await waitFor(async () => (await styles()).border === "3px dashed #d4d8e0", "border style");
+    await setField(`${border} .fx-color-fld input[data-mono]`, "var(--brand, #2f5fe0)");
+    await waitFor(async () => (await styles()).border === "3px dashed var(--brand, #2f5fe0)", "border colour as a variable");
+    assert.equal(await ui.evalJs(`document.querySelector(${JSON.stringify(q(`${border} .fx-alpha input`))}).disabled`), true, "no opacity field for a var() colour");
+    await setField(`${border} .fx-color-fld input[data-mono]`, "notacolor");
+    assert.equal((await styles()).border, "3px dashed var(--brand, #2f5fe0)", "an invalid colour is refused");
+    await click(`${border} [data-fx-remove]`);
+    await waitFor(async () => !(await styles()).border, "border removed");
+    await ui.key("z", 2);
+    await waitFor(async () => (await styles()).border === "3px dashed var(--brand, #2f5fe0)", "undo restores the border");
+
+    // CSS the fields can't show stays editable as text.
+    await fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: { boxShadow: "0 var(--lift, 2px) 4px #000", border: null } }) });
+    await waitFor(() => ui.evalJs(`(() => { const f = document.querySelector(${JSON.stringify(q(`${shadows} input[data-style="boxShadow"]:not([type=hidden])`))}); return Boolean(f && f.value === "0 var(--lift, 2px) 4px #000") && !document.querySelector(${JSON.stringify(q(inner))}); })()`), "raw field for a var() length");
+    await fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: { boxShadow: null } }) });
+    await waitFor(async () => !(await styles()).boxShadow, "cleaned up");
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });
