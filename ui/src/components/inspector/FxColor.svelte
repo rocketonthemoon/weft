@@ -15,13 +15,13 @@
     const v = el.value.trim();
     if (!v) { el.value = shown; return; }
     if (typeof CSS !== "undefined" && CSS.supports && !CSS.supports("color", v)) {
-      weft.toast(`“${v}” isn't a color`, { ms: 3000 });
+      weft.toast(`“${v}” isn't a valid color`, { ms: 3000 });
       el.value = shown;
       return;
     }
-    // A colour typed without its own opacity keeps the one in the % field.
+    // A colour typed without its own opacity keeps the one in the % field, unless that is 0 (it would stay invisible).
     const typed = colorParts(v);
-    const next = typed && typed.alpha === 1 && parts && parts.alpha < 1 ? withAlpha(typed.hex, parts.alpha) : v;
+    const next = typed && typed.alpha === 1 && parts && parts.alpha < 1 && parts.alpha > 0 ? withAlpha(typed.hex, parts.alpha) : v;
     if (next !== color) onchange(next);
   }
   function setAlpha(el: HTMLInputElement) {
@@ -36,7 +36,7 @@
 <div class="fx-color">
   <label class="fld fx-color-fld" title={label}>
     <span class="swatch" class:empty={!swatch} style={swatch ? `background:${swatch}` : ""}><input type="color" aria-label={`${label} picker`} value={parts?.hex || weft.h.hex6(swatch)} onchange={(e) => onchange(withAlpha((e.currentTarget as HTMLInputElement).value, parts?.alpha ?? 1))}></span>
-    <input aria-label={label} value={shown} title={color} data-mono="" onchange={(e) => setText(e.currentTarget as HTMLInputElement)}>
+    <input aria-label={label} value={shown} title={color} data-mono="" list="root-vars" onchange={(e) => setText(e.currentTarget as HTMLInputElement)}>
   </label>
   <label class="fld fx-alpha" title="Opacity" class:off={!parts}><input aria-label={`${label} opacity`} value={alpha} disabled={!parts} placeholder="—" onchange={(e) => setAlpha(e.currentTarget as HTMLInputElement)}><span>%</span></label>
 </div>

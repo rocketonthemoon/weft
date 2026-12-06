@@ -1009,6 +1009,23 @@
   .fx-alpha { flex: 0 0 64px; }
   .fx-alpha input { text-align: right; }
   .fx-alpha.off { opacity: 0.5; }
+  /* Fills editor (FillsSection): a header row (type, angle or shape, order, remove), then its colour or stops. */
+  .fx-kind { flex: 0 0 96px; }
+  .fx-angle { flex: 0 0 92px; }
+  .fx-angle input { text-align: right; }
+  .fx-spacer { flex: 1; }
+  .fx-order { display: inline-flex; margin-left: auto; }
+  .fx-order .icon-btn { width: 20px; height: 24px; color: var(--text-3); }
+  .fx-order .icon-btn:disabled { opacity: 0.35; cursor: default; }
+  .fx-line > .fx-angle + .icon-btn, .fx-line > .fx-kind + .fx-spacer + .icon-btn { margin-left: auto; }
+  .fx-grad-bar { position: relative; height: 16px; border-radius: 5px; border: 1px solid var(--line-2); margin: 2px 6px 4px; }
+  .fx-grad-bar i { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px var(--ink), 0 1px 2px rgba(15, 23, 42, 0.3); }
+  .fx-pos { flex: 0 0 56px; }
+  .fx-stop .fx-alpha { flex-basis: 56px; }
+  .fx-pos input { text-align: right; }
+  .fx-stop .icon-btn:disabled { opacity: 0.35; cursor: default; }
+  .fx-add-stop { align-self: flex-start; font-size: 12px; }
+  .fx-img-swatch { background-size: cover; }
   .check input {
     appearance: none; -webkit-appearance: none; margin: 0; flex-shrink: 0; cursor: pointer;
     width: 14px; height: 14px; border-radius: 4px; background: #fff; border: 1px solid var(--line-3);

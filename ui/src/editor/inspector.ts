@@ -435,6 +435,21 @@ export function inspectorChange(e: Event) {
     if (add.length) patch(sel, { classes: [...have, ...add] });
     return;
   }
+  // An editor that sets several properties together (Fills: background-image and background-color, clearing the
+  // background shorthand) commits a JSON object of them through one hidden field.
+  if (t.dataset.styles !== undefined) {
+    let styles: Record<string, unknown>;
+    try { styles = JSON.parse(t.value); } catch { return; }
+    if (!styles || typeof styles !== "object") return;
+    for (const [key, value] of Object.entries(styles)) {
+      if (!validStyleValue(key, value)) {
+        toast(`“${String(value)}” isn't a valid ${key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)} value`, { ms: 3000 });
+        return;
+      }
+    }
+    patchStyles(sel, styles);
+    return;
+  }
   if (t.dataset.style) {
     const key = t.dataset.style;
     let value = t.type === "checkbox" ? (t.checked ? t.value : null) : parseVal(t.value, t.dataset.kind);
