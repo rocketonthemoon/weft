@@ -2073,6 +2073,101 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => !(await nodeBy((n) => createdIds.includes(n.id))), "vector cleanup");
   });
 
+  await t.test("vector path edit mode: dblclick primitive, drag anchor & normalize bounds, insert point, point modes (1-4), handle drag, Cmd-bend, delete point", async () => {
+    await pick(board);
+    const b = await nodeRect(board);
+
+    // Draw a 64x64 Ellipse inside the board
+    await ui.key("o");
+    await ui.move(b.x + 40, b.y + 180);
+    await ui.mouse("mousePressed", b.x + 40, b.y + 180, { modifiers: 8 });
+    await ui.mouse("mouseMoved", b.x + 104, b.y + 244, { buttons: 1, modifiers: 8 });
+    await ui.mouse("mouseReleased", b.x + 104, b.y + 244, { modifiers: 8 });
+    const vecSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Ellipse"), "ellipse svg created for edit");
+    const initTop = parseFloat(vecSvg.styles.top);
+    const initH = parseFloat(vecSvg.styles.height);
+
+    // Double-click SVG to enter vector edit mode (renders 4 anchors on #vector-overlay)
+    const r = await nodeRect(vecSvg.id);
+    await ui.click(r.cx, r.cy, 2);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 4`), "4 anchors rendered on overlay");
+
+    // 1. Drag top anchor (point 0) up by 24px -> converts ellipse to <path> and expands bounds upward
+    const p0 = await ui.evalJs(`(() => {
+      const el = document.querySelector('#vector-overlay [data-vec-role="anchor"][data-point="0"]');
+      const br = el.getBoundingClientRect();
+      return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+    })()`);
+    await ui.drag(p0.x, p0.y, p0.x, p0.y - 24, 5);
+    const converted = await waitFor(async () => {
+      const child = await nodeBy((n) => n.id === vecSvg.children[0]);
+      return child && child.tag === "path" ? child : null;
+    }, "ellipse converted to path");
+    assert.match(converted.attrs.d, /C/);
+    const updatedSvg = await nodeBy((n) => n.id === vecSvg.id);
+    assert.ok(parseFloat(updatedSvg.styles.top) < initTop - 10, "normalized SVG top shifted upward");
+    assert.ok(parseFloat(updatedSvg.styles.height) > initH + 10, "normalized SVG height grew");
+
+    // 2. Hover + click along segment to insert a 5th anchor point (point 0->1 midpoint area)
+    const anchors = await ui.evalJs(`[...document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]')].map(el => {
+      const br = el.getBoundingClientRect();
+      return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+    })`);
+    const segHoverX = Math.round((anchors[0].x + anchors[1].x) / 2 + 8);
+    const segHoverY = Math.round((anchors[0].y + anchors[1].y) / 2 - 8);
+    await ui.move(segHoverX, segHoverY);
+    const insertDot = await waitFor(() => ui.evalJs(`(() => {
+      const el = document.querySelector('#vector-overlay [data-vec-role="insert-dot"]');
+      if (!el) return null;
+      const br = el.getBoundingClientRect();
+      return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+    })()`), "segment hover insert dot appears");
+    await ui.click(insertDot.x, insertDot.y);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 5`), "inserted 5th anchor");
+
+    // 3. Switch point mode with 1 (straight) then 2 (mirrored) and drag handle-out
+    await ui.key("1");
+    await waitFor(() => ui.evalJs(`document.querySelector('#vector-overlay [data-vec-role="anchor"][data-selected="1"]')?.tagName.toLowerCase() === "rect"`), "key 1 switches point to straight");
+    await ui.key("2");
+    const hOut = await waitFor(() => ui.evalJs(`(() => {
+      const el = document.querySelector('#vector-overlay [data-vec-role="handle-out"][data-point="1"]');
+      if (!el) return null;
+      const br = el.getBoundingClientRect();
+      return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+    })()`), "key 2 restores mirrored handles");
+    const dBeforeHandle = (await nodeBy((n) => n.id === converted.id)).attrs.d;
+    await ui.drag(hOut.x, hOut.y, hOut.x + 15, hOut.y - 10, 4);
+    await waitFor(async () => (await nodeBy((n) => n.id === converted.id)).attrs.d !== dBeforeHandle, "dragging handle updates curve d");
+
+    // 4. Delete selected point (back to 4 points)
+    await ui.key("Delete");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 4`), "Delete removes point");
+
+    // 5. Exit vector edit with Enter -> clears overlay and restores selection box
+    await ui.key("Enter");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 0 && document.getElementById("sel-box").style.display === "block"`), "Enter exits vector edit");
+
+    // 6. Line (L) -> dblclick -> Ctrl-drag segment bends line into cubic curve (C)
+    await ui.key("l");
+    await ui.drag(b.x + 160, b.y + 220, b.x + 260, b.y + 220);
+    const lineSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Line"), "line svg for bend");
+    const lr = await nodeRect(lineSvg.id);
+    await ui.click(lr.cx, lr.cy, 2);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 2`), "line enters edit with 2 anchors");
+    await ui.mouse("mousePressed", lr.cx, lr.cy, { modifiers: 2 });
+    await ui.mouse("mouseMoved", lr.cx, lr.cy - 20, { buttons: 1, modifiers: 2 });
+    await ui.mouse("mouseReleased", lr.cx, lr.cy - 20, { modifiers: 2 });
+    await waitFor(async () => {
+      const ch = await nodeBy((n) => n.id === lineSvg.children[0]);
+      return ch && ch.tag === "path" && /C/.test(ch.attrs.d);
+    }, "Ctrl-drag segment bends straight line into cubic Bezier");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 0`), "Escape exits vector edit");
+
+    await mcp(B, "delete_nodes", { nodeIds: [vecSvg.id, lineSvg.id] });
+    await waitFor(async () => !(await nodeBy((n) => n.id === vecSvg.id || n.id === lineSvg.id)), "phase 4 cleanup");
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

@@ -5,11 +5,18 @@ import { confirmAction } from "./modals.ts";
 import { markStale, render, renderLayers, updateOverlay } from "./render.ts";
 import { renderInspector } from "./inspector.ts";
 import { cancelPenSession, finishPenSession, isPenActive } from "./vector/pen.ts";
+import { clearVectorOverlay } from "./vector/canvas-utils.ts";
 
 export function select(id: string | null) {
   ed.pendingSel = null; // an explicit choice wins over a selection still waiting on the server (e.g. a fresh duplicate)
   ed.pendingMulti = null;
   ed.selEpoch += 1;
+  if (ed.vectorEdit && id !== ed.vectorEdit.svgId && id !== ed.vectorEdit.shapeId) {
+    const veEl = elOf(ed.vectorEdit.shapeId);
+    if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
+    ed.vectorEdit = null;
+    clearVectorOverlay();
+  }
   const wasMulti = ed.multi.length > 0;
   ed.multi = [];
   if (id === ed.sel && !wasMulti) return;
@@ -33,6 +40,12 @@ export function selectMany(ids: string[], primary: string | null = null) {
   ed.pendingSel = null;
   ed.pendingMulti = null;
   ed.selEpoch += 1;
+  if (ed.vectorEdit) {
+    const veEl = elOf(ed.vectorEdit.shapeId);
+    if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
+    ed.vectorEdit = null;
+    clearVectorOverlay();
+  }
   if (ed.editingId) finishEdit(true);
   ed.multi = list;
   ed.sel = primary && list.includes(primary) ? primary : list[list.length - 1];
@@ -208,6 +221,12 @@ export function setTool(t: string) {
   if (ed.tool === "pen" && t !== "pen") {
     if (isPenActive()) void finishPenSession(render);
     else cancelPenSession();
+  }
+  if (ed.vectorEdit && t !== "select") {
+    const veEl = elOf(ed.vectorEdit.shapeId);
+    if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
+    ed.vectorEdit = null;
+    clearVectorOverlay();
   }
   ed.tool = t;
   ed.toolEpoch += 1;

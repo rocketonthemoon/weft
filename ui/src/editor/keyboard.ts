@@ -7,6 +7,7 @@ import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTo
 import { zoomCmd } from "./view.ts";
 import { render } from "./render.ts";
 import { cancelPenSession, finishPenSession, isPenActive, undoPenLastPoint } from "./vector/pen.ts";
+import { enterVectorEdit, findEditableVectorTarget, handleVectorEditKeyDown } from "./vector/edit.ts";
 import { openProjectMenu, projectMenu } from "./projects.ts";
 import { cmdkEl, openCmdk } from "./cmdk.ts";
 import { dashEl, openDashboard } from "./dashboard.ts";
@@ -173,6 +174,7 @@ export function setup() {
       cancelPenSession();
       return setTool("select");
     }
+    if (ed.vectorEdit && handleVectorEditKeyDown(e)) return;
     const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", o: "ellipse", l: "line", p: "pen", b: "pencil", t: "text", c: "comment" };
     if (!e.shiftKey && tools[k]) return setTool(tools[k]);
     const S = ed.S;
@@ -194,7 +196,14 @@ export function setup() {
     if (!n) { if (k === "escape") select(null); return; }
     if (k === "delete" || k === "backspace") { e.preventDefault(); return removeSelected(); }
     if (k === "escape" || (k === "enter" && e.shiftKey)) return select(n.parentId === S.rootId || !nodeOf(n.parentId) ? null : n.parentId);
-    if (k === "enter") { e.preventDefault(); if (isTextNode(ed.sel)) return startEdit(ed.sel); if (n.children[0]) select(n.children[0]); return; }
+    if (k === "enter") {
+      e.preventDefault();
+      if (isTextNode(ed.sel)) return startEdit(ed.sel);
+      const vt = findEditableVectorTarget(ed.sel);
+      if (vt && (n.tag !== "svg" || n.children.length === 1)) { enterVectorEdit(vt.shapeId); return; }
+      if (n.children[0]) select(n.children[0]);
+      return;
+    }
     if (arrows[k] && n.styles.position === "absolute") {
       e.preventDefault();
       nudge([ed.sel], arrows[k][0] * step, arrows[k][1] * step);
