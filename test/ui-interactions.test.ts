@@ -1290,7 +1290,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await state()).name === "From dashboard", "created + opened from dashboard");
     await waitFor(() => ui.evalJs(`document.getElementById("dashboard").hidden`), "dashboard closes after creating");
 
-    await ui.evalJs(`document.getElementById("dash-btn").click()`);
+    await ui.evalJs(`document.getElementById("tab-home").click()`);
     const studio = (await (await fetch(`${B}/api/projects`)).json()).find((p) => p.name === "Studio");
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#dash-content [data-open-project="${studio.id}"]'))`), "studio card");
     await ui.evalJs(`document.querySelector('#dash-content .dash-meta[data-open-project="${studio.id}"]').click()`);

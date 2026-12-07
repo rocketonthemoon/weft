@@ -54,8 +54,7 @@
 {#if ds.pickerOpen}
   <div class="desktop-dialog workspace-dialog">
     <div class="desktop-dialog-head">
-      <svg class="desktop-dialog-logo" width="36" height="36" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="#16161a"/>
+      <svg class="desktop-dialog-logo" width="36" height="36" viewBox="4.5 4.5 23 23" fill="none" aria-hidden="true">
         <rect x="5.5" y="5.5" width="13.5" height="13.5" rx="3.2" fill="#2f5fe0"/>
         <rect x="9.25" y="9.25" width="13.5" height="13.5" rx="3.2" fill="#4c7dff"/>
         <rect x="13" y="13" width="13.5" height="13.5" rx="3.2" fill="#dbe5ff"/>
