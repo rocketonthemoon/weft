@@ -302,6 +302,10 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       toast("Agent selected a layer");
       break;
     }
+    case "illustrations": {
+      window.weft.events.dispatchEvent(new CustomEvent("illustrations", { detail: data }));
+      break;
+    }
   }
 }
 
@@ -436,7 +440,7 @@ export function connect() {
     $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
-  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus", "agent-project"]) {
+  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus", "agent-project", "illustrations"]) {
     es.addEventListener(name, (ev) => {
       let data: unknown;
       try { data = JSON.parse(ev.data); } catch (err) {

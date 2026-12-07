@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/rocketonthemoon/weft/internal/app"
+	"github.com/rocketonthemoon/weft/internal/artstruct"
 )
 
 var testPNG = []byte{
@@ -116,5 +118,39 @@ func TestIllustrationStoreHTTPFlow(t *testing.T) {
 	h.ServeHTTP(assetRec, assetReq)
 	if assetRec.Code != 200 || !bytes.Equal(assetRec.Body.Bytes(), testPNG) {
 		t.Fatalf("GET inserted asset = %d, len=%d", assetRec.Code, assetRec.Body.Len())
+	}
+
+	// 4. Create an item, attach an ArtStruct spec, patch it, and verify value/structure previews.
+	newBody, _ := json.Marshal(map[string]any{"name": "Fresh Mona", "kind": "hybrid", "width": 800, "height": 1000})
+	newReq := httptest.NewRequest(http.MethodPost, "/api/illustrations", bytes.NewReader(newBody))
+	newReq.Host = "127.0.0.1:4197"
+	newReq.Header.Set("Content-Type", "application/json")
+	newRec := httptest.NewRecorder()
+	h.ServeHTTP(newRec, newReq)
+	if newRec.Code != 200 {
+		t.Fatalf("POST /api/illustrations = %d: %s", newRec.Code, newRec.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(newRec.Body.Bytes(), &created)
+
+	spec := artstruct.PresetSpec("mona-lisa", "HTTP Mona", 800, 1000)
+	asBody, _ := json.Marshal(map[string]any{"spec": spec, "strict": true})
+	asReq := httptest.NewRequest(http.MethodPost, "/api/illustrations/"+created.ID+"/art-struct", bytes.NewReader(asBody))
+	asReq.Host = "127.0.0.1:4197"
+	asReq.Header.Set("Content-Type", "application/json")
+	asRec := httptest.NewRecorder()
+	h.ServeHTTP(asRec, asReq)
+	if asRec.Code != 200 {
+		t.Fatalf("POST /art-struct = %d: %s", asRec.Code, asRec.Body.String())
+	}
+
+	prevReq := httptest.NewRequest(http.MethodGet, "/api/illustrations/"+created.ID+"/art-struct/preview?mode=value", nil)
+	prevReq.Host = "127.0.0.1:4197"
+	prevRec := httptest.NewRecorder()
+	h.ServeHTTP(prevRec, prevReq)
+	if prevRec.Code != 200 || !strings.Contains(prevRec.Body.String(), "as-val-blur") {
+		t.Fatalf("GET /art-struct/preview = %d: %s", prevRec.Code, prevRec.Body.String())
 	}
 }

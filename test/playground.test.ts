@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { hexToRgb, hsvToRgb, interpolateDabs, rgbToHex, rgbToHsv } from "../ui/src/playground/brushes.ts";
+import { createSeededRng, hexToRgb, hsvToRgb, interpolateDabs, rgbToHex, rgbToHsv } from "../ui/src/playground/brushes.ts";
+import { buildBrushPlanClient, defaultArtStructForPreset, expandPassToDabs } from "../ui/src/playground/artstruct.ts";
 import { BRUSH_PRESETS, CANVAS_PRESETS, type BrushConfig } from "../ui/src/playground/types.ts";
 
 const defaultBrush: BrushConfig = {
@@ -67,4 +68,23 @@ test("playground presets include Mona Lisa portrait canvas and oil/sfumato/smudg
   for (const id of ["sfumato", "oil", "charcoal", "liner", "smudge", "eraser"]) {
     assert.ok(BRUSH_PRESETS.some((b) => b.id === id), `Missing preset ${id}`);
   }
+});
+
+test("playground art-struct: seeded PRNG and BrushPlan compilation are deterministic", () => {
+  const rngA = createSeededRng(1503);
+  const rngB = createSeededRng(1503);
+  const seqA = Array.from({ length: 8 }, () => rngA());
+  const seqB = Array.from({ length: 8 }, () => rngB());
+  assert.deepEqual(seqA, seqB);
+
+  const spec = defaultArtStructForPreset("mona-lisa", 1200, 1600, "Mona Test");
+  const plan1 = buildBrushPlanClient(spec);
+  const plan2 = buildBrushPlanClient(spec);
+  assert.ok(plan1.length >= 6);
+  assert.deepEqual(plan1, plan2);
+
+  const dabs1 = expandPassToDabs(plan1[0], spec.seed);
+  const dabs2 = expandPassToDabs(plan1[0], spec.seed);
+  assert.ok(dabs1.length > 0);
+  assert.deepEqual(dabs1, dabs2);
 });

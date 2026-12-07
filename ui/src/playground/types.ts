@@ -1,5 +1,112 @@
 // Types for the dedicated Illustrations Playground painting & vector studio.
 
+export type PlaygroundViewMode = "artwork" | "value" | "structure";
+
+export type ArtStructBounds = { x: number; y: number; w: number; h: number };
+export type ArtStructPt = { x: number; y: number };
+
+export type ArtStructMassNode = {
+  id: string;
+  name?: string;
+  kind?: "actor" | "mass";
+  planeId: string;
+  z: number;
+  bounds: ArtStructBounds;
+  shape?: "ellipse" | "rect" | "polygon" | "path";
+  points?: ArtStructPt[];
+  pathD?: string;
+  fill?: string;
+  shadowFill?: string;
+  rimFill?: string;
+  valueRange: [number, number];
+  edge?: "hard" | "soft" | "lost-and-found" | "sfumato";
+  contrastBudget: number;
+  negativeSpaceBuffer?: number;
+  occludesAllowed?: boolean;
+  landmarks?: Record<string, ArtStructPt>;
+};
+
+export type ArtStructLightSource = {
+  id: string;
+  kind: "key" | "fill" | "rim";
+  azimuthDeg: number;
+  elevationDeg: number;
+  colorTempK?: number;
+  intensity: number;
+  falloff?: "soft" | "medium" | "sharp";
+};
+
+export type ArtStructSpec = {
+  version: string;
+  seed: number;
+  rev: number;
+  title: string;
+  frame: {
+    width: number;
+    height: number;
+    presetId?: string;
+    projection?: string;
+    horizonY: number;
+    grain?: "linen" | "paper" | "none";
+    bg?: string;
+  };
+  layout: {
+    planes: Array<{ id: string; z: number; baseValue: number; tempShift: number; ambientFog: number; fill?: string }>;
+    groups?: ArtStructMassNode[];
+    actors?: ArtStructMassNode[];
+    vectors?: Array<{ id: string; kind: "gaze" | "gesture" | "perspective"; from: string; to: string; weight?: number }>;
+  };
+  light: {
+    sources: ArtStructLightSource[];
+    ambientValue?: number;
+  };
+  medium: {
+    style: "sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector";
+    edgeBlurPx?: number;
+    brushScale?: number;
+  };
+  intent: {
+    climaxNode: string;
+    focalPriority?: string[];
+    narrativeBeat?: string;
+    constraints: {
+      enforceContrastHierarchy: boolean;
+      enforceNegativeSpace: boolean;
+      checkTangents: boolean;
+      enforceDepthAttenuation?: boolean;
+    };
+  };
+};
+
+export type ArtStructBrushPass = {
+  layerName: string;
+  blendMode?: BlendMode;
+  layerOpacity?: number;
+  preset: BrushPresetId;
+  color: string;
+  size: number;
+  flow: number;
+  opacity: number;
+  hardness: number;
+  grain: number;
+  points: Array<{ x: number; y: number; pressure: number }>;
+};
+
+export type ArtStructReport = {
+  valid: boolean;
+  errors: Array<{ code: string; level: string; path: string; message: string; hint?: string }>;
+  warnings: Array<{ code: string; level: string; path: string; message: string; hint?: string }>;
+  metrics: {
+    planeCount: number;
+    massCount: number;
+    actorCount: number;
+    vectorCount: number;
+    focalContrastMargin: number;
+    negativeSpaceViolations: number;
+    tangentWarnings: number;
+  };
+};
+
 export type PlaygroundTool =
   | "brush"
   | "smudge"

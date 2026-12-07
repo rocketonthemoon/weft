@@ -3,11 +3,13 @@
   import { onMount } from "svelte";
   import { toast } from "../../editor/core.ts";
   import { playground, type PlaygroundLayer } from "../../playground/engine.ts";
+  import { resolveSpecEndpoint } from "../../playground/artstruct.ts";
   import { hsvToRgb, rgbToHex, rgbToHsv, hexToRgb, clamp } from "../../playground/brushes.ts";
   import {
     BRUSH_PRESETS,
     CANVAS_PRESETS,
     RENAISSANCE_PALETTE,
+    type ArtStructMassNode,
     type BlendMode,
     type PlaygroundTool,
   } from "../../playground/types.ts";
@@ -54,9 +56,19 @@
         });
       }
     });
+    const onIllEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ id?: string; rev?: number }>).detail;
+      if (active && playground.id && detail?.id === playground.id && !playground.saving) {
+        if (!playground.artStruct || (detail.rev && detail.rev !== playground.artStruct.rev)) {
+          void playground.loadFromStore(playground.id);
+        }
+      }
+    };
+    window.weft?.events?.addEventListener("illustrations", onIllEvent);
     return () => {
       unsubEng();
       unsubSess();
+      window.weft?.events?.removeEventListener("illustrations", onIllEvent);
     };
   });
 
@@ -301,6 +313,86 @@
     reader.readAsDataURL(file);
   }
 
+  const structureNodes = $derived.by(() => {
+    const as = snap.artStruct;
+    if (!as) return [] as ArtStructMassNode[];
+    return [...(as.layout.groups || []), ...(as.layout.actors || [])].sort((a, b) => a.z - b.z);
+  });
+
+  const structureRays = $derived.by(() => {
+    const as = snap.artStruct;
+    if (!as) return [] as Array<{ id: string; x1: number; y1: number; x2: number; y2: number }>;
+    const map = new Map<string, ArtStructMassNode>();
+    for (const n of structureNodes) map.set(n.id, n);
+    return (as.layout.vectors || []).flatMap((v) => {
+      const p1 = resolveSpecEndpoint(v.from, map);
+      const p2 = resolveSpecEndpoint(v.to, map);
+      return p1 && p2 ? [{ id: v.id, x1: p1.x * snap.width, y1: p1.y * snap.height, x2: p2.x * snap.width, y2: p2.y * snap.height }] : [];
+    });
+  });
+
+  const structureKeyLight = $derived.by(() => {
+    const as = snap.artStruct;
+    const key = as?.light?.sources?.find((s) => s.kind === "key") || as?.light?.sources?.[0];
+    const az = ((key?.azimuthDeg ?? 225) * Math.PI) / 180;
+    return {
+      x: (0.5 + Math.cos(az) * 0.36) * snap.width,
+      y: (0.5 + Math.sin(az) * 0.36) * snap.height,
+    };
+  });
+
+  let structDrag:
+    | { kind: "node"; id: string; startX: number; startY: number; origX: number; origY: number }
+    | { kind: "light" }
+    | null = null;
+
+  function canvasPointFromEvent(e: PointerEvent) {
+    if (!hostEl) return { x: 0, y: 0 };
+    return playground.screenToCanvas(e.clientX, e.clientY, hostEl.getBoundingClientRect());
+  }
+
+  function beginStructDrag(e: PointerEvent, mode: { kind: "node"; n: ArtStructMassNode } | { kind: "light" }) {
+    e.stopPropagation();
+    const el = e.currentTarget as Element;
+    el.setPointerCapture(e.pointerId);
+    const pt = canvasPointFromEvent(e);
+    if (mode.kind === "light") {
+      structDrag = { kind: "light" };
+    } else {
+      structDrag = { kind: "node", id: mode.n.id, startX: pt.x / snap.width, startY: pt.y / snap.height, origX: mode.n.bounds.x, origY: mode.n.bounds.y };
+    }
+  }
+
+  function moveStructDrag(e: PointerEvent) {
+    if (!structDrag) return;
+    e.stopPropagation();
+    const pt = canvasPointFromEvent(e);
+    if (structDrag.kind === "light") {
+      const az = (Math.atan2(pt.y / snap.height - 0.5, pt.x / snap.width - 0.5) * 180) / Math.PI;
+      playground.moveArtStructLight(az, false);
+    } else {
+      const dx = pt.x / snap.width - structDrag.startX;
+      const dy = pt.y / snap.height - structDrag.startY;
+      playground.moveArtStructNode(structDrag.id, structDrag.origX + dx, structDrag.origY + dy, false);
+    }
+  }
+
+  function endStructDrag(e: PointerEvent) {
+    if (!structDrag) return;
+    e.stopPropagation();
+    const cur = structDrag;
+    structDrag = null;
+    const pt = canvasPointFromEvent(e);
+    if (cur.kind === "light") {
+      const az = (Math.atan2(pt.y / snap.height - 0.5, pt.x / snap.width - 0.5) * 180) / Math.PI;
+      playground.moveArtStructLight(az, true);
+    } else {
+      const dx = pt.x / snap.width - cur.startX;
+      const dy = pt.y / snap.height - cur.startY;
+      playground.moveArtStructNode(cur.id, cur.origX + dx, cur.origY + dy, true);
+    }
+  }
+
   const activeLayerObj = $derived(snap.layers.find((l) => l.id === snap.activeLayerId) as PlaygroundLayer | undefined);
 </script>
 
@@ -372,6 +464,11 @@
     </div>
 
     <div class="top-actions pg-top-actions">
+      {#if snap.artStruct}
+        <button type="button" class="btn-top icon" data-pg-compile title="Compile art-struct into brush layers" aria-label="Compile art-struct" onclick={() => void playground.compileArtStruct()}>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v2M8 12v2M2 8h2M12 8h2M4.2 4.2l1.2 1.2M10.6 10.6l1.2 1.2M11.8 4.2l-1.2 1.2M5.4 10.6l-1.2 1.2" /></svg>
+        </button>
+      {/if}
       <button type="button" class="btn-top icon" title="Export PNG" aria-label="Export PNG" onclick={exportPng}>
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" /></svg>
       </button>
@@ -470,6 +567,73 @@
           <polygon points={snap.lassoPoints.map((p) => `${p.x},${p.y}`).join(" ")} fill="rgba(59,102,245,0.08)" stroke="#3b66f5" stroke-width={2 / snap.zoom} stroke-dasharray={`${6 / snap.zoom} ${4 / snap.zoom}`} />
         </svg>
       {/if}
+      {#if snap.viewMode === "structure" && snap.artStruct}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <svg class="pg-as-overlay" viewBox="0 0 {snap.width} {snap.height}" onpointermove={moveStructDrag} onpointerup={endStructDrag}>
+          <defs>
+            <marker id="pg-as-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#3b66f5" />
+            </marker>
+          </defs>
+          {#if snap.artStruct.frame.horizonY > 0 && snap.artStruct.frame.horizonY < 1}
+            <line x1="0" y1={snap.artStruct.frame.horizonY * snap.height} x2={snap.width} y2={snap.artStruct.frame.horizonY * snap.height} stroke="#94a3b8" stroke-width={1.5 / snap.zoom} stroke-dasharray="{8 / snap.zoom} {6 / snap.zoom}" opacity="0.7" />
+          {/if}
+          {#each structureNodes as n (n.id)}
+            {@const focal = n.id === snap.artStruct.intent.climaxNode}
+            {@const col = focal ? "#e0533c" : n.kind === "actor" ? "#3b66f5" : "#475569"}
+            <rect
+              data-as-handle={n.id}
+              x={n.bounds.x * snap.width}
+              y={n.bounds.y * snap.height}
+              width={n.bounds.w * snap.width}
+              height={n.bounds.h * snap.height}
+              rx={6 / snap.zoom}
+              fill="rgba(59,102,245,0.06)"
+              stroke={col}
+              stroke-width={(focal ? 2.6 : 1.8) / snap.zoom}
+              style="cursor:grab;pointer-events:all"
+              onpointerdown={(e) => beginStructDrag(e, { kind: "node", n })}
+            />
+            {#if focal && n.negativeSpaceBuffer}
+              <rect
+                x={Math.max(0, n.bounds.x - n.negativeSpaceBuffer) * snap.width}
+                y={Math.max(0, n.bounds.y - n.negativeSpaceBuffer) * snap.height}
+                width={Math.min(1, n.bounds.w + 2 * n.negativeSpaceBuffer) * snap.width}
+                height={Math.min(1, n.bounds.h + 2 * n.negativeSpaceBuffer) * snap.height}
+                rx={12 / snap.zoom}
+                fill="none"
+                stroke="#e0533c"
+                stroke-width={1.4 / snap.zoom}
+                stroke-dasharray="{6 / snap.zoom} {5 / snap.zoom}"
+                opacity="0.55"
+              />
+            {/if}
+            <text
+              x={n.bounds.x * snap.width + 8 / snap.zoom}
+              y={n.bounds.y * snap.height + 18 / snap.zoom}
+              fill={col}
+              font-family="ui-monospace,monospace"
+              font-size={12 / snap.zoom}
+              font-weight="700"
+            >z{n.z} · {Math.round(n.contrastBudget * 100)}%</text>
+          {/each}
+          {#each structureRays as ray (ray.id)}
+            <line x1={ray.x1} y1={ray.y1} x2={ray.x2} y2={ray.y2} stroke="#3b66f5" stroke-width={2 / snap.zoom} stroke-dasharray="{7 / snap.zoom} {4 / snap.zoom}" marker-end="url(#pg-as-arr)" />
+          {/each}
+          <line x1={snap.width * 0.5} y1={snap.height * 0.5} x2={structureKeyLight.x} y2={structureKeyLight.y} stroke="#f59e0b" stroke-width={1.8 / snap.zoom} stroke-dasharray="{4 / snap.zoom} {4 / snap.zoom}" />
+          <circle
+            data-as-light-handle="key"
+            cx={structureKeyLight.x}
+            cy={structureKeyLight.y}
+            r={13 / snap.zoom}
+            fill="#fef3c7"
+            stroke="#f59e0b"
+            stroke-width={2.5 / snap.zoom}
+            style="cursor:grab;pointer-events:all"
+            onpointerdown={(e) => beginStructDrag(e, { kind: "light" })}
+          />
+        </svg>
+      {/if}
     </div>
 
     {#if cursorPt.visible && (snap.tool === "brush" || snap.tool === "smudge" || snap.tool === "eraser")}
@@ -513,6 +677,14 @@
       <button type="button" class="hud-btn" onclick={() => { playground.zoom = clamp(playground.zoom * 1.18, 0.1, 6); snap = playground.snapshot(); }}>+</button>
     </div>
     <div class="stage-hud-pill">
+      {#if snap.artStruct}
+        <div class="seg pg-view-seg" role="group" aria-label="Canvas view mode">
+          {#each [["artwork", "Art"], ["value", "Value"], ["structure", "Struct"]] as const as [vm, lbl] (vm)}
+            <button type="button" class:on={snap.viewMode === vm} data-pg-view={vm} onclick={() => playground.setViewMode(vm)}>{lbl}</button>
+          {/each}
+        </div>
+        <span class="hud-sep"></span>
+      {/if}
       <button type="button" class="hud-btn" onclick={() => { playground.rotationDeg = 0; snap = playground.snapshot(); }}>{snap.rotationDeg}°</button>
       {#if snap.mirrorFlip}<span class="hud-sep"></span><button type="button" class="hud-btn" onclick={() => { playground.mirrorFlip = false; snap = playground.snapshot(); }}>Mirrored</button>{/if}
     </div>
@@ -653,7 +825,9 @@
   }
   .pg-board-wrap { position: absolute; left: 50%; top: 50%; transform-origin: center center; background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 12px 32px rgba(15, 23, 42, 0.12); }
   .pg-checker { position: absolute; inset: 0; background-image: linear-gradient(45deg, #f3f5f8 25%, transparent 25%), linear-gradient(-45deg, #f3f5f8 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f3f5f8 75%), linear-gradient(-45deg, transparent 75%, #f3f5f8 75%); background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0; background-color: #ffffff; }
-  .pg-canvas, .pg-ref-under, .pg-lasso-svg, .pg-grain { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .pg-canvas, .pg-ref-under, .pg-lasso-svg, .pg-grain, .pg-as-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .pg-view-seg { height: 26px; padding: 2px; width: auto; }
+  .pg-view-seg button { padding: 0 8px; font-size: 11px; height: 22px; }
   .pg-ref-under { object-fit: contain; }
   .pg-grain-linen { opacity: .07; background-image: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgba(0,0,0,.35) 0 1px, transparent 1px 4px); }
   .pg-grain-paper { opacity: .06; background-image: radial-gradient(rgba(0,0,0,.45) 0.7px, transparent 0.7px); background-size: 5px 5px; }

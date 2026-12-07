@@ -3,10 +3,18 @@ import { api } from "../editor/core.ts";
 import { simplifyPencilStroke } from "../editor/vector/simplify.ts";
 import { buildVariableWidthSubpath, type StrokeSample } from "../editor/vector/variable-stroke.ts";
 import { fitSubpathsToBox, serializePath } from "../editor/vector/path-codec.ts";
+import {
+  brushConfigForPass,
+  buildBrushPlanClient,
+  defaultArtStructForPreset,
+  expandPassToDabs,
+} from "./artstruct.ts";
 import { clamp, hexToRgb, interpolateDabs, rgbToHex } from "./brushes.ts";
 import { applySmudgeDab, stampDab } from "./canvas-brushes.ts";
 import {
   BRUSH_PRESETS,
+  type ArtStructBrushPass,
+  type ArtStructSpec,
   type BlendMode,
   type BrushConfig,
   type BrushPresetId,
@@ -14,6 +22,7 @@ import {
   type PaintSample,
   type PlaygroundLayer as PlaygroundLayerBase,
   type PlaygroundTool,
+  type PlaygroundViewMode,
   type VectorStrokeItem,
 } from "./types.ts";
 
@@ -67,6 +76,10 @@ export type PlaygroundSnapshot = {
   refImageUrl: string;
   refOpacity: number;
   refGrayscale: boolean;
+  viewMode: PlaygroundViewMode;
+  artStruct: ArtStructSpec | null;
+  structureSvg: string;
+  valueSvg: string;
 };
 
 let uidSeq = 1;
@@ -119,6 +132,10 @@ export class PlaygroundEngine {
   refGrayscale = false;
   saving = false;
   dirty = false;
+  viewMode: PlaygroundViewMode = "artwork";
+  artStruct: ArtStructSpec | null = null;
+  structureSvg = "";
+  valueSvg = "";
 
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
@@ -161,6 +178,10 @@ export class PlaygroundEngine {
     this.undoStack = [];
     this.redoStack = [];
     this.dirty = false;
+    this.viewMode = "artwork";
+    this.artStruct = preset.id === "layer-paint" ? null : defaultArtStructForPreset(preset.id, preset.width, preset.height, this.name);
+    this.structureSvg = "";
+    this.valueSvg = "";
 
     const bgLayer = this.makePaintLayer("Canvas Ground");
     if (preset.bg && preset.bg !== "transparent") {
@@ -909,6 +930,7 @@ export class PlaygroundEngine {
         compositeData,
         svgMarkup,
         layers: layersPayload,
+        artStruct: this.artStruct ?? undefined,
       }, { timeoutMs: 30_000 }) as { id?: string; name?: string } | null;
       if (!data?.id) return null;
       this.id = data.id;
@@ -927,6 +949,7 @@ export class PlaygroundEngine {
       tags?: string[];
       width: number;
       height: number;
+      artStruct?: ArtStructSpec;
       layers?: Array<{
         id: string;
         name: string;
@@ -947,6 +970,10 @@ export class PlaygroundEngine {
     this.tags = item.tags || [];
     this.width = item.width || 1024;
     this.height = item.height || 1024;
+    this.artStruct = item.artStruct || null;
+    this.structureSvg = "";
+    this.valueSvg = "";
+    this.viewMode = "artwork";
     this.undoStack = [];
     this.redoStack = [];
     this.lassoPoints = [];
@@ -954,6 +981,7 @@ export class PlaygroundEngine {
     this.syncAuxCanvases();
 
     const loadedLayers: PlaygroundLayer[] = [];
+    let hasPaintedPixels = false;
     for (const l of item.layers || []) {
       const pl: PlaygroundLayer = {
         id: l.id,
@@ -970,6 +998,7 @@ export class PlaygroundEngine {
       if (l.type === "paint" || l.type === "reference") {
         pl.canvas = makeCanvas(this.width, this.height);
         if (l.assetUrl) {
+          hasPaintedPixels = true;
           await new Promise<void>((resolve) => {
             const img = new Image();
             img.onload = () => {
@@ -998,15 +1027,144 @@ export class PlaygroundEngine {
     }
 
     if (loadedLayers.length === 0) {
-      loadedLayers.push(this.makePaintLayer("Paint 1"));
+      loadedLayers.push(this.makePaintLayer("Canvas Ground"));
     }
     this.layers = loadedLayers;
     this.activeLayerId = loadedLayers[loadedLayers.length - 1].id;
+    if (this.artStruct && !hasPaintedPixels) {
+      await this.compileArtStruct(false);
+    } else if (this.artStruct && this.id) {
+      void this.refreshArtStructPreviews();
+    }
     this.pushHistory();
     this.fitView();
     this.composite();
     this.emit();
     return true;
+  }
+
+  async refreshArtStructPreviews() {
+    if (!this.id || !this.artStruct) return;
+    const [st, val] = await Promise.all([
+      api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=structure`) as Promise<{ svg?: string } | null>,
+      api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=value`) as Promise<{ svg?: string } | null>,
+    ]);
+    if (st?.svg) this.structureSvg = st.svg;
+    if (val?.svg) this.valueSvg = val.svg;
+    this.emit();
+  }
+
+  setViewMode(mode: PlaygroundViewMode) {
+    this.viewMode = mode;
+    this.grayscaleCheck = mode === "value";
+    this.composite();
+    if (mode !== "artwork" && this.id && this.artStruct && (!this.structureSvg || !this.valueSvg)) {
+      void this.refreshArtStructPreviews();
+    }
+    this.emit();
+  }
+
+  executeBrushPlan(plan: ArtStructBrushPass[], seed = 1503, recordHistory = true) {
+    if (!plan.length) return;
+    const baseLayers: PlaygroundLayer[] = [];
+    const existingGround = this.layers.find((l) => l.name === "Canvas Ground");
+    if (existingGround) {
+      baseLayers.push(existingGround);
+    } else {
+      const ground = this.makePaintLayer("Canvas Ground");
+      const gctx = ground.canvas?.getContext("2d");
+      if (gctx && this.artStruct?.frame.bg && this.artStruct.frame.bg !== "transparent") {
+        gctx.fillStyle = this.artStruct.frame.bg;
+        gctx.fillRect(0, 0, this.width, this.height);
+      }
+      baseLayers.push(ground);
+    }
+
+    const byName = new Map<string, PlaygroundLayer>();
+    for (const pass of plan) {
+      let target = byName.get(pass.layerName);
+      if (!target) {
+        target = this.makePaintLayer(pass.layerName);
+        target.blendMode = pass.blendMode || "source-over";
+        target.opacity = pass.layerOpacity ?? 1;
+        byName.set(pass.layerName, target);
+        baseLayers.push(target);
+      }
+      const ctx = target.canvas?.getContext("2d");
+      if (ctx) {
+        const cfg = brushConfigForPass(pass);
+        const dabs = expandPassToDabs(pass, seed + plan.indexOf(pass) * 31);
+        ctx.save();
+        ctx.globalAlpha = clamp(pass.opacity, 0.05, 1);
+        for (const d of dabs) stampDab(ctx, d, cfg, pass.color);
+        ctx.restore();
+      }
+    }
+
+    this.layers = baseLayers;
+    this.activeLayerId = baseLayers[baseLayers.length - 1].id;
+    this.dirty = true;
+    if (recordHistory) this.pushHistory();
+    this.composite();
+    this.emit();
+  }
+
+  async compileArtStruct(recordHistory = true) {
+    if (!this.artStruct) return;
+    let plan: ArtStructBrushPass[] = [];
+    if (this.id) {
+      const prev = await api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=artwork`) as {
+        brushPlan?: ArtStructBrushPass[];
+      } | null;
+      if (prev?.brushPlan?.length) plan = prev.brushPlan;
+      void this.refreshArtStructPreviews();
+    }
+    if (plan.length === 0) {
+      plan = buildBrushPlanClient(this.artStruct);
+    }
+    this.executeBrushPlan(plan, this.artStruct.seed || 1503, recordHistory);
+  }
+
+  moveArtStructNode(nodeId: string, xNorm: number, yNorm: number, commit = false) {
+    if (!this.artStruct) return;
+    const all = [...(this.artStruct.layout.groups || []), ...(this.artStruct.layout.actors || [])];
+    const target = all.find((n) => n.id === nodeId);
+    if (!target) return;
+    const nextX = clamp(xNorm, 0, Math.max(0, 1 - target.bounds.w));
+    const nextY = clamp(yNorm, 0, Math.max(0, 1 - target.bounds.h));
+    const dx = nextX - target.bounds.x;
+    const dy = nextY - target.bounds.y;
+    target.bounds = { ...target.bounds, x: nextX, y: nextY };
+    if (target.landmarks) {
+      for (const k of Object.keys(target.landmarks)) {
+        target.landmarks[k] = {
+          x: clamp(target.landmarks[k].x + dx, 0, 1),
+          y: clamp(target.landmarks[k].y + dy, 0, 1),
+        };
+      }
+    }
+    this.dirty = true;
+    this.emit();
+    if (commit && this.id) {
+      void api("POST", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct`, {
+        spec: this.artStruct,
+        strict: false,
+      }).then(() => this.refreshArtStructPreviews());
+    }
+  }
+
+  moveArtStructLight(azimuthDeg: number, commit = false) {
+    if (!this.artStruct?.light.sources.length) return;
+    const key = this.artStruct.light.sources.find((s) => s.kind === "key") || this.artStruct.light.sources[0];
+    key.azimuthDeg = Math.round(((azimuthDeg % 360) + 360) % 360);
+    this.dirty = true;
+    this.emit();
+    if (commit && this.id) {
+      void api("POST", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/patch`, {
+        ops: [{ op: "replace", path: `/light/sources[@id='${key.id}']/azimuthDeg`, value: key.azimuthDeg }],
+        strict: false,
+      }).then(() => this.refreshArtStructPreviews());
+    }
   }
 
   snapshot(): PlaygroundSnapshot {
@@ -1039,6 +1197,10 @@ export class PlaygroundEngine {
       refImageUrl: this.refImageUrl,
       refOpacity: this.refOpacity,
       refGrayscale: this.refGrayscale,
+      viewMode: this.viewMode,
+      artStruct: this.artStruct,
+      structureSvg: this.structureSvg,
+      valueSvg: this.valueSvg,
     };
   }
 }

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rocketonthemoon/weft/internal/artstruct"
 	"github.com/rocketonthemoon/weft/internal/model"
 )
 
@@ -41,6 +42,7 @@ type Meta struct {
 	Height         int      `json:"height"`
 	CompositeAsset string   `json:"compositeAsset,omitempty"`
 	PreviewSVG     string   `json:"previewSvg,omitempty"`
+	HasArtStruct   bool     `json:"hasArtStruct,omitempty"`
 	LayerCount     int      `json:"layerCount"`
 	CreatedAt      string   `json:"createdAt"`
 	UpdatedAt      string   `json:"updatedAt"`
@@ -66,6 +68,7 @@ type Item struct {
 	Meta
 	SVGMarkup string            `json:"svgMarkup,omitempty"`
 	Layers    []PlaygroundLayer `json:"layers"`
+	ArtStruct *artstruct.Spec   `json:"artStruct,omitempty"`
 }
 
 // SaveLayerInput carries one layer (with optional base64/data-URL PNG payload) for Save.
@@ -95,6 +98,7 @@ type SaveInput struct {
 	CompositeData string           `json:"compositeData,omitempty"` // PNG/WebP data URL or base64
 	SVGMarkup     string           `json:"svgMarkup,omitempty"`
 	Layers        []SaveLayerInput `json:"layers,omitempty"`
+	ArtStruct     *artstruct.Spec  `json:"artStruct,omitempty"`
 }
 
 // Store persists workspace illustrations on disk with in-memory index caching.
@@ -472,8 +476,13 @@ func (s *Store) Save(in SaveInput) (*Item, error) {
 		}
 	}
 
+	spec := in.ArtStruct
+	if spec == nil && prevItem != nil {
+		spec = prevItem.ArtStruct
+	}
+
 	previewSVG := ""
-	if kind == "vector" && svgMarkup != "" {
+	if svgMarkup != "" && (kind == "vector" || compositeAsset == "") {
 		previewSVG = svgMarkup
 	}
 	item := Item{
@@ -486,12 +495,14 @@ func (s *Store) Save(in SaveInput) (*Item, error) {
 			Height:         h,
 			CompositeAsset: compositeAsset,
 			PreviewSVG:     previewSVG,
+			HasArtStruct:   spec != nil,
 			LayerCount:     len(layers),
 			CreatedAt:      createdAt,
 			UpdatedAt:      now,
 		},
 		SVGMarkup: svgMarkup,
 		Layers:    layers,
+		ArtStruct: spec,
 	}
 
 	if s.dir != "" {
