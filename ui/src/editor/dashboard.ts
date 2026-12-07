@@ -38,6 +38,8 @@ function applyDashTab() {
   dashIllustrationsEl.hidden = dashTab !== "illustrations";
   $("#dash-sort-wrap").hidden = !isProjects;
   $("#dash-view-seg").hidden = !isProjects;
+  $("#dash-back").hidden = dashTab === "playground" || dashTab === "illustrations";
+  $("#dash-new").hidden = !isProjects;
 }
 
 export function setDashTab(tab: DashTab) {
@@ -165,7 +167,7 @@ export function renderDashboard() {
     $("#dash-heading").textContent = "Agent activity";
   } else if (dashTab === "playground") {
     $("#dash-heading").textContent = "Illustrations Playground";
-    $("#dash-summary").textContent = "Dedicated painting & vector studio";
+    $("#dash-summary").textContent = "Website-ready mono & color SVG studio";
   } else if (dashTab === "illustrations") {
     $("#dash-heading").textContent = "Illustration Store";
     $("#dash-summary").textContent = "Reusable illustrations for your websites";
