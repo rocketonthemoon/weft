@@ -13,7 +13,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 | | Canvas design tools | weft |
 | --- | --- | --- |
 | File format | Proprietary vectors and frames | Real HTML elements styled by one root CSS |
-| Agent access | Screenshots, plugins or read-only exports | 63 MCP tools to write, inspect, audit and export |
+| Agent access | Screenshots, plugins or read-only exports | 67 MCP tools to write, inspect, audit and export |
 | Handoff | Redlines, then someone rebuilds it in code | React JSX, HTML, or a ZIP with `tokens.css` and `icons.svg` |
 | Design tokens | Styles kept in sync by hand | CSS variables, exported as W3C `tokens.json` |
 | History | Cloud version history | Checkpoints as git commits, pushable to any remote |
@@ -68,7 +68,19 @@ Installers come with every release: push a `v*` tag (or publish a GitHub release
 
 ## Connect an MCP client
 
-Add this with Claude Code CLI:
+**Claude Code plugin (recommended).** It connects the MCP server and adds four skills that teach Claude the weft
+workflows: `weft-design` (build screens section by section from the design system), `weft-design-system` (tokens,
+classes, components, icons), `weft-review` (act on canvas comments, audit and polish) and `weft-to-code` (implement
+a design in your codebase).
+
+```bash
+/plugin marketplace add rocketonthemoon/weft
+/plugin install weft@weft
+```
+
+The plugin expects the server at `http://localhost:3000/mcp`; set `WEFT_MCP_URL` to use another address.
+
+Or add only the MCP server with Claude Code CLI:
 
 ```bash
 claude mcp add --transport http weft http://localhost:3000/mcp
@@ -107,14 +119,15 @@ Browse the interactive tool reference and guides at [weftdesign.vercel.app](http
 | Category | Tools |
 | --- | --- |
 | Projects & pages | `list_projects`, `create_project`, `open_project`, `rename_project`, `duplicate_project`, `delete_project`, `create_page`, `switch_page`, `update_page`, `delete_page` |
-| Authoring | `create_artboard`, `start_section`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `duplicate_nodes`, `move_nodes`, `delete_nodes` |
+| Authoring | `create_artboard`, `start_section`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `duplicate_nodes`, `move_nodes`, `delete_nodes`, `align_nodes` (align, distribute, tidy) |
+| Vectors | `boolean_nodes` (union, subtract, intersect, difference, flatten, split — the canvas's own engine, run on the server) |
 | Inspection & selection | `get_guide` (`topic` filter), `get_basic_info`, `get_selection`, `set_selection`, `get_tree_summary`, `get_children`, `get_node_info`, `find_nodes` (`name`, `text`, `component`, `class`, `tag`), `get_computed_styles` |
 | Review | `get_screenshot` (one or many widths, compact diagnostics or full JSON), `audit_artboard` (broken images, overflow, missing fonts & glyphs, tap targets, contrast, sibling overlap & stacking), `get_last_step` (per-node field diff for any past history step) |
 | Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
-| Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `design_tokens` (export / import) |
+| Root CSS & design tokens | `search_design_system` (variables, classes, components and icons in one query), `get_root_css`, `update_root_css`, `import_root_css`, `design_tokens` (export / import) |
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
 | Assets | `list_assets`, `upload_asset` (`url`, `filePath`, or `<= 4 KB` `dataBase64`; larger local files via `POST /api/assets` multipart/binary), `remove_asset` |
-| Comments & collaboration | `get_comments`, `reply_to_comment`, `finish_working_on_nodes`, `set_session_title` |
+| Comments & collaboration | `get_comments`, `create_comment`, `reply_to_comment`, `finish_working_on_nodes`, `set_session_title` |
 | Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
 | Git remote | `git_sync` (status / push / pull) |
 | Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx`, `export_frames` (PNG at 1–4×, or a PDF with a page per artboard, for a page or the whole project, saved to a path) |
@@ -133,7 +146,7 @@ than ignored.
 | [`cmd/gen-css-properties/`](cmd/gen-css-properties/) | Regenerates [`internal/model/css_properties.go`](internal/model/css_properties.go) from Chrome (`npm run gen:css-properties`) |
 | [`internal/app/`](internal/app/) | Core embeddable document, canvas, page, and SSE engine |
 | [`internal/httpapi/`](internal/httpapi/) | `net/http` router (`/mcp`, `/events`, `/api/*`, `/render/*`, `/preview/*`, static UI) |
-| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 63 MCP tools |
+| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 67 MCP tools |
 | [`internal/history/`](internal/history/) | CoW patch tracking, undo/redo, selective revert, sessions, and checkpoints |
 | [`internal/checkpoint/`](internal/checkpoint/) | Checkpoints as commits in per-project bare git repos (`go-git` + direct loose-object fast path) |
 | [`internal/projects/`](internal/projects/) | Workspace JSON, atomic persistence, write queue, `.history.jsonl`, and `.sessions.json` |

@@ -3223,6 +3223,12 @@ type NodeBatchOp struct {
 // Earlier "create" ops with a Ref (e.g. "$svg") can be referenced by later ops' ParentID,
 // ID, or Patch["parentId"] within the same batch.
 func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) ([]any, error) {
+	return a.NodesBatchAs(ctx, ops, source, "", "")
+}
+
+// NodesBatchAs is NodesBatch with the history step named by tool and target (e.g. "Union", "Card"); empty keeps
+// the defaults (Create / Edit / Delete and the layer name or count).
+func (a *Project) NodesBatchAs(ctx context.Context, ops []NodeBatchOp, source, tool, target string) ([]any, error) {
 	if len(ops) == 0 || len(ops) > 500 {
 		return nil, model.NewHttpError(400, "ops: a list of 1–500 operations")
 	}
@@ -3256,23 +3262,29 @@ func (a *Project) NodesBatch(ctx context.Context, ops []NodeBatchOp, source stri
 			}
 		}
 	}
-	target := fmt.Sprintf("%d layers", len(ops))
+	batchTarget := fmt.Sprintf("%d layers", len(ops))
 	if len(ops) == 1 {
-		target = "1 layer"
+		batchTarget = "1 layer"
 		if ops[0].Op == "create" {
 			fallback := ops[0].Tag
 			if fallback == "" {
 				fallback = "div"
 			}
-			target = model.CleanName(ops[0].Name, fallback)
+			batchTarget = model.CleanName(ops[0].Name, fallback)
 		} else if a.state != nil && a.state.Nodes[ids[0]] != nil {
-			target = a.state.Nodes[ids[0]].Name
+			batchTarget = a.state.Nodes[ids[0]].Name
 		}
 	}
 
+	if tool != "" {
+		label = tool
+	}
+	if target != "" {
+		batchTarget = target
+	}
 	meta := &history.EditMeta{
 		Tool:    label,
-		Target:  target,
+		Target:  batchTarget,
 		NodeIDs: existingIDs,
 	}
 	results := make([]any, 0, len(ops))

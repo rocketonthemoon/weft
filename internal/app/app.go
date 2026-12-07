@@ -1142,6 +1142,18 @@ func (a *Project) AddComment(opts comments.AddCommentOptions) (types.Comment, er
 	return a.Comments.AddComment(opts)
 }
 
+// MCPAddComment starts a comment thread on a layer or artboard, written by the calling agent.
+func (a *Project) MCPAddComment(ctx context.Context, nodeID, text string) (types.Comment, error) {
+	opts := comments.AddCommentOptions{NodeID: nodeID, Text: text, Author: "Agent"}
+	if store := history.MCPFromContext(ctx); store != nil && store.Agent != nil {
+		if store.Agent.Name != "" {
+			opts.Author = store.Agent.Name
+		}
+		opts.Color = store.Agent.Color
+	}
+	return a.AddComment(opts)
+}
+
 // DeleteComment removes a comment thread under docMu.
 func (a *Project) DeleteComment(id string) error {
 	a.docMu.Lock()
