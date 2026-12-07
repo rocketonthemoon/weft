@@ -12,6 +12,7 @@
   import ShadowsSection from "./ShadowsSection.svelte";
   import SidesFields from "./SidesFields.svelte";
   import BlurSection from "./BlurSection.svelte";
+  import SelectionColors from "./SelectionColors.svelte";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -162,6 +163,7 @@
 <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
 <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
 <BlurSection styles={st} inherited={fromClasses} commit={commitStyles} />
+<SelectionColors layers={m.subtree} />
 
 {#if texty}
   <Section key="node-type" collapsible={false} title="Text style">

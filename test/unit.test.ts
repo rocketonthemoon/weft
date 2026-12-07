@@ -454,6 +454,30 @@ test("ui cssfx: box-shadow and border read as fields and written back as CSS", a
   assert.equal(fx.lengthCss("big"), null);
 });
 
+test("ui selcolors: colours found across layers, grouped, and replaced in place", async () => {
+  const sc = await import("../ui/src/lib/selcolors.ts");
+  const layers = [
+    { id: "a", styles: { backgroundColor: "#FFF", color: "#0000ff", padding: "8px" } },
+    { id: "b", styles: { boxShadow: "0 1px 2px rgba(255, 255, 255, 1), inset 0 0 0 1px #00f", border: "1px solid black", backgroundImage: "url(white.png)" } },
+    { id: "c", styles: { backgroundImage: "linear-gradient(90deg, #ffffff 0%, rgba(0, 0, 255, 0.5) 100%)", color: "var(--ink)" }, attrs: { fill: "black", d: "M0 0" } },
+  ];
+  const colors = sc.collectColors(layers);
+  assert.deepEqual(colors.map((c) => [c.key, c.count]), [["#ffffff", 3], ["#0000ff", 2], ["black", 2], ["#0000ff/0.5", 1]], "without a browser, names group by name");
+  assert.deepEqual(colors[0].uses, [{ id: "a", where: "styles", key: "backgroundColor" }, { id: "b", where: "styles", key: "boxShadow" }, { id: "c", where: "styles", key: "backgroundImage" }]);
+  assert.deepEqual(colors[2].uses.map((u) => u.where), ["styles", "attrs"], "SVG fill counts; url() and var() without a resolver don't");
+  // Replacing keeps the rest of the value as written.
+  assert.equal(sc.replaceColor("0 1px 2px #00f, inset 0 0 0 1px blue", "#0000ff", "#e11d48"), "0 1px 2px #e11d48, inset 0 0 0 1px blue", "\"blue\" isn't a known name without a browser");
+  const ops = sc.recolorOps(colors[0], "#111827", new Map(layers.map((l) => [l.id, l])));
+  assert.deepEqual(ops, [
+    { op: "update", id: "a", patch: { styles: { backgroundColor: "#111827" } } },
+    { op: "update", id: "b", patch: { styles: { boxShadow: "0 1px 2px #111827, inset 0 0 0 1px #00f" } } },
+    { op: "update", id: "c", patch: { styles: { backgroundImage: "linear-gradient(90deg, #111827 0%, rgba(0, 0, 255, 0.5) 100%)" } } },
+  ]);
+  // A browser's resolver can count variables that are colours.
+  const withVars = sc.collectColors([layers[2]], (t) => t.startsWith("var(") || sc.looksLikeColor(t));
+  assert.ok(withVars.some((c) => c.token === "var(--ink)"));
+});
+
 test("ui layoutfx: sizing modes, padding sides, rotation and flips", async () => {
   const lx = await import("../ui/src/lib/layoutfx.ts");
   // Sizing reads what the CSS does: lengths are Fixed, fit-content is Hug, 100% / flex-grow / stretch are Fill.

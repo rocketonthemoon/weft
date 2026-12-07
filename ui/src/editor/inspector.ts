@@ -114,6 +114,19 @@ export type InspectorModel = NonNullable<ReturnType<typeof inspectorModel>>;
 export type MultiModel = Extract<InspectorModel, { multi: object }>;
 /** One layer selected (NodePanel, with `node` set) or none (PagePanel). */
 export type SingleModel = Exclude<InspectorModel, MultiModel>;
+// A layer and everything inside it, for Selection colors.
+function subtreeOf(ids: string[]): Layer[] {
+  const S = ed.S, out: Layer[] = [], seen = new Set<string>();
+  const walk = (id: string) => {
+    const n = S?.nodes[id];
+    if (!n || seen.has(id)) return;
+    seen.add(id);
+    out.push(n);
+    for (const c of n.children || []) walk(c);
+  };
+  ids.forEach(walk);
+  return out;
+}
 export function inspectorModel() {
   const S = ed.S;
   if (!S) return null;
@@ -132,6 +145,7 @@ export function inspectorModel() {
         canWrapFlex: am.canWrapFlex,
         scope: alignScopeEffective(),
         smartGuides: ed.smartGuides,
+        subtree: subtreeOf(ed.multi),
       },
     };
   }
@@ -144,6 +158,7 @@ export function inspectorModel() {
   const parentLayout: "flex-row" | "flex-column" | "other" = pcs && /flex/.test(pcs.display) ? (pcs.flexDirection.startsWith("column") ? "flex-column" : "flex-row") : "other";
   return {
     size: el ? { width: el.offsetWidth, height: el.offsetHeight } : null,
+    subtree: n ? subtreeOf([n.id]) : [],
     parentLayout,
     node: n || null,
     artboard,
