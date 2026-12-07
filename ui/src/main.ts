@@ -29,6 +29,7 @@ import WorkspacePicker from "./components/desktop/WorkspacePicker.svelte";
 import SettingsModal from "./components/settings/SettingsModal.svelte";
 import DashProfile from "./components/dashboard/DashProfile.svelte";
 import TabBar from "./components/TabBar.svelte";
+import TopTools from "./components/TopTools.svelte";
 
 // Every mount point is in ui/index.html (test/lint.ts checks the ids exist).
 const byId = (id: string) => (document.getElementById(id) as HTMLElement);
@@ -50,6 +51,7 @@ mount(ArtboardLabels, { target: byId("labels") });
 mount(ContextBar, { target: byId("ctx-bar") });
 mount(AgentsLayer, { target: byId("agents") });
 mount(Crumbs, { target: byId("crumbs") });
+mount(TopTools, { target: byId("top-tools") });
 mount(ExportMenu, { target: byId("export-menu") });
 mount(FontList, { target: byId("font-families") });
 mount(Toast, { target: byId("toast") });

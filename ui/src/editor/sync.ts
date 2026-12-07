@@ -6,8 +6,9 @@ import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
-import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
-import { batchEdit, createNode, select, selectMany, shareSelection, toggleSelected } from "./selection.ts";
+import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
+import { pickAndAddImages } from "./imageAdd.ts";
+import { batchEdit, createNode, select, selectMany, setTool, shareSelection, toggleSelected } from "./selection.ts";
 import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
@@ -535,6 +536,11 @@ export function weftBridge() {
     closeDashModal: (submitted = false) => closeDashModal(submitted),
     overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null, dots: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
+    toolbarModel: () => toolbarModel(),
+    // Top bar Insert menu (TopTools.svelte): a drawing tool, or images from a file
+    setTool: (tool: string) => setTool(tool),
+    insertImage: () => pickAndAddImages(),
+    get tool() { return ed.tool; },
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons
     inspectorInput: (e: Event) => inspectorInput(e),

@@ -2,7 +2,7 @@
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
 import { store } from "../lib/storage.ts";
-import { rotateCss } from "../lib/layoutfx.ts";
+import { flipScale, parseScale, rotateCss } from "../lib/layoutfx.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
@@ -835,6 +835,54 @@ export async function inspectorAction(b: HTMLElement) {
 }
 
 // The context bar's buttons (../components/canvas/ContextBar.svelte), on the selected layer.
+// The top bar's action groups (TopTools.svelte), as Sketch's toolbar: which of them the selection allows.
+export function toolbarModel() {
+  const S = ed.S;
+  const am = alignContextModel();
+  const n = ed.sel && !ed.multi.length && S ? S.nodes[ed.sel] : null;
+  const siblings = n?.parentId ? S?.nodes[n.parentId]?.children || [] : [];
+  const at = n ? siblings.indexOf(n.id) : -1;
+  return {
+    hasSel: Boolean(ed.sel || ed.multi.length),
+    multi: ed.multi.length > 1,
+    canAlign: am.canAlign,
+    canDistribute: am.canDistribute,
+    canBoolean: canBooleanSelection(),
+    canWrapFlex: am.canWrapFlex,
+    canForward: at >= 0 && at < siblings.length - 1,
+    canBackward: at > 0,
+    // From the vector tools: edit a path, flatten or split it, swap its fill and stroke.
+    isVector: Boolean(n && findEditableVectorTarget(n.id)),
+    canFlatten: canFlattenSelection(),
+    canSplit: canSplitSelection(),
+    canFlip: canFlip(),
+  };
+}
+
+// Flip horizontal / vertical, as in Figma: the layer's `scale` mirrors that axis (artboards aren't flipped).
+function canFlip() {
+  const n = ed.sel && !ed.multi.length && ed.S ? ed.S.nodes[ed.sel] : null;
+  return Boolean(n && n.parentId && n.parentId !== ed.S!.rootId);
+}
+export function flipSelected(axis: "x" | "y") {
+  if (!canFlip()) return;
+  const sc = parseScale(ed.S!.nodes[ed.sel!]?.styles.scale);
+  if (!sc) { toast("This layer's scale is set in CSS the flip can't change"); return; }
+  return patchStyles(ed.sel!, { scale: flipScale(sc, axis) });
+}
+
+// Bring forward / send backward: one step in the parent's layer order (later layers paint on top).
+export function arrange(by: 1 | -1 | "front" | "back") {
+  const S = ed.S;
+  const n = ed.sel && S ? S.nodes[ed.sel] : null;
+  const parent = n?.parentId ? S?.nodes[n.parentId] : null;
+  if (!n || !parent) return;
+  const at = parent.children.indexOf(n.id), last = parent.children.length - 1;
+  const to = by === "front" ? last : by === "back" ? 0 : Math.max(0, Math.min(last, at + by));
+  if (to === at) return;
+  return patch(n.id, { parentId: parent.id, index: to });
+}
+
 export function ctxAction(act: string) {
   if (!ed.sel && !ed.multi.length) return;
   if (act === "wrap-flex") return wrapSelectionInFlex();
@@ -853,6 +901,11 @@ export function ctxAction(act: string) {
   if (act === "tidy") return runAlignAction("tidy");
   if (act === "duplicate") return duplicateSelected();
   if (!ed.sel) return;
+  if (act === "flip-h") return flipSelected("x");
+  if (act === "flip-v") return flipSelected("y");
+  if (act === "forward") return arrange(1);
+  if (act === "vec-swap") { swapVectorFillStroke(ed.sel); return; }
+  if (act === "backward") return arrange(-1);
   if (act === "vec-edit") return enterVectorEdit(ed.sel);
   if (act === "vec-flatten") return flattenSelectedVector();
   if (act === "vec-split") return splitSelectedVector();
