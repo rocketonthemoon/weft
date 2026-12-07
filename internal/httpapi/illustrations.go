@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -84,6 +85,62 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 			a.SSE.SendEvent("illustrations", map[string]any{"id": saved.ID})
 		}
 		return toMetaResp(publicURL, saved.Meta), nil
+	}))
+
+	mux.HandleFunc("POST /api/illustrations/art-struct/trace", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		raw, err := readLimitedBody(r, 20<<20, "Trace image payload too large")
+		if err != nil {
+			return nil, err
+		}
+		var body struct {
+			ImageData      string `json:"imageData"`
+			Name           string `json:"name"`
+			Width          int    `json:"width"`
+			Height         int    `json:"height"`
+			Threshold      int    `json:"threshold"`
+			Save           *bool  `json:"save"`
+			IllustrationID string `json:"illustrationId"`
+			Strict         *bool  `json:"strict"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, model.NewHttpError(http.StatusBadRequest, "Invalid JSON body")
+		}
+		b64 := strings.TrimSpace(body.ImageData)
+		if idx := strings.Index(b64, ";base64,"); idx >= 0 {
+			b64 = b64[idx+len(";base64,"):]
+		}
+		if b64 == "" {
+			return nil, model.NewHttpError(http.StatusBadRequest, "imageData is required")
+		}
+		imgBytes, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return nil, model.NewHttpError(http.StatusBadRequest, "Invalid base64 imageData")
+		}
+		spec, err := artstruct.TraceImageToSpec(imgBytes, artstruct.TraceOptions{
+			Name:      body.Name,
+			Width:     body.Width,
+			Height:    body.Height,
+			Threshold: body.Threshold,
+		})
+		if err != nil {
+			return nil, model.NewHttpError(http.StatusBadRequest, err.Error())
+		}
+		if body.Save != nil && !*body.Save {
+			compiled := artstruct.CompileAll(spec)
+			rep := artstruct.Validate(spec)
+			return map[string]any{"spec": spec, "report": rep, "compiled": compiled}, nil
+		}
+		strict := body.Strict == nil || *body.Strict
+		item, rep, compiled, err := a.SaveArtStruct(body.IllustrationID, *spec, strict, true)
+		if err != nil {
+			return map[string]any{"error": err.Error(), "report": rep}, err
+		}
+		return map[string]any{
+			"meta":      toMetaResp(publicURL, item.Meta),
+			"artStruct": item.ArtStruct,
+			"report":    rep,
+			"compiled":  compiled,
+		}, nil
 	}))
 
 	mux.HandleFunc("POST /api/illustrations/{id}/art-struct", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {

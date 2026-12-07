@@ -34,7 +34,7 @@ func (a *App) SaveArtStruct(id string, spec artstruct.Spec, strict, compile bool
 
 	var prevLayers []illustrations.SaveLayerInput
 	kind := "hybrid"
-	if spec.Medium.Style == "painterly-vector" {
+	if spec.Medium.Style == "painterly-vector" || spec.Medium.Style == "editorial-ink" {
 		kind = "vector"
 	}
 	if id != "" {

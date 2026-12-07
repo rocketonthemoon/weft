@@ -39,7 +39,7 @@ type Report struct {
 var (
 	validEdges  = map[string]bool{"": true, "hard": true, "soft": true, "lost-and-found": true, "sfumato": true}
 	validShapes = map[string]bool{"": true, "ellipse": true, "rect": true, "polygon": true, "path": true}
-	validStyles = map[string]bool{"sfumato-oil": true, "tenebrist-oil": true, "gouache": true, "ink-wash": true, "painterly-vector": true}
+	validStyles = map[string]bool{"sfumato-oil": true, "tenebrist-oil": true, "gouache": true, "ink-wash": true, "painterly-vector": true, "editorial-ink": true}
 )
 
 // Validate checks schema bounds, ID references, and compositional invariants.
@@ -139,6 +139,9 @@ func Validate(spec *Spec) Report {
 			}
 			if n.Shape == "path" && strings.TrimSpace(n.PathD) == "" {
 				rep.Errors = append(rep.Errors, Diagnostic{Code: "missing_path_d", Level: "error", Path: p + "/pathD", Message: "Path shape requires pathD"})
+			}
+			if n.StrokeWidth < 0 {
+				rep.Errors = append(rep.Errors, Diagnostic{Code: "bad_stroke_width", Level: "error", Path: p + "/strokeWidth", Message: "strokeWidth cannot be negative"})
 			}
 			for lk, pt := range n.Landmarks {
 				if pt.X < 0 || pt.X > 1 || pt.Y < 0 || pt.Y > 1 {
