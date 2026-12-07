@@ -191,7 +191,7 @@ func runAlign(ctx context.Context, p *app.Project, ids []string, action, to stri
 		items = append(items, alignItem{id, r})
 	}
 	ref := union(items)
-	if to == "parent" && strings.HasPrefix(action, "distribute") == false && action != "tidy" {
+	if to == "parent" && !strings.HasPrefix(action, "distribute") && action != "tidy" {
 		parent := doc.Nodes[parentID]
 		if isPage(parent) {
 			return 0, fmt.Errorf("artboards sit on the page, which has no bounds: align them to each other (to: \"selection\")")

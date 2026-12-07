@@ -27,7 +27,7 @@ func TestClaudeCodePluginMatchesTools(t *testing.T) {
 	if len(skills) < 4 {
 		t.Fatalf("expected the plugin's skills, found %v", skills)
 	}
-	call := regexp.MustCompile("\\b([a-z]+(?:_[a-z]+)+)\\(")
+	call := regexp.MustCompile(`\b([a-z]+(?:_[a-z]+)+)\(`)
 	for _, path := range skills {
 		raw, _ := os.ReadFile(path)
 		body := string(raw)
