@@ -2,7 +2,7 @@
 import { ed } from "./state.ts";
 import { $, $input, api, commentThreadEl, isTextNode, num, patchStyles, setSmartGuides, setSnap, snapInput, stage, toast, topmostSelected, nodeOf } from "./core.ts";
 import { renderGuidesOverlay } from "./guides.ts";
-import { copyExport, openPreview, toggleFlex } from "./inspector.ts";
+import { copyExport, openPreview, swapVectorFillStroke, toggleFlex } from "./inspector.ts";
 import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTool, startEdit } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { render } from "./render.ts";
@@ -181,6 +181,9 @@ export function setup() {
     if (e.shiftKey && (e.code === "Digit0" || e.key === ")" || e.key === "=")) return zoomCmd("100");
     if (e.shiftKey && k === "g") { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return; }
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
+    if (e.shiftKey && k === "x" && ed.sel && !ed.multi.length) {
+      if (swapVectorFillStroke(ed.sel)) { e.preventDefault(); return; }
+    }
     // Flip horizontal / vertical, as in Figma: the layer's `scale` mirrors that axis (artboards aren't flipped).
     if (e.shiftKey && (k === "h" || k === "v") && ed.sel && !ed.multi.length && ed.S && nodeOf(ed.sel)?.parentId !== ed.S.rootId) {
       const sc = parseScale(nodeOf(ed.sel)?.styles.scale);

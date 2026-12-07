@@ -1,8 +1,8 @@
 <script lang="ts">
   // Inspector for the selected layer or artboard, ordered like Figma's properties panel: layout, auto layout, fill,
-  // appearance, border, shadows, inner shadows, text; shared classes; then the rarely needed details (name, tag, raw CSS) in a "Layer" section that
-  // starts collapsed. Fields and buttons carry the same data-* attributes as before and are passed by Inspector.svelte
-  // to the editor engine (input, change, keydown, click).
+  // appearance, border, shadows, inner shadows, text (or Vector controls for SVG layers); shared classes; then the rarely
+  // needed details (name, tag, raw CSS) in a "Layer" section that starts collapsed. Fields and buttons carry data-*
+  // attributes and are passed by Inspector.svelte to the editor engine (input, change, keydown, click).
   import { weft } from "../../lib/bridge.svelte.ts";
   import Fld from "./Fld.svelte";
   import ColorFld from "./ColorFld.svelte";
@@ -21,6 +21,10 @@
   const n = $derived(m.node!); // Inspector.svelte shows this panel only when a layer is selected
   const st = $derived(n.styles);
   const ab = $derived(m.artboard);
+  const isSvg = $derived(h.SVG_TAGS.has(n.tag));
+  const vec = $derived(m.vector);
+  const hasFill = $derived(Boolean(vec && vec.fill && vec.fill !== "none" && vec.fill !== "transparent"));
+  const hasStroke = $derived(Boolean(vec && vec.stroke && vec.stroke !== "none" && vec.stroke !== "transparent"));
   const mine = $derived(n.classes || []);
   // What the layer's shared classes set (later classes win), so a field the layer doesn't set itself shows the class
   // value greyed out, as Figma does for values coming from a style, instead of a misleading "auto" or "none".
@@ -28,7 +32,7 @@
   const effDisplay = $derived(st.display ?? fromClasses.display);
   const abs = $derived((st.position ?? fromClasses.position) === "absolute");
   const flex = $derived(effDisplay === "flex" || effDisplay === "inline-flex");
-  const texty = $derived(!h.VOID_TAGS.has(n.tag) && (n.text !== "" || h.TEXT_TAGS.has(n.tag)));
+  const texty = $derived(!isSvg && !h.VOID_TAGS.has(n.tag) && (n.text !== "" || h.TEXT_TAGS.has(n.tag)));
   const presets = [["390×844", 390, 844], ["768×1024", 768, 1024], ["1440×900", 1440, 900], ["Auto H", null, "fit-content"]];
   const displays = [["", "default"], ["block", "block"], ["flex", "flex"], ["inline-flex", "inline-flex"], ["grid", "grid"], ["inline-block", "inline-block"], ["none", "none"]];
   const displayLabel = (v: string, l: string) => (v === "" && fromClasses.display ? `default (${fromClasses.display})` : l);
@@ -84,6 +88,15 @@
     ["middle", "Center vertically in parent", "M2.5 8h11", [4, 3.5, 3, 9], [9, 5, 3, 6]],
     ["bottom", "Align bottom to parent", "M2.5 13.5h11", [4, 3.5, 3, 8], [9, 6.5, 3, 5]],
   ] as const;
+  const pointModes = [
+    ["straight", "Straight point (1)", "M3 12L8 4l5 8"],
+    ["mirrored", "Mirror handles (2)", "M3 11c0-3.5 2.2-5.5 5-5.5s5 2 5 5.5M2.5 5.5h11"],
+    ["independent", "Independent handles (3)", "M3 12C4 6 6 5.5 8 5.5c2 0 4 3.5 5 6.5M2.5 3.5L8 5.5l5.5-2.5"],
+    ["asymmetric", "Mirror angle (4)", "M3 11c1-4 2.8-5.5 5-5.5s4 1.5 5 5.5M2 5.5h10"],
+  ] as const;
+  const lineCaps = [["butt", "Butt"], ["round", "Round"], ["square", "Square"]] as const;
+  const lineJoins = [["miter", "Miter"], ["round", "Round"], ["bevel", "Bevel"]] as const;
+  const fillRules = [["nonzero", "Nonzero"], ["evenodd", "Even-odd"]] as const;
 </script>
 
 <Section key="node-layout" title={ab ? "Frame" : "Layout"} collapsible={false}>
@@ -117,7 +130,9 @@
     <div class="chips compact" id="vp-preview-chips">{#each [["390", 390], ["834", 834], ["1440", 1440], ["Actual", null]] as [lbl, vw] (lbl)}<button type="button" class="chip" class:on={vw === null ? !m.viewportOverride : m.viewportOverride === vw} data-action="preview-vp" data-w={vw ?? ""}>{lbl}</button>{/each}</div>
   {:else}
     <div class="grid2"><label class="fld wide"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select></label></div>
-    <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
+    {#if !isSvg}
+      <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
+    {/if}
     <div class="sub-h"><span>Align to parent</span></div>
     <div class="align-bar" role="group" aria-label="Align to parent">
       {#each alignOps as [op, title, bar, r1, r2] (op)}
@@ -134,35 +149,131 @@
   <label class="check"><input type="checkbox" data-ui="smart-guides" checked={m.smartGuides}> Smart guides <span>Alt+Shift+G</span></label>
 </Section>
 
-<Section key="node-flex" title="Auto layout" collapsible={false}>
-  {#snippet actions()}
-    {#if flex}<button class="icon-btn" data-action="unflex" title="Remove auto layout (flex)" aria-label="Remove flex"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>{:else}<button class="icon-btn" data-action="flex" title="Add auto layout (flex) · Shift+A" aria-label="Add flex"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>{/if}
-  {/snippet}
-  {#if flex}
-    <div class="flex-row">
-      <div class="align-grid" role="group" aria-label="Alignment">{#each alignCells as c (c.j + c.a)}<button data-action="align" data-j={c.j} data-a={c.a} class={c.on ? "on" : ""} title="{c.j} / {c.a}" aria-label="Align {c.j} / {c.a}"></button>{/each}</div>
-      <div class="stack">
-        <div class="seg"><button data-action="dir" data-dir="row" class={(st.flexDirection ?? fromClasses.flexDirection) !== "column" ? "on" : ""} title="Row"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Row</span></button><button data-action="dir" data-dir="column" class={(st.flexDirection ?? fromClasses.flexDirection) === "column" ? "on" : ""} title="Column"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Column</span></button></div>
-        <Fld label="Gap" key="gap" value={st.gap} placeholder={ph("gap", "0")} />
+{#if vec}
+  <Section key="node-vector" title="Vector" collapsible={false}>
+    {#if vec.vectorEdit}
+      <div class="sub-h">
+        <span>Point mode</span>
+        <span>{vec.vectorEdit.selectedCount ? `${vec.vectorEdit.selectedCount} selected` : "Select a point"}</span>
+      </div>
+      <div class="seg" role="group" aria-label="Point mode">
+        {#each pointModes as [mode, title, d] (mode)}
+          <button type="button" data-action="vec-mode" data-mode={mode} class={vec.vectorEdit.pointMode === mode ? "on" : ""} disabled={vec.vectorEdit.selectedCount === 0} {title} aria-label={title}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="8" cy="5.5" r="1.4" fill="currentColor" />
+            </svg>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    <div class="sub-h">
+      <span>Fill</span>
+      <span class="sub-acts">
+        <button type="button" class="icon-btn" data-action="vec-swap" data-target={vec.shapeId} title="Swap fill & stroke (Shift+X)" aria-label="Swap fill and stroke">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 5.5h8.5L9.5 3.5M13 10.5H4.5l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+        {#if hasFill}
+          <button type="button" class="icon-btn" data-action="vec-clear-fill" data-target={vec.shapeId} title="Remove fill" aria-label="Remove fill">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
+        {/if}
+      </span>
+    </div>
+    <ColorFld attr="data-attr" key="fill" target={vec.shapeId} value={vec.fill === "none" ? "" : vec.fill} placeholder="none" />
+
+    <div class="sub-h">
+      <span>Stroke</span>
+      {#if hasStroke}
+        <button type="button" class="icon-btn" data-action="vec-clear-stroke" data-target={vec.shapeId} title="Remove stroke" aria-label="Remove stroke">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+        </button>
+      {/if}
+    </div>
+    <ColorFld attr="data-attr" key="stroke" target={vec.shapeId} value={vec.stroke === "none" ? "" : vec.stroke} placeholder="none" />
+
+    <div class="grid2">
+      <label class="fld"><span>Width</span><input data-attr="stroke-width" data-attr-target={vec.shapeId} value={vec.strokeWidth} placeholder="0"></label>
+      <label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label>
+    </div>
+    <div class="grid2">
+      <label class="fld wide"><span>Dash</span><input data-attr="stroke-dasharray" data-attr-target={vec.shapeId} value={vec.strokeDasharray} placeholder="none"></label>
+    </div>
+
+    <div class="vec-row">
+      <span class="vec-lbl">Cap</span>
+      <div class="seg" role="group" aria-label="Stroke cap">
+        {#each lineCaps as [cap, label] (cap)}
+          <button type="button" data-action="vec-linecap" data-v={cap} data-target={vec.shapeId} class={vec.strokeLinecap === cap ? "on" : ""}>{label}</button>
+        {/each}
       </div>
     </div>
-    <SidesFields kind="padding" styles={st} inherited={fromClasses} commit={commitStyles} />
-    <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
-  {/if}
-  <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
-</Section>
+    <div class="vec-row">
+      <span class="vec-lbl">Join</span>
+      <div class="seg" role="group" aria-label="Stroke join">
+        {#each lineJoins as [join, label] (join)}
+          <button type="button" data-action="vec-linejoin" data-v={join} data-target={vec.shapeId} class={vec.strokeLinejoin === join ? "on" : ""}>{label}</button>
+        {/each}
+      </div>
+    </div>
+    {#if vec.tag === "path"}
+      <div class="vec-row">
+        <span class="vec-lbl">Fill rule</span>
+        <div class="seg" role="group" aria-label="Fill rule">
+          {#each fillRules as [rule, label] (rule)}
+            <button type="button" data-action="vec-fillrule" data-v={rule} data-target={vec.shapeId} class={vec.fillRule === rule ? "on" : ""}>{label}</button>
+          {/each}
+        </div>
+      </div>
+    {/if}
 
-<FillsSection styles={st} inherited={fromClasses} />
+    {#if (!vec.vectorEdit && vec.canEditPath) || vec.canFlatten || vec.canSplit}
+      <div class="btnrow">
+        {#if !vec.vectorEdit && vec.canEditPath}
+          <button type="button" class="btn subtle" data-action="vec-edit" title="Edit vector anchor points and Bezier handles (Enter)">Edit path</button>
+        {/if}
+        {#if vec.canFlatten}
+          <button type="button" class="btn subtle" data-action="vec-flatten" title="Flatten boolean group or primitive into a single vector path">Flatten</button>
+        {/if}
+        {#if vec.canSplit}
+          <button type="button" class="btn subtle" data-action="vec-split" title="Split disconnected subpaths into separate layers">Split</button>
+        {/if}
+      </div>
+    {/if}
+  </Section>
+{:else if !isSvg}
+  <Section key="node-flex" title="Auto layout" collapsible={false}>
+    {#snippet actions()}
+      {#if flex}<button class="icon-btn" data-action="unflex" title="Remove auto layout (flex)" aria-label="Remove flex"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>{:else}<button class="icon-btn" data-action="flex" title="Add auto layout (flex) · Shift+A" aria-label="Add flex"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>{/if}
+    {/snippet}
+    {#if flex}
+      <div class="flex-row">
+        <div class="align-grid" role="group" aria-label="Alignment">{#each alignCells as c (c.j + c.a)}<button data-action="align" data-j={c.j} data-a={c.a} class={c.on ? "on" : ""} title="{c.j} / {c.a}" aria-label="Align {c.j} / {c.a}"></button>{/each}</div>
+        <div class="stack">
+          <div class="seg"><button data-action="dir" data-dir="row" class={(st.flexDirection ?? fromClasses.flexDirection) !== "column" ? "on" : ""} title="Row"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Row</span></button><button data-action="dir" data-dir="column" class={(st.flexDirection ?? fromClasses.flexDirection) === "column" ? "on" : ""} title="Column"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Column</span></button></div>
+          <Fld label="Gap" key="gap" value={st.gap} placeholder={ph("gap", "0")} />
+        </div>
+      </div>
+      <SidesFields kind="padding" styles={st} inherited={fromClasses} commit={commitStyles} />
+      <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
+    {/if}
+    <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
+  </Section>
 
-<Section key="node-appearance" collapsible={false} title="Appearance">
-  <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>
-  <SidesFields kind="borderRadius" styles={st} inherited={fromClasses} commit={commitStyles} />
-</Section>
+  <FillsSection styles={st} inherited={fromClasses} />
 
-<BorderSection value={st.border} inherited={fromClasses.border} />
-<ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
-<ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
-<BlurSection styles={st} inherited={fromClasses} commit={commitStyles} />
+  <Section key="node-appearance" collapsible={false} title="Appearance">
+    <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>
+    <SidesFields kind="borderRadius" styles={st} inherited={fromClasses} commit={commitStyles} />
+  </Section>
+
+  <BorderSection value={st.border} inherited={fromClasses.border} />
+  <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
+  <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
+  <BlurSection styles={st} inherited={fromClasses} commit={commitStyles} />
+{/if}
+
 <SelectionColors layers={m.subtree} />
 
 {#if texty}
@@ -176,7 +287,7 @@
     </div>
   </Section>
 {/if}
-{#if texty && !n.children.length && !h.SVG_TAGS.has(n.tag)}
+{#if texty && !n.children.length && !isSvg}
   <Section key="node-text" collapsible={false} title="Text" info="Double-click the layer on the canvas to edit it in place">
     <textarea class="code text" data-field="text" value={n.text}></textarea>
   </Section>

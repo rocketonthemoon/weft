@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Inspector while several layers are selected: what is selected, align / distribute / tidy tools, smart guides toggle,
-  // and the colours they use (Selection colors).
+  // Inspector while several layers are selected: what is selected, align / distribute / tidy tools, boolean ops, smart guides toggle, and the colours they use (Selection colors).
   import type { MultiModel } from "../../editor/inspector.ts";
   import SelectionColors from "./SelectionColors.svelte";
   let { m }: { m: MultiModel } = $props();
@@ -12,6 +11,12 @@
     ["top", "Align top", "M2.5 2.5h11", [4, 4.5, 3, 8], [9, 4.5, 3, 5]],
     ["middle", "Align middle vertically", "M2.5 8h11", [4, 3.5, 3, 9], [9, 5, 3, 6]],
     ["bottom", "Align bottom", "M2.5 13.5h11", [4, 3.5, 3, 8], [9, 6.5, 3, 5]],
+  ] as const;
+  const boolOps = [
+    ["union", "Union"],
+    ["subtract", "Subtract"],
+    ["intersect", "Intersect"],
+    ["difference", "Difference"],
   ] as const;
 </script>
 
@@ -26,6 +31,17 @@
     <button type="button" class="btn danger" data-action="delete">Delete all</button>
   </div>
 </div>
+
+{#if m.multi.canBoolean}
+  <div class="sec" data-section="multi-boolean">
+    <div class="sec-h"><span>Boolean</span></div>
+    <div class="btnrow">
+      {#each boolOps as [op, label] (op)}
+        <button type="button" class="btn subtle" data-action="bool-op" data-op={op}>{label}</button>
+      {/each}
+    </div>
+  </div>
+{/if}
 
 <div class="sec">
   <div class="sec-h"><span>Align &amp; distribute</span></div>
