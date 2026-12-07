@@ -39,6 +39,9 @@ and classes) plus inline overrides. You work through the `weft` MCP server; the 
   distribute-h, distribute-v, tidy) instead of working out left/top yourself.
 - Vector shapes: `boolean_nodes({ nodeIds, op })` with union, subtract (first minus the rest), intersect or
   difference; `op: "flatten"` makes one plain path; `op: "split"` breaks a path apart.
+- Draw new vectors with `write_html` (`<svg viewBox="…"><path d="…" /></svg>`). Reshape existing ones point by point:
+  `edit_path({ nodeId })` lists the points, then `edit_path({ nodeId, edits: [{ op: "move", index, x, y }, { op: "mode",
+  index, mode: "mirrored" }, { op: "insert", x, y }, …] })` moves, smooths, adds or deletes points in one step.
 - Detach a component instance: `update_node({ nodeId, detachComponent: true })`.
 - `undo()` takes back only your own last step. Use `save_checkpoint({ name })` before a big rewrite.
 

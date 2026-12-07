@@ -1,6 +1,7 @@
 package vector
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -87,5 +88,37 @@ func TestParseSerialize(t *testing.T) {
 	}
 	if p := Polygon("0,0 10,0 10,10", true); len(p) != 1 || len(p[0].Points) != 3 {
 		t.Fatalf("polygon %+v", p)
+	}
+}
+
+func TestPointEditing(t *testing.T) {
+	// Inserting a point keeps the curve: the bounds of a circle don't move.
+	c := Ellipse(50, 50, 40, 40)
+	before, _ := Bounds(c)
+	at := InsertPoint(&c[0], 1, 0.5)
+	after, _ := Bounds(c)
+	if at != 2 || len(c[0].Points) != 5 || Round2(before.MaxX) != Round2(after.MaxX) || Round2(before.MaxY) != Round2(after.MaxY) {
+		t.Fatalf("insert at %d changed the circle: %+v → %+v", at, before, after)
+	}
+	if m := PointMode(c[0].Points[2]); m != ModeMirrored {
+		t.Fatalf("a point inserted on a circle is smooth, got %s", m)
+	}
+	// Straight corner → mirrored gets handles along its neighbours; back to straight drops them.
+	sq := RectPath(0, 0, 100, 100, 0, 0)[0]
+	prev, next := Neighbours(sq, 1)
+	p := SetPointMode(sq.Points[1], ModeMirrored, prev, next)
+	if PointMode(p) != ModeMirrored || math.Abs(p.OutDx+p.InDx) > 1e-9 || p.OutDy <= 0 {
+		t.Fatalf("mirrored corner %+v", p)
+	}
+	if q := SetPointMode(p, ModeStraight, prev, next); PointMode(q) != ModeStraight {
+		t.Fatalf("straight %+v", q)
+	}
+	// Asymmetric keeps lengths, lines the handles up.
+	a := SetPointMode(Anchor{InDx: 0, InDy: 5, OutDx: 20, OutDy: 0}, ModeAsymmetric, nil, nil)
+	if PointMode(a) != ModeAsymmetric || Round2(math.Hypot(a.InDx, a.InDy)) != 5 {
+		t.Fatalf("asymmetric %+v", a)
+	}
+	if s, seg, tt, d, ok := ClosestSegment([]Subpath{sq}, Vec2{50, -3}); !ok || s != 0 || seg != 0 || Round2(tt) != 0.5 || Round2(d) != 3 {
+		t.Fatalf("closest %v %v %v %v", s, seg, tt, d)
 	}
 }
