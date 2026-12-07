@@ -35,8 +35,8 @@ func (sv *Service) PreviewFrameHTML(ab, name, projectName string, fill bool) (st
 		fillCSS = "body>[data-layer]{width:100%!important;min-height:100vh}"
 	}
 	return fmt.Sprintf(
-		"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s · %s</title>\n<link rel=\"stylesheet\" href=\"/fonts.css\">\n<style>html,body{margin:0}%s</style></head>\n<body>%s</body></html>",
-		export.EscHtml(name), export.EscHtml(projectName), fillCSS, body,
+		"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s · %s</title>\n<link rel=\"stylesheet\" href=\"/fonts.css\">\n<style>html,body{margin:0}body{font-family:%s}%s</style></head>\n<body>%s</body></html>",
+		export.EscHtml(name), export.EscHtml(projectName), export.DefaultFontFamily, fillCSS, body,
 	), nil
 }
 
@@ -169,8 +169,8 @@ es.addEventListener("fonts", () => { if (!fontsSeen) { fontsSeen = true; return;
 func (sv *Service) RenderPageHTML(ab string, width *int) (string, error) {
 	return sv.exp.CachedRenderPage(ab, width, func(bodyHTML, widthCSS string) string {
 		return fmt.Sprintf(
-			"<!doctype html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"/fonts.css\">\n<style id=\"weft-render-style\">html,body{margin:0;background:transparent}%s</style></head><body>%s</body></html>",
-			widthCSS, bodyHTML,
+			"<!doctype html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"/fonts.css\">\n<style id=\"weft-render-style\">html,body{margin:0;background:transparent}body{font-family:%s}%s</style></head><body>%s</body></html>",
+			export.DefaultFontFamily, widthCSS, bodyHTML,
 		)
 	})
 }

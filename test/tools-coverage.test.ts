@@ -974,7 +974,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.match(css, /\.stat-card \{\n {2}padding: var\(--space-3\);\n {2}background: var\(--color-primary\);/);
     assert.match(css, /\.stat-card:hover \{\n {2}background: #000080;\n\}/);
     assert.match(css, /@media \(max-width: 900px\) \{\n {2}\.stat-card \{\n {4}padding: 20px;\n {2}\}\n\n {2}\.stat-card \.stat-value \{/);
-    assert.match(css, /body \{ margin: 0; \}/);
+    assert.match(css, /body \{ margin: 0; font-family: system-ui, [^}]*sans-serif; \}/);
     assert.doesNotMatch(css, /\{\s*\n\s*\}/, "no empty rules");
     assert.match(css, /\/\* Layer overrides \*\/[\s\S]*\n\.stat-card-2 \{\n {2}gap: 4px;\n\}/, "an override gets its own name and never redefines the root class");
 

@@ -28,7 +28,11 @@ import (
 
 const (
 	exportCacheLimit = 32
-	resetCSS         = "*, *::before, *::after { box-sizing: border-box; }\nbutton { font: inherit; color: inherit; }"
+	// DefaultFontFamily is the font of text no layer or class gives one, in a whole exported page, the preview, the
+	// screenshot renderer and the canvas (ui/index.html --canvas-font): a system sans rather than the browser's Times.
+	// Copied snippets leave it out, so they take the font of the page they're pasted into.
+	DefaultFontFamily = `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
+	resetCSS          = "*, *::before, *::after { box-sizing: border-box; }\nbutton { font: inherit; color: inherit; }"
 )
 
 var (
@@ -551,7 +555,7 @@ func (sh *SharedSheet) ComponentsCSS() string {
 	if l.base != "" {
 		parts = append(parts, "/* Root CSS: shared classes */\n"+l.base)
 	}
-	parts = append(parts, resetCSS+"\nbody { margin: 0; }")
+	parts = append(parts, resetCSS+"\nbody { margin: 0; font-family: "+DefaultFontFamily+"; }")
 	if l.own != "" {
 		parts = append(parts, "/* Layer overrides */\n"+l.own)
 	}

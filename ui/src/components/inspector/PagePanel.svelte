@@ -1,6 +1,7 @@
 <script lang="ts">
   // Inspector when nothing is selected, kept short like Figma's page panel: the page background and the project's
-  // styles up front; the CSS editor, fonts, agent connection, export and shortcuts in sections that open on demand.
+  // styles up front; the CSS editor, fonts and shortcuts in sections that open on demand.
+  // Export lives in the Export menu (top right) and agent setup in Settings → MCP (the MCP chip at the bottom left).
   // Fields and buttons keep their ids / data-* attributes and are passed by Inspector.svelte to the editor engine.
   import type { FontEntry } from "../../editor/state.ts";
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -70,23 +71,6 @@
     <button class="btn" data-action="add-google"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>Google Font</button>
     <label class="btn subtle"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 10.5v-8M4.5 5.5L8 2l3.5 3.5M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>Upload…<input type="file" id="font-file" accept=".woff2,.woff,.ttf,.otf" multiple hidden></label>
   </div>
-</Section>
-
-<Section key="page-agent" title="Connect an agent" open={false}>
-  <div class="mono">{m.mcpUrl}</div>
-  <div class="mono" id="mcp-cmd" hidden>claude mcp add --transport http weft {m.mcpUrl}</div>
-  <button class="btn" data-action="copy-mcp" style="width:100%"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" /><path d="M11 5V3.5A1 1 0 0010 2.5H3.5a1 1 0 00-1 1V10a1 1 0 001 1H5" /></svg>Copy Claude Code command</button>
-</Section>
-
-<Section key="page-export" title="Export" open={false}>
-  <div class="sub-h">Project · .zip</div>
-  <div class="btnrow">
-    <button class="btn primary" data-action="export-zip" data-format="html">HTML</button>
-    <button class="btn" data-action="export-zip" data-format="jsx">JSX</button>
-    <button class="btn" data-action="export-zip" data-format="both">Both</button>
-  </div>
-  <div class="sub-h">This page</div>
-  <div class="btnrow"><button class="btn" data-action="copy" data-format="html">Copy HTML + CSS</button><button class="btn" data-action="copy" data-format="jsx">Copy JSX</button></div>
 </Section>
 
 <Section key="page-shortcuts" title="Keyboard shortcuts" open={false}>
