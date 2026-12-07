@@ -66,10 +66,18 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			"svgMarkup":      strProp("Optional raw clean <svg>...</svg> markup (supports colored or monochrome vector illustrations) saved directly as a reusable website SVG"),
 			"traceImagePath": strProp("Optional local PNG/JPEG/GIF file path to vectorize into crisp SVG paths"),
 			"traceImageData": strProp("Optional base64 or data URL raster image to vectorize into crisp SVG paths"),
-			"traceMode":      enumProp([]string{"mono", "color"}, "Vectorization mode: 'mono' (single-color ink linework) or 'color' (quantized flat editorial colors + outlines)"),
-			"traceColors":    intProp(intPtr(2), intPtr(12), "Number of flat color bands when traceMode='color' (default 6)"),
-			"traceThreshold": intProp(intPtr(1), intPtr(254), "Luminance ink cutoff (1..254, default 140) for monochrome tracing"),
-			"transparent":    boolProp("Use a transparent SVG background instead of paper white when creating/tracing"),
+			"traceMode":       enumProp([]string{"mono", "color"}, "Vectorization mode: 'mono' (single-color ink linework) or 'color' (quantized flat editorial colors + outlines)"),
+			"traceColors":     intProp(intPtr(2), intPtr(32), "Number of flat color bands when traceMode='color' (2..32; omitted auto-detects flat-shaded palette or defaults to 6)"),
+			"tracePalette":    arrProp(minStrProp(4, "Hex color (#rrggbb or #rgb)"), intPtr(1), intPtr(32), "Optional locked hex palette for color tracing (overrides k-means centroids)"),
+			"traceThreshold":  intProp(intPtr(1), intPtr(254), "Luminance ink cutoff (1..254, default 140) for monochrome tracing"),
+			"traceSimplifyPx": numProp(floatPtr(0.05), floatPtr(10.0), false, "Contour simplification / cubic curve-fit tolerance in source pixels (default 0.55; 0.25 for pixel-exact)"),
+			"traceMinAreaPx":  numProp(floatPtr(0.1), floatPtr(1000.0), false, "Minimum contour loop shoelace area in px^2 (default 1.2)"),
+			"traceMaxPaths":   intProp(intPtr(10), intPtr(10000), "Cap on kept contour loops per layer (default 1200)"),
+			"traceDespeckle":  intProp(intPtr(0), intPtr(128), "Minimum island area in px to keep before absorbing noise specks into neighbors (default 4; 0 disables)"),
+			"traceCurveFit":   boolProp("Fit smooth corner-preserving cubic Béziers (default true; false emits linear polylines)"),
+			"traceInkColor":   strProp("Optional hex fill color for monochrome ink tracing (default '#111111')"),
+			"tracePaperColor": strProp("Optional background hex color to match/preserve (default '#ffffff', or 'transparent')"),
+			"transparent":     boolProp("Use a transparent SVG background instead of paper white when creating/tracing"),
 			"spec": map[string]any{
 				"type":                 "object",
 				"additionalProperties": true,
@@ -80,20 +88,28 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var args struct {
-				Preset         string          `json:"preset"`
-				Name           string          `json:"name"`
-				Width          int             `json:"width"`
-				Height         int             `json:"height"`
-				IllustrationID string          `json:"illustrationId"`
-				SVGMarkup      string          `json:"svgMarkup"`
-				TraceImagePath string          `json:"traceImagePath"`
-				TraceImageData string          `json:"traceImageData"`
-				TraceMode      string          `json:"traceMode"`
-				TraceColors    int             `json:"traceColors"`
-				TraceThreshold int             `json:"traceThreshold"`
-				Transparent    bool            `json:"transparent"`
-				Spec           *artstruct.Spec `json:"spec"`
-				Strict         *bool           `json:"strict"`
+				Preset          string          `json:"preset"`
+				Name            string          `json:"name"`
+				Width           int             `json:"width"`
+				Height          int             `json:"height"`
+				IllustrationID  string          `json:"illustrationId"`
+				SVGMarkup       string          `json:"svgMarkup"`
+				TraceImagePath  string          `json:"traceImagePath"`
+				TraceImageData  string          `json:"traceImageData"`
+				TraceMode       string          `json:"traceMode"`
+				TraceColors     int             `json:"traceColors"`
+				TracePalette    []string        `json:"tracePalette"`
+				TraceThreshold  int             `json:"traceThreshold"`
+				TraceSimplifyPx float64         `json:"traceSimplifyPx"`
+				TraceMinAreaPx  float64         `json:"traceMinAreaPx"`
+				TraceMaxPaths   int             `json:"traceMaxPaths"`
+				TraceDespeckle  *int            `json:"traceDespeckle"`
+				TraceCurveFit   *bool           `json:"traceCurveFit"`
+				TraceInkColor   string          `json:"traceInkColor"`
+				TracePaperColor string          `json:"tracePaperColor"`
+				Transparent     bool            `json:"transparent"`
+				Spec            *artstruct.Spec `json:"spec"`
+				Strict          *bool           `json:"strict"`
 			}
 			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 				return errResult(err)
@@ -131,10 +147,18 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 					Name:        args.Name,
 					Mode:        args.TraceMode,
 					Colors:      args.TraceColors,
+					Palette:     args.TracePalette,
 					Transparent: args.Transparent,
 					Width:       args.Width,
 					Height:      args.Height,
 					Threshold:   args.TraceThreshold,
+					SimplifyPx:  args.TraceSimplifyPx,
+					MinAreaPx:   args.TraceMinAreaPx,
+					MaxPaths:    args.TraceMaxPaths,
+					Despeckle:   args.TraceDespeckle,
+					CurveFit:    args.TraceCurveFit,
+					InkColor:    args.TraceInkColor,
+					PaperColor:  args.TracePaperColor,
 				})
 				if err != nil {
 					return errResult(err)

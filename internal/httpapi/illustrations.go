@@ -99,17 +99,25 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 			return nil, err
 		}
 		var body struct {
-			ImageData      string `json:"imageData"`
-			Name           string `json:"name"`
-			Mode           string `json:"mode"`
-			Colors         int    `json:"colors"`
-			Transparent    bool   `json:"transparent"`
-			Width          int    `json:"width"`
-			Height         int    `json:"height"`
-			Threshold      int    `json:"threshold"`
-			Save           *bool  `json:"save"`
-			IllustrationID string `json:"illustrationId"`
-			Strict         *bool  `json:"strict"`
+			ImageData      string   `json:"imageData"`
+			Name           string   `json:"name"`
+			Mode           string   `json:"mode"`
+			Colors         int      `json:"colors"`
+			Palette        []string `json:"palette"`
+			Transparent    bool     `json:"transparent"`
+			Width          int      `json:"width"`
+			Height         int      `json:"height"`
+			Threshold      int      `json:"threshold"`
+			SimplifyPx     float64  `json:"simplifyPx"`
+			MinAreaPx      float64  `json:"minAreaPx"`
+			MaxPaths       int      `json:"maxPaths"`
+			Despeckle      *int     `json:"despeckle"`
+			CurveFit       *bool    `json:"curveFit"`
+			InkColor       string   `json:"inkColor"`
+			PaperColor     string   `json:"paperColor"`
+			Save           *bool    `json:"save"`
+			IllustrationID string   `json:"illustrationId"`
+			Strict         *bool    `json:"strict"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {
 			return nil, model.NewHttpError(http.StatusBadRequest, "Invalid JSON body")
@@ -129,10 +137,18 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 			Name:        body.Name,
 			Mode:        body.Mode,
 			Colors:      body.Colors,
+			Palette:     body.Palette,
 			Transparent: body.Transparent,
 			Width:       body.Width,
 			Height:      body.Height,
 			Threshold:   body.Threshold,
+			SimplifyPx:  body.SimplifyPx,
+			MinAreaPx:   body.MinAreaPx,
+			MaxPaths:    body.MaxPaths,
+			Despeckle:   body.Despeckle,
+			CurveFit:    body.CurveFit,
+			InkColor:    body.InkColor,
+			PaperColor:  body.PaperColor,
 		})
 		if err != nil {
 			return nil, model.NewHttpError(http.StatusBadRequest, err.Error())
