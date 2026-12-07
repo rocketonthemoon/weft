@@ -14,12 +14,27 @@ import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./g
 import { createCanvasCssCache } from "./css-cache.ts";
 import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
 import { clearVectorOverlay } from "./vector/canvas-utils.ts";
-import { syncVectorEditFromDoc } from "./vector/edit.ts";
+import { canBooleanSelection, canFlattenSelection, canSplitSelection } from "./vector/boolean-ops.ts";
+import { findEditableVectorTarget, syncVectorEditFromDoc } from "./vector/edit.ts";
 import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../lib/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
-export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
+export type OverlayCtx = {
+  name: string,
+  preview: boolean,
+  canFlex: boolean,
+  isFlex: boolean,
+  isVector: boolean,
+  canFlatten: boolean,
+  canSplit: boolean,
+  multiCount: number,
+  canAlign: boolean,
+  canDistribute: boolean,
+  canTidy: boolean,
+  canWrapFlex: boolean,
+  canBoolean: boolean,
+};
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
 export type OverlayCursor = { id: string, nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
 export type OverlayShimmer = { id: string, x: number, y: number, w: number, h: number, color: string, name: string, phase: string, compact: boolean };
@@ -596,24 +611,33 @@ export function updateOverlay() {
         preview: false,
         canFlex: am.canWrapFlex,
         isFlex: false,
+        isVector: false,
+        canFlatten: false,
+        canSplit: false,
         multiCount: am.count,
         canAlign: am.canAlign,
         canDistribute: am.canDistribute,
         canTidy: am.canTidy,
         canWrapFlex: am.canWrapFlex,
+        canBoolean: canBooleanSelection(),
       };
     } else if (selNode) {
       const selEffDisplay = selNode.styles.display ?? effectiveClassStyles(selNode).display;
+      const isVector = Boolean(SVG_TAGS.has(selNode.tag) && findEditableVectorTarget(selNode.id));
       ctx = {
         name: selNode.name,
         preview: Boolean(isArtboard(selNode.id)), // screens only; layers preview from the inspector header or P
         canFlex: !VOID_TAGS.has(selNode.tag) && !SVG_TAGS.has(selNode.tag),
         isFlex: selEffDisplay === "flex" || selEffDisplay === "inline-flex",
+        isVector,
+        canFlatten: isVector ? canFlattenSelection() : false,
+        canSplit: isVector ? canSplitSelection() : false,
         multiCount: 0,
         canAlign: am.canAlign,
         canDistribute: false,
         canTidy: false,
         canWrapFlex: false,
+        canBoolean: false,
       };
     }
   }
@@ -687,7 +711,7 @@ export function updateOverlay() {
     sh = selSizeEl.offsetHeight || 19;
   }
   const ctxSig = showCtx && ctx
-    ? `${ctx.name}\0${ctx.preview}\0${ctx.canFlex}\0${ctx.isFlex}\0${ctx.multiCount}\0${ctx.canAlign}\0${ctx.canDistribute}\0${ctx.canTidy}\0${ctx.canWrapFlex}`
+    ? `${ctx.name}\0${ctx.preview}\0${ctx.canFlex}\0${ctx.isFlex}\0${ctx.isVector}\0${ctx.canFlatten}\0${ctx.canSplit}\0${ctx.multiCount}\0${ctx.canAlign}\0${ctx.canDistribute}\0${ctx.canTidy}\0${ctx.canWrapFlex}\0${ctx.canBoolean}`
     : null;
   const ctxBarStable = Boolean(ctxSig !== null && selRect && ctxBar.style.display === "flex" && ctxSig === lastCtxSig);
   let bw = 260, bh = 30;

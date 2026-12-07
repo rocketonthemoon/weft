@@ -51,6 +51,7 @@ export type ResizeOp = {
   h: number,
   x: number,
   y: number,
+  aspect: number,
   moved: boolean,
   measured: MeasuredContext | null,
   lock: SnapLock,
@@ -243,6 +244,7 @@ function beginResize(id: string | undefined, el: HTMLElement | null) {
     h: sz.h,
     x: rx,
     y: ry,
+    aspect: sz.w > 0 && sz.h > 0 ? sz.w / sz.h : 1,
     moved: false,
     measured,
     lock: {},
@@ -264,10 +266,30 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
   if (canTop) { op.rawH = Math.max(1, op.rawH + d.height / z); if (op.abs) op.rawY += d.top / z; }
   op.moved = true;
 
+  let rx = op.rawX, ry = op.rawY, rw = op.rawW, rh = op.rawH;
+  if (mods.shift && op.aspect > 0) {
+    const anchorRight = op.rawX + op.rawW;
+    const anchorBottom = op.rawY + op.rawH;
+    const hasH = Boolean(edges.left || edges.right);
+    const hasV = Boolean(edges.top || edges.bottom);
+    if (hasH && hasV) {
+      if (rw >= rh * op.aspect) rh = Math.max(1, rw / op.aspect);
+      else rw = Math.max(1, rh * op.aspect);
+    } else if (hasH) {
+      rh = Math.max(1, rw / op.aspect);
+    } else if (hasV) {
+      rw = Math.max(1, rh * op.aspect);
+    }
+    if (op.abs) {
+      if (edges.left) rx = anchorRight - rw;
+      if (edges.top) ry = anchorBottom - rh;
+    }
+  }
+
   const activeEdges: ResizeEdges = op.abs ? edges : { right: edges.right, bottom: edges.bottom };
   const ctx = op.measured?.context ?? EMPTY_CTX;
   const res = computeSnapGuides(
-    { x: op.rawX, y: op.rawY, w: op.rawW, h: op.rawH },
+    { x: rx, y: ry, w: rw, h: rh },
     ctx,
     {
       zoom: z,
@@ -286,6 +308,14 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
     op.x = res.rect.x;
     op.y = res.rect.y;
   }
+  if (mods.shift && op.aspect > 0 && res.rect.w > 0 && res.rect.h > 0) {
+    const bottomEdge = res.rect.y + res.rect.h;
+    const lockedH = Math.max(1, Math.round(op.w / op.aspect));
+    if (lockedH !== op.h) {
+      op.h = lockedH;
+      if (op.abs && edges.top) op.y = bottomEdge - op.h;
+    }
+  }
 
   Object.assign(op.el.style, { width: `${op.w}px`, height: `${op.h}px` });
   if (op.abs) Object.assign(op.el.style, { left: `${op.x}px`, top: `${op.y}px` });
@@ -299,9 +329,9 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
     gaps: [],
     distances,
     hud: hasGuides ? {
-      x: res.rect.x + res.rect.w / 2,
-      y: op.measured.isWorld ? res.rect.y + res.rect.h + 28 : res.rect.y - 10,
-      text: `${res.rect.w} × ${res.rect.h}`,
+      x: (op.abs ? op.x : res.rect.x) + op.w / 2,
+      y: op.measured.isWorld ? (op.abs ? op.y : res.rect.y) + op.h + 28 : (op.abs ? op.y : res.rect.y) - 10,
+      text: `${op.w} × ${op.h}`,
     } : null,
   } : null;
 

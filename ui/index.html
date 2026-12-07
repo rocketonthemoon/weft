@@ -917,6 +917,12 @@
   .sec-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
   .sec-h > .sec-toggle + .sec-acts, .sec-h > .muted + .sec-acts { margin-left: auto; }
   .sub-h { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 11px; font-weight: 500; margin-top: 2px; }
+  .sub-acts { display: inline-flex; align-items: center; gap: 2px; }
+  .sub-acts .icon-btn { width: 20px; height: 20px; color: var(--text-2); }
+  .vec-row { display: flex; align-items: center; gap: 8px; }
+  .vec-lbl { flex: 0 0 42px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .vec-row .seg { flex: 1; min-width: 0; }
+  .vec-row .seg button { height: 24px; font-size: 11px; }
   .chips.compact .chip { height: 24px; padding: 0 8px; font-size: 11px; }
   .surface-row { display: flex; align-items: center; gap: 6px; }
   .surface-row .surface-fld { flex: 1; min-width: 0; }
@@ -975,7 +981,7 @@
   #right .fld > span { font-size: 11.5px; }
   #right .fld input[data-style="letterSpacing"],
   #right .fld input[data-style="lineHeight"] { font-size: 12px; }
-  .fld input[data-mono], .fld input[data-style="backgroundColor"], .fld input[data-style="color"], .fld input[data-page] { font-family: var(--font-mono); font-size: 12px; }
+  .fld input[data-mono], .fld input[data-style="backgroundColor"], .fld input[data-style="color"], .fld input[data-page], .fld input[data-attr="fill"], .fld input[data-attr="stroke"] { font-family: var(--font-mono); font-size: 12px; }
   .fld input::placeholder { color: var(--muted); }
   .fld.off { background: var(--surface-2); }
   .fld.off > span, .fld.off input { color: var(--faint); }
@@ -1053,7 +1059,8 @@
     height: 28px; border-radius: 7px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
     transition: color 0.12s ease;
   }
-  .seg button:hover:not(.on) { color: var(--text-2); }
+  .seg button:disabled { opacity: 0.4; cursor: default; }
+  .seg button:hover:not(.on):not(:disabled) { color: var(--text-2); }
   .seg button.on { background: var(--panel); border-color: var(--line-2); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.07); }
   .typo-color-row { display: flex; gap: 8px; align-items: center; }
   .typo-color-row .color-wrap { flex: 1; min-width: 0; }

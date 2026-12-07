@@ -9,11 +9,15 @@
     preview: false,
     canFlex: true,
     isFlex: false,
+    isVector: false,
+    canFlatten: false,
+    canSplit: false,
     multiCount: 0,
     canAlign: false,
     canDistribute: false,
     canTidy: false,
     canWrapFlex: false,
+    canBoolean: false,
   });
   weft.events.addEventListener("overlay", () => { if (weft.overlay.ctx) { c = weft.overlay.ctx; flushSync(); } });
 
@@ -54,10 +58,30 @@
   </button>
   <button type="button" data-ctx="tidy" disabled={!c.canTidy} title="Tidy up spacing evenly" onclick={() => weft.ctxAction("tidy")}>Tidy</button>
   <button type="button" data-ctx="wrap-flex" hidden={!c.canWrapFlex} title="Convert selection to Flex container" onclick={() => weft.ctxAction("wrap-flex")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg><span>Flex</span></button>
+  {#if c.canBoolean}
+    <span class="ctx-sep"></span>
+    <button type="button" class="ctx-ic" data-ctx="bool-union" title="Boolean Union" aria-label="Union" onclick={() => weft.ctxAction("bool-union")}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 2.5h7v3h4v8h-7v-3h-4z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /></svg>
+    </button>
+    <button type="button" class="ctx-ic" data-ctx="bool-subtract" title="Boolean Subtract" aria-label="Subtract" onclick={() => weft.ctxAction("bool-subtract")}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="8" height="8" rx="1" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.25" /><rect x="6.5" y="6.5" width="7" height="7" rx="1" fill="#ffffff" stroke="currentColor" stroke-width="1.25" stroke-dasharray="2 1.5" /></svg>
+    </button>
+    <button type="button" class="ctx-ic" data-ctx="bool-intersect" title="Boolean Intersect" aria-label="Intersect" onclick={() => weft.ctxAction("bool-intersect")}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="8" height="8" rx="1" stroke="currentColor" stroke-width="1.15" stroke-opacity="0.45" /><rect x="5.5" y="5.5" width="8" height="8" rx="1" stroke="currentColor" stroke-width="1.15" stroke-opacity="0.45" /><rect x="5.5" y="5.5" width="5" height="5" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="1.25" /></svg>
+    </button>
+    <button type="button" class="ctx-ic" data-ctx="bool-difference" title="Boolean Difference (Exclude)" aria-label="Difference" onclick={() => weft.ctxAction("bool-difference")}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 2.5h8v3h3v8h-8v-3h-3z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.25" /><rect x="5.5" y="5.5" width="5" height="5" fill="#ffffff" stroke="currentColor" stroke-width="1.1" /></svg>
+    </button>
+  {/if}
   <span class="ctx-sep"></span>
   <button type="button" data-ctx="duplicate" onclick={() => weft.ctxAction("duplicate")}>Duplicate</button>
 {:else}
   <button type="button" class="primary-act" data-ctx="copy" onclick={() => weft.ctxAction("copy")}>Copy HTML</button>
+  {#if c.isVector}
+    <button type="button" data-ctx="vec-edit" title="Edit vector path (Enter)" onclick={() => weft.ctxAction("vec-edit")}>Edit path</button>
+    {#if c.canFlatten}<button type="button" data-ctx="vec-flatten" title="Flatten into single vector path" onclick={() => weft.ctxAction("vec-flatten")}>Flatten</button>{/if}
+    {#if c.canSplit}<button type="button" data-ctx="vec-split" title="Split subpaths into layers" onclick={() => weft.ctxAction("vec-split")}>Split</button>{/if}
+  {/if}
   <button type="button" data-ctx="preview" onclick={() => weft.ctxAction("preview")} id="ctx-preview" title="Preview this screen in a new tab (Shift+P)" aria-label="Preview" hidden={!c.preview}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9.5V13a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5V4.5A.5.5 0 013 4h3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Preview</span></button>
   <button type="button" data-ctx="duplicate" onclick={() => weft.ctxAction("duplicate")}>Duplicate</button>
   <button type="button" data-ctx="flex" onclick={() => weft.ctxAction("flex")} id="ctx-flex" hidden={!c.canFlex}>{#if c.isFlex}<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>{:else}<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>{/if}<span>Flex</span></button>

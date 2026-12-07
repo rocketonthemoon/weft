@@ -2,6 +2,7 @@
 // click-to-insert points, 1-4 point modes, Delete point, arrow nudge, half-pixel snap, & bounds normalization.
 import { ed, type VectorPointRef } from "../state.ts";
 import { api, elOf, nodeOf, num, snapInput, stage } from "../core.ts";
+import { renderInspector } from "../inspector.ts";
 import { markStale, render, updateOverlay } from "../render.ts";
 import { batchEdit, finishEdit } from "../selection.ts";
 import { buildBooleanRecalcOps } from "./boolean-ops.ts";
@@ -154,6 +155,7 @@ export function enterVectorEdit(targetId: string): boolean {
   const svgDom = elOf(target.svgId) as SVGSVGElement | null;
   if (svgDom) svgDom.style.overflow = "visible";
   updateOverlay();
+  renderInspector(true);
   return true;
 }
 
@@ -168,6 +170,7 @@ export function cancelVectorEdit() {
   ed.vectorEdit = null;
   clearVectorOverlay();
   render();
+  renderInspector(true);
 }
 
 export async function finishVectorEdit() {
@@ -182,6 +185,7 @@ export async function finishVectorEdit() {
   clearVectorOverlay();
   updateOverlay();
   render();
+  renderInspector(true);
 }
 
 async function commitVectorEdit(normalizeBounds = true) {
@@ -446,6 +450,7 @@ export function handleVectorEditDblClick(e: MouseEvent): boolean {
   sp.points[hit.pointIdx] = setPointMode(pt, targetMode, prev, next);
   ve.selectedPoints = [{ subpathIdx: hit.subpathIdx, pointIdx: hit.pointIdx }];
   previewSubpathsInDom();
+  renderInspector(true);
   void commitVectorEdit(true);
   return true;
 }
@@ -469,6 +474,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
     ve.selectedPoints = [{ subpathIdx: hit.subpathIdx, pointIdx: hit.pointIdx }];
     ve.dragKind = hit.kind;
     renderVectorEditOverlay();
+    renderInspector(true);
 
     let moved = false;
     stage.setPointerCapture(e.pointerId);
@@ -518,6 +524,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
     }
     ve.activeSubpath = hit.subpathIdx;
     renderVectorEditOverlay();
+    renderInspector(true);
 
     const activeRefs = ve.selectedPoints.length
       ? ve.selectedPoints
@@ -579,6 +586,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
         { subpathIdx: hit.subpathIdx, pointIdx: iB },
       ];
       renderVectorEditOverlay();
+      renderInspector(true);
       let moved = false;
       stage.setPointerCapture(e.pointerId);
       const move = (m: PointerEvent) => {
@@ -622,6 +630,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
     ve.subpaths = res.subpaths;
     ve.selectedPoints = [{ subpathIdx: hit.subpathIdx, pointIdx: res.pointIdx }];
     previewSubpathsInDom();
+    renderInspector(true);
     void commitVectorEdit(true);
     return true;
   }
@@ -641,6 +650,7 @@ export function setSelectedVectorPointMode(mode: PointMode): boolean {
     sp.points[ref.pointIdx] = setPointMode(pt, mode, prev, next);
   }
   previewSubpathsInDom();
+  renderInspector(true);
   void commitVectorEdit(true);
   return true;
 }
@@ -661,6 +671,7 @@ export function deleteSelectedVectorPoints(): boolean {
   ve.subpaths = cur;
   ve.selectedPoints = [];
   previewSubpathsInDom();
+  renderInspector(true);
   void commitVectorEdit(true);
   return true;
 }
