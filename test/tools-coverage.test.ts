@@ -1894,7 +1894,7 @@ test("browser UI escapes hostile project, page, layer and text names", { skip: !
     `document.getElementById("cmdk-input") && (document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })), true)`,
     `(() => { const i = document.getElementById("cmdk-input"); i.value = "img"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`,
     `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
-    `document.getElementById("dash-btn")?.click()`,
+    `document.getElementById("tab-home")?.click()`,
     `document.querySelector('[data-dash-view="list"]')?.click()`,
     `document.querySelector('[data-dash-view="grid"]')?.click()`,
     `(() => { const s = document.getElementById("dash-search"); if (s) { s.value = "<img"; s.dispatchEvent(new Event("input", { bubbles: true })); } })()`,

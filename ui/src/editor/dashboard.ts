@@ -280,7 +280,6 @@ async function revertSessionNow(id: string) {
 export function setup() {
   applyDashViewSeg();
 
-  $("#dash-btn").addEventListener("click", () => openDashboard(true));
   $("#dash-back").addEventListener("click", () => openDashboard(false));
   (document.querySelectorAll("[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
     const tab = b.dataset.dashTab;
