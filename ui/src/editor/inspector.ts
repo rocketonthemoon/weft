@@ -17,8 +17,7 @@ import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset,
 import { confirmAction, promptText } from "./modals.ts";
 import { openNewComment } from "./comments.ts";
 import { enterVectorEdit, findEditableVectorTarget, isEditableVectorTag, setSelectedVectorPointMode } from "./vector/edit.ts";
-import { canBooleanSelection, canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
-import type { BoolOp } from "./vector/boolean.ts";
+import { canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
 import type { PointMode } from "./vector/types.ts";
 import type { Doc, Layer } from "../lib/types.ts";
 
@@ -238,7 +237,6 @@ export function inspectorModel() {
         canDistribute: am.canDistribute,
         canTidy: am.canTidy,
         canWrapFlex: am.canWrapFlex,
-        canBoolean: canBooleanSelection(),
         scope: alignScopeEffective(),
         subtree: subtreeOf(ed.multi),
       },
@@ -757,7 +755,6 @@ export async function inspectorAction(b: HTMLElement) {
   if (!S) return;
   if (act === "align-op" && b.dataset.op) return runAlignAction(b.dataset.op as AlignAction);
   if (act === "wrap-flex") return wrapSelectionInFlex();
-  if (act === "bool-op" && b.dataset.op) return runBooleanOp(b.dataset.op as BoolOp);
   if (!ed.sel) return;
   if (act === "vec-edit") { enterVectorEdit(ed.sel); return; }
   if (act === "vec-swap") { swapVectorFillStroke(b.dataset.target || ed.sel); return; }
@@ -840,7 +837,6 @@ export function toolbarModel() {
     multi: ed.multi.length > 1,
     canAlign: am.canAlign,
     canDistribute: am.canDistribute,
-    canBoolean: canBooleanSelection(),
     canWrapFlex: am.canWrapFlex,
     canForward: at >= 0 && at < siblings.length - 1,
     canBackward: at > 0,
