@@ -153,6 +153,28 @@
     }
     return m;
   });
+  // Search: words in the step ("Styled Card", the tool, the label), and/or only steps that touched the selection.
+  let query = $state("");
+  let onlySel = $state(false);
+  let selIds: string[] = $state(weft.selectedIds());
+  weft.events.addEventListener("layers", () => {
+    const next = weft.selectedIds();
+    if (next.join() !== selIds.join()) selIds = next;
+  });
+  $effect(() => { if (onlySel && !selIds.length) onlySel = false; });
+  const searchText = (e: HistorySummary) => `${verbOf(e)} ${e.target || ""} ${e.label || ""} ${e.tool || ""} ${e.agentName || ""}`.toLowerCase();
+  const matches = (e: HistorySummary) => {
+    if (onlySel && !(e.nodeIds || []).some((id) => selIds.includes(id))) return false;
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const text = searchText(e);
+    return words.every((w) => text.includes(w));
+  };
+  const searching = $derived(Boolean(query.trim()) || onlySel);
+  function searchKeys(e: KeyboardEvent) {
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); if (query) query = ""; else (e.target as HTMLInputElement).blur(); }
+  }
   type Row = { e: HistorySummary; i: number };
   type Run = { id: string; author: Author; rows: Row[] };
   const runs = $derived.by(() => {
@@ -161,6 +183,7 @@
       const e = entries[i];
       const author = authorOf(e);
       if (filter !== "all" && author.key !== filter) continue;
+      if (!matches(e)) continue;
       const last = out.at(-1);
       if (last && last.author.key === author.key && last.rows.at(-1)!.i === i + 1) last.rows.push({ e, i });
       else out.push({ id: e.id, author, rows: [{ e, i }] });
@@ -170,7 +193,7 @@
   // Long runs show their newest steps; the rest open on demand (and always when they hold the current step).
   const RUN_PREVIEW = 5;
   let openRuns: Record<string, boolean> = $state({});
-  const runRows = (r: Run) => (r.rows.length <= RUN_PREVIEW + 1 || openRuns[r.id] || r.rows.slice(RUN_PREVIEW).some((x) => x.i === hist.cursor)) ? r.rows : r.rows.slice(0, RUN_PREVIEW);
+  const runRows = (r: Run) => (searching || r.rows.length <= RUN_PREVIEW + 1 || openRuns[r.id] || r.rows.slice(RUN_PREVIEW).some((x) => x.i === hist.cursor)) ? r.rows : r.rows.slice(0, RUN_PREVIEW);
 
   const stepState = (i: number) => (i > hist.cursor ? "undone" : i === hist.cursor ? "cur" : "");
   // What a step did, in words: "Deleted · Order summary". The tool that made it stays in the tooltip.
@@ -285,6 +308,17 @@
 
   <section class="hist-list">
     <div class="sec-h"><span>Undo history</span><span class="hist-count" title="Steps kept / limit">{hist.cursor + 1} / {hist.limit}</span></div>
+    {#if entries.length}
+      <div class="hist-search">
+        <label class="fld">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="#848a96" stroke-width="1.5" /><path d="M10.5 10.5L14 14" stroke="#848a96" stroke-width="1.5" stroke-linecap="round" /></svg>
+          <input id="hist-search" bind:value={query} placeholder="Search steps…" autocomplete="off" aria-label="Search undo history" onkeydown={searchKeys}>
+          {#if query}<button type="button" class="clear-btn" title="Clear search" aria-label="Clear search" onclick={() => (query = "")}><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>{/if}
+        </label>
+        <button type="button" class="hist-sel" data-hist="only-selection" class:on={onlySel} aria-pressed={onlySel} disabled={!selIds.length}
+          title={selIds.length ? "Only steps that changed the selected layer" : "Select a layer to see only its steps"} onclick={() => (onlySel = !onlySel)}>Selection</button>
+      </div>
+    {/if}
     {#if authors.length > 1}
       <div class="hist-chips" role="group" aria-label="Show steps by">
         <button type="button" data-hist="filter" data-f="all" class:on={filter === "all"} onclick={() => (filter = "all")}>All</button>
@@ -315,13 +349,13 @@
               <div class="hist-mark" class:manual={!c.auto}><Bookmark filled={c.auto && c.kind === "agent-start"} /><span>{c.name}</span></div>
             {/each}
           {/each}
-          {#if shown.length < r.rows.length}
+          {#if shown.length < r.rows.length && !searching}
             <button type="button" class="hist-more" data-hist="run-more" onclick={() => (openRuns = { ...openRuns, [r.id]: true })}>Show {r.rows.length - shown.length} earlier {r.rows.length - shown.length === 1 ? "step" : "steps"}</button>
           {/if}
         </div>
       </div>
     {:else}
-      <div class="hist-empty">{entries.length ? "No steps match this filter." : "No edits yet. Every change by you or an agent shows up here, newest first. It lasts until the server restarts."}</div>
+      <div class="hist-empty">{entries.length ? (searching ? "No steps match your search." : "No steps match this filter.") : "No edits yet. Every change by you or an agent shows up here, newest first. It lasts until the server restarts."}</div>
     {/each}
   </section>
 </div>

@@ -535,6 +535,18 @@
   .row.drop-inside { outline: 1px solid var(--accent); outline-offset: -1px; }
   .layers-empty { padding: 10px 8px; color: var(--muted); font-size: 12px; }
 
+  .ds-row .btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+  .icon-tile {
+    display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px 6px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; min-width: 0;
+  }
+  .icon-tile:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-fill); }
+  .icon-tile:disabled { cursor: default; opacity: 0.6; }
+  .icon-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .icon-art { width: 22px; height: 22px; display: grid; place-items: center; }
+  .icon-art svg { width: 22px; height: 22px; display: block; }
+  .icon-nm { font-size: 11px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .comp-inst { display: flex; align-items: center; gap: 8px; }
   .comp-inst .ic { color: var(--component); display: grid; place-items: center; }
   .comp-inst .nm { flex: 1; min-width: 0; font-weight: 500; color: var(--component); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1268,6 +1280,17 @@
   .hist-list .sec-h { padding-bottom: 0; }
   .hist-count { font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
   /* Filter chips: All · You · each agent, in its colour. */
+  .hist-search { display: flex; gap: 6px; align-items: center; }
+  .hist-search .fld { flex: 1; min-width: 0; height: 30px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; gap: 6px; }
+  .hist-search .fld:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .hist-search .fld input { font-size: 12.5px; }
+  .hist-sel {
+    height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+    color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; flex-shrink: 0;
+  }
+  .hist-sel:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+  .hist-sel.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .hist-sel:disabled { opacity: 0.5; cursor: default; }
   .hist-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
   .hist-chips::-webkit-scrollbar { display: none; }
   .hist-chips button {
