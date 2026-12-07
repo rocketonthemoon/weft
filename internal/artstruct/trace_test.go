@@ -205,3 +205,121 @@ func TestTraceColorVectorAndRawSVGMarkup(t *testing.T) {
 	}
 }
 
+func TestTraceColor14ColorsOffWhiteAndDespeckle(t *testing.T) {
+	w, h := 160, 120
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+		}
+	}
+
+	// 14 distinct colors including near-white snow/highlight (#f4f5f7, lum ~245) that previously dropped to paper!
+	palette := []color.NRGBA{
+		{R: 244, G: 245, B: 247, A: 255}, // off-white fill
+		{R: 239, G: 68, B: 68, A: 255},
+		{R: 249, G: 115, B: 22, A: 255},
+		{R: 245, G: 158, B: 11, A: 255},
+		{R: 132, G: 204, B: 22, A: 255},
+		{R: 34, G: 197, B: 94, A: 255},
+		{R: 20, G: 184, B: 166, A: 255},
+		{R: 6, G: 182, B: 212, A: 255},
+		{R: 59, G: 130, B: 246, A: 255},
+		{R: 99, G: 102, B: 241, A: 255},
+		{R: 139, G: 92, B: 246, A: 255},
+		{R: 217, G: 70, B: 239, A: 255},
+		{R: 236, G: 72, B: 153, A: 255},
+		{R: 20, G: 20, B: 24, A: 255},
+	}
+	lockedHex := make([]string, len(palette))
+	for i, c := range palette {
+		lockedHex[i] = rgbToHex(rgbSample{R: float64(c.R), G: float64(c.G), B: float64(c.B)})
+		col, row := i%7, i/7
+		x0, y0 := 8+col*20, 12+row*46
+		for y := y0; y < y0+36; y++ {
+			for x := x0; x < x0+16; x++ {
+				img.SetNRGBA(x, y, c)
+			}
+		}
+	}
+	// Inject an isolated 1px green noise speck inside white paper margin — despeckle should remove it.
+	img.SetNRGBA(3, 3, color.NRGBA{R: 34, G: 197, B: 94, A: 255})
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode 14-color png: %v", err)
+	}
+
+	despeckle4 := 4
+	spec, err := TraceImageToSpec(buf.Bytes(), TraceOptions{
+		Name:      "14 Color Palette",
+		Mode:      "color",
+		Colors:    14,
+		Palette:   lockedHex,
+		Despeckle: &despeckle4,
+	})
+	if err != nil {
+		t.Fatalf("TraceImageToSpec 14-color error: %v", err)
+	}
+	if len(spec.Layout.Actors) != 14 {
+		t.Fatalf("expected all 14 locked colors including off-white #f4f5f7, got %d actors", len(spec.Layout.Actors))
+	}
+	foundOffWhite := false
+	foundSeamBleed := false
+	for _, a := range spec.Layout.Actors {
+		if a.Fill == "#f4f5f7" {
+			foundOffWhite = true
+		}
+		if a.Stroke != "" && a.Stroke == a.Fill && a.StrokeWidth > 0 {
+			foundSeamBleed = true
+		}
+	}
+	if !foundOffWhite {
+		t.Fatalf("expected off-white #f4f5f7 fill to be preserved instead of clipped")
+	}
+	if !foundSeamBleed {
+		t.Fatalf("expected lower fill layers to carry same-color seam-bleed stroke")
+	}
+}
+
+func TestTraceCubicBezierCurvesOnSmoothCircle(t *testing.T) {
+	w, h := 120, 120
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			dx := float64(x) - 60.0
+			dy := float64(y) - 60.0
+			if dx*dx+dy*dy <= 42.0*42.0 {
+				img.SetNRGBA(x, y, color.NRGBA{R: 18, G: 18, B: 20, A: 255})
+			} else {
+				img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode circle png: %v", err)
+	}
+
+	curveTrue := true
+	curveFalse := false
+	specC, err := TraceImageToSpec(buf.Bytes(), TraceOptions{Name: "Circle Cubic", SimplifyPx: 0.6, CurveFit: &curveTrue})
+	if err != nil {
+		t.Fatalf("TraceImageToSpec cubic error: %v", err)
+	}
+	specL, err := TraceImageToSpec(buf.Bytes(), TraceOptions{Name: "Circle Poly", SimplifyPx: 0.6, CurveFit: &curveFalse})
+	if err != nil {
+		t.Fatalf("TraceImageToSpec linear error: %v", err)
+	}
+	if !strings.Contains(specC.Layout.Actors[0].PathD, " C") {
+		t.Fatalf("expected cubic Bezier C commands on curved circle, got %s", specC.Layout.Actors[0].PathD)
+	}
+	if strings.Contains(specL.Layout.Actors[0].PathD, " C") {
+		t.Fatalf("expected linear segments when curveFit=false")
+	}
+	compiled := CompileAll(specC)
+	if !strings.Contains(compiled.PainterlySVG, " C ") && !strings.Contains(compiled.PainterlySVG, " C") {
+		t.Fatalf("expected scaled cubic Béziers in compiled SVG")
+	}
+}
+

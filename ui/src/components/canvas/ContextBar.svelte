@@ -84,7 +84,7 @@
     {#if c.canSplit}<button type="button" data-ctx="vec-split" title="Split subpaths into layers" onclick={() => weft.ctxAction("vec-split")}>Split</button>{/if}
   {/if}
   {#if c.canSaveIllus}
-    <button type="button" data-ctx="save-illustration" title="Save vector SVG to Illustration Store" onclick={() => weft.ctxAction("save-illustration")}>Save to Store</button>
+    <button type="button" data-ctx="save-illustration" title="Save vector SVG to Illustration Store" onclick={() => weft.ctxAction("save-illustration")}>Save SVG</button>
   {/if}
   <button type="button" data-ctx="preview" onclick={() => weft.ctxAction("preview")} id="ctx-preview" title="Preview this screen in a new tab (Shift+P)" aria-label="Preview" hidden={!c.preview}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9.5V13a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5V4.5A.5.5 0 013 4h3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Preview</span></button>
   <button type="button" data-ctx="duplicate" onclick={() => weft.ctxAction("duplicate")}>Duplicate</button>
