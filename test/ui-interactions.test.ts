@@ -822,7 +822,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const order = async () => (await state()).nodes[board].children.filter((id) => id === a.id || id === b.id);
     await pick(a.id);
     await waitFor(async () => (await enabled("forward")) && (await enabled("flip-h")), "forward and flip on for a layer under another");
-    assert.equal(await enabled("bool-union"), false, "booleans need two shapes");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool^="bool-"], #top-tools [data-top-tool="menu-boolean"]'))`), false, "booleans live in the context bar, not the top bar");
     assert.equal(await enabled("vec-flatten"), false, "nothing to flatten");
     await click(tool("forward"));
     await waitFor(async () => JSON.stringify(await order()) === JSON.stringify([b.id, a.id]), "brought forward");
@@ -2967,12 +2967,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.mouse("mouseReleased", r2.x + r2.w - 25, r2.cy, { modifiers: 8 });
     await waitFor(async () => (await multi()).length === 2, "two ellipses multi-selected");
 
-    // Verify MultiPanel Boolean section and ContextBar boolean buttons
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="multi-boolean"]'))`), "MultiPanel Boolean section rendered");
+    // Booleans are in the context bar only (not the inspector, top bar or right-click menu)
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="bool-union"]'))`), "ContextBar boolean buttons");
     for (const op of ["union", "subtract", "intersect", "difference"]) {
-      assert.ok(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="multi-boolean"] [data-action="bool-op"][data-op="${op}"]'))`), `MultiPanel bool-${op} button`);
       assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="bool-${op}"]'))`), `ContextBar bool-${op} button`);
     }
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="multi-boolean"]'))`), false, "no Boolean section in the inspector");
 
     // Subtract via ContextBar, then Flatten via ContextBar
     await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="bool-subtract"]').click(), true)`);

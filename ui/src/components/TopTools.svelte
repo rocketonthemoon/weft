@@ -1,8 +1,9 @@
 <script lang="ts">
   // The top bar's tools, as in Sketch: rounded groups of icon buttons above the canvas. Insert (a drawing tool or an
-  // image), auto layout, the vector tools (edit, flatten, split, swap fill and stroke), booleans, layer order and flips.
+  // image), auto layout, the vector tools (edit, flatten, split, swap fill and stroke), layer order and flips. Booleans
+  // are in the context bar over a multi-selection (and the command palette).
   // Each button runs the same action as the context bar, shortcut or inspector (weft.ctxAction), and is enabled only when
-  // the selection allows it (weft.toolbarModel). When the canvas is too narrow for every button, the vector, boolean and
+  // the selection allows it (weft.toolbarModel). When the canvas is too narrow for every button, the vector and
   // arrange groups fold into one menu each. Hovering or focusing a button shows its name and shortcut.
   import { flushSync, onMount, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.ts";
@@ -26,12 +27,6 @@
       item("vec-split", "Split into shapes", "", (m) => m.canSplit),
       item("vec-swap", "Swap fill and stroke", "Shift X", (m) => m.isVector),
     ] },
-    { id: "boolean", label: "Boolean", items: [
-      item("bool-union", "Union", "", (m) => m.canBoolean),
-      item("bool-subtract", "Subtract", "", (m) => m.canBoolean),
-      item("bool-intersect", "Intersect", "", (m) => m.canBoolean),
-      item("bool-difference", "Difference", "", (m) => m.canBoolean),
-    ] },
     { id: "arrange", label: "Arrange", items: [
       item("forward", "Bring forward", "Ctrl ]", (m) => m.canForward),
       item("backward", "Send backward", "Ctrl [", (m) => m.canBackward),
@@ -40,7 +35,7 @@
     ] },
   ];
   // Groups that fold into a menu when there isn't room; the arrange group splits into order and flip when there is.
-  const FOLDS = new Set(["vector", "boolean", "arrange"]);
+  const FOLDS = new Set(["vector", "arrange"]);
   const INSERT = [
     ["frame", "Frame", "F", "M4.5 1v14M11.5 1v14M1 4.5h14M1 11.5h14"],
     ["rect", "Rectangle", "R", "M3.5 2.5h9a1 1 0 011 1v9a1 1 0 01-1 1h-9a1 1 0 01-1-1v-9a1 1 0 011-1z"],
@@ -134,10 +129,6 @@
     {:else if id === "vec-flatten"}<path d="M3.5 5.5h8l3 3v6h-11z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M11.5 5.5v3h3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
     {:else if id === "vec-split"}<rect x="2.75" y="5" width="6" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" /><rect x="11.25" y="5" width="6" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" />
     {:else if id === "vec-swap"}<path d="M4 7.5h10.5L12 5M16 12.5H5.5L8 15" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-    {:else if id === "bool-union" || id === "boolean"}<path d="M3.5 3.5h8.5v4.5h4.5v8.5H8v-4.5H3.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-    {:else if id === "bool-subtract"}<path d="M3.5 3.5h8.5v4.5H8v4H3.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><rect x="8" y="8" width="8.5" height="8.5" rx=".5" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 1.6" />
-    {:else if id === "bool-intersect"}<rect x="3.5" y="3.5" width="8.5" height="8.5" rx=".5" stroke="currentColor" stroke-width="1.2" stroke-opacity=".45" /><rect x="8" y="8" width="8.5" height="8.5" rx=".5" stroke="currentColor" stroke-width="1.2" stroke-opacity=".45" /><rect x="8" y="8" width="4" height="4" fill="currentColor" fill-opacity=".35" stroke="currentColor" stroke-width="1.4" />
-    {:else if id === "bool-difference"}<path d="M3.5 3.5h8.5v4.5h4.5v8.5H8v-4.5H3.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><rect x="8" y="8" width="4" height="4" fill="var(--panel)" stroke="currentColor" stroke-width="1.2" />
     {:else if id === "forward" || id === "arrange"}<rect x="3.5" y="7.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3" opacity=".5" /><rect x="7.5" y="3.5" width="9" height="9" rx="1.5" fill="var(--panel)" stroke="currentColor" stroke-width="1.4" /><rect x="7.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" fill-opacity=".22" />
     {:else if id === "backward"}<rect x="7.5" y="3.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3" opacity=".5" /><rect x="3.5" y="7.5" width="9" height="9" rx="1.5" fill="var(--panel)" stroke="currentColor" stroke-width="1.4" /><rect x="3.5" y="7.5" width="9" height="9" rx="1.5" fill="currentColor" fill-opacity=".22" />
     {:else if id === "flip-h"}<path d="M10 3v14" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.6 1.6" /><path d="M8 5.5L3 14.5h5zM12 5.5l5 9h-5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M12 5.5l5 9h-5z" fill="currentColor" fill-opacity=".22" />
