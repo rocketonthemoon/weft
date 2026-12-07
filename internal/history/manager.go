@@ -251,7 +251,7 @@ type Deps struct {
 	Publish func(patch *types.Patch)
 	// BroadcastPatchChanges, when set, replaces BroadcastPatch after a commit: the step already says whether
 	// rootCss / components changed, so the hub needn't re-encode them to find out.
-	BroadcastPatchChanges func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged bool)
+	BroadcastPatchChanges func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged, iconsChanged bool)
 	SendEvent             func(event string, data any)
 	OpenProject           func(ctx context.Context, id, source string) (*types.Doc, error)
 }
@@ -1898,7 +1898,8 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 	if m.deps.BroadcastPatchChanges != nil {
 		cssChanged := (patch.Before.Meta != nil && patch.Before.Meta.RootCss != nil) || (patch.After.Meta != nil && patch.After.Meta.RootCss != nil)
 		compsChanged := (patch.Before.Meta != nil && patch.Before.Meta.Components != nil) || (patch.After.Meta != nil && patch.After.Meta.Components != nil)
-		m.deps.BroadcastPatchChanges(source, afterIDs, state.Version-1, cssChanged, compsChanged)
+		iconsChanged := (patch.Before.Meta != nil && patch.Before.Meta.Icons != nil) || (patch.After.Meta != nil && patch.After.Meta.Icons != nil)
+		m.deps.BroadcastPatchChanges(source, afterIDs, state.Version-1, cssChanged, compsChanged, iconsChanged)
 	} else if m.deps.BroadcastPatch != nil {
 		m.deps.BroadcastPatch(source, afterIDs, state.Version-1)
 	}

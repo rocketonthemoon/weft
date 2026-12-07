@@ -923,6 +923,59 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/nodes/${copy}`, { method: "DELETE" });
   });
 
+  await t.test("design system: icons, design tokens in and out, styles from a project, history search", async () => {
+    await ui.evalJs(`(window.weft.select(null), true)`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="page-icons"]'))`), "page panel");
+    // Icons: add an .svg file, then click its tile to place it in the page's first artboard.
+    const svgPath = path.join(srv.dataDir, "Arrow Right.svg");
+    await fs.writeFile(svgPath, `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`);
+    const setFile = async (sel, file) => {
+      const { root } = await ui.send("DOM.getDocument", { depth: -1, pierce: true });
+      const { nodeId } = await ui.send("DOM.querySelector", { nodeId: root.nodeId, selector: sel });
+      await ui.send("DOM.setFileInputFiles", { nodeId, files: [file] });
+      await ui.evalJs(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new Event("change", { bubbles: true }))`);
+    };
+    await setFile("#icon-file", svgPath);
+    await waitFor(async () => Boolean((await state()).icons?.["arrow-right"]), "icon registered from the file");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('[data-icon="arrow-right"] svg path'))`), "icon tile with its preview");
+    await ui.evalJs(`(document.querySelector('[data-icon="arrow-right"]').click(), true)`);
+    let placed = "";
+    await waitFor(async () => {
+      placed = (await uiSel()) || "";
+      const n = (await state()).nodes[placed];
+      return n?.tag === "svg" && n.parentId === board && n.children.length === 1;
+    }, "icon placed in the artboard and selected");
+    await ui.evalJs(`(window.weft.select(null), true)`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="page-icons"]'))`), "page panel again");
+    // Design tokens: export downloads a .tokens.json; import adds the tokens as variables.
+    await ui.evalJs(`(document.querySelector('[data-ds="export-tokens"]').click(), true)`);
+    await waitFor(() => ui.downloads.some((f) => f.endsWith(".tokens.json")), "tokens file downloaded");
+    const tokPath = path.join(srv.dataDir, "brand.tokens.json");
+    await fs.writeFile(tokPath, JSON.stringify({ color: { brand: { $value: "#123456", $type: "color" } } }));
+    await setFile("#tokens-file", tokPath);
+    await waitFor(async () => Object.values((await state()).rootCss.vars).includes("#123456"), "token imported as a variable");
+    // From project…: a menu of the other projects (importing itself is covered by the server's tests).
+    await ui.evalJs(`(document.querySelector('[data-ds="import-project"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(".ctx-menu [data-menu]").length > 0`), "project menu");
+    await ui.evalJs(`(document.querySelector(".ctx-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+    // History search: words narrow the steps; no match says so.
+    await ui.evalJs(`(document.querySelector('[data-tab="history"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("hist-search"))`), "history search box");
+    const search = (q) => ui.evalJs(`(() => { const i = document.getElementById("hist-search"); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    const steps = () => ui.evalJs(`JSON.stringify([...document.querySelectorAll(".hist-step .hist-lbl")].map((e) => (e.querySelector(".hist-target") || e).textContent.trim()))`).then(JSON.parse);
+    const all = await steps();
+    const want = all.find((l) => l && all.filter((x) => x === l).length < all.length) || all[0];
+    await search(want.toLowerCase());
+    await waitFor(async () => { const got = await steps(); return got.length > 0 && got.length <= all.length && got.every((l) => l.toLowerCase().includes(want.toLowerCase())); }, `only steps matching "${want}"`);
+    await search("zzzz-nothing");
+    await waitFor(() => ui.evalJs(`/No steps match your search/.test(document.querySelector(".hist-empty")?.textContent || "")`), "no matches");
+    await search("");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(".hist-step").length > 2`), "all steps again");
+    await ui.evalJs(`(document.querySelector('[data-tab="design"]').click(), true)`);
+    await fetch(`${B}/api/nodes/${placed}`, { method: "DELETE" });
+    await fetch(`${B}/api/icons/arrow-right`, { method: "DELETE" });
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });

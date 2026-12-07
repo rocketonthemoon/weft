@@ -76,6 +76,7 @@ type SSEHub struct {
 type patchBaseline struct {
 	rootCss    []byte
 	components []byte
+	icons      []byte
 }
 
 // NewSSEHub constructs an isolated SSEHub with an optional desktop/observer callback.
@@ -241,11 +242,13 @@ func (h *SSEHub) BroadcastState(source string, doc *types.Doc) {
 	}
 	rcBytes, _ := json.Marshal(doc.RootCss)
 	compBytes, _ := json.Marshal(doc.Components)
+	iconBytes, _ := json.Marshal(doc.Icons)
 
 	h.mu.Lock()
 	b := h.baselineLocked(doc.ID)
 	b.rootCss = rcBytes
 	b.components = compBytes
+	b.icons = iconBytes
 	h.mu.Unlock()
 
 	h.SendProjectEvent(doc.ID, "state", map[string]any{
@@ -254,12 +257,12 @@ func (h *SSEHub) BroadcastState(source string, doc *types.Doc) {
 	})
 }
 
-// BroadcastPatch sends an incremental "patch" containing changed/deleted nodes plus RootCss/Components when modified.
-// BroadcastPatchChanges sends a patch for a commit whose step says whether rootCss / components changed.
+// BroadcastPatch sends an incremental "patch" containing changed/deleted nodes plus RootCss, Components and Icons when modified.
+// BroadcastPatchChanges sends a patch for a commit whose step says whether rootCss, components or icons changed.
 // Unchanged ones aren't encoded at all (BroadcastPatch marshals both on every edit to compare them). A changed
 // one is sent and the baseline cleared, so the next BroadcastPatch (undo/redo) compares against nothing and
 // resends: a client never misses a value.
-func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []string, baseVersion int, rootCssChanged, componentsChanged bool) {
+func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []string, baseVersion int, rootCssChanged, componentsChanged, iconsChanged bool) {
 	if doc == nil {
 		return
 	}
@@ -267,7 +270,7 @@ func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []stri
 	for _, id := range ids {
 		nodes[id] = doc.Nodes[id]
 	}
-	if rootCssChanged || componentsChanged {
+	if rootCssChanged || componentsChanged || iconsChanged {
 		h.mu.Lock()
 		b := h.baselineLocked(doc.ID)
 		if rootCssChanged {
@@ -275,6 +278,9 @@ func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []stri
 		}
 		if componentsChanged {
 			b.components = nil
+		}
+		if iconsChanged {
+			b.icons = nil
 		}
 		h.mu.Unlock()
 	}
@@ -294,6 +300,9 @@ func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []stri
 	if componentsChanged {
 		payload["components"] = doc.Components
 	}
+	if iconsChanged {
+		payload["icons"] = doc.Icons
+	}
 	h.SendProjectEvent(doc.ID, "patch", payload)
 }
 
@@ -312,13 +321,16 @@ func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, bas
 
 	rcBytes, _ := json.Marshal(doc.RootCss)
 	compBytes, _ := json.Marshal(doc.Components)
+	iconBytes, _ := json.Marshal(doc.Icons)
 
 	h.mu.Lock()
 	b := h.baselineLocked(doc.ID)
 	sendRootCss := !bytes.Equal(rcBytes, b.rootCss)
 	sendComponents := !bytes.Equal(compBytes, b.components)
+	sendIcons := !bytes.Equal(iconBytes, b.icons)
 	b.rootCss = rcBytes
 	b.components = compBytes
+	b.icons = iconBytes
 	h.mu.Unlock()
 
 	payload := map[string]any{
@@ -336,6 +348,9 @@ func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, bas
 	}
 	if sendComponents {
 		payload["components"] = doc.Components
+	}
+	if sendIcons {
+		payload["icons"] = doc.Icons
 	}
 	h.SendProjectEvent(doc.ID, "patch", payload)
 }

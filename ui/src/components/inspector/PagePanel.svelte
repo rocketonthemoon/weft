@@ -92,9 +92,9 @@
   </div>
   <div class="sub-h">Import / export</div>
   <div class="btnrow ds-row">
-    <label class="btn subtle" title="Add the variables in a W3C design tokens .json file"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 10.5v-8M4.5 5.5L8 2l3.5 3.5M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>Tokens…<input type="file" id="tokens-file" accept=".json,application/json" hidden onchange={(e) => pick(e, (f) => weft.importTokensFile(f[0]))}></label>
-    <button type="button" class="btn subtle" data-ds="export-tokens" title="Download the variables as W3C design tokens" onclick={() => weft.exportTokens()}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>Tokens</button>
-    <button type="button" class="btn subtle" data-ds="import-project" aria-haspopup="menu" title="Copy another project's variables and classes" onclick={importFrom}>From project…</button>
+    <label class="btn subtle" title="Add the variables in a W3C design tokens .json file"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 10.5v-8M4.5 5.5L8 2l3.5 3.5M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>Import tokens…<input type="file" id="tokens-file" accept=".json,application/json" hidden onchange={(e) => pick(e, (f) => weft.importTokensFile(f[0]))}></label>
+    <button type="button" class="btn subtle" data-ds="export-tokens" title="Download the variables as W3C design tokens" onclick={() => weft.exportTokens()}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>Export tokens</button>
+    <button type="button" class="btn subtle" data-ds="import-project" aria-haspopup="menu" title="Copy another project's variables and classes" onclick={importFrom}>Import styles from a project…</button>
   </div>
 </Section>
 

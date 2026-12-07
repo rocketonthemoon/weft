@@ -143,7 +143,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           if (n) nextNodes[id] = n;
           else delete nextNodes[id];
         }
-        applyState(p.source, { ...ed.S, nodes: nextNodes, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
+        applyState(p.source, { ...ed.S, nodes: nextNodes, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: "components" in p ? p.components || {} : ed.S.components, icons: "icons" in p ? p.icons || {} : ed.S.icons });
       });
       break;
     case "history":

@@ -75,3 +75,39 @@ func TestComponentRoutes(t *testing.T) {
 		t.Fatalf("instance should be detached after delete: %v", n)
 	}
 }
+
+// The Icons section: register an icon, place it in an artboard, refuse unknown or invalid names.
+func TestIconInstanceRoute(t *testing.T) {
+	_, ts := setupTestServer(t)
+	_, state, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	rootID, _ := state["rootId"].(string)
+	_, ab, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/nodes", map[string]any{
+		"parentId": rootID, "tag": "div", "name": "Home", "styles": map[string]any{"width": "390px", "height": "844px"},
+	})
+	abID, _ := ab["id"].(string)
+	svg := `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14"/></svg>`
+	if code, body, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/icons", map[string]any{"icons": []map[string]any{{"name": "minus", "svg": svg}}}); code != http.StatusOK {
+		t.Fatalf("register: status=%d body=%v", code, body)
+	}
+	code, res, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/icons/minus/instances", map[string]any{"parentId": abID, "left": 24, "top": 32})
+	created, _ := res["created"].([]any)
+	if code != http.StatusOK || len(created) != 1 {
+		t.Fatalf("insert: status=%d body=%v", code, res)
+	}
+	id, _ := created[0].(map[string]any)["id"].(string)
+	_, state, _ = doJSONReq(t, http.MethodGet, ts.URL+"/api/state", nil)
+	n, _ := state["nodes"].(map[string]any)[id].(map[string]any)
+	st, _ := n["styles"].(map[string]any)
+	if n["tag"] != "svg" || n["parentId"] != abID || st["left"] != "24px" || st["top"] != "32px" || st["width"] != "24px" || len(n["children"].([]any)) != 1 {
+		t.Fatalf("placed icon: %v", n)
+	}
+	if code, body, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/icons/nope/instances", map[string]any{"parentId": abID}); code < 400 {
+		t.Fatalf("unknown icon: status=%d body=%v", code, body)
+	}
+	if code, body, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/icons/minus/instances", map[string]any{}); code != http.StatusBadRequest {
+		t.Fatalf("no parent: status=%d body=%v", code, body)
+	}
+	if code, body, _ := doJSONReq(t, http.MethodPost, ts.URL+"/api/icons/a%22b/instances", map[string]any{"parentId": abID}); code != http.StatusBadRequest {
+		t.Fatalf("bad name: status=%d body=%v", code, body)
+	}
+}
