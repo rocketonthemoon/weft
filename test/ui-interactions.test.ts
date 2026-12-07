@@ -795,13 +795,13 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const q = (sel) => `#inspector [data-section="node-screen"] ${sel}`;
     const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
     await pick(ab.id);
-    await waitFor(() => ui.evalJs(`document.querySelector(${JSON.stringify(q(".screen-row.on"))})?.dataset.device === "iPhone 12 Pro"`), "the matching device is marked");
+    await waitFor(() => ui.evalJs(`document.querySelector(${JSON.stringify(q(".screen-row.on"))})?.dataset.device === "iPhone 16e / 14 / 12 Pro"`), "the matching device is marked");
     await click('[data-screen-group="Watch"]');
     await click('[data-device="Apple Watch Ultra 2"]');
     await waitFor(async () => { const s = await st(); return s.width === "205px" && s.height === "251px"; }, "watch size");
     await ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q("[data-screen-search]"))}); el.value = "ipad air"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(".screen-row"))}).length === 1`), "search filters across groups");
-    await click('[data-device="iPad Air"]');
+    await click('[data-device^="iPad Air"]');
     await waitFor(async () => { const s = await st(); return s.width === "820px" && s.height === "1180px"; }, "tablet size");
     await click('[aria-label="Rotate screen"]');
     await waitFor(async () => { const s = await st(); return s.width === "1180px" && s.height === "820px"; }, "landscape");
