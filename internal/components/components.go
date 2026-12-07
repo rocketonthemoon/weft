@@ -1869,6 +1869,54 @@ func (e *Engine) Remove(ctx context.Context, opts RemoveOptions, source string) 
 	}, nil
 }
 
+// DetachResult is returned by Engine.Detach.
+type DetachResult struct {
+	Detached  string `json:"detached"`
+	Component string `json:"component"`
+	Layers    int    `json:"layers"`
+}
+
+// Detach turns one instance (given its root or any layer inside it) back into plain layers: the component and its
+// other instances are kept, and this instance stops following updates to the component.
+func (e *Engine) Detach(ctx context.Context, nodeID, source string) (DetachResult, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	s0 := e.deps.GetState()
+	n := s0.Nodes[nodeID]
+	if n == nil {
+		return DetachResult{}, model.NewHttpError(404, fmt.Sprintf(`Layer "%s" not found`, nodeID))
+	}
+	if n.ComponentID == "" {
+		return DetachResult{}, model.NewHttpError(400, fmt.Sprintf(`Layer "%s" is not a component instance`, n.Name))
+	}
+	rootID := nodeID
+	if n.ComponentRootID != "" {
+		rootID = n.ComponentRootID
+	}
+	compID := n.ComponentID
+	layers := 0
+	_, err := e.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
+		for nid, ln := range e.peekNodes() {
+			if ln == nil || (nid != rootID && ln.ComponentRootID != rootID) {
+				continue
+			}
+			e.touch(nid)
+			live := s.Nodes[nid]
+			live.ComponentID = ""
+			live.ComponentRootID = ""
+			live.ComponentKey = ""
+			live.ComponentOverrides = nil
+			layers++
+		}
+		return nil, nil
+	}, map[string]any{"tool": "detach_instance", "target": rootID})
+	if err != nil {
+		return DetachResult{}, err
+	}
+	return DetachResult{Detached: rootID, Component: compID, Layers: layers}, nil
+}
+
 func treeToRawMap(t types.ComponentTree) map[string]any {
 	styles := make(map[string]any, len(t.Styles))
 	for k, v := range t.Styles {
