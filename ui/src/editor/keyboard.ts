@@ -2,7 +2,7 @@
 import { ed } from "./state.ts";
 import { $, $input, api, commentThreadEl, isTextNode, num, patchStyles, setSmartGuides, setSnap, snapInput, stage, toast, topmostSelected, nodeOf } from "./core.ts";
 import { renderGuidesOverlay } from "./guides.ts";
-import { copyExport, openPreview, swapVectorFillStroke, toggleFlex } from "./inspector.ts";
+import { arrange, copyExport, flipSelected, openPreview, swapVectorFillStroke, toggleFlex } from "./inspector.ts";
 import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTool, startEdit } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { render } from "./render.ts";
@@ -17,7 +17,6 @@ import { closeCommentThread, setFollowAgent } from "./comments.ts";
 import { settingsEl, openSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
 import { activeTab, closeTab, cycleTab, newProjectTab, tabByNumber } from "./tabs.ts";
 import { isDesktop } from "../lib/desktop.ts";
-import { flipScale, parseScale } from "../lib/layoutfx.ts";
 
 const typing = (e: KeyboardEvent) => {
   const t = (e.target as HTMLElement | null);
@@ -164,6 +163,12 @@ export function setup() {
     // and delete each parent in turn as the selection moved to it).
     if (e.repeat && ((mod && k === "d") || k === "delete" || k === "backspace" || k === "enter")) { e.preventDefault(); return; }
     if (mod && k === "d") { e.preventDefault(); return duplicateSelected(); }
+    // Arrange, as in Figma and Sketch: Ctrl+] / Ctrl+[ one step, with Alt (Sketch) or Shift to the front / back.
+    if (mod && (e.code === "BracketRight" || e.code === "BracketLeft") && ed.sel) {
+      e.preventDefault();
+      const fwd = e.code === "BracketRight";
+      return arrange(e.altKey || e.shiftKey ? (fwd ? "front" : "back") : fwd ? 1 : -1);
+    }
     if (mod && k === "c") { if (getSelection()?.toString()) return; e.preventDefault(); return copyExport("html", ed.sel); }
     if (mod && (k === "=" || k === "+")) { e.preventDefault(); return zoomCmd("in"); }
     if (mod && k === "-") { e.preventDefault(); return zoomCmd("out"); }
@@ -184,12 +189,9 @@ export function setup() {
     if (e.shiftKey && k === "x" && ed.sel && !ed.multi.length) {
       if (swapVectorFillStroke(ed.sel)) { e.preventDefault(); return; }
     }
-    // Flip horizontal / vertical, as in Figma: the layer's `scale` mirrors that axis (artboards aren't flipped).
     if (e.shiftKey && (k === "h" || k === "v") && ed.sel && !ed.multi.length && ed.S && nodeOf(ed.sel)?.parentId !== ed.S.rootId) {
-      const sc = parseScale(nodeOf(ed.sel)?.styles.scale);
-      if (!sc) return toast("This layer's scale is set in CSS the flip can't change");
       e.preventDefault();
-      return patchStyles(ed.sel, { scale: flipScale(sc, k === "h" ? "x" : "y") });
+      return flipSelected(k === "h" ? "x" : "y");
     }
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
     if (ed.followAgent && k === "escape") { e.preventDefault(); setFollowAgent(false, true); return; }

@@ -812,6 +812,32 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/nodes/${ab.id}`, { method: "DELETE" });
   });
 
+  await t.test("top bar: the tools follow the selection, reorder and flip a layer, and Insert picks a tool", async () => {
+    const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    const a = await post({ parentId: board, name: "Back", tag: "div", styles: { width: 40, height: 40, backgroundColor: "#f00" } });
+    const b = await post({ parentId: board, name: "Front", tag: "div", styles: { width: 40, height: 40, backgroundColor: "#00f" } });
+    const tool = (name) => `#top-tools [data-top-tool="${name}"]`;
+    const enabled = (name) => ui.evalJs(`!document.querySelector(${JSON.stringify(tool(name))}).disabled`);
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(sel)}).click(), true)`);
+    const order = async () => (await state()).nodes[board].children.filter((id) => id === a.id || id === b.id);
+    await pick(a.id);
+    await waitFor(async () => (await enabled("forward")) && (await enabled("flip-h")), "forward and flip on for a layer under another");
+    assert.equal(await enabled("bool-union"), false, "booleans need two shapes");
+    assert.equal(await enabled("vec-flatten"), false, "nothing to flatten");
+    await click(tool("forward"));
+    await waitFor(async () => JSON.stringify(await order()) === JSON.stringify([b.id, a.id]), "brought forward");
+    await waitFor(async () => (await enabled("backward")) && !(await enabled("forward")), "now on top");
+    await click(tool("flip-h"));
+    await waitFor(async () => (await nodeBy((n) => n.id === a.id)).styles.scale === "-1 1", "flipped horizontally");
+    await click(tool("insert"));
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.tt-insert-menu [data-insert="rect"]'))`), "insert menu open");
+    await click('.tt-insert-menu [data-insert="rect"]');
+    await waitFor(() => ui.evalJs(`window.weft.tool === "rect" && !document.querySelector(".tt-insert-menu")`), "rectangle tool picked, menu closed");
+    await ui.evalJs(`(window.weft.setTool("select"), true)`);
+    await fetch(`${B}/api/nodes/${a.id}`, { method: "DELETE" });
+    await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });
