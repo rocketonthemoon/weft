@@ -71,7 +71,8 @@
 <div class="ilp-list" role="list">
   {#each filtered as item (item.id)}
     <div class="ilp-row" role="listitem">
-      <div class="ilp-thumb">
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="ilp-thumb" style="cursor:pointer" title="Open in Playground" onclick={() => void playgroundSession.openStored(item.id)}>
         {#if item.compositeUrl}
           <img src={item.compositeUrl} alt={item.name} />
         {:else if item.previewSvg}
@@ -79,7 +80,8 @@
           <div class="ilp-svg">{@html item.previewSvg}</div>
         {/if}
       </div>
-      <div class="ilp-info">
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="ilp-info" style="cursor:pointer" title="Open in Playground" onclick={() => void playgroundSession.openStored(item.id)}>
         <strong>{item.name}</strong>
         <span>{item.width}×{item.height} · {item.kind}</span>
       </div>

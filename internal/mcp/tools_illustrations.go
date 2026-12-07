@@ -72,7 +72,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			"strict": boolProp("Reject if strict compositional invariants fail (default true)"),
 		}),
 		writeAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var args struct {
 				Preset         string          `json:"preset"`
 				Name           string          `json:"name"`
@@ -88,10 +88,12 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 				return errResult(err)
 			}
+			action := "create"
 			var spec artstruct.Spec
 			if args.Spec != nil {
 				spec = *args.Spec
 			} else if strings.TrimSpace(args.TraceImageData) != "" || strings.TrimSpace(args.TraceImagePath) != "" {
+				action = "trace"
 				imgBytes, err := loadTraceImageBytes(args.TraceImagePath, args.TraceImageData)
 				if err != nil {
 					return errResult(err)
@@ -123,7 +125,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 				spec.Frame.Height = args.Height
 			}
 			strict := args.Strict == nil || *args.Strict
-			item, rep, compiled, err := a.SaveArtStruct(args.IllustrationID, spec, strict, true)
+			item, rep, compiled, err := a.SaveArtStructFromAgent(ctx, args.IllustrationID, spec, strict, true, action, "art_struct_create", nil)
 			if err != nil {
 				return errMsgResult(fmt.Sprintf("%s | report=%s", err.Error(), mustJSON(rep)))
 			}
@@ -146,7 +148,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			"mode":           enumProp([]string{"artwork", "value", "structure"}, "Optional preview SVG mode to return"),
 		}, "illustrationId"),
 		readAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var args struct {
 				IllustrationID string `json:"illustrationId"`
 				Mode           string `json:"mode"`
@@ -161,6 +163,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			if item.ArtStruct == nil {
 				return errMsgResult("Illustration has no artStruct specification")
 			}
+			a.EmitIllustrationActivity(ctx, item, "inspect", "agent", "art_struct_get", nil)
 			out := map[string]any{
 				"illustrationId": item.ID,
 				"name":           item.Name,
@@ -197,7 +200,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			}, intPtr(1), nil, "Patch operations to apply atomically"),
 		}, "illustrationId", "ops"),
 		writeAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var args struct {
 				IllustrationID string              `json:"illustrationId"`
 				BaseRev        *int                `json:"baseRev"`
@@ -208,7 +211,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 				return errResult(err)
 			}
 			strict := args.Strict == nil || *args.Strict
-			item, rep, compiled, err := a.PatchArtStruct(args.IllustrationID, args.Ops, args.BaseRev, strict)
+			item, rep, compiled, err := a.PatchArtStructWithActivity(ctx, args.IllustrationID, args.Ops, args.BaseRev, strict, "agent", "art_struct_patch")
 			if err != nil {
 				return errMsgResult(fmt.Sprintf("%s | report=%s", err.Error(), mustJSON(rep)))
 			}
@@ -250,7 +253,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			if item.ArtStruct == nil {
 				return errMsgResult("Illustration has no artStruct specification")
 			}
-			saved, rep, compiled, err := a.SaveArtStruct(item.ID, *item.ArtStruct, false, true)
+			saved, rep, compiled, err := a.SaveArtStructFromAgent(ctx, item.ID, *item.ArtStruct, false, true, "compile", "art_struct_compile", nil)
 			if err != nil {
 				return errResult(err)
 			}
