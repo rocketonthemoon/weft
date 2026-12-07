@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/app"
+	"github.com/rocketonthemoon/weft/internal/components"
 	"github.com/rocketonthemoon/weft/internal/designsystem"
 	"github.com/rocketonthemoon/weft/internal/model"
 	"github.com/rocketonthemoon/weft/internal/types"
@@ -86,6 +87,45 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 			Classes:         body.Classes,
 			Verbose:         body.Verbose,
 		}, who(r))
+	}))
+
+	// Components (Components panel): make one from a layer, place an instance, detach one instance, delete one.
+	mux.HandleFunc("POST /api/components", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
+		var body struct {
+			Name   string `json:"name"`
+			NodeID string `json:"nodeId"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		if body.NodeID == "" {
+			return nil, model.NewHttpError(400, "nodeId is required")
+		}
+		return a.CreateComponent(r.Context(), components.CreateOptions{Name: body.Name, NodeID: body.NodeID}, who(r))
+	}))
+
+	mux.HandleFunc("POST /api/components/{id}/instances", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
+		var body struct {
+			ParentID  string               `json:"parentId"`
+			Index     *int                 `json:"index"`
+			Overrides components.Overrides `json:"overrides"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		return a.InstantiateComponent(r.Context(), components.InstantiateOptions{Component: r.PathValue("id"), ParentID: body.ParentID, Index: body.Index, Overrides: body.Overrides}, who(r))
+	}))
+
+	mux.HandleFunc("DELETE /api/components/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
+		return a.RemoveComponent(r.Context(), components.RemoveOptions{Component: r.PathValue("id")}, who(r))
+	}))
+
+	mux.HandleFunc("POST /api/nodes/{id}/detach", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
+		return a.DetachInstance(r.Context(), r.PathValue("id"), who(r))
 	}))
 
 	mux.HandleFunc("GET /api/icons", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {

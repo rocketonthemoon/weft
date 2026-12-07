@@ -880,6 +880,49 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });
   });
 
+  await t.test("components: create one from a layer, insert an instance, detach it, delete the component", async () => {
+    const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    const badge = await post({ parentId: board, name: "Promo badge", tag: "div", styles: { width: 80, height: 24, backgroundColor: "#7c3aed" } });
+    await post({ parentId: badge.id, name: "Badge label", tag: "span", text: "New" });
+    await settle();
+    await pick(badge.id);
+    await ui.evalJs(`(window.prompt = () => "Badge", window.confirm = () => true, document.querySelector('[data-left-tab="components"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("components").hidden && document.getElementById("layers-pane").hidden`), "Components tab shown");
+    assert.ok(await ui.evalJs(`Boolean(document.querySelector("#components .layers-empty-card"))`), "empty state before any component");
+    await waitFor(() => ui.evalJs(`!document.querySelector("[data-comp-create]").disabled`), "Create is enabled for the selected layer");
+    await ui.evalJs(`(document.querySelector("[data-comp-create]").click(), true)`);
+    await waitFor(async () => (await state()).components?.Badge && (await state()).nodes[badge.id].componentId === "Badge", "component created from the layer");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#components [data-component="Badge"]'))`), "listed in the Components tab");
+    assert.ok(await ui.evalJs(`Boolean(document.querySelector('#layers .row.instance[data-id="${badge.id}"]'))`), "marked as an instance in Layers");
+    // Insert: a new instance in the selected layer's artboard, selected.
+    await ui.evalJs(`(document.querySelector('[data-comp-insert="Badge"]').click(), true)`);
+    let copy = "";
+    await waitFor(async () => {
+      copy = (await uiSel()) || "";
+      const n = (await state()).nodes[copy];
+      return copy !== badge.id && n?.componentId === "Badge" && n.parentId === board;
+    }, "instance inserted into the artboard and selected");
+    await waitFor(() => ui.evalJs(`/2 instances/.test(document.querySelector('#components [data-component="Badge"] .sub').textContent)`), "instance count");
+    // Detach from the inspector: the copy becomes plain layers, the component stays.
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("[data-comp-detach]"))`), "inspector shows the instance");
+    await ui.evalJs(`(document.querySelector("[data-comp-detach]").click(), true)`);
+    await waitFor(async () => !(await state()).nodes[copy].componentId && (await state()).components?.Badge, "detached; component kept");
+    // The canvas menu offers Detach on an instance, not Create component.
+    await ui.evalJs(`(() => { const el = document.querySelector('#world [data-node-id="${badge.id}"]'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 3, clientY: r.top + 3, button: 2 })); return true; })()`);
+    const items = () => ui.evalJs(`JSON.stringify([...document.querySelectorAll(".ctx-menu [data-menu]")].map((e) => e.dataset.menu))`).then(JSON.parse);
+    await waitFor(async () => (await items()).includes("detach") && !(await items()).includes("make-component"), "instance menu");
+    await ui.evalJs(`(document.querySelector(".ctx-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+    // Delete the component from its menu: the remaining instance stays as plain layers.
+    await ui.evalJs(`(document.querySelector('[data-comp-more="Badge"]').click(), true)`);
+    await waitFor(async () => (await items()).includes("delete"), "component menu");
+    await ui.evalJs(`(document.querySelector('.ctx-menu [data-menu="delete"]').click(), true)`);
+    await waitFor(async () => !(await state()).components?.Badge && !(await state()).nodes[badge.id].componentId, "component deleted, instance detached");
+    await ui.evalJs(`(document.querySelector('[data-left-tab="layers"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("layers-pane").hidden`), "back to Layers");
+    await fetch(`${B}/api/nodes/${badge.id}`, { method: "DELETE" });
+    await fetch(`${B}/api/nodes/${copy}`, { method: "DELETE" });
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });

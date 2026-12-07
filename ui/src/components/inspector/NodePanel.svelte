@@ -98,6 +98,16 @@
   const fillRules = [["nonzero", "Nonzero"], ["evenodd", "Even-odd"]] as const;
 </script>
 
+{#if n.componentId}
+  <Section key="node-component" collapsible={false} title={n.componentRootId ? "Part of instance" : "Instance"} info="Follows edits to its component. Detach it to edit it freely; the component and its other instances stay.">
+    <div class="comp-inst">
+      <span class="ic" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5 10.5 4 8 6.5 5.5 4zM8 9.5l2.5 2.5L8 14.5 5.5 12zM4 5.5 6.5 8 4 10.5 1.5 8zM12 5.5 14.5 8 12 10.5 9.5 8z" /></svg></span>
+      <span class="nm">{n.componentId}</span>
+      <button type="button" class="btn" data-comp-detach onclick={() => weft.detachInstance(n.id)}>Detach</button>
+    </div>
+  </Section>
+{/if}
+
 <Section key="node-layout" title={ab ? "Frame" : "Layout"} collapsible={false}>
   <div class="grid2">
     <Fld label="X" key="left" value={st.left} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />

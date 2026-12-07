@@ -101,6 +101,8 @@
     class:sel={r.sel}
     class:agent-editing={r.agent}
     class:ab={r.artboard}
+    class:instance={r.component === "root"}
+    class:in-instance={r.component === "part"}
     class:drop-before={drop?.zone === "before" && drop.id === r.id}
     class:drop-after={drop?.zone === "after" && drop.id === r.id}
     class:drop-inside={drop?.zone === "inside" && drop.id === r.id}

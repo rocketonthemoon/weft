@@ -1,5 +1,6 @@
 // Live sync and the right panel: the SSE connection (state patches, history, projects, presence, comments,
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
+import { componentsModel, createComponentFromSelection, deleteComponent, detachInstance, insertComponent, selectInstances } from "./components.ts";
 import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
@@ -512,6 +513,13 @@ export function weftBridge() {
     renameLayer: (id: string, name: string) => renameLayer(id, name),
     canNestIn: (dragId: string | null, targetId: string) => canNestIn(dragId, targetId),
     dropLayer: (id: string, targetId: string, zone: string | null) => dropLayer(id, targetId, zone),
+    // Components tab (ComponentsPanel.svelte) and the instance section of the inspector
+    components: () => componentsModel(),
+    createComponent: () => createComponentFromSelection(),
+    insertComponent: (id: string) => insertComponent(id),
+    detachInstance: (id?: string | null) => detachInstance(id),
+    deleteComponent: (id: string) => deleteComponent(id),
+    selectInstances: (id: string) => selectInstances(id),
     // Comments tab (CommentsPanel.svelte)
     commentRows: () => commentRows(),
     openCommentThread: (id: string) => openCommentThread(id),
