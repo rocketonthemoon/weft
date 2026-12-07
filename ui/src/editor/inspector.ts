@@ -16,6 +16,7 @@ import { fontStack, uploadFonts } from "./fonts.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
 import { confirmAction, promptText } from "./modals.ts";
 import { openNewComment } from "./comments.ts";
+import { saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { enterVectorEdit, findEditableVectorTarget, isEditableVectorTag, setSelectedVectorPointMode } from "./vector/edit.ts";
 import { inspectVectorPaint } from "./vector/paint-defs.ts";
 import { canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
@@ -793,6 +794,7 @@ export async function inspectorAction(b: HTMLElement) {
   }
   if (act === "vec-flatten") return flattenSelectedVector();
   if (act === "vec-split") return splitSelectedVector();
+  if (act === "save-illustration") return void saveSelectionToIllustrationStore();
   if (act === "fetch-image-url") { return promptAndFetchImageToAsset(ed.sel, S.id); }
   if (act === "zoom-sel") return zoomCmd("selection");
   if (act === "preview") return openPreview(ed.sel);
@@ -907,6 +909,7 @@ export function ctxAction(act: string) {
   if (act === "vec-edit") return enterVectorEdit(ed.sel);
   if (act === "vec-flatten") return flattenSelectedVector();
   if (act === "vec-split") return splitSelectedVector();
+  if (act === "save-illustration") return void saveSelectionToIllustrationStore();
   if (act === "copy") return copyExport("html", ed.sel);
   if (act === "preview") return openPreview(ed.sel);
   if (act === "flex") return toggleFlex(ed.sel);

@@ -179,7 +179,6 @@
         <input type="file" id="img-file" accept="image/*" hidden>
         <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
         <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
-        <button type="button" class="btn subtle" onclick={() => void weft.editPainting(n.id)} title="Open this image in the Playground Painting Studio">Paint…</button>
       </div>
       <div class="hint">External image URLs load on preview only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
       <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
@@ -212,6 +211,7 @@
     <div class="sub-h">
       <span>Fill</span>
       <span class="sub-acts">
+        <button type="button" class="btn subtle" style="height:22px;padding:0 7px;font-size:11px" onclick={() => void weft.saveSelectionAsIllustration()} title="Save this vector SVG to Illustration Store">Save SVG</button>
         <button type="button" class="icon-btn" data-action="vec-swap" data-target={vec.shapeId} title="Swap fill & stroke (Shift+X)" aria-label="Swap fill and stroke">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 5.5h8.5L9.5 3.5M13 10.5H4.5l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>

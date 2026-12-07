@@ -44,11 +44,25 @@ function agentName(id: string) {
   return ed.agentActive.find((a) => a.id === id)?.name || ed.agentCursors.find((c) => c.id === id)?.name || "agent";
 }
 
-// The agent Follow is on: the chosen one, else the one that acted last (writing before reading).
+let followDebounce: ReturnType<typeof setTimeout> | 0 = 0;
+let lastFollowSwitchKey = "";
+let lastFollowSwitchAt = 0;
+
+function hasKnownAgent(id: string): boolean {
+  if (!id) return false;
+  return ed.agentActive.some((a) => a.id === id)
+    || ed.agentCursors.some((c) => c.id === id)
+    || ed.agentNodes.some((n) => n.agentId === id);
+}
+
+// The agent Follow is on: the chosen one (if still known), else the one that acted last (writing before reading).
 export function followedAgentId(): string {
-  if (ed.followId) return ed.followId;
+  if (ed.followId && hasKnownAgent(ed.followId)) return ed.followId;
   const live = [...ed.agentActive].sort((a, b) => (a.mode === "look" ? 1 : 0) - (b.mode === "look" ? 1 : 0) || b.at - a.at)[0];
-  return live?.id || [...ed.agentCursors].sort((a, b) => b.at - a.at)[0]?.id || "";
+  if (live?.id) return live.id;
+  const cursor = [...ed.agentCursors].sort((a, b) => b.at - a.at)[0];
+  if (cursor?.id) return cursor.id;
+  return ed.agentNodes[0]?.agentId || "";
 }
 
 /** Clicking an agent's avatar follows it; clicking it again stops. */
@@ -58,36 +72,103 @@ export function toggleFollow(id: string) {
   toast(`Following ${agentName(id)} · Esc to stop`);
 }
 
-// Where the agent is: the section it is forming, else the layer it last touched.
-function followTarget(id: string): HTMLElement | null {
-  if (!id) return null;
-  const pend = world.querySelector<HTMLElement>(`.weft-pending[data-pending-agent="${CSS.escape(id)}"]`);
-  if (pend) return pend;
-  for (const nid of ed.agentCursors.find((c) => c.id === id)?.nodeIds || []) { const el = elOf(nid); if (el) return el; }
+function pageOfNode(nid: string): string | null {
+  const S = ed.S;
+  if (!S?.nodes[nid]) return null;
+  const pageSet = new Set(S.pages || []);
+  let cur: import("../lib/types.ts").Layer | undefined = S.nodes[nid];
+  let steps = 0;
+  while (cur && steps++ < 64) {
+    if (pageSet.has(cur.id)) return cur.id;
+    cur = cur.parentId ? S.nodes[cur.parentId] : undefined;
+  }
   return null;
 }
 
-/** Keeps the followed agent's work in view: pans only when it leaves the view, and never zooms in on you. */
+// Where the agent is: the section it is forming, else the layer it last touched (switching pages if needed).
+function followTarget(id: string): HTMLElement | null {
+  if (id) {
+    const pend = world.querySelector<HTMLElement>(`.weft-pending[data-pending-agent="${CSS.escape(id)}"]`);
+    if (pend) return pend;
+  } else {
+    const anyPend = world.querySelector<HTMLElement>(".weft-pending");
+    if (anyPend) return anyPend;
+  }
+
+  const candidateIds: string[] = [];
+  const cursors = id
+    ? ed.agentCursors.filter((c) => c.id === id)
+    : [...ed.agentCursors].sort((a, b) => b.at - a.at);
+  for (const c of cursors) {
+    for (const nid of c.nodeIds || []) candidateIds.push(nid);
+  }
+  for (const an of ed.agentNodes) {
+    if (!id || an.agentId === id) candidateIds.push(an.id);
+  }
+  if (id && !candidateIds.length) {
+    // Recover seamlessly if pinned agent finished cleanly and another agent is active.
+    for (const c of [...ed.agentCursors].sort((a, b) => b.at - a.at)) {
+      for (const nid of c.nodeIds || []) candidateIds.push(nid);
+    }
+    for (const an of ed.agentNodes) candidateIds.push(an.id);
+  }
+
+  for (const nid of candidateIds) {
+    const el = elOf(nid);
+    if (el) return el;
+  }
+
+  // If the touched node exists in the document on another page, follow the agent to that page.
+  if (ed.S) {
+    for (const nid of candidateIds) {
+      const targetPage = pageOfNode(nid);
+      if (targetPage && targetPage !== ed.S.rootId) {
+        const now = Date.now();
+        if (lastFollowSwitchKey !== targetPage || now - lastFollowSwitchAt > 1200) {
+          lastFollowSwitchKey = targetPage;
+          lastFollowSwitchAt = now;
+          void api("POST", `/api/pages/${encodeURIComponent(targetPage)}/open`);
+        }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/** Keeps the followed agent's work in view: pans only when it leaves the view, and scales wide sections down cleanly. */
 export function followAgentTick() {
-  if (!ed.followAgent || !ed.S) return;
+  if (!ed.followAgent || !ed.S) {
+    if (followDebounce) { clearTimeout(followDebounce); followDebounce = 0; }
+    return;
+  }
   paintFollowColor();
   const now = Date.now();
-  if (now - Number(ed.followTimer) < 350) return;
+  const elapsed = now - Number(ed.followTimer);
+  if (elapsed < 350) {
+    if (!followDebounce) {
+      followDebounce = setTimeout(() => {
+        followDebounce = 0;
+        followAgentTick();
+      }, Math.max(20, 350 - elapsed));
+    }
+    return;
+  }
+  if (followDebounce) { clearTimeout(followDebounce); followDebounce = 0; }
   const el = followTarget(followedAgentId());
   if (!el) return;
   ed.followTimer = now;
   requestAnimationFrame(() => {
     if (!ed.followAgent || !el.isConnected) return;
     const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (!s.width || !s.height || (!r.width && !r.height)) return;
     const m = 48;
     if (r.left >= s.left + m && r.right <= s.right - m && r.top >= s.top + m && r.bottom <= s.bottom - m) return;
-    // Too wide or tall for the view at this zoom: zoom out until it fits, but no further than a quarter.
     const fitZ = Math.min((s.width - m * 2) / Math.max(1, r.width / ed.view.z), (s.height - m * 2) / Math.max(1, r.height / ed.view.z));
     if (fitZ < ed.view.z && r.width > s.width - m * 2) {
       fitTo(worldBounds([el]), ed.view.z);
       return;
     }
-    // Center it; a section taller than the view keeps its top a quarter of the way down, where the cursor is.
     ed.view.x += s.left + s.width / 2 - (r.left + r.width / 2);
     ed.view.y += r.height > s.height - m * 2 ? s.top + s.height * 0.25 - r.top : s.top + s.height / 2 - (r.top + r.height / 2);
     applyView();

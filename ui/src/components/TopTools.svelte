@@ -176,9 +176,9 @@
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" /><circle cx="5.75" cy="6.5" r="1.25" fill="currentColor" /><path d="M2.5 11.5l3.5-3 3 2.5 2-1.5 2.5 2" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
         <span>Image…</span>
       </button>
-      <button type="button" role="menuitem" data-insert="paint" onclick={() => pick(() => void weft.newPaintLayer())}>
+      <button type="button" role="menuitem" data-insert="trace-svg" onclick={() => pick(() => weft.traceImageToSvg("color"))}>
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.5 2.5l2 2-6.2 6.2c-.6.6-1.4.8-2.3.7l-2.2.8.8-2.2c-.1-.9.1-1.7.7-2.3L11.5 2.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
-        <span>Paint in Playground…</span>
+        <span>Trace image to SVG…</span>
       </button>
     {:else}
       {#each GROUPS.find((g) => g.id === menu?.id)?.items || [] as it, i (it.id)}

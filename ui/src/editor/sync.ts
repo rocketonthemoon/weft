@@ -10,7 +10,7 @@ import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VO
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
-import { playgroundSession } from "../playground/session.ts";
+import { insertPresetVectorOntoCanvas, promptTraceImageToCanvas, saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
 import { layerContextMenu, showMenu, type Menu } from "./contextmenu.ts";
 import { batchEdit, createNode, select, selectMany, setTool, shareSelection, toggleSelected } from "./selection.ts";
@@ -303,8 +303,20 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       break;
     }
     case "illustrations": {
-      if (data && typeof data === "object") {
-        void playgroundSession.handleIllustrationEvent(data as Record<string, unknown>);
+      if (data && typeof data === "object" && (data as { source?: string }).source === "agent") {
+        const d = data as { id?: string; name?: string; agentName?: string };
+        if (ed.followAgent && d.id && ed.S) {
+          toast(`${d.agentName || "Agent"} created vector "${d.name || "Illustration"}"`, {
+            agent: true,
+            action: "Insert",
+            onAction: () => {
+              void api("POST", `/api/illustrations/${encodeURIComponent(d.id!)}/insert`, { maxWidth: 560 }).then((r) => {
+                if (r) render();
+              });
+            },
+            ms: 5000,
+          });
+        }
       }
       window.weft.events.dispatchEvent(new CustomEvent("illustrations", { detail: data }));
       break;
@@ -574,22 +586,9 @@ export function weftBridge() {
     // Top bar Insert menu (TopTools.svelte): a drawing tool, or images from a file
     setTool: (tool: string) => setTool(tool),
     insertImage: () => pickAndAddImages(),
-    newPaintLayer: () => {
-      const S = ed.S;
-      if (!S) return;
-      const selNode = ed.sel ? S.nodes[ed.sel] : null;
-      const parentId = selNode && selNode.tag !== "img" && selNode.tag !== "svg"
-        ? selNode.id
-        : (S.nodes[S.rootId]?.children?.[0] || S.rootId);
-      void playgroundSession.openForWebsiteLayer({ nodeId: "", parentId, name: "Painting", width: 800, height: 800 });
-    },
-    editPainting: (nodeId: string) => {
-      const n = ed.S?.nodes[nodeId];
-      if (!n) return;
-      const w = parseInt(String(n.styles?.width || "800"), 10) || 800;
-      const h = parseInt(String(n.styles?.height || "800"), 10) || 800;
-      void playgroundSession.openForWebsiteLayer({ nodeId: n.id, parentId: n.parentId || "", name: n.name, width: w, height: h });
-    },
+    traceImageToSvg: (mode: "color" | "mono" = "color") => promptTraceImageToCanvas(mode),
+    insertPresetVector: (preset: string) => insertPresetVectorOntoCanvas(preset),
+    saveSelectionAsIllustration: () => saveSelectionToIllustrationStore(),
     get tool() { return ed.tool; },
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons

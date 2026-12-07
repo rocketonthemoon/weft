@@ -1,10 +1,16 @@
 <script lang="ts">
-  // Left panel → Illustrations tab inside website projects: insert saved Illustration Store artwork straight onto the active page.
+  // Left panel -> Illustrations tab inside Website Canvas: generate/trace vector SVGs onto canvas,
+  // save selected canvas vectors to the Illustration Store, or insert stored artworks.
   import { onMount } from "svelte";
   import { ed } from "../editor/state.ts";
   import { api, toast } from "../editor/core.ts";
+  import {
+    canSaveIllustrationSelection,
+    insertPresetVectorOntoCanvas,
+    promptTraceImageToCanvas,
+    saveSelectionToIllustrationStore,
+  } from "../editor/illustrations.ts";
   import { render } from "../editor/render.ts";
-  import { playgroundSession } from "../playground/session.ts";
 
   type IllMeta = {
     id: string;
@@ -18,6 +24,7 @@
 
   let items = $state<IllMeta[]>([]);
   let query = $state("");
+  let canSaveSel = $state(false);
 
   async function refresh() {
     const list = (await api("GET", "/api/illustrations")) as IllMeta[] | null;
@@ -26,9 +33,17 @@
 
   onMount(() => {
     void refresh();
+    canSaveSel = canSaveIllustrationSelection();
     const h = () => void refresh();
+    const syncSel = () => { canSaveSel = canSaveIllustrationSelection(); };
     window.weft?.events?.addEventListener("illustrations", h);
-    return () => window.weft?.events?.removeEventListener("illustrations", h);
+    window.weft?.events?.addEventListener("overlay", syncSel);
+    window.weft?.events?.addEventListener("inspector", syncSel);
+    return () => {
+      window.weft?.events?.removeEventListener("illustrations", h);
+      window.weft?.events?.removeEventListener("overlay", syncSel);
+      window.weft?.events?.removeEventListener("inspector", syncSel);
+    };
   });
 
   const filtered = $derived(
@@ -57,11 +72,19 @@
   }
 </script>
 
-<div class="comp-head">
-  <button type="button" class="comp-create" onclick={() => playgroundSession.openBlank("editorial-portrait")}>
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-    <span>New Vector (=svg)</span>
+<div class="comp-head ilp-tools">
+  <button type="button" class="comp-create" disabled={!canSaveSel} title={canSaveSel ? "Save selected <svg> to Illustration Store" : "Select an <svg> layer on canvas first"} onclick={() => void saveSelectionToIllustrationStore()}>
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h8l2.5 2.5V13a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5z" stroke="currentColor" stroke-width="1.35" /><path d="M5.5 13.5V9h5v4.5" stroke="currentColor" stroke-width="1.35" /></svg>
+    <span>Save selected SVG</span>
   </button>
+  <div class="ilp-quick-row">
+    <button type="button" class="ilp-mini" onclick={() => promptTraceImageToCanvas("color")}>Trace Color SVG</button>
+    <button type="button" class="ilp-mini" onclick={() => promptTraceImageToCanvas("mono")}>Trace Ink SVG</button>
+  </div>
+  <div class="ilp-quick-row">
+    <button type="button" class="ilp-mini" onclick={() => void insertPresetVectorOntoCanvas("editorial-color")}>+ Color Vector</button>
+    <button type="button" class="ilp-mini" onclick={() => void insertPresetVectorOntoCanvas("editorial-ink")}>+ Ink Vector</button>
+  </div>
 </div>
 
 <div class="ilp-search-wrap">
@@ -72,7 +95,7 @@
   {#each filtered as item (item.id)}
     <div class="ilp-row" role="listitem">
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="ilp-thumb" style="cursor:pointer" title="Open in Playground" onclick={() => void playgroundSession.openStored(item.id)}>
+      <div class="ilp-thumb" style="cursor:pointer" title="Insert onto active canvas" onclick={() => void insert(item)}>
         {#if item.compositeUrl}
           <img src={item.compositeUrl} alt={item.name} />
         {:else if item.previewSvg}
@@ -81,24 +104,32 @@
         {/if}
       </div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="ilp-info" style="cursor:pointer" title="Open in Playground" onclick={() => void playgroundSession.openStored(item.id)}>
+      <div class="ilp-info" style="cursor:pointer" title="Insert onto active canvas" onclick={() => void insert(item)}>
         <strong>{item.name}</strong>
         <span>{item.width}×{item.height} · {item.kind}</span>
       </div>
-      <button type="button" class="icon-btn" title="Insert into selected container" aria-label="Insert {item.name}" onclick={() => void insert(item)}>
+      <button type="button" class="icon-btn" title="Insert onto canvas" aria-label="Insert {item.name}" onclick={() => void insert(item)}>
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
       </button>
     </div>
   {:else}
     <div class="layers-empty-card">
       <strong>Illustration Store is empty</strong>
-      <span>Paint in the Illustrations Playground and save artworks to drop them straight onto your website here.</span>
+      <span>Draw or trace a vector on the canvas, then click <b>Save selected SVG</b> to reuse it here.</span>
     </div>
   {/each}
 </div>
 
 <style>
-  .ilp-search-wrap { padding: 6px 10px; }
+  .ilp-tools { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
+  .ilp-tools .comp-create:disabled { opacity: 0.48; cursor: not-allowed; }
+  .ilp-quick-row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .ilp-mini {
+    height: 26px; border-radius: 6px; border: 1px solid var(--line); background: var(--fill);
+    color: var(--ink); font-size: 11px; font-weight: 500; cursor: pointer; padding: 0 6px;
+  }
+  .ilp-mini:hover { background: var(--surface); border-color: var(--line-3); }
+  .ilp-search-wrap { padding: 4px 10px 6px; }
   .ilp-search { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--fill); padding: 0 8px; font-size: 12px; color: var(--ink); }
   .ilp-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 12px; overflow-y: auto; }
   .ilp-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 7px; border: 1px solid transparent; }
