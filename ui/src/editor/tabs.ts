@@ -171,8 +171,13 @@ export function initShown(id: string) {
   setShown(id);
 }
 
+function leavePlayground() {
+  window.weft?.events.dispatchEvent(new Event("playground-close"));
+}
+
 export function goHome() {
   if (ed.settingsOpen) openSettings(false);
+  leavePlayground();
   openDashboard(true);
   notifyTabs();
 }
@@ -183,6 +188,7 @@ export async function activateTab(id: string) {
   switching = true;
   try {
     if (ed.settingsOpen) openSettings(false);
+    leavePlayground();
     touch(id);
     if (addTab(id)) notifyTabs();
     if (!(await showProject(id))) return;

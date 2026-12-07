@@ -61,12 +61,17 @@
         });
       }
     });
+    const onLeavePlayground = () => {
+      if (playgroundSession.active) playgroundSession.close();
+    };
+    window.weft?.events.addEventListener("playground-close", onLeavePlayground);
     playgroundSession.registerViewportProvider(() =>
       hostEl ? { width: hostEl.clientWidth, height: hostEl.clientHeight } : null,
     );
     return () => {
       unsubEng();
       unsubSess();
+      window.weft?.events.removeEventListener("playground-close", onLeavePlayground);
       playgroundSession.registerViewportProvider(null);
     };
   });
