@@ -38,6 +38,7 @@ func NewServer(a *app.App) *sdkmcp.Server {
 	registerVectorTools(srv, a)
 	registerAgentTools(srv, a)
 	registerPathTools(srv, a)
+	registerIllustrationTools(srv, a)
 	return srv
 }
 
@@ -111,6 +112,7 @@ var workspaceTools = map[string]bool{
 	"get_guide": true, "list_projects": true, "create_project": true, "open_project": true, "rename_project": true,
 	"duplicate_project": true, "delete_project": true, "list_fonts": true, "add_font": true, "remove_font": true,
 	"list_assets": true, "upload_asset": true, "remove_asset": true,
+	"list_illustrations": true, "art_struct_create": true, "art_struct_get": true, "art_struct_validate": true, "art_struct_patch": true,
 }
 
 const projectArgDesc = "Project to act on (from list_projects). Defaults to your current project: the one you last opened or created."

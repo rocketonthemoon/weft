@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/app"
+	"github.com/rocketonthemoon/weft/internal/artstruct"
 	"github.com/rocketonthemoon/weft/internal/illustrations"
 	"github.com/rocketonthemoon/weft/internal/model"
 )
@@ -55,12 +56,14 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 		}
 		return struct {
 			illustrationMetaResp
-			SVGMarkup string      `json:"svgMarkup,omitempty"`
-			Layers    []layerResp `json:"layers"`
+			SVGMarkup string           `json:"svgMarkup,omitempty"`
+			Layers    []layerResp      `json:"layers"`
+			ArtStruct *artstruct.Spec  `json:"artStruct,omitempty"`
 		}{
 			illustrationMetaResp: toMetaResp(publicURL, item.Meta),
 			SVGMarkup:            item.SVGMarkup,
 			Layers:               layers,
+			ArtStruct:            item.ArtStruct,
 		}, nil
 	}))
 
@@ -77,7 +80,72 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 		if err != nil {
 			return nil, err
 		}
+		if a.SSE != nil {
+			a.SSE.SendEvent("illustrations", map[string]any{"id": saved.ID})
+		}
 		return toMetaResp(publicURL, saved.Meta), nil
+	}))
+
+	mux.HandleFunc("POST /api/illustrations/{id}/art-struct", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			Spec    artstruct.Spec `json:"spec"`
+			Strict  *bool          `json:"strict"`
+			Compile *bool          `json:"compile"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		strict := body.Strict == nil || *body.Strict
+		compile := body.Compile == nil || *body.Compile
+		item, rep, compiled, err := a.SaveArtStruct(r.PathValue("id"), body.Spec, strict, compile)
+		if err != nil {
+			return map[string]any{"error": err.Error(), "report": rep}, err
+		}
+		return map[string]any{
+			"meta":      toMetaResp(publicURL, item.Meta),
+			"artStruct": item.ArtStruct,
+			"report":    rep,
+			"compiled":  compiled,
+		}, nil
+	}))
+
+	mux.HandleFunc("POST /api/illustrations/{id}/art-struct/patch", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			Ops     []artstruct.PatchOp `json:"ops"`
+			BaseRev *int                `json:"baseRev"`
+			Strict  *bool               `json:"strict"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		strict := body.Strict == nil || *body.Strict
+		item, rep, compiled, err := a.PatchArtStruct(r.PathValue("id"), body.Ops, body.BaseRev, strict)
+		if err != nil {
+			return map[string]any{"error": err.Error(), "report": rep}, err
+		}
+		return map[string]any{
+			"meta":      toMetaResp(publicURL, item.Meta),
+			"artStruct": item.ArtStruct,
+			"report":    rep,
+			"compiled":  compiled,
+		}, nil
+	}))
+
+	mux.HandleFunc("GET /api/illustrations/{id}/art-struct/preview", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		mode := r.URL.Query().Get("mode")
+		if mode == "" {
+			mode = "artwork"
+		}
+		svg, plan, rep, err := a.PreviewArtStruct(r.PathValue("id"), mode)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"mode":      mode,
+			"svg":       svg,
+			"brushPlan": plan,
+			"report":    rep,
+		}, nil
 	}))
 
 	mux.HandleFunc("PATCH /api/illustrations/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {

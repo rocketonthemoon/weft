@@ -6,11 +6,115 @@ import (
 	"os"
 	"strings"
 
+	"github.com/rocketonthemoon/weft/internal/artstruct"
 	"github.com/rocketonthemoon/weft/internal/assets"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/illustrations"
 	"github.com/rocketonthemoon/weft/internal/model"
 	"github.com/rocketonthemoon/weft/internal/types"
 )
+
+// SaveArtStruct validates (unless strict=false), compiles deterministic SVGs + BrushPlan,
+// stores the illustration (preserving existing layers/assets when id is set), and broadcasts SSE updates.
+func (a *App) SaveArtStruct(id string, spec artstruct.Spec, strict, compile bool) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+	if strings.TrimSpace(spec.Version) == "" {
+		spec.Version = artstruct.Version
+	}
+	if spec.Rev <= 0 {
+		spec.Rev = 1
+	}
+	rep := artstruct.Validate(&spec)
+	if strict && !rep.Valid {
+		msg := "art-struct validation failed"
+		if len(rep.Errors) > 0 {
+			msg = fmt.Sprintf("%s: %s", rep.Errors[0].Path, rep.Errors[0].Message)
+		}
+		return nil, rep, nil, model.NewHttpError(400, msg)
+	}
+
+	var prevLayers []illustrations.SaveLayerInput
+	kind := "hybrid"
+	if spec.Medium.Style == "painterly-vector" {
+		kind = "vector"
+	}
+	if id != "" {
+		if existing, err := a.Illustrations.Get(id); err == nil && existing != nil {
+			for _, l := range existing.Layers {
+				prevLayers = append(prevLayers, illustrations.SaveLayerInput{
+					ID: l.ID, Name: l.Name, Type: l.Type, Visible: l.Visible, Locked: l.Locked,
+					AlphaLock: l.AlphaLock, ClipBelow: l.ClipBelow, Opacity: l.Opacity, BlendMode: l.BlendMode,
+					AssetFile: l.AssetFile, SVGMarkup: l.SVGMarkup,
+				})
+			}
+			if existing.Kind == "paint" || existing.Kind == "hybrid" {
+				kind = existing.Kind
+			}
+		}
+	}
+
+	var compiled *artstruct.CompileResult
+	svgMarkup := ""
+	if compile {
+		res := artstruct.CompileAll(&spec)
+		compiled = &res
+		svgMarkup = res.PainterlySVG
+	}
+
+	saved, err := a.Illustrations.Save(illustrations.SaveInput{
+		ID:        id,
+		Name:      model.CleanName(spec.Title, "Structured Illustration"),
+		Kind:      kind,
+		Width:     spec.Frame.Width,
+		Height:    spec.Frame.Height,
+		SVGMarkup: svgMarkup,
+		Layers:    prevLayers,
+		ArtStruct: &spec,
+	})
+	if err != nil {
+		return nil, rep, compiled, err
+	}
+	if a.SSE != nil {
+		a.SSE.SendEvent("illustrations", map[string]any{"id": saved.ID, "rev": spec.Rev})
+	}
+	return saved, rep, compiled, nil
+}
+
+// PatchArtStruct applies atomic RFC 6902 / ID-addressed JSON Patches to an existing illustration's ArtStruct spec.
+func (a *App) PatchArtStruct(id string, ops []artstruct.PatchOp, baseRev *int, strict bool) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+	item, err := a.Illustrations.Get(id)
+	if err != nil {
+		return nil, artstruct.Report{}, nil, err
+	}
+	if item.ArtStruct == nil {
+		return nil, artstruct.Report{}, nil, model.NewHttpError(400, "Illustration has no artStruct specification")
+	}
+	next, rep, err := artstruct.ApplyPatch(item.ArtStruct, ops, baseRev, strict)
+	if err != nil {
+		return nil, rep, nil, model.NewHttpError(400, err.Error())
+	}
+	return a.SaveArtStruct(id, *next, strict, true)
+}
+
+// PreviewArtStruct compiles Artwork, Value, or Structure preview SVG + deterministic BrushPlan for an illustration.
+func (a *App) PreviewArtStruct(id, mode string) (string, []artstruct.BrushPass, artstruct.Report, error) {
+	item, err := a.Illustrations.Get(id)
+	if err != nil {
+		return "", nil, artstruct.Report{}, err
+	}
+	if item.ArtStruct == nil {
+		return "", nil, artstruct.Report{}, model.NewHttpError(400, "Illustration has no artStruct specification")
+	}
+	rep := artstruct.Validate(item.ArtStruct)
+	compiled := artstruct.CompileAll(item.ArtStruct)
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "structure":
+		return compiled.StructureSVG, compiled.BrushPlan, rep, nil
+	case "value":
+		return compiled.ValueSVG, compiled.BrushPlan, rep, nil
+	default:
+		return compiled.PainterlySVG, compiled.BrushPlan, rep, nil
+	}
+}
 
 // InsertIllustrationResult summarizes the layer(s) inserted into a website project.
 type InsertIllustrationResult struct {
@@ -63,8 +167,8 @@ func (a *Project) InsertIllustration(ctx context.Context, illID, parentID string
 		h = max(1, int(float64(h)*scale+0.5))
 	}
 
-	// Pure vector illustrations preserve editable <svg> nodes when SVGMarkup is present.
-	if item.Kind == "vector" && strings.TrimSpace(item.SVGMarkup) != "" {
+	// Preserve editable <svg> nodes when Kind is vector or when no raster composite has been rendered yet.
+	if (item.Kind == "vector" || item.CompositeAsset == "") && strings.TrimSpace(item.SVGMarkup) != "" {
 		res, err := a.WriteHTML(ctx, WriteHTMLOpts{
 			ParentID: targetParent,
 			HTML:     item.SVGMarkup,

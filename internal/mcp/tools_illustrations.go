@@ -1,0 +1,302 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rocketonthemoon/weft/internal/app"
+	"github.com/rocketonthemoon/weft/internal/artstruct"
+)
+
+func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
+	registerTool(srv, "list_illustrations",
+		"List saved artworks in the workspace Illustration Store (including whether each has a deterministic art-struct specification).",
+		objSchema(map[string]any{
+			"query": strProp("Optional case-insensitive name/tag filter"),
+			"tag":   strProp("Optional exact tag filter"),
+		}),
+		readAnnotations,
+		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				Query string `json:"query"`
+				Tag   string `json:"tag"`
+			}
+			_ = json.Unmarshal(req.Params.Arguments, &args)
+			list := a.Illustrations.List(args.Query, args.Tag)
+			return textResult(map[string]any{"illustrations": list, "count": len(list)})
+		},
+	)
+
+	registerTool(srv, "art_struct_validate",
+		"Dry-run validate an art-struct/1.0 JSON specification and return schema diagnostics, compositional invariant warnings, and contrast/negative-space metrics without modifying the Store.",
+		objSchema(map[string]any{
+			"spec": map[string]any{
+				"type":        "object",
+				"description": "art-struct/1.0 JSON specification object",
+			},
+		}, "spec"),
+		readAnnotations,
+		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				Spec artstruct.Spec `json:"spec"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return errResult(err)
+			}
+			rep := artstruct.Validate(&args.Spec)
+			return textResult(map[string]any{"report": rep})
+		},
+	)
+
+	registerTool(srv, "art_struct_create",
+		"Create (or replace) a reproducible art-struct/1.0 illustration in the Illustration Store from an archetype preset ('mona-lisa' | 'narrative' | 'spot') and/or a custom JSON spec. Validates constraints before compiling.",
+		objSchema(map[string]any{
+			"preset":         enumProp([]string{"mona-lisa", "narrative", "spot"}, "Optional starting archetype preset when spec is omitted"),
+			"name":           strProp("Illustration title"),
+			"width":          intProp(intPtr(64), intPtr(8192), "Optional canvas width override"),
+			"height":         intProp(intPtr(64), intPtr(8192), "Optional canvas height override"),
+			"illustrationId": strProp("Optional existing illustrationId to attach/overwrite"),
+			"spec": map[string]any{
+				"type":        "object",
+				"description": "Optional full art-struct/1.0 specification object (overrides preset)",
+			},
+			"strict": boolProp("Reject if strict compositional invariants fail (default true)"),
+		}),
+		writeAnnotations,
+		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				Preset         string          `json:"preset"`
+				Name           string          `json:"name"`
+				Width          int             `json:"width"`
+				Height         int             `json:"height"`
+				IllustrationID string          `json:"illustrationId"`
+				Spec           *artstruct.Spec `json:"spec"`
+				Strict         *bool           `json:"strict"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return errResult(err)
+			}
+			var spec artstruct.Spec
+			if args.Spec != nil {
+				spec = *args.Spec
+			} else {
+				preset := args.Preset
+				if strings.TrimSpace(preset) == "" {
+					preset = "mona-lisa"
+				}
+				spec = *artstruct.PresetSpec(preset, args.Name, args.Width, args.Height)
+			}
+			if strings.TrimSpace(args.Name) != "" {
+				spec.Title = args.Name
+			}
+			if args.Width > 0 {
+				spec.Frame.Width = args.Width
+			}
+			if args.Height > 0 {
+				spec.Frame.Height = args.Height
+			}
+			strict := args.Strict == nil || *args.Strict
+			item, rep, compiled, err := a.SaveArtStruct(args.IllustrationID, spec, strict, true)
+			if err != nil {
+				return errMsgResult(fmt.Sprintf("%s | report=%s", err.Error(), mustJSON(rep)))
+			}
+			return textResult(map[string]any{
+				"illustrationId": item.ID,
+				"name":           item.Name,
+				"kind":           item.Kind,
+				"rev":            item.ArtStruct.Rev,
+				"report":         rep,
+				"brushPassCount": len(compiled.BrushPlan),
+				"previewSvg":     compiled.PainterlySVG,
+			})
+		},
+	)
+
+	registerTool(srv, "art_struct_get",
+		"Inspect a saved illustration's art-struct/1.0 spec, compositional validation report, and optional SVG preview (artwork, value, or structure).",
+		objSchema(map[string]any{
+			"illustrationId": minStrProp(1, "Illustration ID in the Illustration Store"),
+			"mode":           enumProp([]string{"artwork", "value", "structure"}, "Optional preview SVG mode to return"),
+		}, "illustrationId"),
+		readAnnotations,
+		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				IllustrationID string `json:"illustrationId"`
+				Mode           string `json:"mode"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return errResult(err)
+			}
+			item, err := a.Illustrations.Get(args.IllustrationID)
+			if err != nil {
+				return errResult(err)
+			}
+			if item.ArtStruct == nil {
+				return errMsgResult("Illustration has no artStruct specification")
+			}
+			out := map[string]any{
+				"illustrationId": item.ID,
+				"name":           item.Name,
+				"artStruct":      item.ArtStruct,
+				"report":         artstruct.Validate(item.ArtStruct),
+			}
+			if args.Mode != "" {
+				svg, plan, _, err := a.PreviewArtStruct(args.IllustrationID, args.Mode)
+				if err != nil {
+					return errResult(err)
+				}
+				out["mode"] = args.Mode
+				out["svg"] = svg
+				out["brushPassCount"] = len(plan)
+			}
+			return textResult(out)
+		},
+	)
+
+	registerTool(srv, "art_struct_patch",
+		"Apply atomic JSON Patch operations (supports both numeric array indices and ID predicates like `/layout/actors[@id='sitter']/contrastBudget`) to iterate on a stored art-struct illustration without regenerating it.",
+		objSchema(map[string]any{
+			"illustrationId": minStrProp(1, "Illustration ID to patch"),
+			"baseRev":        intProp(intPtr(1), nil, "Optional expected spec revision for optimistic concurrency"),
+			"strict":         boolProp("Roll back atomically if compositional invariants fail (default true)"),
+			"ops": arrProp(map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"op":    enumProp([]string{"replace", "add", "remove"}, "Patch operation"),
+					"path":  minStrProp(1, "JSON Pointer or [@id='...'] path"),
+					"value": map[string]any{"description": "Value for replace/add"},
+				},
+				"required": []string{"op", "path"},
+			}, intPtr(1), nil, "Patch operations to apply atomically"),
+		}, "illustrationId", "ops"),
+		writeAnnotations,
+		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				IllustrationID string              `json:"illustrationId"`
+				BaseRev        *int                `json:"baseRev"`
+				Strict         *bool               `json:"strict"`
+				Ops            []artstruct.PatchOp `json:"ops"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return errResult(err)
+			}
+			strict := args.Strict == nil || *args.Strict
+			item, rep, compiled, err := a.PatchArtStruct(args.IllustrationID, args.Ops, args.BaseRev, strict)
+			if err != nil {
+				return errMsgResult(fmt.Sprintf("%s | report=%s", err.Error(), mustJSON(rep)))
+			}
+			return textResult(map[string]any{
+				"illustrationId": item.ID,
+				"rev":            item.ArtStruct.Rev,
+				"report":         rep,
+				"brushPassCount": len(compiled.BrushPlan),
+				"compiledSvg":    compiled.PainterlySVG,
+			})
+		},
+	)
+
+	registerTool(srv, "art_struct_compile",
+		"Deterministically compile a stored art-struct/1.0 illustration into Structure, Value, and Painterly SVGs + seeded BrushPlan, and optionally insert directly into a website artboard.",
+		objSchema(map[string]any{
+			"illustrationId": minStrProp(1, "Illustration ID to compile"),
+			"include":        enumProp([]string{"summary", "artwork", "all"}, "Amount of compiled output to include (default summary)"),
+			"insert":         boolProp("If true, also insert the compiled illustration into the active website project"),
+			"parentId":       strProp("Target artboard or container id when insert=true"),
+			"maxWidth":       intProp(intPtr(32), intPtr(4096), "Optional display width cap when insert=true"),
+		}, "illustrationId"),
+		writeAnnotations,
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				IllustrationID string `json:"illustrationId"`
+				Include        string `json:"include"`
+				Insert         bool   `json:"insert"`
+				ParentID       string `json:"parentId"`
+				MaxWidth       *int   `json:"maxWidth"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return errResult(err)
+			}
+			item, err := a.Illustrations.Get(args.IllustrationID)
+			if err != nil {
+				return errResult(err)
+			}
+			if item.ArtStruct == nil {
+				return errMsgResult("Illustration has no artStruct specification")
+			}
+			saved, rep, compiled, err := a.SaveArtStruct(item.ID, *item.ArtStruct, false, true)
+			if err != nil {
+				return errResult(err)
+			}
+			out := map[string]any{
+				"illustrationId": saved.ID,
+				"rev":            saved.ArtStruct.Rev,
+				"report":         rep,
+				"brushPassCount": len(compiled.BrushPlan),
+			}
+			switch args.Include {
+			case "artwork":
+				out["painterlySvg"] = compiled.PainterlySVG
+			case "all":
+				out["compiled"] = compiled
+			}
+			if args.Insert {
+				p := a.ProjectFrom(ctx)
+				if p == nil {
+					p = a.Active()
+				}
+				if p == nil {
+					return errMsgResult("No project open to insert illustration into")
+				}
+				ins, err := p.InsertIllustration(ctx, saved.ID, args.ParentID, args.MaxWidth, "agent")
+				if err != nil {
+					return errResult(err)
+				}
+				out["inserted"] = ins
+			}
+			return textResult(out)
+		},
+	)
+
+	registerTool(srv, "insert_illustration",
+		"Insert an artwork from the workspace Illustration Store into the active website project (bundles PNG composites or editable SVG).",
+		objSchema(map[string]any{
+			"illustrationId": minStrProp(1, "Illustration ID in the Illustration Store"),
+			"parentId":       strProp("Target artboard or container node ID (defaults to first artboard on active page)"),
+			"maxWidth":       intProp(intPtr(32), intPtr(4096), "Optional maximum width in px (aspect ratio preserved)"),
+		}, "illustrationId"),
+		writeAnnotations,
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var args struct {
+				IllustrationID string `json:"illustrationId"`
+				ParentID       string `json:"parentId"`
+				MaxWidth       *int   `json:"maxWidth"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return errResult(err)
+			}
+			p := a.ProjectFrom(ctx)
+			if p == nil {
+				p = a.Active()
+			}
+			if p == nil {
+				return errMsgResult("No project open")
+			}
+			res, err := p.InsertIllustration(ctx, args.IllustrationID, args.ParentID, args.MaxWidth, "agent")
+			if err != nil {
+				return errResult(err)
+			}
+			return writeResult(p, res)
+		},
+	)
+}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
