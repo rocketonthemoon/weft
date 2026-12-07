@@ -266,7 +266,6 @@ export function inspectorModel() {
     rootCss: rootOf(),
     definedClasses: definedClassList(),
     viewportOverride: n ? (ed.viewportOverrides[n.id] || null) : null,
-    mcpUrl: `${publicOrigin()}/mcp`,
   };
 }
 
@@ -727,8 +726,6 @@ export function inspectorFocusout() {
 export async function inspectorAction(b: HTMLElement) {
   const act = b.dataset.action;
   if (act === "copy") return copyExport(b.dataset.format || "html", ed.sel);
-  if (act === "export-zip") return downloadZip(ed.S?.id, b.dataset.format || "html");
-  if (act === "copy-mcp") return copyText(document.querySelector("#mcp-cmd")?.textContent ?? "", "Copied MCP command");
   if (act === "page-bg") return ed.S ? patchStyles(ed.S.rootId, { backgroundColor: b.dataset.bg }) : undefined;
   if (act === "toggle-css-json") { ed.cssJsonOpen = !ed.cssJsonOpen; return renderInspector(true); }
   if (act === "toggle-root-css") { ed.rootCssOpen = !ed.rootCssOpen; return renderInspector(true); }

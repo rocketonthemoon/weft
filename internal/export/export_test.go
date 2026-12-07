@@ -414,3 +414,12 @@ func TestExportSVGVectorAttrsAndBooleanCleanup(t *testing.T) {
 		t.Fatalf("JSX export missing camelCased SVG vector attrs:\n%s", jsxOut)
 	}
 }
+
+// Text no layer gives a font uses the default sans stack in an exported page (the canvas and preview use the same).
+func TestComponentsCSSSetsDefaultFont(t *testing.T) {
+	doc := model.EmptyProject("p1", "Fonts")
+	css := newSharedSheet(&doc).ComponentsCSS()
+	if !strings.Contains(css, "body { margin: 0; font-family: "+DefaultFontFamily+"; }") {
+		t.Fatalf("components.css has no default font:\n%s", css)
+	}
+}

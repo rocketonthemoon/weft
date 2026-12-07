@@ -1,4 +1,5 @@
 // Editor chrome: the tool rail, export menu, layer filter, Hide UI, zoom menu and the add-artboard button.
+import { openSettings } from "./workspace.ts";
 import { ed } from "./state.ts";
 import { $, closestTo, $input, app, plural, stage, world } from "./core.ts";
 import { historyStep } from "./keyboard.ts";
@@ -133,6 +134,7 @@ export function setup() {
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hud-hide-ui").addEventListener("click", () => setUiHidden());
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
+  $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));
   $("#add-artboard").addEventListener("click", () => {
     const S = ed.S;
     if (!S) return;
