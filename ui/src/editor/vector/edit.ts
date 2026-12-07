@@ -39,10 +39,6 @@ let commitInFlight = 0;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-export function isVectorEditActive(): boolean {
-  return ed.vectorEdit !== null;
-}
-
 export function isEditableVectorTag(tag: string | undefined): boolean {
   return Boolean(tag && EDITABLE_SVG_TAGS.has(tag));
 }
@@ -157,20 +153,6 @@ export function enterVectorEdit(targetId: string): boolean {
   updateOverlay();
   renderInspector(true);
   return true;
-}
-
-export function cancelVectorEdit() {
-  const ve = ed.vectorEdit;
-  if (!ve) return;
-  const shapeDom = elOf(ve.shapeId);
-  if (shapeDom) {
-    shapeDom.style.visibility = "";
-    markStale(shapeDom);
-  }
-  ed.vectorEdit = null;
-  clearVectorOverlay();
-  render();
-  renderInspector(true);
 }
 
 export async function finishVectorEdit() {

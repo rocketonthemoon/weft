@@ -80,7 +80,6 @@
     <button type="button" class="btn subtle" data-action="align-op" data-op="tidy" disabled={!m.multi.canTidy} title="Snap spacing into uniform gaps">Tidy up</button>
     <button type="button" class="btn subtle" data-action="wrap-flex" disabled={!m.multi.canWrapFlex} title="Wrap selected sibling layers in a Flex container">+ Flex</button>
   </div>
-  <label class="check"><input type="checkbox" data-ui="smart-guides" checked={m.multi.smartGuides}> Smart guides <span>Alt+Shift+G</span></label>
   <p class="hint">
     {#if m.multi.movable}Drag any of them or use the arrow keys (Shift for 10px) to move {m.multi.movable === m.multi.count ? "them" : `the ${m.multi.movable} placed freely`} together.{/if}
     Shift+click a layer to add or remove it; Esc clears.

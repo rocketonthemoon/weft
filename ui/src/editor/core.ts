@@ -153,7 +153,6 @@ export function setOnline(up: boolean) {
   if (offline) toast("Can't reach weft. Changes aren't being saved until the connection is back.", { ms: 8000 });
   else toast("Connection is back");
 }
-export const isOffline = () => offline;
 // Whether the live connection to the server is down. The browser can be online while weft itself is stopped
 // or restarting; then a failed request means "can't reach weft" too, and gets the same single notice.
 let streamDown = false;
