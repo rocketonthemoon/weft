@@ -10,6 +10,7 @@ import { zoomCmd } from "./view.ts";
 import { setUiHidden } from "./chrome.ts";
 import { renameRow } from "./layers.ts";
 import { openNewComment } from "./comments.ts";
+import { createComponentFromSelection, detachInstance, instanceRootOf } from "./components.ts";
 
 export type MenuItem = { act: string, label: string, key?: string, disabled?: boolean, danger?: boolean } | "sep";
 export type Menu = { x: number, y: number, items: MenuItem[], run: (act: string) => void };
@@ -83,6 +84,9 @@ export function selectionMenu(): MenuItem[] {
     { act: "rename", label: "Rename" },
     { act: "delete", label: "Delete", key: "Del", danger: true },
     "sep",
+    !artboard && !n.componentId && { act: "make-component", label: "Create component" },
+    Boolean(instanceRootOf(n.id)) && { act: "detach", label: "Detach instance" },
+    "sep",
     !artboard && { act: "front", label: "Bring to front", key: "Ctrl Alt ]", disabled: !tm.canForward },
     !artboard && { act: "forward", label: "Bring forward", key: "Ctrl ]", disabled: !tm.canForward },
     !artboard && { act: "backward", label: "Send backward", key: "Ctrl [", disabled: !tm.canBackward },
@@ -119,6 +123,8 @@ export function selectionAction(act: string) {
     case "rename": if (ed.sel) renameRow(ed.sel); return;
     case "front": return arrange("front");
     case "back": return arrange("back");
+    case "make-component": void createComponentFromSelection(); return;
+    case "detach": void detachInstance(ed.sel); return;
     case "comment": if (ed.sel) openNewComment(ed.sel); return;
     case "preview": if (ed.sel) openPreview(ed.sel); return;
   }

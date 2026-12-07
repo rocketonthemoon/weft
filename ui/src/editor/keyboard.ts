@@ -141,7 +141,7 @@ export function setup() {
     if (!exportMenu.hidden && e.key === "Escape") { e.preventDefault(); return openExportMenu(false); }
     if (!projectMenu.hidden && e.key === "Escape") { e.preventDefault(); return openProjectMenu(false); }
     if (!$("#zoom-menu").hidden && e.key === "Escape") { e.preventDefault(); return setZoomMenuOpen(false); }
-    if (mod && k === "f" && dashEl.hidden) { e.preventDefault(); $input("#layer-filter").focus(); $input("#layer-filter").select(); return; }
+    if (mod && k === "f" && dashEl.hidden) { e.preventDefault(); window.weft.events.dispatchEvent(new CustomEvent("left-tab", { detail: "layers" })); $input("#layer-filter").focus(); $input("#layer-filter").select(); return; }
     if (typing(e)) return;
     // Ctrl/Cmd+A: every layer at the selection's level (its siblings), or every artboard on the page.
     if (mod && k === "a" && dashEl.hidden && ed.S) {

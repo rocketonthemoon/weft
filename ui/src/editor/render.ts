@@ -43,7 +43,9 @@ export type OverlayDotStrip = { id: string, x: number, y: number, scale: number,
 export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[] },
   crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
-  agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null };
+  agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null,
+  /** "root": a component instance; "part": a layer inside one. */
+  component: "root" | "part" | null };
 
 // Root CSS: one project-wide stylesheet (variables, classes, states, @media, nesting), parsed and serialised by
 // ui/src/lib/root-css.ts matching internal/rootcss/ on the Go server. The canvas renders it as a real stylesheet scoped to the world, with each
@@ -802,9 +804,11 @@ export const ICONS = {
   box: `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="10" height="8" rx="1.5"/></svg>`,
   vec: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5 14 4v4.5c0 3.3-2.6 5.4-6 6.5-3.4-1.1-6-3.2-6-6.5V4z"/></svg>`,
   img: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M2 12l4-4 3 3 2-2 3 3"/></svg>`,
+  component: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5 10.5 4 8 6.5 5.5 4zM8 9.5l2.5 2.5L8 14.5 5.5 12zM4 5.5 6.5 8 4 10.5 1.5 8zM12 5.5 14.5 8 12 10.5 9.5 8z"/></svg>`,
 };
 export function iconFor(n: Layer) {
   if (n.parentId === ed.S?.rootId) return ICONS.frame;
+  if (n.componentId && !n.componentRootId) return ICONS.component;
   if (n.tag === "img") return ICONS.img;
   if (SVG_TAGS.has(n.tag)) return ICONS.vec;
   if (isTextNode(n.id)) return ICONS.text;
@@ -838,6 +842,7 @@ export function layerRows() {
       icon: iconFor(n),
       dim: n.parentId === S.rootId ? `${px(n.styles.width || "auto")}×${px(n.styles.height || "auto")}` : null,
       comments: commentsByNode.get(id) ?? null,
+      component: n.componentId ? (n.componentRootId ? "part" : "root") : null,
     });
   };
   if (q) {

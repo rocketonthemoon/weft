@@ -1031,6 +1031,13 @@ func (a *Project) RemoveComponent(ctx context.Context, opts components.RemoveOpt
 	return a.Components.Remove(ctx, opts, source)
 }
 
+// DetachInstance turns one component instance back into plain layers under the document lock.
+func (a *Project) DetachInstance(ctx context.Context, nodeID, source string) (components.DetachResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Components.Detach(ctx, nodeID, source)
+}
+
 // Selection returns the UI selection filtered to layers still present in the open project.
 func (a *Project) Selection() presence.UISelection {
 	sel := a.Presence.GetUISelection()

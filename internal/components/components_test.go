@@ -202,3 +202,39 @@ func TestComponentsLifecycleCreateInstantiateUpdatePropagateRemove(t *testing.T)
 		t.Fatalf("expected detached instance metadata cleared")
 	}
 }
+
+func TestDetachOneInstanceKeepsComponentAndOthers(t *testing.T) {
+	eng, doc, _ := newTestEngine()
+	if _, err := eng.Create(context.Background(), CreateOptions{Name: "Chip", HTML: `<div><span data-slot="label">Hi</span></div>`}, "mcp"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := eng.Instantiate(context.Background(), InstantiateOptions{Component: "Chip"}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := eng.Instantiate(context.Background(), InstantiateOptions{Component: "Chip"}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := doc.Nodes[a.ID].Children[0]
+	// A layer inside the instance detaches the whole instance.
+	res, err := eng.Detach(context.Background(), child, "ui")
+	if err != nil || res.Detached != a.ID || res.Layers != 2 || res.Component != "Chip" {
+		t.Fatalf("Detach: %+v, %v", res, err)
+	}
+	if doc.Nodes[a.ID].ComponentID != "" || doc.Nodes[child].ComponentRootID != "" {
+		t.Fatalf("instance a still linked")
+	}
+	if doc.Nodes[b.ID].ComponentID != "Chip" {
+		t.Fatalf("instance b should stay linked")
+	}
+	if _, ok := doc.Components["Chip"]; !ok {
+		t.Fatalf("component should be kept")
+	}
+	if l := eng.List(doc); len(l) != 1 || l[0].InstanceCount != 1 {
+		t.Fatalf("expected one instance left: %+v", l)
+	}
+	if _, err := eng.Detach(context.Background(), a.ID, "ui"); err == nil {
+		t.Fatalf("detaching a plain layer should fail")
+	}
+}
