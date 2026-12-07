@@ -13,6 +13,56 @@ type contourSeg struct {
 	c2      pxPt
 }
 
+// chordPointAtDist walks forward or backward along closed loop pts until accumulated distance >= minDist (or half loop).
+func chordPointAtDist(pts []pxPt, idx, dir int, minDist float64) pxPt {
+	n := len(pts)
+	acc := 0.0
+	cur := idx
+	maxSteps := max(1, n/3)
+	for s := 0; s < maxSteps; s++ {
+		nxt := (cur + dir + n) % n
+		acc += math.Hypot(pts[nxt].X-pts[cur].X, pts[nxt].Y-pts[cur].Y)
+		cur = nxt
+		if acc >= minDist {
+			return pts[cur]
+		}
+	}
+	return pts[cur]
+}
+
+// isMacroCorner checks turning angle across a >=2.5px chord window so 1px pixel staircases on shallow
+// diagonal slopes do not trigger false corners while real sharp geometric tips stay crisp.
+func isMacroCorner(pts []pxPt, idx int, minChord float64) bool {
+	p := pts[idx]
+	prev := chordPointAtDist(pts, idx, -1, minChord)
+	next := chordPointAtDist(pts, idx, 1, minChord)
+	vx1, vy1 := p.X-prev.X, p.Y-prev.Y
+	vx2, vy2 := next.X-p.X, next.Y-p.Y
+	l1 := math.Hypot(vx1, vy1)
+	l2 := math.Hypot(vx2, vy2)
+	if l1 < 1e-6 || l2 < 1e-6 {
+		return false
+	}
+	dot := (vx1*vx2 + vy1*vy2) / (l1 * l2)
+	// Also ensure local vertex isn't just a collinear midpoint between nearby pixels.
+	if dot >= 0.58 {
+		return false
+	}
+	n := len(pts)
+	locPrev := pts[(idx-1+n)%n]
+	locNext := pts[(idx+1)%n]
+	lv1x, lv1y := p.X-locPrev.X, p.Y-locPrev.Y
+	lv2x, lv2y := locNext.X-p.X, locNext.Y-p.Y
+	ll1, ll2 := math.Hypot(lv1x, lv1y), math.Hypot(lv2x, lv2y)
+	if ll1 > 1e-6 && ll2 > 1e-6 {
+		locDot := (lv1x*lv2x + lv1y*lv2y) / (ll1 * ll2)
+		if locDot > 0.85 {
+			return false
+		}
+	}
+	return true
+}
+
 // fitClosedContour converts a raw closed loop of Marching Squares points into a starting anchor plus
 // corner-preserving smooth cubic Bézier segments (with exact L segments on straight runs).
 func fitClosedContour(raw []pxPt, simplifyPx float64) (pxPt, []contourSeg) {
@@ -20,8 +70,8 @@ func fitClosedContour(raw []pxPt, simplifyPx float64) (pxPt, []contourSeg) {
 	if nRaw < 3 {
 		return pxPt{}, nil
 	}
-	// Lightly clean 0.5px Marching Squares staircase jitter so curved diagonals produce smooth tangents.
-	preTol := math.Min(0.24, math.Max(0.05, simplifyPx*0.35))
+	// Smooth out sub-pixel Marching Squares staircase micro-jaggies while preserving curves and corners.
+	preTol := math.Min(0.40, math.Max(0.12, simplifyPx*0.55))
 	pts := raw
 	if preTol > 0 && nRaw > 6 {
 		pts = simplifyClosedPolygon(raw, preTol)
@@ -32,25 +82,22 @@ func fitClosedContour(raw []pxPt, simplifyPx float64) (pxPt, []contourSeg) {
 		n = len(pts)
 	}
 
-	// Detect corner vertices from turning angle.
+	// Detect macro corners (>~54 deg turn across a >=2.8px chord arm), keeping max peak per corner run.
 	var corners []int
 	if n >= 5 {
+		minChord := math.Max(2.8, simplifyPx*4.0)
 		for i := 0; i < n; i++ {
-			prev := pts[(i-1+n)%n]
-			cur := pts[i]
-			next := pts[(i+1)%n]
-			vx1, vy1 := cur.X-prev.X, cur.Y-prev.Y
-			vx2, vy2 := next.X-cur.X, next.Y-cur.Y
-			l1 := math.Hypot(vx1, vy1)
-			l2 := math.Hypot(vx2, vy2)
-			if l1 < 1e-6 || l2 < 1e-6 {
+			if !isMacroCorner(pts, i, minChord) {
 				continue
 			}
-			dot := (vx1*vx2 + vy1*vy2) / (l1 * l2)
-			// Preserve corners > ~48 deg (dot < 0.67).
-			if dot < 0.67 {
-				corners = append(corners, i)
+			// Avoid clustering multiple consecutive corners within 1.8px along a tight bend.
+			if len(corners) > 0 {
+				last := pts[corners[len(corners)-1]]
+				if math.Hypot(pts[i].X-last.X, pts[i].Y-last.Y) < 1.8 {
+					continue
+				}
 			}
+			corners = append(corners, i)
 		}
 	}
 
@@ -81,7 +128,7 @@ func fitClosedContour(raw []pxPt, simplifyPx float64) (pxPt, []contourSeg) {
 	}
 
 	var segs []contourSeg
-	fitTol := math.Max(0.22, simplifyPx*1.15)
+	fitTol := math.Max(0.28, simplifyPx*1.35)
 	startPt := pts[corners[0]]
 	for ci := 0; ci < len(corners); ci++ {
 		sIdx := corners[ci]

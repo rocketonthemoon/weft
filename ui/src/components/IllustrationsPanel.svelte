@@ -134,10 +134,10 @@
   .ilp-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 12px; overflow-y: auto; }
   .ilp-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 7px; border: 1px solid transparent; }
   .ilp-row:hover { background: var(--fill); border-color: var(--line); }
-  .ilp-thumb { width: 34px; height: 34px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; flex-shrink: 0; }
+  .ilp-thumb { width: 34px; height: 34px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; padding: 2px; }
   .ilp-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
-  .ilp-svg { width: 100%; height: 100%; display: grid; place-items: center; }
-  .ilp-svg :global(svg) { max-width: 100%; max-height: 100%; }
+  .ilp-svg { width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .ilp-svg :global(svg) { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }
   .ilp-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .ilp-info strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ilp-info span { font-size: 10.5px; color: var(--muted); }
