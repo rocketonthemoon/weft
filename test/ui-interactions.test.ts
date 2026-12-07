@@ -2113,7 +2113,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.click(r.cx, r.cy, 2);
     await waitFor(() => ui.evalJs("editingId"), "editing");
     await ui.type("Mine");
-    await mcp(B, "set_text_content", { updates: [{ nodeId: p, text: "Theirs" }] });
+    await mcp(B, "update_node", { updates: [{ nodeId: p, text: "Theirs" }] });
     await waitFor(async () => (await nodeBy((n) => n.id === p)).text === "Theirs", "agent's text on the server");
     await waitFor(() => ui.evalJs(`S.nodes[${JSON.stringify(p)}].text === "Theirs"`), "agent's text reached the tab");
     await ui.evalJs(`window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return false; }; true`);
@@ -2125,7 +2125,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs("delete window.confirm; true");
 
     // Ctrl+Z right after an agent's edit says whose edit it undid.
-    await mcp(B, "rename_nodes", { updates: [{ nodeId: p, name: "Agent renamed" }] });
+    await mcp(B, "update_node", { updates: [{ nodeId: p, name: "Agent renamed" }] });
     await waitFor(() => ui.evalJs(`window.weft.history.entries[window.weft.history.cursor]?.source === "mcp"`), "agent step is the latest");
     await ui.evalJs("select(null)");
     await ui.key("z", 2);

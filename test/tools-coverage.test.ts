@@ -15,12 +15,13 @@ const WEFT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const EXPECTED_TOOLS = [
-  "add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_artboard", "delete_component", "delete_icon", "delete_nodes", "delete_page",
-  "delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "export_frames", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
-  "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
-  "import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
-  "redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
-  "set_session_title", "set_text_content", "start_section", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
+  "add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_component", "delete_icon", "delete_nodes",
+  "delete_page", "delete_project", "design_tokens", "duplicate_nodes", "duplicate_project", "export_frames", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children",
+  "get_comments", "get_computed_styles", "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary",
+  "git_sync", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects",
+  "move_nodes", "open_project", "redo", "register_icons", "remove_asset", "remove_font", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint",
+  "set_selection", "set_session_title", "start_section", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css",
+  "update_styles", "upload_asset", "write_html",
 ];
 
 // Markup an attacker could put in layer names / text to break out of exported or rendered HTML.
@@ -419,7 +420,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "get_node_info", { nodeIds: [title, para] }, /exactly one/);
   });
 
-  await t.test("editing tools: update_styles, update_node, set_text_content, rename_nodes", async () => {
+  await t.test("editing tools: update_styles, update_node (styles, text, names)", async () => {
     const usRes = await ok(B, "update_styles", { updates: [{ nodeIds: [title, para], styles: { letterSpacing: "-0.02em", margin: null } }] });
     assert.equal(usRes.updated, 2);
     assert.ok(usRes.historyId, "update_styles returns a historyId for get_last_step");
@@ -443,13 +444,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await ok(B, "update_node", { nodeId: section, tag: "section" });
     await fails(B, "update_node", { nodeId: para, attrs: { onclick: "x" } }, /not supported/);
 
-    const txRes = await ok(B, "set_text_content", { updates: [{ nodeId: button, text: "Start now" }] });
+    const txRes = await ok(B, "update_node", { updates: [{ nodeId: button, text: "Start now" }] });
     assert.equal(txRes.updated, 1);
-    assert.ok(txRes.historyId, "set_text_content returns a historyId");
+    assert.ok(txRes.historyId, "update_node (text) returns a historyId");
     assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Start now");
-    const rnRes = await ok(B, "rename_nodes", { updates: [{ nodeId: button, name: "CTA" }] });
-    assert.equal(rnRes.renamed, 1);
-    assert.ok(rnRes.historyId, "rename_nodes returns a historyId");
+    const rnRes = await ok(B, "update_node", { updates: [{ nodeId: button, name: "CTA" }] });
+    assert.equal(rnRes.updated, 1);
+    assert.ok(rnRes.historyId, "update_node (name) returns a historyId");
     assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).name, "CTA");
 
     // Batch update_node + addClasses/removeClasses + update_nodes_matching in single undo steps.
@@ -533,8 +534,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(hDiff.nodes[0].after.parentId, section);
     assert.equal(hDiff.meta, undefined, "write_html under an existing page does not touch pages");
 
-    // rename_nodes → diff captures the name change without echoing unrelated fields.
-    const renameRes = await ok(B, "rename_nodes", { updates: [{ nodeId: newCard, name: "RenamedCard" }] });
+    // update_node (name) → diff captures the name change without echoing unrelated fields.
+    const renameRes = await ok(B, "update_node", { updates: [{ nodeId: newCard, name: "RenamedCard" }] });
     const nDiff = await ok(B, "get_last_step", { historyId: renameRes.historyId });
     assert.deepEqual(nDiff.nodes[0].diff, { name: { before: "NewCard", after: "RenamedCard" } });
 
@@ -674,7 +675,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // A failing batch must not leave partial changes or an undo entry.
     const name = (await ok(B, "get_node_info", { nodeIds: [para] })).name;
-    await fails(B, "rename_nodes", { updates: [{ nodeId: para, name: "Partial" }, { nodeId: "ghost", name: "x" }] }, /not found/);
+    await fails(B, "update_node", { updates: [{ nodeId: para, name: "Partial" }, { nodeId: "ghost", name: "x" }] }, /not found/);
     assert.equal((await ok(B, "get_node_info", { nodeIds: [para] })).name, name, "batch is all-or-nothing");
   });
 
@@ -1036,7 +1037,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
         .kit-btn { padding: var(--space-4); border-radius: var(--radius-lg); color: var(--color-brand); @media (max-width: 640px) { padding: 8px; } }
         .kit-badge { font-size: var(--font-size-body); }`,
     });
-    const tokensJson = await ok(B, "export_design_tokens");
+    const tokensJson = await ok(B, "design_tokens");
     assert.equal(tokensJson.color.brand.$value, "#0000ff");
     assert.equal(tokensJson.space["4"].$value, "16px");
     const restTokens = await (await fetch(`${B}/api/tokens?project=${kit.id}`)).json();
@@ -1056,7 +1057,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((await ok(B, "get_root_css")).vars["--font-size-body"], "15px");
 
     // Import W3C Design Tokens via MCP in replace mode (preserves classes, swaps vars)
-    const impTok = await ok(B, "import_design_tokens", {
+    const impTok = await ok(B, "design_tokens", {
+      action: "import",
       mode: "replace",
       verbose: true,
       tokens: {
@@ -1516,8 +1518,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1TitleId] })).text, "Stranger Things");
     assert.equal((await ok(B, "get_node_info", { nodeIds: [inst2TitleId] })).text, "Dark");
 
-    // Manual edit via set_text_content tracks override too
-    await ok(B, "set_text_content", { updates: [{ nodeId: inst2TitleId, text: "Dark (S3)" }] });
+    // Manual edit via update_node text tracks override too
+    await ok(B, "update_node", { updates: [{ nodeId: inst2TitleId, text: "Dark (S3)" }] });
 
     // Duplicate an instance -> also stays linked
     const [dupInst] = await ok(B, "duplicate_nodes", { nodeIds: [inst1.id] });
@@ -1880,8 +1882,8 @@ test("browser UI escapes hostile project, page, layer and text names", { skip: !
   await ok(B, "create_page", { name: `${evil} 2` });
   const ab = await ok(B, "create_artboard", { name: evil, width: 600, height: 400 });
   const res = await ok(B, "write_html", { parentId: ab.id, html: `<p style="padding:8px">x</p><a href="/x">link</a><img src="https://example.com/i.png" alt="x">` });
-  await ok(B, "rename_nodes", { updates: res.created.map((c) => ({ nodeId: c.id, name: evil })) });
-  await ok(B, "set_text_content", { updates: [{ nodeId: res.created[0].id, text: evil }] });
+  await ok(B, "update_node", { updates: res.created.map((c) => ({ nodeId: c.id, name: evil })) });
+  await ok(B, "update_node", { updates: [{ nodeId: res.created[0].id, text: evil }] });
   await ok(B, "update_node", { nodeId: res.created[2].id, attrs: { alt: evil } });
 
   const ui = await openBrowser(findBrowser(), `${B}/`);

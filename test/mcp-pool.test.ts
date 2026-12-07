@@ -24,7 +24,7 @@ test("pooled MCP servers stay correct across many sequential and parallel reques
 
   // Parallel requests from two different agents, more than the pool holds.
   const results = await Promise.all(Array.from({ length: 24 }, (_, i) =>
-    mcpCall(srv.baseUrl, "rename_nodes", { updates: [{ nodeId: board.id, name: `Agent ${i % 2} · ${i}` }] }, { "x-weft-client": `agent-${i % 2}` })));
+    mcpCall(srv.baseUrl, "update_node", { updates: [{ nodeId: board.id, name: `Agent ${i % 2} · ${i}` }] }, { "x-weft-client": `agent-${i % 2}` })));
   assert.equal(results.length, 24);
   const { entries } = await call("GET", "/api/history");
   assert.equal(entries.length, 1 + 20 + 24, "every edit recorded once");

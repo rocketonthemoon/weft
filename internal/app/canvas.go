@@ -2895,6 +2895,11 @@ func (a *Project) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdate
 			}
 		}
 	}
+	patches := make([]map[string]any, len(updates))
+	for i, u := range updates {
+		patches[i] = u.Patch
+	}
+	tool := UpdateToolName(patches...)
 	targetName := fmt.Sprintf("%d layers", len(targetIDs))
 	if len(targetIDs) == 1 {
 		if nm, ok := updates[0].Patch["name"].(string); ok && nm != "" {
@@ -2920,14 +2925,14 @@ func (a *Project) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdate
 		}
 		return nil
 	}, &history.EditMeta{
-		Tool:    "update_node",
+		Tool:    tool,
 		Target:  targetName,
 		NodeIDs: targetIDs,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	a.Presence.Touch(ctx, targetIDs, "update_node", targetName)
+	a.Presence.Touch(ctx, targetIDs, tool, targetName)
 	if hasStyles {
 		hints = a.DesignSystem.RootCssHints(targetIDs, a.state, designtokens.LintOptions{Props: styleProps})
 	}
@@ -3519,4 +3524,25 @@ func carryCommentsOver(s *types.Doc, pinned []pinnedComment, oldRoot string, cre
 			types.RepinComment(c, match(p))
 		}
 	}
+}
+
+// UpdateToolName names an update_node step in history by what it changed: "rename_nodes" when every patch only
+// renames, "set_text_content" when every patch only sets text, else "update_node". The History panel labels
+// steps by this name (Renamed / Edited text / Edited).
+func UpdateToolName(patches ...map[string]any) string {
+	only := func(key string) bool {
+		for _, p := range patches {
+			if _, ok := p[key]; !ok || len(p) != 1 {
+				return false
+			}
+		}
+		return len(patches) > 0
+	}
+	switch {
+	case only("name"):
+		return "rename_nodes"
+	case only("text"):
+		return "set_text_content"
+	}
+	return "update_node"
 }

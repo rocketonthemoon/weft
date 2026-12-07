@@ -743,7 +743,7 @@ func classifyTool(tool, detail string) (AgentMode, string) {
 		return ModePlan, "Inspecting styles"
 	case "create_project", "open_project", "create_page", "switch_page":
 		return ModePlan, "Setting up canvas"
-	case "update_root_css", "import_root_css", "import_design_tokens", "add_font", "register_icons":
+	case "update_root_css", "import_root_css", "design_tokens", "add_font", "register_icons":
 		return ModePlan, "Setting tokens"
 	case "create_artboard":
 		if d != "" {

@@ -13,7 +13,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 | | Canvas design tools | weft |
 | --- | --- | --- |
 | File format | Proprietary vectors and frames | Real HTML elements styled by one root CSS |
-| Agent access | Screenshots, plugins or read-only exports | 69 MCP tools to write, inspect, audit and export |
+| Agent access | Screenshots, plugins or read-only exports | 63 MCP tools to write, inspect, audit and export |
 | Handoff | Redlines, then someone rebuilds it in code | React JSX, HTML, or a ZIP with `tokens.css` and `icons.svg` |
 | Design tokens | Styles kept in sync by hand | CSS variables, exported as W3C `tokens.json` |
 | History | Cloud version history | Checkpoints as git commits, pushable to any remote |
@@ -107,16 +107,16 @@ Browse the interactive tool reference and guides at [weftdesign.vercel.app](http
 | Category | Tools |
 | --- | --- |
 | Projects & pages | `list_projects`, `create_project`, `open_project`, `rename_project`, `duplicate_project`, `delete_project`, `create_page`, `switch_page`, `update_page`, `delete_page` |
-| Authoring | `create_artboard`, `delete_artboard`, `start_section`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `set_text_content`, `rename_nodes`, `duplicate_nodes`, `move_nodes`, `delete_nodes` |
+| Authoring | `create_artboard`, `start_section`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `duplicate_nodes`, `move_nodes`, `delete_nodes` |
 | Inspection & selection | `get_guide` (`topic` filter), `get_basic_info`, `get_selection`, `set_selection`, `get_tree_summary`, `get_children`, `get_node_info`, `find_nodes` (`name`, `text`, `component`, `class`, `tag`), `get_computed_styles` |
 | Review | `get_screenshot` (one or many widths, compact diagnostics or full JSON), `audit_artboard` (broken images, overflow, missing fonts & glyphs, tap targets, contrast, sibling overlap & stacking), `get_last_step` (per-node field diff for any past history step) |
 | Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
-| Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `export_design_tokens`, `import_design_tokens` |
+| Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `design_tokens` (export / import) |
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
 | Assets | `list_assets`, `upload_asset` (`url`, `filePath`, or `<= 4 KB` `dataBase64`; larger local files via `POST /api/assets` multipart/binary), `remove_asset` |
 | Comments & collaboration | `get_comments`, `reply_to_comment`, `finish_working_on_nodes`, `set_session_title` |
 | Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
-| Git remote | `git_status`, `git_push`, `git_pull` |
+| Git remote | `git_sync` (status / push / pull) |
 | Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx`, `export_frames` (PNG at 1–4×, or a PDF with a page per artboard, for a page or the whole project, saved to a path) |
 
 Tool arguments are checked strictly: a misspelt or unknown argument is refused with the closest valid name, rather
@@ -133,7 +133,7 @@ than ignored.
 | [`cmd/gen-css-properties/`](cmd/gen-css-properties/) | Regenerates [`internal/model/css_properties.go`](internal/model/css_properties.go) from Chrome (`npm run gen:css-properties`) |
 | [`internal/app/`](internal/app/) | Core embeddable document, canvas, page, and SSE engine |
 | [`internal/httpapi/`](internal/httpapi/) | `net/http` router (`/mcp`, `/events`, `/api/*`, `/render/*`, `/preview/*`, static UI) |
-| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 69 MCP tools |
+| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 63 MCP tools |
 | [`internal/history/`](internal/history/) | CoW patch tracking, undo/redo, selective revert, sessions, and checkpoints |
 | [`internal/checkpoint/`](internal/checkpoint/) | Checkpoints as commits in per-project bare git repos (`go-git` + direct loose-object fast path) |
 | [`internal/projects/`](internal/projects/) | Workspace JSON, atomic persistence, write queue, `.history.jsonl`, and `.sessions.json` |
@@ -218,7 +218,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 - The token needs read and write access to the repository contents (on GitHub, a fine-grained token with *Contents: Read and write* on that one repo).
 - The token is stored on the server only, in `projects/<id>.remote.json` (mode 600, outside the repo), and is never sent to the browser or to agents.
 - **Pull never changes your design.** It adds the remote's checkpoints to the list; restore one to apply it. If both sides have new checkpoints, a merge commit keeps both sets, so nothing is lost.
-- Agents can call `git_status`, `git_push` and `git_pull`; only a person can connect a remote.
+- Agents can call `git_sync` (status, push, pull); only a person can connect a remote.
 
 ![The History panel in the studio: saved Before agent run checkpoints, Git remote connect action, and per-agent undo history](assets/images/weft-git-workflow.png)
 

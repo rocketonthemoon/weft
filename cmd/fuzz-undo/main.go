@@ -490,7 +490,7 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 				if target == "" {
 					ran = false
 				} else {
-					res, mcpErr, err = callMCP(who, "rename_nodes", map[string]any{
+					res, mcpErr, err = callMCP(who, "update_node", map[string]any{
 						"updates": []map[string]any{{"nodeId": target, "name": fmt.Sprintf("%sn%d", who, i)}},
 					})
 				}
@@ -520,7 +520,7 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 				if target == "" {
 					ran = false
 				} else {
-					res, mcpErr, err = callMCP(who, "set_text_content", map[string]any{
+					res, mcpErr, err = callMCP(who, "update_node", map[string]any{
 						"updates": []map[string]any{{"nodeId": target, "text": fmt.Sprintf("x%d", i)}},
 					})
 				}

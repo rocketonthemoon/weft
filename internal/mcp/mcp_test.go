@@ -22,12 +22,13 @@ import (
 )
 
 var expectedTools = []string{
-	"add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_artboard", "delete_component", "delete_icon", "delete_nodes", "delete_page",
-	"delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "export_frames", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
-	"get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
-	"import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
-	"redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
-	"set_session_title", "set_text_content", "start_section", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
+	"add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_component", "delete_icon", "delete_nodes",
+	"delete_page", "delete_project", "design_tokens", "duplicate_nodes", "duplicate_project", "export_frames", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children",
+	"get_comments", "get_computed_styles", "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary",
+	"git_sync", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects",
+	"move_nodes", "open_project", "redo", "register_icons", "remove_asset", "remove_font", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint",
+	"set_selection", "set_session_title", "start_section", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css",
+	"update_styles", "upload_asset", "write_html",
 }
 
 func newTestApp(t *testing.T, opts ...func(*app.Config)) *app.App {
@@ -237,7 +238,7 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 		callToolErr(t, cs, "create_artboard", map[string]any{"width": badW}, "between 1 and")
 	}
 	fluid := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "Fluid", "width": "100%", "height": "fit-content"})
-	callToolJSON(t, cs, "delete_artboard", map[string]any{"nodeId": fluid["id"]})
+	callToolJSON(t, cs, "delete_nodes", map[string]any{"nodeIds": []any{fluid["id"]}})
 
 	abA := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "A", "width": 400, "height": 400, "x": 0, "y": 0})
 	abAID := abA["id"].(string)
@@ -268,11 +269,12 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	})
 	callToolJSON(t, cs, "delete_project", map[string]any{"projectId": donorID})
 
-	tokensRes := callToolJSON(t, cs, "export_design_tokens", nil)
+	tokensRes := callToolJSON(t, cs, "design_tokens", nil)
 	if tokensRes["brand"] == nil {
-		t.Fatalf("expected brand token in export_design_tokens, got %v", tokensRes)
+		t.Fatalf("expected brand token in design_tokens, got %v", tokensRes)
 	}
-	callToolJSON(t, cs, "import_design_tokens", map[string]any{
+	callToolJSON(t, cs, "design_tokens", map[string]any{
+		"action": "import",
 		"tokens": map[string]any{
 			"color": map[string]any{
 				"accent": map[string]any{"$type": "color", "$value": "#ff5500"},
@@ -316,8 +318,8 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	callToolJSON(t, cs, "update_node", map[string]any{
 		"updates": []map[string]any{{"nodeId": nID, "name": "RenamedBox"}},
 	})
-	callToolJSON(t, cs, "set_text_content", map[string]any{"updates": []map[string]any{{"nodeId": nID, "text": "Hello"}}})
-	callToolJSON(t, cs, "rename_nodes", map[string]any{"updates": []map[string]any{{"nodeId": nID, "name": "BoxRenamed"}}})
+	callToolJSON(t, cs, "update_node", map[string]any{"updates": []map[string]any{{"nodeId": nID, "text": "Hello"}}})
+	callToolJSON(t, cs, "update_node", map[string]any{"updates": []map[string]any{{"nodeId": nID, "name": "BoxRenamed"}}})
 	callToolJSON(t, cs, "update_nodes_matching", map[string]any{
 		"artboardIds": []string{abAID},
 		"styles":      map[string]any{"padding": "16px"},
@@ -530,9 +532,9 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	if a.Active().PublishedState().Nodes[abID] != nil {
 		t.Fatalf("expected Temp artboard gone after restoring v1")
 	}
-	gs := callToolJSON(t, cs, "git_status", nil)
+	gs := callToolJSON(t, cs, "git_sync", nil)
 	if _, ok := gs["branch"]; !ok {
-		t.Fatalf("unexpected git_status response: %v", gs)
+		t.Fatalf("unexpected git_sync response: %v", gs)
 	}
 
 	// Comments (visible vs hidden from agent)
@@ -681,7 +683,7 @@ func TestStreamableHTTPPoolConcurrentAgentsAndRaceSafety(t *testing.T) {
 			if idx%2 == 1 {
 				agent = "agent-1"
 			}
-			_, err := callHTTP(agent, "rename_nodes", map[string]any{
+			_, err := callHTTP(agent, "update_node", map[string]any{
 				"updates": []map[string]any{{"nodeId": boardID, "name": "Agent " + jsonInt(idx)}},
 			})
 			if err != nil {
@@ -692,7 +694,7 @@ func TestStreamableHTTPPoolConcurrentAgentsAndRaceSafety(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		t.Fatalf("concurrent rename_nodes failed: %v", err)
+		t.Fatalf("concurrent update_node failed: %v", err)
 	}
 
 	entries := a.Active().History.GetHistoryState().Timeline
