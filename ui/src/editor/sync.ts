@@ -303,6 +303,9 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       break;
     }
     case "illustrations": {
+      if (data && typeof data === "object") {
+        void playgroundSession.handleIllustrationEvent(data as Record<string, unknown>);
+      }
       window.weft.events.dispatchEvent(new CustomEvent("illustrations", { detail: data }));
       break;
     }

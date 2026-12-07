@@ -19,6 +19,8 @@
 
   let items = $state<IllMeta[]>([]);
   let kindFilter = $state<"all" | "paint" | "vector" | "hybrid">("all");
+  let followAgent = $state(playgroundSession.followAgent);
+  let agentActivity = $state(playgroundSession.agentActivity);
 
   async function refresh() {
     const list = (await api("GET", "/api/illustrations")) as IllMeta[] | null;
@@ -31,9 +33,14 @@
   onMount(() => {
     void refresh();
     const h = () => void refresh();
+    const unsubSess = playgroundSession.onChange(() => {
+      followAgent = playgroundSession.followAgent;
+      agentActivity = playgroundSession.agentActivity;
+    });
     window.weft?.events?.addEventListener("illustrations", h);
     window.weft?.events?.addEventListener("dashboard", h);
     return () => {
+      unsubSess();
       window.weft?.events?.removeEventListener("illustrations", h);
       window.weft?.events?.removeEventListener("dashboard", h);
     };
@@ -63,10 +70,22 @@
       <button type="button" class:on={kindFilter === k} onclick={() => { kindFilter = k; }}>{l}</button>
     {/each}
   </div>
-  <button type="button" class="btn primary" id="pg-launch-portrait" onclick={() => playgroundSession.openPreset("mona-lisa")}>
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
-    <span>New painting</span>
-  </button>
+  <div style="display:flex;align-items:center;gap:8px">
+    <button
+      type="button"
+      class="btn subtle"
+      class:follow-on={followAgent}
+      aria-pressed={followAgent}
+      title={agentActivity ? `Follow ${agentActivity.agentName} (${agentActivity.tool})` : "Auto-open & follow agent illustrations live"}
+      onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
+    >
+      <span>{followAgent ? "Following agent" : "Follow agent"}</span>
+    </button>
+    <button type="button" class="btn primary" id="pg-launch-portrait" onclick={() => playgroundSession.openPreset("mona-lisa")}>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
+      <span>New painting</span>
+    </button>
+  </div>
 </div>
 
 {#if !filtered.length}

@@ -82,7 +82,13 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 			return nil, err
 		}
 		if a.SSE != nil {
-			a.SSE.SendEvent("illustrations", map[string]any{"id": saved.ID})
+			a.SSE.SendEvent("illustrations", map[string]any{
+				"id":     saved.ID,
+				"name":   saved.Name,
+				"kind":   saved.Kind,
+				"action": "save",
+				"source": "ui",
+			})
 		}
 		return toMetaResp(publicURL, saved.Meta), nil
 	}))

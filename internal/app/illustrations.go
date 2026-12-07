@@ -17,6 +17,15 @@ import (
 // SaveArtStruct validates (unless strict=false), compiles deterministic SVGs + BrushPlan,
 // stores the illustration (preserving existing layers/assets when id is set), and broadcasts SSE updates.
 func (a *App) SaveArtStruct(id string, spec artstruct.Spec, strict, compile bool) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+	return a.saveArtStructWithActivity(context.Background(), id, spec, strict, compile, "save", "ui", "art_struct", nil)
+}
+
+// SaveArtStructFromAgent validates, compiles, stores, and broadcasts agentic Follow metadata over SSE.
+func (a *App) SaveArtStructFromAgent(ctx context.Context, id string, spec artstruct.Spec, strict, compile bool, action, tool string, nodeIDs []string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+	return a.saveArtStructWithActivity(ctx, id, spec, strict, compile, action, "agent", tool, nodeIDs)
+}
+
+func (a *App) saveArtStructWithActivity(ctx context.Context, id string, spec artstruct.Spec, strict, compile bool, action, source, tool string, nodeIDs []string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
 	if strings.TrimSpace(spec.Version) == "" {
 		spec.Version = artstruct.Version
 	}
@@ -73,14 +82,20 @@ func (a *App) SaveArtStruct(id string, spec artstruct.Spec, strict, compile bool
 	if err != nil {
 		return nil, rep, compiled, err
 	}
-	if a.SSE != nil {
-		a.SSE.SendEvent("illustrations", map[string]any{"id": saved.ID, "rev": spec.Rev})
+	if len(nodeIDs) == 0 && strings.TrimSpace(spec.Intent.ClimaxNode) != "" {
+		nodeIDs = []string{spec.Intent.ClimaxNode}
 	}
+	a.EmitIllustrationActivity(ctx, saved, action, source, tool, nodeIDs)
 	return saved, rep, compiled, nil
 }
 
 // PatchArtStruct applies atomic RFC 6902 / ID-addressed JSON Patches to an existing illustration's ArtStruct spec.
 func (a *App) PatchArtStruct(id string, ops []artstruct.PatchOp, baseRev *int, strict bool) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+	return a.PatchArtStructWithActivity(context.Background(), id, ops, baseRev, strict, "ui", "art_struct_patch")
+}
+
+// PatchArtStructWithActivity applies atomic ArtStruct patches and tags SSE Follow metadata with source & agent attribution.
+func (a *App) PatchArtStructWithActivity(ctx context.Context, id string, ops []artstruct.PatchOp, baseRev *int, strict bool, source, tool string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
 	item, err := a.Illustrations.Get(id)
 	if err != nil {
 		return nil, artstruct.Report{}, nil, err
@@ -92,7 +107,95 @@ func (a *App) PatchArtStruct(id string, ops []artstruct.PatchOp, baseRev *int, s
 	if err != nil {
 		return nil, rep, nil, model.NewHttpError(400, err.Error())
 	}
-	return a.SaveArtStruct(id, *next, strict, true)
+	nodeIDs := extractArtStructPatchNodeIDs(ops)
+	if source == "agent" {
+		return a.SaveArtStructFromAgent(ctx, id, *next, strict, true, "patch", tool, nodeIDs)
+	}
+	return a.saveArtStructWithActivity(ctx, id, *next, strict, true, "patch", source, tool, nodeIDs)
+}
+
+// EmitIllustrationActivity broadcasts an enriched "illustrations" SSE frame and records live MCP presence when available.
+func (a *App) EmitIllustrationActivity(ctx context.Context, item *illustrations.Item, action, source, tool string, nodeIDs []string) {
+	if a == nil || item == nil {
+		return
+	}
+	if source == "" {
+		source = "ui"
+	}
+	agentID := "default"
+	agentName := "Agent"
+	agentColor := "#7c3aed"
+	if ctx != nil {
+		if store := history.MCPFromContext(ctx); store != nil && store.Agent != nil {
+			if store.Agent.ID != "" {
+				agentID = store.Agent.ID
+			}
+			if store.Agent.Name != "" {
+				agentName = store.Agent.Name
+			}
+			if store.Agent.Color != "" {
+				agentColor = store.Agent.Color
+			}
+		}
+		if source == "agent" {
+			if p := a.ProjectFrom(ctx); p != nil {
+				p.Presence.NoteMCPActivity(ctx, tool, item.Name)
+			} else if act := a.Active(); act != nil {
+				act.Presence.NoteMCPActivity(ctx, tool, item.Name)
+			}
+		}
+	}
+	rev := 0
+	if item.ArtStruct != nil {
+		rev = item.ArtStruct.Rev
+	}
+	if a.SSE != nil {
+		payload := map[string]any{
+			"id":     item.ID,
+			"name":   item.Name,
+			"kind":   item.Kind,
+			"rev":    rev,
+			"action": action,
+			"source": source,
+			"tool":   tool,
+		}
+		if source == "agent" {
+			payload["agentId"] = agentID
+			payload["agentName"] = agentName
+			payload["agentColor"] = agentColor
+		}
+		if len(nodeIDs) > 0 {
+			payload["nodeIds"] = nodeIDs
+		}
+		a.SSE.SendEvent("illustrations", payload)
+	}
+}
+
+func extractArtStructPatchNodeIDs(ops []artstruct.PatchOp) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, op := range ops {
+		p := op.Path
+		const prefix = "[@id='"
+		for {
+			idx := strings.Index(p, prefix)
+			if idx < 0 {
+				break
+			}
+			rest := p[idx+len(prefix):]
+			end := strings.IndexByte(rest, '\'')
+			if end < 0 {
+				break
+			}
+			id := rest[:end]
+			if id != "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+			p = rest[end+1:]
+		}
+	}
+	return out
 }
 
 // PreviewArtStruct compiles Artwork, Value, or Structure preview SVG + deterministic BrushPlan for an illustration.

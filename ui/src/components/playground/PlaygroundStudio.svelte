@@ -17,6 +17,9 @@
 
   let active = $state(playgroundSession.active);
   let targetLayer = $state(playgroundSession.targetLayer);
+  let followAgent = $state(playgroundSession.followAgent);
+  let agentActivity = $state(playgroundSession.agentActivity);
+  let touchedNodeIds = $state<string[]>(playgroundSession.touchedNodeIds);
   let snap = $state(playground.snapshot());
 
   let hostEl = $state<HTMLElement | null>(null);
@@ -47,28 +50,26 @@
       snap = playground.snapshot();
     });
     const unsubSess = playgroundSession.onChange(() => {
+      const wasActive = active;
       active = playgroundSession.active;
       targetLayer = playgroundSession.targetLayer;
-      if (active) {
+      followAgent = playgroundSession.followAgent;
+      agentActivity = playgroundSession.agentActivity;
+      touchedNodeIds = playgroundSession.touchedNodeIds;
+      if (active && !wasActive) {
         requestAnimationFrame(() => {
           if (displayCanvas) playground.attachDisplayCanvas(displayCanvas);
           if (hostEl) playground.fitView(hostEl.clientWidth, hostEl.clientHeight);
         });
       }
     });
-    const onIllEvent = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ id?: string; rev?: number }>).detail;
-      if (active && playground.id && detail?.id === playground.id && !playground.saving) {
-        if (!playground.artStruct || (detail.rev && detail.rev !== playground.artStruct.rev)) {
-          void playground.loadFromStore(playground.id);
-        }
-      }
-    };
-    window.weft?.events?.addEventListener("illustrations", onIllEvent);
+    playgroundSession.registerViewportProvider(() =>
+      hostEl ? { width: hostEl.clientWidth, height: hostEl.clientHeight } : null,
+    );
     return () => {
       unsubEng();
       unsubSess();
-      window.weft?.events?.removeEventListener("illustrations", onIllEvent);
+      playgroundSession.registerViewportProvider(null);
     };
   });
 
@@ -246,7 +247,8 @@
       return;
     }
     if (e.key === "Escape") {
-      if (snap.hasLasso) playground.clearLasso();
+      if (followAgent) playgroundSession.setFollowAgent(false, true);
+      else if (snap.hasLasso) playground.clearLasso();
       else showPresetMenu = false;
       return;
     }
@@ -464,6 +466,19 @@
     </div>
 
     <div class="top-actions pg-top-actions">
+      <button
+        type="button"
+        id="pg-follow-agent-btn"
+        class="btn-top pg-follow-btn"
+        class:follow-on={followAgent}
+        aria-pressed={followAgent}
+        style="--pg-follow-color:{agentActivity?.agentColor || '#7c3aed'}"
+        title={followAgent ? "Following agent edits in Playground (Esc to stop)" : "Follow agent edits live in Playground"}
+        onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M2.2 8s2.3-4.2 5.8-4.2S13.8 8 13.8 8s-2.3 4.2-5.8 4.2S2.2 8 2.2 8z"/></svg>
+        <span>{followAgent ? "Following" : "Follow"}</span>
+      </button>
       {#if snap.artStruct}
         <button type="button" class="btn-top icon" data-pg-compile title="Compile art-struct into brush layers" aria-label="Compile art-struct" onclick={() => void playground.compileArtStruct()}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v2M8 12v2M2 8h2M12 8h2M4.2 4.2l1.2 1.2M10.6 10.6l1.2 1.2M11.8 4.2l-1.2 1.2M5.4 10.6l-1.2 1.2" /></svg>
@@ -552,7 +567,7 @@
   </nav>
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <main class="pg-stage" bind:this={hostEl} onpointerdown={onStagePointerDown} onpointermove={onStagePointerMove} onpointerup={onStagePointerUp} onpointerleave={() => { cursorPt = { ...cursorPt, visible: false }; }} onwheel={onWheel}>
+  <main class="pg-stage" class:following={followAgent} style="--pg-follow-color:{agentActivity?.agentColor || '#7c3aed'}" bind:this={hostEl} onpointerdown={onStagePointerDown} onpointermove={onStagePointerMove} onpointerup={onStagePointerUp} onpointerleave={() => { cursorPt = { ...cursorPt, visible: false }; }} onwheel={onWheel}>
     <div class="pg-board-wrap" style="width:{snap.width}px;height:{snap.height}px;transform:translate(-50%,-50%) translate({snap.panX}px,{snap.panY}px) rotate({snap.rotationDeg}deg) scale({snap.zoom}) scaleX({snap.mirrorFlip ? -1 : 1})">
       <div class="pg-checker"></div>
       {#if snap.refImageUrl && !showRefWin}
@@ -634,7 +649,58 @@
           />
         </svg>
       {/if}
+      {#if touchedNodeIds.length && snap.artStruct}
+        {@const touchedNodes = structureNodes.filter((n) => touchedNodeIds.includes(n.id))}
+        {#if touchedNodes.length}
+          <svg class="pg-agent-overlay" viewBox="0 0 {snap.width} {snap.height}" style="--pg-follow-color:{agentActivity?.agentColor || '#7c3aed'}">
+            {#each touchedNodes as tn (tn.id)}
+              <rect
+                x={tn.bounds.x * snap.width}
+                y={tn.bounds.y * snap.height}
+                width={tn.bounds.w * snap.width}
+                height={tn.bounds.h * snap.height}
+                rx={6 / snap.zoom}
+                fill="none"
+                stroke={agentActivity?.agentColor || "#7c3aed"}
+                stroke-width={2.4 / snap.zoom}
+                stroke-dasharray="{7 / snap.zoom} {4 / snap.zoom}"
+              />
+              <rect
+                x={tn.bounds.x * snap.width}
+                y={Math.max(4, tn.bounds.y * snap.height - 20 / snap.zoom)}
+                width={(tn.id.length * 7 + 22) / snap.zoom}
+                height={18 / snap.zoom}
+                rx={4 / snap.zoom}
+                fill={agentActivity?.agentColor || "#7c3aed"}
+              />
+              <text
+                x={tn.bounds.x * snap.width + 7 / snap.zoom}
+                y={Math.max(15 / snap.zoom, tn.bounds.y * snap.height - 7 / snap.zoom)}
+                fill="#ffffff"
+                font-family="ui-monospace,monospace"
+                font-size={10.5 / snap.zoom}
+                font-weight="600"
+              >{agentActivity?.agentName || "Agent"} · {tn.id}</text>
+            {/each}
+          </svg>
+        {/if}
+      {/if}
     </div>
+
+    {#if agentActivity}
+      <button
+        type="button"
+        class="pg-agent-pill"
+        class:following={followAgent}
+        style="--pg-follow-color:{agentActivity.agentColor}"
+        title="{agentActivity.agentName} · {agentActivity.tool} ({agentActivity.illustrationName})"
+        onpointerdown={(e) => e.stopPropagation()}
+        onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
+      >
+        <span class="pg-agent-dot" style="background:{agentActivity.agentColor}">{agentActivity.agentName.trim()[0]?.toUpperCase() || "A"}</span>
+        <span class="pg-agent-lbl">{agentActivity.agentName} · {agentActivity.tool}</span>
+      </button>
+    {/if}
 
     {#if cursorPt.visible && (snap.tool === "brush" || snap.tool === "smudge" || snap.tool === "eraser")}
       {@const dia = Math.max(4, snap.brush.size * snap.zoom)}
@@ -873,4 +939,13 @@
   .pg-pal-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-top: 6px; }
   .pg-pal-chip { aspect-ratio: 1; border-radius: 5px; border: 1px solid rgba(15, 23, 42, 0.14); cursor: pointer; padding: 0; }
   .pg-pal-chip.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .pg-follow-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; font-size: 12px; font-weight: 500; border-radius: 7px; white-space: nowrap; }
+  .pg-follow-btn.follow-on { background: color-mix(in srgb, var(--pg-follow-color, #7c3aed) 14%, transparent); color: var(--pg-follow-color, #7c3aed); border-color: color-mix(in srgb, var(--pg-follow-color, #7c3aed) 45%, transparent); }
+  .pg-agent-pill { position: absolute; top: 12px; right: 12px; z-index: 12; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 4px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font-size: 11.5px; font-weight: 500; cursor: pointer; box-shadow: var(--shadow-island); max-width: 240px; }
+  .pg-agent-pill.following { border-color: var(--pg-follow-color, #7c3aed); }
+  .pg-agent-dot { width: 20px; height: 20px; border-radius: 999px; color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; flex-shrink: 0; }
+  .pg-agent-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; }
+  .pg-stage.following { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--pg-follow-color, #7c3aed) 65%, transparent); }
+  .pg-agent-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9; }
 </style>

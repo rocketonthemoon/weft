@@ -942,13 +942,16 @@ export class PlaygroundEngine {
     }
   }
 
-  async loadFromStore(id: string): Promise<boolean> {
+  async loadFromStore(id: string, opts?: { preserveViewMode?: boolean; preserveViewport?: boolean }): Promise<boolean> {
     const item = await api("GET", `/api/illustrations/${encodeURIComponent(id)}`) as {
       id: string;
       name: string;
+      kind?: string;
       tags?: string[];
       width: number;
       height: number;
+      svgMarkup?: string;
+      compositeUrl?: string;
       artStruct?: ArtStructSpec;
       layers?: Array<{
         id: string;
@@ -965,6 +968,7 @@ export class PlaygroundEngine {
       }>;
     } | null;
     if (!item) return false;
+    const prevMode = this.viewMode;
     this.id = item.id;
     this.name = item.name;
     this.tags = item.tags || [];
@@ -973,7 +977,7 @@ export class PlaygroundEngine {
     this.artStruct = item.artStruct || null;
     this.structureSvg = "";
     this.valueSvg = "";
-    this.viewMode = "artwork";
+    this.viewMode = opts?.preserveViewMode && this.artStruct ? prevMode : "artwork";
     this.undoStack = [];
     this.redoStack = [];
     this.lassoPoints = [];
@@ -982,6 +986,7 @@ export class PlaygroundEngine {
 
     const loadedLayers: PlaygroundLayer[] = [];
     let hasPaintedPixels = false;
+    let hasVectorStrokes = false;
     for (const l of item.layers || []) {
       const pl: PlaygroundLayer = {
         id: l.id,
@@ -998,20 +1003,13 @@ export class PlaygroundEngine {
       if (l.type === "paint" || l.type === "reference") {
         pl.canvas = makeCanvas(this.width, this.height);
         if (l.assetUrl) {
-          hasPaintedPixels = true;
-          await new Promise<void>((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              pl.canvas!.getContext("2d")?.drawImage(img, 0, 0, this.width, this.height);
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = l.assetUrl!;
-          });
+          const ok = await drawImageUrlToCanvas(pl.canvas, l.assetUrl, this.width, this.height);
+          if (ok) hasPaintedPixels = true;
         }
       } else if (l.type === "vector" && l.svgMarkup) {
         const doc = new DOMParser().parseFromString(l.svgMarkup, "image/svg+xml");
         doc.querySelectorAll("path").forEach((p, idx) => {
+          hasVectorStrokes = true;
           pl.strokes.push({
             id: `${l.id}-s${idx}`,
             d: p.getAttribute("d") || "",
@@ -1027,17 +1025,44 @@ export class PlaygroundEngine {
     }
 
     if (loadedLayers.length === 0) {
-      loadedLayers.push(this.makePaintLayer("Canvas Ground"));
+      const ground = this.makePaintLayer("Canvas Ground");
+      const bg = this.artStruct?.frame.bg;
+      const gctx = ground.canvas?.getContext("2d");
+      if (gctx && bg && bg !== "transparent") {
+        gctx.fillStyle = bg;
+        gctx.fillRect(0, 0, this.width, this.height);
+      }
+      loadedLayers.push(ground);
     }
+
+    if (!hasPaintedPixels && !hasVectorStrokes) {
+      if (item.svgMarkup?.trim()) {
+        const artName = this.artStruct?.medium.style === "editorial-ink" ? "Editorial Ink" : "Vector Artwork";
+        const artLayer = this.makePaintLayer(artName);
+        if (artLayer.canvas && await drawSvgMarkupToCanvas(artLayer.canvas, item.svgMarkup, this.width, this.height)) {
+          loadedLayers.push(artLayer);
+          hasPaintedPixels = true;
+        }
+      } else if (item.compositeUrl) {
+        const artLayer = this.makePaintLayer("Composite Artwork");
+        if (artLayer.canvas && await drawImageUrlToCanvas(artLayer.canvas, item.compositeUrl, this.width, this.height)) {
+          loadedLayers.push(artLayer);
+          hasPaintedPixels = true;
+        }
+      }
+    }
+
     this.layers = loadedLayers;
     this.activeLayerId = loadedLayers[loadedLayers.length - 1].id;
-    if (this.artStruct && !hasPaintedPixels) {
+    if (this.artStruct && !hasPaintedPixels && !hasVectorStrokes) {
       await this.compileArtStruct(false);
     } else if (this.artStruct && this.id) {
       void this.refreshArtStructPreviews();
     }
     this.pushHistory();
-    this.fitView();
+    if (!opts?.preserveViewport) {
+      this.fitView();
+    }
     this.composite();
     this.emit();
     return true;
@@ -1112,17 +1137,51 @@ export class PlaygroundEngine {
   async compileArtStruct(recordHistory = true) {
     if (!this.artStruct) return;
     let plan: ArtStructBrushPass[] = [];
+    let compiledSvg = "";
     if (this.id) {
       const prev = await api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=artwork`) as {
+        svg?: string;
         brushPlan?: ArtStructBrushPass[];
       } | null;
       if (prev?.brushPlan?.length) plan = prev.brushPlan;
+      if (prev?.svg) compiledSvg = prev.svg;
       void this.refreshArtStructPreviews();
+    }
+    const vectorStyle = this.artStruct.medium.style === "editorial-ink" || this.artStruct.medium.style === "painterly-vector";
+    if ((vectorStyle || plan.length === 0) && compiledSvg) {
+      const ground = this.layers.find((l) => l.name === "Canvas Ground") || this.makePaintLayer("Canvas Ground");
+      const artName = this.artStruct.medium.style === "editorial-ink" ? "Editorial Ink" : "Vector Artwork";
+      const artLayer = this.makePaintLayer(artName);
+      if (artLayer.canvas && await drawSvgMarkupToCanvas(artLayer.canvas, compiledSvg, this.width, this.height)) {
+        this.layers = [ground, artLayer];
+        this.activeLayerId = artLayer.id;
+        this.dirty = true;
+        if (recordHistory) this.pushHistory();
+        this.composite();
+        this.emit();
+        return;
+      }
     }
     if (plan.length === 0) {
       plan = buildBrushPlanClient(this.artStruct);
     }
     this.executeBrushPlan(plan, this.artStruct.seed || 1503, recordHistory);
+  }
+
+  /** Gently pans canvas so a normalized 0..1 focal/patched rect stays inside viewport without jarring zoom. */
+  focusNormalizedBounds(bounds: { x: number; y: number; w: number; h: number }, viewportW: number, viewportH: number) {
+    if (!viewportW || !viewportH) return;
+    const cx = (bounds.x + bounds.w * 0.5) * this.width;
+    const cy = (bounds.y + bounds.h * 0.5) * this.height;
+    const screenX = viewportW * 0.5 + this.panX + (cx - this.width * 0.5) * this.zoom;
+    const screenY = viewportH * 0.5 + this.panY + (cy - this.height * 0.5) * this.zoom;
+    const pad = 72;
+    if (screenX >= pad && screenX <= viewportW - pad && screenY >= pad && screenY <= viewportH - pad) {
+      return;
+    }
+    this.panX = -(cx - this.width * 0.5) * this.zoom;
+    this.panY = -(cy - this.height * 0.5) * this.zoom;
+    this.emit();
   }
 
   moveArtStructNode(nodeId: string, xNorm: number, yNorm: number, commit = false) {
@@ -1206,3 +1265,44 @@ export class PlaygroundEngine {
 }
 
 export const playground = new PlaygroundEngine();
+
+async function drawImageUrlToCanvas(canvas: HTMLCanvasElement, url: string, w: number, h: number): Promise<boolean> {
+  return await new Promise<boolean>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      canvas.getContext("2d")?.drawImage(img, 0, 0, w, h);
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    img.src = url;
+  });
+}
+
+async function drawSvgMarkupToCanvas(canvas: HTMLCanvasElement, svgMarkup: string, w: number, h: number): Promise<boolean> {
+  let markup = svgMarkup.trim();
+  if (!markup) return false;
+  if (!/xmlns\s*=/.test(markup)) {
+    markup = markup.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        canvas.getContext("2d")?.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(blobUrl);
+        resolve(true);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(blobUrl);
+        resolve(false);
+      };
+      img.src = blobUrl;
+    });
+  } catch {
+    URL.revokeObjectURL(blobUrl);
+    return false;
+  }
+}
