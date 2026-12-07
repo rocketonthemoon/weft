@@ -10,6 +10,7 @@ import { zoomCmd } from "./view.ts";
 import { setUiHidden } from "./chrome.ts";
 import { renameRow } from "./layers.ts";
 import { openNewComment } from "./comments.ts";
+import { canSaveIllustrationSelection } from "./illustrations.ts";
 import { createComponentFromSelection, detachInstance, instanceRootOf } from "./components.ts";
 
 export type MenuItem = { act: string, label: string, key?: string, disabled?: boolean, danger?: boolean } | "sep";
@@ -95,6 +96,7 @@ export function selectionMenu(): MenuItem[] {
     tm.canFlatten && { act: "vec-flatten", label: "Flatten" },
     tm.canSplit && { act: "vec-split", label: "Split into shapes" },
     tm.isVector && { act: "vec-swap", label: "Swap fill and stroke", key: "Shift X" },
+    canSaveIllustrationSelection() && { act: "save-illustration", label: "Save to Illustration Store" },
     "sep",
     { act: "zoom-selection", label: "Zoom to selection", key: "Shift 2" },
     { act: "comment", label: "Add comment", key: "C" },

@@ -262,6 +262,36 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		return a.CreateNode(r.Context(), in, who(r), nil)
 	}))
 
+	mux.HandleFunc("POST /api/nodes/html", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
+		var body struct {
+			ParentID string `json:"parentId"`
+			HTML     string `json:"html"`
+			Index    *int   `json:"index"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(body.HTML) == "" {
+			return nil, model.NewHttpError(http.StatusBadRequest, "html is required")
+		}
+		parentID := strings.TrimSpace(body.ParentID)
+		if parentID == "" {
+			if doc := a.PublishedState(); doc != nil {
+				if root := doc.Nodes[doc.RootID]; root != nil && len(root.Children) > 0 {
+					parentID = root.Children[0]
+				} else {
+					parentID = doc.RootID
+				}
+			}
+		}
+		return a.WriteHTML(r.Context(), app.WriteHTMLOpts{
+			ParentID: parentID,
+			HTML:     body.HTML,
+			Index:    body.Index,
+		}, who(r))
+	}))
+
 	mux.HandleFunc("POST /api/nodes/batch", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		a := a.ProjectFrom(r.Context())
 		var body struct {

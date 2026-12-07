@@ -9,7 +9,8 @@ import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elO
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
-import { measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
+import { followAgentTick, measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
+import { canSaveIllustrationSelection } from "./illustrations.ts";
 import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
 import { createCanvasCssCache } from "./css-cache.ts";
 import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
@@ -28,6 +29,7 @@ export type OverlayCtx = {
   isVector: boolean,
   canFlatten: boolean,
   canSplit: boolean,
+  canSaveIllus: boolean,
   multiCount: number,
   canAlign: boolean,
   canDistribute: boolean,
@@ -353,6 +355,7 @@ export function render() {
   renderInspector();
   if (!commentsPanelEl.hidden) renderCommentsPanel();
   updateOverlay();
+  if (ed.followAgent) followAgentTick();
   if (ed.pendingEdit && elOf(ed.pendingEdit)) { const id = ed.pendingEdit; ed.pendingEdit = null; startEdit(id); }
 }
 
@@ -616,6 +619,7 @@ export function updateOverlay() {
         isVector: false,
         canFlatten: false,
         canSplit: false,
+        canSaveIllus: false,
         multiCount: am.count,
         canAlign: am.canAlign,
         canDistribute: am.canDistribute,
@@ -634,6 +638,7 @@ export function updateOverlay() {
         isVector,
         canFlatten: isVector ? canFlattenSelection() : false,
         canSplit: isVector ? canSplitSelection() : false,
+        canSaveIllus: canSaveIllustrationSelection(),
         multiCount: 0,
         canAlign: am.canAlign,
         canDistribute: false,
@@ -713,7 +718,7 @@ export function updateOverlay() {
     sh = selSizeEl.offsetHeight || 19;
   }
   const ctxSig = showCtx && ctx
-    ? `${ctx.name}\0${ctx.preview}\0${ctx.canFlex}\0${ctx.isFlex}\0${ctx.isVector}\0${ctx.canFlatten}\0${ctx.canSplit}\0${ctx.multiCount}\0${ctx.canAlign}\0${ctx.canDistribute}\0${ctx.canTidy}\0${ctx.canWrapFlex}\0${ctx.canBoolean}`
+    ? `${ctx.name}\0${ctx.preview}\0${ctx.canFlex}\0${ctx.isFlex}\0${ctx.isVector}\0${ctx.canFlatten}\0${ctx.canSplit}\0${ctx.canSaveIllus}\0${ctx.multiCount}\0${ctx.canAlign}\0${ctx.canDistribute}\0${ctx.canTidy}\0${ctx.canWrapFlex}\0${ctx.canBoolean}`
     : null;
   const ctxBarStable = Boolean(ctxSig !== null && selRect && ctxBar.style.display === "flex" && ctxSig === lastCtxSig);
   let bw = 260, bh = 30;

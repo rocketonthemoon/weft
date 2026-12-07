@@ -7,7 +7,7 @@ import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
 import type { SegmentHit, VectorSubpath } from "./vector/types.ts";
 export type { Doc, Comment, FontEntry };
 export type ProjectRow = import("../lib/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
-export type AgentNode = { id: string, label: string, color: string };
+export type AgentNode = { id: string, label: string, agentId?: string, color: string };
 export type AgentCursor = { id: string, name: string, color: string, nodeIds: string[], tool: string, detail: string, mode: string, at: number };
 // The placeholder an agent put up for the one section it is about to write (start_section).
 export type AgentPending = { id: string, agent: string, color: string, parentId: string, index?: number, label: string, height: number, at: number };

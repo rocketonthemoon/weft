@@ -171,13 +171,8 @@ export function initShown(id: string) {
   setShown(id);
 }
 
-function leavePlayground() {
-  window.weft?.events.dispatchEvent(new Event("playground-close"));
-}
-
 export function goHome() {
   if (ed.settingsOpen) openSettings(false);
-  leavePlayground();
   openDashboard(true);
   notifyTabs();
 }
@@ -188,7 +183,6 @@ export async function activateTab(id: string) {
   switching = true;
   try {
     if (ed.settingsOpen) openSettings(false);
-    leavePlayground();
     touch(id);
     if (addTab(id)) notifyTabs();
     if (!(await showProject(id))) return;
@@ -263,6 +257,10 @@ export function agentOpenedProject(data: { projectId?: string, agentName?: strin
   if (!addTab(id)) return;
   notifyTabs();
   if (id === shownId()) return;
+  if (ed.followAgent && !ed.followId) {
+    void activateTab(id);
+    return;
+  }
   const name = ed.projects.find((p) => p.id === id)?.name || "a project";
   toast(`${data?.agentName || "An agent"} opened “${name}” in a new tab`, { agent: true, action: "Show", onAction: () => activateTab(id), ms: 5000 });
 }

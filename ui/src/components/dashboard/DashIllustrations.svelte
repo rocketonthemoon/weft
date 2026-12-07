@@ -1,10 +1,10 @@
 <script lang="ts">
-  // Dashboard → Illustration Store tab: Weft-native grid of saved reusable illustrations.
+  // Dashboard -> Illustration Store tab: reusable vector SVG illustrations ready to insert onto any Website Canvas.
   import { onMount } from "svelte";
   import { api, toast } from "../../editor/core.ts";
   import { openDashboard } from "../../editor/dashboard.ts";
+  import { copyText } from "../../editor/inspector.ts";
   import { render } from "../../editor/render.ts";
-  import { playgroundSession } from "../../playground/session.ts";
 
   type IllMeta = {
     id: string;
@@ -44,9 +44,19 @@
   async function insertIntoWebsite(item: IllMeta) {
     const res = await api("POST", `/api/illustrations/${encodeURIComponent(item.id)}/insert`, { maxWidth: 560 });
     if (!res) return;
-    toast(`Inserted "${item.name}"`);
+    toast(`Inserted "${item.name}" onto Website Canvas`);
     openDashboard(false);
     render();
+  }
+
+  async function copySvg(item: IllMeta) {
+    const detail = (await api("GET", `/api/illustrations/${encodeURIComponent(item.id)}`)) as { svgMarkup?: string } | null;
+    const svg = detail?.svgMarkup || item.previewSvg || "";
+    if (!svg) {
+      toast("No SVG markup found on this illustration");
+      return;
+    }
+    await copyText(svg, `Copied "${item.name}" SVG`);
   }
 
   async function removeItem(item: IllMeta) {
@@ -65,42 +75,44 @@
   </div>
 </div>
 
-<div class="dash-grid">
-  {#each filtered as item (item.id)}
-    <article class="is-card" data-illustration-id={item.id}>
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="dash-thumb is-thumb" onclick={() => void playgroundSession.openStored(item.id)}>
-        {#if item.previewSvg}
-          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-          <div class="is-svg">{@html item.previewSvg}</div>
-        {:else if item.compositeUrl}
-          <img src={item.compositeUrl} alt={item.name} />
-        {/if}
-      </div>
-      <div class="dash-card-foot">
+{#if filtered.length === 0}
+  <div class="is-empty">
+    <strong>No illustrations saved yet</strong>
+    <span>Create or trace an SVG on your Website Canvas and click <b>Save to Store</b>, or ask an agent with <code>art_struct_create</code>.</span>
+  </div>
+{:else}
+  <div class="dash-grid">
+    {#each filtered as item (item.id)}
+      <article class="is-card" data-illustration-id={item.id}>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="dash-meta" onclick={() => void playgroundSession.openStored(item.id)}>
-          <div class="dash-name-row"><span class="dash-name">{item.name}</span><span class="dash-inline-badge">{item.kind}</span></div>
-          <div class="dash-sub">{item.width} × {item.height}</div>
+        <div class="dash-thumb is-thumb" title="Insert onto Website Canvas" onclick={() => void insertIntoWebsite(item)}>
+          {#if item.previewSvg}
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+            <div class="is-svg">{@html item.previewSvg}</div>
+          {:else if item.compositeUrl}
+            <img src={item.compositeUrl} alt={item.name} />
+          {/if}
         </div>
-        <button type="button" class="icon-btn" data-ill-insert={item.id} title="Insert into website" aria-label="Insert {item.name}" onclick={() => void insertIntoWebsite(item)}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
-        </button>
-        <button type="button" class="icon-btn" title="Delete" aria-label="Delete {item.name}" onclick={() => void removeItem(item)}>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-        </button>
-      </div>
-    </article>
-  {/each}
-
-  <button type="button" class="dash-card-new" id="pg-launch-portrait" onclick={() => playgroundSession.openBlank("editorial-portrait")}>
-    <span class="dash-card-new-ic">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="#1d1d1f" stroke-width="1.6" stroke-linecap="round" /></svg>
-    </span>
-    <strong>New canvas</strong>
-    <span>Starts a vector SVG canvas. Agents can also call <code>art_struct_create</code>.</span>
-  </button>
-</div>
+        <div class="dash-card-foot">
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div class="dash-meta" title="Insert onto Website Canvas" onclick={() => void insertIntoWebsite(item)}>
+            <div class="dash-name-row"><span class="dash-name">{item.name}</span><span class="dash-inline-badge">{item.kind}</span></div>
+            <div class="dash-sub">{item.width} × {item.height}</div>
+          </div>
+          <button type="button" class="icon-btn" data-ill-copy={item.id} title="Copy SVG markup" aria-label="Copy {item.name} SVG" onclick={() => void copySvg(item)}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" /><path d="M3 11V3.5A1.5 1.5 0 014.5 2H11" stroke-linecap="round" /></svg>
+          </button>
+          <button type="button" class="icon-btn" data-ill-insert={item.id} title="Insert onto Website Canvas" aria-label="Insert {item.name}" onclick={() => void insertIntoWebsite(item)}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+          <button type="button" class="icon-btn" title="Delete" aria-label="Delete {item.name}" onclick={() => void removeItem(item)}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+          </button>
+        </div>
+      </article>
+    {/each}
+  </div>
+{/if}
 
 <style>
   .is-card {
@@ -113,4 +125,10 @@
   .is-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .is-svg { width: 100%; height: 100%; display: grid; place-items: center; }
   .is-svg :global(svg) { max-width: 100%; max-height: 100%; }
+  .is-empty {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 36px 24px; text-align: center; display: flex; flex-direction: column; gap: 6px;
+  }
+  .is-empty strong { font-size: 14px; color: var(--ink); }
+  .is-empty span { font-size: 12.5px; color: var(--muted); }
 </style>

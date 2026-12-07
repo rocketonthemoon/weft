@@ -200,6 +200,22 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 		}, nil
 	}))
 
+	mux.HandleFunc("POST /api/illustrations/art-struct/compile", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			Spec artstruct.Spec `json:"spec"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		rep := artstruct.Validate(&body.Spec)
+		compiled := artstruct.CompileAll(&body.Spec)
+		return map[string]any{
+			"spec":     body.Spec,
+			"report":   rep,
+			"compiled": compiled,
+		}, nil
+	}))
+
 	mux.HandleFunc("GET /api/illustrations/{id}/art-struct/preview", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		mode := r.URL.Query().Get("mode")
 		if mode == "" {
