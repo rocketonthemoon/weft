@@ -1642,8 +1642,8 @@ func (a *App) historyDeps(p *Project) history.Deps {
 	d.BroadcastPatch = func(source string, ids []string, baseVersion int) {
 		a.SSE.BroadcastPatch(source, p.state, ids, baseVersion)
 	}
-	d.BroadcastPatchChanges = func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged bool) {
-		a.SSE.BroadcastPatchChanges(source, p.state, ids, baseVersion, rootCssChanged, componentsChanged)
+	d.BroadcastPatchChanges = func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged, iconsChanged bool) {
+		a.SSE.BroadcastPatchChanges(source, p.state, ids, baseVersion, rootCssChanged, componentsChanged, iconsChanged)
 	}
 	d.SendEvent = p.send
 	return d

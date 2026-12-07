@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -159,6 +160,47 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("DELETE /api/icons/{name}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		a := a.ProjectFrom(r.Context())
 		return a.DeleteIcon(r.Context(), r.PathValue("name"), who(r))
+	}))
+
+	// Icons panel: place a registered icon in a layer, as write_html's <icon name="…" /> does (one undo step).
+	mux.HandleFunc("POST /api/icons/{name}/instances", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a := a.ProjectFrom(r.Context())
+		name := r.PathValue("name")
+		if !model.IconNameRe.MatchString(name) {
+			return nil, model.NewHttpError(400, "Invalid icon name")
+		}
+		var body struct {
+			ParentID string   `json:"parentId"`
+			Left     *float64 `json:"left"`
+			Top      *float64 `json:"top"`
+			Size     float64  `json:"size"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		if body.ParentID == "" {
+			return nil, model.NewHttpError(400, "parentId is required")
+		}
+		size := body.Size
+		if size <= 0 || size > 2048 {
+			size = 24
+		}
+		style := fmt.Sprintf("width:%gpx;height:%gpx", size, size)
+		if body.Left != nil && body.Top != nil {
+			style = fmt.Sprintf("position:absolute;left:%gpx;top:%gpx;", *body.Left, *body.Top) + style
+		}
+		res, err := a.WriteHTML(r.Context(), app.WriteHTMLOpts{
+			HTML:     fmt.Sprintf(`<icon name="%s" style="%s" />`, name, style),
+			ParentID: body.ParentID,
+		}, who(r))
+		if err != nil {
+			return nil, err
+		}
+		if len(res.Created) == 0 {
+			msg := fmt.Sprintf(`Icon "%s" isn't registered`, name)
+			return nil, model.NewHttpError(404, msg)
+		}
+		return res, nil
 	}))
 
 	mux.HandleFunc("GET /api/tokens", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {

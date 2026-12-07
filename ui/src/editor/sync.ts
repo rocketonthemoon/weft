@@ -1,11 +1,12 @@
 // Live sync and the right panel: the SSE connection (state patches, history, projects, presence, comments,
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
+import { addIconFiles, deleteIcon, exportTokens, iconsModel, importStylesFrom, importTokensFile, insertIcon, otherProjects } from "./designsystem.ts";
 import { componentsModel, createComponentFromSelection, deleteComponent, detachInstance, insertComponent, selectInstances } from "./components.ts";
 import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
+import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
@@ -142,7 +143,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           if (n) nextNodes[id] = n;
           else delete nextNodes[id];
         }
-        applyState(p.source, { ...ed.S, nodes: nextNodes, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
+        applyState(p.source, { ...ed.S, nodes: nextNodes, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: "components" in p ? p.components || {} : ed.S.components, icons: "icons" in p ? p.icons || {} : ed.S.icons });
       });
       break;
     case "history":
@@ -513,6 +514,16 @@ export function weftBridge() {
     renameLayer: (id: string, name: string) => renameLayer(id, name),
     canNestIn: (dragId: string | null, targetId: string) => canNestIn(dragId, targetId),
     dropLayer: (id: string, targetId: string, zone: string | null) => dropLayer(id, targetId, zone),
+    selectedIds: () => selectedIds(),
+    // Page panel: icons, design tokens, styles from another project (../editor/designsystem.ts)
+    iconsModel: () => iconsModel(),
+    addIconFiles: (files: FileList | File[]) => addIconFiles(files),
+    insertIcon: (name: string) => insertIcon(name),
+    deleteIcon: (name: string) => deleteIcon(name),
+    exportTokens: () => exportTokens(),
+    importTokensFile: (file: File) => importTokensFile(file),
+    otherProjects: () => otherProjects(),
+    importStylesFrom: (id: string, varsOnly?: boolean) => importStylesFrom(id, varsOnly),
     // Components tab (ComponentsPanel.svelte) and the instance section of the inspector
     components: () => componentsModel(),
     createComponent: () => createComponentFromSelection(),
