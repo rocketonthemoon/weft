@@ -450,7 +450,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   }
 
   // 7. Dashboard: Grid/List switch, Search + Escape clear, New project modal, Delete modal
-  await cdp.evalJs(`document.getElementById("dash-btn").click()`);
+  await cdp.evalJs(`document.getElementById("tab-home").click()`);
   await sleep(150);
   assert.equal(await cdp.evalJs(`document.getElementById("dashboard").hidden`), false);
   await cdp.evalJs(`document.querySelector('[data-dash-view="list"]').click()`);
@@ -471,7 +471,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   })`);
   assert.equal(await cdp.evalJs(`document.getElementById("project-name").textContent`), "Second Light Project");
 
-  await cdp.evalJs(`document.getElementById("dash-btn").click()`);
+  await cdp.evalJs(`document.getElementById("tab-home").click()`);
   await sleep(150);
   const bgStyle = await cdp.evalJs(`(() => {
     const ds = document.getElementById("dash-search");
