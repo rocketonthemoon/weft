@@ -766,6 +766,28 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await patchNode({ filter: null });
   });
 
+  await t.test("inspector: Selection colors group a colour across the layers inside and change it in one step", async () => {
+    const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    const card = await post({ parentId: board, name: "Palette", tag: "div", styles: { width: 120, height: 80, backgroundColor: "#ffffff" } });
+    const label = await post({ parentId: card.id, name: "Label", tag: "span", text: "Hi", styles: { color: "white", border: "1px solid red" } });
+    const chip = await post({ parentId: card.id, name: "Chip", tag: "div", styles: { boxShadow: "0 1px 2px #FF0000", backgroundImage: "linear-gradient(red, #00f)" } });
+    const st = async (id) => (await nodeBy((n) => n.id === id)).styles;
+    const q = (sel) => `#inspector [data-section="node-selection-colors"] ${sel}`;
+    await pick(card.id);
+    // #ffffff and white are one colour; #FF0000 and red (in a border, a shadow and a gradient) another.
+    await waitFor(() => ui.evalJs(`[...document.querySelectorAll(${JSON.stringify(q("[data-sel-color]"))})].map((e) => e.dataset.selColor).join(" ") === "#ff0000 #ffffff #0000ff"`), "grouped colours, most used first");
+    await ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q('[data-sel-color="#ff0000"] .fx-color-fld input[data-mono]'))}); el.focus(); el.value = "#16a34a"; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    await waitFor(async () => (await st(label.id)).border === "1px solid #16a34a" && (await st(chip.id)).boxShadow === "0 1px 2px #16a34a" && (await st(chip.id)).backgroundImage === "linear-gradient(#16a34a, #00f)", "changed everywhere, the rest kept");
+    assert.equal((await st(label.id)).color, "white", "other colours untouched");
+    await ui.key("z", 2);
+    await waitFor(async () => (await st(label.id)).border === "1px solid red" && (await st(chip.id)).boxShadow === "0 1px 2px #FF0000", "one undo restores every layer");
+    // The target button selects the layers using that colour.
+    await settle();
+    await ui.evalJs(`(document.querySelector(${JSON.stringify(q('[data-sel-color="#ffffff"] .sel-color-pick'))}).click(), true)`);
+    await waitFor(() => ui.evalJs(`document.querySelector("#inspector")?.textContent.includes("2 layers selected")`), "both layers using white selected");
+    await fetch(`${B}/api/nodes/${card.id}`, { method: "DELETE" });
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });
