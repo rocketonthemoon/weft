@@ -173,6 +173,42 @@ func TestToolsListMetadataAndStrictValidation(t *testing.T) {
 		if schemaMap["type"] != "object" {
 			t.Fatalf("tool %s schema type=%v, want object", tool.Name, schemaMap["type"])
 		}
+		var checkSchema func(path string, v any)
+		checkSchema = func(path string, v any) {
+			switch n := v.(type) {
+			case map[string]any:
+				if typ, has := n["type"]; has {
+					if _, ok := typ.(string); !ok {
+						t.Fatalf("tool %s %s has non-string type %T (%v)", tool.Name, path, typ, typ)
+					}
+				}
+				if typStr, _ := n["type"].(string); typStr == "object" {
+					if props, ok := n["properties"].(map[string]any); ok {
+						for k, pv := range props {
+							pm, ok := pv.(map[string]any)
+							if !ok {
+								t.Fatalf("tool %s %s.properties.%s is %T, want object", tool.Name, path, k, pv)
+							}
+							_, hasType := pm["type"]
+							_, hasOneOf := pm["oneOf"]
+							_, hasAnyOf := pm["anyOf"]
+							if !hasType && !hasOneOf && !hasAnyOf {
+								t.Fatalf("tool %s %s.properties.%s lacks type/oneOf/anyOf", tool.Name, path, k)
+							}
+						}
+					}
+				}
+				for k, cv := range n {
+					checkSchema(path+"."+k, cv)
+				}
+			case []any:
+				for i, item := range n {
+					checkSchema(path+"[]", item)
+					_ = i
+				}
+			}
+		}
+		checkSchema("$", schemaMap)
 	}
 	slices.Sort(gotNames)
 	if !reflect.DeepEqual(gotNames, expectedTools) {
