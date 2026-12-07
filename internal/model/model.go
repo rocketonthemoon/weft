@@ -32,16 +32,32 @@ var (
 		"h1": {}, "h2": {}, "h3": {}, "h4": {}, "h5": {}, "h6": {}, "p": {}, "span": {}, "strong": {}, "em": {}, "small": {}, "label": {},
 		"a": {}, "button": {}, "img": {}, "ul": {}, "ol": {}, "li": {}, "figure": {}, "figcaption": {}, "hr": {}, "br": {},
 		"svg": {}, "g": {}, "path": {}, "circle": {}, "rect": {}, "ellipse": {}, "line": {}, "polyline": {}, "polygon": {},
+		"defs": {}, "linearGradient": {}, "radialGradient": {}, "stop": {}, "filter": {}, "feGaussianBlur": {}, "clipPath": {}, "mask": {},
 	}
-	SVGTags  = map[string]struct{}{"svg": {}, "g": {}, "path": {}, "circle": {}, "rect": {}, "ellipse": {}, "line": {}, "polyline": {}, "polygon": {}}
+	SVGTags = map[string]struct{}{
+		"svg": {}, "g": {}, "path": {}, "circle": {}, "rect": {}, "ellipse": {}, "line": {}, "polyline": {}, "polygon": {},
+		"defs": {}, "linearGradient": {}, "radialGradient": {}, "stop": {}, "filter": {}, "feGaussianBlur": {}, "clipPath": {}, "mask": {},
+	}
+	svgCanonicalTags = map[string]string{
+		"lineargradient": "linearGradient",
+		"radialgradient": "radialGradient",
+		"fegaussianblur": "feGaussianBlur",
+		"clippath":       "clipPath",
+	}
 	VoidTags = map[string]struct{}{"img": {}, "hr": {}, "br": {}}
 
 	SVGAttrs = map[string]struct{}{
-		"viewBox": {}, "aria-hidden": {}, "width": {}, "height": {}, "d": {}, "fill": {}, "fill-opacity": {}, "fill-rule": {}, "clip-rule": {}, "stroke": {}, "stroke-width": {},
+		"id": {}, "viewBox": {}, "aria-hidden": {}, "width": {}, "height": {}, "d": {}, "fill": {}, "fill-opacity": {}, "fill-rule": {}, "clip-rule": {}, "stroke": {}, "stroke-width": {},
 		"stroke-opacity": {}, "stroke-linecap": {}, "stroke-linejoin": {}, "stroke-dasharray": {}, "stroke-dashoffset": {}, "stroke-miterlimit": {}, "vector-effect": {}, "shape-rendering": {}, "paint-order": {},
 		"opacity": {}, "transform": {},
-		"cx": {}, "cy": {}, "r": {}, "rx": {}, "ry": {}, "x": {}, "y": {}, "x1": {}, "y1": {}, "x2": {}, "y2": {}, "points": {}, "preserveAspectRatio": {},
+		"cx": {}, "cy": {}, "r": {}, "rx": {}, "ry": {}, "x": {}, "y": {}, "x1": {}, "y1": {}, "x2": {}, "y2": {}, "fx": {}, "fy": {}, "fr": {}, "points": {}, "preserveAspectRatio": {},
+		"gradientUnits": {}, "gradientTransform": {}, "spreadMethod": {}, "offset": {}, "stop-color": {}, "stop-opacity": {},
+		"stdDeviation": {}, "in": {}, "result": {}, "filterUnits": {}, "clipPathUnits": {}, "maskUnits": {}, "maskContentUnits": {},
+		"filter": {}, "clip-path": {}, "mask": {},
 		"data-bool": {}, "data-bool-role": {},
+	}
+	svgURLRefAttrs = map[string]struct{}{
+		"fill": {}, "stroke": {}, "filter": {}, "clip-path": {}, "mask": {},
 	}
 	Unitless = map[string]struct{}{
 		"opacity": {}, "zIndex": {}, "flexGrow": {}, "flexShrink": {}, "fontWeight": {}, "lineHeight": {}, "order": {}, "aspectRatio": {},
@@ -55,6 +71,7 @@ var (
 
 	reSafeSVGValue    = regexp.MustCompile(`^[A-Za-z0-9_\s.,#%()+-]*$`)
 	reUnsafeSVG       = regexp.MustCompile(`(?i)javascript|url\s*\(`)
+	reSafeLocalURLRef = regexp.MustCompile(`(?i)^url\(\s*#[A-Za-z0-9_-]{1,64}\s*\)$`)
 	reSafeURL         = regexp.MustCompile(`(?i)^(?:https?://(?:\[[^\s\]]+\]|[^\s:/?#]+)(?::\d{1,5})?(?:[/?#][^\s]*)?|data:image/(?:png|jpe?g|gif|webp|svg\+xml);[^\s]+|/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|#[A-Za-z0-9_./-]*|\.{0,2}/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|[A-Za-z0-9][A-Za-z0-9._~%/]*)$`)
 	reUnsafeURLPrefix = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:|^[a-z]+:|^[.][.]`)
 	reTokenList       = regexp.MustCompile(`^[a-z]+(?: [a-z]+)*$`)
@@ -88,9 +105,10 @@ var htmlAttrs = map[string]attrRule{
 	"title":    {text: true},
 	"role":     {re: reTokenList},
 	"type":     {tags: []string{"button"}, values: []string{"button", "submit", "reset"}},
-	"target":   {tags: []string{"a"}, values: []string{"_blank", "_self"}},
-	"rel":      {tags: []string{"a"}, re: reTokenList},
-	"tabindex": {re: reTabIndex},
+	"target":     {tags: []string{"a"}, values: []string{"_blank", "_self"}},
+	"rel":        {tags: []string{"a"}, re: reTokenList},
+	"tabindex":   {re: reTabIndex},
+	"data-paint": {tags: []string{"img"}, values: []string{"1"}},
 }
 
 var ariaRule = attrRule{text: true}
@@ -148,9 +166,18 @@ func NewID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// NormalizeSVGTag restores canonical camelCase for SVG elements (e.g. linearGradient).
+func NormalizeSVGTag(tag string) string {
+	low := strings.ToLower(strings.TrimSpace(tag))
+	if canon, ok := svgCanonicalTags[low]; ok {
+		return canon
+	}
+	return low
+}
+
 // CleanTag validates and normalizes an HTML/SVG tag name. Empty defaults to "div".
 func CleanTag(tag string) (string, error) {
-	t := strings.ToLower(tag)
+	t := NormalizeSVGTag(tag)
 	if t == "" {
 		t = "div"
 	}
@@ -271,6 +298,21 @@ func MergeAttrsOrdered(base types.StyleMap, baseOrder []string, patch map[string
 		if isSVG {
 			if _, ok := SVGAttrs[key]; !ok {
 				return nil, nil, NewHttpError(400, fmt.Sprintf(`SVG attribute "%s" is not supported`, key))
+			}
+			if key == "id" {
+				if !IDRe.MatchString(v) {
+					return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
+				}
+				out[key] = v
+				continue
+			}
+			if _, canRef := svgURLRefAttrs[key]; canRef && strings.Contains(strings.ToLower(v), "url") {
+				trimmed := strings.TrimSpace(v)
+				if !reSafeLocalURLRef.MatchString(trimmed) {
+					return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
+				}
+				out[key] = trimmed
+				continue
 			}
 			if !reSafeSVGValue.MatchString(v) || reUnsafeSVG.MatchString(v) {
 				return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
@@ -1506,7 +1548,7 @@ func SanitizeSvgSpecNode(spec map[string]any, label string) (types.IconNode, err
 		return types.IconNode{}, NewHttpError(400, fmt.Sprintf("%s: icon markup can only contain SVG elements (got <>)", label))
 	}
 	tagRaw, _ := asString(spec["tag"])
-	tag := strings.ToLower(tagRaw)
+	tag := NormalizeSVGTag(tagRaw)
 	if _, ok := SVGTags[tag]; !ok {
 		return types.IconNode{}, NewHttpError(400, fmt.Sprintf("%s: icon markup can only contain SVG elements (got <%s>)", label, tag))
 	}

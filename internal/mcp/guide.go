@@ -108,13 +108,13 @@ hard to fix: write_html warns when a call is that big.
 - class="card primary" applies shared classes from the root CSS (undefined ones are dropped with a warning).
   style="" holds the layer's own styles. id / <style> / scripts are ignored; put shared CSS in update_root_css.
 - Allowed tags: div section header footer nav main article aside h1–h6 p span strong em small label a button img ul ol li
-  figure figcaption hr br, plus svg g path circle rect ellipse line polyline polygon. Others are mapped: b→strong, i→em
+  figure figcaption hr br, plus svg g path circle rect ellipse line polyline polygon defs linearGradient radialGradient stop filter feGaussianBlur clipPath mask. Others are mapped: b→strong, i→em
   quietly; table/form/input→div with a warning.
-- Nesting: SVG shapes only inside <svg>/<g>; no HTML inside SVG; nothing inside <img>/<hr>/<br>; artboards stay at
+- Nesting: SVG shapes only inside <svg>/<g>/<defs>/<clipPath>/<mask> (<stop> inside gradients, <feGaussianBlur> inside <filter>); no HTML inside SVG; nothing inside <img>/<hr>/<br>; artboards stay at
   the top level. A misplaced top-level element fails the call; a misplaced nested one is skipped with a warning.
 - Name layers with data-name="Card". Text-only elements become text layers; mixed text becomes span layers.
 - Reusable components: create_component({ name, html|nodeId }), instantiate_component / <div data-component="nf-card"> with data-slot="..." overrides, and update_component to propagate changes across every artboard.
-- SVG: presentation attributes only (viewBox, d, fill, stroke, stroke-width, cx, cy, r, …). No url() or href.
+- SVG: presentation attributes (viewBox, d, fill, stroke, stroke-width, cx, cy, r, …) plus local fragment references url(#id) on fill, stroke, filter, clip-path, mask for <defs> gradients/filters/masks. No external url() or href.
   For repeated icons, register them once with register_icons and reference <icon name="nf-n" /> in write_html (exported HTML deduplicates repeated icons with <symbol>/<use>).
 - Images: <img src="https://…" alt="…"> or an uploaded asset URL from list_assets / upload_asset / POST <canvas>/api/assets (upload generated/local files via ` + "`curl -sS -F \"file=@/path/to/img.jpg\" <canvas>/api/assets`" + `, never base64).
 - Attributes: src / href / alt, title, role, aria-* (plain text, no < >, max 200 chars), tabindex (-999…999), type on <button> (button | submit | reset), target (_blank | _self) and rel on <a>. aria-label also names the layer when there is no data-name. Event handlers (on*) are dropped with a warning; id, style and data-* are dropped.

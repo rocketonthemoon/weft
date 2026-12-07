@@ -62,7 +62,7 @@ func TestHTMLToSpecsLayoutAliasesSVGAndMixedText(t *testing.T) {
 	}
 
 	svg := root.Children[1]
-	if svg.Tag != "svg" || svg.Attrs["viewBox"] != "0 0 24 24" || len(svg.Children) != 1 || svg.Children[0].Tag != "g" {
+	if svg.Tag != "svg" || svg.Attrs["viewBox"] != "0 0 24 24" || len(svg.Children) != 1 || svg.Children[0].Tag != "defs" {
 		t.Fatalf("unexpected svg: %+v", svg)
 	}
 

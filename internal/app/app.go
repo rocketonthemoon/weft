@@ -28,6 +28,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/export"
 	"github.com/rocketonthemoon/weft/internal/fonts"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/illustrations"
 	"github.com/rocketonthemoon/weft/internal/linked"
 	"github.com/rocketonthemoon/weft/internal/model"
 	"github.com/rocketonthemoon/weft/internal/presence"
@@ -84,10 +85,11 @@ type App struct {
 	wsLock       *wslock.Lock // held from Start to Shutdown: one process per workspace folder
 	allowedHosts map[string]struct{}
 
-	SSE      *SSEHub
-	Fonts    *fonts.FontLibrary
-	Assets   *assets.AssetLibrary
-	Projects *projects.Store
+	SSE           *SSEHub
+	Fonts         *fonts.FontLibrary
+	Assets        *assets.AssetLibrary
+	Illustrations *illustrations.Store
+	Projects      *projects.Store
 	Renderer *renderer.Renderer
 
 	fontsRev  atomic.Int64
@@ -187,10 +189,11 @@ func New(cfg Config) (*App, error) {
 	a := &App{
 		cfg:          cfg,
 		allowedHosts: allowed,
-		SSE:          NewSSEHub(cfg.OnEvent),
-		Fonts:        fonts.NewLibrary(filepath.Join(cfg.DataDir, "fonts")),
-		Assets:       assets.NewLibrary(filepath.Join(cfg.DataDir, "assets")),
-		open:         map[string]*Project{},
+		SSE:           NewSSEHub(cfg.OnEvent),
+		Fonts:         fonts.NewLibrary(filepath.Join(cfg.DataDir, "fonts")),
+		Assets:        assets.NewLibrary(filepath.Join(cfg.DataDir, "assets")),
+		Illustrations: illustrations.NewStore(filepath.Join(cfg.DataDir, "illustrations")),
+		open:          map[string]*Project{},
 		closedUndo:   map[string]history.UndoStash{},
 	}
 
@@ -368,6 +371,9 @@ func (a *App) Start(ctx context.Context) (err error) {
 		return err
 	}
 	if err := a.Assets.Load(); err != nil {
+		return err
+	}
+	if err := a.Illustrations.Load(); err != nil {
 		return err
 	}
 	if err = a.Projects.LoadWorkspace(ctx); err != nil {

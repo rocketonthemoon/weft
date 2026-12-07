@@ -13,8 +13,8 @@ import type { Layer, RootCss } from "../lib/types.ts";
 export { dashModal, closeDashModal, openDashModal };
 export type PreviewData = { rootIds: string[], nodes: Record<string, Layer>, rootCss?: RootCss };
 
-export type DashTab = "projects" | "activity";
-export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashActivityEl = $("#dash-activity"), dashMenu = $("#dash-menu");
+export type DashTab = "projects" | "activity" | "playground" | "illustrations";
+export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashActivityEl = $("#dash-activity"), dashPlaygroundEl = $("#dash-playground"), dashIllustrationsEl = $("#dash-illustrations"), dashMenu = $("#dash-menu");
 let dashQuery = "", dashSort = "updated", dashView = migrateLSKey("weft:dash-view", "paper-lite:dash-view") || "grid", dashTab: DashTab = "projects";
 const dashPreviews: Map<string, { key: string, data: PreviewData }> = new Map();
 
@@ -25,17 +25,19 @@ export function clearDashPreviews() {
 const applyDashViewSeg = () => (document.querySelectorAll("[data-dash-view]") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
 
 function applyDashTab() {
-  const isActivity = dashTab === "activity";
-  (document.querySelectorAll("[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => {
+  const isProjects = dashTab === "projects";
+  (document.querySelectorAll(".dash-nav-item[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => {
     const on = b.dataset.dashTab === dashTab;
     b.classList.toggle("on", on);
     if (on) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
-  dashContent.hidden = isActivity;
-  dashActivityEl.hidden = !isActivity;
-  $("#dash-sort-wrap").hidden = isActivity;
-  $("#dash-view-seg").hidden = isActivity;
+  dashContent.hidden = dashTab !== "projects";
+  dashActivityEl.hidden = dashTab !== "activity";
+  dashPlaygroundEl.hidden = dashTab !== "playground";
+  dashIllustrationsEl.hidden = dashTab !== "illustrations";
+  $("#dash-sort-wrap").hidden = !isProjects;
+  $("#dash-view-seg").hidden = !isProjects;
 }
 
 export function setDashTab(tab: DashTab) {
@@ -161,6 +163,12 @@ export function renderDashboard() {
   updateActivityNav();
   if (dashTab === "activity") {
     $("#dash-heading").textContent = "Agent activity";
+  } else if (dashTab === "playground") {
+    $("#dash-heading").textContent = "Illustrations Playground";
+    $("#dash-summary").textContent = "Dedicated painting & vector studio";
+  } else if (dashTab === "illustrations") {
+    $("#dash-heading").textContent = "Illustration Store";
+    $("#dash-summary").textContent = "Reusable illustrations for your websites";
   } else {
     const totalLayers = projects.reduce((a, p) => a + (p.layers || 0), 0);
     const list = sortedProjects();
@@ -281,9 +289,9 @@ export function setup() {
   applyDashViewSeg();
 
   $("#dash-back").addEventListener("click", () => openDashboard(false));
-  (document.querySelectorAll("[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
+  (document.querySelectorAll(".dash-nav-item[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
     const tab = b.dataset.dashTab;
-    if (tab === "projects" || tab === "activity") setDashTab(tab);
+    if (tab === "projects" || tab === "activity" || tab === "playground" || tab === "illustrations") setDashTab(tab);
   }));
   $("#dash-search").addEventListener("input", (e) => {
     dashQuery = (e.target as HTMLInputElement).value;

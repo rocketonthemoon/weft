@@ -18,6 +18,7 @@ func NewHandler(a *app.App) http.Handler {
 	registerCanvasRoutes(mux, a)
 	registerHistoryRoutes(mux, a)
 	registerProjectRoutes(mux, a)
+	registerIllustrationRoutes(mux, a)
 
 	staticFS := a.StaticFS()
 	if staticFS != nil {

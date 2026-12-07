@@ -137,8 +137,8 @@ func TestMergeAttrs(t *testing.T) {
 	if _, err := MergeAttrs(nil, map[string]any{"href": "#bad"}, "svg"); err == nil {
 		t.Fatalf("expected error for href on svg")
 	}
-	if _, err := MergeAttrs(nil, map[string]any{"fill": "url(#grad)"}, "path"); err == nil {
-		t.Fatalf("expected error for url() in SVG fill")
+	if _, err := MergeAttrs(nil, map[string]any{"fill": "url(https://evil.dev/x#grad)"}, "path"); err == nil {
+		t.Fatalf("expected error for external url() in SVG fill")
 	}
 
 	// Semantic attributes and target="_blank" noopener enforcement.
@@ -360,5 +360,39 @@ func TestVectorSVGAttrs(t *testing.T) {
 	}
 	if got["vector-effect"] != "non-scaling-stroke" || got["stroke-dashoffset"] != "4" || got["data-bool"] != "union" {
 		t.Fatalf("unexpected vector attrs: %+v", got)
+	}
+}
+
+func TestPainterlySVGAndSafeURLRefs(t *testing.T) {
+	if tag, err := CleanTag("linearGradient"); err != nil || tag != "linearGradient" {
+		t.Fatalf("CleanTag(linearGradient) = %q, %v", tag, err)
+	}
+	if tag, err := CleanTag("feGaussianBlur"); err != nil || tag != "feGaussianBlur" {
+		t.Fatalf("CleanTag(feGaussianBlur) = %q, %v", tag, err)
+	}
+	attrs, err := MergeAttrs(nil, map[string]any{
+		"fill":      "url(#skin-grad)",
+		"filter":    "url(#sfumato-blur)",
+		"clip-path": "url(#face-clip)",
+	}, "path")
+	if err != nil {
+		t.Fatalf("valid local url(#id) failed: %v", err)
+	}
+	if attrs["fill"] != "url(#skin-grad)" || attrs["filter"] != "url(#sfumato-blur)" {
+		t.Fatalf("unexpected attrs: %+v", attrs)
+	}
+	for _, bad := range []map[string]any{
+		{"fill": "url(https://evil.example/x.svg#g)"},
+		{"fill": "url(javascript:alert(1))"},
+		{"d": "url(#grad)"},
+		{"id": "bad id!"},
+	} {
+		if _, err := MergeAttrs(nil, bad, "path"); err == nil {
+			t.Fatalf("expected error for unsafe SVG attr %+v", bad)
+		}
+	}
+	stopAttrs, err := MergeAttrs(nil, map[string]any{"offset": "50%", "stop-color": "#c99672", "stop-opacity": "0.65"}, "stop")
+	if err != nil || stopAttrs["stop-color"] != "#c99672" {
+		t.Fatalf("stop attrs failed: %+v, %v", stopAttrs, err)
 	}
 }

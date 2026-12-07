@@ -1,0 +1,148 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/rocketonthemoon/weft/internal/app"
+	"github.com/rocketonthemoon/weft/internal/illustrations"
+	"github.com/rocketonthemoon/weft/internal/model"
+)
+
+type illustrationMetaResp struct {
+	illustrations.Meta
+	CompositeURL string `json:"compositeUrl,omitempty"`
+}
+
+func toMetaResp(publicURL string, m illustrations.Meta) illustrationMetaResp {
+	r := illustrationMetaResp{Meta: m}
+	if m.CompositeAsset != "" {
+		r.CompositeURL = publicURL + "/api/illustrations/" + m.ID + "/assets/" + m.CompositeAsset
+	}
+	return r
+}
+
+func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
+	publicURL := strings.TrimRight(a.Config().PublicURL, "/")
+
+	mux.HandleFunc("GET /api/illustrations", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		q := r.URL.Query()
+		list := a.Illustrations.List(q.Get("q"), q.Get("tag"))
+		out := make([]illustrationMetaResp, len(list))
+		for i, m := range list {
+			out[i] = toMetaResp(publicURL, m)
+		}
+		return out, nil
+	}))
+
+	mux.HandleFunc("GET /api/illustrations/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		item, err := a.Illustrations.Get(r.PathValue("id"))
+		if err != nil {
+			return nil, err
+		}
+		type layerResp struct {
+			illustrations.PlaygroundLayer
+			AssetURL string `json:"assetUrl,omitempty"`
+		}
+		layers := make([]layerResp, len(item.Layers))
+		for i, l := range item.Layers {
+			lr := layerResp{PlaygroundLayer: l}
+			if l.AssetFile != "" {
+				lr.AssetURL = publicURL + "/api/illustrations/" + item.ID + "/assets/" + l.AssetFile
+			}
+			layers[i] = lr
+		}
+		return struct {
+			illustrationMetaResp
+			SVGMarkup string      `json:"svgMarkup,omitempty"`
+			Layers    []layerResp `json:"layers"`
+		}{
+			illustrationMetaResp: toMetaResp(publicURL, item.Meta),
+			SVGMarkup:            item.SVGMarkup,
+			Layers:               layers,
+		}, nil
+	}))
+
+	mux.HandleFunc("POST /api/illustrations", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		raw, err := readLimitedBody(r, maxJSONBodyBytes, "Illustration payload too large")
+		if err != nil {
+			return nil, err
+		}
+		var in illustrations.SaveInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, model.NewHttpError(http.StatusBadRequest, "Invalid JSON body")
+		}
+		saved, err := a.Illustrations.Save(in)
+		if err != nil {
+			return nil, err
+		}
+		return toMetaResp(publicURL, saved.Meta), nil
+	}))
+
+	mux.HandleFunc("PATCH /api/illustrations/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			Name *string   `json:"name"`
+			Tags *[]string `json:"tags"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		meta, err := a.Illustrations.UpdateMeta(r.PathValue("id"), body.Name, body.Tags)
+		if err != nil {
+			return nil, err
+		}
+		return toMetaResp(publicURL, *meta), nil
+	}))
+
+	mux.HandleFunc("DELETE /api/illustrations/{id}", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		id := r.PathValue("id")
+		if err := a.Illustrations.Delete(id); err != nil {
+			return nil, err
+		}
+		return map[string]string{"deleted": id}, nil
+	}))
+
+	mux.HandleFunc("POST /api/illustrations/{id}/insert", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			ProjectID string `json:"projectId"`
+			ParentID  string `json:"parentId"`
+			MaxWidth  *int   `json:"maxWidth"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		proj := a.ProjectFrom(r.Context())
+		if pid := strings.TrimSpace(body.ProjectID); pid != "" && (proj == nil || pid != proj.ID()) {
+			opened, release, err := a.Use(pid)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			proj = opened
+		}
+		if proj == nil {
+			proj = a.Active()
+		}
+		if proj == nil {
+			return nil, model.NewHttpError(400, "No website project open to insert into")
+		}
+		return proj.InsertIllustration(r.Context(), r.PathValue("id"), body.ParentID, body.MaxWidth, who(r))
+	}))
+
+	mux.HandleFunc("GET /api/illustrations/{id}/assets/{file}", func(w http.ResponseWriter, r *http.Request) {
+		p, ok := a.Illustrations.AssetPath(r.PathValue("id"), r.PathValue("file"))
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if strings.HasSuffix(strings.ToLower(p), ".webp") {
+			setUntrustedFileHeaders(w, "image/webp", r.PathValue("file"))
+		} else {
+			setUntrustedFileHeaders(w, "image/png", r.PathValue("file"))
+		}
+		http.ServeFile(w, r, p)
+	})
+}

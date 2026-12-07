@@ -22,6 +22,8 @@
     }
     pane("layers-pane").hidden = tab !== "layers";
     pane("components").hidden = tab !== "components";
+    const illusPane = document.getElementById("illustrations-pane");
+    if (illusPane) illusPane.hidden = tab !== "illustrations";
     pane("add-artboard").hidden = tab !== "layers";
     shown = tab === "components";
     if (shown) refresh();

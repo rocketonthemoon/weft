@@ -104,6 +104,7 @@ export function setup() {
     if ((ed.activeThreadId || ed.draftCommentNodeId) && !commentThreadEl.contains(tgt(e))) closeCommentThread();
     if (ed.tool === "pen") { e.preventDefault(); return handlePenPointerDown(e, render); }
     if (ed.tool === "pencil") { e.preventDefault(); return startPencilDraw(e, render); }
+    if (ed.tool === "calligraphy") { e.preventDefault(); return startPencilDraw(e, render, { variableWidth: true }); }
     if (ed.vectorEdit) {
       e.preventDefault();
       if (handleVectorEditPointerDown(e)) return;

@@ -29,6 +29,7 @@ import {
   splitSubpaths,
 } from "../ui/src/editor/vector/path-codec.ts";
 import { fitCurves, rdpSimplify, simplifyPencilStroke } from "../ui/src/editor/vector/simplify.ts";
+import { buildVariableWidthSubpath, computeStrokePointsWithRadii } from "../ui/src/editor/vector/variable-stroke.ts";
 
 function approxEqual(a: number, b: number, tol = 1e-2, msg?: string) {
   assert.ok(Math.abs(a - b) <= tol, msg ?? `Expected ${a} to be within ${tol} of ${b}`);
@@ -329,4 +330,35 @@ test("boolean: union, subtract, intersect, difference on rects, Bezier circles, 
   assert.equal(booleanOp(leftR, r3, "union").length, 2, "Disjoint union preserves both loops");
   const multi = booleanOpMany([rA, rB, r3], "union");
   assert.equal(multi.length, 2, "Union of 2 overlapping + 1 disjoint yields 2 closed loops");
+});
+
+test("variable-stroke: stylus pressure and mouse velocity build closed cubic ribbon", () => {
+  // 1. Stylus pressure sample produces thicker middle than light start
+  const stylus = Array.from({ length: 16 }, (_, i) => ({
+    x: i * 8,
+    y: Math.sin(i * 0.4) * 12,
+    pressure: i < 4 ? 0.15 : i < 12 ? 0.95 : 0.2,
+    t: i * 12,
+    pointerType: "pen",
+  }));
+  const stylusRadii = computeStrokePointsWithRadii(stylus, { baseWidth: 16, taperEnds: false });
+  assert.equal(stylusRadii.length, 16);
+  assert.ok(stylusRadii[8].r > stylusRadii[0].r * 1.8, "middle high-pressure radius should exceed low-pressure start");
+
+  // 2. Mouse velocity + taper modulates width automatically without pressure
+  const mouse = Array.from({ length: 20 }, (_, i) => ({
+    x: i * 10,
+    y: i * 2,
+    pressure: 0.5,
+    t: i < 10 ? i * 40 : 400 + (i - 10) * 6,
+    pointerType: "mouse",
+  }));
+  const ribbon = buildVariableWidthSubpath(mouse, { baseWidth: 14 });
+  assert.ok(ribbon, "expected variable-width ribbon subpath");
+  assert.equal(ribbon.closed, true);
+  assert.ok(ribbon.points.length >= 6);
+  const d = serializePath([ribbon]);
+  assert.match(d, /C\s/, "ribbon should serialize with cubic Bezier segments");
+  const bb = getPathBounds([ribbon]);
+  assert.ok(bb.width > 180 && bb.height > 8);
 });

@@ -9,6 +9,8 @@ import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
+import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
+import { playgroundSession } from "../playground/session.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
 import { layerContextMenu, showMenu, type Menu } from "./contextmenu.ts";
 import { batchEdit, createNode, select, selectMany, setTool, shareSelection, toggleSelected } from "./selection.ts";
@@ -464,6 +466,8 @@ export function weftBridge() {
     // Selection colors (SelectionColors.svelte): change a colour across layers as one undo step; select its layers
     batchEdit: (ops: Record<string, unknown>[]) => batchEdit(ops),
     selectMany: (ids: string[]) => selectMany(ids),
+    setVectorGradient: (shapeId: string, kind: "solid" | "linear" | "radial", opts?: { color?: string; angle?: number; stops?: { color: string; offset: number; opacity: number }[] }) => applyVectorGradientFill(shapeId, kind, opts),
+    setVectorFeather: (shapeId: string, stdDeviation: number) => applyVectorFeather(shapeId, stdDeviation),
     h: { px, num, hex6, resolveVars, baseStylesOf, rulesUsing, kebabCss, fontStack, classableStyles, TAGS, TEXT_TAGS, VOID_TAGS, SVG_TAGS },
     // Inspector header (RightHead.svelte)
     rightHeadModel: () => rightHeadModel(),
@@ -563,6 +567,25 @@ export function weftBridge() {
     // Top bar Insert menu (TopTools.svelte): a drawing tool, or images from a file
     setTool: (tool: string) => setTool(tool),
     insertImage: () => pickAndAddImages(),
+    newPaintLayer: () => {
+      const S = ed.S;
+      if (!S) return;
+      const selNode = ed.sel ? S.nodes[ed.sel] : null;
+      const parentId = selNode && selNode.tag !== "img" && selNode.tag !== "svg"
+        ? selNode.id
+        : (S.nodes[S.rootId]?.children?.[0] || S.rootId);
+      void playgroundSession.openForWebsiteLayer({ nodeId: "", parentId, name: "Painting", width: 800, height: 800 });
+    },
+    editPainting: (nodeId: string) => {
+      const n = ed.S?.nodes[nodeId];
+      if (!n) return;
+      const w = parseInt(String(n.styles?.width || "800"), 10) || 800;
+      const h = parseInt(String(n.styles?.height || "800"), 10) || 800;
+      void playgroundSession.openForWebsiteLayer(
+        { nodeId: n.id, parentId: n.parentId || "", name: n.name, width: w, height: h },
+        n.attrs?.src || "",
+      );
+    },
     get tool() { return ed.tool; },
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons

@@ -186,6 +186,7 @@ export function setup() {
     if (e.shiftKey && (e.code === "Digit0" || e.key === ")" || e.key === "=")) return zoomCmd("100");
     if (e.shiftKey && k === "g") { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return; }
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
+    if (e.shiftKey && k === "b") { e.preventDefault(); return setTool("calligraphy"); }
     if (e.shiftKey && k === "x" && ed.sel && !ed.multi.length) {
       if (swapVectorFillStroke(ed.sel)) { e.preventDefault(); return; }
     }
@@ -201,10 +202,16 @@ export function setup() {
       if (k === "enter") { e.preventDefault(); void finishPenSession(render); return; }
       if (k === "escape") { e.preventDefault(); void finishPenSession(render).then(() => setTool("select")); return; }
       if (k === "backspace" || k === "delete") { e.preventDefault(); undoPenLastPoint(); return; }
-    } else if ((ed.tool === "pen" || ed.tool === "pencil" || ed.tool === "ellipse" || ed.tool === "line") && k === "escape") {
+    } else if ((ed.tool === "pen" || ed.tool === "pencil" || ed.tool === "calligraphy" || ed.tool === "ellipse" || ed.tool === "line") && k === "escape") {
       e.preventDefault();
       cancelPenSession();
       return setTool("select");
+    }
+    if (ed.tool === "calligraphy" && !e.ctrlKey && !e.metaKey && (e.key === "[" || e.key === "]")) {
+      e.preventDefault();
+      ed.brushStrokeWidth = Math.max(2, Math.min(64, ed.brushStrokeWidth + (e.key === "]" ? 2 : -2)));
+      toast(`Brush stroke width: ${ed.brushStrokeWidth}px`);
+      return;
     }
     if (ed.vectorEdit && handleVectorEditKeyDown(e)) return;
     const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", o: "ellipse", l: "line", p: "pen", b: "pencil", t: "text", c: "comment" };

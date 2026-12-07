@@ -159,8 +159,8 @@ export function buildCmdkEntries() {
     });
   });
 
-  const toolIcons: Record<string, string> = { select: CMDK_ICONS.select, hand: CMDK_ICONS.hand, frame: ICONS.frame, rect: CMDK_ICONS.rect, ellipse: CMDK_ICONS.ellipse, line: CMDK_ICONS.line, pen: CMDK_ICONS.pen, pencil: CMDK_ICONS.pencil, text: ICONS.text, comment: CMDK_ICONS.comment };
-  for (const [label, t, kbd] of [["Tool: Select", "select", "V"], ["Tool: Hand", "hand", "H"], ["Tool: Frame", "frame", "F"], ["Tool: Rectangle", "rect", "R"], ["Tool: Ellipse", "ellipse", "O"], ["Tool: Line", "line", "L"], ["Tool: Pen", "pen", "P"], ["Tool: Pencil", "pencil", "B"], ["Tool: Text", "text", "T"], ["Tool: Comment", "comment", "C"]]) {
+  const toolIcons: Record<string, string> = { select: CMDK_ICONS.select, hand: CMDK_ICONS.hand, frame: ICONS.frame, rect: CMDK_ICONS.rect, ellipse: CMDK_ICONS.ellipse, line: CMDK_ICONS.line, pen: CMDK_ICONS.pen, pencil: CMDK_ICONS.pencil, calligraphy: CMDK_ICONS.pencil, text: ICONS.text, comment: CMDK_ICONS.comment };
+  for (const [label, t, kbd] of [["Tool: Select", "select", "V"], ["Tool: Hand", "hand", "H"], ["Tool: Frame", "frame", "F"], ["Tool: Rectangle", "rect", "R"], ["Tool: Ellipse", "ellipse", "O"], ["Tool: Line", "line", "L"], ["Tool: Pen", "pen", "P"], ["Tool: Pencil", "pencil", "B"], ["Tool: Brush Stroke", "calligraphy", "Shift B"], ["Tool: Text", "text", "T"], ["Tool: Comment", "comment", "C"]]) {
     entries.push({ group: "Tools", icon: toolIcons[t], label, kbd: ed.tool === t ? `Active · ${kbd}` : kbd, isKbd: ed.tool !== t, run: () => setTool(t) });
   }
 

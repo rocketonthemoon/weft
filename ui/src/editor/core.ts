@@ -21,7 +21,8 @@ export function migrateLSKey(newKey: string, oldKey: string): string | null {
 }
 export const TEXT_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "strong", "em", "small", "label", "a", "button", "li", "figcaption"]);
 export const VOID_TAGS = new Set(["img", "hr", "br"]);
-export const SVG_TAGS = new Set(["svg", "g", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon"]);
+export const SVG_TAGS = new Set(["svg", "g", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon",
+  "defs", "linearGradient", "radialGradient", "stop", "filter", "feGaussianBlur", "clipPath", "mask"]);
 export const SVG_NS = "http://www.w3.org/2000/svg";
 export const TAGS = ["div", "section", "header", "footer", "nav", "main", "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "p", "span",
   "strong", "em", "small", "label", "a", "button", "img", "ul", "ol", "li", "figure", "figcaption", "hr", "br",
