@@ -2,6 +2,7 @@ package artstruct
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -14,17 +15,20 @@ import (
 	"strings"
 )
 
-// TraceOptions configures pixel-to-art-struct contour extraction.
+// TraceOptions configures pixel-to-art-struct contour extraction in mono or multi-color vector mode.
 type TraceOptions struct {
-	Name       string  `json:"name,omitempty"`
-	Width      int     `json:"width,omitempty"`
-	Height     int     `json:"height,omitempty"`
-	Threshold  int     `json:"threshold,omitempty"`  // luminance cutoff 1..254 (default 140)
-	SimplifyPx float64 `json:"simplifyPx,omitempty"` // RDP tolerance in source pixels (default 0.55)
-	MinAreaPx  float64 `json:"minAreaPx,omitempty"`  // minimum loop shoelace area in px^2 (default 1.2)
-	MaxPaths   int     `json:"maxPaths,omitempty"`   // cap on kept contour loops (default 1200)
-	InkColor   string  `json:"inkColor,omitempty"`   // hex fill for traced ink (default "#111111")
-	PaperColor string  `json:"paperColor,omitempty"` // hex background (default "#ffffff")
+	Name        string  `json:"name,omitempty"`
+	Mode        string  `json:"mode,omitempty"`        // "mono" (default) | "color"
+	Colors      int     `json:"colors,omitempty"`      // quantized flat palette count in color mode (2..12, default 6)
+	Transparent bool    `json:"transparent,omitempty"` // omit paper rect and use transparent SVG background
+	Width       int     `json:"width,omitempty"`
+	Height      int     `json:"height,omitempty"`
+	Threshold   int     `json:"threshold,omitempty"`  // luminance cutoff 1..254 (default 140)
+	SimplifyPx  float64 `json:"simplifyPx,omitempty"` // RDP tolerance in source pixels (default 0.55)
+	MinAreaPx   float64 `json:"minAreaPx,omitempty"`  // minimum loop shoelace area in px^2 (default 1.2)
+	MaxPaths    int     `json:"maxPaths,omitempty"`   // cap on kept contour loops per layer (default 1200)
+	InkColor    string  `json:"inkColor,omitempty"`   // hex fill for traced mono ink (default "#111111")
+	PaperColor  string  `json:"paperColor,omitempty"` // hex background (default "#ffffff")
 }
 
 type pxPt struct {
@@ -49,9 +53,19 @@ type contourLoop struct {
 	Root    int
 }
 
-// TraceImageToSpec extracts pixel-accurate ink contours from a raster image
-// (PNG, JPEG, or GIF) using sub-pixel Marching Squares and builds a validated
-// editorial-ink art-struct/1.0 Spec with fill-rule="evenodd" SVG path nodes.
+type rootComponent struct {
+	rootIdx int
+	indices []int
+	minX    float64
+	minY    float64
+	maxX    float64
+	maxY    float64
+	area    float64
+}
+
+// TraceImageToSpec extracts pixel-accurate SVG contours from a raster image (PNG, JPEG, or GIF)
+// using sub-pixel Marching Squares into a validated art-struct/1.0 vector Spec.
+// Supports "mono" (editorial-ink) and "color" (editorial-color quantized palette + ink contours).
 func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 	if len(imgBytes) == 0 {
 		return nil, fmt.Errorf("empty image payload")
@@ -80,39 +94,595 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		outW = int(math.Round(float64(outW) * scale))
 		outH = int(math.Round(float64(outH) * scale))
 	}
+
 	thresh := opts.Threshold
 	if thresh <= 0 || thresh >= 255 {
 		thresh = 140
 	}
-	simplifyPx := opts.SimplifyPx
-	if simplifyPx <= 0 {
-		simplifyPx = 0.55
+	if opts.SimplifyPx <= 0 {
+		opts.SimplifyPx = 0.55
 	}
-	minAreaPx := opts.MinAreaPx
-	if minAreaPx <= 0 {
-		minAreaPx = 1.2
+	if opts.MinAreaPx <= 0 {
+		opts.MinAreaPx = 1.2
 	}
-	maxPaths := opts.MaxPaths
-	if maxPaths <= 0 {
-		maxPaths = 1200
+	if opts.MaxPaths <= 0 {
+		opts.MaxPaths = 1200
 	}
 	inkColor := strings.TrimSpace(opts.InkColor)
 	if inkColor == "" {
 		inkColor = "#111111"
 	}
 	paperColor := strings.TrimSpace(opts.PaperColor)
-	if paperColor == "" {
+	if opts.Transparent || strings.EqualFold(paperColor, "transparent") {
+		paperColor = "transparent"
+	} else if paperColor == "" {
 		paperColor = "#ffffff"
 	}
-	name := strings.TrimSpace(opts.Name)
-	if name == "" {
-		name = "Traced Ink Illustration"
+
+	if strings.EqualFold(strings.TrimSpace(opts.Mode), "color") {
+		return traceColorImageToSpec(img, w, h, outW, outH, thresh, inkColor, paperColor, opts)
+	}
+	return traceMonoImageToSpec(img, w, h, outW, outH, thresh, inkColor, paperColor, opts)
+}
+
+func traceMonoImageToSpec(img image.Image, w, h, outW, outH, thresh int, inkColor, paperColor string, opts TraceOptions) (*Spec, error) {
+	b := img.Bounds()
+	gw, gh := w+2, h+2
+	lum := makeWhitePaddedField(gw, gh)
+	for py := 0; py < h; py++ {
+		for px := 0; px < w; px++ {
+			nc := color.NRGBAModel.Convert(img.At(b.Min.X+px, b.Min.Y+py)).(color.NRGBA)
+			lum[py+1][px+1] = compositedLum(nc)
+		}
 	}
 
-	// Build a (w+2) x (h+2) luminance field padded with white paper (255)
-	// so every dark contour touching image edges closes cleanly.
-	gw := w + 2
-	gh := h + 2
+	loops, rootOrder := extractContoursFromField(lum, w, h, float64(thresh), opts.SimplifyPx, opts.MinAreaPx, opts.MaxPaths)
+	if len(loops) == 0 {
+		return nil, fmt.Errorf("no dark ink contours found below luminance threshold %d", thresh)
+	}
+
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		name = "Editorial Ink Vector"
+	}
+
+	totalDarkArea := 0.0
+	for _, c := range rootOrder {
+		totalDarkArea += c.area
+	}
+	var primaryIndices, upperIndices, midIndices, lowerIndices []int
+	primaryAreaCutoff := rootOrder[0].area * 0.25
+	if totalDarkArea > 0 && rootOrder[0].area < totalDarkArea*0.35 {
+		primaryAreaCutoff = rootOrder[0].area * 0.15
+	}
+	for idx, c := range rootOrder {
+		if idx == 0 || c.area >= primaryAreaCutoff {
+			primaryIndices = append(primaryIndices, c.indices...)
+			continue
+		}
+		cyNorm := ((c.minY + c.maxY) * 0.5) / float64(h)
+		if cyNorm < 0.44 {
+			upperIndices = append(upperIndices, c.indices...)
+		} else if cyNorm < 0.72 {
+			midIndices = append(midIndices, c.indices...)
+		} else {
+			lowerIndices = append(lowerIndices, c.indices...)
+		}
+	}
+
+	actors := make([]MassNode, 0, 4)
+	climaxID := "ink-primary"
+	if n := buildPathNodeFromLoops("ink-primary", "Primary Ink Linework", "plane-ink", inkColor, 10, 0.98, w, h, loops, primaryIndices); n != nil {
+		n.Landmarks = map[string]Pt2{
+			"top":    {X: round4(n.Bounds.X + n.Bounds.W*0.5), Y: round4(clampUnit(n.Bounds.Y + n.Bounds.H*0.2))},
+			"center": {X: round4(n.Bounds.X + n.Bounds.W*0.5), Y: round4(clampUnit(n.Bounds.Y + n.Bounds.H*0.55))},
+		}
+		actors = append(actors, *n)
+	}
+	if n := buildPathNodeFromLoops("ink-upper-details", "Upper Ink Accents", "plane-ink", inkColor, 12, 0.86, w, h, loops, upperIndices); n != nil {
+		actors = append(actors, *n)
+	}
+	if n := buildPathNodeFromLoops("ink-mid-details", "Mid Ink Details", "plane-ink", inkColor, 14, 0.82, w, h, loops, midIndices); n != nil {
+		actors = append(actors, *n)
+	}
+	if n := buildPathNodeFromLoops("ink-lower-details", "Lower Ink Details", "plane-ink", inkColor, 16, 0.78, w, h, loops, lowerIndices); n != nil {
+		actors = append(actors, *n)
+	}
+
+	var groups []MassNode
+	if paperColor != "transparent" {
+		groups = append(groups, MassNode{
+			ID: "paper-ground", Name: "Clean Paper Sheet", Kind: "mass", PlaneID: "plane-paper", Z: 0,
+			Bounds: Bounds{X: 0, Y: 0, W: 1, H: 1}, Shape: "rect", Fill: paperColor,
+			ValueRange: [2]float64{0.96, 1.0}, Edge: "hard", ContrastBudget: 0.10, OccludesAllowed: true,
+		})
+	}
+
+	spec := &Spec{
+		Version: Version,
+		Seed:    1729,
+		Rev:     1,
+		Title:   name,
+		Frame: Frame{
+			Width:      outW,
+			Height:     outH,
+			PresetID:   "editorial-ink",
+			Projection: "orthographic",
+			HorizonY:   0.72,
+			Grain:      "none",
+			Bg:         paperColor,
+		},
+		Layout: Layout{
+			Planes: []Plane{
+				{ID: "plane-paper", Z: 0, BaseValue: 0.98, Fill: paperColor},
+				{ID: "plane-ink", Z: 10, BaseValue: 0.08, Fill: inkColor},
+			},
+			Groups: groups,
+			Actors: actors,
+			Vectors: []VectorRay{
+				{ID: "focal-anchor", Kind: "gesture", From: climaxID + "#top", To: climaxID + "#center", Weight: 0.7},
+			},
+		},
+		Light: Light{
+			Sources:      []LightSource{{ID: "flat-editorial", Kind: "key", AzimuthDeg: -45, ElevationDeg: 75, ColorTempK: 5500, Intensity: 0.92, Falloff: "sharp"}},
+			AmbientValue: 0.95,
+		},
+		Medium: Medium{
+			Style:      "editorial-ink",
+			EdgeBlurPx: 0,
+			BrushScale: 1.0,
+			Palette:    []string{paperColor, inkColor, "#525252"},
+		},
+		Intent: Intent{
+			ClimaxNode:    climaxID,
+			FocalPriority: []string{climaxID},
+			NarrativeBeat: fmt.Sprintf("Pixel-traced monochrome SVG contours (%dx%d, threshold %d, %d loops)", w, h, thresh, len(loops)),
+			Constraints:   Constraints{EnforceContrastHierarchy: true, EnforceNegativeSpace: true, CheckTangents: false},
+		},
+	}
+
+	rep := Validate(spec)
+	if !rep.Valid {
+		return nil, fmt.Errorf("traced mono spec validation failed: %s", rep.Errors[0].Message)
+	}
+	return spec, nil
+}
+
+type rgbSample struct {
+	R, G, B float64
+}
+
+func traceColorImageToSpec(img image.Image, w, h, outW, outH, thresh int, inkColor, paperColor string, opts TraceOptions) (*Spec, error) {
+	b := img.Bounds()
+	nPix := w * h
+	rgb := make([]rgbSample, nPix)
+	isBg := make([]bool, nPix)
+	var fgSamples []rgbSample
+
+	k := opts.Colors
+	if k < 2 {
+		k = 6
+	}
+	if k > 12 {
+		k = 12
+	}
+
+	stride := max(1, (nPix)/6000)
+	for py := 0; py < h; py++ {
+		for px := 0; px < w; px++ {
+			nc := color.NRGBAModel.Convert(img.At(b.Min.X+px, b.Min.Y+py)).(color.NRGBA)
+			a := float64(nc.A) / 255.0
+			r := float64(nc.R)*a + 255.0*(1.0-a)
+			g := float64(nc.G)*a + 255.0*(1.0-a)
+			bl := float64(nc.B)*a + 255.0*(1.0-a)
+			idx := py*w + px
+			rgb[idx] = rgbSample{R: r, G: g, B: bl}
+
+			lum := 0.299*r + 0.587*g + 0.114*bl
+			mx := math.Max(r, math.Max(g, bl))
+			mn := math.Min(r, math.Min(g, bl))
+			// White / near-white paper or faint grid stays outside foreground clusters
+			if a < 0.08 || (lum >= 240 && (mx-mn) <= 22) {
+				isBg[idx] = true
+			} else if idx%stride == 0 {
+				fgSamples = append(fgSamples, rgb[idx])
+			}
+		}
+	}
+
+	if len(fgSamples) == 0 {
+		return nil, fmt.Errorf("no non-background color regions detected")
+	}
+
+	if len(fgSamples) < k {
+		k = len(fgSamples)
+	}
+	centroids := deterministicKMeans(fgSamples, k)
+
+	labels := make([]int, nPix)
+	counts := make([]int, len(centroids))
+	for i := 0; i < nPix; i++ {
+		if isBg[i] {
+			labels[i] = -1
+			continue
+		}
+		best := 0
+		bestD := math.MaxFloat64
+		p := rgb[i]
+		for ci, c := range centroids {
+			dr := p.R - c.R
+			dg := p.G - c.G
+			db := p.B - c.B
+			d := dr*dr + dg*dg + db*db
+			if d < bestD {
+				bestD = d
+				best = ci
+			}
+		}
+		labels[i] = best
+		counts[best]++
+	}
+
+	type clusterInfo struct {
+		idx   int
+		hex   string
+		lum   float64
+		count int
+	}
+	var activeClusters []clusterInfo
+	minClusterPix := max(4, nPix/1800)
+	for ci, c := range centroids {
+		if counts[ci] < minClusterPix {
+			continue
+		}
+		lum := 0.299*c.R + 0.587*c.G + 0.114*c.B
+		hex := fmt.Sprintf("#%02x%02x%02x", clampU8(c.R), clampU8(c.G), clampU8(c.B))
+		activeClusters = append(activeClusters, clusterInfo{idx: ci, hex: hex, lum: lum, count: counts[ci]})
+	}
+	if len(activeClusters) == 0 {
+		return traceMonoImageToSpec(img, w, h, outW, outH, thresh, inkColor, paperColor, opts)
+	}
+
+	// Render broader lighter fills underneath and sharper dark accents/linework on top.
+	sort.SliceStable(activeClusters, func(i, j int) bool {
+		if activeClusters[i].lum < 95 != (activeClusters[j].lum < 95) {
+			return activeClusters[j].lum < 95
+		}
+		return activeClusters[i].count > activeClusters[j].count
+	})
+
+	actors := make([]MassNode, 0, len(activeClusters))
+	palette := make([]string, 0, len(activeClusters)+1)
+	if paperColor != "transparent" {
+		palette = append(palette, paperColor)
+	}
+	gw, gh := w+2, h+2
+	totalLoops := 0
+	for orderIdx, cl := range activeClusters {
+		field := makeWhitePaddedField(gw, gh)
+		for py := 0; py < h; py++ {
+			for px := 0; px < w; px++ {
+				if labels[py*w+px] == cl.idx {
+					field[py+1][px+1] = 0.0
+				}
+			}
+		}
+		loops, _ := extractContoursFromField(field, w, h, 127.5, opts.SimplifyPx, opts.MinAreaPx, opts.MaxPaths)
+		if len(loops) == 0 {
+			continue
+		}
+		totalLoops += len(loops)
+		allIdx := make([]int, len(loops))
+		for i := range loops {
+			allIdx[i] = i
+		}
+		z := 4 + orderIdx*2
+		nodeID := fmt.Sprintf("color-layer-%d", orderIdx+1)
+		nodeName := fmt.Sprintf("Color Fill %s", cl.hex)
+		budget := 0.42 + 0.42*(float64(orderIdx)/float64(max(1, len(activeClusters))))
+		if orderIdx == len(activeClusters)-1 {
+			budget = 0.96
+		}
+		if n := buildPathNodeFromLoops(nodeID, nodeName, "plane-color", cl.hex, z, round4(budget), w, h, loops, allIdx); n != nil {
+			actors = append(actors, *n)
+			palette = append(palette, cl.hex)
+		}
+	}
+
+	if len(actors) == 0 {
+		return traceMonoImageToSpec(img, w, h, outW, outH, thresh, inkColor, paperColor, opts)
+	}
+	climaxID := actors[len(actors)-1].ID
+	actors[len(actors)-1].ContrastBudget = 0.96
+
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		name = "Editorial Color Vector"
+	}
+
+	var groups []MassNode
+	if paperColor != "transparent" {
+		groups = append(groups, MassNode{
+			ID: "paper-ground", Name: "Background Sheet", Kind: "mass", PlaneID: "plane-paper", Z: 0,
+			Bounds: Bounds{X: 0, Y: 0, W: 1, H: 1}, Shape: "rect", Fill: paperColor,
+			ValueRange: [2]float64{0.96, 1.0}, Edge: "hard", ContrastBudget: 0.10, OccludesAllowed: true,
+		})
+	}
+
+	spec := &Spec{
+		Version: Version,
+		Seed:    2718,
+		Rev:     1,
+		Title:   name,
+		Frame: Frame{
+			Width:      outW,
+			Height:     outH,
+			PresetID:   "editorial-color",
+			Projection: "orthographic",
+			HorizonY:   0.70,
+			Grain:      "none",
+			Bg:         paperColor,
+		},
+		Layout: Layout{
+			Planes: []Plane{
+				{ID: "plane-paper", Z: 0, BaseValue: 0.98, Fill: paperColor},
+				{ID: "plane-color", Z: 8, BaseValue: 0.48, Fill: palette[len(palette)-1]},
+			},
+			Groups: groups,
+			Actors: actors,
+		},
+		Light: Light{
+			Sources:      []LightSource{{ID: "studio-flat", Kind: "key", AzimuthDeg: -45, ElevationDeg: 75, ColorTempK: 5600, Intensity: 0.95, Falloff: "sharp"}},
+			AmbientValue: 0.95,
+		},
+		Medium: Medium{
+			Style:      "editorial-color",
+			EdgeBlurPx: 0,
+			BrushScale: 1.0,
+			Palette:    palette,
+		},
+		Intent: Intent{
+			ClimaxNode:    climaxID,
+			FocalPriority: []string{climaxID},
+			NarrativeBeat: fmt.Sprintf("Color-quantized editorial SVG (%dx%d, %d colors, %d loops)", w, h, len(actors), totalLoops),
+			Constraints:   Constraints{EnforceContrastHierarchy: true, EnforceNegativeSpace: false, CheckTangents: false},
+		},
+	}
+
+	rep := Validate(spec)
+	if !rep.Valid {
+		return nil, fmt.Errorf("traced color spec validation failed: %s", rep.Errors[0].Message)
+	}
+	return spec, nil
+}
+
+// SpecFromSVGMarkup wraps clean vector <svg> markup into a validated art-struct/1.0 vector Spec
+// so agents can also submit bespoke raw SVG characters/illustrations seamlessly via art_struct_create.
+func SpecFromSVGMarkup(svgMarkup, title string, overrideW, overrideH int) (*Spec, string, error) {
+	trimmed := strings.TrimSpace(svgMarkup)
+	if trimmed == "" {
+		return nil, "", fmt.Errorf("svgMarkup is empty")
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "<script") || strings.Contains(lower, "javascript:") || strings.Contains(lower, "onload=") || strings.Contains(lower, "onerror=") {
+		return nil, "", fmt.Errorf("svgMarkup contains unsafe script or event attributes")
+	}
+
+	type svgNodeInfo struct {
+		XMLName xml.Name
+		Width   string `xml:"width,attr"`
+		Height  string `xml:"height,attr"`
+		ViewBox string `xml:"viewBox,attr"`
+		Fill    string `xml:"fill,attr"`
+		Stroke  string `xml:"stroke,attr"`
+	}
+	dec := xml.NewDecoder(strings.NewReader(trimmed))
+	var root svgNodeInfo
+	foundRoot := false
+	colors := make(map[string]bool)
+	shapeCount := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		tag := strings.ToLower(se.Name.Local)
+		if !foundRoot {
+			if tag != "svg" {
+				return nil, "", fmt.Errorf("root element must be <svg>, got <%s>", se.Name.Local)
+			}
+			foundRoot = true
+			for _, a := range se.Attr {
+				switch strings.ToLower(a.Name.Local) {
+				case "width":
+					root.Width = a.Value
+				case "height":
+					root.Height = a.Value
+				case "viewbox":
+					root.ViewBox = a.Value
+				}
+			}
+			continue
+		}
+		if tag == "path" || tag == "rect" || tag == "circle" || tag == "ellipse" || tag == "polygon" || tag == "polyline" || tag == "line" {
+			shapeCount++
+		}
+		for _, a := range se.Attr {
+			an := strings.ToLower(a.Name.Local)
+			if an == "fill" || an == "stroke" {
+				v := strings.TrimSpace(a.Value)
+				if v != "" && v != "none" && v != "transparent" && v != "currentColor" {
+					colors[strings.ToLower(v)] = true
+				}
+			}
+		}
+	}
+	if !foundRoot {
+		return nil, "", fmt.Errorf("missing <svg> root element")
+	}
+
+	w, h := overrideW, overrideH
+	if w <= 0 || h <= 0 {
+		vw, vh := parseSVGDims(root.Width, root.Height, root.ViewBox)
+		if w <= 0 {
+			w = vw
+		}
+		if h <= 0 {
+			h = vh
+		}
+	}
+	if w < 64 {
+		w = 512
+	}
+	if h < 64 {
+		h = 512
+	}
+	if w > 8192 {
+		w = 8192
+	}
+	if h > 8192 {
+		h = 8192
+	}
+
+	style := "editorial-ink"
+	nonMono := 0
+	var pal []string
+	for c := range colors {
+		pal = append(pal, c)
+		if !isMonoHex(c) {
+			nonMono++
+		}
+	}
+	sort.Strings(pal)
+	if nonMono > 0 {
+		style = "editorial-color"
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "Vector Illustration"
+	}
+
+	spec := PresetSpec(style, title, w, h)
+	spec.Medium.Palette = pal
+	spec.Intent.NarrativeBeat = fmt.Sprintf("Custom SVG vector (%dx%d, %d shapes)", w, h, shapeCount)
+	return spec, trimmed, nil
+}
+
+func parseSVGDims(wAttr, hAttr, viewBox string) (int, int) {
+	var w, h float64
+	if parts := strings.Fields(strings.ReplaceAll(viewBox, ",", " ")); len(parts) == 4 {
+		if vw, err := strconv.ParseFloat(parts[2], 64); err == nil && vw > 0 {
+			w = vw
+		}
+		if vh, err := strconv.ParseFloat(parts[3], 64); err == nil && vh > 0 {
+			h = vh
+		}
+	}
+	if pw := parseNumPx(wAttr); pw > 0 {
+		w = pw
+	}
+	if ph := parseNumPx(hAttr); ph > 0 {
+		h = ph
+	}
+	return int(math.Round(w)), int(math.Round(h))
+}
+
+func parseNumPx(s string) float64 {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.ToLower(s), "px"))
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func isMonoHex(c string) bool {
+	if !strings.HasPrefix(c, "#") || (len(c) != 7 && len(c) != 4) {
+		return false
+	}
+	if len(c) == 4 {
+		return c[1] == c[2] && c[2] == c[3]
+	}
+	return c[1:3] == c[3:5] && c[3:5] == c[5:7]
+}
+
+func deterministicKMeans(samples []rgbSample, k int) []rgbSample {
+	if k <= 1 || len(samples) == 0 {
+		return []rgbSample{{R: 17, G: 17, B: 17}}
+	}
+	centroids := make([]rgbSample, 0, k)
+	// Seed first centroid with darkest foreground sample (preserves crisp ink outlines reliably)
+	darkIdx := 0
+	bestLum := math.MaxFloat64
+	for i, s := range samples {
+		lum := 0.299*s.R + 0.587*s.G + 0.114*s.B
+		if lum < bestLum {
+			bestLum = lum
+			darkIdx = i
+		}
+	}
+	centroids = append(centroids, samples[darkIdx])
+
+	for len(centroids) < k {
+		farIdx := 0
+		maxMinDist := -1.0
+		for i, s := range samples {
+			minD := math.MaxFloat64
+			for _, c := range centroids {
+				dr := s.R - c.R
+				dg := s.G - c.G
+				db := s.B - c.B
+				if d := dr*dr + dg*dg + db*db; d < minD {
+					minD = d
+				}
+			}
+			if minD > maxMinDist {
+				maxMinDist = minD
+				farIdx = i
+			}
+		}
+		centroids = append(centroids, samples[farIdx])
+	}
+
+	assign := make([]int, len(samples))
+	for iter := 0; iter < 8; iter++ {
+		sums := make([]rgbSample, k)
+		cnts := make([]int, k)
+		for i, s := range samples {
+			best := 0
+			bestD := math.MaxFloat64
+			for ci, c := range centroids {
+				dr := s.R - c.R
+				dg := s.G - c.G
+				db := s.B - c.B
+				if d := dr*dr + dg*dg + db*db; d < bestD {
+					bestD = d
+					best = ci
+				}
+			}
+			assign[i] = best
+			sums[best].R += s.R
+			sums[best].G += s.G
+			sums[best].B += s.B
+			cnts[best]++
+		}
+		for ci := 0; ci < k; ci++ {
+			if cnts[ci] > 0 {
+				centroids[ci] = rgbSample{
+					R: sums[ci].R / float64(cnts[ci]),
+					G: sums[ci].G / float64(cnts[ci]),
+					B: sums[ci].B / float64(cnts[ci]),
+				}
+			}
+		}
+	}
+	return centroids
+}
+
+func makeWhitePaddedField(gw, gh int) [][]float64 {
 	lum := make([][]float64, gh)
 	for gy := 0; gy < gh; gy++ {
 		row := make([]float64, gw)
@@ -121,18 +691,82 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		}
 		lum[gy] = row
 	}
-	for py := 0; py < h; py++ {
-		for px := 0; px < w; px++ {
-			nc := color.NRGBAModel.Convert(img.At(b.Min.X+px, b.Min.Y+py)).(color.NRGBA)
-			alpha := float64(nc.A) / 255.0
-			r := float64(nc.R)*alpha + 255.0*(1.0-alpha)
-			g := float64(nc.G)*alpha + 255.0*(1.0-alpha)
-			bl := float64(nc.B)*alpha + 255.0*(1.0-alpha)
-			lum[py+1][px+1] = 0.299*r + 0.587*g + 0.114*bl
-		}
-	}
+	return lum
+}
 
-	tVal := float64(thresh)
+func compositedLum(nc color.NRGBA) float64 {
+	alpha := float64(nc.A) / 255.0
+	r := float64(nc.R)*alpha + 255.0*(1.0-alpha)
+	g := float64(nc.G)*alpha + 255.0*(1.0-alpha)
+	bl := float64(nc.B)*alpha + 255.0*(1.0-alpha)
+	return 0.299*r + 0.587*g + 0.114*bl
+}
+
+func clampU8(v float64) uint8 {
+	if v < 0 {
+		return 0
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(math.Round(v))
+}
+
+func buildPathNodeFromLoops(id, nameLabel, planeID, fillHex string, z int, budget float64, w, h int, loops []contourLoop, indices []int) *MassNode {
+	if len(indices) == 0 {
+		return nil
+	}
+	minX, minY := float64(w), float64(h)
+	maxX, maxY := 0.0, 0.0
+	var dBuf strings.Builder
+	for idx, li := range indices {
+		lp := loops[li]
+		if lp.MinX < minX {
+			minX = lp.MinX
+		}
+		if lp.MinY < minY {
+			minY = lp.MinY
+		}
+		if lp.MaxX > maxX {
+			maxX = lp.MaxX
+		}
+		if lp.MaxY > maxY {
+			maxY = lp.MaxY
+		}
+		if idx > 0 {
+			dBuf.WriteByte(' ')
+		}
+		writeNormSubpath(&dBuf, lp.Pts, w, h)
+	}
+	nx := clampUnit(minX / float64(w))
+	ny := clampUnit(minY / float64(h))
+	nw := clampUnit((maxX - minX) / float64(w))
+	nh := clampUnit((maxY - minY) / float64(h))
+	if nw < 0.005 {
+		nw = 0.005
+	}
+	if nh < 0.005 {
+		nh = 0.005
+	}
+	return &MassNode{
+		ID:              id,
+		Name:            nameLabel,
+		Kind:            "actor",
+		PlaneID:         planeID,
+		Z:               z,
+		Bounds:          Bounds{X: round4(nx), Y: round4(ny), W: round4(nw), H: round4(nh)},
+		Shape:           "path",
+		PathD:           dBuf.String(),
+		Fill:            fillHex,
+		FillRule:        "evenodd",
+		ValueRange:      [2]float64{0.02, 0.90},
+		Edge:            "hard",
+		ContrastBudget:  budget,
+		OccludesAllowed: true,
+	}
+}
+
+func extractContoursFromField(lum [][]float64, w, h int, tVal, simplifyPx, minAreaPx float64, maxPaths int) ([]contourLoop, []*rootComponent) {
 	edgePos := make(map[edgeKey]pxPt, (w+h)*4)
 	nextEdge := make(map[edgeKey]edgeKey, (w+h)*4)
 
@@ -142,7 +776,6 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		}
 		var x, y float64
 		if k.Kind == 0 {
-			// Horizontal edge between (X, Y) and (X+1, Y)
 			v0 := lum[k.Y][k.X]
 			v1 := lum[k.Y][k.X+1]
 			f := 0.5
@@ -157,7 +790,6 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 			x = (float64(k.X) - 0.5) + f
 			y = float64(k.Y) - 0.5
 		} else {
-			// Vertical edge between (X, Y) and (X, Y+1)
 			v0 := lum[k.Y][k.X]
 			v1 := lum[k.Y+1][k.X]
 			f := 0.5
@@ -187,8 +819,6 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		return pt
 	}
 
-	// Marching Squares over (w+1) x (h+1) cells.
-	// Directed orientation keeps inside (lum <= tVal) on the right side in screen coords.
 	for cy := 0; cy <= h; cy++ {
 		for cx := 0; cx <= w; cx++ {
 			vTL := lum[cy][cx]
@@ -271,15 +901,12 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		}
 	}
 
-	// Stitch directed edge cycles into closed polygon loops.
 	visited := make(map[edgeKey]bool, len(nextEdge))
 	var loops []contourLoop
-
 	keys := make([]edgeKey, 0, len(nextEdge))
 	for k := range nextEdge {
 		keys = append(keys, k)
 	}
-	// Deterministic traversal order across platforms
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].Y != keys[j].Y {
 			return keys[i].Y < keys[j].Y
@@ -329,22 +956,13 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		}
 		minX, minY, maxX, maxY := bboxOfPts(simp)
 		loops = append(loops, contourLoop{
-			Pts:     simp,
-			AbsArea: absArea,
-			MinX:    minX,
-			MinY:    minY,
-			MaxX:    maxX,
-			MaxY:    maxY,
-			Parent:  -1,
-			Root:    -1,
+			Pts: simp, AbsArea: absArea, MinX: minX, MinY: minY, MaxX: maxX, MaxY: maxY, Parent: -1, Root: -1,
 		})
 	}
-
 	if len(loops) == 0 {
-		return nil, fmt.Errorf("no dark ink contours found below luminance threshold %d", thresh)
+		return nil, nil
 	}
 
-	// Sort descending by area and cap if needed so small specular noise falls off first.
 	sort.Slice(loops, func(i, j int) bool {
 		return loops[i].AbsArea > loops[j].AbsArea
 	})
@@ -352,7 +970,6 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		loops = loops[:maxPaths]
 	}
 
-	// Resolve containment hierarchy so outer dark silhouettes own their nested white holes/islands.
 	for i := range loops {
 		for j := i - 1; j >= 0; j-- {
 			if loops[i].MinX < loops[j].MinX || loops[i].MaxX > loops[j].MaxX ||
@@ -371,16 +988,6 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		}
 	}
 
-	// Collect subpaths per top-level root component.
-	type rootComponent struct {
-		rootIdx int
-		indices []int
-		minX    float64
-		minY    float64
-		maxX    float64
-		maxY    float64
-		area    float64
-	}
 	byRoot := make(map[int]*rootComponent)
 	var rootOrder []*rootComponent
 	for i := range loops {
@@ -388,205 +995,15 @@ func TraceImageToSpec(imgBytes []byte, opts TraceOptions) (*Spec, error) {
 		comp, ok := byRoot[r]
 		if !ok {
 			comp = &rootComponent{
-				rootIdx: r,
-				minX:    loops[r].MinX,
-				minY:    loops[r].MinY,
-				maxX:    loops[r].MaxX,
-				maxY:    loops[r].MaxY,
-				area:    loops[r].AbsArea,
+				rootIdx: r, minX: loops[r].MinX, minY: loops[r].MinY,
+				maxX: loops[r].MaxX, maxY: loops[r].MaxY, area: loops[r].AbsArea,
 			}
 			byRoot[r] = comp
 			rootOrder = append(rootOrder, comp)
 		}
 		comp.indices = append(comp.indices, i)
 	}
-
-	// Separate primary large silhouette root(s) vs secondary detail roots into semantic MassNodes.
-	// Keeping each root together with all nested descendants preserves fillRule="evenodd" fidelity.
-	totalDarkArea := 0.0
-	for _, c := range rootOrder {
-		totalDarkArea += c.area
-	}
-
-	var primaryIndices, upperIndices, midIndices, lowerIndices []int
-	primaryAreaCutoff := rootOrder[0].area * 0.25
-	if totalDarkArea > 0 && rootOrder[0].area < totalDarkArea*0.35 {
-		primaryAreaCutoff = rootOrder[0].area * 0.15
-	}
-
-	for idx, c := range rootOrder {
-		if idx == 0 || c.area >= primaryAreaCutoff {
-			primaryIndices = append(primaryIndices, c.indices...)
-			continue
-		}
-		cyNorm := ((c.minY + c.maxY) * 0.5) / float64(h)
-		if cyNorm < 0.44 {
-			upperIndices = append(upperIndices, c.indices...)
-		} else if cyNorm < 0.72 {
-			midIndices = append(midIndices, c.indices...)
-		} else {
-			lowerIndices = append(lowerIndices, c.indices...)
-		}
-	}
-
-	buildPathNode := func(id, role, nameLabel string, indices []int, z int, budget float64) *MassNode {
-		if len(indices) == 0 {
-			return nil
-		}
-		minX, minY := float64(w), float64(h)
-		maxX, maxY := 0.0, 0.0
-		var dBuf strings.Builder
-		for idx, li := range indices {
-			lp := loops[li]
-			if lp.MinX < minX {
-				minX = lp.MinX
-			}
-			if lp.MinY < minY {
-				minY = lp.MinY
-			}
-			if lp.MaxX > maxX {
-				maxX = lp.MaxX
-			}
-			if lp.MaxY > maxY {
-				maxY = lp.MaxY
-			}
-			if idx > 0 {
-				dBuf.WriteByte(' ')
-			}
-			writeNormSubpath(&dBuf, lp.Pts, w, h)
-		}
-		nx := clampUnit(minX / float64(w))
-		ny := clampUnit(minY / float64(h))
-		nw := clampUnit((maxX - minX) / float64(w))
-		nh := clampUnit((maxY - minY) / float64(h))
-		if nw < 0.005 {
-			nw = 0.005
-		}
-		if nh < 0.005 {
-			nh = 0.005
-		}
-		return &MassNode{
-			ID:                  id,
-			Name:                nameLabel,
-			Kind:                "actor",
-			PlaneID:             "plane-ink",
-			Z:                   z,
-			Bounds:              Bounds{X: round4(nx), Y: round4(ny), W: round4(nw), H: round4(nh)},
-			Shape:               "path",
-			PathD:               dBuf.String(),
-			Fill:                inkColor,
-			FillRule:            "evenodd",
-			ValueRange:          [2]float64{0.02, 0.12},
-			Edge:                "hard",
-			ContrastBudget:      budget,
-			NegativeSpaceBuffer: 0,
-			OccludesAllowed:     true,
-		}
-	}
-
-	actors := make([]MassNode, 0, 4)
-	climaxID := "ink-primary"
-	if n := buildPathNode("ink-primary", "actor", "Primary Ink Silhouette & Linework", primaryIndices, 10, 0.98); n != nil {
-		n.Landmarks = map[string]Pt2{
-			"top":    {X: round4(n.Bounds.X + n.Bounds.W*0.5), Y: round4(clampUnit(n.Bounds.Y + n.Bounds.H*0.2))},
-			"center": {X: round4(n.Bounds.X + n.Bounds.W*0.5), Y: round4(clampUnit(n.Bounds.Y + n.Bounds.H*0.55))},
-		}
-		actors = append(actors, *n)
-	}
-	if n := buildPathNode("ink-upper-details", "actor", "Upper Ink Accents", upperIndices, 12, 0.86); n != nil {
-		actors = append(actors, *n)
-	}
-	if n := buildPathNode("ink-mid-details", "actor", "Mid Ink Details", midIndices, 14, 0.82); n != nil {
-		actors = append(actors, *n)
-	}
-	if n := buildPathNode("ink-lower-details", "actor", "Lower Ink Details", lowerIndices, 16, 0.78); n != nil {
-		actors = append(actors, *n)
-	}
-
-	spec := &Spec{
-		Version: Version,
-		Seed:    1729,
-		Rev:     1,
-		Title:   name,
-		Frame: Frame{
-			Width:      outW,
-			Height:     outH,
-			PresetID:   "traced-ink",
-			Projection: "orthographic",
-			HorizonY:   0.72,
-			Grain:      "paper",
-			Bg:         paperColor,
-		},
-		Layout: Layout{
-			Planes: []Plane{
-				{ID: "plane-paper", Z: 0, BaseValue: 0.98, TempShift: 0, AmbientFog: 0, Fill: paperColor},
-				{ID: "plane-ink", Z: 10, BaseValue: 0.08, TempShift: 0, AmbientFog: 0, Fill: inkColor},
-			},
-			Groups: []MassNode{
-				{
-					ID:              "paper-ground",
-					Name:            "Clean Paper Sheet",
-					Kind:            "mass",
-					PlaneID:         "plane-paper",
-					Z:               0,
-					Bounds:          Bounds{X: 0, Y: 0, W: 1, H: 1},
-					Shape:           "rect",
-					Fill:            paperColor,
-					ValueRange:      [2]float64{0.96, 1.0},
-					Edge:            "hard",
-					ContrastBudget:  0.10,
-					OccludesAllowed: true,
-				},
-			},
-			Actors: actors,
-			Vectors: []VectorRay{
-				{
-					ID:     "focal-anchor",
-					Kind:   "gesture",
-					From:   climaxID + "#top",
-					To:     climaxID + "#center",
-					Weight: 0.7,
-				},
-			},
-		},
-		Light: Light{
-			Sources: []LightSource{
-				{
-					ID:           "flat-editorial",
-					Kind:         "key",
-					AzimuthDeg:   -45,
-					ElevationDeg: 75,
-					ColorTempK:   5500,
-					Intensity:    0.92,
-					Falloff:      "sharp",
-				},
-			},
-			AmbientValue: 0.95,
-		},
-		Medium: Medium{
-			Style:      "editorial-ink",
-			EdgeBlurPx: 0,
-			BrushScale: 0.6,
-			Palette:    []string{paperColor, inkColor, "#525252"},
-		},
-		Intent: Intent{
-			ClimaxNode:    climaxID,
-			FocalPriority: []string{climaxID},
-			NarrativeBeat: fmt.Sprintf("Pixel-traced editorial ink contours (%dx%d, threshold %d, %d loops)", w, h, thresh, len(loops)),
-			Constraints: Constraints{
-				EnforceContrastHierarchy: true,
-				EnforceNegativeSpace:     true,
-				CheckTangents:            false,
-				EnforceDepthAttenuation:  false,
-			},
-		},
-	}
-
-	rep := Validate(spec)
-	if !rep.Valid {
-		return nil, fmt.Errorf("traced spec validation failed: %s", rep.Errors[0].Message)
-	}
-	return spec, nil
+	return loops, rootOrder
 }
 
 func shoelaceArea(pts []pxPt) float64 {
@@ -642,7 +1059,6 @@ func simplifyClosedPolygon(pts []pxPt, eps float64) []pxPt {
 	if n <= 4 || eps <= 0 {
 		return pts
 	}
-	// Find two farthest opposite points to split the closed ring into two open polylines.
 	p0 := pts[0]
 	farIdx := 0
 	maxD2 := -1.0
@@ -748,4 +1164,3 @@ func clampUnit(v float64) float64 {
 func round4(v float64) float64 {
 	return math.Round(v*10000) / 10000
 }
-

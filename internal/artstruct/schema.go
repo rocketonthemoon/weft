@@ -106,7 +106,7 @@ type Light struct {
 
 // Medium defines surface painting execution style and palette.
 type Medium struct {
-	Style      string   `json:"style"` // "sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector" | "editorial-ink"
+	Style      string   `json:"style"` // "editorial-ink" | "editorial-color" | "flat-vector" | "duotone-vector" | "painterly-vector"
 	EdgeBlurPx float64  `json:"edgeBlurPx,omitempty"`
 	BrushScale float64  `json:"brushScale,omitempty"` // multiplier 0.4..2.0
 	Palette    []string `json:"palette,omitempty"`
@@ -157,22 +157,22 @@ func (s *Spec) Clone() (*Spec, error) {
 	return &out, nil
 }
 
-// PresetSpec builds a validated, production-ready archetype spec for common illustration tasks.
+// PresetSpec builds a validated vector illustration spec for website-ready SVG graphics.
 func PresetSpec(archetype, title string, width, height int) *Spec {
 	name := strings.TrimSpace(strings.ToLower(archetype))
 	if width <= 0 {
-		width = 1200
+		width = 600
 	}
 	if height <= 0 {
-		height = 1600
+		height = 800
 	}
 	switch name {
-	case "narrative", "narrative-scene", "hero", "scene":
+	case "hero-vector", "narrative", "narrative-scene", "hero", "scene":
 		if strings.TrimSpace(title) == "" {
-			title = "Narrative Horizon"
+			title = "Web Hero Vector"
 		}
-		if width == 1200 && height == 1600 {
-			width, height = 1600, 900
+		if width == 600 && height == 800 {
+			width, height = 1440, 800
 		}
 		return &Spec{
 			Version: Version,
@@ -182,75 +182,57 @@ func PresetSpec(archetype, title string, width, height int) *Spec {
 			Frame: Frame{
 				Width:      width,
 				Height:     height,
-				PresetID:   "hero",
-				Projection: "aerial-perspective",
-				HorizonY:   0.56,
-				Grain:      "paper",
-				Bg:         "#e8eef2",
+				PresetID:   "hero-vector",
+				Projection: "orthographic",
+				HorizonY:   0.64,
+				Grain:      "none",
+				Bg:         "#f8fafc",
 			},
 			Layout: Layout{
 				Planes: []Plane{
-					{ID: "sky-distant", Z: 1, BaseValue: 0.78, TempShift: -0.25, AmbientFog: 0.62, Fill: "#cad8e3"},
-					{ID: "mid-ridge", Z: 2, BaseValue: 0.50, TempShift: -0.10, AmbientFog: 0.30, Fill: "#677c85"},
-					{ID: "foreground", Z: 3, BaseValue: 0.24, TempShift: 0.35, AmbientFog: 0.04, Fill: "#2e241d"},
+					{ID: "bg-shapes", Z: 1, BaseValue: 0.94, Fill: "#e2e8f0"},
+					{ID: "fg-actors", Z: 5, BaseValue: 0.25, Fill: "#111111"},
 				},
 				Groups: []MassNode{
 					{
-						ID: "distant-peaks", Name: "Distant Peaks", Kind: "mass", PlaneID: "sky-distant", Z: 2,
-						Bounds: Bounds{X: 0.04, Y: 0.22, W: 0.92, H: 0.38}, Shape: "polygon",
-						Points: []Pt2{{0.04, 0.58}, {0.26, 0.28}, {0.48, 0.44}, {0.72, 0.24}, {0.96, 0.56}},
-						Fill: "#8da2af", ShadowFill: "#5f7382", ValueRange: [2]float64{0.48, 0.80}, Edge: "soft", ContrastBudget: 0.32,
-					},
-					{
-						ID: "mid-arch", Name: "Bridge Arch", Kind: "mass", PlaneID: "mid-ridge", Z: 4,
-						Bounds: Bounds{X: 0.06, Y: 0.48, W: 0.38, H: 0.34}, Shape: "ellipse",
-						Fill: "#5c4a3c", ShadowFill: "#32271f", ValueRange: [2]float64{0.26, 0.62}, Edge: "soft", ContrastBudget: 0.48,
+						ID: "backdrop-hill", Name: "Soft Backdrop", Kind: "mass", PlaneID: "bg-shapes", Z: 2,
+						Bounds: Bounds{X: 0.06, Y: 0.34, W: 0.88, H: 0.44}, Shape: "polygon",
+						Points: []Pt2{{0.06, 0.78}, {0.28, 0.42}, {0.56, 0.56}, {0.82, 0.34}, {0.94, 0.78}},
+						Fill: "#dbeafe", ValueRange: [2]float64{0.75, 0.96}, Edge: "hard", ContrastBudget: 0.34, OccludesAllowed: true,
 					},
 				},
 				Actors: []MassNode{
 					{
-						ID: "protagonist", Name: "Traveler", Kind: "actor", PlaneID: "foreground", Z: 7,
-						Bounds: Bounds{X: 0.56, Y: 0.34, W: 0.18, H: 0.48}, Shape: "ellipse",
-						Fill: "#c96d42", ShadowFill: "#4c1f16", RimFill: "#f5dfb8",
-						ValueRange: [2]float64{0.12, 0.92}, Edge: "hard", ContrastBudget: 0.92, NegativeSpaceBuffer: 0.07,
-						Landmarks: map[string]Pt2{
-							"head":      {X: 0.65, Y: 0.40},
-							"eyes":      {X: 0.635, Y: 0.395},
-							"shoulders": {X: 0.65, Y: 0.52},
-						},
+						ID: "hero-character", Name: "Focal Figure", Kind: "actor", PlaneID: "fg-actors", Z: 7,
+						Bounds: Bounds{X: 0.54, Y: 0.22, W: 0.24, H: 0.62}, Shape: "ellipse",
+						Fill: "#4f46e5", Stroke: "#111111", StrokeWidth: 3, StrokeLinecap: "round",
+						ValueRange: [2]float64{0.10, 0.88}, Edge: "hard", ContrastBudget: 0.94, OccludesAllowed: true,
+						Landmarks: map[string]Pt2{"head": {X: 0.66, Y: 0.30}},
 					},
 				},
 				Vectors: []VectorRay{
-					{ID: "traveler-gaze", Kind: "gaze", From: "protagonist#eyes", To: "mid-arch", Weight: 0.85},
+					{ID: "hero-focus", Kind: "gaze", From: "hero-character#head", To: "backdrop-hill", Weight: 0.8},
 				},
 			},
 			Light: Light{
-				Sources: []LightSource{
-					{ID: "key-sun", Kind: "key", AzimuthDeg: 215, ElevationDeg: 32, ColorTempK: 4200, Intensity: 0.92, Falloff: "soft"},
-					{ID: "sky-fill", Kind: "fill", AzimuthDeg: 35, ElevationDeg: 65, ColorTempK: 7600, Intensity: 0.35, Falloff: "soft"},
-				},
-				AmbientValue: 0.18,
+				Sources: []LightSource{{ID: "flat-key", Kind: "key", AzimuthDeg: -45, ElevationDeg: 75, ColorTempK: 5600, Intensity: 0.9, Falloff: "sharp"}},
+				AmbientValue: 0.92,
 			},
-			Medium: Medium{Style: "gouache", EdgeBlurPx: 2.5, BrushScale: 1.0},
+			Medium: Medium{Style: "editorial-color", EdgeBlurPx: 0, BrushScale: 1.0, Palette: []string{"#f8fafc", "#dbeafe", "#4f46e5", "#111111"}},
 			Intent: Intent{
-				ClimaxNode:    "protagonist",
-				FocalPriority: []string{"protagonist", "mid-arch"},
-				NarrativeBeat: "Golden-hour figure balanced across aerial valley planes",
-				Constraints: Constraints{
-					EnforceContrastHierarchy: true,
-					EnforceNegativeSpace:     true,
-					CheckTangents:            true,
-					EnforceDepthAttenuation:  true,
-				},
+				ClimaxNode:    "hero-character",
+				FocalPriority: []string{"hero-character"},
+				NarrativeBeat: "Clean layered SVG hero composition",
+				Constraints:   Constraints{EnforceContrastHierarchy: true, EnforceNegativeSpace: false, CheckTangents: false},
 			},
 		}
 
 	case "spot", "spot-vector", "emblem":
 		if strings.TrimSpace(title) == "" {
-			title = "Botanical Crest"
+			title = "Spot Vector"
 		}
-		if width == 1200 && height == 1600 {
-			width, height = 768, 768
+		if width == 600 && height == 800 {
+			width, height = 512, 512
 		}
 		return &Spec{
 			Version: Version,
@@ -260,7 +242,7 @@ func PresetSpec(archetype, title string, width, height int) *Spec {
 			Frame: Frame{
 				Width:      width,
 				Height:     height,
-				PresetID:   "sticker",
+				PresetID:   "spot-vector",
 				Projection: "orthographic",
 				HorizonY:   0.52,
 				Grain:      "none",
@@ -268,120 +250,143 @@ func PresetSpec(archetype, title string, width, height int) *Spec {
 			},
 			Layout: Layout{
 				Planes: []Plane{
-					{ID: "halo", Z: 1, BaseValue: 0.88, TempShift: 0.15, AmbientFog: 0.0, Fill: "#f3ead9"},
-					{ID: "emblem", Z: 2, BaseValue: 0.42, TempShift: 0.20, AmbientFog: 0.0, Fill: "#3b5e4c"},
+					{ID: "halo", Z: 1, BaseValue: 0.90, Fill: "#fef3c7"},
+					{ID: "emblem", Z: 2, BaseValue: 0.35, Fill: "#111111"},
 				},
 				Groups: []MassNode{
 					{
-						ID: "backdrop-disc", Name: "Warm Halo", Kind: "mass", PlaneID: "halo", Z: 2,
+						ID: "backdrop-disc", Name: "Accent Halo", Kind: "mass", PlaneID: "halo", Z: 2,
 						Bounds: Bounds{X: 0.16, Y: 0.16, W: 0.68, H: 0.68}, Shape: "ellipse",
-						Fill: "#ebd9ba", ShadowFill: "#caa97b", ValueRange: [2]float64{0.62, 0.92}, Edge: "soft", ContrastBudget: 0.38,
+						Fill: "#fde68a", ValueRange: [2]float64{0.72, 0.96}, Edge: "hard", ContrastBudget: 0.36, OccludesAllowed: true,
 					},
 				},
 				Actors: []MassNode{
 					{
-						ID: "crest-subject", Name: "Crest Subject", Kind: "actor", PlaneID: "emblem", Z: 5,
+						ID: "crest-subject", Name: "Vector Subject", Kind: "actor", PlaneID: "emblem", Z: 5,
 						Bounds: Bounds{X: 0.28, Y: 0.24, W: 0.44, H: 0.52}, Shape: "ellipse",
-						Fill: "#3d6b56", ShadowFill: "#1a3328", RimFill: "#f7e6c4",
-						ValueRange: [2]float64{0.14, 0.88}, Edge: "hard", ContrastBudget: 0.88, NegativeSpaceBuffer: 0.05, OccludesAllowed: true,
+						Fill: "#e0533c", Stroke: "#111111", StrokeWidth: 4, StrokeLinecap: "round",
+						ValueRange: [2]float64{0.12, 0.88}, Edge: "hard", ContrastBudget: 0.92, OccludesAllowed: true,
 					},
 				},
 			},
 			Light: Light{
-				Sources: []LightSource{
-					{ID: "studio-key", Kind: "key", AzimuthDeg: 225, ElevationDeg: 48, ColorTempK: 5200, Intensity: 0.85, Falloff: "medium"},
-				},
-				AmbientValue: 0.25,
+				Sources:      []LightSource{{ID: "studio-key", Kind: "key", AzimuthDeg: -45, ElevationDeg: 75, ColorTempK: 5500, Intensity: 0.9, Falloff: "sharp"}},
+				AmbientValue: 0.92,
 			},
-			Medium: Medium{Style: "painterly-vector", EdgeBlurPx: 1.5, BrushScale: 0.9},
+			Medium: Medium{Style: "editorial-color", EdgeBlurPx: 0, BrushScale: 1.0, Palette: []string{"#fde68a", "#e0533c", "#111111"}},
 			Intent: Intent{
 				ClimaxNode:    "crest-subject",
 				FocalPriority: []string{"crest-subject"},
-				NarrativeBeat: "Crisp layered spot emblem with luminous rim edge",
-				Constraints: Constraints{
-					EnforceContrastHierarchy: true,
-					EnforceNegativeSpace:     true,
-					CheckTangents:            true,
-				},
+				NarrativeBeat: "Crisp transparent spot vector badge",
+				Constraints:   Constraints{EnforceContrastHierarchy: true, EnforceNegativeSpace: false, CheckTangents: false},
 			},
 		}
 
-	default: // "mona-lisa", "portrait", "chiaroscuro"
+	case "editorial-ink", "mono", "ink":
 		if strings.TrimSpace(title) == "" {
-			title = "Chiaroscuro Portrait"
+			title = "Editorial Ink Vector"
 		}
 		return &Spec{
 			Version: Version,
-			Seed:    1503,
+			Seed:    1729,
 			Rev:     1,
 			Title:   title,
 			Frame: Frame{
 				Width:      width,
 				Height:     height,
-				PresetID:   "mona-lisa",
-				Projection: "aerial-perspective",
-				HorizonY:   0.44,
-				Grain:      "linen",
-				Bg:         "#2b241d",
+				PresetID:   "editorial-ink",
+				Projection: "orthographic",
+				HorizonY:   0.70,
+				Grain:      "none",
+				Bg:         "#ffffff",
 			},
 			Layout: Layout{
 				Planes: []Plane{
-					{ID: "distant-valley", Z: 1, BaseValue: 0.54, TempShift: -0.22, AmbientFog: 0.55, Fill: "#5d6f6a"},
-					{ID: "mid-parapet", Z: 2, BaseValue: 0.28, TempShift: 0.12, AmbientFog: 0.18, Fill: "#3b3024"},
-					{ID: "portrait-fg", Z: 3, BaseValue: 0.18, TempShift: 0.45, AmbientFog: 0.0, Fill: "#1e1610"},
+					{ID: "paper", Z: 0, BaseValue: 0.99, Fill: "#ffffff"},
+					{ID: "ink", Z: 10, BaseValue: 0.06, Fill: "#111111"},
 				},
 				Groups: []MassNode{
 					{
-						ID: "sfumato-hills", Name: "Atmospheric Valley", Kind: "mass", PlaneID: "distant-valley", Z: 2,
-						Bounds: Bounds{X: 0.04, Y: 0.10, W: 0.92, H: 0.36}, Shape: "polygon",
-						Points: []Pt2{{0.04, 0.44}, {0.22, 0.18}, {0.50, 0.34}, {0.78, 0.16}, {0.96, 0.42}},
-						Fill: "#5a6e66", ShadowFill: "#323d3b", ValueRange: [2]float64{0.24, 0.62}, Edge: "sfumato", ContrastBudget: 0.34,
-					},
-					{
-						ID: "velvet-robe", Name: "Drapery Mass", Kind: "mass", PlaneID: "portrait-fg", Z: 4,
-						Bounds: Bounds{X: 0.19, Y: 0.44, W: 0.62, H: 0.52}, Shape: "ellipse",
-						Fill: "#3d2a1d", ShadowFill: "#140e0a", RimFill: "#8d6846",
-						ValueRange: [2]float64{0.08, 0.58}, Edge: "sfumato", ContrastBudget: 0.62, OccludesAllowed: true,
+						ID: "paper-sheet", Name: "Paper Background", Kind: "mass", PlaneID: "paper", Z: 0,
+						Bounds: Bounds{X: 0, Y: 0, W: 1, H: 1}, Shape: "rect", Fill: "#ffffff",
+						ValueRange: [2]float64{0.98, 1.0}, Edge: "hard", ContrastBudget: 0.10, OccludesAllowed: true,
 					},
 				},
 				Actors: []MassNode{
 					{
-						ID: "sitter", Name: "Portrait Subject", Kind: "actor", PlaneID: "portrait-fg", Z: 6,
-						Bounds: Bounds{X: 0.35, Y: 0.15, W: 0.30, H: 0.34}, Shape: "ellipse",
-						Fill: "#d6ad82", ShadowFill: "#473121", RimFill: "#f2ddb6",
-						ValueRange: [2]float64{0.14, 0.90}, Edge: "sfumato", ContrastBudget: 0.94, NegativeSpaceBuffer: 0.08,
-						Landmarks: map[string]Pt2{
-							"head":      {X: 0.50, Y: 0.28},
-							"eyes":      {X: 0.485, Y: 0.27},
-							"mouth":     {X: 0.495, Y: 0.355},
-							"shoulders": {X: 0.50, Y: 0.50},
-							"hands":     {X: 0.52, Y: 0.76},
-						},
+						ID: "ink-figure", Name: "Ink Silhouette", Kind: "actor", PlaneID: "ink", Z: 10,
+						Bounds: Bounds{X: 0.24, Y: 0.16, W: 0.52, H: 0.68}, Shape: "ellipse",
+						Fill: "#111111", FillRule: "evenodd", ValueRange: [2]float64{0.02, 0.12}, Edge: "hard", ContrastBudget: 0.96, OccludesAllowed: true,
 					},
-				},
-				Vectors: []VectorRay{
-					{ID: "sitter-gaze", Kind: "gaze", From: "sitter#eyes", To: "0.42,0.58", Weight: 0.90},
-					{ID: "drapery-sweep", Kind: "gesture", From: "sitter#shoulders", To: "sitter#hands", Weight: 0.72},
 				},
 			},
 			Light: Light{
-				Sources: []LightSource{
-					{ID: "key-northern", Kind: "key", AzimuthDeg: 225, ElevationDeg: 40, ColorTempK: 4300, Intensity: 0.90, Falloff: "soft"},
-					{ID: "ambient-sky", Kind: "fill", AzimuthDeg: 45, ElevationDeg: 65, ColorTempK: 7200, Intensity: 0.28, Falloff: "soft"},
-				},
-				AmbientValue: 0.14,
+				Sources:      []LightSource{{ID: "flat-editorial", Kind: "key", AzimuthDeg: -45, ElevationDeg: 80, ColorTempK: 5600, Intensity: 0.95, Falloff: "sharp"}},
+				AmbientValue: 0.95,
 			},
-			Medium: Medium{Style: "sfumato-oil", EdgeBlurPx: 4.5, BrushScale: 1.0},
+			Medium: Medium{Style: "editorial-ink", EdgeBlurPx: 0, BrushScale: 1.0, Palette: []string{"#ffffff", "#111111"}},
 			Intent: Intent{
-				ClimaxNode:    "sitter",
-				FocalPriority: []string{"sitter", "velvet-robe"},
-				NarrativeBeat: "Warm chiaroscuro focal visage over cool aerial valley",
-				Constraints: Constraints{
-					EnforceContrastHierarchy: true,
-					EnforceNegativeSpace:     true,
-					CheckTangents:            true,
-					EnforceDepthAttenuation:  true,
+				ClimaxNode:    "ink-figure",
+				FocalPriority: []string{"ink-figure"},
+				NarrativeBeat: "Monochrome crisp ink vector illustration",
+				Constraints:   Constraints{EnforceContrastHierarchy: true, EnforceNegativeSpace: false, CheckTangents: false},
+			},
+		}
+
+	default: // "editorial-color", "character", "vector"
+		if strings.TrimSpace(title) == "" {
+			title = "Editorial Color Vector"
+		}
+		return &Spec{
+			Version: Version,
+			Seed:    2048,
+			Rev:     1,
+			Title:   title,
+			Frame: Frame{
+				Width:      width,
+				Height:     height,
+				PresetID:   "editorial-color",
+				Projection: "orthographic",
+				HorizonY:   0.68,
+				Grain:      "none",
+				Bg:         "transparent",
+			},
+			Layout: Layout{
+				Planes: []Plane{
+					{ID: "color-fills", Z: 4, BaseValue: 0.62, Fill: "#6366f1"},
+					{ID: "ink-linework", Z: 10, BaseValue: 0.08, Fill: "#111111"},
 				},
+				Groups: []MassNode{
+					{
+						ID: "garment-fill", Name: "Garment Block", Kind: "mass", PlaneID: "color-fills", Z: 4,
+						Bounds: Bounds{X: 0.22, Y: 0.44, W: 0.56, H: 0.42}, Shape: "ellipse",
+						Fill: "#6366f1", Stroke: "#111111", StrokeWidth: 3, StrokeLinecap: "round",
+						ValueRange: [2]float64{0.30, 0.72}, Edge: "hard", ContrastBudget: 0.62, OccludesAllowed: true,
+					},
+				},
+				Actors: []MassNode{
+					{
+						ID: "focal-subject", Name: "Editorial Subject", Kind: "actor", PlaneID: "ink-linework", Z: 10,
+						Bounds: Bounds{X: 0.30, Y: 0.14, W: 0.40, H: 0.34}, Shape: "ellipse",
+						Fill: "#f3c6a5", Stroke: "#111111", StrokeWidth: 3, StrokeLinecap: "round",
+						ValueRange: [2]float64{0.10, 0.90}, Edge: "hard", ContrastBudget: 0.96, OccludesAllowed: true,
+						Landmarks: map[string]Pt2{"head": {X: 0.50, Y: 0.28}},
+					},
+				},
+				Vectors: []VectorRay{
+					{ID: "posture-axis", Kind: "gesture", From: "focal-subject#head", To: "garment-fill", Weight: 0.8},
+				},
+			},
+			Light: Light{
+				Sources:      []LightSource{{ID: "studio-flat", Kind: "key", AzimuthDeg: -45, ElevationDeg: 75, ColorTempK: 5600, Intensity: 0.95, Falloff: "sharp"}},
+				AmbientValue: 0.95,
+			},
+			Medium: Medium{Style: "editorial-color", EdgeBlurPx: 0, BrushScale: 1.0, Palette: []string{"#ffffff", "#111111", "#6366f1", "#f3c6a5"}},
+			Intent: Intent{
+				ClimaxNode:    "focal-subject",
+				FocalPriority: []string{"focal-subject", "garment-fill"},
+				NarrativeBeat: "Clean layered flat-color + ink vector illustration",
+				Constraints:   Constraints{EnforceContrastHierarchy: true, EnforceNegativeSpace: false, CheckTangents: false},
 			},
 		}
 	}

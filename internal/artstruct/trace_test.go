@@ -148,3 +148,60 @@ func TestTraceUploadedInkIllustrationIfPresent(t *testing.T) {
 		spec.Frame.Width, spec.Frame.Height, len(spec.Layout.Actors),
 		len(spec.Layout.Actors[0].PathD), strings.Count(spec.Layout.Actors[0].PathD, "M"))
 }
+
+func TestTraceColorVectorAndRawSVGMarkup(t *testing.T) {
+	w, h := 80, 80
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+		}
+	}
+	// Purple hoodie block + warm skin head + crisp dark hair/outline
+	for y := 44; y <= 72; y++ {
+		for x := 16; x <= 64; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 99, G: 102, B: 241, A: 255})
+		}
+	}
+	for y := 18; y <= 44; y++ {
+		for x := 28; x <= 52; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 243, G: 198, B: 165, A: 255})
+		}
+	}
+	for y := 10; y <= 24; y++ {
+		for x := 22; x <= 58; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 18, G: 18, B: 20, A: 255})
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode color png: %v", err)
+	}
+	spec, err := TraceImageToSpec(buf.Bytes(), TraceOptions{
+		Name:        "Color Curly Reader",
+		Mode:        "color",
+		Colors:      4,
+		Transparent: true,
+	})
+	if err != nil {
+		t.Fatalf("color trace error: %v", err)
+	}
+	if spec.Medium.Style != "editorial-color" || spec.Frame.Bg != "transparent" {
+		t.Fatalf("expected editorial-color transparent spec, got style=%q bg=%q", spec.Medium.Style, spec.Frame.Bg)
+	}
+	if len(spec.Layout.Actors) < 3 {
+		t.Fatalf("expected >= 3 quantized color layers, got %d", len(spec.Layout.Actors))
+	}
+
+	// Raw SVG ingestion
+	rawSVG := `<svg viewBox="0 0 240 240" width="240" height="240"><circle cx="120" cy="120" r="90" fill="#4f46e5"/><path d="M80 120 Q120 160 160 120" stroke="#111111" stroke-width="6" fill="none"/></svg>`
+	svgSpec, cleanSVG, err := SpecFromSVGMarkup(rawSVG, "Badge", 0, 0)
+	if err != nil {
+		t.Fatalf("SpecFromSVGMarkup error: %v", err)
+	}
+	if svgSpec.Frame.Width != 240 || svgSpec.Medium.Style != "editorial-color" || !strings.Contains(cleanSVG, "#4f46e5") {
+		t.Fatalf("unexpected SpecFromSVGMarkup result: %+v", svgSpec)
+	}
+}
+

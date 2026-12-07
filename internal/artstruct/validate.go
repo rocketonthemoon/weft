@@ -39,7 +39,10 @@ type Report struct {
 var (
 	validEdges  = map[string]bool{"": true, "hard": true, "soft": true, "lost-and-found": true, "sfumato": true}
 	validShapes = map[string]bool{"": true, "ellipse": true, "rect": true, "polygon": true, "path": true}
-	validStyles = map[string]bool{"sfumato-oil": true, "tenebrist-oil": true, "gouache": true, "ink-wash": true, "painterly-vector": true, "editorial-ink": true}
+	validStyles = map[string]bool{
+		"sfumato-oil": true, "tenebrist-oil": true, "gouache": true, "ink-wash": true, "painterly-vector": true,
+		"editorial-ink": true, "editorial-color": true, "flat-vector": true, "duotone-vector": true,
+	}
 )
 
 // Validate checks schema bounds, ID references, and compositional invariants.

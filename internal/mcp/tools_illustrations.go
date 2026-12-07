@@ -55,19 +55,23 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 	)
 
 	registerTool(srv, "art_struct_create",
-		"Create (or replace) a reproducible art-struct/1.0 illustration in the Illustration Store from an archetype preset ('mona-lisa' | 'narrative' | 'spot'), a custom JSON spec, or pixel-traced from a raster image via traceImagePath/traceImageData. Validates constraints before compiling.",
+		"Create (or replace) a clean website-ready vector SVG illustration in the Illustration Store (supports monochrome 'editorial-ink' or colored 'editorial-color'/'spot-vector'/'hero-vector', raw svgMarkup, or pixel-tracing from traceImagePath/traceImageData with traceMode 'mono' | 'color').",
 		objSchema(map[string]any{
-			"preset":         enumProp([]string{"mona-lisa", "narrative", "spot"}, "Optional starting archetype preset when spec is omitted"),
+			"preset":         enumProp([]string{"editorial-color", "editorial-ink", "spot-vector", "hero-vector"}, "Vector illustration preset when spec/svgMarkup/trace options are omitted (default editorial-color)"),
 			"name":           strProp("Illustration title"),
-			"width":          intProp(intPtr(64), intPtr(8192), "Optional canvas width override"),
-			"height":         intProp(intPtr(64), intPtr(8192), "Optional canvas height override"),
-			"illustrationId": strProp("Optional existing illustrationId to attach/overwrite"),
-			"traceImagePath": strProp("Optional local PNG/JPEG/GIF file path to pixel-trace into an editorial-ink art-struct/1.0 spec"),
-			"traceImageData": strProp("Optional base64 or data URL raster image to pixel-trace into an editorial-ink art-struct/1.0 spec"),
-			"traceThreshold": intProp(intPtr(1), intPtr(254), "Luminance cutoff (1..254, default 140) for traceImagePath/traceImageData"),
+			"width":          intProp(intPtr(64), intPtr(8192), "Optional SVG viewport width"),
+			"height":         intProp(intPtr(64), intPtr(8192), "Optional SVG viewport height"),
+			"illustrationId": strProp("Optional existing illustrationId to replace/update"),
+			"svgMarkup":      strProp("Optional raw clean <svg>...</svg> markup (supports colored or monochrome vector illustrations) saved directly as a reusable website SVG"),
+			"traceImagePath": strProp("Optional local PNG/JPEG/GIF file path to vectorize into crisp SVG paths"),
+			"traceImageData": strProp("Optional base64 or data URL raster image to vectorize into crisp SVG paths"),
+			"traceMode":      enumProp([]string{"mono", "color"}, "Vectorization mode: 'mono' (single-color ink linework) or 'color' (quantized flat editorial colors + outlines)"),
+			"traceColors":    intProp(intPtr(2), intPtr(12), "Number of flat color bands when traceMode='color' (default 6)"),
+			"traceThreshold": intProp(intPtr(1), intPtr(254), "Luminance ink cutoff (1..254, default 140) for monochrome tracing"),
+			"transparent":    boolProp("Use a transparent SVG background instead of paper white when creating/tracing"),
 			"spec": map[string]any{
 				"type":        "object",
-				"description": "Optional full art-struct/1.0 specification object (overrides preset and trace options)",
+				"description": "Optional full art-struct/1.0 vector specification object",
 			},
 			"strict": boolProp("Reject if strict compositional invariants fail (default true)"),
 		}),
@@ -79,15 +83,38 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 				Width          int             `json:"width"`
 				Height         int             `json:"height"`
 				IllustrationID string          `json:"illustrationId"`
+				SVGMarkup      string          `json:"svgMarkup"`
 				TraceImagePath string          `json:"traceImagePath"`
 				TraceImageData string          `json:"traceImageData"`
+				TraceMode      string          `json:"traceMode"`
+				TraceColors    int             `json:"traceColors"`
 				TraceThreshold int             `json:"traceThreshold"`
+				Transparent    bool            `json:"transparent"`
 				Spec           *artstruct.Spec `json:"spec"`
 				Strict         *bool           `json:"strict"`
 			}
 			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 				return errResult(err)
 			}
+			if strings.TrimSpace(args.SVGMarkup) != "" {
+				spec, cleanSVG, err := artstruct.SpecFromSVGMarkup(args.SVGMarkup, args.Name, args.Width, args.Height)
+				if err != nil {
+					return errResult(err)
+				}
+				item, rep, compiled, err := a.SaveVectorSVGFromAgent(ctx, args.IllustrationID, *spec, cleanSVG, "create", "art_struct_create")
+				if err != nil {
+					return errResult(err)
+				}
+				return textResult(map[string]any{
+					"illustrationId": item.ID,
+					"name":           item.Name,
+					"kind":           item.Kind,
+					"rev":            item.ArtStruct.Rev,
+					"report":         rep,
+					"previewSvg":     compiled.PainterlySVG,
+				})
+			}
+
 			action := "create"
 			var spec artstruct.Spec
 			if args.Spec != nil {
@@ -99,10 +126,13 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 					return errResult(err)
 				}
 				traced, err := artstruct.TraceImageToSpec(imgBytes, artstruct.TraceOptions{
-					Name:      args.Name,
-					Width:     args.Width,
-					Height:    args.Height,
-					Threshold: args.TraceThreshold,
+					Name:        args.Name,
+					Mode:        args.TraceMode,
+					Colors:      args.TraceColors,
+					Transparent: args.Transparent,
+					Width:       args.Width,
+					Height:      args.Height,
+					Threshold:   args.TraceThreshold,
 				})
 				if err != nil {
 					return errResult(err)
@@ -111,7 +141,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			} else {
 				preset := args.Preset
 				if strings.TrimSpace(preset) == "" {
-					preset = "mona-lisa"
+					preset = "editorial-color"
 				}
 				spec = *artstruct.PresetSpec(preset, args.Name, args.Width, args.Height)
 			}
@@ -124,6 +154,9 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			if args.Height > 0 {
 				spec.Frame.Height = args.Height
 			}
+			if args.Transparent {
+				spec.Frame.Bg = "transparent"
+			}
 			strict := args.Strict == nil || *args.Strict
 			item, rep, compiled, err := a.SaveArtStructFromAgent(ctx, args.IllustrationID, spec, strict, true, action, "art_struct_create", nil)
 			if err != nil {
@@ -135,7 +168,6 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 				"kind":           item.Kind,
 				"rev":            item.ArtStruct.Rev,
 				"report":         rep,
-				"brushPassCount": len(compiled.BrushPlan),
 				"previewSvg":     compiled.PainterlySVG,
 			})
 		},

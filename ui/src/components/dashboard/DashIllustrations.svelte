@@ -18,7 +18,7 @@
   };
 
   let items = $state<IllMeta[]>([]);
-  let kindFilter = $state<"all" | "paint" | "vector" | "hybrid">("all");
+  let kindFilter = $state<"all" | "vector">("all");
   let followAgent = $state(playgroundSession.followAgent);
   let agentActivity = $state(playgroundSession.agentActivity);
 
@@ -66,7 +66,7 @@
 
 <div class="is-head">
   <div class="seg" role="group" aria-label="Filter type">
-    {#each [["all", "All"], ["paint", "Paint"], ["vector", "Vector"], ["hybrid", "Hybrid"]] as const as [k, l] (k)}
+    {#each [["all", "All"], ["vector", "Vector"]] as const as [k, l] (k)}
       <button type="button" class:on={kindFilter === k} onclick={() => { kindFilter = k; }}>{l}</button>
     {/each}
   </div>
@@ -81,9 +81,9 @@
     >
       <span>{followAgent ? "Following agent" : "Follow agent"}</span>
     </button>
-    <button type="button" class="btn primary" id="pg-launch-portrait" onclick={() => playgroundSession.openPreset("mona-lisa")}>
+    <button type="button" class="btn primary" id="pg-launch-portrait" onclick={() => playgroundSession.openBlank("editorial-portrait")}>
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
-      <span>New painting</span>
+      <span>New vector</span>
     </button>
   </div>
 </div>
@@ -91,10 +91,10 @@
 {#if !filtered.length}
   <div class="dash-empty">
     <div style="display:flex;flex-direction:column;gap:4px">
-      <strong>No saved illustrations</strong>
-      <p>Paint in Illustrations Playground and save here to reuse in websites.</p>
+      <strong>No saved vector illustrations</strong>
+      <p>Create mono or color SVG illustrations in Vector Playground and reuse them directly in websites.</p>
     </div>
-    <button type="button" class="btn primary" onclick={() => playgroundSession.openPreset("mona-lisa")}>Open Playground</button>
+    <button type="button" class="btn primary" onclick={() => playgroundSession.openBlank("editorial-portrait")}>Open Vector Playground</button>
   </div>
 {:else}
   <div class="dash-grid">
@@ -102,11 +102,11 @@
       <article class="is-card" data-illustration-id={item.id}>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="dash-thumb is-thumb" onclick={() => void playgroundSession.openStored(item.id)}>
-          {#if item.compositeUrl}
-            <img src={item.compositeUrl} alt={item.name} />
-          {:else if item.previewSvg}
+          {#if item.previewSvg}
             <!-- eslint-disable-next-line svelte/no-at-html-tags -->
             <div class="is-svg">{@html item.previewSvg}</div>
+          {:else if item.compositeUrl}
+            <img src={item.compositeUrl} alt={item.name} />
           {/if}
         </div>
         <div class="dash-card-foot">

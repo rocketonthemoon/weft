@@ -58,9 +58,9 @@
 </script>
 
 <div class="comp-head">
-  <button type="button" class="comp-create" onclick={() => playgroundSession.openPreset("mona-lisa")}>
+  <button type="button" class="comp-create" onclick={() => playgroundSession.openBlank("editorial-portrait")}>
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-    <span>Paint in Playground</span>
+    <span>New Vector (=svg)</span>
   </button>
 </div>
 

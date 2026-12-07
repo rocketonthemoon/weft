@@ -1,10 +1,10 @@
-// Controller connecting Weft dashboard, website layers, and the dedicated Playground Studio canvas.
-import { api, toast, uploadAsset } from "../editor/core.ts";
+// Controller connecting Weft dashboard, website layers, and the Pure Vector (=svg) Playground Studio.
+import { api, toast } from "../editor/core.ts";
 import { ed } from "../editor/state.ts";
 import { render } from "../editor/render.ts";
 import { store } from "../lib/storage.ts";
 import { playground } from "./engine.ts";
-import { CANVAS_PRESETS, type CanvasPreset } from "./types.ts";
+import { VECTOR_CANVAS_KITS } from "./types.ts";
 
 export type PlaygroundTargetLayer = {
   nodeId: string;
@@ -57,7 +57,7 @@ class PlaygroundSession {
     this.followAgent = Boolean(on);
     store.set("weft:pg-follow-agent", this.followAgent ? "1" : "0");
     if (notify) {
-      toast(this.followAgent ? "Following agent in Playground · Esc to stop" : "Stopped following agent");
+      toast(this.followAgent ? "Following agent in Vector Studio · Esc to stop" : "Stopped following agent");
     }
     if (this.followAgent && this.agentActivity?.illustrationId) {
       const targetId = this.agentActivity.illustrationId;
@@ -159,10 +159,10 @@ class PlaygroundSession {
     }
   }
 
-  openPreset(presetId = "mona-lisa") {
-    const preset: CanvasPreset = CANVAS_PRESETS.find((p) => p.id === presetId) || CANVAS_PRESETS[0];
+  openBlank(kitId = "editorial-portrait") {
     this.targetLayer = null;
-    playground.initPreset(preset);
+    const kit = VECTOR_CANVAS_KITS.find((k) => k.id === kitId) || VECTOR_CANVAS_KITS[0];
+    playground.initBlank(kit.id);
     this.active = true;
     this.emit();
   }
@@ -188,33 +188,13 @@ class PlaygroundSession {
     }
   }
 
-  async openForWebsiteLayer(target: PlaygroundTargetLayer, existingSrc?: string) {
+  async openForWebsiteLayer(target: PlaygroundTargetLayer) {
     this.targetLayer = target;
-    playground.initPreset({
-      id: "layer-paint",
-      label: target.name || "Paint Layer",
-      width: Math.max(64, Math.min(4096, Math.round(target.width || 800))),
-      height: Math.max(64, Math.min(4096, Math.round(target.height || 800))),
-      bg: "transparent",
-      grain: "none",
-    });
-    playground.name = target.name || "Painted Layer";
-    if (existingSrc) {
-      const layer = playground.activeLayer();
-      if (layer?.canvas) {
-        await new Promise<void>((resolve) => {
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.onload = () => {
-            layer.canvas!.getContext("2d")?.drawImage(img, 0, 0, playground.width, playground.height);
-            resolve();
-          };
-          img.onerror = () => resolve();
-          img.src = existingSrc;
-        });
-        playground.composite();
-      }
-    }
+    playground.initBlank("spot");
+    playground.width = Math.max(64, Math.min(4096, Math.round(target.width || 600)));
+    playground.height = Math.max(64, Math.min(4096, Math.round(target.height || 600)));
+    playground.bg = "transparent";
+    playground.name = target.name || "Vector Illustration";
     this.active = true;
     this.emit();
   }
@@ -227,27 +207,15 @@ class PlaygroundSession {
 
   async applyToWebsiteLayer(): Promise<boolean> {
     if (!this.targetLayer) return false;
-    const dataUrl = playground.exportCompositeDataUrl();
-    const blob = await (await fetch(dataUrl)).blob();
-    const uploaded = await uploadAsset(blob, `${playground.name || "painting"}.png`);
-    if (!uploaded?.url) return false;
-    const target = this.targetLayer;
-    if (target.nodeId && ed.S?.nodes[target.nodeId]) {
-      await api("PATCH", `/api/nodes/${encodeURIComponent(target.nodeId)}`, {
-        name: playground.name || target.name,
-        attrs: { src: uploaded.url, "data-paint": "1", alt: playground.name || target.name },
-      });
-    } else if (target.parentId) {
-      await api("POST", "/api/nodes", {
-        parentId: target.parentId,
-        tag: "img",
-        name: playground.name || "Painted Layer",
-        attrs: { src: uploaded.url, "data-paint": "1", alt: playground.name || "Painted Layer" },
-        styles: { width: playground.width, height: playground.height, objectFit: "contain" },
-      });
-    }
+    const saved = await playground.saveToStore();
+    if (!saved?.id) return false;
+    await api("POST", `/api/illustrations/${encodeURIComponent(saved.id)}/insert`, {
+      projectId: ed.S?.id,
+      parentId: this.targetLayer.parentId || ed.S?.rootId,
+      maxWidth: this.targetLayer.width || playground.width,
+    });
     render();
-    toast("Applied painting to website layer");
+    toast("Inserted SVG illustration into website");
     this.close();
     return true;
   }
