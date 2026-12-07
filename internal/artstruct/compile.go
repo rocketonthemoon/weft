@@ -5,7 +5,9 @@ import (
 	"html"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -278,8 +280,13 @@ func CompilePainterlySVG(spec *Spec) string {
 
 	bg := spec.Frame.Bg
 	if bg == "" {
-		bg = "#2b241d"
+		if spec.Medium.Style == "editorial-ink" {
+			bg = "#ffffff"
+		} else {
+			bg = "#2b241d"
+		}
 	}
+	isInk := spec.Medium.Style == "editorial-ink"
 	blurBase := spec.Medium.EdgeBlurPx
 	if blurBase <= 0 {
 		blurBase = 4.0
@@ -292,7 +299,7 @@ func CompilePainterlySVG(spec *Spec) string {
 	fmt.Fprintf(&b, `<filter id="as-blur-soft" x="-15%%" y="-15%%" width="130%%" height="130%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, blurBase)
 	fmt.Fprintf(&b, `<filter id="as-blur-rim" x="-10%%" y="-10%%" width="120%%" height="120%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, math.Max(1.2, blurBase*0.5))
 
-	// Global key-light atmosphere glow.
+	// Global key-light atmosphere glow (omitted in crisp editorial-ink mode).
 	keyWarmth := "#f6dfb6"
 	if key != nil && key.ColorTempK >= 5800 {
 		keyWarmth = "#dce9ff"
@@ -300,15 +307,17 @@ func CompilePainterlySVG(spec *Spec) string {
 	fmt.Fprintf(&b, `<radialGradient id="as-key-atmo" cx="%.2f" cy="%.2f" r="0.72"><stop offset="0%%" stop-color="%s" stop-opacity="0.22"/><stop offset="65%%" stop-color="%s" stop-opacity="0.06"/><stop offset="100%%" stop-color="#000000" stop-opacity="0.28"/></radialGradient>`,
 		clamp01(0.5+lx*0.32), clamp01(0.5+ly*0.32), keyWarmth, keyWarmth)
 
-	for _, n := range nodes {
-		sid := sanitizeSVGIdent(n.ID)
-		base := nonEmptyColor(n.Fill, "#8d6846")
-		shad := nonEmptyColor(n.ShadowFill, "#2c2118")
-		rim := nonEmptyColor(n.RimFill, keyWarmth)
-		cx := clamp01(0.5 + lx*0.26)
-		cy := clamp01(0.5 + ly*0.26)
-		fmt.Fprintf(&b, `<radialGradient id="as-grad-%s" cx="%.2f" cy="%.2f" r="0.65"><stop offset="0%%" stop-color="%s"/><stop offset="28%%" stop-color="%s"/><stop offset="100%%" stop-color="%s"/></radialGradient>`,
-			sid, cx, cy, rim, base, shad)
+	if !isInk {
+		for _, n := range nodes {
+			sid := sanitizeSVGIdent(n.ID)
+			base := nonEmptyColor(n.Fill, "#8d6846")
+			shad := nonEmptyColor(n.ShadowFill, "#2c2118")
+			rim := nonEmptyColor(n.RimFill, keyWarmth)
+			cx := clamp01(0.5 + lx*0.26)
+			cy := clamp01(0.5 + ly*0.26)
+			fmt.Fprintf(&b, `<radialGradient id="as-grad-%s" cx="%.2f" cy="%.2f" r="0.65"><stop offset="0%%" stop-color="%s"/><stop offset="28%%" stop-color="%s"/><stop offset="100%%" stop-color="%s"/></radialGradient>`,
+				sid, cx, cy, rim, base, shad)
+		}
 	}
 	b.WriteString(`</defs>`)
 
@@ -316,47 +325,141 @@ func CompilePainterlySVG(spec *Spec) string {
 		fmt.Fprintf(&b, `<rect width="%.0f" height="%.0f" fill="%s"/>`, w, h, html.EscapeString(bg))
 	}
 
-	// Atmospheric depth planes.
-	for i, p := range planes {
-		fill := nonEmptyColor(p.Fill, "#4b5a69")
-		top := (float64(i) / float64(max(1, len(planes)))) * h * 0.45
-		op := 0.35 + p.AmbientFog*0.4
-		fmt.Fprintf(&b, `<rect x="0" y="%.1f" width="%.0f" height="%.1f" fill="%s" opacity="%.2f"/>`,
-			top, w, h-top, html.EscapeString(fill), clamp01(op))
+	// Atmospheric depth planes (skip translucent wash layers on clean editorial paper).
+	if !isInk {
+		for i, p := range planes {
+			fill := nonEmptyColor(p.Fill, "#4b5a69")
+			top := (float64(i) / float64(max(1, len(planes)))) * h * 0.45
+			op := 0.35 + p.AmbientFog*0.4
+			fmt.Fprintf(&b, `<rect x="0" y="%.1f" width="%.0f" height="%.1f" fill="%s" opacity="%.2f"/>`,
+				top, w, h-top, html.EscapeString(fill), clamp01(op))
+		}
 	}
 
-	// Layer each mass/actor with edge-driven blur & subtle cast shadow.
+	// Layer each mass/actor cleanly in pixel space.
 	for _, n := range nodes {
 		sid := sanitizeSVGIdent(n.ID)
 		filt := ""
-		switch n.Edge {
-		case "sfumato", "lost-and-found":
-			filt = ` filter="url(#as-blur-sfumato)"`
-		case "soft":
-			filt = ` filter="url(#as-blur-soft)"`
+		if !isInk {
+			switch n.Edge {
+			case "sfumato", "lost-and-found":
+				filt = ` filter="url(#as-blur-sfumato)"`
+			case "soft":
+				filt = ` filter="url(#as-blur-soft)"`
+			}
 		}
-		writeShapeElement(&b, n, w, h, fmt.Sprintf("url(#as-grad-%s)", sid), filt)
+		fillVal := fmt.Sprintf("url(#as-grad-%s)", sid)
+		if isInk {
+			if strings.TrimSpace(n.Fill) != "" {
+				fillVal = html.EscapeString(n.Fill)
+			} else if strings.TrimSpace(n.Stroke) != "" {
+				fillVal = "none"
+			} else {
+				fillVal = "#111111"
+			}
+		}
+		extra := filt + shapePaintAttrs(n)
+		writeShapeElement(&b, n, w, h, fillVal, extra)
 
-		// Landmark facial/figure accents for crisp focal storytelling.
-		if eyes, ok := n.Landmarks["eyes"]; ok {
-			ex, ey := eyes.X*w, eyes.Y*h
-			dx := n.Bounds.W * w * 0.14
-			fmt.Fprintf(&b, `<g fill="#1c140f" opacity="0.82" filter="url(#as-blur-rim)"><ellipse cx="%.1f" cy="%.1f" rx="%.1f" ry="%.1f"/><ellipse cx="%.1f" cy="%.1f" rx="%.1f" ry="%.1f"/></g>`,
-				ex-dx, ey, math.Max(4, dx*0.42), math.Max(2.5, dx*0.24),
-				ex+dx, ey, math.Max(4, dx*0.42), math.Max(2.5, dx*0.24))
-		}
-		if mouth, ok := n.Landmarks["mouth"]; ok {
-			mx, my := mouth.X*w, mouth.Y*h
-			mw := n.Bounds.W * w * 0.14
-			fmt.Fprintf(&b, `<path d="M %.1f %.1f Q %.1f %.1f %.1f %.1f" fill="none" stroke="#47271c" stroke-width="%.1f" stroke-linecap="round" opacity="0.86"/>`,
-				mx-mw, my, mx, my+mw*0.26, mx+mw, my-mw*0.04, math.Max(2.2, mw*0.09))
+		if !isInk {
+			// Landmark facial/figure accents for crisp focal storytelling.
+			if eyes, ok := n.Landmarks["eyes"]; ok {
+				ex, ey := eyes.X*w, eyes.Y*h
+				dx := n.Bounds.W * w * 0.14
+				fmt.Fprintf(&b, `<g fill="#1c140f" opacity="0.82" filter="url(#as-blur-rim)"><ellipse cx="%.1f" cy="%.1f" rx="%.1f" ry="%.1f"/><ellipse cx="%.1f" cy="%.1f" rx="%.1f" ry="%.1f"/></g>`,
+					ex-dx, ey, math.Max(4, dx*0.42), math.Max(2.5, dx*0.24),
+					ex+dx, ey, math.Max(4, dx*0.42), math.Max(2.5, dx*0.24))
+			}
+			if mouth, ok := n.Landmarks["mouth"]; ok {
+				mx, my := mouth.X*w, mouth.Y*h
+				mw := n.Bounds.W * w * 0.14
+				fmt.Fprintf(&b, `<path d="M %.1f %.1f Q %.1f %.1f %.1f %.1f" fill="none" stroke="#47271c" stroke-width="%.1f" stroke-linecap="round" opacity="0.86"/>`,
+					mx-mw, my, mx, my+mw*0.26, mx+mw, my-mw*0.04, math.Max(2.2, mw*0.09))
+			}
 		}
 	}
 
-	// Subtle atmospheric glaze pass.
-	fmt.Fprintf(&b, `<rect width="%.0f" height="%.0f" fill="url(#as-key-atmo)"/>`, w, h)
+	if !isInk {
+		// Subtle atmospheric glaze pass.
+		fmt.Fprintf(&b, `<rect width="%.0f" height="%.0f" fill="url(#as-key-atmo)"/>`, w, h)
+	}
 	b.WriteString(`</svg>`)
 	return b.String()
+}
+
+func shapePaintAttrs(n MassNode) string {
+	var b strings.Builder
+	if strings.TrimSpace(n.FillRule) != "" {
+		fmt.Fprintf(&b, ` fill-rule="%s"`, html.EscapeString(n.FillRule))
+	}
+	if strings.TrimSpace(n.Stroke) != "" {
+		sw := n.StrokeWidth
+		if sw <= 0 {
+			sw = 2.5
+		}
+		capMode := n.StrokeLinecap
+		if capMode == "" {
+			capMode = "round"
+		}
+		fmt.Fprintf(&b, ` stroke="%s" stroke-width="%.2f" stroke-linecap="%s" stroke-linejoin="round"`,
+			html.EscapeString(n.Stroke), sw, html.EscapeString(capMode))
+	}
+	return b.String()
+}
+
+var reSVGPathToken = regexp.MustCompile(`[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`)
+
+// scalePathD converts normalized [0..1] SVG path commands into pixel coordinates (w x h)
+// so stroke-width and filter stdDeviation evaluate directly in canvas pixels cleanly.
+func scalePathD(d string, w, h float64) string {
+	tokens := reSVGPathToken.FindAllString(d, -1)
+	if len(tokens) == 0 {
+		return d
+	}
+	var out strings.Builder
+	var cmd byte = 'M'
+	paramIdx := 0
+	for _, tok := range tokens {
+		if len(tok) == 1 && ((tok[0] >= 'A' && tok[0] <= 'Z') || (tok[0] >= 'a' && tok[0] <= 'z')) {
+			cmd = tok[0]
+			paramIdx = 0
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteString(tok)
+			continue
+		}
+		v, err := strconv.ParseFloat(tok, 64)
+		if err != nil {
+			continue
+		}
+		scaled := v
+		switch cmd {
+		case 'H', 'h':
+			scaled = v * w
+		case 'V', 'v':
+			scaled = v * h
+		case 'A', 'a':
+			// A rx ry x-axis-rotation large-arc-flag sweep-flag x y
+			slot := paramIdx % 7
+			switch slot {
+			case 0, 5:
+				scaled = v * w
+			case 1, 6:
+				scaled = v * h
+			}
+		default:
+			if paramIdx%2 == 0 {
+				scaled = v * w
+			} else {
+				scaled = v * h
+			}
+		}
+		paramIdx++
+		out.WriteByte(' ')
+		out.WriteString(strconv.FormatFloat(math.Round(scaled*100)/100, 'f', -1, 64))
+	}
+	return out.String()
 }
 
 func writeShapeElement(b *strings.Builder, n MassNode, w, h float64, fill, extraAttrs string) {
@@ -375,8 +478,7 @@ func writeShapeElement(b *strings.Builder, n MassNode, w, h float64, fill, extra
 		}
 		fmt.Fprintf(b, `<ellipse cx="%.1f" cy="%.1f" rx="%.1f" ry="%.1f" fill="%s"%s/>`, nx+nw/2, ny+nh/2, nw/2, nh/2, fill, extraAttrs)
 	case "path":
-		fmt.Fprintf(b, `<g transform="translate(%.1f %.1f) scale(%.2f %.2f)"><path d="%s" fill="%s"%s/></g>`,
-			0.0, 0.0, w, h, html.EscapeString(n.PathD), fill, extraAttrs)
+		fmt.Fprintf(b, `<path d="%s" fill="%s"%s/>`, html.EscapeString(scalePathD(n.PathD, w, h)), fill, extraAttrs)
 	default: // "ellipse"
 		fmt.Fprintf(b, `<ellipse cx="%.1f" cy="%.1f" rx="%.1f" ry="%.1f" fill="%s"%s/>`, nx+nw/2, ny+nh/2, nw/2, nh/2, fill, extraAttrs)
 	}

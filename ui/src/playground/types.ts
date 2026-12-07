@@ -16,6 +16,10 @@ export type ArtStructMassNode = {
   points?: ArtStructPt[];
   pathD?: string;
   fill?: string;
+  fillRule?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  strokeLinecap?: string;
   shadowFill?: string;
   rimFill?: string;
   valueRange: [number, number];
@@ -61,7 +65,7 @@ export type ArtStructSpec = {
     ambientValue?: number;
   };
   medium: {
-    style: "sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector";
+    style: "sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector" | "editorial-ink";
     edgeBlurPx?: number;
     brushScale?: number;
   };

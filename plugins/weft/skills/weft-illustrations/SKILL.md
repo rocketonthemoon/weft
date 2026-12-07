@@ -68,11 +68,13 @@ All spatial coordinates (`bounds.x`, `bounds.y`, `bounds.w`, `bounds.h`, `horizo
 - **`frame`**: `{ width, height, presetId?, projection ("aerial-perspective" | "one-point" | "two-point" | "orthographic"), horizonY, grain ("linen" | "paper" | "none"), bg }`.
 - **`layout`**:
   - `planes[]`: Depth bands sorted by `z` (`{ id, z, baseValue, tempShift, ambientFog, fill }`).
-  - `groups[]` & `actors[]`: `{ id, name, kind ("mass" | "actor"), planeId, z, bounds: { x, y, w, h }, shape ("ellipse" | "rect" | "polygon" | "path"), points?, pathD?, fill, shadowFill, rimFill, valueRange: [minL, maxL], edge ("sfumato" | "soft" | "hard" | "lost-and-found"), contrastBudget, negativeSpaceBuffer, occludesAllowed?, landmarks? }`.
+  - `groups[]` & `actors[]`: `{ id, name, kind ("mass" | "actor"), planeId, z, bounds: { x, y, w, h }, shape ("ellipse" | "rect" | "polygon" | "path"), points?, pathD?, fill, fillRule? ("nonzero" | "evenodd"), stroke?, strokeWidth?, strokeLinecap? ("round" | "butt" | "square"), shadowFill, rimFill, valueRange: [minL, maxL], edge ("sfumato" | "soft" | "hard" | "lost-and-found"), contrastBudget, negativeSpaceBuffer, occludesAllowed?, landmarks? }`.
     - Optional actor `landmarks` (`"head"`, `"eyes"`, `"mouth"`, `"shoulders"`, `"hands"`) drive facial detail passes and vector targets.
   - `vectors[]`: `{ id, kind ("gaze" | "gesture" | "perspective"), from, to, weight }` where endpoints resolve `"actorId"`, `"actorId#landmark"`, or `"0.5,0.4"`.
 - **`light`**: `{ sources: [{ id, kind ("key" | "fill" | "rim"), azimuthDeg (-360..360), elevationDeg (0..90), colorTempK (1800..12000), intensity (0..1), falloff }], ambientValue }`.
-- **`medium`**: `{ style ("sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector"), edgeBlurPx, brushScale }`.
+- **`medium`**: `{ style ("sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector" | "editorial-ink"), edgeBlurPx, brushScale }`.
+  - Use `"editorial-ink"` + `fillRule: "evenodd"` (and/or `stroke` / `strokeWidth`) for crisp monochrome or spot-color ink illustrations without painterly gradients or vignette washes.
+  - Pass `traceImagePath` (local PNG/JPEG/GIF) or `traceImageData` (base64/data URL) with optional `traceThreshold` (1–254, default 140) to `art_struct_create` to pixel-trace an existing line-art or silhouette reference into a validated, editable `"editorial-ink"` `art-struct/1.0` spec automatically.
 - **`intent`**: `{ climaxNode, focalPriority?, narrativeBeat?, constraints: { enforceContrastHierarchy, enforceNegativeSpace, checkTangents, enforceDepthAttenuation } }`.
 
 ---

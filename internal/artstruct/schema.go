@@ -55,7 +55,11 @@ type MassNode struct {
 	Shape               string         `json:"shape,omitempty"`               // "ellipse" | "rect" | "polygon" | "path"
 	Points              []Pt2          `json:"points,omitempty"`              // polygon normalized vertices
 	PathD               string         `json:"pathD,omitempty"`               // normalized SVG path in 0..1 space
-	Fill                string         `json:"fill,omitempty"`                // base local pigment hex
+	Fill                string         `json:"fill,omitempty"`                // base local pigment hex or "none"
+	FillRule            string         `json:"fillRule,omitempty"`            // "nonzero" | "evenodd"
+	Stroke              string         `json:"stroke,omitempty"`              // ink/vector outline color
+	StrokeWidth         float64        `json:"strokeWidth,omitempty"`         // outline thickness in px at frame.width
+	StrokeLinecap       string         `json:"strokeLinecap,omitempty"`       // "round" | "butt" | "square"
 	ShadowFill          string         `json:"shadowFill,omitempty"`          // optional core shadow pigment hex
 	RimFill             string         `json:"rimFill,omitempty"`             // optional warm/cool rim accent hex
 	ValueRange          [2]float64     `json:"valueRange"`                    // [minL, maxL] 0..1 lightness range
@@ -102,7 +106,7 @@ type Light struct {
 
 // Medium defines surface painting execution style and palette.
 type Medium struct {
-	Style      string   `json:"style"` // "sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector"
+	Style      string   `json:"style"` // "sfumato-oil" | "tenebrist-oil" | "gouache" | "ink-wash" | "painterly-vector" | "editorial-ink"
 	EdgeBlurPx float64  `json:"edgeBlurPx,omitempty"`
 	BrushScale float64  `json:"brushScale,omitempty"` // multiplier 0.4..2.0
 	Palette    []string `json:"palette,omitempty"`

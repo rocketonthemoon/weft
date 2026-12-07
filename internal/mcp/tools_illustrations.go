@@ -2,8 +2,11 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -52,16 +55,19 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 	)
 
 	registerTool(srv, "art_struct_create",
-		"Create (or replace) a reproducible art-struct/1.0 illustration in the Illustration Store from an archetype preset ('mona-lisa' | 'narrative' | 'spot') and/or a custom JSON spec. Validates constraints before compiling.",
+		"Create (or replace) a reproducible art-struct/1.0 illustration in the Illustration Store from an archetype preset ('mona-lisa' | 'narrative' | 'spot'), a custom JSON spec, or pixel-traced from a raster image via traceImagePath/traceImageData. Validates constraints before compiling.",
 		objSchema(map[string]any{
 			"preset":         enumProp([]string{"mona-lisa", "narrative", "spot"}, "Optional starting archetype preset when spec is omitted"),
 			"name":           strProp("Illustration title"),
 			"width":          intProp(intPtr(64), intPtr(8192), "Optional canvas width override"),
 			"height":         intProp(intPtr(64), intPtr(8192), "Optional canvas height override"),
 			"illustrationId": strProp("Optional existing illustrationId to attach/overwrite"),
+			"traceImagePath": strProp("Optional local PNG/JPEG/GIF file path to pixel-trace into an editorial-ink art-struct/1.0 spec"),
+			"traceImageData": strProp("Optional base64 or data URL raster image to pixel-trace into an editorial-ink art-struct/1.0 spec"),
+			"traceThreshold": intProp(intPtr(1), intPtr(254), "Luminance cutoff (1..254, default 140) for traceImagePath/traceImageData"),
 			"spec": map[string]any{
 				"type":        "object",
-				"description": "Optional full art-struct/1.0 specification object (overrides preset)",
+				"description": "Optional full art-struct/1.0 specification object (overrides preset and trace options)",
 			},
 			"strict": boolProp("Reject if strict compositional invariants fail (default true)"),
 		}),
@@ -73,6 +79,9 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 				Width          int             `json:"width"`
 				Height         int             `json:"height"`
 				IllustrationID string          `json:"illustrationId"`
+				TraceImagePath string          `json:"traceImagePath"`
+				TraceImageData string          `json:"traceImageData"`
+				TraceThreshold int             `json:"traceThreshold"`
 				Spec           *artstruct.Spec `json:"spec"`
 				Strict         *bool           `json:"strict"`
 			}
@@ -82,6 +91,21 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			var spec artstruct.Spec
 			if args.Spec != nil {
 				spec = *args.Spec
+			} else if strings.TrimSpace(args.TraceImageData) != "" || strings.TrimSpace(args.TraceImagePath) != "" {
+				imgBytes, err := loadTraceImageBytes(args.TraceImagePath, args.TraceImageData)
+				if err != nil {
+					return errResult(err)
+				}
+				traced, err := artstruct.TraceImageToSpec(imgBytes, artstruct.TraceOptions{
+					Name:      args.Name,
+					Width:     args.Width,
+					Height:    args.Height,
+					Threshold: args.TraceThreshold,
+				})
+				if err != nil {
+					return errResult(err)
+				}
+				spec = *traced
 			} else {
 				preset := args.Preset
 				if strings.TrimSpace(preset) == "" {
@@ -299,4 +323,35 @@ func mustJSON(v any) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+func loadTraceImageBytes(imagePath, imageData string) ([]byte, error) {
+	if b64 := strings.TrimSpace(imageData); b64 != "" {
+		if idx := strings.Index(b64, ";base64,"); idx >= 0 {
+			b64 = b64[idx+len(";base64,"):]
+		}
+		raw, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid traceImageData base64: %w", err)
+		}
+		if len(raw) > 25<<20 {
+			return nil, fmt.Errorf("traceImageData exceeds 25MB limit")
+		}
+		return raw, nil
+	}
+	cleanPath := filepath.Clean(strings.TrimSpace(imagePath))
+	if cleanPath == "" || cleanPath == "." {
+		return nil, fmt.Errorf("traceImagePath or traceImageData is required")
+	}
+	info, err := os.Stat(cleanPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat traceImagePath: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("traceImagePath must point to an image file, not a directory")
+	}
+	if info.Size() > 25<<20 {
+		return nil, fmt.Errorf("traceImagePath exceeds 25MB limit")
+	}
+	return os.ReadFile(cleanPath)
 }
