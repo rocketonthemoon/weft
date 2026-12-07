@@ -19,8 +19,6 @@
 
   let items = $state<IllMeta[]>([]);
   let kindFilter = $state<"all" | "vector">("all");
-  let followAgent = $state(playgroundSession.followAgent);
-  let agentActivity = $state(playgroundSession.agentActivity);
 
   async function refresh() {
     const list = (await api("GET", "/api/illustrations")) as IllMeta[] | null;
@@ -33,14 +31,9 @@
   onMount(() => {
     void refresh();
     const h = () => void refresh();
-    const unsubSess = playgroundSession.onChange(() => {
-      followAgent = playgroundSession.followAgent;
-      agentActivity = playgroundSession.agentActivity;
-    });
     window.weft?.events?.addEventListener("illustrations", h);
     window.weft?.events?.addEventListener("dashboard", h);
     return () => {
-      unsubSess();
       window.weft?.events?.removeEventListener("illustrations", h);
       window.weft?.events?.removeEventListener("dashboard", h);
     };
@@ -70,62 +63,44 @@
       <button type="button" class:on={kindFilter === k} onclick={() => { kindFilter = k; }}>{l}</button>
     {/each}
   </div>
-  <div style="display:flex;align-items:center;gap:8px">
-    <button
-      type="button"
-      class="btn subtle"
-      class:follow-on={followAgent}
-      aria-pressed={followAgent}
-      title={agentActivity ? `Follow ${agentActivity.agentName} (${agentActivity.tool})` : "Auto-open & follow agent illustrations live"}
-      onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
-    >
-      <span>{followAgent ? "Following agent" : "Follow agent"}</span>
-    </button>
-    <button type="button" class="btn primary" id="pg-launch-portrait" onclick={() => playgroundSession.openBlank("editorial-portrait")}>
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
-      <span>New vector</span>
-    </button>
-  </div>
 </div>
 
-{#if !filtered.length}
-  <div class="dash-empty">
-    <div style="display:flex;flex-direction:column;gap:4px">
-      <strong>No saved vector illustrations</strong>
-      <p>Create mono or color SVG illustrations in Vector Playground and reuse them directly in websites.</p>
-    </div>
-    <button type="button" class="btn primary" onclick={() => playgroundSession.openBlank("editorial-portrait")}>Open Vector Playground</button>
-  </div>
-{:else}
-  <div class="dash-grid">
-    {#each filtered as item (item.id)}
-      <article class="is-card" data-illustration-id={item.id}>
+<div class="dash-grid">
+  {#each filtered as item (item.id)}
+    <article class="is-card" data-illustration-id={item.id}>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="dash-thumb is-thumb" onclick={() => void playgroundSession.openStored(item.id)}>
+        {#if item.previewSvg}
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+          <div class="is-svg">{@html item.previewSvg}</div>
+        {:else if item.compositeUrl}
+          <img src={item.compositeUrl} alt={item.name} />
+        {/if}
+      </div>
+      <div class="dash-card-foot">
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="dash-thumb is-thumb" onclick={() => void playgroundSession.openStored(item.id)}>
-          {#if item.previewSvg}
-            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            <div class="is-svg">{@html item.previewSvg}</div>
-          {:else if item.compositeUrl}
-            <img src={item.compositeUrl} alt={item.name} />
-          {/if}
+        <div class="dash-meta" onclick={() => void playgroundSession.openStored(item.id)}>
+          <div class="dash-name-row"><span class="dash-name">{item.name}</span><span class="dash-inline-badge">{item.kind}</span></div>
+          <div class="dash-sub">{item.width} × {item.height}</div>
         </div>
-        <div class="dash-card-foot">
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="dash-meta" onclick={() => void playgroundSession.openStored(item.id)}>
-            <div class="dash-name-row"><span class="dash-name">{item.name}</span><span class="dash-inline-badge">{item.kind}</span></div>
-            <div class="dash-sub">{item.width} × {item.height}</div>
-          </div>
-          <button type="button" class="icon-btn" data-ill-insert={item.id} title="Insert into website" aria-label="Insert {item.name}" onclick={() => void insertIntoWebsite(item)}>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
-          </button>
-          <button type="button" class="icon-btn" title="Delete" aria-label="Delete {item.name}" onclick={() => void removeItem(item)}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-          </button>
-        </div>
-      </article>
-    {/each}
-  </div>
-{/if}
+        <button type="button" class="icon-btn" data-ill-insert={item.id} title="Insert into website" aria-label="Insert {item.name}" onclick={() => void insertIntoWebsite(item)}>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
+        </button>
+        <button type="button" class="icon-btn" title="Delete" aria-label="Delete {item.name}" onclick={() => void removeItem(item)}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+        </button>
+      </div>
+    </article>
+  {/each}
+
+  <button type="button" class="dash-card-new" id="pg-launch-portrait" onclick={() => playgroundSession.openBlank("editorial-portrait")}>
+    <span class="dash-card-new-ic">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="#1d1d1f" stroke-width="1.6" stroke-linecap="round" /></svg>
+    </span>
+    <strong>New canvas</strong>
+    <span>Starts a vector SVG canvas. Agents can also call <code>art_struct_create</code>.</span>
+  </button>
+</div>
 
 <style>
   .is-card {

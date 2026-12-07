@@ -411,19 +411,20 @@
     </div>
 
     <div class="top-actions pg-top-actions">
-      <button
-        type="button"
-        id="pg-follow-agent-btn"
-        class="btn-top pg-follow-btn"
-        class:follow-on={followAgent}
-        aria-pressed={followAgent}
-        style="--pg-follow-color:{agentActivity?.agentColor || '#7c3aed'}"
-        title={followAgent ? "Following agent in Vector Studio (Esc to stop)" : "Follow agent SVG edits live"}
-        onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
-      >
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M2.2 8s2.3-4.2 5.8-4.2S13.8 8 13.8 8s-2.3 4.2-5.8 4.2S2.2 8 2.2 8z"/></svg>
-        <span>{followAgent ? "Following" : "Follow"}</span>
-      </button>
+      <div class="agent-avatars" hidden={!agentActivity}>
+        {#if agentActivity}
+          <button
+            type="button"
+            class="agent-avatar live"
+            class:following={followAgent}
+            style="background:{agentActivity.agentColor};--follow-color:{agentActivity.agentColor}"
+            title="{agentActivity.agentName} · {agentActivity.tool} ({agentActivity.illustrationName}) · {followAgent ? 'click to stop following' : 'click to follow'}"
+            aria-label="{agentActivity.agentName}, {followAgent ? 'click to stop following' : 'click to follow'}"
+            aria-pressed={followAgent}
+            onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
+          >{agentActivity.agentName.trim()[0]?.toUpperCase() || "A"}</button>
+        {/if}
+      </div>
       <button type="button" class="btn-top icon" title="Export .svg file" aria-label="Export SVG" onclick={exportSvgFile}>
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" /></svg>
       </button>
@@ -664,21 +665,6 @@
       {/if}
     </div>
 
-    {#if agentActivity}
-      <button
-        type="button"
-        class="pg-agent-pill"
-        class:following={followAgent}
-        style="--pg-follow-color:{agentActivity.agentColor}"
-        title="{agentActivity.agentName} · {agentActivity.tool} ({agentActivity.illustrationName})"
-        onpointerdown={(e) => e.stopPropagation()}
-        onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
-      >
-        <span class="pg-agent-dot" style="background:{agentActivity.agentColor}">{agentActivity.agentName.trim()[0]?.toUpperCase() || "A"}</span>
-        <span class="pg-agent-lbl">{agentActivity.agentName} · {agentActivity.tool}</span>
-      </button>
-    {/if}
-
     {#if penPts.length >= 2}
       <div class="pg-pen-pill" onpointerdown={(e) => e.stopPropagation()}>
         <span>{penPts.length} pts</span>
@@ -688,23 +674,33 @@
     {/if}
   </main>
 
-  <div class="stage-hud-bar pg-hud" role="toolbar" aria-label="Vector canvas viewport">
+  <div class="stage-hud-bar pg-hud" role="toolbar" aria-label="Vector canvas controls">
     <div class="stage-hud-pill">
-      <button type="button" class="hud-btn" onclick={() => hostEl && playground.fitView(hostEl.clientWidth, hostEl.clientHeight)}>Fit</button>
-      <span class="hud-sep"></span>
-      <button type="button" class="hud-btn" onclick={() => { playground.zoom = clamp(playground.zoom * 0.85, 0.1, 8); snap = playground.snapshot(); }}>−</button>
-      <span class="hud-btn hud-zoom">{Math.round(snap.zoom * 100)}%</span>
-      <button type="button" class="hud-btn" onclick={() => { playground.zoom = clamp(playground.zoom * 1.18, 0.1, 8); snap = playground.snapshot(); }}>+</button>
+      <button
+        type="button"
+        id="pg-follow-agent-btn"
+        class="hud-btn"
+        class:follow-on={followAgent}
+        aria-pressed={followAgent}
+        title="Follow agent edits"
+        onclick={() => playgroundSession.setFollowAgent(!followAgent, true)}
+      ><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg><span class="hud-long">Follow</span></button>
     </div>
-    {#if snap.artStruct}
-      <div class="stage-hud-pill">
+    <div class="stage-hud-pill">
+      {#if snap.artStruct}
         <div class="seg pg-view-seg" role="group" aria-label="Canvas view mode">
           {#each [["artwork", "Art"], ["value", "Value"], ["structure", "Struct"]] as const as [vm, lbl] (vm)}
             <button type="button" class:on={snap.viewMode === vm} data-pg-view={vm} onclick={() => playground.setViewMode(vm)}>{lbl}</button>
           {/each}
         </div>
-      </div>
-    {/if}
+        <span class="hud-sep"></span>
+      {/if}
+      <button type="button" class="hud-btn" onclick={() => { playground.zoom = clamp(playground.zoom * 0.85, 0.1, 8); snap = playground.snapshot(); }}>−</button>
+      <span class="hud-btn hud-zoom">{Math.round(snap.zoom * 100)}%</span>
+      <button type="button" class="hud-btn" onclick={() => { playground.zoom = clamp(playground.zoom * 1.18, 0.1, 8); snap = playground.snapshot(); }}>+</button>
+      <span class="hud-sep"></span>
+      <button type="button" class="hud-btn" onclick={() => hostEl && playground.fitView(hostEl.clientWidth, hostEl.clientHeight)}>Fit</button>
+    </div>
   </div>
 
   <aside class="panel pg-right" aria-label="Vector Canvas Kit & Appearance Toolkit">
@@ -908,11 +904,4 @@
   .pg-pal-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
   .pg-pal-chip { aspect-ratio: 1; border-radius: 5px; border: 1px solid rgba(15, 23, 42, 0.14); cursor: pointer; padding: 0; }
   .pg-pal-chip.on { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-  .pg-follow-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; font-size: 12px; font-weight: 500; border-radius: 7px; white-space: nowrap; }
-  .pg-follow-btn.follow-on { background: color-mix(in srgb, var(--pg-follow-color, #7c3aed) 14%, transparent); color: var(--pg-follow-color, #7c3aed); border-color: color-mix(in srgb, var(--pg-follow-color, #7c3aed) 45%, transparent); }
-  .pg-agent-pill { position: absolute; top: 12px; right: 12px; z-index: 12; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 4px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font-size: 11.5px; font-weight: 500; cursor: pointer; box-shadow: var(--shadow-island); max-width: 240px; }
-  .pg-agent-pill.following { border-color: var(--pg-follow-color, #7c3aed); }
-  .pg-agent-dot { width: 20px; height: 20px; border-radius: 999px; color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; flex-shrink: 0; }
-  .pg-agent-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; }
 </style>
