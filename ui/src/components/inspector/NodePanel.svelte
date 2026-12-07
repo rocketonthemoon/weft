@@ -13,6 +13,7 @@
   import SidesFields from "./SidesFields.svelte";
   import BlurSection from "./BlurSection.svelte";
   import SelectionColors from "./SelectionColors.svelte";
+  import ScreenSection from "./ScreenSection.svelte";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -33,7 +34,6 @@
   const abs = $derived((st.position ?? fromClasses.position) === "absolute");
   const flex = $derived(effDisplay === "flex" || effDisplay === "inline-flex");
   const texty = $derived(!isSvg && !h.VOID_TAGS.has(n.tag) && (n.text !== "" || h.TEXT_TAGS.has(n.tag)));
-  const presets = [["390×844", 390, 844], ["768×1024", 768, 1024], ["1440×900", 1440, 900], ["Auto H", null, "fit-content"]];
   const displays = [["", "default"], ["block", "block"], ["flex", "flex"], ["inline-flex", "inline-flex"], ["grid", "grid"], ["inline-block", "inline-block"], ["none", "none"]];
   const displayLabel = (v: string, l: string) => (v === "" && fromClasses.display ? `default (${fromClasses.display})` : l);
   const weights = ["", "100", "200", "300", "400", "500", "600", "700", "800", "900"];
@@ -62,7 +62,6 @@
   const blends = $derived(st.mixBlendMode && !BLENDS.includes(String(st.mixBlendMode)) ? [...BLENDS, String(st.mixBlendMode)] : BLENDS);
   const rot = $derived(parseRotate(st.rotate));
   const scale = $derived(parseScale(st.scale));
-  const presetOn = (pw: number | null | string, ph: number | null | string) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
   const justify = (v: string | undefined) => (v === "start" ? "flex-start" : v === "end" ? "flex-end" : v || "flex-start");
   const alignCells = $derived.by(() => {
     const col = (st.flexDirection ?? fromClasses.flexDirection) === "column";
@@ -124,11 +123,7 @@
       </div>
     </div>
   {/if}
-  {#if ab}
-    <div class="chips compact">{#each presets as [lbl, pw, ph] (lbl)}<button type="button" class="chip" class:on={presetOn(pw, ph)} data-action="preset-size" data-w={pw ?? ""} data-h={ph}>{lbl}</button>{/each}</div>
-    <div class="sub-h" title="Render this screen at another width to check its @media rules">Preview width</div>
-    <div class="chips compact" id="vp-preview-chips">{#each [["390", 390], ["834", 834], ["1440", 1440], ["Actual", null]] as [lbl, vw] (lbl)}<button type="button" class="chip" class:on={vw === null ? !m.viewportOverride : m.viewportOverride === vw} data-action="preview-vp" data-w={vw ?? ""}>{lbl}</button>{/each}</div>
-  {:else}
+  {#if !ab}
     <div class="grid2"><label class="fld wide"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select></label></div>
     {#if !isSvg}
       <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
@@ -148,6 +143,8 @@
   {/if}
   <label class="check"><input type="checkbox" data-ui="smart-guides" checked={m.smartGuides}> Smart guides <span>Alt+Shift+G</span></label>
 </Section>
+
+{#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
 
 {#if vec}
   <Section key="node-vector" title="Vector" collapsible={false}>
