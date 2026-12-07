@@ -7,7 +7,7 @@ import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
-import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
+import { batchEdit, createNode, select, selectMany, shareSelection, toggleSelected } from "./selection.ts";
 import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
@@ -457,6 +457,9 @@ export function weftBridge() {
     closeCmdk: () => openCmdk(false),
     // Inspector (inspector/*.svelte): its data and the helpers its templates use
     inspectorModel: () => inspectorModel(),
+    // Selection colors (SelectionColors.svelte): change a colour across layers as one undo step; select its layers
+    batchEdit: (ops: Record<string, unknown>[]) => batchEdit(ops),
+    selectMany: (ids: string[]) => selectMany(ids),
     h: { px, num, hex6, resolveVars, baseStylesOf, rulesUsing, kebabCss, fontStack, classableStyles, TAGS, TEXT_TAGS, VOID_TAGS, SVG_TAGS },
     // Inspector header (RightHead.svelte)
     rightHeadModel: () => rightHeadModel(),

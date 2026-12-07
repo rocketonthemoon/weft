@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Inspector while several layers are selected: what is selected, align / distribute / tidy tools, boolean ops, and smart guides toggle.
+  // Inspector while several layers are selected: what is selected, align / distribute / tidy tools, boolean ops, smart guides toggle, and the colours they use (Selection colors).
   import type { MultiModel } from "../../editor/inspector.ts";
+  import SelectionColors from "./SelectionColors.svelte";
   let { m }: { m: MultiModel } = $props();
   const shown = $derived(m.multi.names.slice(0, 8));
   const alignOps = [
@@ -85,3 +86,5 @@
     Shift+click a layer to add or remove it; Esc clears.
   </p>
 </div>
+
+<SelectionColors layers={m.multi.subtree} />
