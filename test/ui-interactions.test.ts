@@ -830,9 +830,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await click(tool("flip-h"));
     await waitFor(async () => (await nodeBy((n) => n.id === a.id)).styles.scale === "-1 1", "flipped horizontally");
     await click(tool("insert"));
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.tt-insert-menu [data-insert="rect"]'))`), "insert menu open");
-    await click('.tt-insert-menu [data-insert="rect"]');
-    await waitFor(() => ui.evalJs(`window.weft.tool === "rect" && !document.querySelector(".tt-insert-menu")`), "rectangle tool picked, menu closed");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.tt-menu [data-insert="rect"]'))`), "insert menu open");
+    await click('.tt-menu [data-insert="rect"]');
+    await waitFor(() => ui.evalJs(`window.weft.tool === "rect" && !document.querySelector(".tt-menu")`), "rectangle tool picked, menu closed");
     await ui.evalJs(`(window.weft.setTool("select"), true)`);
     await fetch(`${B}/api/nodes/${a.id}`, { method: "DELETE" });
     await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });

@@ -6,7 +6,7 @@ import { flipScale, parseScale, rotateCss } from "../lib/layoutfx.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, SVG_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, projectOfWindow, px, setSmartGuides, toast } from "./core.ts";
+import { $, SVG_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
 import { classUsage, definedClassList, effectiveClassStyles, rootOf, setViewportOverride } from "./render.ts";
@@ -240,7 +240,6 @@ export function inspectorModel() {
         canWrapFlex: am.canWrapFlex,
         canBoolean: canBooleanSelection(),
         scope: alignScopeEffective(),
-        smartGuides: ed.smartGuides,
         subtree: subtreeOf(ed.multi),
       },
     };
@@ -260,7 +259,6 @@ export function inspectorModel() {
     artboard,
     canAlign: Boolean(n && !artboard && n.styles.position === "absolute"),
     vector: vectorModel(n || null),
-    smartGuides: ed.smartGuides,
     page: S.nodes[S.rootId],
     cssJsonOpen: ed.cssJsonOpen,
     rootCssOpen: ed.rootCssOpen,
@@ -539,7 +537,6 @@ export function inspectorChange(e: Event) {
   if (t.id === "css-json") return;
   const S = ed.S;
   if (!S) return;
-  if (t.dataset.ui === "smart-guides") { setSmartGuides(t.checked); toast(t.checked ? "Smart guides on" : "Smart guides off"); return; }
   // Commit to the layer / page the field was showing when it got focus, never to whatever is selected now.
   const owner = fieldOwner.get(t);
   if (owner && owner.project !== S.id) return; // the project changed under the field: drop the edit
@@ -753,7 +750,6 @@ export async function inspectorAction(b: HTMLElement) {
   }
   if (act === "add-image-url") { return promptAndAddImageFromUrl(); }
   if (act === "add-image-file") { return pickAndAddImages(); }
-  if (act === "toggle-smart-guides") { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); return; }
   if (act === "align-scope") {
     const next = b.dataset.scope === "parent" ? "parent" : "selection";
     ed.alignScope = next;

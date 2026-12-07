@@ -141,10 +141,43 @@
       {/each}
     </div>
   {/if}
-  <label class="check"><input type="checkbox" data-ui="smart-guides" checked={m.smartGuides}> Smart guides <span>Alt+Shift+G</span></label>
 </Section>
 
 {#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
+
+{#if texty && !n.children.length && !isSvg}
+  <Section key="node-text" collapsible={false} title="Text" info="Double-click the layer on the canvas to edit it in place">
+    <textarea class="code text" data-field="text" value={n.text}></textarea>
+  </Section>
+{/if}
+{#if texty}
+  <Section key="node-type" collapsible={false} title="Text style">
+    <div class="grid2"><Fld label="Font" key="fontFamily" value={st.fontFamily} placeholder={ph("fontFamily", "inherit")} list="font-families" kind="font" wide /></div>
+    <div class="grid2"><Fld label="Size" key="fontSize" value={st.fontSize} placeholder={ph("fontSize", "16")} /><label class="fld"><span>Weight</span><select data-style="fontWeight">{#each weights as w (w)}<option value={w} selected={String(st.fontWeight || "") === w}>{w || "—"}</option>{/each}</select></label></div>
+    <div class="grid2"><Fld label="Line" key="lineHeight" value={st.lineHeight} placeholder={ph("lineHeight", "normal")} /><Fld label="Letter" key="letterSpacing" value={st.letterSpacing} placeholder={ph("letterSpacing", "0")} title="Letter spacing" /></div>
+    <div class="typo-color-row">
+      <div class="color-wrap"><ColorFld key="color" value={st.color} placeholder={ph("color", "inherit")} fallback={fromClasses.color || ""} /></div>
+      <div class="seg seg-align">{#each textAligns as [a, d] (a)}<button type="button" data-action="textAlign" data-v={a} class={(st.textAlign ?? fromClasses.textAlign ?? "left") === a ? "on" : ""} title="Align {a}" aria-label="Align {a}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg></button>{/each}</div>
+    </div>
+  </Section>
+{/if}
+{#if n.tag === "img" || n.tag === "a"}
+  <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>
+    {#if n.tag === "img"}
+      <div class="grid2"><label class="fld wide"><span>src</span><input data-attr="src" value={n.attrs?.src || ""} placeholder="https://…"></label></div>
+      <div class="img-actions">
+        <input type="file" id="img-file" accept="image/*" hidden>
+        <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
+        <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
+      </div>
+      <div class="hint">External image URLs load in the browser only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
+      <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
+    {:else}
+      <div class="grid2"><label class="fld wide"><span>href</span><input data-attr="href" value={n.attrs?.href || ""} placeholder="https://…"></label></div>
+    {/if}
+  </Section>
+{/if}
+
 
 {#if vec}
   <Section key="node-vector" title="Vector" collapsible={false}>
@@ -272,39 +305,6 @@
 {/if}
 
 <SelectionColors layers={m.subtree} />
-
-{#if texty}
-  <Section key="node-type" collapsible={false} title="Text style">
-    <div class="grid2"><Fld label="Font" key="fontFamily" value={st.fontFamily} placeholder={ph("fontFamily", "inherit")} list="font-families" kind="font" wide /></div>
-    <div class="grid2"><Fld label="Size" key="fontSize" value={st.fontSize} placeholder={ph("fontSize", "16")} /><label class="fld"><span>Weight</span><select data-style="fontWeight">{#each weights as w (w)}<option value={w} selected={String(st.fontWeight || "") === w}>{w || "—"}</option>{/each}</select></label></div>
-    <div class="grid2"><Fld label="Line" key="lineHeight" value={st.lineHeight} placeholder={ph("lineHeight", "normal")} /><Fld label="Letter" key="letterSpacing" value={st.letterSpacing} placeholder={ph("letterSpacing", "0")} title="Letter spacing" /></div>
-    <div class="typo-color-row">
-      <div class="color-wrap"><ColorFld key="color" value={st.color} placeholder={ph("color", "inherit")} fallback={fromClasses.color || ""} /></div>
-      <div class="seg seg-align">{#each textAligns as [a, d] (a)}<button type="button" data-action="textAlign" data-v={a} class={(st.textAlign ?? fromClasses.textAlign ?? "left") === a ? "on" : ""} title="Align {a}" aria-label="Align {a}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg></button>{/each}</div>
-    </div>
-  </Section>
-{/if}
-{#if texty && !n.children.length && !isSvg}
-  <Section key="node-text" collapsible={false} title="Text" info="Double-click the layer on the canvas to edit it in place">
-    <textarea class="code text" data-field="text" value={n.text}></textarea>
-  </Section>
-{/if}
-{#if n.tag === "img" || n.tag === "a"}
-  <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>
-    {#if n.tag === "img"}
-      <div class="grid2"><label class="fld wide"><span>src</span><input data-attr="src" value={n.attrs?.src || ""} placeholder="https://…"></label></div>
-      <div class="img-actions">
-        <input type="file" id="img-file" accept="image/*" hidden>
-        <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
-        <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
-      </div>
-      <div class="hint">External image URLs load in the browser only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
-      <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
-    {:else}
-      <div class="grid2"><label class="fld wide"><span>href</span><input data-attr="href" value={n.attrs?.href || ""} placeholder="https://…"></label></div>
-    {/if}
-  </Section>
-{/if}
 
 <Section key="node-classes" collapsible={false} id="layer-classes" title="Shared classes" meta={mine.length ? String(mine.length) : ""} info="Classes from the project's Styles. A layer with a class shares its look with every other layer using it; the fields above show this layer's own overrides.">
   {#snippet actions()}
