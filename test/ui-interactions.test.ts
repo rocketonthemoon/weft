@@ -2625,6 +2625,165 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => !(await nodeBy((n) => cleanupIds.includes(n.id))), "phase 5 cleanup");
   });
 
+  await t.test("vector inspector: hide HTML sections, edit fill/stroke/dash/cap/join/fill-rule, validation, Shift+X swap, point modes & context bar", async () => {
+    await pick(board);
+    const b = await nodeRect(board);
+
+    // Draw an asymmetric 120x60 Ellipse inside the board
+    await ui.key("o");
+    await ui.drag(b.x + 40, b.y + 180, b.x + 160, b.y + 240);
+    const vecSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Ellipse"), "ellipse created for vector inspector");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse tool returns to select");
+    await pick(vecSvg.id);
+
+    // Vector inspector replaces HTML-only sections, and ContextBar exposes vector actions
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-vector"]'))`), "node-vector section rendered");
+    for (const htmlSec of ["node-flex", "node-fill", "node-appearance", "node-border", "node-blur"]) {
+      assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-section="${htmlSec}"]')`), null, `HTML section ${htmlSec} hidden for SVG`);
+    }
+    assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="vec-edit"]'))`), "ContextBar shows Edit path");
+    assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]'))`), "ContextBar shows Flatten");
+
+    const shapeNode = () => nodeBy((n) => n.id === vecSvg.children[0]);
+    const setVecField = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector('#inspector [data-section="node-vector"] ' + ${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const clickVec = (sel) => ui.evalJs(`(document.querySelector('#inspector [data-section="node-vector"] ' + ${JSON.stringify(sel)}).click(), true)`);
+
+    // Edit fill, stroke, width (+ Shift+ArrowUp step), dasharray
+    await setVecField('input[data-attr="fill"]:not([type="color"])', "#2563eb");
+    await waitFor(async () => (await shapeNode()).attrs.fill === "#2563eb", "vector fill updated");
+    await setVecField('input[data-attr="stroke"]:not([type="color"])', "#111827");
+    await waitFor(async () => (await shapeNode()).attrs.stroke === "#111827", "vector stroke updated");
+    await setVecField('input[data-attr="stroke-width"]', "4");
+    await waitFor(async () => (await shapeNode()).attrs["stroke-width"] === "4", "vector stroke-width updated");
+    await ui.evalJs(`document.querySelector('#inspector [data-section="node-vector"] input[data-attr="stroke-width"]').focus()`);
+    await ui.key("ArrowUp", 8);
+    await waitFor(async () => (await shapeNode()).attrs["stroke-width"] === "14", "Shift+ArrowUp steps stroke-width by 10");
+    await ui.evalJs("document.activeElement?.blur?.()");
+    await setVecField('input[data-attr="stroke-dasharray"]', "6 3");
+    await waitFor(async () => (await shapeNode()).attrs["stroke-dasharray"] === "6 3", "vector stroke-dasharray updated");
+
+    // Validation rejects invalid fill, negative stroke width, and invalid dash pattern
+    for (const [sel, bad, re] of [
+      ['input[data-attr="fill"]:not([type="color"])', "notacolor", /isn't a valid fill value/],
+      ['input[data-attr="stroke-width"]', "-5", /isn't a valid stroke width value/],
+      ['input[data-attr="stroke-dasharray"]', "abc", /isn't a valid dash pattern/],
+    ]) {
+      const beforeAttrs = { ...(await shapeNode()).attrs };
+      await setVecField(sel, bad);
+      await waitFor(() => ui.evalJs(`${re}.test(document.querySelector("#toast .toast-msg")?.textContent || "")`), `validation toast for ${bad}`);
+      await settle();
+      assert.deepEqual((await shapeNode()).attrs, beforeAttrs, `invalid ${bad} leaves attrs unchanged`);
+    }
+
+    // Stroke cap & join controls, then ContextBar Flatten -> fill-rule on resulting <path>
+    await clickVec('[data-action="vec-linecap"][data-v="round"]');
+    await waitFor(async () => (await shapeNode()).attrs["stroke-linecap"] === "round", "stroke-linecap round");
+    await clickVec('[data-action="vec-linejoin"][data-v="round"]');
+    await waitFor(async () => (await shapeNode()).attrs["stroke-linejoin"] === "round", "stroke-linejoin round");
+    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]').click(), true)`);
+    await waitFor(async () => (await shapeNode()).tag === "path", "ContextBar Flatten converts ellipse to path");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-vector"] [data-action="vec-fillrule"][data-v="evenodd"]'))`), "fill-rule visible on path");
+    await clickVec('[data-action="vec-fillrule"][data-v="evenodd"]');
+    await waitFor(async () => (await shapeNode()).attrs["fill-rule"] === "evenodd", "fill-rule evenodd");
+
+    // Shift+X swaps fill & stroke, Ctrl+Z undoes, inspector vec-swap & vec-clear-stroke
+    await ui.evalJs("document.activeElement?.blur?.()");
+    await ui.key("x", 8);
+    await waitFor(async () => { const a = (await shapeNode()).attrs; return a.fill === "#111827" && a.stroke === "#2563eb"; }, "Shift+X swaps fill and stroke");
+    await ui.key("z", 2);
+    await waitFor(async () => { const a = (await shapeNode()).attrs; return a.fill === "#2563eb" && a.stroke === "#111827"; }, "Ctrl+Z restores fill and stroke");
+    await clickVec('[data-action="vec-swap"]');
+    await waitFor(async () => { const a = (await shapeNode()).attrs; return a.fill === "#111827" && a.stroke === "#2563eb"; }, "inspector swap button swaps fill and stroke");
+    await clickVec('[data-action="vec-clear-stroke"]');
+    await waitFor(async () => !(await shapeNode()).attrs.stroke, "clear-stroke removes stroke");
+
+    // Vector edit mode via ContextBar: point mode segmented buttons track selected anchor
+    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="vec-edit"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 4`), "vector edit entered from ContextBar");
+    assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-section="node-vector"] [data-action="vec-mode"][data-mode="straight"]').disabled`), true, "point mode disabled when no anchor selected");
+    const p0 = await ui.evalJs(`(() => {
+      const el = document.querySelector('#vector-overlay [data-vec-role="anchor"][data-point="0"]');
+      const br = el.getBoundingClientRect();
+      return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+    })()`);
+    await ui.click(p0.x, p0.y);
+    await waitFor(() => ui.evalJs(`!document.querySelector('#inspector [data-section="node-vector"] [data-action="vec-mode"][data-mode="straight"]').disabled`), "point mode enabled after selecting anchor");
+    await clickVec('[data-action="vec-mode"][data-mode="straight"]');
+    await waitFor(() => ui.evalJs(`document.querySelector('#vector-overlay [data-vec-role="anchor"][data-point="0"]')?.tagName.toLowerCase() === "rect"`), "vec-mode straight updates anchor");
+    await clickVec('[data-action="vec-mode"][data-mode="asymmetric"]');
+    await waitFor(() => ui.evalJs(`document.querySelector('#vector-overlay [data-vec-role="anchor"][data-point="0"]')?.tagName.toLowerCase() === "circle" && document.querySelector('#inspector [data-section="node-vector"] [data-action="vec-mode"][data-mode="asymmetric"]')?.classList.contains("on")`), "vec-mode asymmetric updates anchor and active button");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 0`), "Escape exits vector edit");
+
+    await mcp(B, "delete_nodes", { nodeIds: [vecSvg.id] });
+    await waitFor(async () => !(await nodeBy((n) => n.id === vecSvg.id)), "phase 6 vector inspector cleanup");
+  });
+
+  await t.test("vector booleans in MultiPanel & ContextBar, and Shift corner resize preserves aspect ratio", async () => {
+    await pick(board);
+    const multi = () => ui.evalJs(`JSON.stringify([...document.querySelectorAll('#world .is-selected')].map((e) => e.dataset.nodeId).sort())`).then(JSON.parse);
+    const b = await nodeRect(board);
+
+    // Draw an asymmetric 120x60 Ellipse and Shift-drag SE handle to preserve aspect ratio
+    await ui.key("o");
+    await ui.drag(b.x + 40, b.y + 180, b.x + 160, b.y + 240);
+    const e1 = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Ellipse"), "asymmetric ellipse 1 created");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse 1 returns to select");
+    await pick(e1.id);
+    const w0 = parseFloat(e1.styles.width);
+    const h0 = parseFloat(e1.styles.height);
+    const ratio0 = w0 / h0;
+    const se = await waitFor(() => rect("#sel-box i.se"), "se resize handle visible");
+    await ui.move(se.cx, se.cy);
+    await ui.mouse("mousePressed", se.cx, se.cy, { modifiers: 8 });
+    await ui.mouse("mouseMoved", se.cx + 80, se.cy + 10, { buttons: 1, modifiers: 8 });
+    await ui.mouse("mouseReleased", se.cx + 80, se.cy + 10, { modifiers: 8 });
+    const resized = await waitFor(async () => {
+      const n = await nodeBy((x) => x.id === e1.id);
+      return n && parseFloat(n.styles.width) > w0 + 20 ? n : null;
+    }, "Shift corner resize updates width");
+    const w1 = parseFloat(resized.styles.width);
+    const h1 = parseFloat(resized.styles.height);
+    assert.ok(Math.abs(w1 / h1 - ratio0) < 0.08, `aspect ratio preserved (${w1}/${h1} vs ${ratio0})`);
+
+    // Draw second overlapping Ellipse and multi-select both
+    await ui.key("o");
+    await ui.drag(b.x + 120, b.y + 195, b.x + 240, b.y + 265);
+    const e2 = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.id !== e1.id && n.name === "Ellipse"), "overlapping ellipse 2 created");
+    await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse 2 returns to select");
+
+    const r1 = await nodeRect(e1.id);
+    const r2 = await nodeRect(e2.id);
+    await ui.click(r1.x + 25, r1.cy);
+    await waitFor(async () => (await uiSel()) === e1.id, "ellipse 1 selected");
+    await ui.move(r2.x + r2.w - 25, r2.cy);
+    await ui.mouse("mousePressed", r2.x + r2.w - 25, r2.cy, { modifiers: 8 });
+    await ui.mouse("mouseReleased", r2.x + r2.w - 25, r2.cy, { modifiers: 8 });
+    await waitFor(async () => (await multi()).length === 2, "two ellipses multi-selected");
+
+    // Verify MultiPanel Boolean section and ContextBar boolean buttons
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="multi-boolean"]'))`), "MultiPanel Boolean section rendered");
+    for (const op of ["union", "subtract", "intersect", "difference"]) {
+      assert.ok(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="multi-boolean"] [data-action="bool-op"][data-op="${op}"]'))`), `MultiPanel bool-${op} button`);
+      assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="bool-${op}"]'))`), `ContextBar bool-${op} button`);
+    }
+
+    // Subtract via ContextBar, then Flatten via ContextBar
+    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="bool-subtract"]').click(), true)`);
+    const subSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Subtract"), "Subtract boolean svg created");
+    const grp = await nodeBy((n) => n.id === subSvg.children[0]);
+    assert.equal(grp.attrs["data-bool"], "subtract");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]'))`), "ContextBar shows Flatten for boolean result");
+    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]').click(), true)`);
+    await waitFor(async () => {
+      const sv = await nodeBy((n) => n.id === subSvg.id);
+      const ch = sv && sv.children.length === 1 ? await nodeBy((n) => n.id === sv.children[0]) : null;
+      return ch && ch.tag === "path" && !ch.attrs["data-bool-role"];
+    }, "ContextBar Flatten converts Subtract group into single path");
+
+    await mcp(B, "delete_nodes", { nodeIds: [subSvg.id] });
+    await waitFor(async () => !(await nodeBy((n) => n.id === subSvg.id)), "phase 6 boolean cleanup");
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);
