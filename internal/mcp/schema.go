@@ -151,7 +151,11 @@ func styleMapProp(desc string) map[string]any {
 		"type":        "object",
 		"description": desc,
 		"additionalProperties": map[string]any{
-			"type": []string{"string", "number", "null"},
+			"oneOf": []any{
+				map[string]any{"type": "string"},
+				map[string]any{"type": "number"},
+				map[string]any{"type": "null"},
+			},
 		},
 	}
 }
@@ -160,7 +164,10 @@ func nullableStrMapProp(desc string) map[string]any {
 	m := map[string]any{
 		"type": "object",
 		"additionalProperties": map[string]any{
-			"type": []string{"string", "null"},
+			"oneOf": []any{
+				map[string]any{"type": "string"},
+				map[string]any{"type": "null"},
+			},
 		},
 	}
 	if desc != "" {

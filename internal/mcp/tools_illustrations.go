@@ -37,8 +37,9 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 		"Dry-run validate an art-struct/1.0 JSON specification and return schema diagnostics, compositional invariant warnings, and contrast/negative-space metrics without modifying the Store.",
 		objSchema(map[string]any{
 			"spec": map[string]any{
-				"type":        "object",
-				"description": "art-struct/1.0 JSON specification object",
+				"type":                 "object",
+				"additionalProperties": true,
+				"description":          "art-struct/1.0 JSON specification object",
 			},
 		}, "spec"),
 		readAnnotations,
@@ -70,8 +71,9 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			"traceThreshold": intProp(intPtr(1), intPtr(254), "Luminance ink cutoff (1..254, default 140) for monochrome tracing"),
 			"transparent":    boolProp("Use a transparent SVG background instead of paper white when creating/tracing"),
 			"spec": map[string]any{
-				"type":        "object",
-				"description": "Optional full art-struct/1.0 vector specification object",
+				"type":                 "object",
+				"additionalProperties": true,
+				"description":          "Optional full art-struct/1.0 vector specification object",
 			},
 			"strict": boolProp("Reject if strict compositional invariants fail (default true)"),
 		}),
@@ -222,11 +224,22 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			"baseRev":        intProp(intPtr(1), nil, "Optional expected spec revision for optimistic concurrency"),
 			"strict":         boolProp("Roll back atomically if compositional invariants fail (default true)"),
 			"ops": arrProp(map[string]any{
-				"type": "object",
+				"type":                 "object",
+				"additionalProperties": false,
 				"properties": map[string]any{
-					"op":    enumProp([]string{"replace", "add", "remove"}, "Patch operation"),
-					"path":  minStrProp(1, "JSON Pointer or [@id='...'] path"),
-					"value": map[string]any{"description": "Value for replace/add"},
+					"op":   enumProp([]string{"replace", "add", "remove"}, "Patch operation"),
+					"path": minStrProp(1, "JSON Pointer or [@id='...'] path"),
+					"value": map[string]any{
+						"oneOf": []any{
+							map[string]any{"type": "string"},
+							map[string]any{"type": "number"},
+							map[string]any{"type": "boolean"},
+							map[string]any{"type": "object", "additionalProperties": true},
+							map[string]any{"type": "array", "items": map[string]any{}},
+							map[string]any{"type": "null"},
+						},
+						"description": "Value for replace/add (omit for remove)",
+					},
 				},
 				"required": []string{"op", "path"},
 			}, intPtr(1), nil, "Patch operations to apply atomically"),

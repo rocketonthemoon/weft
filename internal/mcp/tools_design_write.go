@@ -72,7 +72,11 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			"vars": map[string]any{
 				"type": "object",
 				"additionalProperties": map[string]any{
-					"type": []string{"string", "number", "null"},
+					"oneOf": []any{
+						map[string]any{"type": "string"},
+						map[string]any{"type": "number"},
+						map[string]any{"type": "null"},
+					},
 				},
 			},
 			"classes": map[string]any{

@@ -371,8 +371,34 @@ func registerPathTools(srv *sdkmcp.Server, a *app.App) {
 		"y":       numProp(nil, nil, false, ""),
 		"dx":      numProp(nil, nil, false, "move: by how much (instead of x / y)"),
 		"dy":      numProp(nil, nil, false, ""),
-		"in":      map[string]any{"type": []any{"object", "null"}, "description": "handles: the incoming handle { x, y }, relative to the point; null removes it"},
-		"out":     map[string]any{"type": []any{"object", "null"}, "description": "handles: the outgoing handle { x, y }, relative to the point; null removes it"},
+		"in": map[string]any{
+			"oneOf": []any{
+				map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"x": map[string]any{"type": "number"},
+						"y": map[string]any{"type": "number"},
+					},
+					"additionalProperties": false,
+				},
+				map[string]any{"type": "null"},
+			},
+			"description": "handles: the incoming handle { x, y }, relative to the point; null removes it",
+		},
+		"out": map[string]any{
+			"oneOf": []any{
+				map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"x": map[string]any{"type": "number"},
+						"y": map[string]any{"type": "number"},
+					},
+					"additionalProperties": false,
+				},
+				map[string]any{"type": "null"},
+			},
+			"description": "handles: the outgoing handle { x, y }, relative to the point; null removes it",
+		},
 		"mode":    enumProp([]string{vector.ModeStraight, vector.ModeMirrored, vector.ModeAsymmetric, vector.ModeIndependent}, "mode: straight (corner, no handles), mirrored (smooth, equal handles), asymmetric (smooth, own lengths), independent (cusp)"),
 		"t":       numProp(nil, nil, false, "insert with index: where on the segment, between 0 and 1 (default 0.5)"),
 		"points":  arrProp(arrProp(map[string]any{"type": "number"}, intPtr(2), nil, ""), intPtr(2), nil, "add_subpath: [[x, y], …]"),
