@@ -10,6 +10,9 @@
   import BorderSection from "./BorderSection.svelte";
   import FillsSection from "./FillsSection.svelte";
   import ShadowsSection from "./ShadowsSection.svelte";
+  import SidesFields from "./SidesFields.svelte";
+  import BlurSection from "./BlurSection.svelte";
+  import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
   let { m }: { m: SingleModel } = $props();
@@ -42,6 +45,22 @@
     const more = h.rulesUsing(c).length;
     return `${base || "(no base styles)"}${more ? ` + ${more} state / media / nested rule${more === 1 ? "" : "s"}` : ""}`;
   };
+  // Composite fields (sizing, flips, padding) commit several properties as one change through this hidden field.
+  let multi = $state<HTMLInputElement | null>(null);
+  function commitStyles(styles: Record<string, unknown>) {
+    if (!multi) return;
+    multi.value = JSON.stringify(styles);
+    multi.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const eff = $derived({ ...fromClasses, ...st }); // what the layer gets: its own styles over its classes'
+  const sizeModes = $derived(([["auto", "Auto"], ["fixed", "Fixed"], ["hug", "Hug"], ["fill", "Fill"]] as const).filter(([v]) => !(ab && v === "fill")));
+  const modeOf = (axis: Axis) => sizeMode(axis, eff, m.parentLayout);
+  const setMode = (axis: Axis, mode: SizeMode) => commitStyles(sizeStyles(axis, mode, eff, m.parentLayout, m.size ? m.size[axis] : null));
+  const sizeTitle = (axis: Axis) => `${axis === "width" ? "Width" : "Height"}: Fixed keeps the size, Hug fits the contents, Fill ${m.parentLayout === "other" ? "takes the parent's full size" : "grows to fill the auto layout"}`;
+  const BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
+  const blends = $derived(st.mixBlendMode && !BLENDS.includes(String(st.mixBlendMode)) ? [...BLENDS, String(st.mixBlendMode)] : BLENDS);
+  const rot = $derived(parseRotate(st.rotate));
+  const scale = $derived(parseScale(st.scale));
   const presetOn = (pw: number | null | string, ph: number | null | string) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
   const justify = (v: string | undefined) => (v === "start" ? "flex-start" : v === "end" ? "flex-end" : v || "flex-start");
   const alignCells = $derived.by(() => {
@@ -85,6 +104,25 @@
     <Fld label="Y" key="top" value={st.top} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />
   </div>
   <div class="grid2"><Fld label="W" key="width" value={st.width} placeholder={ph("width", "auto")} /><Fld label="H" key="height" value={st.height} placeholder={ph("height", "auto")} /></div>
+  <input type="hidden" data-styles bind:this={multi}>
+  <div class="grid2 size-modes">
+    {#each ["width", "height"] as const as axis (axis)}
+      {@const mode = modeOf(axis)}
+      <label class="fld" title={sizeTitle(axis)}><span class="size-ico" aria-hidden="true">{axis === "width" ? "↔" : "↕"}</span><select data-size={axis} aria-label={`${axis === "width" ? "Width" : "Height"} sizing`} value={mode} onchange={(e) => setMode(axis, (e.currentTarget as HTMLSelectElement).value as SizeMode)}>
+        {#if mode === "custom"}<option value="custom" disabled>Custom</option>{/if}
+        {#each sizeModes as [v, l] (v)}<option value={v}>{l}</option>{/each}
+      </select></label>
+    {/each}
+  </div>
+  {#if !ab}
+    <div class="grid2 rotate-row">
+      <label class="fld" title="Rotation (degrees)"><span>∠</span><input data-style="rotate" data-kind="deg" aria-label="Rotation" value={rot === null ? String(st.rotate) : rot ? String(Math.round(rot * 100) / 100) : ""} placeholder="0"><span class="unit">°</span></label>
+      <div class="seg flips" role="group" aria-label="Flip">
+        <button type="button" data-flip="x" class:on={!!scale && scale.x < 0} aria-pressed={!!scale && scale.x < 0} disabled={!scale} title="Flip horizontal · Shift+H" aria-label="Flip horizontal" onclick={() => scale && commitStyles({ scale: flipScale(scale, "x") })}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v12" stroke="currentColor" stroke-width="1.2" stroke-dasharray="1.5 1.5" /><path d="M6 4L2 12h4zM10 4l4 8h-4z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg></button>
+        <button type="button" data-flip="y" class:on={!!scale && scale.y < 0} aria-pressed={!!scale && scale.y < 0} disabled={!scale} title="Flip vertical · Shift+V" aria-label="Flip vertical" onclick={() => scale && commitStyles({ scale: flipScale(scale, "y") })}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 8h12" stroke="currentColor" stroke-width="1.2" stroke-dasharray="1.5 1.5" /><path d="M4 6l8-4v4zM4 10l8 4v-4z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg></button>
+      </div>
+    </div>
+  {/if}
   {#if ab}
     <div class="chips compact">{#each presets as [lbl, pw, ph] (lbl)}<button type="button" class="chip" class:on={presetOn(pw, ph)} data-action="preset-size" data-w={pw ?? ""} data-h={ph}>{lbl}</button>{/each}</div>
     <div class="sub-h" title="Render this screen at another width to check its @media rules">Preview width</div>
@@ -216,22 +254,23 @@
           <Fld label="Gap" key="gap" value={st.gap} placeholder={ph("gap", "0")} />
         </div>
       </div>
-      <div class="grid2"><Fld label="Padding" key="padding" value={st.padding} placeholder={ph("padding", "0")} wide /></div>
+      <SidesFields kind="padding" styles={st} inherited={fromClasses} commit={commitStyles} />
       <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
     {/if}
     <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
   </Section>
 
-
   <FillsSection styles={st} inherited={fromClasses} />
 
   <Section key="node-appearance" collapsible={false} title="Appearance">
-    <div class="grid2"><Fld label="Radius" key="borderRadius" value={st.borderRadius} placeholder={ph("borderRadius", "0")} /><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label></div>
+    <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>
+    <SidesFields kind="borderRadius" styles={st} inherited={fromClasses} commit={commitStyles} />
   </Section>
 
   <BorderSection value={st.border} inherited={fromClasses.border} />
   <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
   <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
+  <BlurSection styles={st} inherited={fromClasses} commit={commitStyles} />
 {/if}
 
 {#if texty}

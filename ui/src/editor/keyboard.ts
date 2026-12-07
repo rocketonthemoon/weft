@@ -17,6 +17,7 @@ import { closeCommentThread, setFollowAgent } from "./comments.ts";
 import { settingsEl, openSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
 import { activeTab, closeTab, cycleTab, newProjectTab, tabByNumber } from "./tabs.ts";
 import { isDesktop } from "../lib/desktop.ts";
+import { flipScale, parseScale } from "../lib/layoutfx.ts";
 
 const typing = (e: KeyboardEvent) => {
   const t = (e.target as HTMLElement | null);
@@ -182,6 +183,13 @@ export function setup() {
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
     if (e.shiftKey && k === "x" && ed.sel && !ed.multi.length) {
       if (swapVectorFillStroke(ed.sel)) { e.preventDefault(); return; }
+    }
+    // Flip horizontal / vertical, as in Figma: the layer's `scale` mirrors that axis (artboards aren't flipped).
+    if (e.shiftKey && (k === "h" || k === "v") && ed.sel && !ed.multi.length && ed.S && nodeOf(ed.sel)?.parentId !== ed.S.rootId) {
+      const sc = parseScale(nodeOf(ed.sel)?.styles.scale);
+      if (!sc) return toast("This layer's scale is set in CSS the flip can't change");
+      e.preventDefault();
+      return patchStyles(ed.sel, { scale: flipScale(sc, k === "h" ? "x" : "y") });
     }
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
     if (ed.followAgent && k === "escape") { e.preventDefault(); setFollowAgent(false, true); return; }

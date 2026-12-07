@@ -648,6 +648,124 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, null, "#0000ff"]), "restored");
   });
 
+  await t.test("inspector: Layout sizing modes, rotation, flips and horizontal / vertical padding", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const q = (sel) => `#inspector ${sel}`;
+    const setField = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q(sel))}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
+    const val = (sel) => ui.evalJs(`document.querySelector(${JSON.stringify(q(sel))})?.value ?? null`);
+    const patchNode = (st) => fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: st }) });
+
+    // Sizing: the drawn rectangle is Fixed; Fill takes the artboard's width; Fixed again keeps that size in px; Hug fits.
+    await waitFor(async () => (await val('select[data-size="width"]')) === "fixed" && (await val('select[data-size="height"]')) === "fixed", "fixed size");
+    await setField('select[data-size="width"]', "fill");
+    await waitFor(async () => (await styles()).width === "100%", "fill is 100% outside auto layout");
+    await waitFor(async () => (await val('select[data-size="width"]')) === "fill", "shown as Fill");
+    await setField('select[data-size="width"]', "fixed");
+    await waitFor(async () => (await styles()).width === "400px", "fixed keeps the filled width");
+    await setField('select[data-size="height"]', "hug");
+    await waitFor(async () => (await styles()).height === "fit-content", "hug");
+    await patchNode({ width: "100px", height: "80px" });
+    await waitFor(async () => (await val('select[data-size="height"]')) === "fixed", "restored");
+
+    // Rotation in degrees: typed, stepped with the arrows, 0 removes it.
+    await setField('input[data-style="rotate"]', "30");
+    await waitFor(async () => (await styles()).rotate === "30deg", "rotated");
+    await ui.evalJs(`document.querySelector('#inspector input[data-style="rotate"]').focus()`);
+    await ui.key("ArrowUp");
+    await waitFor(async () => (await styles()).rotate === "31deg", "arrow steps a degree");
+    await setField('input[data-style="rotate"]', "0");
+    await waitFor(async () => (await styles()).rotate === undefined, "0 removes the rotation");
+
+    // Flips set `scale`; the button and Shift+H do the same thing.
+    await click('[data-flip="x"]');
+    await waitFor(async () => (await styles()).scale === "-1 1", "flipped horizontally");
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector [data-flip="x"]').classList.contains("on")`), "flip button on");
+    await click('[data-flip="y"]');
+    await waitFor(async () => (await styles()).scale === "-1", "and vertically");
+    await ui.evalJs(`document.activeElement?.blur(), true`);
+    await ui.key("h", 8);
+    await waitFor(async () => (await styles()).scale === "1 -1", "Shift+H flips back horizontally");
+    await ui.key("v", 8);
+    await waitFor(async () => (await styles()).scale === undefined, "Shift+V too: nothing left to scale");
+
+    // Padding (in auto layout): horizontal and vertical, then individual sides, each one change.
+    await click('[data-action="flex"]');
+    await waitFor(async () => (await styles()).display === "flex", "flex");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-side="padding:left right"]'))`), "H / V padding fields");
+    await setField('[data-side="padding:left right"]', "16");
+    await waitFor(async () => (await styles()).padding === "0 16px", "horizontal padding");
+    await setField('[data-side="padding:top bottom"]', "8");
+    await waitFor(async () => (await styles()).padding === "8px 16px", "vertical padding");
+    await click('[data-sides-toggle="padding"]');
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#inspector [data-side^="padding:"]').length === 4`), "individual sides");
+    await setField('[data-side="padding:top"]', "4");
+    await waitFor(async () => (await styles()).padding === "4px 16px 8px", "top only");
+    await ui.key("z", 2);
+    await waitFor(async () => (await styles()).padding === "8px 16px", "one undo");
+    // Longhands an agent writes are read on top of the shorthand and folded into it on the next edit.
+    await patchNode({ paddingLeft: "2px" });
+    await waitFor(async () => (await val('[data-side="padding:left"]')) === "2", "uneven sides are shown each");
+    await setField('[data-side="padding:right"]', "2");
+    await waitFor(async () => { const st = await styles(); return st.padding === "8px 2px" && st.paddingLeft === undefined; }, "folded into the shorthand");
+    await patchNode({ padding: "var(--pad, 4px)" });
+    await waitFor(async () => (await val('input[data-style="padding"]')) === "var(--pad, 4px)", "raw field for CSS the fields can't show");
+    await patchNode({ padding: null });
+    await click('[data-action="unflex"]');
+    await waitFor(async () => !(await styles()).display, "flex off");
+  });
+
+  await t.test("inspector: corner radius per corner, blend mode, layer and background blur", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const q = (sel) => `#inspector ${sel}`;
+    const setField = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q(sel))}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
+    const val = (sel) => ui.evalJs(`document.querySelector(${JSON.stringify(q(sel))})?.value ?? null`);
+    const patchNode = (st) => fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: st }) });
+    const cs = (prop) => ui.evalJs(`getComputedStyle(document.querySelector('#world [data-node-id="${rectId}"]')).${prop}`);
+
+    // One radius is the plain field; the toggle splits it into corners, each written back as one shorthand.
+    await setField('input[data-style="borderRadius"]', "8");
+    await waitFor(async () => (await styles()).borderRadius === "8px", "radius");
+    await click('[data-sides-toggle="borderRadius"]');
+    await waitFor(async () => (await val('[data-side="borderRadius:top"]')) === "8", "corner fields");
+    await setField('[data-side="borderRadius:right"]', "20");
+    await waitFor(async () => (await styles()).borderRadius === "8px 20px 8px 8px", "top-right corner");
+    await setField('[data-side="borderRadius:left"]', "20");
+    await waitFor(async () => (await styles()).borderRadius === "8px 20px", "bottom-left too: the shortest shorthand");
+    assert.equal(await cs("borderTopRightRadius"), "20px", "drawn on the canvas");
+    // A longhand an agent writes shows on its corner and is folded in on the next edit.
+    await patchNode({ borderBottomRightRadius: "2px" });
+    await waitFor(async () => (await val('[data-side="borderRadius:bottom"]')) === "2", "longhand read");
+    await setField('[data-side="borderRadius:top"]', "4");
+    await waitFor(async () => { const st = await styles(); return st.borderRadius === "4px 20px 2px" && st.borderBottomRightRadius === undefined; }, "folded");
+    await patchNode({ borderRadius: null });
+
+    // Blend mode is a plain select; normal removes it.
+    await setField('select[data-style="mixBlendMode"]', "multiply");
+    await waitFor(async () => (await styles()).mixBlendMode === "multiply", "blend");
+    await setField('select[data-style="mixBlendMode"]', "");
+    await waitFor(async () => (await styles()).mixBlendMode === undefined, "normal clears it");
+
+    // Blur: the layer's own (filter) and what is behind it (backdrop-filter); other filters stay.
+    await setField('[data-blur="filter"]', "6");
+    await waitFor(async () => (await styles()).filter === "blur(6px)", "layer blur");
+    await setField('[data-blur="backdropFilter"]', "12");
+    await waitFor(async () => (await styles()).backdropFilter === "blur(12px)", "background blur");
+    assert.equal(await cs("backdropFilter"), "blur(12px)", "drawn on the canvas");
+    await patchNode({ filter: "blur(6px) saturate(2)" });
+    await waitFor(async () => (await val('[data-blur="filter"]')) === "6", "with another filter");
+    await setField('[data-blur="filter"]', "0");
+    await waitFor(async () => (await styles()).filter === "saturate(2)", "0 removes only the blur");
+    await setField('[data-blur="backdropFilter"]', "-3");
+    await waitFor(() => ui.evalJs(`/Blur can't be negative/.test(document.querySelector("#toast .toast-msg")?.textContent || "")`), "negative refused");
+    await patchNode({ filter: "url(#x)", backdropFilter: null });
+    await waitFor(async () => (await val('input[data-style="filter"]')) === "url(#x)", "raw field for a filter the field can't show");
+    await patchNode({ filter: null });
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });

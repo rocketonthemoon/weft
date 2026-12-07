@@ -454,6 +454,64 @@ test("ui cssfx: box-shadow and border read as fields and written back as CSS", a
   assert.equal(fx.lengthCss("big"), null);
 });
 
+test("ui layoutfx: sizing modes, padding sides, rotation and flips", async () => {
+  const lx = await import("../ui/src/lib/layoutfx.ts");
+  // Sizing reads what the CSS does: lengths are Fixed, fit-content is Hug, 100% / flex-grow / stretch are Fill.
+  assert.equal(lx.sizeMode("width", { width: "120px" }, "other"), "fixed");
+  assert.equal(lx.sizeMode("width", { width: 120 }, "other"), "fixed");
+  assert.equal(lx.sizeMode("width", {}, "other"), "auto");
+  assert.equal(lx.sizeMode("height", { height: "fit-content" }, "other"), "hug");
+  assert.equal(lx.sizeMode("width", { width: "100%" }, "other"), "fill");
+  assert.equal(lx.sizeMode("width", { width: "120px", flex: "1 1 0px" }, "flex-row"), "fill", "growing along a row fills its width");
+  assert.equal(lx.sizeMode("height", { height: "120px", flex: "1" }, "flex-row"), "fixed", "but not its height");
+  assert.equal(lx.sizeMode("width", { alignSelf: "stretch" }, "flex-column"), "fill", "stretched across a column");
+  assert.equal(lx.sizeMode("width", { width: "calc(100% - 8px)" }, "other"), "custom");
+  // Writing a mode: Fill depends on the parent; leaving Fill takes off only what Fill set.
+  assert.deepEqual(lx.sizeStyles("width", "fill", {}, "other", 80), { width: "100%" });
+  assert.deepEqual(lx.sizeStyles("width", "fill", { width: "80px" }, "flex-row", 80), { width: null, flex: "1 1 0px" });
+  assert.deepEqual(lx.sizeStyles("width", "fill", {}, "flex-column", 80), { width: null, alignSelf: "stretch" });
+  assert.deepEqual(lx.sizeStyles("width", "fixed", { flex: "1 1 0px" }, "flex-row", 212.4), { width: "212px", flex: null, flexGrow: null, flexBasis: null });
+  assert.deepEqual(lx.sizeStyles("height", "hug", { height: "40px", flexShrink: 0 }, "flex-row", 40), { height: "fit-content" }, "flex settings Fill didn't set stay");
+  assert.deepEqual(lx.sizeStyles("width", "auto", { alignSelf: "stretch" }, "flex-column", 80), { width: null, alignSelf: null });
+  // Padding: 1–4 lengths to four sides and back to the shortest shorthand; var() and calc() stay raw.
+  assert.deepEqual(lx.parsePadding("8px 16px"), { top: "8px", right: "16px", bottom: "8px", left: "16px" });
+  assert.deepEqual(lx.parsePadding(12), { top: "12px", right: "12px", bottom: "12px", left: "12px" });
+  assert.deepEqual(lx.parsePadding("1px 2px 3px"), { top: "1px", right: "2px", bottom: "3px", left: "2px" });
+  assert.equal(lx.parsePadding("var(--pad)"), null);
+  assert.equal(lx.parsePadding("1px 2px 3px 4px 5px"), null);
+  assert.equal(lx.formatPadding({ top: "8px", right: "16", bottom: "8px", left: "16px" }), "8px 16px");
+  assert.equal(lx.formatPadding({ top: "4px", right: "4px", bottom: "4px", left: "4px" }), "4px");
+  assert.equal(lx.formatPadding({ top: "1px", right: "2px", bottom: "3px", left: "2px" }), "1px 2px 3px");
+  assert.equal(lx.formatPadding({ top: "1px", right: "2px", bottom: "3px", left: "4px" }), "1px 2px 3px 4px");
+  assert.equal(lx.formatPadding({ top: "0", right: "0px", bottom: "0", left: "0" }), "");
+  // Rotation: deg, turn and rad read as degrees; whole turns fold into -180…180 and 0 removes it.
+  assert.equal(lx.parseRotate("45deg"), 45);
+  assert.equal(lx.parseRotate("0.25turn"), 90);
+  assert.equal(lx.parseRotate(""), 0);
+  assert.equal(lx.parseRotate("x 45deg"), null);
+  assert.equal(lx.rotateCss(30), "30deg");
+  assert.equal(lx.rotateCss(270), "-90deg");
+  assert.equal(lx.rotateCss(360), null);
+  // Flips mirror one axis of `scale`, keeping any scaling.
+  assert.deepEqual(lx.parseScale(""), { x: 1, y: 1 });
+  assert.deepEqual(lx.parseScale("-1 1"), { x: -1, y: 1 });
+  assert.deepEqual(lx.parseScale("150%"), { x: 1.5, y: 1.5 });
+  assert.equal(lx.parseScale("var(--s)"), null);
+  assert.equal(lx.flipScale({ x: 1, y: 1 }, "x"), "-1 1");
+  assert.equal(lx.flipScale({ x: -1, y: 1 }, "x"), null);
+  assert.equal(lx.flipScale({ x: -1, y: 1 }, "y"), "-1");
+  assert.equal(lx.flipScale({ x: 2, y: 2 }, "y"), "2 -2");
+  // Blur: the blur() in a filter list, the other functions kept as written.
+  assert.deepEqual(lx.parseBlur(""), { blur: "", rest: [] });
+  assert.deepEqual(lx.parseBlur("blur(8px)"), { blur: "8px", rest: [] });
+  assert.deepEqual(lx.parseBlur("brightness(1.2) blur(4px) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2))"), { blur: "4px", rest: ["brightness(1.2)", "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2))"] });
+  assert.equal(lx.parseBlur("url(#f)"), null);
+  assert.equal(lx.parseBlur("blur(var(--b))"), null);
+  assert.equal(lx.blurCss({ blur: "", rest: [] }, "12"), "blur(12px)");
+  assert.equal(lx.blurCss({ blur: "4px", rest: ["saturate(2)"] }, "0"), "saturate(2)");
+  assert.equal(lx.blurCss({ blur: "4px", rest: [] }, ""), null);
+});
+
 test("ui cssfx: fills read from background layers and written back", async () => {
   const fx = await import("../ui/src/lib/cssfx.ts");
   // A single solid fill is background-color, as it always was.

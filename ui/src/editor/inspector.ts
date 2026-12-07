@@ -2,6 +2,7 @@
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
 import { store } from "../lib/storage.ts";
+import { rotateCss } from "../lib/layoutfx.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
@@ -232,7 +233,14 @@ export function inspectorModel() {
   }
   const n = ed.sel ? S.nodes[ed.sel] : null;
   const artboard = Boolean(n && n.parentId === S.rootId);
+  // The layer's laid-out size (without rotation or zoom), for Fixed sizing, and how its parent lays it out, for Fill.
+  const el = n ? elOf(n.id) : null;
+  const parentEl = n?.parentId && !artboard ? elOf(n.parentId) : null;
+  const pcs = parentEl ? getComputedStyle(parentEl) : null;
+  const parentLayout: "flex-row" | "flex-column" | "other" = pcs && /flex/.test(pcs.display) ? (pcs.flexDirection.startsWith("column") ? "flex-column" : "flex-row") : "other";
   return {
+    size: el ? { width: el.offsetWidth, height: el.offsetHeight } : null,
+    parentLayout,
     node: n || null,
     artboard,
     canAlign: Boolean(n && !artboard && n.styles.position === "absolute"),
@@ -254,6 +262,8 @@ function parseVal(raw: string, kind?: string | undefined) {
   if (t === "") return null;
   if (kind === "percent") return Math.max(0, Math.min(100, num(t, 100))) / 100;
   if (kind === "font") return fontStack(t);
+  // Rotation in degrees: a bare number is deg, 0 removes it, and whole turns are folded into -180…180.
+  if (kind === "deg") { const n = arithmetic(t) ?? (/^-?\d*\.?\d+$/.test(t) ? Number(t) : null); return n == null ? t : rotateCss(n); }
   if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
   const sum = arithmetic(t);
   return sum ?? t;
@@ -296,7 +306,7 @@ function validStyleValue(key: string, value: unknown) {
 }
 // Escape leaves a field without saving: blurring it would fire "change", so that one change is ignored.
 let cancellingField: Element | null = null;
-const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "borderRadius", "gap", "padding", "opacity"]);
+const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "borderRadius", "gap", "padding", "opacity", "rotate"]);
 // Properties that can't be negative: arrow-stepping stops at 0, and a typed negative number is refused.
 const NON_NEGATIVE = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "fontSize", "borderRadius",
   "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius", "gap", "rowGap", "columnGap",
