@@ -149,10 +149,10 @@ test("checkpoints sync between two weft servers through a git host", { skip: !ha
     const line = raw.split(/\r?\n/).find((l) => l.startsWith("data: "));
     return JSON.parse(line ? line.slice(6) : raw).result;
   };
-  const mcpStatus = await rpc("git_status");
+  const mcpStatus = await rpc("git_sync");
   assert.ok(!JSON.stringify(mcpStatus).includes(TOKEN));
   assert.equal(JSON.parse(mcpStatus.content[0].text).autoPush, true);
-  assert.equal(JSON.parse((await rpc("git_pull")).content[0].text).mode, "up-to-date");
+  assert.equal(JSON.parse((await rpc("git_sync", { action: "pull" })).content[0].text).mode, "up-to-date");
   assert.deepEqual(await A("DELETE", "/api/git/remote"), { connected: false });
   await assert.rejects(fs.access(remoteFile));
   await assert.rejects(A("POST", "/api/git/push"), /400.*No git remote/);

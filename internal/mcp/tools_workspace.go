@@ -319,57 +319,40 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 		},
 	)
 
-	// 48. git_status
-	registerTool(srv, "git_status",
-		"Whether the open project's checkpoints are synced to a git remote (GitHub, GitLab, …): URL, auto-push, last push/pull, last error. The token is never shown.",
-		emptySchema(),
-		readAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			a := a.ProjectFrom(ctx)
-			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
-				return errResult(err)
-			}
-			res, err := a.GitStatus()
-			if err != nil {
-				return errResult(err)
-			}
-			return textResult(res)
-		},
-	)
-
-	// 49. git_push
-	registerTool(srv, "git_push",
-		"Push the open project's checkpoints to its connected git remote. Save a checkpoint first to include the current design. Fails if the remote has newer checkpoints: git_pull, then push again.",
-		emptySchema(),
+	// 48. git_sync (status / push / pull)
+	registerTool(srv, "git_sync",
+		`The open project's git remote (GitHub, GitLab, …), where its checkpoints are synced. action "status" (default): URL, auto-push, last push/pull, last error (the token is never shown). "push": push the checkpoints (save_checkpoint first to include the current design; fails if the remote has newer checkpoints: pull, then push again). "pull": fetch the remote's checkpoints into the checkpoint list without changing the design (restore_checkpoint applies one). Only a person can connect a remote.`,
+		objSchema(map[string]any{"action": enumProp([]string{"status", "push", "pull"}, "status (default), push or pull")}),
 		openWorldWriteAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			a := a.ProjectFrom(ctx)
-			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
+			var in struct {
+				Action string `json:"action"`
+			}
+			if err := decodeStrictArgs(req.Params.Arguments, []string{"action"}, &in); err != nil {
 				return errResult(err)
 			}
-			res, err := a.GitPush(ctx)
-			if err != nil {
-				return errResult(err)
+			switch in.Action {
+			case "", "status":
+				res, err := a.GitStatus()
+				if err != nil {
+					return errResult(err)
+				}
+				return textResult(res)
+			case "push":
+				res, err := a.GitPush(ctx)
+				if err != nil {
+					return errResult(err)
+				}
+				return writeNullHistory(res)
+			case "pull":
+				res, err := a.GitPull(ctx)
+				if err != nil {
+					return errResult(err)
+				}
+				return writeNullHistory(res)
 			}
-			return writeNullHistory(res)
-		},
-	)
-
-	// 50. git_pull
-	registerTool(srv, "git_pull",
-		"Fetch checkpoints from the open project's git remote into the checkpoint list. Does not change the design; use restore_checkpoint to apply one.",
-		emptySchema(),
-		openWorldWriteAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			a := a.ProjectFrom(ctx)
-			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
-				return errResult(err)
-			}
-			res, err := a.GitPull(ctx)
-			if err != nil {
-				return errResult(err)
-			}
-			return writeNullHistory(res)
+			return errResult(checkEnum("action", in.Action, "status", "push", "pull"))
 		},
 	)
 

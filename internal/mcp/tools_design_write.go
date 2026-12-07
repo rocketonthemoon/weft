@@ -167,44 +167,42 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		},
 	)
 
-	// 17. export_design_tokens
-	registerTool(srv, "export_design_tokens",
-		"Export the open project's :root CSS variables as a W3C Design Tokens (DTCG) JSON object ($value, $type, {group.token} references). Also included as tokens.json in the project .zip export.",
-		emptySchema(),
-		readAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			a := a.ProjectFrom(ctx)
-			if err := decodeStrictArgs(req.Params.Arguments, nil, nil); err != nil {
-				return errResult(err)
-			}
-			return textResult(designtokens.ExportDesignTokens(a.PublishedState()))
-		},
-	)
-
-	// 18. import_design_tokens
-	registerTool(srv, "import_design_tokens",
-		"Import W3C Design Tokens (DTCG JSON object or JSON string with $value / $type / {token.ref}) into the open project's :root CSS variables in one undo step. Pass verbose: true to also include the full definedClasses list in the response.",
+	// 17. design_tokens (export + import)
+	registerTool(srv, "design_tokens",
+		`W3C Design Tokens (DTCG JSON: $value, $type, {group.token} references) in and out of the open project's :root CSS variables. action "export" (default) returns the tokens (also tokens.json in the project .zip export). action "import" reads tokens (object or JSON string) into the variables in one undo step; mode merge (default) adds/updates, replace also removes variables not in the tokens (classes are kept); verbose: true adds the full definedClasses list.`,
 		objSchema(map[string]any{
+			"action": enumProp([]string{"export", "import"}, "export (default) or import"),
 			"tokens": map[string]any{
 				"oneOf": []any{
 					map[string]any{"type": "string"},
 					map[string]any{"type": "object", "additionalProperties": true},
 				},
-				"description": "W3C Design Tokens JSON object or serialized JSON string",
+				"description": "import: W3C Design Tokens JSON object or serialized JSON string",
 			},
-			"mode":    enumProp(importModes, "merge (default) adds/updates variables; replace removes existing :root variables not in the imported tokens while keeping classes"),
-			"verbose": boolProp("Include the full definedClasses list in the response (off by default)"),
-		}, "tokens"),
+			"mode":    enumProp(importModes, "import: merge (default) adds/updates variables; replace removes existing :root variables not in the imported tokens while keeping classes"),
+			"verbose": boolProp("import: include the full definedClasses list in the response (off by default)"),
+		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			a := a.ProjectFrom(ctx)
 			var in struct {
+				Action  string `json:"action"`
 				Tokens  any    `json:"tokens"`
 				Mode    string `json:"mode"`
 				Verbose bool   `json:"verbose"`
 			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"tokens", "mode", "verbose"}, &in); err != nil {
+			if err := decodeStrictArgs(req.Params.Arguments, []string{"action", "tokens", "mode", "verbose"}, &in); err != nil {
 				return errResult(err)
+			}
+			switch in.Action {
+			case "", "export":
+				if rawPresent(req.Params.Arguments, "tokens") {
+					return errMsgResult(`tokens is only for action "import"`)
+				}
+				return textResult(designtokens.ExportDesignTokens(a.PublishedState()))
+			case "import":
+			default:
+				return errResult(checkEnum("action", in.Action, "export", "import"))
 			}
 			if !rawPresent(req.Params.Arguments, "tokens") || in.Tokens == nil {
 				return errMsgResult("tokens is required")
@@ -674,7 +672,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				StyleOrder: styleOrder,
 				AttrOrder:  attrOrder,
 				Meta: &history.EditMeta{
-					Tool:    "update_node",
+					Tool:    app.UpdateToolName(patch),
 					Target:  targetName,
 					NodeIDs: []string{*in.NodeID},
 				},
@@ -783,98 +781,6 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		},
 	)
 
-	// 25. set_text_content
-	registerTool(srv, "set_text_content",
-		"Set the text of text layers in one undo step: [{ nodeId, text }].",
-		objSchema(map[string]any{
-			"updates": arrProp(objSchema(map[string]any{
-				"nodeId": strProp(""),
-				"text":   strProp(""),
-			}, "nodeId", "text"), intPtr(1), nil, ""),
-		}, "updates"),
-		writeAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			a := a.ProjectFrom(ctx)
-			var in struct {
-				Updates []json.RawMessage `json:"updates"`
-			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"updates"}, &in); err != nil {
-				return errResult(err)
-			}
-			if len(in.Updates) == 0 {
-				return errMsgResult("updates must have at least 1 entry")
-			}
-			if err := validateStrictRawObjects(in.Updates, []string{"nodeId", "text"}); err != nil {
-				return errResult(err)
-			}
-			items := make([]app.TextUpdateItem, len(in.Updates))
-			for i, raw := range in.Updates {
-				var it struct {
-					NodeID *string `json:"nodeId"`
-					Text   *string `json:"text"`
-				}
-				if err := json.Unmarshal(raw, &it); err != nil {
-					return errResult(err)
-				}
-				if it.NodeID == nil || it.Text == nil {
-					return errMsgResult("each update requires nodeId and text")
-				}
-				items[i] = app.TextUpdateItem{NodeID: *it.NodeID, Text: *it.Text}
-			}
-			n, err := a.SetTextContent(ctx, items, "mcp")
-			if err != nil {
-				return errResult(err)
-			}
-			return writeResult(a, map[string]any{"updated": n})
-		},
-	)
-
-	// 26. rename_nodes
-	registerTool(srv, "rename_nodes",
-		"Rename layers in one undo step: [{ nodeId, name }].",
-		objSchema(map[string]any{
-			"updates": arrProp(objSchema(map[string]any{
-				"nodeId": strProp(""),
-				"name":   minStrProp(1, ""),
-			}, "nodeId", "name"), intPtr(1), nil, ""),
-		}, "updates"),
-		writeAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			a := a.ProjectFrom(ctx)
-			var in struct {
-				Updates []json.RawMessage `json:"updates"`
-			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"updates"}, &in); err != nil {
-				return errResult(err)
-			}
-			if len(in.Updates) == 0 {
-				return errMsgResult("updates must have at least 1 entry")
-			}
-			if err := validateStrictRawObjects(in.Updates, []string{"nodeId", "name"}); err != nil {
-				return errResult(err)
-			}
-			items := make([]app.RenameUpdateItem, len(in.Updates))
-			for i, raw := range in.Updates {
-				var it struct {
-					NodeID *string `json:"nodeId"`
-					Name   *string `json:"name"`
-				}
-				if err := json.Unmarshal(raw, &it); err != nil {
-					return errResult(err)
-				}
-				if it.NodeID == nil || it.Name == nil || len(*it.Name) == 0 {
-					return errMsgResult("each update requires nodeId and non-empty name")
-				}
-				items[i] = app.RenameUpdateItem{NodeID: *it.NodeID, Name: *it.Name}
-			}
-			n, err := a.RenameNodes(ctx, items, "mcp")
-			if err != nil {
-				return errResult(err)
-			}
-			return writeResult(a, map[string]any{"renamed": n})
-		},
-	)
-
 	// 27. duplicate_nodes
 	registerTool(srv, "duplicate_nodes",
 		"Duplicate layers (with children) next to the originals. Returns the new ids in the same order.",
@@ -906,33 +812,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		},
 	)
 
-	// 28. delete_artboard
-	registerTool(srv, "delete_artboard",
-		"Delete a top-level artboard and every layer inside it (one undo step). Refuses to delete a page or a layer that's nested inside an artboard — pass an artboard id (direct child of a page, the same id you'd see in get_basic_info's `artboards` list).",
-		objSchema(map[string]any{"nodeId": strProp("")}, "nodeId"),
-		destructiveAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			a := a.ProjectFrom(ctx)
-			var in struct {
-				NodeID *string `json:"nodeId"`
-			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeId"}, &in); err != nil {
-				return errResult(err)
-			}
-			if in.NodeID == nil {
-				return errMsgResult("nodeId is required")
-			}
-			deleted, err := a.DeleteArtboard(ctx, *in.NodeID, "mcp")
-			if err != nil {
-				return errResult(err)
-			}
-			return writeResult(a, map[string]any{"deleted": len(deleted)})
-		},
-	)
-
 	// 29. delete_nodes
 	registerTool(srv, "delete_nodes",
-		"Delete layers and their descendants (one undo step). Ids already removed with an ancestor are skipped.",
+		"Delete layers, artboards or the layers inside them, with their descendants (one undo step). Ids already removed with an ancestor are skipped. A page is deleted with delete_page.",
 		objSchema(map[string]any{"nodeIds": idsProp("")}, "nodeIds"),
 		destructiveAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {

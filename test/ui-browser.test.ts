@@ -554,7 +554,7 @@ test("browser: edits arrive as patches and only changed canvas elements are rebu
   // Text edit, delete and reorder.
   await tag();
   v = await version();
-  await mcpCall(srv.baseUrl, "set_text_content", { updates: [{ nodeId: items[5], text: "Changed" }] });
+  await mcpCall(srv.baseUrl, "update_node", { updates: [{ nodeId: items[5], text: "Changed" }] });
   await mcpCall(srv.baseUrl, "delete_nodes", { nodeIds: [items[6]] });
   await rest("PATCH", `/api/nodes/${items[39]}`, { parentId: list, index: 0 });
   await waitFor(`S.version >= ${v + 3}`, "three patches");
@@ -576,7 +576,7 @@ test("browser: edits arrive as patches and only changed canvas elements are rebu
 
   // A tab that missed a step reloads the whole document and ends up identical to the server.
   await cdp.evalJs("S.version -= 5");
-  await mcpCall(srv.baseUrl, "rename_nodes", { updates: [{ nodeId: items[7], name: "Renamed" }] });
+  await mcpCall(srv.baseUrl, "update_node", { updates: [{ nodeId: items[7], name: "Renamed" }] });
   const server = await rest("GET", "/api/state");
   await waitFor(`S.version === ${server.version}`, "resync");
   assert.equal(await cdp.evalJs("JSON.stringify(S.nodes)"), JSON.stringify(server.nodes));
@@ -610,7 +610,7 @@ test("browser: History panel (Svelte) shows steps, saves and restores checkpoint
   const s0 = await rest("GET", "/api/state");
   const board = await rest("POST", "/api/nodes", { parentId: s0.rootId, tag: "div", name: "Board" });
   await rest("PATCH", `/api/nodes/${board.id}`, { name: "Board 2" });
-  await mcpCall(srv.baseUrl, "rename_nodes", { updates: [{ nodeId: board.id, name: "Agent board" }] });
+  await mcpCall(srv.baseUrl, "update_node", { updates: [{ nodeId: board.id, name: "Agent board" }] });
 
   await cdp.send("Page.navigate", { url: srv.baseUrl });
   await waitFor(`document.querySelector("#live.live") && document.querySelector('#right-tabs [data-tab="history"]')`, "app");
