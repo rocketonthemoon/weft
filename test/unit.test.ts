@@ -453,3 +453,54 @@ test("ui cssfx: box-shadow and border read as fields and written back as CSS", a
   assert.equal(fx.lengthCss("1.5rem"), "1.5rem");
   assert.equal(fx.lengthCss("big"), null);
 });
+
+test("ui cssfx: fills read from background layers and written back", async () => {
+  const fx = await import("../ui/src/lib/cssfx.ts");
+  // A single solid fill is background-color, as it always was.
+  assert.deepEqual(fx.parseFills({ backgroundColor: "#fff" }), [{ kind: "solid", color: "#fff" }]);
+  assert.deepEqual(fx.fillStyles([{ kind: "solid", color: "#fff" }]), { background: null, backgroundImage: null, backgroundColor: "#fff" });
+  // The `background` shorthand an agent writes counts too.
+  assert.deepEqual(fx.parseFills({ background: "#fff" }), [{ kind: "solid", color: "#fff" }]);
+  assert.deepEqual(fx.parseFills({ background: "linear-gradient(to right, #f00, rgba(0, 0, 255, 0.5) 80%), #eee" }), [
+    { kind: "linear", angle: 90, stops: [{ color: "#f00", pos: 0 }, { color: "rgba(0, 0, 255, 0.5)", pos: 80 }] },
+    { kind: "solid", color: "#eee" },
+  ]);
+  // Missing stop positions spread evenly; a one-colour gradient is a solid fill above another.
+  assert.deepEqual(fx.parseFills({ backgroundImage: "linear-gradient(#a00, #0a0, #00a), linear-gradient(#123, #123)" }), [
+    { kind: "linear", angle: 180, stops: [{ color: "#a00", pos: 0 }, { color: "#0a0", pos: 50 }, { color: "#00a", pos: 100 }] },
+    { kind: "solid", color: "#123" },
+  ]);
+  assert.deepEqual(fx.parseFills({ backgroundImage: "radial-gradient(circle, #fff 10%, #000 90%)" }), [
+    { kind: "radial", shape: "circle", stops: [{ color: "#fff", pos: 10 }, { color: "#000", pos: 90 }] },
+  ]);
+  assert.deepEqual(fx.parseFills({ backgroundImage: "url(/assets/a.png)", backgroundColor: "#fff" }), [{ kind: "image", css: "url(/assets/a.png)" }, { kind: "solid", color: "#fff" }]);
+  assert.deepEqual(fx.parseFills({}), []);
+  assert.deepEqual(fx.parseFills({ backgroundColor: "transparent" }), []);
+  // What the fields can't show is left to the raw CSS field.
+  assert.equal(fx.parseFills({ background: "url(a.png) center / cover no-repeat" }), null);
+  assert.equal(fx.parseFills({ backgroundImage: "linear-gradient(to top right, #000, #fff)" }), null);
+  assert.equal(fx.parseFills({ backgroundImage: "linear-gradient(#000 10px, #fff)" }), null);
+  assert.equal(fx.parseFills({ backgroundImage: "radial-gradient(circle at top, #000, #fff)" }), null);
+  assert.equal(fx.parseFills({ backgroundImage: "conic-gradient(#000, #fff)" }), null);
+
+  // Writing: the bottom solid stays background-color, the rest are background-image layers, the shorthand is cleared.
+  const fills = [
+    { kind: "linear" as const, angle: 45, stops: [{ color: "#f00", pos: 0 }, { color: "#00f", pos: 100 }] },
+    { kind: "solid" as const, color: "rgba(0, 0, 0, 0.5)" },
+    { kind: "solid" as const, color: "#fff" },
+  ];
+  assert.deepEqual(fx.fillStyles(fills), {
+    background: null,
+    backgroundImage: "linear-gradient(45deg, #f00 0%, #00f 100%), linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5))",
+    backgroundColor: "#fff",
+  });
+  assert.deepEqual(fx.parseFills(fx.fillStyles(fills) as never), fills, "round trip");
+  // No fills on a layer whose class has some: hide them explicitly.
+  assert.deepEqual(fx.fillStyles([], true), { background: null, backgroundImage: "none", backgroundColor: "transparent" });
+  assert.deepEqual(fx.fillStyles([]), { background: null, backgroundImage: null, backgroundColor: null });
+
+  // Changing a fill's type keeps its colours.
+  assert.deepEqual(fx.convertFill({ kind: "solid", color: "#336699" }, "linear"), { kind: "linear", angle: 180, stops: [{ color: "#336699", pos: 0 }, { color: "rgba(51, 102, 153, 0)", pos: 100 }] });
+  assert.deepEqual(fx.convertFill({ kind: "linear", angle: 30, stops: [{ color: "#111", pos: 0 }, { color: "#eee", pos: 100 }] }, "radial"), { kind: "radial", shape: "ellipse", stops: [{ color: "#111", pos: 0 }, { color: "#eee", pos: 100 }] });
+  assert.deepEqual(fx.convertFill({ kind: "radial", shape: "circle", stops: [{ color: "#111", pos: 0 }, { color: "#eee", pos: 100 }] }, "solid"), { kind: "solid", color: "#111" });
+});

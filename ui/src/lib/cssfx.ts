@@ -131,3 +131,160 @@ export function withAlpha(hex: string, alpha: number): string {
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
+
+// ---------------------------------------------------------------- fills
+// A layer's fills are its background layers, top first, as Sketch and Figma list them: CSS background-image layers
+// (gradients; a solid fill above another one is a one-colour linear-gradient) and, at the bottom, background-color.
+// An image (url()) layer is kept as it is and listed as an image fill.
+
+export type Stop = { color: string, pos: number };
+export type Fill =
+  | { kind: "solid", color: string }
+  | { kind: "linear", angle: number, stops: Stop[] }
+  | { kind: "radial", shape: "circle" | "ellipse", stops: Stop[] }
+  | { kind: "image", css: string };
+
+export const NEW_FILL: Fill = { kind: "solid", color: "#d9d9d9" };
+
+const SIDE_ANGLES: Record<string, number> = { "to top": 0, "to right": 90, "to bottom": 180, "to left": 270 };
+const IMAGE_FN = /^(repeating-)?(linear|radial|conic)-gradient\(|^url\(|^image-set\(/i;
+
+function inner(fn: string): string | null {
+  const open = fn.indexOf("(");
+  return open > 0 && fn.endsWith(")") ? fn.slice(open + 1, -1) : null;
+}
+
+function parseStops(args: string[]): Stop[] | null {
+  const stops: { color: string, pos: number | null }[] = [];
+  for (const a of args) {
+    const t = splitTopLevel(a, " ");
+    if (t.length === 1) stops.push({ color: t[0], pos: null });
+    else if (t.length === 2 && /^-?[\d.]+%$/.test(t[1])) stops.push({ color: t[0], pos: Number(t[1].slice(0, -1)) });
+    else return null; // px positions, two positions per stop, colour hints: left to the raw field
+  }
+  if (stops.length < 2) return null;
+  // Missing positions are spread evenly between their neighbours, as CSS does.
+  if (stops[0].pos == null) stops[0].pos = 0;
+  if (stops[stops.length - 1].pos == null) stops[stops.length - 1].pos = 100;
+  for (let i = 1; i < stops.length; i++) {
+    if (stops[i].pos != null) continue;
+    let j = i;
+    while (stops[j].pos == null) j++;
+    const from = stops[i - 1].pos as number, to = stops[j].pos as number;
+    for (let k = i; k < j; k++) stops[k].pos = Math.round((from + ((to - from) * (k - i + 1)) / (j - i + 1)) * 100) / 100;
+  }
+  return stops.map((s) => ({ color: s.color, pos: s.pos as number }));
+}
+
+/** One background layer (no trailing colour) as a fill; null when it isn't one the fields can show. */
+export function parseFillLayer(layer: string): Fill | null {
+  const t = layer.trim();
+  const low = t.toLowerCase();
+  if (/^url\(|^image-set\(/.test(low)) return { kind: "image", css: t };
+  const body = inner(t);
+  if (body == null) return null;
+  const args = splitTopLevel(body, ",");
+  if (low.startsWith("linear-gradient(")) {
+    let angle = 180;
+    const first = args[0]?.trim().toLowerCase() || "";
+    const deg = /^(-?[\d.]+)(deg|turn)$/.exec(first);
+    if (deg) { angle = deg[2] === "turn" ? Number(deg[1]) * 360 : Number(deg[1]); args.shift(); }
+    else if (first.startsWith("to ")) {
+      if (!(first in SIDE_ANGLES)) return null; // corners depend on the box's shape: raw field
+      angle = SIDE_ANGLES[first];
+      args.shift();
+    }
+    const stops = parseStops(args);
+    if (!stops) return null;
+    // Two stops of one colour is how a solid fill sits above another fill.
+    if (stops.length === 2 && stops[0].color === stops[1].color && stops[0].pos === 0 && stops[1].pos === 100) return { kind: "solid", color: stops[0].color };
+    return { kind: "linear", angle: ((angle % 360) + 360) % 360, stops };
+  }
+  if (low.startsWith("radial-gradient(")) {
+    let shape: "circle" | "ellipse" = "ellipse";
+    const first = args[0]?.trim().toLowerCase() || "";
+    if (first === "circle" || first === "ellipse") { shape = first; args.shift(); }
+    else if (/^(circle|ellipse|closest|farthest|at )/.test(first)) return null;
+    const stops = parseStops(args);
+    return stops ? { kind: "radial", shape, stops } : null;
+  }
+  return null;
+}
+
+/** The fills behind `background`, `background-image` and `background-color`; null when the fields can't show them. */
+export function parseFills(styles: { background?: unknown, backgroundImage?: unknown, backgroundColor?: unknown }): Fill[] | null {
+  const fills: Fill[] = [];
+  let color = "";
+  const shorthand = String(styles.background ?? "").trim();
+  if (shorthand && shorthand !== "none") {
+    const layers = splitTopLevel(shorthand, ",");
+    for (let i = 0; i < layers.length; i++) {
+      const tokens = splitTopLevel(layers[i], " ");
+      const last = i === layers.length - 1;
+      const image = tokens.filter((x) => IMAGE_FN.test(x));
+      const other = tokens.filter((x) => !IMAGE_FN.test(x));
+      // Only the last layer may carry a colour; sizes, positions and repeats are left to the raw field.
+      if (image.length > 1 || other.length > (last ? 1 : 0)) return null;
+      if (image.length) {
+        const f = parseFillLayer(image[0]);
+        if (!f) return null;
+        fills.push(f);
+      }
+      if (other.length) color = other[0];
+    }
+  }
+  const img = String(styles.backgroundImage ?? "").trim();
+  if (img && img !== "none") {
+    for (const layer of splitTopLevel(img, ",")) {
+      const f = parseFillLayer(layer);
+      if (!f) return null;
+      fills.push(f);
+    }
+  }
+  const bg = String(styles.backgroundColor ?? "").trim();
+  if (bg) color = bg;
+  if (color && color !== "transparent") fills.push({ kind: "solid", color });
+  return fills;
+}
+
+function stopsCss(stops: Stop[]): string {
+  return stops.map((s) => `${s.color.trim() || "transparent"} ${Math.round(s.pos * 100) / 100}%`).join(", ");
+}
+
+/** One fill as a background-image layer (a solid one as a one-colour gradient). */
+export function fillLayerCss(f: Fill): string {
+  if (f.kind === "solid") return `linear-gradient(${f.color}, ${f.color})`;
+  if (f.kind === "linear") return `linear-gradient(${Math.round(f.angle * 100) / 100}deg, ${stopsCss(f.stops)})`;
+  if (f.kind === "radial") return `radial-gradient(${f.shape}, ${stopsCss(f.stops)})`;
+  return f.css;
+}
+
+/**
+ * The styles that give a layer these fills: a solid fill at the bottom stays background-color (what a single fill has
+ * always been), everything above it goes to background-image, and the `background` shorthand is cleared so it can't
+ * fight them. `inherited` says a class sets fills, so an empty list must hide them explicitly.
+ */
+export function fillStyles(fills: Fill[], inherited = false): Record<string, string | null> {
+  const list = [...fills];
+  const bottom = list.length && list[list.length - 1].kind === "solid" ? (list.pop() as { color: string }).color : null;
+  const images = list.map(fillLayerCss).join(", ");
+  return {
+    background: null,
+    backgroundImage: images || (inherited ? "none" : null),
+    backgroundColor: bottom || (inherited ? "transparent" : null),
+  };
+}
+
+/** A fill turned into another kind, keeping its colours. */
+export function convertFill(f: Fill, kind: Fill["kind"]): Fill {
+  if (f.kind === kind) return f;
+  const colors = f.kind === "solid" ? [f.color] : f.kind === "image" ? ["#d9d9d9"] : f.stops.map((s) => s.color);
+  const first = colors[0];
+  const parts = colorParts(first);
+  const fade = parts ? withAlpha(parts.hex, 0) : "transparent";
+  const stops: Stop[] = f.kind === "linear" || f.kind === "radial" ? f.stops : [{ color: first, pos: 0 }, { color: colors[1] ?? fade, pos: 100 }];
+  if (kind === "solid") return { kind: "solid", color: first };
+  if (kind === "linear") return { kind: "linear", angle: f.kind === "linear" ? f.angle : 180, stops };
+  if (kind === "radial") return { kind: "radial", shape: f.kind === "radial" ? f.shape : "ellipse", stops };
+  return f;
+}
