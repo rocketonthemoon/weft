@@ -1287,14 +1287,28 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('[data-action="remove-font"][data-id="${inter.id}"]').click()`);
     await waitFor(async () => !(await (await fetch(`${B}/api/fonts`)).json()).some((f) => f.id === inter.id), "font removed");
 
-    await ui.evalJs(`document.querySelector('[data-action="copy-mcp"]').click()`);
+    // The MCP chip at the bottom left opens Settings → MCP, which has the setup to copy.
+    await ui.evalJs(`document.getElementById("agent-status").click()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("settings-modal").hidden && Boolean(document.getElementById("settings-copy-mcp"))`), "Settings → MCP open");
+    await ui.evalJs(`document.getElementById("settings-copy-mcp").click()`);
     await waitFor(async () => (await ui.evalJs("navigator.clipboard.readText().catch(() => '')")) === `claude mcp add --transport http weft ${B}/mcp`, "MCP command copied");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.getElementById("settings-modal").hidden`), "Settings closed");
   });
 
-  await t.test("export: page Copy JSX and project ZIP download", async () => {
-    await ui.evalJs(`document.querySelector('#inspector [data-action="copy"][data-format="jsx"]').click()`);
+  await t.test("export menu: page Copy JSX and project ZIP download", async () => {
+    // Unstyled text on the canvas uses the same sans stack as the export, not the browser's Times.
+    assert.match(await ui.evalJs(`getComputedStyle(document.getElementById("world")).fontFamily`), /^system-ui/);
+    const openExport = async () => {
+      await ui.evalJs(`document.getElementById("export-btn").click()`);
+      await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#export-menu [data-exp="download-zip"]'))`), "Export menu open");
+    };
+    await openExport();
+    await ui.evalJs(`document.querySelector('#export-menu [data-exp="copy-page-jsx"]').click()`);
     await waitFor(async () => /export function/.test(await ui.evalJs("navigator.clipboard.readText().catch(() => '')")), "JSX copied");
-    await ui.evalJs(`document.querySelector('#inspector [data-action="export-zip"][data-format="both"]').click()`);
+    await openExport();
+    await ui.evalJs(`document.querySelector('#export-menu [data-exp-fmt="both"]').click()`);
+    await ui.evalJs(`document.querySelector('#export-menu [data-exp="download-zip"]').click()`);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.startsWith("Exported")`), "zip exported toast");
     await waitFor(() => ui.downloads.some((f) => f.endsWith(".zip")), "zip download started");
   });
