@@ -17,15 +17,20 @@ import (
 // SaveArtStruct validates (unless strict=false), compiles deterministic SVGs + BrushPlan,
 // stores the illustration (preserving existing layers/assets when id is set), and broadcasts SSE updates.
 func (a *App) SaveArtStruct(id string, spec artstruct.Spec, strict, compile bool) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
-	return a.saveArtStructWithActivity(context.Background(), id, spec, strict, compile, "save", "ui", "art_struct", nil)
+	return a.saveArtStructWithActivity(context.Background(), id, spec, strict, compile, "", "save", "ui", "art_struct", nil)
 }
 
 // SaveArtStructFromAgent validates, compiles, stores, and broadcasts agentic Follow metadata over SSE.
 func (a *App) SaveArtStructFromAgent(ctx context.Context, id string, spec artstruct.Spec, strict, compile bool, action, tool string, nodeIDs []string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
-	return a.saveArtStructWithActivity(ctx, id, spec, strict, compile, action, "agent", tool, nodeIDs)
+	return a.saveArtStructWithActivity(ctx, id, spec, strict, compile, "", action, "agent", tool, nodeIDs)
 }
 
-func (a *App) saveArtStructWithActivity(ctx context.Context, id string, spec artstruct.Spec, strict, compile bool, action, source, tool string, nodeIDs []string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+// SaveVectorSVGFromAgent saves verbatim sanitized vector SVG markup wrapped with a companion ArtStruct spec and broadcasts SSE Follow metadata.
+func (a *App) SaveVectorSVGFromAgent(ctx context.Context, id string, spec artstruct.Spec, svgMarkup, action, tool string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
+	return a.saveArtStructWithActivity(ctx, id, spec, false, false, svgMarkup, action, "agent", tool, nil)
+}
+
+func (a *App) saveArtStructWithActivity(ctx context.Context, id string, spec artstruct.Spec, strict, compile bool, overrideSVG, action, source, tool string, nodeIDs []string) (*illustrations.Item, artstruct.Report, *artstruct.CompileResult, error) {
 	if strings.TrimSpace(spec.Version) == "" {
 		spec.Version = artstruct.Version
 	}
@@ -43,7 +48,8 @@ func (a *App) saveArtStructWithActivity(ctx context.Context, id string, spec art
 
 	var prevLayers []illustrations.SaveLayerInput
 	kind := "hybrid"
-	if spec.Medium.Style == "painterly-vector" || spec.Medium.Style == "editorial-ink" {
+	switch spec.Medium.Style {
+	case "painterly-vector", "editorial-ink", "editorial-color", "flat-vector", "duotone-vector":
 		kind = "vector"
 	}
 	if id != "" {
@@ -62,11 +68,16 @@ func (a *App) saveArtStructWithActivity(ctx context.Context, id string, spec art
 	}
 
 	var compiled *artstruct.CompileResult
-	svgMarkup := ""
-	if compile {
+	svgMarkup := strings.TrimSpace(overrideSVG)
+	if compile && svgMarkup == "" {
 		res := artstruct.CompileAll(&spec)
 		compiled = &res
 		svgMarkup = res.PainterlySVG
+	} else if svgMarkup != "" {
+		res := artstruct.CompileAll(&spec)
+		res.PainterlySVG = svgMarkup
+		compiled = &res
+		kind = "vector"
 	}
 
 	saved, err := a.Illustrations.Save(illustrations.SaveInput{
@@ -111,7 +122,7 @@ func (a *App) PatchArtStructWithActivity(ctx context.Context, id string, ops []a
 	if source == "agent" {
 		return a.SaveArtStructFromAgent(ctx, id, *next, strict, true, "patch", tool, nodeIDs)
 	}
-	return a.saveArtStructWithActivity(ctx, id, *next, strict, true, "patch", source, tool, nodeIDs)
+	return a.saveArtStructWithActivity(ctx, id, *next, strict, true, "", "patch", source, tool, nodeIDs)
 }
 
 // EmitIllustrationActivity broadcasts an enriched "illustrations" SSE frame and records live MCP presence when available.

@@ -279,14 +279,17 @@ func CompilePainterlySVG(spec *Spec) string {
 	slices.SortStableFunc(planes, func(a, b Plane) int { return a.Z - b.Z })
 
 	bg := spec.Frame.Bg
+	isInk := spec.Medium.Style == "editorial-ink" ||
+		spec.Medium.Style == "editorial-color" ||
+		spec.Medium.Style == "flat-vector" ||
+		spec.Medium.Style == "duotone-vector"
 	if bg == "" {
-		if spec.Medium.Style == "editorial-ink" {
+		if isInk {
 			bg = "#ffffff"
 		} else {
 			bg = "#2b241d"
 		}
 	}
-	isInk := spec.Medium.Style == "editorial-ink"
 	blurBase := spec.Medium.EdgeBlurPx
 	if blurBase <= 0 {
 		blurBase = 4.0
@@ -294,20 +297,17 @@ func CompilePainterlySVG(spec *Spec) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %.0f %.0f" width="%.0f" height="%.0f">`, w, h, w, h)
-	b.WriteString(`<defs>`)
-	fmt.Fprintf(&b, `<filter id="as-blur-sfumato" x="-25%%" y="-25%%" width="150%%" height="150%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, blurBase*2.4)
-	fmt.Fprintf(&b, `<filter id="as-blur-soft" x="-15%%" y="-15%%" width="130%%" height="130%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, blurBase)
-	fmt.Fprintf(&b, `<filter id="as-blur-rim" x="-10%%" y="-10%%" width="120%%" height="120%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, math.Max(1.2, blurBase*0.5))
-
-	// Global key-light atmosphere glow (omitted in crisp editorial-ink mode).
 	keyWarmth := "#f6dfb6"
 	if key != nil && key.ColorTempK >= 5800 {
 		keyWarmth = "#dce9ff"
 	}
-	fmt.Fprintf(&b, `<radialGradient id="as-key-atmo" cx="%.2f" cy="%.2f" r="0.72"><stop offset="0%%" stop-color="%s" stop-opacity="0.22"/><stop offset="65%%" stop-color="%s" stop-opacity="0.06"/><stop offset="100%%" stop-color="#000000" stop-opacity="0.28"/></radialGradient>`,
-		clamp01(0.5+lx*0.32), clamp01(0.5+ly*0.32), keyWarmth, keyWarmth)
-
 	if !isInk {
+		b.WriteString(`<defs>`)
+		fmt.Fprintf(&b, `<filter id="as-blur-sfumato" x="-25%%" y="-25%%" width="150%%" height="150%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, blurBase*2.4)
+		fmt.Fprintf(&b, `<filter id="as-blur-soft" x="-15%%" y="-15%%" width="130%%" height="130%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, blurBase)
+		fmt.Fprintf(&b, `<filter id="as-blur-rim" x="-10%%" y="-10%%" width="120%%" height="120%%"><feGaussianBlur stdDeviation="%.1f"/></filter>`, math.Max(1.2, blurBase*0.5))
+		fmt.Fprintf(&b, `<radialGradient id="as-key-atmo" cx="%.2f" cy="%.2f" r="0.72"><stop offset="0%%" stop-color="%s" stop-opacity="0.22"/><stop offset="65%%" stop-color="%s" stop-opacity="0.06"/><stop offset="100%%" stop-color="#000000" stop-opacity="0.28"/></radialGradient>`,
+			clamp01(0.5+lx*0.32), clamp01(0.5+ly*0.32), keyWarmth, keyWarmth)
 		for _, n := range nodes {
 			sid := sanitizeSVGIdent(n.ID)
 			base := nonEmptyColor(n.Fill, "#8d6846")
@@ -318,8 +318,8 @@ func CompilePainterlySVG(spec *Spec) string {
 			fmt.Fprintf(&b, `<radialGradient id="as-grad-%s" cx="%.2f" cy="%.2f" r="0.65"><stop offset="0%%" stop-color="%s"/><stop offset="28%%" stop-color="%s"/><stop offset="100%%" stop-color="%s"/></radialGradient>`,
 				sid, cx, cy, rim, base, shad)
 		}
+		b.WriteString(`</defs>`)
 	}
-	b.WriteString(`</defs>`)
 
 	if bg != "transparent" {
 		fmt.Fprintf(&b, `<rect width="%.0f" height="%.0f" fill="%s"/>`, w, h, html.EscapeString(bg))

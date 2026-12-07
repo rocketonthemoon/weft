@@ -1,149 +1,132 @@
-// Dedicated painting & illustration studio engine for Weft Illustrations Playground.
+// Pure Vector (=svg) Illustration Studio Engine for Weft Illustrations Playground.
 import { api } from "../editor/core.ts";
-import { simplifyPencilStroke } from "../editor/vector/simplify.ts";
-import { buildVariableWidthSubpath, type StrokeSample } from "../editor/vector/variable-stroke.ts";
-import { fitSubpathsToBox, serializePath } from "../editor/vector/path-codec.ts";
+import { fitCurves, rdpSimplify } from "../editor/vector/simplify.ts";
+import { hexToRgb, clamp } from "./brushes.ts";
+import { defaultArtStructForPreset } from "./artstruct.ts";
 import {
-  brushConfigForPass,
-  buildBrushPlanClient,
-  defaultArtStructForPreset,
-  expandPassToDabs,
-} from "./artstruct.ts";
-import { clamp, hexToRgb, interpolateDabs, rgbToHex } from "./brushes.ts";
-import { applySmudgeDab, stampDab } from "./canvas-brushes.ts";
-import {
-  BRUSH_PRESETS,
-  type ArtStructBrushPass,
+  VECTOR_CANVAS_KITS,
   type ArtStructSpec,
-  type BlendMode,
-  type BrushConfig,
-  type BrushPresetId,
-  type CanvasPreset,
-  type PaintSample,
-  type PlaygroundLayer as PlaygroundLayerBase,
+  type PlaygroundLayer,
   type PlaygroundTool,
-  type PlaygroundViewMode,
   type VectorStrokeItem,
 } from "./types.ts";
 
-export type PlaygroundLayer = PlaygroundLayerBase & {
-  canvas?: HTMLCanvasElement;
-};
-
-type HistoryEntry = {
-  layers: Array<{
-    id: string;
-    name: string;
-    type: PlaygroundLayer["type"];
-    visible: boolean;
-    locked: boolean;
-    alphaLock: boolean;
-    clipBelow: boolean;
-    opacity: number;
-    blendMode: BlendMode;
-    imageData?: ImageData;
-    strokes: VectorStrokeItem[];
-  }>;
-  activeLayerId: string;
-};
+export type PlaygroundViewMode = "artwork" | "value" | "structure";
 
 export type PlaygroundSnapshot = {
   id: string | null;
   name: string;
   tags: string[];
+  kitId: string;
   width: number;
   height: number;
+  bg: string;
+  monochrome: boolean;
   tool: PlaygroundTool;
-  color: string;
-  secondaryColor: string;
+  fillColor: string;
+  strokeColor: string;
+  strokeWidth: number;
+  strokeLinecap: "round" | "butt" | "square";
+  fillRule: "nonzero" | "evenodd";
+  opacity: number;
   recentColors: string[];
-  brush: BrushConfig;
   layers: PlaygroundLayer[];
   activeLayerId: string;
+  selectedShapeId: string | null;
   zoom: number;
   panX: number;
   panY: number;
-  rotationDeg: number;
-  mirrorFlip: boolean;
-  grayscaleCheck: boolean;
-  grain: "linen" | "paper" | "none";
-  hasLasso: boolean;
-  lassoPoints: Array<{ x: number; y: number }>;
   canUndo: boolean;
   canRedo: boolean;
   saving: boolean;
   dirty: boolean;
-  refImageUrl: string;
-  refOpacity: number;
-  refGrayscale: boolean;
   viewMode: PlaygroundViewMode;
   artStruct: ArtStructSpec | null;
   structureSvg: string;
   valueSvg: string;
+  rawDefs: string;
+  legacyCompositeUrl: string;
+};
+
+type HistoryEntry = {
+  width: number;
+  height: number;
+  kitId: string;
+  bg: string;
+  monochrome: boolean;
+  layers: PlaygroundLayer[];
+  activeLayerId: string;
+  selectedShapeId: string | null;
 };
 
 let uidSeq = 1;
-const nextId = (prefix = "pl") => `${prefix}-${Date.now().toString(36)}-${uidSeq++}`;
+const nextId = (prefix = "vec") => `${prefix}-${Date.now().toString(36)}-${uidSeq++}`;
 
-function makeCanvas(w: number, h: number): HTMLCanvasElement {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  return c;
+function cloneLayers(layers: PlaygroundLayer[]): PlaygroundLayer[] {
+  return layers.map((l) => ({
+    ...l,
+    strokes: l.strokes.map((s) => ({ ...s })),
+  }));
+}
+
+function toMonoColor(c: string): string {
+  const s = (c || "").trim().toLowerCase();
+  if (!s || s === "none" || s === "transparent" || s.startsWith("url(")) return c;
+  if (s === "#ffffff" || s === "#fff" || s === "white") return "#ffffff";
+  if (s === "#111111" || s === "#000000" || s === "#000" || s === "black") return "#111111";
+  const [r, g, b] = hexToRgb(s);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (lum >= 0.92) return "#ffffff";
+  if (lum >= 0.72) return "#d4d4d8";
+  if (lum >= 0.46) return "#52525b";
+  return "#111111";
+}
+
+function escAttr(v: string): string {
+  return v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function numFmt(n: number): string {
+  const r = Math.round(n * 100) / 100;
+  return Number.isInteger(r) ? String(r) : String(r);
 }
 
 export class PlaygroundEngine {
   id: string | null = null;
-  name = "Untitled Artwork";
-  tags: string[] = ["Illustration"];
-  width = 1200;
-  height = 1600;
-  tool: PlaygroundTool = "brush";
-  color = "#b2875e";
-  secondaryColor = "#2c2118";
-  recentColors: string[] = ["#ebd0af", "#b2875e", "#782b20", "#473323", "#31423a", "#14100d"];
-  brush: BrushConfig = {
-    preset: "sfumato",
-    size: 48,
-    flow: 0.16,
-    opacity: 0.85,
-    hardness: 0.06,
-    spacing: 0.08,
-    smudgeStrength: 0.68,
-    grain: 0.06,
-    pressureSize: true,
-    pressureFlow: true,
-    taperMouse: true,
-  };
+  name = "Untitled Vector";
+  tags: string[] = ["Vector", "SVG"];
+  kitId = "editorial-portrait";
+  width = 600;
+  height = 800;
+  bg = "#ffffff";
+  monochrome = false;
+  tool: PlaygroundTool = "pencil";
+  fillColor = "#4f46e5";
+  strokeColor = "#111111";
+  strokeWidth = 3;
+  strokeLinecap: "round" | "butt" | "square" = "round";
+  fillRule: "nonzero" | "evenodd" = "evenodd";
+  opacity = 1;
+  recentColors: string[] = ["#111111", "#ffffff", "#4f46e5", "#e0533c", "#f3c6a5", "#10b981"];
 
   layers: PlaygroundLayer[] = [];
   activeLayerId = "";
-  zoom = 0.55;
+  selectedShapeId: string | null = null;
+  zoom = 0.85;
   panX = 0;
   panY = 0;
-  rotationDeg = 0;
-  mirrorFlip = false;
-  grayscaleCheck = false;
-  grain: "linen" | "paper" | "none" = "linen";
-
-  lassoPoints: Array<{ x: number; y: number }> = [];
-  refImageUrl = "";
-  refOpacity = 0.35;
-  refGrayscale = false;
-  saving = false;
-  dirty = false;
   viewMode: PlaygroundViewMode = "artwork";
   artStruct: ArtStructSpec | null = null;
   structureSvg = "";
   valueSvg = "";
+  rawDefs = "";
+  legacyCompositeUrl = "";
+
+  saving = false;
+  dirty = false;
 
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
-  private displayCanvas: HTMLCanvasElement | null = null;
-  private strokeCanvas: HTMLCanvasElement = makeCanvas(1, 1);
-  private clipScratch: HTMLCanvasElement = makeCanvas(1, 1);
-  private smudgeScratch: HTMLCanvasElement = makeCanvas(32, 32);
-  private strokeActive = false;
   private listeners = new Set<() => void>();
 
   onChange(fn: () => void): () => void {
@@ -155,162 +138,279 @@ export class PlaygroundEngine {
     for (const fn of this.listeners) fn();
   }
 
-  attachDisplayCanvas(canvas: HTMLCanvasElement | null) {
-    this.displayCanvas = canvas;
-    if (canvas) {
-      canvas.width = this.width;
-      canvas.height = this.height;
-      this.composite();
-    }
-  }
-
-  initPreset(preset: CanvasPreset) {
+  initBlank(kitId = "editorial-portrait") {
+    const kit = VECTOR_CANVAS_KITS.find((k) => k.id === kitId) || VECTOR_CANVAS_KITS[0];
     this.id = null;
-    this.name = preset.id === "mona-lisa" ? "Portrait Study" : "Untitled Artwork";
-    this.tags = preset.id === "mona-lisa" ? ["Portrait", "Oil"] : ["Illustration"];
-    this.width = preset.width;
-    this.height = preset.height;
-    this.grain = preset.grain;
-    this.rotationDeg = 0;
-    this.mirrorFlip = false;
-    this.grayscaleCheck = false;
-    this.lassoPoints = [];
+    this.name = "Untitled Vector";
+    this.tags = ["Vector", "SVG"];
+    this.kitId = kit.id;
+    this.width = kit.width;
+    this.height = kit.height;
+    this.bg = kit.bg ?? "#ffffff";
+    this.monochrome = false;
+    this.viewMode = "artwork";
+    this.artStruct = null;
+    this.structureSvg = "";
+    this.valueSvg = "";
+    this.rawDefs = "";
+    this.legacyCompositeUrl = "";
+    this.selectedShapeId = null;
     this.undoStack = [];
     this.redoStack = [];
     this.dirty = false;
-    this.viewMode = "artwork";
-    this.artStruct = preset.id === "layer-paint" ? null : defaultArtStructForPreset(preset.id, preset.width, preset.height, this.name);
-    this.structureSvg = "";
-    this.valueSvg = "";
 
-    const bgLayer = this.makePaintLayer("Canvas Ground");
-    if (preset.bg && preset.bg !== "transparent") {
-      const ctx = bgLayer.canvas!.getContext("2d");
-      if (ctx) {
-        if (preset.id === "mona-lisa") {
-          const g = ctx.createRadialGradient(this.width * 0.5, this.height * 0.36, this.width * 0.08, this.width * 0.5, this.height * 0.5, this.height * 0.72);
-          g.addColorStop(0, "#4c4131");
-          g.addColorStop(0.55, "#2f2a22");
-          g.addColorStop(1, "#161310");
-          ctx.fillStyle = g;
-        } else {
-          ctx.fillStyle = preset.bg;
-        }
-        ctx.fillRect(0, 0, this.width, this.height);
-      }
-    }
-    const sketchLayer = this.makePaintLayer("Underdrawing");
-    sketchLayer.opacity = 0.85;
-    const paintLayer = this.makePaintLayer("Oil Paint");
-    this.layers = [bgLayer, sketchLayer, paintLayer];
-    this.activeLayerId = paintLayer.id;
-    this.syncAuxCanvases();
+    const layer = this.makeVectorLayer("Vector Artwork");
+    this.layers = [layer];
+    this.activeLayerId = layer.id;
     this.pushHistory();
     this.fitView();
     this.emit();
   }
 
-  private syncAuxCanvases() {
-    this.strokeCanvas.width = this.width;
-    this.strokeCanvas.height = this.height;
-    this.clipScratch.width = this.width;
-    this.clipScratch.height = this.height;
-    if (this.displayCanvas) {
-      this.displayCanvas.width = this.width;
-      this.displayCanvas.height = this.height;
-    }
-  }
-
-  fitView(viewportW = 900, viewportH = 700) {
-    const pad = 90;
-    this.zoom = clamp(Math.min((viewportW - pad) / this.width, (viewportH - pad) / this.height), 0.12, 2);
-    this.panX = 0;
-    this.panY = 0;
-    this.rotationDeg = 0;
-    this.emit();
-  }
-
-  private makePaintLayer(name: string): PlaygroundLayer {
-    return {
-      id: nextId("paint"),
-      name,
-      type: "paint",
-      visible: true,
-      locked: false,
-      alphaLock: false,
-      clipBelow: false,
-      opacity: 1,
-      blendMode: "source-over",
-      canvas: makeCanvas(this.width, this.height),
-      strokes: [],
-    };
-  }
-
   private makeVectorLayer(name: string): PlaygroundLayer {
     return {
-      id: nextId("vec"),
+      id: nextId("vlayer"),
       name,
       type: "vector",
       visible: true,
       locked: false,
-      alphaLock: false,
-      clipBelow: false,
       opacity: 1,
-      blendMode: "source-over",
       strokes: [],
     };
+  }
+
+  fitView(viewportW = 900, viewportH = 700) {
+    const pad = 96;
+    this.zoom = clamp(Math.min((viewportW - pad) / Math.max(1, this.width), (viewportH - pad) / Math.max(1, this.height)), 0.12, 4);
+    this.panX = 0;
+    this.panY = 0;
+    this.emit();
+  }
+
+  focusNormalizedBounds(bounds: { x: number; y: number; w: number; h: number }, viewportW: number, viewportH: number) {
+    if (!viewportW || !viewportH) return;
+    const cx = (bounds.x + bounds.w * 0.5) * this.width;
+    const cy = (bounds.y + bounds.h * 0.5) * this.height;
+    const screenX = viewportW * 0.5 + this.panX + (cx - this.width * 0.5) * this.zoom;
+    const screenY = viewportH * 0.5 + this.panY + (cy - this.height * 0.5) * this.zoom;
+    const pad = 72;
+    if (screenX >= pad && screenX <= viewportW - pad && screenY >= pad && screenY <= viewportH - pad) return;
+    this.panX = -(cx - this.width * 0.5) * this.zoom;
+    this.panY = -(cy - this.height * 0.5) * this.zoom;
+    this.emit();
   }
 
   activeLayer(): PlaygroundLayer | undefined {
     return this.layers.find((l) => l.id === this.activeLayerId) || this.layers[this.layers.length - 1];
   }
 
+  selectedShape(): { layer: PlaygroundLayer; shape: VectorStrokeItem } | null {
+    if (!this.selectedShapeId) return null;
+    for (const l of this.layers) {
+      const s = l.strokes.find((item) => item.id === this.selectedShapeId);
+      if (s) return { layer: l, shape: s };
+    }
+    return null;
+  }
+
   setTool(tool: PlaygroundTool) {
     this.tool = tool;
-    if (tool === "smudge" && this.brush.preset !== "smudge") {
-      this.selectPreset("smudge", false);
-    } else if (tool === "eraser" && this.brush.preset !== "eraser") {
-      this.selectPreset("eraser", false);
-    } else if (tool === "brush" && (this.brush.preset === "smudge" || this.brush.preset === "eraser")) {
-      this.selectPreset("sfumato", false);
+    this.emit();
+  }
+
+  applyCanvasKit(kitId: string) {
+    if (kitId === "custom") {
+      this.kitId = "custom";
+      this.emit();
+      return;
+    }
+    const kit = VECTOR_CANVAS_KITS.find((k) => k.id === kitId);
+    if (!kit) return;
+    this.kitId = kit.id;
+    this.width = kit.width;
+    this.height = kit.height;
+    if (kit.bg) this.bg = kit.bg;
+    if (this.artStruct) {
+      this.artStruct.frame.width = kit.width;
+      this.artStruct.frame.height = kit.height;
+      this.artStruct.frame.bg = this.bg;
+      this.artStruct.frame.presetId = kit.id;
+    }
+    this.dirty = true;
+    this.pushHistory();
+    this.emit();
+  }
+
+  setDimensions(w: number, h: number) {
+    const nw = clamp(Math.round(w), 64, 8192);
+    const nh = clamp(Math.round(h), 64, 8192);
+    if (nw === this.width && nh === this.height) return;
+    this.width = nw;
+    this.height = nh;
+    const match = VECTOR_CANVAS_KITS.find((k) => k.width === nw && k.height === nh);
+    this.kitId = match ? match.id : "custom";
+    if (this.artStruct) {
+      this.artStruct.frame.width = nw;
+      this.artStruct.frame.height = nh;
+    }
+    this.dirty = true;
+    this.pushHistory();
+    this.emit();
+  }
+
+  swapDimensions() {
+    this.setDimensions(this.height, this.width);
+  }
+
+  setBg(bg: string) {
+    this.bg = bg;
+    if (this.artStruct) {
+      this.artStruct.frame.bg = bg;
+    }
+    this.dirty = true;
+    this.pushHistory();
+    this.emit();
+  }
+
+  setFillColor(val: string) {
+    const clean = val === "none" ? "none" : (/^#[0-9a-f]{3,6}$/i.test(val.trim()) ? val.trim().toLowerCase() : this.fillColor);
+    this.fillColor = clean;
+    if (clean !== "none" && !this.recentColors.includes(clean)) {
+      this.recentColors = [clean, ...this.recentColors].slice(0, 12);
+    }
+    const sel = this.selectedShape();
+    if (sel) {
+      sel.shape.fill = clean;
+      sel.shape.origFill = clean;
+      this.dirty = true;
+      this.pushHistory();
     }
     this.emit();
   }
 
-  selectPreset(id: BrushPresetId, switchTool = true) {
-    const found = BRUSH_PRESETS.find((p) => p.id === id);
-    if (!found) return;
-    this.brush = { ...this.brush, ...found.defaults, preset: id };
-    if (switchTool) this.tool = found.tool;
-    this.emit();
-  }
-
-  setColor(hex: string) {
-    const normalized = /^#[0-9a-f]{6}$/i.test(hex.trim()) ? hex.trim().toLowerCase() : this.color;
-    this.color = normalized;
-    if (!this.recentColors.includes(normalized)) {
-      this.recentColors = [normalized, ...this.recentColors].slice(0, 12);
+  setStrokeColor(val: string) {
+    const clean = val === "none" ? "none" : (/^#[0-9a-f]{3,6}$/i.test(val.trim()) ? val.trim().toLowerCase() : this.strokeColor);
+    this.strokeColor = clean;
+    if (clean !== "none" && !this.recentColors.includes(clean)) {
+      this.recentColors = [clean, ...this.recentColors].slice(0, 12);
+    }
+    const sel = this.selectedShape();
+    if (sel) {
+      sel.shape.stroke = clean;
+      sel.shape.origStroke = clean;
+      this.dirty = true;
+      this.pushHistory();
     }
     this.emit();
   }
 
-  swapColors() {
-    const tmp = this.color;
-    this.color = this.secondaryColor;
-    this.secondaryColor = tmp;
+  setStrokeWidth(px: number) {
+    this.strokeWidth = clamp(Math.round(px * 10) / 10, 0, 64);
+    const sel = this.selectedShape();
+    if (sel) {
+      sel.shape.strokeWidth = this.strokeWidth;
+      this.dirty = true;
+      this.pushHistory();
+    }
     this.emit();
   }
 
-  addLayer(type: "paint" | "vector" = "paint") {
-    const count = this.layers.length + 1;
-    const layer = type === "vector" ? this.makeVectorLayer(`Vector ${count}`) : this.makePaintLayer(`Paint ${count}`);
+  setStrokeLinecap(cap: "round" | "butt" | "square") {
+    this.strokeLinecap = cap;
+    const sel = this.selectedShape();
+    if (sel) {
+      sel.shape.strokeLinecap = cap;
+      this.dirty = true;
+      this.pushHistory();
+    }
+    this.emit();
+  }
+
+  setFillRule(rule: "nonzero" | "evenodd") {
+    this.fillRule = rule;
+    const sel = this.selectedShape();
+    if (sel) {
+      sel.shape.fillRule = rule;
+      this.dirty = true;
+      this.pushHistory();
+    }
+    this.emit();
+  }
+
+  setOpacity(op: number) {
+    this.opacity = clamp(op, 0.05, 1);
+    const sel = this.selectedShape();
+    if (sel) {
+      sel.shape.opacity = this.opacity;
+      this.dirty = true;
+      this.pushHistory();
+    }
+    this.emit();
+  }
+
+  setMonochrome(mono: boolean) {
+    this.monochrome = mono;
+    for (const l of this.layers) {
+      for (const s of l.strokes) {
+        if (mono) {
+          if (s.origFill === undefined) s.origFill = s.fill;
+          if (s.origStroke === undefined) s.origStroke = s.stroke;
+          s.fill = toMonoColor(s.origFill);
+          s.stroke = toMonoColor(s.origStroke);
+        } else {
+          if (s.origFill !== undefined) s.fill = s.origFill;
+          if (s.origStroke !== undefined) s.stroke = s.origStroke;
+        }
+      }
+    }
+    if (mono) {
+      this.fillColor = this.fillColor === "none" ? "none" : toMonoColor(this.fillColor);
+      this.strokeColor = this.strokeColor === "none" ? "none" : "#111111";
+    }
+    if (this.artStruct) {
+      this.artStruct.medium.style = mono ? "editorial-ink" : "editorial-color";
+    }
+    this.dirty = true;
+    this.pushHistory();
+    this.emit();
+  }
+
+  addLayer(name?: string) {
+    const layer = this.makeVectorLayer(name || `Layer ${this.layers.length + 1}`);
     const idx = this.layers.findIndex((l) => l.id === this.activeLayerId);
-    const at = idx >= 0 ? idx + 1 : this.layers.length;
-    this.layers.splice(at, 0, layer);
+    this.layers.splice(idx >= 0 ? idx + 1 : this.layers.length, 0, layer);
     this.activeLayerId = layer.id;
     this.dirty = true;
     this.pushHistory();
-    this.composite();
+    this.emit();
+  }
+
+  updateLayer(id: string, patch: Partial<Pick<PlaygroundLayer, "name" | "visible" | "locked" | "opacity">>) {
+    const l = this.layers.find((x) => x.id === id);
+    if (!l) return;
+    Object.assign(l, patch);
+    this.dirty = true;
+    this.pushHistory();
+    this.emit();
+  }
+
+  duplicateLayer(id: string) {
+    const idx = this.layers.findIndex((l) => l.id === id);
+    if (idx < 0) return;
+    const src = this.layers[idx];
+    const copy: PlaygroundLayer = {
+      id: nextId("vlayer"),
+      name: `${src.name} copy`,
+      type: "vector",
+      visible: src.visible,
+      locked: false,
+      opacity: src.opacity,
+      strokes: src.strokes.map((s) => ({ ...s, id: nextId("path") })),
+    };
+    this.layers.splice(idx + 1, 0, copy);
+    this.activeLayerId = copy.id;
+    this.dirty = true;
+    this.pushHistory();
     this.emit();
   }
 
@@ -320,580 +420,236 @@ export class PlaygroundEngine {
     if (idx < 0) return;
     this.layers.splice(idx, 1);
     if (this.activeLayerId === id) {
-      this.activeLayerId = this.layers[Math.min(idx, this.layers.length - 1)].id;
+      this.activeLayerId = this.layers[Math.max(0, idx - 1)].id;
+    }
+    if (this.selectedShapeId && !this.selectedShape()) {
+      this.selectedShapeId = null;
     }
     this.dirty = true;
     this.pushHistory();
-    this.composite();
     this.emit();
   }
 
-  duplicateLayer(id: string) {
-    const idx = this.layers.findIndex((l) => l.id === id);
-    if (idx < 0) return;
-    const src = this.layers[idx];
-    const copy: PlaygroundLayer = {
-      ...src,
-      id: nextId(src.type === "vector" ? "vec" : "paint"),
-      name: `${src.name} copy`,
-      strokes: src.strokes.map((s) => ({ ...s, id: nextId("st") })),
-      canvas: src.canvas ? makeCanvas(this.width, this.height) : undefined,
+  addFreehandPath(pts: Array<{ x: number; y: number }>, closed = false) {
+    if (pts.length < 2) return;
+    const simplified = pts.length > 3 ? rdpSimplify(pts, 0.9) : pts;
+    const segs = fitCurves(simplified, 2.2);
+    let d = "";
+    if (segs.length > 0) {
+      const parts = [`M${numFmt(segs[0][0].x)} ${numFmt(segs[0][0].y)}`];
+      for (const s of segs) {
+        parts.push(`C${numFmt(s[1].x)} ${numFmt(s[1].y)} ${numFmt(s[2].x)} ${numFmt(s[2].y)} ${numFmt(s[3].x)} ${numFmt(s[3].y)}`);
+      }
+      if (closed) parts.push("Z");
+      d = parts.join(" ");
+    } else {
+      d = simplified.map((p, i) => `${i === 0 ? "M" : "L"}${numFmt(p.x)} ${numFmt(p.y)}`).join(" ") + (closed ? " Z" : "");
+    }
+    this.addPathD(d, closed ? this.fillColor : "none", closed);
+  }
+
+  addPathD(d: string, fillOverride?: string, isClosed = true) {
+    let layer = this.activeLayer();
+    if (!layer || layer.locked) {
+      layer = this.makeVectorLayer("Vector Artwork");
+      this.layers.push(layer);
+      this.activeLayerId = layer.id;
+    }
+    const rawFill = fillOverride !== undefined ? fillOverride : this.fillColor;
+    const fill = this.monochrome ? toMonoColor(rawFill) : rawFill;
+    const stroke = this.monochrome ? (this.strokeColor === "none" ? "none" : "#111111") : this.strokeColor;
+    const shape: VectorStrokeItem = {
+      id: nextId("path"),
+      name: isClosed ? "Vector Shape" : "Ink Stroke",
+      d,
+      fill,
+      fillRule: this.fillRule,
+      stroke,
+      strokeWidth: this.strokeWidth,
+      strokeLinecap: this.strokeLinecap,
+      opacity: this.opacity,
+      origFill: rawFill,
+      origStroke: this.strokeColor,
     };
-    if (src.canvas && copy.canvas) {
-      copy.canvas.getContext("2d")?.drawImage(src.canvas, 0, 0);
-    }
-    this.layers.splice(idx + 1, 0, copy);
-    this.activeLayerId = copy.id;
+    layer.strokes.push(shape);
+    this.selectedShapeId = shape.id;
     this.dirty = true;
     this.pushHistory();
-    this.composite();
     this.emit();
   }
 
-  moveLayer(id: string, delta: -1 | 1) {
-    const idx = this.layers.findIndex((l) => l.id === id);
-    const next = idx + delta;
-    if (idx < 0 || next < 0 || next >= this.layers.length) return;
-    const [item] = this.layers.splice(idx, 1);
-    this.layers.splice(next, 0, item);
-    this.dirty = true;
-    this.pushHistory();
-    this.composite();
-    this.emit();
-  }
-
-  mergeDown(id: string) {
-    const idx = this.layers.findIndex((l) => l.id === id);
-    if (idx <= 0) return;
-    const top = this.layers[idx];
-    const below = this.layers[idx - 1];
-    if (!below.canvas) {
-      below.canvas = makeCanvas(this.width, this.height);
-      below.type = "paint";
-    }
-    const ctx = below.canvas.getContext("2d");
-    if (ctx) {
-      ctx.save();
-      ctx.globalAlpha = clamp(top.opacity, 0, 1);
-      ctx.globalCompositeOperation = top.blendMode;
-      if (top.type === "vector") {
-        this.drawVectorStrokes(ctx, top.strokes);
-      } else if (top.canvas) {
-        ctx.drawImage(top.canvas, 0, 0);
-      }
-      ctx.restore();
-    }
-    this.layers.splice(idx, 1);
-    this.activeLayerId = below.id;
-    this.dirty = true;
-    this.pushHistory();
-    this.composite();
-    this.emit();
-  }
-
-  updateLayer(id: string, patch: Partial<Pick<PlaygroundLayer, "name" | "visible" | "locked" | "alphaLock" | "clipBelow" | "opacity" | "blendMode">>) {
-    const l = this.layers.find((x) => x.id === id);
-    if (!l) return;
-    Object.assign(l, patch);
-    this.dirty = true;
-    this.composite();
-    this.emit();
-  }
-
-  clearActiveLayer() {
-    const l = this.activeLayer();
-    if (!l || l.locked) return;
-    if (l.canvas) {
-      const ctx = l.canvas.getContext("2d");
-      if (ctx) {
-        ctx.save();
-        if (this.lassoPoints.length >= 3) {
-          this.applyLassoClip(ctx);
-        }
-        ctx.clearRect(0, 0, this.width, this.height);
-        ctx.restore();
+  translateShape(id: string, dx: number, dy: number, commit = false) {
+    for (const l of this.layers) {
+      const s = l.strokes.find((st) => st.id === id);
+      if (s) {
+        s.tx = Math.round(((s.tx ?? 0) + dx) * 100) / 100;
+        s.ty = Math.round(((s.ty ?? 0) + dy) * 100) / 100;
+        this.dirty = true;
+        if (commit) this.pushHistory();
+        this.emit();
+        return;
       }
     }
-    l.strokes = [];
-    this.dirty = true;
-    this.pushHistory();
-    this.composite();
-    this.emit();
   }
 
-  /** Applies Gaussian blur (sfumato soften) or brightness/contrast/warmth to the active paint layer. */
-  applyLayerFilter(opts: { blurPx?: number; brightness?: number; contrast?: number; saturate?: number }) {
-    const l = this.activeLayer();
-    if (!l || l.locked) return;
-    if (l.type === "vector") {
-      // Rasterize vector strokes first if user runs a pixel filter.
-      l.canvas = makeCanvas(this.width, this.height);
-      const vctx = l.canvas.getContext("2d");
-      if (vctx) this.drawVectorStrokes(vctx, l.strokes);
-      l.strokes = [];
-      l.type = "paint";
-    }
-    if (!l.canvas) return;
-    const tmp = makeCanvas(this.width, this.height);
-    const tctx = tmp.getContext("2d");
-    const lctx = l.canvas.getContext("2d");
-    if (!tctx || !lctx) return;
-    tctx.drawImage(l.canvas, 0, 0);
-
-    const filters: string[] = [];
-    if (opts.blurPx && opts.blurPx > 0) filters.push(`blur(${opts.blurPx}px)`);
-    if (opts.brightness != null && opts.brightness !== 100) filters.push(`brightness(${opts.brightness}%)`);
-    if (opts.contrast != null && opts.contrast !== 100) filters.push(`contrast(${opts.contrast}%)`);
-    if (opts.saturate != null && opts.saturate !== 100) filters.push(`saturate(${opts.saturate}%)`);
-
-    lctx.save();
-    if (this.lassoPoints.length >= 3) this.applyLassoClip(lctx);
-    lctx.clearRect(0, 0, this.width, this.height);
-    lctx.filter = filters.join(" ") || "none";
-    lctx.drawImage(tmp, 0, 0);
-    lctx.restore();
-    this.dirty = true;
-    this.pushHistory();
-    this.composite();
-    this.emit();
-  }
-
-  clearLasso() {
-    this.lassoPoints = [];
-    this.emit();
-  }
-
-  private applyLassoClip(ctx: CanvasRenderingContext2D) {
-    if (this.lassoPoints.length < 3) return;
-    ctx.beginPath();
-    this.lassoPoints.forEach((p, idx) => {
-      if (idx === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    });
-    ctx.closePath();
-    ctx.clip();
-  }
-
-  /** Converts pointer event screen coords to canvas pixel coordinates accounting for pan, zoom, rotate & mirror. */
-  screenToCanvas(clientX: number, clientY: number, hostRect: DOMRect): { x: number; y: number } {
-    const cx = hostRect.left + hostRect.width * 0.5 + this.panX;
-    const cy = hostRect.top + hostRect.height * 0.5 + this.panY;
-    let dx = (clientX - cx) / this.zoom;
-    let dy = (clientY - cy) / this.zoom;
-    if (this.rotationDeg !== 0) {
-      const rad = (-this.rotationDeg * Math.PI) / 180;
-      const cos = Math.cos(rad);
-      const sin = Math.sin(rad);
-      const rx = dx * cos - dy * sin;
-      const ry = dx * sin + dy * cos;
-      dx = rx;
-      dy = ry;
-    }
-    if (this.mirrorFlip) dx = -dx;
-    return { x: dx + this.width * 0.5, y: dy + this.height * 0.5 };
-  }
-
-  /** Picks composited color under canvas pixel (x, y) for Eyedropper (I / Alt+click). */
-  sampleColorAt(x: number, y: number): string | null {
-    if (!this.displayCanvas) this.composite();
-    const c = this.displayCanvas;
-    if (!c) return null;
-    const px = Math.max(0, Math.min(this.width - 1, Math.round(x)));
-    const py = Math.max(0, Math.min(this.height - 1, Math.round(y)));
-    const ctx = c.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
-    const data = ctx.getImageData(px, py, 1, 1).data;
-    if (data[3] === 0) return null;
-    return rgbToHex(data[0], data[1], data[2]);
-  }
-
-  beginStroke(sample: PaintSample): {
-    move: (s: PaintSample) => void;
-    end: () => void;
-    preview?: { kind: "line" | "lasso" | "vector"; pts: Array<{ x: number; y: number }> };
-  } | null {
-    if (this.tool === "eyedropper") {
-      const picked = this.sampleColorAt(sample.x, sample.y);
-      if (picked) this.setColor(picked);
-      return null;
-    }
-    if (this.tool === "lasso") {
-      this.lassoPoints = [{ x: sample.x, y: sample.y }];
-      this.emit();
-      return {
-        move: (s) => {
-          const prev = this.lassoPoints[this.lassoPoints.length - 1];
-          if (!prev || Math.hypot(s.x - prev.x, s.y - prev.y) >= 3) {
-            this.lassoPoints.push({ x: s.x, y: s.y });
-            this.emit();
-          }
-        },
-        end: () => {
-          if (this.lassoPoints.length < 3) this.lassoPoints = [];
-          this.emit();
-        },
-      };
-    }
-
-    const layer = this.activeLayer();
-    if (!layer || layer.locked) return null;
-
-    // Gradient shading drag on paint layer.
-    if (this.tool === "fill") {
-      if (layer.type !== "paint" || !layer.canvas) return null;
-      const start = { x: sample.x, y: sample.y };
-      let endPt = { ...start };
-      return {
-        move: (s) => {
-          endPt = { x: s.x, y: s.y };
-        },
-        end: () => {
-          const ctx = layer.canvas!.getContext("2d");
-          if (!ctx) return;
-          const distGrad = Math.max(12, Math.hypot(endPt.x - start.x, endPt.y - start.y));
-          ctx.save();
-          if (this.lassoPoints.length >= 3) this.applyLassoClip(ctx);
-          if (layer.alphaLock) ctx.globalCompositeOperation = "source-atop";
-          const [r1, g1, b1] = hexToRgb(this.color);
-          const [r2, g2, b2] = hexToRgb(this.secondaryColor);
-          const grad = distGrad > 20
-            ? ctx.createLinearGradient(start.x, start.y, endPt.x, endPt.y)
-            : ctx.createRadialGradient(start.x, start.y, 0, start.x, start.y, Math.max(this.width, this.height) * 0.45);
-          grad.addColorStop(0, `rgba(${r1},${g1},${b1},${this.brush.opacity})`);
-          grad.addColorStop(1, `rgba(${r2},${g2},${b2},${this.brush.opacity * 0.85})`);
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, this.width, this.height);
-          ctx.restore();
-          this.dirty = true;
-          this.pushHistory();
-          this.composite();
-          this.emit();
-        },
-      };
-    }
-
-    // Vector Pen/Pencil inside Playground creates crisp cubic curves (tapered when Pencil+taperMouse or Pen).
-    if (this.tool === "pen" || this.tool === "pencil") {
-      if (layer.type !== "vector") {
-        // Ensure a vector layer or draw rasterized vector directly onto active layer cleanly!
-      }
-      const vecSamples: StrokeSample[] = [sample];
-      return {
-        move: (s) => {
-          const prev = vecSamples[vecSamples.length - 1];
-          if (!prev || Math.hypot(s.x - prev.x, s.y - prev.y) >= 1.5) vecSamples.push(s);
-        },
-        end: () => {
-          if (vecSamples.length < 2) return;
-          const isBrushRibbon = this.tool === "pencil" && this.brush.taperMouse;
-          const sub = isBrushRibbon
-            ? buildVariableWidthSubpath(vecSamples, { baseWidth: Math.max(2, this.brush.size * 0.4), fitError: 1.4 })
-            : simplifyPencilStroke(vecSamples, { tolerance: 1.6, closeThreshold: 10 });
-          if (!sub || sub.points.length < 2) return;
-          const fitted = fitSubpathsToBox([sub], 0);
-          const d = serializePath([sub]);
-          if (!d || !fitted) return;
-          const item: VectorStrokeItem = {
-            id: nextId("vs"),
-            d,
-            fill: isBrushRibbon || sub.closed ? this.color : "none",
-            stroke: isBrushRibbon ? "none" : this.color,
-            strokeWidth: isBrushRibbon ? 0 : Math.max(1.5, Math.round(this.brush.size * 0.25)),
-            opacity: this.brush.opacity,
-            feather: Math.round((1 - this.brush.hardness) * 6 * 10) / 10,
-          };
-          if (layer.type === "vector") {
-            layer.strokes.push(item);
-          } else if (layer.canvas) {
-            const ctx = layer.canvas.getContext("2d");
-            if (ctx) {
-              ctx.save();
-              if (this.lassoPoints.length >= 3) this.applyLassoClip(ctx);
-              if (layer.alphaLock) ctx.globalCompositeOperation = "source-atop";
-              this.drawVectorStrokes(ctx, [item]);
-              ctx.restore();
-            }
-          }
-          this.dirty = true;
-          this.pushHistory();
-          this.composite();
-          this.emit();
-        },
-      };
-    }
-
-    // Move tool shifts pixels/strokes on active layer.
-    if (this.tool === "move" && layer.canvas) {
-      const startX = sample.x;
-      const startY = sample.y;
-      const snap = makeCanvas(this.width, this.height);
-      snap.getContext("2d")?.drawImage(layer.canvas, 0, 0);
-      return {
-        move: (s) => {
-          const ctx = layer.canvas!.getContext("2d");
-          if (!ctx) return;
-          ctx.clearRect(0, 0, this.width, this.height);
-          ctx.drawImage(snap, Math.round(s.x - startX), Math.round(s.y - startY));
-          this.composite();
-        },
-        end: () => {
-          this.dirty = true;
-          this.pushHistory();
-          this.composite();
-          this.emit();
-        },
-      };
-    }
-
-    // Raster Brush / Smudge / Eraser on Paint Layer.
-    if (layer.type !== "paint" || !layer.canvas) return null;
-    const layerCtx = layer.canvas.getContext("2d");
-    const strokeCtx = this.strokeCanvas.getContext("2d");
-    if (!layerCtx || !strokeCtx) return null;
-
-    const isSmudge = this.tool === "smudge";
-    const isEraser = this.tool === "eraser";
-    if (!isSmudge) {
-      strokeCtx.clearRect(0, 0, this.width, this.height);
-      this.strokeActive = true;
-    }
-
-    let prevSample = sample;
-    let carry = 0;
-    let lastRadius: number | undefined;
-
-    const stampSegment = (nextSample: PaintSample, initial = false) => {
-      const step = interpolateDabs(prevSample, nextSample, this.brush, initial ? 0 : carry, lastRadius);
-      carry = step.nextCarry;
-      lastRadius = step.lastRadius;
-      for (const dab of step.dabs) {
-        if (isSmudge) {
-          layerCtx.save();
-          if (this.lassoPoints.length >= 3) this.applyLassoClip(layerCtx);
-          if (layer.alphaLock) layerCtx.globalCompositeOperation = "source-atop";
-          applySmudgeDab(layerCtx, prevSample, dab, this.brush.smudgeStrength, this.smudgeScratch);
-          layerCtx.restore();
-        } else {
-          stampDab(strokeCtx, dab, this.brush, this.color);
-        }
-      }
-      prevSample = nextSample;
-      this.composite();
-    };
-
-    stampSegment(sample, true);
-
-    return {
-      move: (s) => stampSegment(s, false),
-      end: () => {
-        if (!isSmudge) {
-          layerCtx.save();
-          if (this.lassoPoints.length >= 3) this.applyLassoClip(layerCtx);
-          layerCtx.globalAlpha = clamp(this.brush.opacity, 0.02, 1);
-          if (isEraser) {
-            layerCtx.globalCompositeOperation = "destination-out";
-          } else if (layer.alphaLock) {
-            layerCtx.globalCompositeOperation = "source-atop";
-          }
-          layerCtx.drawImage(this.strokeCanvas, 0, 0);
-          layerCtx.restore();
-          strokeCtx.clearRect(0, 0, this.width, this.height);
-          this.strokeActive = false;
-        }
+  deleteShape(id: string) {
+    for (const l of this.layers) {
+      const idx = l.strokes.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        l.strokes.splice(idx, 1);
+        if (this.selectedShapeId === id) this.selectedShapeId = null;
         this.dirty = true;
         this.pushHistory();
-        this.composite();
         this.emit();
-      },
-    };
-  }
-
-  private drawVectorStrokes(ctx: CanvasRenderingContext2D, strokes: VectorStrokeItem[]) {
-    for (const s of strokes) {
-      const p2d = new Path2D(s.d);
-      ctx.save();
-      ctx.globalAlpha = clamp(s.opacity, 0, 1);
-      if (s.feather > 0) ctx.filter = `blur(${s.feather}px)`;
-      if (s.fill && s.fill !== "none") {
-        ctx.fillStyle = s.fill;
-        ctx.fill(p2d);
+        return;
       }
-      if (s.stroke && s.stroke !== "none" && s.strokeWidth > 0) {
-        ctx.strokeStyle = s.stroke;
-        ctx.lineWidth = s.strokeWidth;
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.stroke(p2d);
-      }
-      ctx.restore();
     }
   }
 
-  composite(targetCanvas = this.displayCanvas) {
-    if (!targetCanvas) return;
-    const ctx = targetCanvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, this.width, this.height);
-    ctx.save();
-    if (this.grayscaleCheck && targetCanvas === this.displayCanvas) {
-      ctx.filter = "grayscale(100%)";
-    }
-
-    for (let i = 0; i < this.layers.length; i++) {
-      const l = this.layers[i];
-      if (!l.visible) continue;
-      if (l.clipBelow) continue; // rendered along with its base layer below
-
-      // Collect any clipping mask layers stacked directly on top of l.
-      const clippedTop: PlaygroundLayer[] = [];
-      let j = i + 1;
-      while (j < this.layers.length && this.layers[j].clipBelow) {
-        if (this.layers[j].visible) clippedTop.push(this.layers[j]);
-        j++;
-      }
-
-      const drawOne = (targetCtx: CanvasRenderingContext2D, layer: PlaygroundLayer, asClip = false) => {
-        targetCtx.save();
-        targetCtx.globalAlpha = clamp(layer.opacity, 0, 1);
-        targetCtx.globalCompositeOperation = asClip ? "source-atop" : layer.blendMode;
-        if (layer.type === "vector") {
-          this.drawVectorStrokes(targetCtx, layer.strokes);
-        } else if (layer.canvas) {
-          targetCtx.drawImage(layer.canvas, 0, 0);
-        }
-        // Composite live in-progress stroke preview on top of the active paint layer.
-        if (this.strokeActive && layer.id === this.activeLayerId && layer.type === "paint") {
-          targetCtx.save();
-          if (this.lassoPoints.length >= 3) this.applyLassoClip(targetCtx);
-          targetCtx.globalAlpha = clamp(this.brush.opacity, 0.02, 1);
-          if (this.tool === "eraser") {
-            targetCtx.globalCompositeOperation = "destination-out";
-          } else if (layer.alphaLock) {
-            targetCtx.globalCompositeOperation = "source-atop";
-          }
-          targetCtx.drawImage(this.strokeCanvas, 0, 0);
-          targetCtx.restore();
-        }
-        targetCtx.restore();
-      };
-
-      if (clippedTop.length > 0) {
-        const sctx = this.clipScratch.getContext("2d");
-        if (sctx) {
-          sctx.clearRect(0, 0, this.width, this.height);
-          drawOne(sctx, l, false);
-          for (const cl of clippedTop) {
-            drawOne(sctx, cl, true);
-          }
-          ctx.save();
-          ctx.globalCompositeOperation = l.blendMode;
-          ctx.drawImage(this.clipScratch, 0, 0);
-          ctx.restore();
-          continue;
-        }
-      }
-
-      drawOne(ctx, l, false);
-    }
-    ctx.restore();
-  }
-
-  private captureHistory(): HistoryEntry {
-    return {
-      activeLayerId: this.activeLayerId,
-      layers: this.layers.map((l) => {
-        let imageData: ImageData | undefined;
-        if (l.canvas) {
-          const ctx = l.canvas.getContext("2d", { willReadFrequently: true });
-          if (ctx) imageData = ctx.getImageData(0, 0, this.width, this.height);
-        }
-        return {
-          id: l.id,
-          name: l.name,
-          type: l.type,
-          visible: l.visible,
-          locked: l.locked,
-          alphaLock: l.alphaLock,
-          clipBelow: l.clipBelow,
-          opacity: l.opacity,
-          blendMode: l.blendMode,
-          imageData,
-          strokes: l.strokes.map((s) => ({ ...s })),
+  duplicateShape(id: string) {
+    for (const l of this.layers) {
+      const idx = l.strokes.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        const src = l.strokes[idx];
+        const copy: VectorStrokeItem = {
+          ...src,
+          id: nextId("path"),
+          name: `${src.name || "Shape"} copy`,
+          tx: (src.tx ?? 0) + 16,
+          ty: (src.ty ?? 0) + 16,
         };
-      }),
-    };
+        l.strokes.splice(idx + 1, 0, copy);
+        this.selectedShapeId = copy.id;
+        this.dirty = true;
+        this.pushHistory();
+        this.emit();
+        return;
+      }
+    }
   }
 
-  private restoreHistory(entry: HistoryEntry) {
-    this.activeLayerId = entry.activeLayerId;
-    this.layers = entry.layers.map((sl) => {
-      const canvas = sl.imageData ? makeCanvas(this.width, this.height) : undefined;
-      if (canvas && sl.imageData) {
-        canvas.getContext("2d")?.putImageData(sl.imageData, 0, 0);
+  moveShapeOrder(id: string, dir: "front" | "back") {
+    for (const l of this.layers) {
+      const idx = l.strokes.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        const [item] = l.strokes.splice(idx, 1);
+        if (dir === "front") l.strokes.push(item);
+        else l.strokes.unshift(item);
+        this.dirty = true;
+        this.pushHistory();
+        this.emit();
+        return;
       }
-      return {
-        id: sl.id,
-        name: sl.name,
-        type: sl.type,
-        visible: sl.visible,
-        locked: sl.locked,
-        alphaLock: sl.alphaLock,
-        clipBelow: sl.clipBelow,
-        opacity: sl.opacity,
-        blendMode: sl.blendMode,
-        canvas,
-        strokes: sl.strokes.map((s) => ({ ...s })),
-      };
-    });
-    this.composite();
+    }
+  }
+
+  selectShape(id: string | null) {
+    this.selectedShapeId = id;
+    const found = this.selectedShape();
+    if (found) {
+      this.activeLayerId = found.layer.id;
+      if (found.shape.fill) this.fillColor = found.shape.fill;
+      if (found.shape.stroke) this.strokeColor = found.shape.stroke;
+      this.strokeWidth = found.shape.strokeWidth ?? 0;
+      if (found.shape.fillRule) this.fillRule = found.shape.fillRule;
+      if (found.shape.strokeLinecap) this.strokeLinecap = found.shape.strokeLinecap;
+      this.opacity = found.shape.opacity ?? 1;
+    }
     this.emit();
   }
 
-  private pushHistory() {
-    this.undoStack.push(this.captureHistory());
-    if (this.undoStack.length > 24) this.undoStack.shift();
+  pickStyleFromShape(id: string) {
+    const found = this.layers.flatMap((l) => l.strokes).find((s) => s.id === id);
+    if (!found) return;
+    if (found.fill) this.fillColor = found.fill;
+    if (found.stroke) this.strokeColor = found.stroke;
+    this.strokeWidth = found.strokeWidth ?? 0;
+    this.emit();
+  }
+
+  screenToCanvas(clientX: number, clientY: number, hostRect: DOMRect) {
+    const cx = hostRect.left + hostRect.width * 0.5 + this.panX;
+    const cy = hostRect.top + hostRect.height * 0.5 + this.panY;
+    return {
+      x: (clientX - cx) / this.zoom + this.width * 0.5,
+      y: (clientY - cy) / this.zoom + this.height * 0.5,
+    };
+  }
+
+  exportSvgMarkup(): string {
+    const parts: string[] = [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${this.width} ${this.height}" width="${this.width}" height="${this.height}">`,
+    ];
+    if (this.rawDefs) {
+      parts.push(this.rawDefs);
+    }
+    if (this.bg && this.bg !== "transparent") {
+      parts.push(`<rect width="${this.width}" height="${this.height}" fill="${escAttr(this.bg)}"/>`);
+    }
+    for (const l of this.layers) {
+      if (!l.visible) continue;
+      const gOpen = l.opacity < 0.999 ? `<g opacity="${numFmt(l.opacity)}">` : "";
+      const gClose = l.opacity < 0.999 ? `</g>` : "";
+      if (gOpen) parts.push(gOpen);
+      for (const s of l.strokes) {
+        if (!s.d) continue;
+        const attrs = [`d="${escAttr(s.d)}"`, `fill="${escAttr(s.fill || "none")}"`];
+        if (s.fillRule === "evenodd") attrs.push(`fill-rule="evenodd"`);
+        if (s.stroke && s.stroke !== "none" && s.strokeWidth > 0) {
+          attrs.push(`stroke="${escAttr(s.stroke)}"`, `stroke-width="${numFmt(s.strokeWidth)}"`);
+          attrs.push(`stroke-linecap="${s.strokeLinecap || "round"}"`, `stroke-linejoin="round"`);
+        }
+        if ((s.opacity ?? 1) < 0.999) attrs.push(`opacity="${numFmt(s.opacity)}"`);
+        if (s.tx || s.ty) attrs.push(`transform="translate(${numFmt(s.tx ?? 0)} ${numFmt(s.ty ?? 0)})"`);
+        parts.push(`<path ${attrs.join(" ")}/>`);
+      }
+      if (gClose) parts.push(gClose);
+    }
+    parts.push(`</svg>`);
+    return parts.join("");
+  }
+
+  pushHistory() {
+    this.undoStack.push({
+      width: this.width,
+      height: this.height,
+      kitId: this.kitId,
+      bg: this.bg,
+      monochrome: this.monochrome,
+      layers: cloneLayers(this.layers),
+      activeLayerId: this.activeLayerId,
+      selectedShapeId: this.selectedShapeId,
+    });
+    if (this.undoStack.length > 40) this.undoStack.shift();
     this.redoStack = [];
+    this.emit();
   }
 
   undo() {
     if (this.undoStack.length <= 1) return;
     const cur = this.undoStack.pop()!;
     this.redoStack.push(cur);
-    const prev = this.undoStack[this.undoStack.length - 1];
-    this.restoreHistory(prev);
+    this.restoreHistory(this.undoStack[this.undoStack.length - 1]);
   }
 
   redo() {
-    if (this.redoStack.length === 0) return;
+    if (!this.redoStack.length) return;
     const next = this.redoStack.pop()!;
     this.undoStack.push(next);
     this.restoreHistory(next);
   }
 
-  /** Renders clean flattened PNG data URL (without grayscale/mirror preview). */
-  exportCompositeDataUrl(): string {
-    const out = makeCanvas(this.width, this.height);
-    const prevGray = this.grayscaleCheck;
-    this.grayscaleCheck = false;
-    this.composite(out);
-    this.grayscaleCheck = prevGray;
-    return out.toDataURL("image/png");
-  }
-
-  /** Builds a standalone SVG string when vector layers exist (or hybrid vector preview). */
-  exportVectorSvg(): string {
-    const vecStrokes = this.layers.filter((l) => l.visible && l.type === "vector").flatMap((l) => l.strokes);
-    if (vecStrokes.length === 0) return "";
-    const parts = vecStrokes.map((s) => {
-      const attrs = [
-        `d="${s.d}"`,
-        `fill="${s.fill}"`,
-        s.stroke && s.stroke !== "none" ? `stroke="${s.stroke}" stroke-width="${s.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"` : `stroke="none"`,
-        s.opacity < 1 ? `opacity="${s.opacity}"` : "",
-      ].filter(Boolean).join(" ");
-      return `<path ${attrs} />`;
-    });
-    return `<svg viewBox="0 0 ${this.width} ${this.height}" fill="none">${parts.join("")}</svg>`;
+  private restoreHistory(h: HistoryEntry) {
+    this.width = h.width;
+    this.height = h.height;
+    this.kitId = h.kitId;
+    this.bg = h.bg;
+    this.monochrome = h.monochrome;
+    this.layers = cloneLayers(h.layers);
+    this.activeLayerId = h.activeLayerId;
+    this.selectedShapeId = h.selectedShapeId;
+    this.dirty = true;
+    this.emit();
   }
 
   async saveToStore(): Promise<{ id: string; name: string } | null> {
@@ -901,41 +657,48 @@ export class PlaygroundEngine {
     this.saving = true;
     this.emit();
     try {
-      const hasPaint = this.layers.some((l) => l.type === "paint" && l.canvas);
-      const hasVec = this.layers.some((l) => l.type === "vector" && l.strokes.length > 0);
-      const kind = hasPaint && hasVec ? "hybrid" : hasVec ? "vector" : "paint";
-      const svgMarkup = this.exportVectorSvg();
-      const compositeData = this.exportCompositeDataUrl();
-      const layersPayload = this.layers.map((l) => ({
-        id: l.id,
-        name: l.name,
-        type: l.type,
-        visible: l.visible,
-        locked: l.locked,
-        alphaLock: l.alphaLock,
-        clipBelow: l.clipBelow,
-        opacity: l.opacity,
-        blendMode: l.blendMode,
-        imageData: l.canvas ? l.canvas.toDataURL("image/png") : "",
-        svgMarkup: l.type === "vector" ? `<svg viewBox="0 0 ${this.width} ${this.height}">${l.strokes.map((s) => `<path d="${s.d}" fill="${s.fill}" stroke="${s.stroke}" stroke-width="${s.strokeWidth}" />`).join("")}</svg>` : "",
-      }));
+      const svgMarkup = this.exportSvgMarkup();
+      const layerPayload = this.layers.map((l) => {
+        const inner = l.strokes
+          .map((s) => {
+            const tr = s.tx || s.ty ? ` transform="translate(${numFmt(s.tx ?? 0)} ${numFmt(s.ty ?? 0)})"` : "";
+            const fr = s.fillRule === "evenodd" ? ` fill-rule="evenodd"` : "";
+            const st = s.stroke && s.stroke !== "none" && s.strokeWidth > 0 ? ` stroke="${escAttr(s.stroke)}" stroke-width="${numFmt(s.strokeWidth)}" stroke-linecap="${s.strokeLinecap || "round"}" stroke-linejoin="round"` : "";
+            return `<path d="${escAttr(s.d)}" fill="${escAttr(s.fill || "none")}"${fr}${st} opacity="${numFmt(s.opacity ?? 1)}"${tr}/>`;
+          })
+          .join("");
+        return {
+          id: l.id,
+          name: l.name,
+          type: "vector",
+          visible: l.visible,
+          locked: l.locked,
+          alphaLock: false,
+          clipBelow: false,
+          opacity: l.opacity,
+          blendMode: "source-over",
+          svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${this.width} ${this.height}">${inner}</svg>`,
+        };
+      });
 
       const data = await api("POST", "/api/illustrations", {
-        id: this.id || "",
-        name: this.name,
+        id: this.id || undefined,
+        name: this.name || "Untitled Vector",
         tags: this.tags,
-        kind,
+        kind: "vector",
         width: this.width,
         height: this.height,
-        compositeData,
         svgMarkup,
-        layers: layersPayload,
+        layers: layerPayload,
         artStruct: this.artStruct ?? undefined,
-      }, { timeoutMs: 30_000 }) as { id?: string; name?: string } | null;
-      if (!data?.id) return null;
-      this.id = data.id;
-      this.dirty = false;
-      return { id: data.id, name: data.name || this.name };
+      }) as { id: string; name: string } | null;
+
+      if (data) {
+        this.id = data.id;
+        this.name = data.name;
+        this.dirty = false;
+      }
+      return data;
     } finally {
       this.saving = false;
       this.emit();
@@ -959,229 +722,124 @@ export class PlaygroundEngine {
         type: "paint" | "vector" | "reference";
         visible: boolean;
         locked: boolean;
-        alphaLock?: boolean;
-        clipBelow?: boolean;
         opacity: number;
-        blendMode?: BlendMode;
-        assetUrl?: string;
         svgMarkup?: string;
       }>;
     } | null;
     if (!item) return false;
+
     const prevMode = this.viewMode;
     this.id = item.id;
     this.name = item.name;
-    this.tags = item.tags || [];
-    this.width = item.width || 1024;
-    this.height = item.height || 1024;
+    this.tags = item.tags || ["Vector", "SVG"];
+    this.width = item.width || 600;
+    this.height = item.height || 800;
+    const kitMatch = VECTOR_CANVAS_KITS.find((k) => k.width === this.width && k.height === this.height);
+    this.kitId = kitMatch ? kitMatch.id : "custom";
     this.artStruct = item.artStruct || null;
+    this.bg = item.artStruct?.frame.bg || "transparent";
+    this.monochrome = item.artStruct?.medium.style === "editorial-ink";
     this.structureSvg = "";
     this.valueSvg = "";
+    this.rawDefs = "";
+    this.legacyCompositeUrl = "";
+    this.selectedShapeId = null;
     this.viewMode = opts?.preserveViewMode && this.artStruct ? prevMode : "artwork";
     this.undoStack = [];
     this.redoStack = [];
-    this.lassoPoints = [];
     this.dirty = false;
-    this.syncAuxCanvases();
 
     const loadedLayers: PlaygroundLayer[] = [];
-    let hasPaintedPixels = false;
-    let hasVectorStrokes = false;
     for (const l of item.layers || []) {
-      const pl: PlaygroundLayer = {
-        id: l.id,
-        name: l.name,
-        type: l.type,
-        visible: l.visible,
-        locked: l.locked,
-        alphaLock: Boolean(l.alphaLock),
-        clipBelow: Boolean(l.clipBelow),
-        opacity: l.opacity ?? 1,
-        blendMode: l.blendMode || "source-over",
-        strokes: [],
-      };
-      if (l.type === "paint" || l.type === "reference") {
-        pl.canvas = makeCanvas(this.width, this.height);
-        if (l.assetUrl) {
-          const ok = await drawImageUrlToCanvas(pl.canvas, l.assetUrl, this.width, this.height);
-          if (ok) hasPaintedPixels = true;
-        }
-      } else if (l.type === "vector" && l.svgMarkup) {
-        const doc = new DOMParser().parseFromString(l.svgMarkup, "image/svg+xml");
-        doc.querySelectorAll("path").forEach((p, idx) => {
-          hasVectorStrokes = true;
-          pl.strokes.push({
-            id: `${l.id}-s${idx}`,
-            d: p.getAttribute("d") || "",
-            fill: p.getAttribute("fill") || "none",
-            stroke: p.getAttribute("stroke") || "none",
-            strokeWidth: Number(p.getAttribute("stroke-width") || "2"),
-            opacity: Number(p.getAttribute("opacity") || "1"),
-            feather: 0,
-          });
+      if (l.type === "vector" && l.svgMarkup) {
+        const parsed = parseSvgElements(l.svgMarkup, this.width, this.height);
+        if (parsed.bg) this.bg = parsed.bg;
+        if (parsed.defs) this.rawDefs += parsed.defs;
+        loadedLayers.push({
+          id: l.id,
+          name: l.name || "Vector Layer",
+          type: "vector",
+          visible: l.visible,
+          locked: l.locked,
+          opacity: l.opacity ?? 1,
+          strokes: parsed.shapes,
         });
       }
-      loadedLayers.push(pl);
     }
 
-    if (loadedLayers.length === 0) {
-      const ground = this.makePaintLayer("Canvas Ground");
-      const bg = this.artStruct?.frame.bg;
-      const gctx = ground.canvas?.getContext("2d");
-      if (gctx && bg && bg !== "transparent") {
-        gctx.fillStyle = bg;
-        gctx.fillRect(0, 0, this.width, this.height);
+    if (loadedLayers.length === 0 && item.svgMarkup?.trim()) {
+      const parsed = parseSvgElements(item.svgMarkup, this.width, this.height);
+      if (parsed.bg) this.bg = parsed.bg;
+      if (parsed.defs) this.rawDefs = parsed.defs;
+      const layer = this.makeVectorLayer(this.monochrome ? "Ink Linework" : "Vector Artwork");
+      layer.strokes = parsed.shapes;
+      loadedLayers.push(layer);
+    } else if (loadedLayers.length === 0 && this.artStruct) {
+      // Fallback: compile vector SVG directly from backend artStruct spec
+      const prev = await api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=artwork`) as { svg?: string } | null;
+      const layer = this.makeVectorLayer("Vector Artwork");
+      if (prev?.svg) {
+        const parsed = parseSvgElements(prev.svg, this.width, this.height);
+        if (parsed.bg) this.bg = parsed.bg;
+        if (parsed.defs) this.rawDefs = parsed.defs;
+        layer.strokes = parsed.shapes;
       }
-      loadedLayers.push(ground);
-    }
-
-    if (!hasPaintedPixels && !hasVectorStrokes) {
-      if (item.svgMarkup?.trim()) {
-        const artName = this.artStruct?.medium.style === "editorial-ink" ? "Editorial Ink" : "Vector Artwork";
-        const artLayer = this.makePaintLayer(artName);
-        if (artLayer.canvas && await drawSvgMarkupToCanvas(artLayer.canvas, item.svgMarkup, this.width, this.height)) {
-          loadedLayers.push(artLayer);
-          hasPaintedPixels = true;
-        }
-      } else if (item.compositeUrl) {
-        const artLayer = this.makePaintLayer("Composite Artwork");
-        if (artLayer.canvas && await drawImageUrlToCanvas(artLayer.canvas, item.compositeUrl, this.width, this.height)) {
-          loadedLayers.push(artLayer);
-          hasPaintedPixels = true;
-        }
+      loadedLayers.push(layer);
+    } else if (loadedLayers.length === 0) {
+      loadedLayers.push(this.makeVectorLayer("Vector Artwork"));
+      if (item.compositeUrl) {
+        this.legacyCompositeUrl = item.compositeUrl;
       }
     }
 
     this.layers = loadedLayers;
     this.activeLayerId = loadedLayers[loadedLayers.length - 1].id;
-    if (this.artStruct && !hasPaintedPixels && !hasVectorStrokes) {
-      await this.compileArtStruct(false);
-    } else if (this.artStruct && this.id) {
+    if (this.artStruct && this.id) {
       void this.refreshArtStructPreviews();
     }
     this.pushHistory();
     if (!opts?.preserveViewport) {
       this.fitView();
     }
-    this.composite();
     this.emit();
     return true;
   }
 
   async refreshArtStructPreviews() {
     if (!this.id || !this.artStruct) return;
-    const [st, val] = await Promise.all([
+    const [structRes, valRes] = await Promise.all([
       api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=structure`) as Promise<{ svg?: string } | null>,
       api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=value`) as Promise<{ svg?: string } | null>,
     ]);
-    if (st?.svg) this.structureSvg = st.svg;
-    if (val?.svg) this.valueSvg = val.svg;
+    if (structRes?.svg) this.structureSvg = structRes.svg;
+    if (valRes?.svg) this.valueSvg = valRes.svg;
     this.emit();
   }
 
   setViewMode(mode: PlaygroundViewMode) {
     this.viewMode = mode;
-    this.grayscaleCheck = mode === "value";
-    this.composite();
     if (mode !== "artwork" && this.id && this.artStruct && (!this.structureSvg || !this.valueSvg)) {
       void this.refreshArtStructPreviews();
     }
     this.emit();
   }
 
-  executeBrushPlan(plan: ArtStructBrushPass[], seed = 1503, recordHistory = true) {
-    if (!plan.length) return;
-    const baseLayers: PlaygroundLayer[] = [];
-    const existingGround = this.layers.find((l) => l.name === "Canvas Ground");
-    if (existingGround) {
-      baseLayers.push(existingGround);
-    } else {
-      const ground = this.makePaintLayer("Canvas Ground");
-      const gctx = ground.canvas?.getContext("2d");
-      if (gctx && this.artStruct?.frame.bg && this.artStruct.frame.bg !== "transparent") {
-        gctx.fillStyle = this.artStruct.frame.bg;
-        gctx.fillRect(0, 0, this.width, this.height);
-      }
-      baseLayers.push(ground);
-    }
-
-    const byName = new Map<string, PlaygroundLayer>();
-    for (const pass of plan) {
-      let target = byName.get(pass.layerName);
-      if (!target) {
-        target = this.makePaintLayer(pass.layerName);
-        target.blendMode = pass.blendMode || "source-over";
-        target.opacity = pass.layerOpacity ?? 1;
-        byName.set(pass.layerName, target);
-        baseLayers.push(target);
-      }
-      const ctx = target.canvas?.getContext("2d");
-      if (ctx) {
-        const cfg = brushConfigForPass(pass);
-        const dabs = expandPassToDabs(pass, seed + plan.indexOf(pass) * 31);
-        ctx.save();
-        ctx.globalAlpha = clamp(pass.opacity, 0.05, 1);
-        for (const d of dabs) stampDab(ctx, d, cfg, pass.color);
-        ctx.restore();
-      }
-    }
-
-    this.layers = baseLayers;
-    this.activeLayerId = baseLayers[baseLayers.length - 1].id;
-    this.dirty = true;
-    if (recordHistory) this.pushHistory();
-    this.composite();
-    this.emit();
-  }
-
   async compileArtStruct(recordHistory = true) {
-    if (!this.artStruct) return;
-    let plan: ArtStructBrushPass[] = [];
-    let compiledSvg = "";
-    if (this.id) {
-      const prev = await api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=artwork`) as {
-        svg?: string;
-        brushPlan?: ArtStructBrushPass[];
-      } | null;
-      if (prev?.brushPlan?.length) plan = prev.brushPlan;
-      if (prev?.svg) compiledSvg = prev.svg;
-      void this.refreshArtStructPreviews();
+    if (!this.artStruct || !this.id) return;
+    const prev = await api("GET", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct/preview?mode=artwork`) as { svg?: string } | null;
+    void this.refreshArtStructPreviews();
+    if (prev?.svg) {
+      const parsed = parseSvgElements(prev.svg, this.width, this.height);
+      if (parsed.bg) this.bg = parsed.bg;
+      this.rawDefs = parsed.defs;
+      const layer = this.makeVectorLayer("Compiled Vector");
+      layer.strokes = parsed.shapes;
+      this.layers = [layer];
+      this.activeLayerId = layer.id;
+      this.dirty = true;
+      if (recordHistory) this.pushHistory();
+      this.emit();
     }
-    const vectorStyle = this.artStruct.medium.style === "editorial-ink" || this.artStruct.medium.style === "painterly-vector";
-    if ((vectorStyle || plan.length === 0) && compiledSvg) {
-      const ground = this.layers.find((l) => l.name === "Canvas Ground") || this.makePaintLayer("Canvas Ground");
-      const artName = this.artStruct.medium.style === "editorial-ink" ? "Editorial Ink" : "Vector Artwork";
-      const artLayer = this.makePaintLayer(artName);
-      if (artLayer.canvas && await drawSvgMarkupToCanvas(artLayer.canvas, compiledSvg, this.width, this.height)) {
-        this.layers = [ground, artLayer];
-        this.activeLayerId = artLayer.id;
-        this.dirty = true;
-        if (recordHistory) this.pushHistory();
-        this.composite();
-        this.emit();
-        return;
-      }
-    }
-    if (plan.length === 0) {
-      plan = buildBrushPlanClient(this.artStruct);
-    }
-    this.executeBrushPlan(plan, this.artStruct.seed || 1503, recordHistory);
-  }
-
-  /** Gently pans canvas so a normalized 0..1 focal/patched rect stays inside viewport without jarring zoom. */
-  focusNormalizedBounds(bounds: { x: number; y: number; w: number; h: number }, viewportW: number, viewportH: number) {
-    if (!viewportW || !viewportH) return;
-    const cx = (bounds.x + bounds.w * 0.5) * this.width;
-    const cy = (bounds.y + bounds.h * 0.5) * this.height;
-    const screenX = viewportW * 0.5 + this.panX + (cx - this.width * 0.5) * this.zoom;
-    const screenY = viewportH * 0.5 + this.panY + (cy - this.height * 0.5) * this.zoom;
-    const pad = 72;
-    if (screenX >= pad && screenX <= viewportW - pad && screenY >= pad && screenY <= viewportH - pad) {
-      return;
-    }
-    this.panX = -(cx - this.width * 0.5) * this.zoom;
-    this.panY = -(cy - this.height * 0.5) * this.zoom;
-    this.emit();
   }
 
   moveArtStructNode(nodeId: string, xNorm: number, yNorm: number, commit = false) {
@@ -1208,6 +866,7 @@ export class PlaygroundEngine {
       void api("POST", `/api/illustrations/${encodeURIComponent(this.id)}/art-struct`, {
         spec: this.artStruct,
         strict: false,
+        compile: true,
       }).then(() => this.refreshArtStructPreviews());
     }
   }
@@ -1215,7 +874,7 @@ export class PlaygroundEngine {
   moveArtStructLight(azimuthDeg: number, commit = false) {
     if (!this.artStruct?.light.sources.length) return;
     const key = this.artStruct.light.sources.find((s) => s.kind === "key") || this.artStruct.light.sources[0];
-    key.azimuthDeg = Math.round(((azimuthDeg % 360) + 360) % 360);
+    key.azimuthDeg = Math.round(azimuthDeg);
     this.dirty = true;
     this.emit();
     if (commit && this.id) {
@@ -1226,83 +885,158 @@ export class PlaygroundEngine {
     }
   }
 
+  generateDefaultArtStruct(presetId?: string) {
+    this.artStruct = defaultArtStructForPreset(presetId || this.kitId || "editorial-color", this.width, this.height, this.name);
+    this.dirty = true;
+    this.emit();
+  }
+
   snapshot(): PlaygroundSnapshot {
     return {
       id: this.id,
       name: this.name,
       tags: [...this.tags],
+      kitId: this.kitId,
       width: this.width,
       height: this.height,
+      bg: this.bg,
+      monochrome: this.monochrome,
       tool: this.tool,
-      color: this.color,
-      secondaryColor: this.secondaryColor,
+      fillColor: this.fillColor,
+      strokeColor: this.strokeColor,
+      strokeWidth: this.strokeWidth,
+      strokeLinecap: this.strokeLinecap,
+      fillRule: this.fillRule,
+      opacity: this.opacity,
       recentColors: [...this.recentColors],
-      brush: { ...this.brush },
-      layers: [...this.layers],
+      layers: cloneLayers(this.layers),
       activeLayerId: this.activeLayerId,
+      selectedShapeId: this.selectedShapeId,
       zoom: this.zoom,
       panX: this.panX,
       panY: this.panY,
-      rotationDeg: this.rotationDeg,
-      mirrorFlip: this.mirrorFlip,
-      grayscaleCheck: this.grayscaleCheck,
-      grain: this.grain,
-      hasLasso: this.lassoPoints.length >= 3,
-      lassoPoints: [...this.lassoPoints],
       canUndo: this.undoStack.length > 1,
       canRedo: this.redoStack.length > 0,
       saving: this.saving,
       dirty: this.dirty,
-      refImageUrl: this.refImageUrl,
-      refOpacity: this.refOpacity,
-      refGrayscale: this.refGrayscale,
       viewMode: this.viewMode,
       artStruct: this.artStruct,
       structureSvg: this.structureSvg,
       valueSvg: this.valueSvg,
+      rawDefs: this.rawDefs,
+      legacyCompositeUrl: this.legacyCompositeUrl,
     };
   }
 }
 
 export const playground = new PlaygroundEngine();
 
-async function drawImageUrlToCanvas(canvas: HTMLCanvasElement, url: string, w: number, h: number): Promise<boolean> {
-  return await new Promise<boolean>((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      canvas.getContext("2d")?.drawImage(img, 0, 0, w, h);
-      resolve(true);
-    };
-    img.onerror = () => resolve(false);
-    img.src = url;
+function parseSvgElements(svgMarkup: string, canvasW: number, canvasH: number): { bg: string; defs: string; shapes: VectorStrokeItem[] } {
+  const doc = new DOMParser().parseFromString(svgMarkup, "image/svg+xml");
+  const svgEl = doc.documentElement;
+  let defs = "";
+  const defsEl = svgEl.querySelector("defs");
+  if (defsEl && defsEl.children.length > 0) {
+    defs = defsEl.outerHTML;
+  }
+  let bg = "";
+  const shapes: VectorStrokeItem[] = [];
+
+  const inheritAttr = (el: Element, name: string, fallback: string): string => {
+    let cur: Element | null = el;
+    while (cur && cur !== svgEl.parentElement) {
+      const val = cur.getAttribute(name);
+      if (val !== null && val !== "") return val;
+      cur = cur.parentElement;
+    }
+    return fallback;
+  };
+
+  let idx = 0;
+  const elements = svgEl.querySelectorAll("path, rect, circle, ellipse, polygon, polyline, line");
+  elements.forEach((el) => {
+    const tag = el.tagName.toLowerCase();
+    const fill = inheritAttr(el, "fill", "#111111");
+    const stroke = inheritAttr(el, "stroke", "none");
+    const strokeWidth = Number(inheritAttr(el, "stroke-width", stroke !== "none" ? "2" : "0")) || 0;
+    const fillRule = inheritAttr(el, "fill-rule", "nonzero") === "evenodd" ? "evenodd" : "nonzero";
+    const capRaw = inheritAttr(el, "stroke-linecap", "round");
+    const strokeLinecap = capRaw === "butt" || capRaw === "square" ? capRaw : "round";
+    const opacity = Number(inheritAttr(el, "opacity", "1"));
+    const op = Number.isFinite(opacity) ? clamp(opacity, 0, 1) : 1;
+
+    let d = "";
+    if (tag === "path") {
+      d = el.getAttribute("d") || "";
+    } else if (tag === "rect") {
+      const x = Number(el.getAttribute("x") || "0");
+      const y = Number(el.getAttribute("y") || "0");
+      const w = Number(el.getAttribute("width") || "0");
+      const h = Number(el.getAttribute("height") || "0");
+      // Detect full-bleed background sheet rect and lift it cleanly to editable canvas bg.
+      if (
+        shapes.length === 0 &&
+        !bg &&
+        Math.abs(x) < 1 &&
+        Math.abs(y) < 1 &&
+        Math.abs(w - canvasW) < 2 &&
+        Math.abs(h - canvasH) < 2 &&
+        stroke === "none" &&
+        fill &&
+        fill !== "none" &&
+        !fill.startsWith("url(")
+      ) {
+        bg = fill;
+        return;
+      }
+      if (w > 0 && h > 0) {
+        d = `M${numFmt(x)} ${numFmt(y)} H${numFmt(x + w)} V${numFmt(y + h)} H${numFmt(x)} Z`;
+      }
+    } else if (tag === "circle") {
+      const cx = Number(el.getAttribute("cx") || "0");
+      const cy = Number(el.getAttribute("cy") || "0");
+      const r = Number(el.getAttribute("r") || "0");
+      if (r > 0) d = ellipsePathD(cx, cy, r, r);
+    } else if (tag === "ellipse") {
+      const cx = Number(el.getAttribute("cx") || "0");
+      const cy = Number(el.getAttribute("cy") || "0");
+      const rx = Number(el.getAttribute("rx") || "0");
+      const ry = Number(el.getAttribute("ry") || "0");
+      if (rx > 0 && ry > 0) d = ellipsePathD(cx, cy, rx, ry);
+    } else if (tag === "polygon" || tag === "polyline") {
+      const rawPts = (el.getAttribute("points") || "").trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
+      const segs: string[] = [];
+      for (let i = 0; i + 1 < rawPts.length; i += 2) {
+        segs.push(`${i === 0 ? "M" : "L"}${numFmt(rawPts[i])} ${numFmt(rawPts[i + 1])}`);
+      }
+      if (segs.length >= 2) d = segs.join(" ") + (tag === "polygon" ? " Z" : "");
+    } else if (tag === "line") {
+      const x1 = Number(el.getAttribute("x1") || "0");
+      const y1 = Number(el.getAttribute("y1") || "0");
+      const x2 = Number(el.getAttribute("x2") || "0");
+      const y2 = Number(el.getAttribute("y2") || "0");
+      d = `M${numFmt(x1)} ${numFmt(y1)} L${numFmt(x2)} ${numFmt(y2)}`;
+    }
+    if (!d) return;
+    idx++;
+    shapes.push({
+      id: nextId(`p${idx}`),
+      name: el.getAttribute("data-name") || el.getAttribute("id") || `Path ${idx}`,
+      d,
+      fill,
+      fillRule,
+      stroke,
+      strokeWidth,
+      strokeLinecap,
+      opacity: op,
+      origFill: fill,
+      origStroke: stroke,
+    });
   });
+
+  return { bg, defs, shapes };
 }
 
-async function drawSvgMarkupToCanvas(canvas: HTMLCanvasElement, svgMarkup: string, w: number, h: number): Promise<boolean> {
-  let markup = svgMarkup.trim();
-  if (!markup) return false;
-  if (!/xmlns\s*=/.test(markup)) {
-    markup = markup.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
-  }
-  const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
-  const blobUrl = URL.createObjectURL(blob);
-  try {
-    return await new Promise<boolean>((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        canvas.getContext("2d")?.drawImage(img, 0, 0, w, h);
-        URL.revokeObjectURL(blobUrl);
-        resolve(true);
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(blobUrl);
-        resolve(false);
-      };
-      img.src = blobUrl;
-    });
-  } catch {
-    URL.revokeObjectURL(blobUrl);
-    return false;
-  }
+export function ellipsePathD(cx: number, cy: number, rx: number, ry: number): string {
+  return `M${numFmt(cx - rx)} ${numFmt(cy)} A${numFmt(rx)} ${numFmt(ry)} 0 1 0 ${numFmt(cx + rx)} ${numFmt(cy)} A${numFmt(rx)} ${numFmt(ry)} 0 1 0 ${numFmt(cx - rx)} ${numFmt(cy)} Z`;
 }

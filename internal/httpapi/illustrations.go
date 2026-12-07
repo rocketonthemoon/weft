@@ -101,6 +101,9 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 		var body struct {
 			ImageData      string `json:"imageData"`
 			Name           string `json:"name"`
+			Mode           string `json:"mode"`
+			Colors         int    `json:"colors"`
+			Transparent    bool   `json:"transparent"`
 			Width          int    `json:"width"`
 			Height         int    `json:"height"`
 			Threshold      int    `json:"threshold"`
@@ -123,10 +126,13 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 			return nil, model.NewHttpError(http.StatusBadRequest, "Invalid base64 imageData")
 		}
 		spec, err := artstruct.TraceImageToSpec(imgBytes, artstruct.TraceOptions{
-			Name:      body.Name,
-			Width:     body.Width,
-			Height:    body.Height,
-			Threshold: body.Threshold,
+			Name:        body.Name,
+			Mode:        body.Mode,
+			Colors:      body.Colors,
+			Transparent: body.Transparent,
+			Width:       body.Width,
+			Height:      body.Height,
+			Threshold:   body.Threshold,
 		})
 		if err != nil {
 			return nil, model.NewHttpError(http.StatusBadRequest, err.Error())

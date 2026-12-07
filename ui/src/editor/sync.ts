@@ -588,10 +588,7 @@ export function weftBridge() {
       if (!n) return;
       const w = parseInt(String(n.styles?.width || "800"), 10) || 800;
       const h = parseInt(String(n.styles?.height || "800"), 10) || 800;
-      void playgroundSession.openForWebsiteLayer(
-        { nodeId: n.id, parentId: n.parentId || "", name: n.name, width: w, height: h },
-        n.attrs?.src || "",
-      );
+      void playgroundSession.openForWebsiteLayer({ nodeId: n.id, parentId: n.parentId || "", name: n.name, width: w, height: h });
     },
     get tool() { return ed.tool; },
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
