@@ -127,6 +127,8 @@ type AddCommentOptions struct {
 	NodeID       string
 	Text         string
 	AgentsCanSee *bool
+	Author       string // who wrote it; empty means the person ("you")
+	Color        string // an agent author's highlight colour
 }
 
 // AddComment attaches a new comment thread to a layer or artboard (never a page).
@@ -149,6 +151,10 @@ func (sv *Service) AddComment(opts AddCommentOptions) (types.Comment, error) {
 	if opts.AgentsCanSee != nil {
 		canSee = *opts.AgentsCanSee
 	}
+	author := opts.Author
+	if author == "" {
+		author = "you"
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	pageID := ""
 	if sv.deps.PageOf != nil {
@@ -162,7 +168,7 @@ func (sv *Service) AddComment(opts AddCommentOptions) (types.Comment, error) {
 		Status:       "open",
 		AgentsCanSee: canSee,
 		Messages: []types.CommentMessage{
-			{ID: model.NewID(), Author: "you", Text: cleanText, At: now},
+			{ID: model.NewID(), Author: author, Color: opts.Color, Text: cleanText, At: now},
 		},
 		CreatedAt: now,
 	}

@@ -35,6 +35,8 @@ func NewServer(a *app.App) *sdkmcp.Server {
 	registerDesignAndWriteTools(srv, a)
 	registerWorkspaceTools(srv, a)
 	registerExportTools(srv, a)
+	registerVectorTools(srv, a)
+	registerAgentTools(srv, a)
 	return srv
 }
 

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "weft": {
+      "type": "http",
+      "url": "${WEFT_MCP_URL:-http://localhost:3000/mcp}"
+    }
+  }
+}

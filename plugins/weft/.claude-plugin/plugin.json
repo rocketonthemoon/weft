@@ -1,0 +1,10 @@
+{
+  "name": "weft",
+  "version": "1.0.0",
+  "description": "Design on the weft canvas from Claude Code: connects the weft MCP server and adds skills to build screens, grow the design system, review comments and turn designs into code.",
+  "author": { "name": "weft" },
+  "homepage": "https://weftdesign.vercel.app/",
+  "repository": "https://github.com/rocketonthemoon/weft",
+  "license": "Apache-2.0",
+  "keywords": ["design", "canvas", "mcp", "html", "css", "design-system"]
+}
