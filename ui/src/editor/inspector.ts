@@ -17,6 +17,7 @@ import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset,
 import { confirmAction, promptText } from "./modals.ts";
 import { openNewComment } from "./comments.ts";
 import { enterVectorEdit, findEditableVectorTarget, isEditableVectorTag, setSelectedVectorPointMode } from "./vector/edit.ts";
+import { inspectVectorPaint } from "./vector/paint-defs.ts";
 import { canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
 import type { PointMode } from "./vector/types.ts";
 import type { Doc, Layer } from "../lib/types.ts";
@@ -108,14 +109,22 @@ export function vectorModel(n: Layer | null) {
     };
   }
   const a = shape.attrs || {};
-  const enclosingSvg = n.tag === "svg" ? n : (shape.parentId && S.nodes[shape.parentId]?.tag === "svg" ? S.nodes[shape.parentId] : null);
-  const fill = a.fill ?? (enclosingSvg?.attrs?.fill === "none" ? "none" : "");
+  let svgNode: Layer | null = n.tag === "svg" ? n : null;
+  if (!svgNode) {
+    let cur: Layer | undefined = shape;
+    while (cur && cur.tag !== "svg") cur = cur.parentId ? S.nodes[cur.parentId] : undefined;
+    svgNode = cur || null;
+  }
+  const fill = a.fill ?? (svgNode?.attrs?.fill === "none" ? "none" : "");
   const stroke = a.stroke ?? "";
   const isBoolGroup = Boolean(n.attrs?.["data-bool"] || (n.children || []).some((cid) => S.nodes[cid]?.attrs?.["data-bool"]));
+  const paint = svgNode ? inspectVectorPaint(S, svgNode.id, shape.id) : { svgId: "", fillKind: "solid" as const, angle: 135, stops: [], feather: 0 };
   return {
     shapeId: shape.id,
+    svgId: svgNode?.id || "",
     tag: shape.tag,
     fill,
+    paint,
     stroke,
     strokeWidth: a["stroke-width"] ?? "",
     strokeLinecap: a["stroke-linecap"] || "butt",

@@ -41,7 +41,7 @@ var (
 	reFontShorthand   = regexp.MustCompile(`(?i)(?:^|\s)(?:[\d.]+[a-z%]+|var\([^)]+\)|clamp\([^)]+\)|calc\([^)]+\))(?:\s*/\s*\S+)?\s+(.+)$`)
 	reSlugNonAlnum    = regexp.MustCompile(`[^a-z0-9]+`)
 	reSlugEdgeHyphens = regexp.MustCompile(`^-+|-+$`)
-	reSVGSelector     = regexp.MustCompile(`(^|[\s>+~(,])(svg|g|path|circle|rect|ellipse|line|polyline|polygon|\*)(?:$|[^\w-])`)
+	reSVGSelector     = regexp.MustCompile(`(^|[\s>+~(,])(svg|g|path|circle|rect|ellipse|line|polyline|polygon|defs|linearGradient|radialGradient|stop|filter|feGaussianBlur|clipPath|mask|\*)(?:$|[^\w-])`)
 	reLeadLower       = regexp.MustCompile(`^[a-z]`)
 	reLeadUpper       = regexp.MustCompile(`^[A-Z]`)
 	reLeadAlpha       = regexp.MustCompile(`^[A-Za-z]`)
@@ -609,6 +609,22 @@ func canShareSVGs(doc *types.Doc) bool {
 	return true
 }
 
+func svgHasLocalIDs(doc *types.Doc, id string) bool {
+	n := doc.Nodes[id]
+	if n == nil {
+		return false
+	}
+	if n.Tag == "defs" || n.Attrs["id"] != "" {
+		return true
+	}
+	for _, cid := range n.Children {
+		if svgHasLocalIDs(doc, cid) {
+			return true
+		}
+	}
+	return false
+}
+
 // ToHTMLOptions configures Service.ToHTML.
 type ToHTMLOptions struct {
 	NodeID    string
@@ -734,7 +750,7 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 		if _, ok := model.VoidTags[n.Tag]; ok {
 			return open
 		}
-		if n.Tag == "svg" && len(n.Children) > 0 && svgCount[keyOf(id)] > 1 {
+		if n.Tag == "svg" && len(n.Children) > 0 && svgCount[keyOf(id)] > 1 && !svgHasLocalIDs(doc, id) {
 			key := keyOf(id)
 			sym, ok := symbols[key]
 			if !ok {

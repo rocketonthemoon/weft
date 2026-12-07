@@ -41,8 +41,21 @@ var tagAliases = map[string]string{
 	"picture":    "figure",
 	"body":       "div",
 	"html":       "div",
-	"defs":       "g",
 	"text":       "g",
+}
+
+var svgCamelTags = map[string]string{
+	"lineargradient": "linearGradient",
+	"radialgradient": "radialGradient",
+	"fegaussianblur": "feGaussianBlur",
+	"clippath":       "clipPath",
+}
+
+func svgCanonical(raw string) string {
+	if c, ok := svgCamelTags[strings.ToLower(raw)]; ok {
+		return c
+	}
+	return raw
 }
 
 var lossyTags = map[string]struct{}{
@@ -55,8 +68,16 @@ var skipTags = map[string]struct{}{
 }
 
 var defaultTagNames = map[string]string{
-	"svg":    "SVG",
-	"path":   "Path",
+	"svg":            "SVG",
+	"defs":           "Defs",
+	"linearGradient": "Gradient",
+	"radialGradient": "Gradient",
+	"stop":           "Stop",
+	"filter":         "Filter",
+	"feGaussianBlur": "Blur",
+	"clipPath":       "Clip Path",
+	"mask":           "Mask",
+	"path":           "Path",
 	"circle": "Circle",
 	"rect":   "Rect",
 	"img":    "Image",
@@ -321,7 +342,9 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 		raw := el.Data
 		svgNs := el.Namespace == "svg" || el.Namespace == "http://www.w3.org/2000/svg"
 		tag := raw
-		if !svgNs {
+		if svgNs {
+			tag = svgCanonical(raw)
+		} else {
 			tag = strings.ToLower(raw)
 		}
 
@@ -429,7 +452,7 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 				}
 			case strings.HasPrefix(name, "on"):
 				dropHandler(name)
-			case name == "id" || strings.HasPrefix(name, "data-"):
+			case (name == "id" && !svgNs) || strings.HasPrefix(name, "data-"):
 				continue
 			default:
 				addAttr(&spec, name, val)

@@ -243,13 +243,25 @@ func (a *Project) nestErrorLocked(parent *types.Layer, childTag string, artboard
 		return fmt.Sprintf("<%s> can't contain child layers", parent.Tag)
 	}
 	if _, parentSVG := model.SVGTags[parent.Tag]; parentSVG {
-		if parent.Tag != "svg" && parent.Tag != "g" {
-			return fmt.Sprintf("<%s> can't contain child layers; use an <svg> or <g>", parent.Tag)
-		}
 		if !childSVG {
 			return fmt.Sprintf("<%s> can't go inside <%s>; only SVG elements can", childTag, parent.Tag)
 		}
-		return ""
+		switch parent.Tag {
+		case "svg", "g", "defs", "clipPath", "mask":
+			return ""
+		case "linearGradient", "radialGradient":
+			if childTag != "stop" {
+				return fmt.Sprintf("<%s> can only contain <stop> elements", parent.Tag)
+			}
+			return ""
+		case "filter":
+			if childTag != "feGaussianBlur" {
+				return "<filter> currently only supports <feGaussianBlur> children"
+			}
+			return ""
+		default:
+			return fmt.Sprintf("<%s> can't contain child layers; use an <svg> or <g>", parent.Tag)
+		}
 	}
 	if childSVG && childTag != "svg" {
 		return fmt.Sprintf("<%s> must be inside an <svg> or <g>", childTag)

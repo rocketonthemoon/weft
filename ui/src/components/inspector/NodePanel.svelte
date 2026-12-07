@@ -179,8 +179,9 @@
         <input type="file" id="img-file" accept="image/*" hidden>
         <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
         <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
+        <button type="button" class="btn subtle" onclick={() => void weft.editPainting(n.id)} title="Open this image in the Playground Painting Studio">Paint…</button>
       </div>
-      <div class="hint">External image URLs load in the browser only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
+      <div class="hint">External image URLs load on preview only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
       <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
     {:else}
       <div class="grid2"><label class="fld wide"><span>href</span><input data-attr="href" value={n.attrs?.href || ""} placeholder="https://…"></label></div>
@@ -221,7 +222,32 @@
         {/if}
       </span>
     </div>
-    <ColorFld attr="data-attr" key="fill" target={vec.shapeId} value={vec.fill === "none" ? "" : vec.fill} placeholder="none" />
+    <div class="seg" role="group" aria-label="Vector fill type" style="margin-bottom:6px">
+      {#each [["solid", "Solid"], ["linear", "Linear"], ["radial", "Radial"]] as const as [fk, fl] (fk)}
+        <button type="button" data-vec-fill-kind={fk} class={vec.paint.fillKind === fk ? "on" : ""} onclick={() => void weft.setVectorGradient(vec.shapeId, fk, fk === "solid" ? { color: vec.paint.stops[0]?.color || (vec.fill && !vec.fill.startsWith("url(") && vec.fill !== "none" ? vec.fill : "#dde3e9") } : undefined)}>{fl}</button>
+      {/each}
+    </div>
+    {#if vec.paint.fillKind === "solid"}
+      <ColorFld attr="data-attr" key="fill" target={vec.shapeId} value={vec.fill === "none" ? "" : vec.fill} placeholder="none" />
+    {:else}
+      {#if vec.paint.fillKind === "linear"}
+        <div class="grid2" style="margin-bottom:4px">
+          <label class="fld wide"><span>Angle</span><input type="number" min="0" max="360" value={vec.paint.angle} onchange={(e) => void weft.setVectorGradient(vec.shapeId, "linear", { angle: Number((e.currentTarget as HTMLInputElement).value), stops: vec.paint.stops })}><span class="unit">°</span></label>
+        </div>
+      {/if}
+      {#each vec.paint.stops as stp, si (si)}
+        <div class="grid2" style="margin-bottom:4px">
+          <label class="fld"><span>{si === 0 ? "From" : si === vec.paint.stops.length - 1 ? "To" : `Stop ${si + 1}`}</span><input type="color" value={h.hex6(stp.color)} onchange={(e) => {
+            const next = vec.paint.stops.map((x, idx) => (idx === si ? { ...x, color: (e.currentTarget as HTMLInputElement).value } : x));
+            void weft.setVectorGradient(vec.shapeId, vec.paint.fillKind, { angle: vec.paint.angle, stops: next });
+          }}></label>
+          <label class="fld"><span>%</span><input type="number" min="0" max="100" value={stp.offset} onchange={(e) => {
+            const next = vec.paint.stops.map((x, idx) => (idx === si ? { ...x, offset: Number((e.currentTarget as HTMLInputElement).value) } : x));
+            void weft.setVectorGradient(vec.shapeId, vec.paint.fillKind, { angle: vec.paint.angle, stops: next });
+          }}></label>
+        </div>
+      {/each}
+    {/if}
 
     <div class="sub-h">
       <span>Stroke</span>
@@ -236,6 +262,10 @@
     <div class="grid2">
       <label class="fld"><span>Width</span><input data-attr="stroke-width" data-attr-target={vec.shapeId} value={vec.strokeWidth} placeholder="0"></label>
       <label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label>
+    </div>
+    <div class="grid2">
+      <label class="fld" title="Blend mode: how this vector layer mixes with layers behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label>
+      <label class="fld" title="Soft-edge SVG Gaussian blur (sfumato feathering)"><span>Feather</span><input type="number" min="0" max="80" step="0.5" data-vec-feather value={vec.paint.feather} onchange={(e) => void weft.setVectorFeather(vec.shapeId, Number((e.currentTarget as HTMLInputElement).value))}><span class="unit">px</span></label>
     </div>
     <div class="grid2">
       <label class="fld wide"><span>Dash</span><input data-attr="stroke-dasharray" data-attr-target={vec.shapeId} value={vec.strokeDasharray} placeholder="none"></label>

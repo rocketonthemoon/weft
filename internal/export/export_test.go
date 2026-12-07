@@ -423,3 +423,40 @@ func TestComponentsCSSSetsDefaultFont(t *testing.T) {
 		t.Fatalf("components.css has no default font:\n%s", css)
 	}
 }
+
+func TestExportPainterlySVGDefsHTMLAndJSX(t *testing.T) {
+	doc := model.EmptyProject("p1", "Painterly")
+	pageID := doc.Pages[0]
+	abID := "ab1"
+	svgID := "svg1"
+	defsID := "defs1"
+	gradID := "grad1"
+	stop1ID := "stop1"
+	stop2ID := "stop2"
+	pathID := "path1"
+
+	doc.Nodes[pageID].Children = []string{abID}
+	doc.Nodes[abID] = &types.Layer{ID: abID, Name: "Artboard", Tag: "div", ParentID: &pageID, Children: []string{svgID}, Styles: types.StyleMap{"width": "200px", "height": "200px"}}
+	doc.Nodes[svgID] = &types.Layer{ID: svgID, Name: "SVG", Tag: "svg", ParentID: &abID, Children: []string{defsID, pathID}, Attrs: types.StyleMap{"viewBox": "0 0 100 100"}}
+	doc.Nodes[defsID] = &types.Layer{ID: defsID, Name: "Defs", Tag: "defs", ParentID: &svgID, Children: []string{gradID}}
+	doc.Nodes[gradID] = &types.Layer{ID: gradID, Name: "Grad", Tag: "linearGradient", ParentID: &defsID, Children: []string{stop1ID, stop2ID}, Attrs: types.StyleMap{"id": "skin-tone", "x1": "0%", "y1": "0%", "x2": "100%", "y2": "100%"}}
+	doc.Nodes[stop1ID] = &types.Layer{ID: stop1ID, Name: "Stop 1", Tag: "stop", ParentID: &gradID, Attrs: types.StyleMap{"offset": "0%", "stop-color": "#e5b895", "stop-opacity": "1"}}
+	doc.Nodes[stop2ID] = &types.Layer{ID: stop2ID, Name: "Stop 2", Tag: "stop", ParentID: &gradID, Attrs: types.StyleMap{"offset": "100%", "stop-color": "#7b4e34", "stop-opacity": "0.85"}}
+	doc.Nodes[pathID] = &types.Layer{ID: pathID, Name: "Path", Tag: "path", ParentID: &svgID, Attrs: types.StyleMap{"d": "M 0 0 H 100 V 100 Z", "fill": "url(#skin-tone)"}}
+
+	sv := New(Deps{GetState: func() *types.Doc { return &doc }})
+	htmlOut, err := sv.ExportCode("html", abID)
+	if err != nil {
+		t.Fatalf("ExportCode html: %v", err)
+	}
+	if !strings.Contains(htmlOut, `<linearGradient id="skin-tone"`) || !strings.Contains(htmlOut, `fill="url(#skin-tone)"`) {
+		t.Fatalf("HTML export missing gradient defs/ref:\n%s", htmlOut)
+	}
+	jsxOut, err := sv.ExportCode("jsx", abID)
+	if err != nil {
+		t.Fatalf("ExportCode jsx: %v", err)
+	}
+	if !strings.Contains(jsxOut, `stopColor="#e5b895"`) || !strings.Contains(jsxOut, `stopOpacity="0.85"`) {
+		t.Fatalf("JSX export missing camelCase stop attrs:\n%s", jsxOut)
+	}
+}

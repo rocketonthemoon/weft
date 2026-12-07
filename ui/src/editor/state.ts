@@ -70,6 +70,7 @@ export const ed = {
   modDown: false,
   altDown: false,
   smartGuides: store.get("weft:smart-guides") !== "0",
+  brushStrokeWidth: 10,
   alignScope: (store.get("weft:align-scope") === "parent" ? "parent" : "selection") as "parent" | "selection",
   guides: (null) as ActiveGuideState,
   vectorEdit: (null) as VectorEditState,
