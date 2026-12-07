@@ -16,12 +16,12 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const EXPECTED_TOOLS = [
   "add_font", "align_nodes", "audit_artboard", "boolean_nodes", "create_artboard", "create_comment", "create_component", "create_node", "create_page", "create_project",
-  "delete_component", "delete_icon", "delete_nodes", "delete_page", "delete_project", "design_tokens", "duplicate_nodes", "duplicate_project", "export_frames", "find_nodes",
-  "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles", "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css",
-  "get_screenshot", "get_selection", "get_tree_summary", "git_sync", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts",
-  "list_history", "list_icons", "list_projects", "move_nodes", "open_project", "redo", "register_icons", "remove_asset", "remove_font", "rename_project",
-  "reply_to_comment", "restore_checkpoint", "save_checkpoint", "search_design_system", "set_selection", "set_session_title", "start_section", "switch_page", "undo", "update_component",
-  "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
+  "delete_component", "delete_icon", "delete_nodes", "delete_page", "delete_project", "design_tokens", "duplicate_nodes", "duplicate_project", "edit_path", "export_frames",
+  "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles", "get_guide", "get_jsx", "get_last_step", "get_node_info",
+  "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_sync", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components",
+  "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project", "redo", "register_icons", "remove_asset", "remove_font",
+  "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "search_design_system", "set_selection", "set_session_title", "start_section", "switch_page", "undo",
+  "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
 ];
 
 // Markup an attacker could put in layer names / text to break out of exported or rendered HTML.
