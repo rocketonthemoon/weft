@@ -8,6 +8,7 @@ import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VO
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
+import { layerContextMenu, showMenu, type Menu } from "./contextmenu.ts";
 import { batchEdit, createNode, select, selectMany, setTool, shareSelection, toggleSelected } from "./selection.ts";
 import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
@@ -537,6 +538,9 @@ export function weftBridge() {
     overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null, dots: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
     toolbarModel: () => toolbarModel(),
+    // Right-click menus (ContextMenu.svelte draws them; LayersPanel and PagesList open them)
+    showMenu: (menu: Menu) => showMenu(menu),
+    layerMenu: (id: string, x: number, y: number) => layerContextMenu(id, x, y),
     // Top bar Insert menu (TopTools.svelte): a drawing tool, or images from a file
     setTool: (tool: string) => setTool(tool),
     insertImage: () => pickAndAddImages(),

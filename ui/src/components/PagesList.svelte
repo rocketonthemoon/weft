@@ -35,8 +35,22 @@
     if (e.key === "Enter") finishRename(true);
     if (e.key === "Escape") finishRename(false);
   }
-  async function remove(e: MouseEvent, p: PageRow) {
-    e.stopPropagation();
+  // Right-click a page: open, rename or delete it.
+  function menu(e: MouseEvent, p: PageRow) {
+    e.preventDefault();
+    weft.showMenu({ x: e.clientX, y: e.clientY, items: [
+      { act: "open", label: "Open", disabled: p.current },
+      { act: "rename", label: "Rename" },
+      "sep",
+      { act: "delete", label: "Delete page", danger: true, disabled: pages.length < 2 },
+    ], run: (act) => {
+      if (act === "open") open(p);
+      if (act === "rename") { draft = p.name; renaming = p.id; }
+      if (act === "delete") void remove(null, p);
+    } });
+  }
+  async function remove(e: MouseEvent | null, p: PageRow) {
+    e?.stopPropagation();
     if (await weft.confirm(`Delete page "${p.name}" and its ${p.artboards} artboard(s)? You can undo this.`, { title: `Delete ${p.name}?`, okText: "Delete page", danger: true })) {
       await api("DELETE", `/api/pages/${encodeURIComponent(p.id)}`);
     }
@@ -45,7 +59,7 @@
 
 {#each pages as p (p.id)}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="page-row" class:cur={p.current} data-page={p.id} onclick={() => open(p)} ondblclick={(e) => startRename(e, p)}>
+  <div class="page-row" class:cur={p.current} data-page={p.id} onclick={() => open(p)} ondblclick={(e) => startRename(e, p)} oncontextmenu={(e) => menu(e, p)}>
     {#if renaming === p.id}<input bind:value={draft} onkeydown={renameKeys} onblur={() => finishRename(true)} use:focusSelect>{:else}<span class="nm">{p.name}</span>{/if}
     <span class="pg-cnt">{p.artboards}</span>
     {#if pages.length > 1}<button class="icon-btn del" data-del-page={p.id} title="Delete page" aria-label="Delete page" onclick={(e) => remove(e, p)}><svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>{/if}

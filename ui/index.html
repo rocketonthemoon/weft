@@ -370,6 +370,11 @@
   .tt-menu .tt-mi svg { width: 16px; height: 16px; display: block; }
   .tt-menu kbd { font: 11px var(--font-mono); color: var(--muted); }
   .tt-menu button.on { color: var(--accent-text); }
+  .ctx-menu { position: fixed; z-index: 80; min-width: 220px; max-height: calc(100vh - 8px); overflow-y: auto; outline: none; }
+  .ctx-menu button { display: flex; align-items: center; gap: 16px; }
+  .ctx-menu button span { flex: 1; text-align: left; }
+  .ctx-menu kbd { font: 11px var(--font-mono); color: var(--muted); }
+  .ctx-menu button:focus-visible { background: var(--fill); outline: none; }
   .tt-tip {
     position: fixed; z-index: 70; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
     background: #16161a; color: #fff; font-size: 12px; font-weight: 500; line-height: 16px; padding: 5px 8px; border-radius: 7px;
@@ -1708,6 +1713,7 @@
 <datalist id="font-families"></datalist>
 <datalist id="root-vars"></datalist>
 <nav id="tabbar" aria-label="Tabs"></nav>
+<div id="context-menu"></div>
 <div id="app">
   <aside id="left" class="panel">
     <div class="left-section">

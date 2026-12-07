@@ -838,6 +838,48 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });
   });
 
+  await t.test("right-click menus: a layer on the canvas or in Layers, empty canvas and a page", async () => {
+    const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    const a = await post({ parentId: board, name: "Menu back", tag: "div", styles: { width: 40, height: 40, backgroundColor: "#f00" } });
+    const b = await post({ parentId: board, name: "Menu front", tag: "div", styles: { width: 40, height: 40, backgroundColor: "#00f" } });
+    await settle();
+    const rightClick = (sel) => ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 3, clientY: r.top + 3, button: 2 })); return true; })()`);
+    const items = () => ui.evalJs(`JSON.stringify([...document.querySelectorAll(".ctx-menu [data-menu]")].map((e) => e.dataset.menu))`).then(JSON.parse);
+    const choose = (act) => ui.evalJs(`(document.querySelector('.ctx-menu [data-menu="${act}"]').click(), true)`);
+    const order = async () => (await state()).nodes[board].children.filter((id) => id === a.id || id === b.id);
+    // On the canvas: the layer under the pointer is selected, and its menu has the layer actions.
+    await rightClick(`#world [data-node-id="${a.id}"]`);
+    await waitFor(async () => (await uiSel()) === a.id && (await items()).includes("front"), "layer menu on the canvas");
+    for (const act of ["copy", "duplicate", "rename", "delete", "front", "flip-h", "zoom-selection", "comment"]) assert.ok((await items()).includes(act), `layer menu has ${act}`);
+    await choose("front");
+    await waitFor(async () => JSON.stringify(await order()) === JSON.stringify([b.id, a.id]), "brought to front");
+    await waitFor(() => ui.evalJs(`!document.querySelector(".ctx-menu")`), "menu closes after a pick");
+    // In the Layers panel: Delete, then undo.
+    await rightClick(`#layers .row[data-id="${b.id}"]`);
+    await waitFor(async () => (await uiSel()) === b.id && (await items()).includes("delete"), "layer menu in Layers");
+    await choose("delete");
+    await waitFor(async () => !(await state()).nodes[b.id], "deleted from the menu");
+    await ui.key("z", 2);
+    await waitFor(async () => Boolean((await state()).nodes[b.id]), "undo brings it back");
+    // Escape closes without running anything.
+    await rightClick(`#layers .row[data-id="${a.id}"]`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector(".ctx-menu"))`), "menu open");
+    await ui.evalJs(`(document.querySelector(".ctx-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+    await waitFor(() => ui.evalJs(`!document.querySelector(".ctx-menu")`), "Escape closes it");
+    // Empty canvas: nothing selected, and the canvas items.
+    await ui.evalJs(`(document.getElementById("stage").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 2 })), true)`);
+    await waitFor(async () => (await uiSel()) == null && (await items()).includes("zoom-fit") && (await items()).includes("select-all"), "canvas menu");
+    await ui.evalJs(`(document.querySelector(".ctx-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+    // A page: its own items.
+    await rightClick("#pages .page-row");
+    await waitFor(async () => JSON.stringify(await items()) === JSON.stringify(["open", "rename", "delete"]), "page menu");
+    await choose("rename");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#pages .page-row input"))`), "page rename field");
+    await ui.evalJs(`(document.querySelector("#pages .page-row input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+    await fetch(`${B}/api/nodes/${a.id}`, { method: "DELETE" });
+    await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });
+  });
+
   await t.test("root CSS: the page editor defines variables, classes, states, breakpoints and nesting for the canvas", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const tile = await post({ parentId: board, name: "Tile", tag: "div", styles: { width: 120, height: 60, borderRadius: 6 } });
