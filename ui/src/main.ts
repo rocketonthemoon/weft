@@ -30,6 +30,7 @@ import SettingsModal from "./components/settings/SettingsModal.svelte";
 import DashProfile from "./components/dashboard/DashProfile.svelte";
 import TabBar from "./components/TabBar.svelte";
 import TopTools from "./components/TopTools.svelte";
+import ContextMenu from "./components/ContextMenu.svelte";
 
 // Every mount point is in ui/index.html (test/lint.ts checks the ids exist).
 const byId = (id: string) => (document.getElementById(id) as HTMLElement);
@@ -52,6 +53,7 @@ mount(ContextBar, { target: byId("ctx-bar") });
 mount(AgentsLayer, { target: byId("agents") });
 mount(Crumbs, { target: byId("crumbs") });
 mount(TopTools, { target: byId("top-tools") });
+mount(ContextMenu, { target: byId("context-menu") });
 mount(ExportMenu, { target: byId("export-menu") });
 mount(FontList, { target: byId("font-families") });
 mount(Toast, { target: byId("toast") });

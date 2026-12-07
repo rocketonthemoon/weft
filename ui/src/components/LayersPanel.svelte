@@ -111,6 +111,7 @@
     style="--d:{r.depth}"
     onclick={(e) => onRowClick(e, r)}
     ondblclick={(e) => onRowDblclick(e, r)}
+    oncontextmenu={(e) => { e.preventDefault(); weft.layerMenu(r.id, e.clientX, e.clientY); }}
     onpointerover={() => weft.hoverLayer(r.id)}
     ondragstart={(e) => onDragStart(e, r)}
     ondragover={(e) => onDragOver(e, r)}
