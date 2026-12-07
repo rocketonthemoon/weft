@@ -80,7 +80,7 @@
 {:else}
   <div class="dash-grid">
     {#each filtered as item (item.id)}
-      <article class="dash-card" data-illustration-id={item.id}>
+      <article class="is-card" data-illustration-id={item.id}>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="dash-thumb is-thumb" onclick={() => void playgroundSession.openStored(item.id)}>
           {#if item.compositeUrl}
@@ -109,6 +109,11 @@
 {/if}
 
 <style>
+  .is-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    overflow: hidden; display: flex; flex-direction: column; transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .is-card:hover { border-color: var(--line-3); box-shadow: 0 4px 16px rgba(10, 11, 13, 0.06); }
   .is-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
   .is-thumb { display: grid; place-items: center; padding: 14px; cursor: pointer; background: repeating-conic-gradient(#f3f5f8 0% 25%, #fff 0% 50%) 50%/16px 16px; }
   .is-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }

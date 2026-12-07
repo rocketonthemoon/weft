@@ -256,7 +256,7 @@ func (a *Project) nestErrorLocked(parent *types.Layer, childTag string, artboard
 			return ""
 		case "filter":
 			if childTag != "feGaussianBlur" {
-				return fmt.Sprintf("<filter> currently only supports <feGaussianBlur> children")
+				return "<filter> currently only supports <feGaussianBlur> children"
 			}
 			return ""
 		default:

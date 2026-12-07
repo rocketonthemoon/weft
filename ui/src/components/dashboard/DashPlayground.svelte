@@ -39,7 +39,7 @@
 
 <div class="dash-grid">
   {#each CANVAS_PRESETS as p (p.id)}
-    <article class="dash-card">
+    <article class="pg-card">
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="dash-thumb pg-dash-thumb" data-pg-preset={p.id} onclick={() => playgroundSession.openPreset(p.id)}>
         <div class="pg-dash-frame" style="aspect-ratio:{p.width}/{p.height};background:{p.bg === 'transparent' ? 'repeating-conic-gradient(#eceff4 0% 25%, #fff 0% 50%) 50%/16px 16px' : p.bg}"></div>
@@ -58,7 +58,7 @@
   {/each}
 
   {#each recent as item (item.id)}
-    <article class="dash-card">
+    <article class="pg-card">
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="dash-thumb pg-dash-thumb" onclick={() => void playgroundSession.openStored(item.id)}>
         {#if item.compositeUrl}
@@ -80,6 +80,11 @@
 </div>
 
 <style>
+  .pg-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    overflow: hidden; display: flex; flex-direction: column; transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .pg-card:hover { border-color: var(--line-3); box-shadow: 0 4px 16px rgba(10, 11, 13, 0.06); }
   .pg-dash-thumb { display: grid; place-items: center; padding: 18px; cursor: pointer; }
   .pg-dash-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .pg-dash-frame { height: 100%; max-width: 100%; border-radius: 6px; border: 1px solid var(--line-2); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); }
