@@ -11,3 +11,6 @@ desktop/build/bin/
 /desktop/desktop
 desktop/wailsjs/
 package.json.md5
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
