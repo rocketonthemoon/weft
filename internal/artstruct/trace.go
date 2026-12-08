@@ -442,12 +442,16 @@ func traceColorImageToSpec(img image.Image, w, h, outW, outH, thresh int, inkCol
 	}
 	gw, gh := w+2, h+2
 	totalLoops := 0
+	field := makeWhitePaddedField(gw, gh)
 	for orderIdx, cl := range activeClusters {
-		field := makeWhitePaddedField(gw, gh)
 		for py := 0; py < h; py++ {
+			row := field[py+1]
+			base := py * w
 			for px := 0; px < w; px++ {
-				if labels[py*w+px] == cl.idx {
-					field[py+1][px+1] = 0.0
+				if labels[base+px] == cl.idx {
+					row[px+1] = 0.0
+				} else {
+					row[px+1] = 255.0
 				}
 			}
 		}
@@ -700,13 +704,13 @@ func isMonoHex(c string) bool {
 }
 
 func makeWhitePaddedField(gw, gh int) [][]float64 {
+	backing := make([]float64, gw*gh)
+	for i := range backing {
+		backing[i] = 255.0
+	}
 	lum := make([][]float64, gh)
 	for gy := 0; gy < gh; gy++ {
-		row := make([]float64, gw)
-		for gx := 0; gx < gw; gx++ {
-			row[gx] = 255.0
-		}
-		lum[gy] = row
+		lum[gy] = backing[gy*gw : (gy+1)*gw]
 	}
 	return lum
 }

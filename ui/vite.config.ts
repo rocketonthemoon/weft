@@ -16,6 +16,14 @@ export default defineConfig({
     emptyOutDir: true,
     // Keep the page's CSS as written (it is served once and gzipped; minifying would also rewrite values).
     cssMinify: false,
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          // Only split third-party packages so app chunks do not form circular ES module init cycles.
+          if (id.includes("node_modules")) return "vendor";
+        },
+      },
+    },
   },
   server: {
     port: 5173,

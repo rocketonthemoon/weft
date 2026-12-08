@@ -1556,7 +1556,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#dash-activity [data-act-revert]:not([disabled])'))`), "revert button enabled after agent finishes");
     await ui.evalJs(`document.querySelector('#dash-activity [data-act-revert]:not([disabled])').click()`);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.includes("Reverted")`), "revert toast shown");
-    await ui.evalJs(`document.getElementById("dash-back").click()`);
+    await ui.key("Escape");
     await waitFor(() => ui.evalJs(`document.getElementById("dashboard").hidden`), "returned to editor");
   });
 

@@ -68,9 +68,9 @@ Installers come with every release: push a `v*` tag (or publish a GitHub release
 
 ## Connect an MCP client
 
-**Claude Code plugin (recommended).** It connects the MCP server and adds four skills that teach Claude the weft
+**Claude Code plugin (recommended).** It connects the MCP server and adds five skills that teach Claude the weft
 workflows: `weft-design` (build screens section by section from the design system), `weft-design-system` (tokens,
-classes, components, icons), `weft-review` (act on canvas comments, audit and polish) and `weft-to-code` (implement
+classes, components, icons), `weft-vector` (draw SVGs, run boolean ops, edit Bezier paths), `weft-review` (act on canvas comments, audit and polish) and `weft-to-code` (implement
 a design in your codebase).
 
 ```bash

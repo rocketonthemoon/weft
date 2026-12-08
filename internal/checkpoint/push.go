@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/objfile"
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
@@ -102,6 +105,7 @@ func (r *Repo) planPush(ctx context.Context) ([]pushPart, bool, PushResult, erro
 	if err != nil {
 		return nil, false, PushResult{}, err
 	}
+	defer closeGitRepo(repo)
 	hasToken := cfg.Token != ""
 	fail := func(err error) ([]pushPart, bool, PushResult, error) {
 		ge := remoteError(err, "push", hasToken)
@@ -124,7 +128,7 @@ func (r *Repo) planPush(ctx context.Context) ([]pushPart, bool, PushResult, erro
 	if remoteHead == head {
 		return nil, hasToken, r.notePushed(head), nil
 	}
-	parts, err := planParts(repo, head, remoteHead, PushPartBytes)
+	parts, err := planParts(r.gitdir, repo, head, remoteHead, PushPartBytes)
 	if err != nil {
 		return fail(err)
 	}
@@ -165,7 +169,7 @@ func remoteMain(ar *packp.AdvRefs) plumbing.Hash {
 // new objects. A part ends at a commit of main's first-parent chain that has remoteHead in its history, so each
 // part fast-forwards the remote; each part lists exactly the objects it adds, so no part walks what earlier ones
 // sent. When the remote's main is not in head's history (the remote moved on), it returns git.ErrForceNeeded.
-func planParts(repo *git.Repository, head, remoteHead plumbing.Hash, budget int64) ([]pushPart, error) {
+func planParts(gitdir string, repo *git.Repository, head, remoteHead plumbing.Hash, budget int64) ([]pushPart, error) {
 	sent := newObjectSet(repo)
 	if !remoteHead.IsZero() {
 		rc, err := repo.CommitObject(remoteHead)
@@ -229,7 +233,7 @@ func planParts(repo *git.Repository, head, remoteHead plumbing.Hash, budget int6
 			return nil, err
 		}
 		for _, h := range cur.objects[n:] {
-			if size, err := repo.Storer.EncodedObjectSize(h); err == nil {
+			if size, err := encodedObjectSize(gitdir, repo, h); err == nil {
 				cur.bytes += size
 			}
 		}
@@ -254,6 +258,23 @@ type objectSet struct {
 
 func newObjectSet(repo *git.Repository) *objectSet {
 	return &objectSet{repo: repo, m: map[plumbing.Hash]bool{}}
+}
+
+// encodedObjectSize reads a loose object header with explicit file Close (working around
+// go-git's filesystem.ObjectStorage.encodedObjectSizeFromUnpacked leaking loose object files).
+func encodedObjectSize(gitdir string, repo *git.Repository, h plumbing.Hash) (int64, error) {
+	hex := h.String()
+	if f, err := os.Open(filepath.Join(gitdir, "objects", hex[:2], hex[2:])); err == nil {
+		defer func() { _ = f.Close() }()
+		or, err := objfile.NewReader(f)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = or.Close() }()
+		_, size, err := or.Header()
+		return size, err
+	}
+	return repo.Storer.EncodedObjectSize(h)
 }
 
 func (s *objectSet) has(h plumbing.Hash) bool { return s.m[h] }
@@ -330,6 +351,7 @@ func (r *Repo) pushPart(ctx context.Context, part pushPart) error {
 	if err != nil {
 		return err
 	}
+	defer closeGitRepo(repo)
 	sess, ar, err := receivePackSession(ctx, cfg.URL, auth)
 	if err != nil {
 		return err

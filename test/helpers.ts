@@ -12,8 +12,18 @@ const EXE = process.platform === "win32" ? ".exe" : "";
 let builtServerBin: string | null = null;
 let builtStdioBin: string | null = null;
 
+function buildTmpDir(): string {
+  const fromEnv = process.env.GOTMPDIR?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const out = execFileSync("go", ["env", "GOTMPDIR"], { cwd: ROOT, encoding: "utf8" }).trim();
+    if (out) return out;
+  } catch {}
+  return os.tmpdir();
+}
+
 function buildGoBin(pkg: string, prefix: string): string {
-  const out = path.join(os.tmpdir(), `${prefix}-${process.pid}${EXE}`);
+  const out = path.join(buildTmpDir(), `${prefix}-${process.pid}${EXE}`);
   execFileSync("go", ["build", "-o", out, pkg], { cwd: ROOT, stdio: "inherit" });
   process.once("exit", () => { try { fsSync.rmSync(out, { force: true }); } catch {} });
   return out;
@@ -49,10 +59,20 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const serverBin = resolveServerBin();
+  const gracefulStdin = process.platform === "win32";
   const child = spawn(serverBin, [], {
     cwd: ROOT,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "", ...extraEnv },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      PUBLIC_URL: baseUrl,
+      DATA_DIR: dataDir,
+      CHROME_PATH: "",
+      ...(gracefulStdin ? { WEFT_EXIT_ON_STDIN_EOF: "1" } : {}),
+      ...extraEnv,
+    },
+    stdio: [gracefulStdin ? "pipe" : "ignore", "pipe", "pipe"],
   });
   let logs = "";
   child.stdout?.on("data", (d) => { logs += d; });
@@ -68,7 +88,11 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
     if (child.exitCode !== null) return r();
     const t = signal === "SIGKILL" ? null : setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5000);
     child.once("exit", () => { if (t) clearTimeout(t); r(); });
-    child.kill(signal);
+    if (gracefulStdin && signal !== "SIGKILL") {
+      try { child.stdin?.end(); } catch { child.kill(signal); }
+    } else {
+      child.kill(signal);
+    }
   });
   return { baseUrl, child, stop };
 }

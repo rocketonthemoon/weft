@@ -37,7 +37,6 @@ function applyDashTab() {
   dashIllustrationsEl.hidden = dashTab !== "illustrations";
   $("#dash-sort-wrap").hidden = !isProjects;
   $("#dash-view-seg").hidden = !isProjects;
-  $("#dash-back").hidden = dashTab === "illustrations";
   $("#dash-new").hidden = !isProjects;
 }
 
@@ -70,6 +69,35 @@ export function openDashboard(open = dashEl.hidden, tab: DashTab = "projects") {
   }
 }
 
+type ThumbBounds = { x0: number; y0: number; bw: number; bh: number };
+const thumbBounds = new WeakMap<HTMLElement, ThumbBounds>();
+const thumbRO = typeof ResizeObserver === "function"
+  ? new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement;
+        if (!el.isConnected) { thumbRO?.unobserve(el); continue; }
+        applyThumbTransform(el);
+      }
+    })
+  : null;
+
+function applyThumbTransform(thumbEl: HTMLElement) {
+  const b = thumbBounds.get(thumbEl);
+  const worldEl = thumbEl.querySelector(".dash-thumb-world") as HTMLElement | null;
+  if (!b || !worldEl) return;
+  const rw = thumbEl.clientWidth, rh = thumbEl.clientHeight;
+  if (rw <= 0 || rh <= 0) return;
+  const pad = rw < 120 ? 4 : 14;
+  const scaleW = (rw - pad * 2) / b.bw;
+  const scaleH = (rh - pad * 2) / b.bh;
+  // Tall desktop pages squeeze into thin slivers when scaled by full height; frame the top fold across width instead.
+  const cropToFold = scaleH < scaleW * 0.65 && b.bh > b.bw * 1.25 && (b.bw >= 720 || b.bh / b.bw > 2.4);
+  const scale = Math.min(cropToFold ? scaleW : Math.min(scaleW, scaleH), 0.5);
+  const tx = (rw - b.bw * scale) / 2 - b.x0 * scale;
+  const ty = cropToFold ? pad - b.y0 * scale : (rh - b.bh * scale) / 2 - b.y0 * scale;
+  worldEl.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+}
+
 function fitThumb(thumbEl: HTMLElement, preview: PreviewData) {
   const worldEl = (thumbEl.querySelector(".dash-thumb-world") as HTMLElement | null);
   if (!worldEl) return;
@@ -89,13 +117,9 @@ function fitThumb(thumbEl: HTMLElement, preview: PreviewData) {
     x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
   }
   if (!Number.isFinite(x0)) return;
-  const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0);
-  const rw = thumbEl.clientWidth || 300, rh = thumbEl.clientHeight || 196;
-  const pad = rw < 120 ? 4 : 14;
-  const scale = Math.min((rw - pad * 2) / bw, (rh - pad * 2) / bh, 0.5);
-  const tx = (rw - bw * scale) / 2 - x0 * scale;
-  const ty = (rh - bh * scale) / 2 - y0 * scale;
-  worldEl.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  thumbBounds.set(thumbEl, { x0, y0, bw: Math.max(1, x1 - x0), bh: Math.max(1, y1 - y0) });
+  thumbRO?.observe(thumbEl);
+  applyThumbTransform(thumbEl);
 }
 
 export async function loadThumb(thumbEl: HTMLElement, p: import("./state.ts").ProjectRow) {
@@ -286,7 +310,6 @@ async function revertSessionNow(id: string) {
 export function setup() {
   applyDashViewSeg();
 
-  $("#dash-back").addEventListener("click", () => openDashboard(false));
   (document.querySelectorAll(".dash-nav-item[data-dash-tab]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
     const tab = b.dataset.dashTab;
     if (tab === "projects" || tab === "activity" || tab === "illustrations") setDashTab(tab);

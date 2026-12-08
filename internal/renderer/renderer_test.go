@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -73,7 +72,9 @@ func TestRendererRecoversAfterChromeExitsBetweenAndDuringJobs(t *testing.T) {
 
 	// Kill Chrome while idle: next job starts a fresh browser.
 	if pid := r.Pid(); pid > 0 {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
 	}
 	time.Sleep(400 * time.Millisecond)
 
@@ -93,7 +94,9 @@ func TestRendererRecoversAfterChromeExitsBetweenAndDuringJobs(t *testing.T) {
 	}()
 	time.Sleep(25 * time.Millisecond)
 	if pid := r.Pid(); pid > 0 {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
 	}
 	<-errCh
 
