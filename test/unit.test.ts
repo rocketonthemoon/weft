@@ -321,11 +321,13 @@ test("ui desktop bridge: detects Wails environment and resolves public origin cl
   const { isDesktop, publicOrigin, initRuntime, setRuntimePublicUrl } = await import("../ui/src/lib/desktop.ts");
 
   const webWin = { location: { hostname: "127.0.0.1", origin: "http://127.0.0.1:41234" } };
+  const wailsMacHostWin = { location: { hostname: "wails", origin: "wails://wails" } };
   const wailsHostWin = { location: { hostname: "wails.localhost", origin: "wails://wails.localhost" } };
   const wailsRuntimeWin = { runtime: { BrowserOpenURL: () => {} }, location: { hostname: "localhost", origin: "wails://wails.localhost" } };
 
   assert.equal(isDesktop(undefined), false);
   assert.equal(isDesktop(webWin), false);
+  assert.equal(isDesktop(wailsMacHostWin), true);
   assert.equal(isDesktop(wailsHostWin), true);
   assert.equal(isDesktop(wailsRuntimeWin), true);
 
