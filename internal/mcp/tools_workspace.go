@@ -30,6 +30,9 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 				return errResult(err)
 			}
 			a.Presence.FinishWorking(ctx, in.NodeIDs)
+			if len(in.NodeIDs) == 0 {
+				a.ClearAgentPage(ctx)
+			}
 			return writeNullHistory(map[string]any{"ok": true})
 		},
 	)

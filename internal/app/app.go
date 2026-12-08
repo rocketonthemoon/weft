@@ -1020,6 +1020,9 @@ func (a *Project) CreateComponent(ctx context.Context, opts components.CreateOpt
 func (a *Project) InstantiateComponent(ctx context.Context, opts components.InstantiateOptions, source string) (components.InstantiateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
+	if strings.TrimSpace(opts.ParentID) == "" && a.state != nil {
+		opts.ParentID = a.App.resolveAgentPageLocked(ctx, a.id, a.state)
+	}
 	return a.Components.Instantiate(ctx, opts, source)
 }
 
