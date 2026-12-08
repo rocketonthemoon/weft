@@ -110,19 +110,6 @@ func callToolJSON(t *testing.T, cs *sdkmcp.ClientSession, name string, args any)
 	return out
 }
 
-func callToolJSONArray(t *testing.T, cs *sdkmcp.ClientSession, name string, args any) []map[string]any {
-	t.Helper()
-	res, txt := callToolRaw(t, cs, name, args)
-	if res.IsError {
-		t.Fatalf("CallTool(%s) returned error: %s", name, txt)
-	}
-	var out []map[string]any
-	if err := json.Unmarshal([]byte(txt), &out); err != nil {
-		t.Fatalf("CallTool(%s) non-JSON array %q: %v", name, txt, err)
-	}
-	return out
-}
-
 func callToolErr(t *testing.T, cs *sdkmcp.ClientSession, name string, args any, substr string) {
 	t.Helper()
 	res, txt := callToolRaw(t, cs, name, args)

@@ -219,10 +219,6 @@ func registerTool(srv *sdkmcp.Server, name, desc string, schema map[string]any, 
 	}, fn)
 }
 
-func emptySchema() map[string]any {
-	return objSchema(nil)
-}
-
 func floatStrPx(raw string) float64 {
 	s := strings.TrimSpace(raw)
 	if s == "" {

@@ -27,11 +27,6 @@ var (
 		DestructiveHint: boolPtr(true),
 		OpenWorldHint:   boolPtr(false),
 	}
-	openWorldWriteAnnotations = &sdkmcp.ToolAnnotations{
-		ReadOnlyHint:    false,
-		DestructiveHint: boolPtr(false),
-		OpenWorldHint:   boolPtr(true),
-	}
 	openWorldDestructiveAnnotations = &sdkmcp.ToolAnnotations{
 		ReadOnlyHint:    false,
 		DestructiveHint: boolPtr(true),
@@ -174,17 +169,6 @@ func nullableStrMapProp(desc string) map[string]any {
 				map[string]any{"type": "null"},
 			},
 		},
-	}
-	if desc != "" {
-		m["description"] = desc
-	}
-	return m
-}
-
-func strMapProp(desc string) map[string]any {
-	m := map[string]any{
-		"type":                 "object",
-		"additionalProperties": map[string]any{"type": "string"},
 	}
 	if desc != "" {
 		m["description"] = desc
