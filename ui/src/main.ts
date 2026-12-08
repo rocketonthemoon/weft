@@ -43,7 +43,7 @@ mount(CommentsPanel, { target: byId("comments-panel") });
 mount(CommandPalette, { target: byId("cmdk") });
 mount(LayersPanel, { target: byId("layers") });
 mount(ComponentsPanel, { target: byId("components") });
-mount(PagesList, { target: byId("pages") });
+mount(PagesList, { target: byId("pages-section") });
 mount(ProjectMenu, { target: byId("project-menu") });
 mount(DashContent, { target: byId("dash-content") });
 mount(DashRecent, { target: byId("dash-recent-list") });
