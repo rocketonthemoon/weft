@@ -15,13 +15,10 @@ const WEFT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const EXPECTED_TOOLS = [
-  "add_font", "align_nodes", "art_struct_compile", "art_struct_create", "art_struct_get", "art_struct_patch", "art_struct_validate", "audit_artboard", "boolean_nodes", "create_artboard", "create_comment", "create_component", "create_node", "create_page", "create_project",
-  "delete_component", "delete_icon", "delete_nodes", "delete_page", "delete_project", "design_tokens", "duplicate_nodes", "duplicate_project", "edit_path", "export_frames",
-  "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles", "get_guide", "get_jsx", "get_last_step", "get_node_info",
-  "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_sync", "import_root_css", "insert_illustration", "instantiate_component", "list_assets", "list_checkpoints", "list_components",
-  "list_fonts", "list_history", "list_icons", "list_illustrations", "list_projects", "move_nodes", "open_project", "redo", "register_icons", "remove_asset", "remove_font",
-  "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "search_design_system", "set_selection", "set_session_title", "start_section", "switch_page", "undo",
-  "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
+  "agent_session", "assets", "audit_artboard", "boolean_nodes", "checkpoints", "comments", "components", "create_artboard",
+  "edit_path", "export", "find_nodes", "fonts", "get_basic_info", "get_guide", "get_screenshot", "get_tree_summary",
+  "history", "icons", "illustration_create", "illustrations", "inspect_nodes", "manage_nodes", "pages", "projects",
+  "root_css", "search_design_system", "update_node", "update_styles", "write_html",
 ];
 
 // Markup an attacker could put in layer names / text to break out of exported or rendered HTML.
@@ -169,7 +166,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       assert.ok(tool.description?.length > 10, `${tool.name} needs a description`);
       assert.equal(tool.inputSchema?.type, "object", `${tool.name} needs an object input schema`);
     }
-    const del = tools.find((x) => x.name === "delete_project");
+    const del = tools.find((x) => x.name === "projects");
     assert.equal(del.annotations?.destructiveHint, true);
     assert.equal(tools.find((x) => x.name === "get_basic_info").annotations?.readOnlyHint, true);
   });
@@ -185,36 +182,36 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   // ---------------------------------------------------------------- projects
   let projectId;
   await t.test("projects: list, create, rename, duplicate, open, delete", async () => {
-    const before = await ok(B, "list_projects");
+    const before = (await ok(B, "projects", { action: "list" })).projects;
     assert.equal(before.length, 1);
     assert.equal(before[0].active, true);
 
-    const created = await ok(B, "create_project", { name: "Coverage" });
+    const created = await ok(B, "projects", { action: "create",  name: "Coverage" });
     projectId = created.id;
     assert.match(projectId, /^[0-9a-f]{8}$/);
     // An agent's create_project opens the project for that agent: its next calls work there.
     assert.equal((await ok(B, "get_basic_info")).project.id, projectId, "create_project opens by default");
 
-    const closed = await ok(B, "create_project", { name: "Background", open: false });
-    assert.equal((await ok(B, "list_projects")).find((p) => p.id === closed.id).active, false);
+    const closed = await ok(B, "projects", { action: "create",  name: "Background", open: false });
+    assert.equal((await ok(B, "projects", { action: "list" })).projects.find((p) => p.id === closed.id).active, false);
 
-    assert.deepEqual(await ok(B, "rename_project", { projectId: closed.id, name: "Renamed" }), { id: closed.id, name: "Renamed", historyId: null });
-    const copy = await ok(B, "duplicate_project", { projectId: closed.id });
+    assert.deepEqual(await ok(B, "projects", { action: "rename",  projectId: closed.id, name: "Renamed" }), { id: closed.id, name: "Renamed", historyId: null });
+    const copy = await ok(B, "projects", { action: "duplicate",  projectId: closed.id });
     assert.equal(copy.name, "Renamed copy");
-    assert.equal((await ok(B, "list_projects")).find((p) => p.id === copy.id).active, false, "duplicate does not open");
+    assert.equal((await ok(B, "projects", { action: "list" })).projects.find((p) => p.id === copy.id).active, false, "duplicate does not open");
 
-    assert.deepEqual(await ok(B, "delete_project", { projectId: copy.id }).then((r) => ({ deleted: r.deleted })), { deleted: copy.id });
-    assert.deepEqual(await ok(B, "delete_project", { projectId: closed.id }).then((r) => ({ deleted: r.deleted })), { deleted: closed.id });
-    await fails(B, "open_project", { projectId: "deadbeef" }, /not found/);
-    await fails(B, "open_project", { projectId: "../etc" }, /not found|Invalid/);
-    await fails(B, "create_project", { name: "" });
+    assert.deepEqual(await ok(B, "projects", { action: "delete",  projectId: copy.id }).then((r) => ({ deleted: r.deleted })), { deleted: copy.id });
+    assert.deepEqual(await ok(B, "projects", { action: "delete",  projectId: closed.id }).then((r) => ({ deleted: r.deleted })), { deleted: closed.id });
+    await fails(B, "projects", { action: "open",  projectId: "deadbeef" }, /not found/);
+    await fails(B, "projects", { action: "open",  projectId: "../etc" }, /not found|Invalid/);
+    await fails(B, "projects", { action: "create",  name: "" });
 
     // Deleting the open project must never leave a moment without one. A large project to fall back to makes
     // the switch take a while; keep polling throughout and every response must still have an open project.
-    const big = await ok(B, "create_project", { name: "Big fallback" });
+    const big = await ok(B, "projects", { action: "create",  name: "Big fallback" });
     const bigBoard = await ok(B, "create_artboard", { name: "Big" });
     await ok(B, "write_html", { parentId: bigBoard.id, html: `<p>${"x".repeat(3_000_000)}</p>` });
-    const doomed = await ok(B, "create_project", { name: "Doomed" });
+    const doomed = await ok(B, "projects", { action: "create",  name: "Doomed" });
     let deleting = true;
     const outcomes: boolean[] = [];
     // A few sequential pollers (one request in flight each) using a small response.
@@ -222,17 +219,17 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       while (deleting) outcomes.push(!(await call(B, "get_tree_summary", { depth: 0 })).isError);
     });
     await sleep(20);
-    const del = await call(B, "delete_project", { projectId: doomed.id });
+    const del = await call(B, "projects", { action: "delete",  projectId: doomed.id });
     deleting = false;
     await Promise.all(pollers);
     assert.equal(del.isError, false, del.text);
     assert.ok(outcomes.length > 4, "polled while deleting");
     assert.ok(outcomes.every(Boolean), `${outcomes.filter((x) => !x).length} of ${outcomes.length} requests saw no open project`);
-    const userProject = (await ok(B, "list_projects")).find((p) => p.active)?.id;
+    const userProject = (await ok(B, "projects", { action: "list" })).projects.find((p) => p.active)?.id;
     assert.equal((await ok(B, "get_basic_info")).project.id, userProject, "an agent whose project is deleted goes back to the user's project");
-    await ok(B, "delete_project", { projectId: big.id });
+    await ok(B, "projects", { action: "delete",  projectId: big.id });
 
-    const opened = await ok(B, "open_project", { projectId });
+    const opened = await ok(B, "projects", { action: "open",  projectId });
     assert.equal(opened.id, projectId);
     assert.equal((await ok(B, "get_basic_info")).project.id, projectId);
   });
@@ -241,7 +238,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   await t.test("get_guide and get_basic_info", async () => {
     const guide = await ok(B, "get_guide");
     assert.match(guide, /write_html/);
-    assert.match(guide, /finish_working_on_nodes/);
+    assert.match(guide, /agent_session/);
     const info = await ok(B, "get_basic_info");
     assert.equal(info.project.name, "Coverage");
     assert.equal(info.pages.length, 1);
@@ -295,7 +292,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(res.warnings.some((w) => /Unsafe value/.test(w)), "expression() is rejected");
     section = res.created[0].id;
 
-    const kids = await ok(B, "get_children", { nodeId: section });
+    const kids = (await ok(B, "inspect_nodes", { nodeId: section, include: ["children"] })).children;
     const byTag = (tag) => kids.find((k) => k.tag === tag);
     title = byTag("h1").id;
     para = byTag("p").id;
@@ -305,18 +302,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(kids.some((k) => k.tag === "script"), false, "<script> is stripped");
     assert.equal(kids.find((k) => k.name === "Bad link")?.tag ?? byTag("a")?.tag, "a");
 
-    const h1 = await ok(B, "get_node_info", { nodeIds: [title] });
+    const h1 = await ok(B, "inspect_nodes", { nodeIds: [title] });
     assert.equal(h1.path, "Desktop / Hero");
     assert.equal(h1.artboardId, board);
     assert.equal(h1.attrs, undefined, "onclick is dropped");
     assert.deepEqual(h1.children.map((c) => c.tag), ["span", "strong", "span"], "mixed text keeps order");
 
     // `fields` filter: ask only for what you need; default still returns everything.
-    const justStyles = await ok(B, "get_node_info", { nodeIds: [title], fields: ["styles"] });
+    const justStyles = await ok(B, "inspect_nodes", { nodeIds: [title], fields: ["styles"] });
     assert.deepEqual(Object.keys(justStyles).sort(), ["styles"], "fields: [...] trims the response");
     assert.equal(justStyles.path, undefined, "path is omitted when not requested");
     assert.equal(justStyles.children, undefined, "children summary is omitted when not requested");
-    const full = await ok(B, "get_node_info", { nodeIds: [title] });
+    const full = await ok(B, "inspect_nodes", { nodeIds: [title] });
     assert.ok(full.path, "default (no fields) still returns the path");
     assert.ok(full.children, "default (no fields) still returns the children summary");
 
@@ -327,10 +324,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
   await t.test("write_html without parentId creates a new artboard", async () => {
     const res = await ok(B, "write_html", { html: `<div data-name="Loose Board" style="padding:8px">x</div>` });
-    const info = await ok(B, "get_node_info", { nodeIds: [res.created[0].id] });
+    const info = await ok(B, "inspect_nodes", { nodeIds: [res.created[0].id] });
     assert.equal(info.styles.position, "absolute");
     assert.equal(info.artboardId, res.created[0].id);
-    await ok(B, "delete_nodes", { nodeIds: [res.created[0].id] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [res.created[0].id] });
   });
 
   await t.test("inspection: tree summary, find_nodes, selection", async () => {
@@ -353,14 +350,14 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // Class filter — write_html drops classes that aren't defined in root CSS (warn-and-drop contract),
     // so add `.ignored` to root CSS and apply it to the Hero section first.
-    await ok(B, "update_root_css", { classes: { ignored: { display: "block" } } });
+    await ok(B, "root_css", { action: "update",  classes: { ignored: { display: "block" } } });
     await ok(B, "update_node", { nodeId: section, addClasses: ["ignored"] });
     const classHit = await ok(B, "find_nodes", { class: "ignored" });
     assert.equal(classHit.nodes.length, 1);
     assert.equal(classHit.nodes[0].id, section, "class filter returns the Hero section");
     // Undo the two class-related edits so the root CSS subtest below still starts with empty root CSS.
-    await ok(B, "undo");
-    await ok(B, "undo");
+    await ok(B, "history", { action: "undo" });
+    await ok(B, "history", { action: "undo" });
     const classMiss = await ok(B, "find_nodes", { class: "no-such-class" });
     assert.deepEqual(classMiss.nodes, []);
     assert.equal(classMiss.more, false);
@@ -393,50 +390,51 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // component filter: discover names with list_components, then filter by name. Use delete_component at the end
     // so this doesn't bleed into the rest of the suite.
-    await ok(B, "create_component", { name: "HeroCard", html: `<div data-name="Hero Card" style="padding:8px; background:#eee">Hero copy</div>` });
-    const compList = await ok(B, "list_components");
+    await ok(B, "components", { action: "create",  name: "HeroCard", html: `<div data-name="Hero Card" style="padding:8px; background:#eee">Hero copy</div>` });
+    const compList = (await ok(B, "components", { action: "list" })).components;
     assert.ok(compList.some((c) => c.name === "HeroCard"), "list_components shows the new component");
-    const inst1 = (await ok(B, "instantiate_component", { component: "HeroCard", parentId: board })).id;
-    const inst2 = (await ok(B, "instantiate_component", { component: "HeroCard", parentId: board })).id;
+    const inst1 = (await ok(B, "components", { action: "instantiate",  component: "HeroCard", parentId: board })).id;
+    const inst2 = (await ok(B, "components", { action: "instantiate",  component: "HeroCard", parentId: board })).id;
     const compHits = await ok(B, "find_nodes", { component: "HeroCard" });
     assert.equal(compHits.nodes.length, 2, "component filter returns every instance");
     const hitIds = compHits.nodes.map((n) => n.id).sort();
     assert.deepEqual(hitIds, [inst1, inst2].sort(), "every hit is an instance of the named component");
     await fails(B, "find_nodes", { component: "NoSuchComponent" }, /not found/);
     // delete_component removes the instances too, leaving the board in the same shape it was before the test.
-    await ok(B, "delete_component", { component: "HeroCard" });
+    await ok(B, "components", { action: "delete",  component: "HeroCard" });
 
-    assert.deepEqual((await ok(B, "get_selection")).nodes, []);
+    assert.deepEqual((await ok(B, "inspect_nodes")).nodes, []);
     const sel = await fetch(`${B}/api/selection`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [title, "ghost"] }) });
     assert.equal(sel.status, 200);
-    const got = await ok(B, "get_selection");
+    const got = await ok(B, "inspect_nodes");
     assert.deepEqual(got.nodes.map((n) => n.id), [title]);
     assert.equal(got.nodes[0].artboard, "Desktop");
-    assert.deepEqual(await ok(B, "set_selection", { nodeIds: [button], zoom: false }), { selected: [button], historyId: null });
-    await fails(B, "set_selection", { nodeIds: ["ghost"] }, /not found/);
+    assert.deepEqual(await ok(B, "agent_session", { action: "select",  nodeIds: [button], zoom: false }), { selected: [button], historyId: null });
+    await fails(B, "agent_session", { action: "select",  nodeIds: ["ghost"] }, /not found/);
 
-    // get_node_info takes exactly one id now (was singular nodeId). Multiple is rejected up-front so the
-    // caller knows to use get_computed_styles / get_children for batch info.
-    await fails(B, "get_node_info", { nodeIds: [title, para] }, /exactly one/);
+    // inspect_nodes supports multiple nodeIds in { nodes: [...] } and rejects passing both nodeId and nodeIds.
+    const multiInfo = await ok(B, "inspect_nodes", { nodeIds: [title, para] });
+    assert.deepEqual(multiInfo.nodes.map((n) => n.id), [title, para]);
+    await fails(B, "inspect_nodes", { nodeId: title, nodeIds: [para] }, /not both/);
   });
 
   await t.test("editing tools: update_styles, update_node (styles, text, names)", async () => {
     const usRes = await ok(B, "update_styles", { updates: [{ nodeIds: [title, para], styles: { letterSpacing: "-0.02em", margin: null } }] });
     assert.equal(usRes.updated, 2);
     assert.ok(usRes.historyId, "update_styles returns a historyId for get_last_step");
-    const t1 = await ok(B, "get_node_info", { nodeIds: [title] });
+    const t1 = await ok(B, "inspect_nodes", { nodeIds: [title] });
     assert.equal(t1.styles.letterSpacing, "-0.02em");
     assert.equal(t1.styles.margin, undefined, "null removes a style");
     await fails(B, "update_styles", { updates: [{ nodeIds: [title], styles: { color: "red; background:url(x)" } }] }, /Unsafe/);
     await fails(B, "update_styles", { updates: [{ nodeIds: [title], styles: { "font-size": "12px" } }] }, /camelCase/);
 
     await ok(B, "update_node", { nodeId: para, tag: "h2", styles: { fontSize: 24 } });
-    const p2 = await ok(B, "get_node_info", { nodeIds: [para] });
+    const p2 = await ok(B, "inspect_nodes", { nodeIds: [para] });
     assert.equal(p2.tag, "h2");
     assert.equal(p2.styles.fontSize, "24px", "numbers become px");
     assert.equal(p2.styles.color, "#ffffff", "styles merge by default");
     await ok(B, "update_node", { nodeId: para, styles: { opacity: 0.5 }, replaceStyles: true });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [para] })).styles, { opacity: "0.5" });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [para] })).styles, { opacity: "0.5" });
     await fails(B, "update_node", { nodeId: para, tag: "script" }, /not allowed/);
     await fails(B, "update_node", { nodeId: section, tag: "img" }, /can't contain child layers/);
     await fails(B, "update_node", { nodeId: section, tag: "svg" }, /HTML and SVG/);
@@ -447,18 +445,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const txRes = await ok(B, "update_node", { updates: [{ nodeId: button, text: "Start now" }] });
     assert.equal(txRes.updated, 1);
     assert.ok(txRes.historyId, "update_node (text) returns a historyId");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Start now");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [button] })).text, "Start now");
     const rnRes = await ok(B, "update_node", { updates: [{ nodeId: button, name: "CTA" }] });
     assert.equal(rnRes.updated, 1);
     assert.ok(rnRes.historyId, "update_node (name) returns a historyId");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).name, "CTA");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [button] })).name, "CTA");
 
     // Batch update_node + addClasses/removeClasses + update_nodes_matching in single undo steps.
-    await ok(B, "update_root_css", { classes: { "p1-badge": { padding: "4px" }, "p1-active": { opacity: "0.9" }, "p1-extra": { gap: "6px" } } });
+    await ok(B, "root_css", { action: "update",  classes: { "p1-badge": { padding: "4px" }, "p1-active": { opacity: "0.9" }, "p1-extra": { gap: "6px" } } });
     await ok(B, "update_node", { nodeId: button, addClasses: ["p1-badge"] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-badge"]);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [button] })).classes, ["p1-badge"]);
     await ok(B, "update_node", { nodeId: button, addClasses: ["p1-active"], removeClasses: ["p1-badge"] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-active"]);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [button] })).classes, ["p1-active"]);
 
     const batchRes = await ok(B, "update_node", {
       updates: [
@@ -467,14 +465,14 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       ],
     });
     assert.equal(batchRes.updated, 2);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [title] })).classes, ["p1-badge"]);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-active", "p1-extra"]);
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Launch");
-    await ok(B, "undo");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).classes, undefined, "batch update_node is one undo step");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Start now");
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [title] })).classes, ["p1-badge"]);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [button] })).classes, ["p1-active", "p1-extra"]);
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [button] })).text, "Launch");
+    await ok(B, "history", { action: "undo" });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [title] })).classes, undefined, "batch update_node is one undo step");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [button] })).text, "Start now");
 
-    const matchRes = await ok(B, "update_nodes_matching", {
+    const matchRes = await ok(B, "manage_nodes", { action: "update_matching", 
       artboardIds: [board],
       hasClass: "p1-active",
       addClasses: ["p1-extra"],
@@ -484,18 +482,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(matchRes.updated, 1);
     assert.deepEqual(matchRes.nodeIds, [button]);
     assert.ok(matchRes.historyId, "update_nodes_matching returns a historyId");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-extra"]);
-    await ok(B, "undo");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-active"]);
-    await fails(B, "update_nodes_matching", { addClasses: ["p1-badge"] }, /Provide at least one filter/);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [button] })).classes, ["p1-extra"]);
+    await ok(B, "history", { action: "undo" });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [button] })).classes, ["p1-active"]);
+    await fails(B, "manage_nodes", { action: "update_matching",  addClasses: ["p1-badge"] }, /Provide at least one filter/);
 
     await ok(B, "update_node", { nodeId: button, classes: [] });
-    await ok(B, "update_root_css", { classes: { "p1-badge": null, "p1-active": null, "p1-extra": null } });
+    await ok(B, "root_css", { action: "update",  classes: { "p1-badge": null, "p1-active": null, "p1-extra": null } });
   });
 
   await t.test("get_last_step: per-node field diff after writes", async () => {
     // Unknown historyId is refused.
-    await fails(B, "get_last_step", { historyId: "deadbeef" }, /not found/);
+    await fails(B, "history", { action: "get_step",  historyId: "deadbeef" }, /not found/);
 
     // Create a fresh card so the per-field diff tests don't disturb the original layer state used by later tests.
     const fresh = await ok(B, "write_html", { parentId: section, html: `<div data-name="Fresh">Hi</div>` });
@@ -505,7 +503,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // update_styles → diff per node, only the changed style keys appear.
     const stylesRes = await ok(B, "update_styles", { updates: [{ nodeIds: [freshId], styles: { letterSpacing: "-0.04em", color: "#222222" } }] });
     assert.equal(stylesRes.updated, 1);
-    const sDiff = await ok(B, "get_last_step", { historyId: stylesRes.historyId });
+    const sDiff = await ok(B, "history", { action: "get_step",  historyId: stylesRes.historyId });
     assert.equal(sDiff.tool, "update_styles");
     assert.equal(sDiff.id, stylesRes.historyId);
     assert.equal(sDiff.isCurrent, true);
@@ -519,13 +517,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // Removing a style (set to null) shows before/after = null in the diff.
     const removeRes = await ok(B, "update_styles", { updates: [{ nodeIds: [freshId], styles: { letterSpacing: null } }] });
-    const rDiff = await ok(B, "get_last_step", { historyId: removeRes.historyId });
+    const rDiff = await ok(B, "history", { action: "get_step",  historyId: removeRes.historyId });
     assert.deepEqual(rDiff.nodes[0].diff.styles, { letterSpacing: { before: "-0.04em", after: null } });
 
     // write_html → created entries carry the full layer; meta.pages unchanged for an in-page write.
     const htmlRes = await ok(B, "write_html", { parentId: section, html: `<div data-name="NewCard">Hello</div>` });
     const newCard = htmlRes.created[0].id;
-    const hDiff = await ok(B, "get_last_step", { historyId: htmlRes.historyId });
+    const hDiff = await ok(B, "history", { action: "get_step",  historyId: htmlRes.historyId });
     assert.equal(hDiff.tool, "write_html");
     assert.equal(hDiff.nodes.length, 1);
     assert.equal(hDiff.nodes[0].status, "created");
@@ -536,32 +534,32 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // update_node (name) → diff captures the name change without echoing unrelated fields.
     const renameRes = await ok(B, "update_node", { updates: [{ nodeId: newCard, name: "RenamedCard" }] });
-    const nDiff = await ok(B, "get_last_step", { historyId: renameRes.historyId });
+    const nDiff = await ok(B, "history", { action: "get_step",  historyId: renameRes.historyId });
     assert.deepEqual(nDiff.nodes[0].diff, { name: { before: "NewCard", after: "RenamedCard" } });
 
     // update_root_css → meta.rootCss flagged as changed; pages untouched.
-    const cssRes = await ok(B, "update_root_css", { vars: { "--color-test": "#abcdef" } });
-    const cDiff = await ok(B, "get_last_step", { historyId: cssRes.historyId });
+    const cssRes = await ok(B, "root_css", { action: "update",  vars: { "--color-test": "#abcdef" } });
+    const cDiff = await ok(B, "history", { action: "get_step",  historyId: cssRes.historyId });
     assert.equal(cDiff.tool, "update_root_css");
-    assert.deepEqual(cDiff.meta, { rootCss: { changed: true, hint: "get_root_css() for the new state" } });
+    assert.deepEqual(cDiff.meta, { rootCss: { changed: true, hint: "root_css() for the new state" } });
     assert.equal(cDiff.nodes.length, 0, "no per-layer diff for a root-CSS-only change");
 
     // create_page → meta.pages echoes the before/after list.
-    const pageRes = await ok(B, "create_page", { name: "Step 2" });
-    const pDiff = await ok(B, "get_last_step", { historyId: pageRes.historyId });
+    const pageRes = await ok(B, "pages", { action: "create",  name: "Step 2" });
+    const pDiff = await ok(B, "history", { action: "get_step",  historyId: pageRes.historyId });
     assert.equal(pDiff.tool, "create_page");
     assert.ok(pDiff.meta.pages, "create_page records a pages meta diff");
     assert.equal(pDiff.meta.pages.after.length, pDiff.meta.pages.before.length + 1);
 
     // After undo, the just-undone step is no longer at the cursor but its diff is still readable.
-    await ok(B, "undo"); // undoes create_page
-    const afterUndo = await ok(B, "get_last_step", { historyId: pageRes.historyId });
+    await ok(B, "history", { action: "undo" }); // undoes create_page
+    const afterUndo = await ok(B, "history", { action: "get_step",  historyId: pageRes.historyId });
     assert.equal(afterUndo.isCurrent, false, "the undone step is no longer at the cursor");
     assert.equal(afterUndo.isReverted, true, "the undone step shows isReverted");
 
     // delete_nodes → status: "deleted" carries the full before-layer; no after field.
-    const delRes = await ok(B, "delete_nodes", { nodeIds: [newCard] });
-    const dDiff = await ok(B, "get_last_step", { historyId: delRes.historyId });
+    const delRes = await ok(B, "manage_nodes", { action: "delete",  nodeIds: [newCard] });
+    const dDiff = await ok(B, "history", { action: "get_step",  historyId: delRes.historyId });
     const deletedEntry = dDiff.nodes.find((n) => n.id === newCard);
     assert.ok(deletedEntry, "deleted node appears in the diff");
     assert.equal(deletedEntry.status, "deleted");
@@ -569,54 +567,54 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(deletedEntry.after, undefined);
 
     // Non-history operations report historyId: null (no undo step was added).
-    const selRes = await ok(B, "set_selection", { nodeIds: [title] });
+    const selRes = await ok(B, "agent_session", { action: "select",  nodeIds: [title] });
     assert.equal(selRes.historyId, null, "set_selection doesn't add a history step");
 
     // Clean up the fresh node we created so the rest of the suite sees the same state.
-    await ok(B, "delete_nodes", { nodeIds: [freshId] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [freshId] });
     // The update_root_css test above added a scratch variable; remove it explicitly (not via undo, which
     // would only unwind one step) so the next subtest's empty-root assertion holds regardless of how many
     // history steps sit above it.
-    await ok(B, "update_root_css", { vars: { "--color-test": null } });
+    await ok(B, "root_css", { action: "update",  vars: { "--color-test": null } });
   });
 
   await t.test("structure tools: create_node, duplicate_nodes, move_nodes, delete_nodes", async () => {
-    const extra = await ok(B, "create_node", { parentId: section, tag: "img", name: "Logo", attrs: { src: "https://example.com/logo.png", alt: "Logo" }, index: 0 });
-    await fails(B, "create_node", { parentId: section, tag: "img", text: "no text on img" }, /can't hold text/);
-    assert.equal((await ok(B, "get_children", { nodeId: section }))[0].id, extra.id, "index 0 inserts first");
-    await fails(B, "create_node", { parentId: section, tag: "img", attrs: { src: "javascript:alert(1)" } }, /Unsafe URL/);
+    const extra = await ok(B, "manage_nodes", { action: "create",  parentId: section, tag: "img", name: "Logo", attrs: { src: "https://example.com/logo.png", alt: "Logo" }, index: 0 });
+    await fails(B, "manage_nodes", { action: "create",  parentId: section, tag: "img", text: "no text on img" }, /can't hold text/);
+    assert.equal((await ok(B, "inspect_nodes", { nodeId: section, include: ["children"] })).children[0].id, extra.id, "index 0 inserts first");
+    await fails(B, "manage_nodes", { action: "create",  parentId: section, tag: "img", attrs: { src: "javascript:alert(1)" } }, /Unsafe URL/);
 
-    const dups = await ok(B, "duplicate_nodes", { nodeIds: [button] });
+    const dups = (await ok(B, "manage_nodes", { action: "duplicate", nodeIds: [button] })).nodes;
     assert.equal(dups.length, 1);
     assert.equal(dups[0].name, "CTA copy");
-    const kids = (await ok(B, "get_children", { nodeId: section })).map((k) => k.id);
+    const kids = (await ok(B, "inspect_nodes", { nodeId: section, include: ["children"] })).children.map((k) => k.id);
     assert.equal(kids.indexOf(dups[0].id), kids.indexOf(button) + 1, "duplicate lands right after the original");
 
-    const mvRes = await ok(B, "move_nodes", { nodeIds: [dups[0].id, extra.id], parentId: title, index: 0 });
+    const mvRes = await ok(B, "manage_nodes", { action: "move",  nodeIds: [dups[0].id, extra.id], parentId: title, index: 0 });
     assert.equal(mvRes.moved, 2);
     assert.equal(mvRes.parentId, title);
     assert.ok(mvRes.historyId, "move_nodes returns a historyId");
-    assert.deepEqual((await ok(B, "get_children", { nodeId: title })).slice(0, 2).map((k) => k.id), [dups[0].id, extra.id]);
-    await fails(B, "move_nodes", { nodeIds: [section], parentId: title }, /inside itself/);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeId: title, include: ["children"] })).children.slice(0, 2).map((k) => k.id), [dups[0].id, extra.id]);
+    await fails(B, "manage_nodes", { action: "move",  nodeIds: [section], parentId: title }, /inside itself/);
 
     // Nesting rules match the UI: nothing may land where it silently wouldn't render.
     const icon = (await ok(B, "write_html", { parentId: section, html: `<svg viewBox="0 0 24 24" width="24" height="24"><g><circle cx="12" cy="12" r="9"></circle></g></svg>` })).created[0].id;
-    const [group] = await ok(B, "get_children", { nodeId: icon });
-    const [circle] = await ok(B, "get_children", { nodeId: group.id });
+    const [group] = (await ok(B, "inspect_nodes", { nodeId: icon, include: ["children"] })).children;
+    const [circle] = (await ok(B, "inspect_nodes", { nodeId: group.id, include: ["children"] })).children;
     const spare = (await ok(B, "create_artboard", { name: "Spare" })).id;
     const before = (await ok(B, "get_basic_info")).layers;
-    await fails(B, "move_nodes", { nodeIds: [spare], parentId: section }, /top level/);
-    await fails(B, "move_nodes", { nodeIds: [button], parentId: icon }, /can't go inside <svg>/);
-    await fails(B, "move_nodes", { nodeIds: [group.id], parentId: section }, /must be inside an <svg>/);
-    await fails(B, "create_node", { parentId: icon, tag: "div" }, /can't go inside <svg>/);
-    await fails(B, "create_node", { parentId: circle.id, tag: "circle" }, /<circle> can't contain/);
-    await fails(B, "create_node", { parentId: extra.id, tag: "span", text: "x" }, /<img> can't contain/);
-    await fails(B, "create_node", { parentId: section, tag: "path" }, /must be inside an <svg>/);
+    await fails(B, "manage_nodes", { action: "move",  nodeIds: [spare], parentId: section }, /top level/);
+    await fails(B, "manage_nodes", { action: "move",  nodeIds: [button], parentId: icon }, /can't go inside <svg>/);
+    await fails(B, "manage_nodes", { action: "move",  nodeIds: [group.id], parentId: section }, /must be inside an <svg>/);
+    await fails(B, "manage_nodes", { action: "create",  parentId: icon, tag: "div" }, /can't go inside <svg>/);
+    await fails(B, "manage_nodes", { action: "create",  parentId: circle.id, tag: "circle" }, /<circle> can't contain/);
+    await fails(B, "manage_nodes", { action: "create",  parentId: extra.id, tag: "span", text: "x" }, /<img> can't contain/);
+    await fails(B, "manage_nodes", { action: "create",  parentId: section, tag: "path" }, /must be inside an <svg>/);
     await fails(B, "write_html", { parentId: icon, html: "<p>text</p>" }, /can't go inside <svg>/);
     await fails(B, "write_html", { targetNodeId: circle.id, mode: "replace", html: "<div>x</div>" }, /can't go inside <g>/);
     await fails(B, "update_node", { nodeId: circle.id, tag: "div" }, /can't go inside <g>/);
     const pageId = (await ok(B, "get_basic_info")).page.id;
-    await fails(B, "create_node", { parentId: pageId, tag: "circle" }, /must be inside an <svg>/); // a shape "artboard"
+    await fails(B, "manage_nodes", { action: "create",  parentId: pageId, tag: "circle" }, /must be inside an <svg>/); // a shape "artboard"
     await fails(B, "write_html", { html: "<path d='M0 0L1 1'></path>" }, /must be inside an <svg>/);
     // The REST API (what the UI calls) enforces the same rules.
     const rest = await fetch(`${B}/api/nodes/${spare}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ parentId: section }) });
@@ -630,18 +628,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(lenient.warnings.some((w) => /can't hold text; dropped "Hi"/.test(w)), "text dropped from SVG is reported");
     assert.ok(lenient.warnings.some((w) => /<text> isn't supported/.test(w)), "lossy mapping is reported");
     const wrap = lenient.created[0].id;
-    assert.deepEqual((await ok(B, "get_children", { nodeId: wrap })).map((k) => k.tag), ["span", "svg"], "circle skipped, rest kept");
-    const outer = (await ok(B, "get_children", { nodeId: wrap }))[1].id;
-    assert.deepEqual((await ok(B, "get_children", { nodeId: outer })).map((k) => k.tag), ["svg", "g"], "<svg> inside <svg> renders, so it is kept");
-    await ok(B, "delete_nodes", { nodeIds: [wrap] });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeId: wrap, include: ["children"] })).children.map((k) => k.tag), ["span", "svg"], "circle skipped, rest kept");
+    const outer = (await ok(B, "inspect_nodes", { nodeId: wrap, include: ["children"] })).children[1].id;
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeId: outer, include: ["children"] })).children.map((k) => k.tag), ["svg", "g"], "<svg> inside <svg> renders, so it is kept");
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [wrap] });
     // Still allowed: SVG shapes into <svg>/<g>, artboards between pages, reordering in place, a layer onto the page.
-    await ok(B, "create_node", { parentId: group.id, tag: "rect" });
-    await ok(B, "move_nodes", { nodeIds: [spare], parentId: (await ok(B, "get_basic_info")).page.id, index: 0 });
-    await ok(B, "delete_nodes", { nodeIds: [icon, spare] });
+    await ok(B, "manage_nodes", { action: "create",  parentId: group.id, tag: "rect" });
+    await ok(B, "manage_nodes", { action: "move",  nodeIds: [spare], parentId: (await ok(B, "get_basic_info")).page.id, index: 0 });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [icon, spare] });
 
-    const del = await ok(B, "delete_nodes", { nodeIds: [dups[0].id, extra.id, dups[0].id] });
+    const del = await ok(B, "manage_nodes", { action: "delete",  nodeIds: [dups[0].id, extra.id, dups[0].id] });
     assert.equal(del.deleted, 2, "already-deleted ids are skipped");
-    await fails(B, "get_node_info", { nodeIds: [extra.id] }, /not found/);
+    await fails(B, "inspect_nodes", { nodeIds: [extra.id] }, /not found/);
   });
 
   await t.test("undo / redo share one history and survive batches", async () => {
@@ -649,34 +647,34 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const before = await countLayers();
     const res = await ok(B, "write_html", { parentId: section, html: "<div><span>a</span><span>b</span></div>" });
     assert.equal(await countLayers(), before + 3);
-    const undone = await ok(B, "undo");
+    const undone = await ok(B, "history", { action: "undo" });
     assert.equal(undone.undone, true);
     assert.equal(undone.step.by, "agent");
     assert.match(undone.step.label, /write_html/);
     assert.equal(await countLayers(), before, "one write_html = one undo step");
-    assert.equal((await ok(B, "redo")).redone, true);
+    assert.equal((await ok(B, "history", { action: "redo" })).redone, true);
     assert.equal(await countLayers(), before + 3);
-    await ok(B, "delete_nodes", { nodeIds: [res.created[0].id] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [res.created[0].id] });
 
     // A human edit through the REST API lands in the same stack. The agent's undo still takes back its own last step
     // (the delete) and keeps the human's edit; only with includeUserEdits does it move the human's step.
     const rename = (name) => fetch(`${B}/api/nodes/${title}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
     await rename("Human edit");
-    const own = await ok(B, "undo");
+    const own = await ok(B, "history", { action: "undo" });
     assert.equal(own.mode, "selective");
     assert.match(own.step.label, /delete_nodes/);
-    assert.ok(await ok(B, "get_node_info", { nodeIds: [res.created[0].id] }), "the agent's delete is taken back");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Human edit", "the human's edit stays");
-    await ok(B, "delete_nodes", { nodeIds: [res.created[0].id] });
+    assert.ok(await ok(B, "inspect_nodes", { nodeIds: [res.created[0].id] }), "the agent's delete is taken back");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [title] })).name, "Human edit", "the human's edit stays");
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [res.created[0].id] });
     await rename("Human edit 2");
-    await ok(B, "undo", { includeUserEdits: true });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Human edit");
+    await ok(B, "history", { action: "undo",  includeUserEdits: true });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [title] })).name, "Human edit");
     await rename("Title");
 
     // A failing batch must not leave partial changes or an undo entry.
-    const name = (await ok(B, "get_node_info", { nodeIds: [para] })).name;
+    const name = (await ok(B, "inspect_nodes", { nodeIds: [para] })).name;
     await fails(B, "update_node", { updates: [{ nodeId: para, name: "Partial" }, { nodeId: "ghost", name: "x" }] }, /not found/);
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [para] })).name, name, "batch is all-or-nothing");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [para] })).name, name, "batch is all-or-nothing");
   });
 
   await t.test("comments, checkpoints and session titles round-trip over MCP", async () => {
@@ -685,40 +683,40 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(thread.status, "open");
     const hidden = await post("/api/comments", { nodeId: title, text: "Private note", agentsCanSee: false });
 
-    const open = await ok(B, "get_comments", { status: "open" });
+    const open = (await ok(B, "comments", { action: "list", status: "open" })).comments;
     assert.ok(open.some((c) => c.id === thread.id && c.layerName === "Title"), "agent sees the open thread with its layer name");
     assert.ok(!open.some((c) => c.id === hidden.id), "threads hidden from agents are not returned");
     // markRead is opt-in (default false) so read-only agent loops don't silently bump readAt; pass true when the agent
     // is actually reading the threads.
-    const peeked = await ok(B, "get_comments", {});
+    const peeked = (await ok(B, "comments", { action: "list" })).comments;
     assert.equal(peeked.find((c) => c.id === thread.id).status, "open", "default get_comments leaves the thread open");
-    const after = await ok(B, "get_comments", { markRead: true });
+    const after = (await ok(B, "comments", { action: "list", markRead: true })).comments;
     assert.equal(after.find((c) => c.id === thread.id).status, "read", "markRead: true bumps open threads to read");
 
     // status: string[] — multi-select (open + replied) returns both in one call.
-    await ok(B, "reply_to_comment", { id: thread.id, text: "Again" });
-    const multi = await ok(B, "get_comments", { status: ["open", "replied"] });
+    await ok(B, "comments", { action: "reply",  id: thread.id, text: "Again" });
+    const multi = (await ok(B, "comments", { action: "list", status: ["open", "replied"] })).comments;
     assert.ok(multi.some((c) => c.id === thread.id), "multi-select status matches replied threads");
 
     // summaryOnly: per-thread metadata, no message bodies — readAt is still untouched.
-    const sumOnly = await ok(B, "get_comments", { summaryOnly: true });
+    const sumOnly = (await ok(B, "comments", { action: "list", summaryOnly: true })).comments;
     const sum = sumOnly.find((c) => c.id === thread.id);
     assert.ok(sum, "summaryOnly returns the thread");
     assert.ok(!("messages" in sum), "summaryOnly omits message bodies");
     assert.ok(typeof sum.unread === "boolean", "summaryOnly includes an unread flag");
     assert.equal(typeof sum.lastMessageAt, "string", "summaryOnly includes lastMessageAt");
-    const afterSum = await ok(B, "get_comments", {});
+    const afterSum = (await ok(B, "comments", { action: "list" })).comments;
     assert.equal(afterSum.find((c) => c.id === thread.id).status, "replied", "summaryOnly does not touch readAt");
 
     await ok(B, "update_styles", { updates: [{ nodeIds: [title], styles: { fontSize: 40 } }] });
-    const replied = await ok(B, "reply_to_comment", { id: thread.id, text: "Bumped to 40px" });
+    const replied = await ok(B, "comments", { action: "reply",  id: thread.id, text: "Bumped to 40px" });
     assert.equal(replied.status, "replied");
     const agentMsg = replied.messages.at(-1);
     assert.notEqual(agentMsg.author, "you");
     assert.ok(agentMsg.linkedStep?.historyId, "reply links the agent's last edit");
-    await fails(B, "reply_to_comment", { id: "ghost", text: "x" }, /not found/);
+    await fails(B, "comments", { action: "reply",  id: "ghost", text: "x" }, /not found/);
     // A private thread stays private even to an agent that knows its id: no reading it back, posting or resolving.
-    const leak = await fails(B, "reply_to_comment", { id: hidden.id, text: "x" }, /not found/);
+    const leak = await fails(B, "comments", { action: "reply",  id: hidden.id, text: "x" }, /not found/);
     assert.doesNotMatch(leak, /Private note/);
     const priv = (await (await fetch(`${B}/api/comments`)).json()).find((c) => c.id === hidden.id);
     assert.equal(priv.messages.length, 1, "no agent message was added");
@@ -728,72 +726,72 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const resolved = await (await fetch(`${B}/api/comments/${thread.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "resolved" }) })).json();
     assert.equal(resolved.status, "resolved");
 
-    const cp = await ok(B, "save_checkpoint", { name: "Before experiment" });
+    const cp = await ok(B, "checkpoints", { action: "save",  name: "Before experiment" });
     assert.ok(cp.id);
-    const list = await ok(B, "list_checkpoints");
-    assert.ok((Array.isArray(list) ? list : list.checkpoints).some((c) => c.id === cp.id && c.name === "Before experiment"));
+    const list = (await ok(B, "checkpoints", { action: "list" })).checkpoints;
+    assert.ok(list.some((c) => c.id === cp.id && c.name === "Before experiment"));
 
     // Filter knobs: limit caps, kind filters out auto checkpoints, since trims older ones.
-    const manualCp = await ok(B, "save_checkpoint", { name: "Manual one" });
-    const listWithKind = await ok(B, "list_checkpoints");
+    const manualCp = await ok(B, "checkpoints", { action: "save",  name: "Manual one" });
+    const listWithKind = (await ok(B, "checkpoints", { action: "list" })).checkpoints;
     const manualEntry = listWithKind.find((c) => c.id === manualCp.id);
     assert.equal(manualEntry.kind, "manual", "manual saves default to kind: manual");
-    const manualOnly = await ok(B, "list_checkpoints", { kind: "manual" });
+    const manualOnly = (await ok(B, "checkpoints", { action: "list", kind: "manual" })).checkpoints;
     assert.ok(manualOnly.every((c) => c.kind === "manual"), "kind filter drops non-matching checkpoints");
     assert.ok(manualOnly.some((c) => c.id === manualCp.id), "kind: manual includes the manual save");
-    const autoOnly = await ok(B, "list_checkpoints", { kind: "auto" });
+    const autoOnly = (await ok(B, "checkpoints", { action: "list", kind: "auto" })).checkpoints;
     assert.ok(autoOnly.every((c) => c.kind === "auto"), "kind: auto only returns auto checkpoints");
     assert.equal(autoOnly.some((c) => c.id === manualCp.id), false, "kind: auto excludes the manual save");
-    const capped = await ok(B, "list_checkpoints", { limit: 1 });
+    const capped = (await ok(B, "checkpoints", { action: "list", limit: 1 })).checkpoints;
     assert.equal(capped.length, 1, "limit caps the response");
-    const recent = await ok(B, "list_checkpoints", { since: new Date(Date.now() - 60_000).toISOString() });
+    const recent = (await ok(B, "checkpoints", { action: "list", since: new Date(Date.now() - 60_000).toISOString() })).checkpoints;
     assert.ok(recent.length >= 1, "since keeps only checkpoints newer than the cutoff");
 
     await ok(B, "update_node", { nodeId: title, name: "Experiment" });
-    await ok(B, "restore_checkpoint", { id: cp.id });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Title", "restore brings the layer back");
-    await ok(B, "undo");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Experiment", "restore is one undoable step");
-    await ok(B, "redo");
-    await fails(B, "restore_checkpoint", { id: "ghost" }, /not found/);
+    await ok(B, "checkpoints", { action: "restore",  id: cp.id });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [title] })).name, "Title", "restore brings the layer back");
+    await ok(B, "history", { action: "undo" });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [title] })).name, "Experiment", "restore is one undoable step");
+    await ok(B, "history", { action: "redo" });
+    await fails(B, "checkpoints", { action: "restore",  id: "ghost" }, /not found/);
 
-    const titled = await ok(B, "set_session_title", { text: "Tested comments" });
+    const titled = await ok(B, "agent_session", { action: "set_title",  text: "Tested comments" });
     assert.ok(JSON.stringify(titled).includes("Tested comments"));
   });
 
   await t.test("write_html replace mode swaps a layer in place", async () => {
-    const idx = (await ok(B, "get_children", { nodeId: section })).findIndex((k) => k.id === para);
+    const idx = (await ok(B, "inspect_nodes", { nodeId: section, include: ["children"] })).children.findIndex((k) => k.id === para);
     const res = await ok(B, "write_html", { mode: "replace", targetNodeId: para, html: `<p data-name="Replaced">New</p>` });
-    const kids = await ok(B, "get_children", { nodeId: section });
+    const kids = (await ok(B, "inspect_nodes", { nodeId: section, include: ["children"] })).children;
     assert.equal(kids[idx].id, res.created[0].id);
     assert.equal(kids.some((k) => k.id === para), false);
     para = res.created[0].id;
   });
 
   await t.test("get_jsx exports React and HTML", async () => {
-    const jsx = await ok(B, "get_jsx", { nodeId: board, format: "jsx" });
+    const jsx = await ok(B, "export", { nodeId: board, format: "jsx" });
     assert.match(jsx, /export function Desktop\(\)/);
     assert.match(jsx, /style=\{\{/);
     assert.doesNotMatch(jsx, /left:|top:/, "artboard world position is not exported");
-    const html = await ok(B, "get_jsx", { nodeId: board, format: "html" });
+    const html = await ok(B, "export", { nodeId: board, format: "html" });
     assert.match(html, new RegExp(`class="layer-${board}"`));
     assert.match(html, /<h1 class="layer-/);
     assert.doesNotMatch(html, /\{\s*\n\s*\}/, "no empty CSS rules");
     // An unstyled layer gets neither a rule nor a class.
-    const plain = (await ok(B, "create_node", { parentId: section, tag: "span", text: "plain" })).id;
-    const html2 = await ok(B, "get_jsx", { nodeId: section, format: "html" });
+    const plain = (await ok(B, "manage_nodes", { action: "create",  parentId: section, tag: "span", text: "plain" })).id;
+    const html2 = await ok(B, "export", { nodeId: section, format: "html" });
     assert.match(html2, /<span>plain<\/span>/);
     assert.doesNotMatch(html2, new RegExp(`layer-${plain}`));
-    await ok(B, "delete_nodes", { nodeIds: [plain] });
-    const page = await ok(B, "get_jsx", {});
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [plain] });
+    const page = await ok(B, "export", {});
     assert.match(page, /export function Desktop\(\)/);
     assert.match(page, /export function Mobile\(\)/);
   });
 
   await t.test("root CSS: shared variables, classes, states, @media and nesting drive every layer", async () => {
-    const emptyRoot = await ok(B, "get_root_css");
+    const emptyRoot = await ok(B, "root_css", { action: "get" });
     assert.deepEqual({ vars: emptyRoot.vars, classes: emptyRoot.classes, rules: emptyRoot.rules, definedClasses: emptyRoot.definedClasses, css: emptyRoot.css, usage: emptyRoot.usage, unusedClasses: emptyRoot.unusedClasses, unusedVars: emptyRoot.unusedVars }, { vars: {}, classes: {}, rules: [], definedClasses: [], css: "", usage: {}, unusedClasses: [], unusedVars: [] });
-    const set = await ok(B, "update_root_css", {
+    const set = await ok(B, "root_css", { action: "update", 
       css: `/* tokens */
         :root { --color-primary: #0000ff; --color-on-primary: #ffffff; --space-3: 12px; --radius: 12px; --font-ui: 'Geist', sans-serif; }
         .stat-card {
@@ -813,10 +811,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(set.varsCount, 5);
     assert.equal(set.rulesCount, 6);
     // verbose: true still returns the full list for callers that need every name.
-    const verbose = await ok(B, "update_root_css", { vars: { "--space-3": "13px" }, verbose: true });
+    const verbose = await ok(B, "root_css", { action: "update",  vars: { "--space-3": "13px" }, verbose: true });
     assert.deepEqual(verbose.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     assert.deepEqual(set.warnings, []);
-    const got0 = await ok(B, "get_root_css");
+    const got0 = await ok(B, "root_css", { action: "get" });
     assert.equal(got0.classes["stat-card"].borderRadius, "var(--radius)", "kebab-case becomes camelCase");
     assert.equal(got0.classes["muted-text"].WebkitLineClamp, "2");
     assert.deepEqual(got0.rules.map((r) => r.selector), [".stat-card:hover", ".stat-card .stat-value", ".stat-card", ".stat-card .stat-value"]);
@@ -824,23 +822,23 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.match(got0.css, /^\.stat-card \{\n {2}padding: var\(--space-3\);[\s\S]*\n {2}&:hover \{\n {4}background: #000080;/m, "nested text comes back");
     assert.deepEqual(got0.unusedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     // vars/classes patches merge; null removes (including quoted keys).
-    const merged = await ok(B, "update_root_css", {
+    const merged = await ok(B, "root_css", { action: "update", 
       vars: { "--space-3": "14px", "--unused": "1px", "\"--nf-border\"": "1px solid #333" },
       classes: { pill: { borderRadius: 999 }, "nf-mobile-btn-list": { gap: 8 } },
     });
     assert.ok(merged.updatedVars.includes("--space-3") && merged.addedVars.includes("--unused"));
     assert.ok(merged.addedClasses.includes("pill") && merged.addedClasses.includes("nf-mobile-btn-list"));
-    const gotMerged = await ok(B, "get_root_css");
+    const gotMerged = await ok(B, "root_css", { action: "get" });
     assert.equal(gotMerged.vars["--space-3"], "14px");
     assert.equal(gotMerged.vars["--nf-border"], "1px solid #333");
     assert.equal(gotMerged.classes.pill.borderRadius, "999px", "numbers become px like inline styles");
-    const removed = await ok(B, "update_root_css", {
+    const removed = await ok(B, "root_css", { action: "update", 
       vars: { "--unused": null, "--space-3": "12px", "--nf-border": null },
       classes: { pill: null, "\"nf-mobile-btn-list\"": null },
     });
     assert.deepEqual(removed.removedVars.sort(), ["--nf-border", "--unused"]);
     assert.deepEqual(removed.removedClasses.sort(), ["nf-mobile-btn-list", "pill"]);
-    const afterRemove = await ok(B, "get_root_css");
+    const afterRemove = await ok(B, "root_css", { action: "get" });
     assert.equal(afterRemove.classes.pill, undefined);
     assert.equal(afterRemove.classes["nf-mobile-btn-list"], undefined);
     assert.equal(afterRemove.vars["--nf-border"], undefined);
@@ -850,15 +848,15 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.match(await ok(B, "get_guide"), /## Root CSS[\s\S]*&:hover[\s\S]*@media/);
 
     // Bad root CSS fails clearly and changes nothing.
-    const before = (await ok(B, "get_root_css")).css;
-    await fails(B, "update_root_css", { css: "#hero { color: red; }" }, /ids and attribute selectors/);
-    await fails(B, "update_root_css", { css: "@supports (display: grid) { .x { color: red; } }" }, /@supports isn't supported/);
-    await fails(B, "update_root_css", { css: ":root { color: red; }" }, /only holds variables/);
-    await fails(B, "update_root_css", { css: ".x { color: red;" }, /Missing "\}"/);
-    await fails(B, "update_root_css", { vars: { primary: "#000" } }, /--color-primary/);
-    await fails(B, "update_root_css", { vars: { "--x": "red; } body { display: none" } }, /Unsafe value/);
-    await fails(B, "update_root_css", { classes: { "1bad": { color: "red" } } }, /start with a letter/);
-    assert.equal((await ok(B, "get_root_css")).css, before);
+    const before = (await ok(B, "root_css", { action: "get" })).css;
+    await fails(B, "root_css", { action: "update",  css: "#hero { color: red; }" }, /ids and attribute selectors/);
+    await fails(B, "root_css", { action: "update",  css: "@supports (display: grid) { .x { color: red; } }" }, /@supports isn't supported/);
+    await fails(B, "root_css", { action: "update",  css: ":root { color: red; }" }, /only holds variables/);
+    await fails(B, "root_css", { action: "update",  css: ".x { color: red;" }, /Missing "\}"/);
+    await fails(B, "root_css", { action: "update",  vars: { primary: "#000" } }, /--color-primary/);
+    await fails(B, "root_css", { action: "update",  vars: { "--x": "red; } body { display: none" } }, /Unsafe value/);
+    await fails(B, "root_css", { action: "update",  classes: { "1bad": { color: "red" } } }, /start with a letter/);
+    assert.equal((await ok(B, "root_css", { action: "get" })).css, before);
 
     // Layers use the classes and variables; their own styles only hold overrides.
     const res = await ok(B, "write_html", {
@@ -868,10 +866,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
              <p data-name="Note" class="muted-text" style="color: #0000FF; margin: var(--nope)">Note</p>`,
     });
     const [one, two, note] = res.created.map((c) => c.id);
-    const value = (await ok(B, "get_children", { nodeId: one }))[0].id;
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [one] })).classes, ["stat-card"]);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [value] })).classes, ["stat-value"], "a class used only in a nested rule is defined");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [two] })).classes, ["stat-card"], "an undefined class is dropped");
+    const value = (await ok(B, "inspect_nodes", { nodeId: one, include: ["children"] })).children[0].id;
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [one] })).classes, ["stat-card"]);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [value] })).classes, ["stat-value"], "a class used only in a nested rule is defined");
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [two] })).classes, ["stat-card"], "an undefined class is dropped");
     assert.ok(res.warnings.some((w) => /\.ghost-class isn't in the root CSS/.test(w)), res.warnings.join("\n"));
     assert.ok(res.warnings.some((w) => /#0000FF is the root variable --color-primary; use var\(--color-primary\)/.test(w)), "raw value that duplicates a variable is flagged");
     assert.ok(res.warnings.some((w) => /var\(--nope\) isn't defined/.test(w)), "unknown variable is flagged");
@@ -881,78 +879,78 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.deepEqual(await ok(B, "update_styles", { updates: [{ nodeIds: [note], styles: { padding: "var(--space-3)", color: "var(--color-primary)", margin: null } }] }).then((r) => ({ updated: r.updated })), { updated: 1 });
 
     // Strict tools reject classes that don't exist.
-    await fails(B, "create_node", { parentId: section, classes: ["nope"] }, /\.nope isn't defined in the root CSS/);
+    await fails(B, "manage_nodes", { action: "create",  parentId: section, classes: ["nope"] }, /\.nope isn't defined in the root CSS/);
     await fails(B, "update_node", { nodeId: one, classes: ["Bad Name"] }, /start with a letter/);
-    const extra = await ok(B, "create_node", { parentId: section, tag: "span", text: "Extra", classes: ["muted-text"] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [extra.id] })).classes, ["muted-text"]);
-    assert.equal((await ok(B, "get_root_css")).usage["muted-text"], 2);
+    const extra = await ok(B, "manage_nodes", { action: "create",  parentId: section, tag: "span", text: "Extra", classes: ["muted-text"] });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [extra.id] })).classes, ["muted-text"]);
+    assert.equal((await ok(B, "root_css", { action: "get" })).usage["muted-text"], 2);
     // Compact & scoped get_root_css (include, classes, format).
-    const filtered = await ok(B, "get_root_css", { include: ["vars", "usage", "unused"] });
+    const filtered = await ok(B, "root_css", { action: "get",  include: ["vars", "usage", "unused"] });
     assert.deepEqual(Object.keys(filtered).sort(), ["unusedClasses", "unusedVars", "usage", "vars"]);
-    const scoped = await ok(B, "get_root_css", { classes: ["muted-text"], include: ["vars", "css"] });
+    const scoped = await ok(B, "root_css", { action: "get",  classes: ["muted-text"], include: ["vars", "css"] });
     assert.deepEqual(Object.keys(scoped.vars), ["--font-ui"], "only variables referenced by scoped class");
     assert.match(scoped.css, /\.muted-text/);
     assert.doesNotMatch(scoped.css, /\.stat-card/);
-    const summaryCss = await ok(B, "get_root_css", { format: "summary" });
+    const summaryCss = await ok(B, "root_css", { action: "get",  format: "summary" });
     assert.equal(summaryCss.css, undefined);
     assert.equal(summaryCss.varsCount, 5);
     assert.deepEqual(summaryCss.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     // "names" is the truly compact form: counts + name lists only, no per-class usage map.
-    const namesOnly = await ok(B, "get_root_css", { format: "names" });
+    const namesOnly = await ok(B, "root_css", { action: "get",  format: "names" });
     assert.equal(namesOnly.usage, undefined, "format: names omits the per-class usage map");
     assert.equal(namesOnly.css, undefined);
     assert.equal(namesOnly.varsCount, 5);
     assert.deepEqual(namesOnly.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     assert.equal(typeof namesOnly.classesCount, "number");
-    const cssOnly = await ok(B, "get_root_css", { classes: ["stat-card"], format: "css" });
+    const cssOnly = await ok(B, "root_css", { action: "get",  classes: ["stat-card"], format: "css" });
     assert.deepEqual(Object.keys(cssOnly).sort(), ["css", "definedClasses", "rulesCount", "varsCount"]);
     assert.match(cssOnly.css, /\.stat-card/);
     await ok(B, "update_node", { nodeId: extra.id, classes: [] });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [extra.id] })).classes, undefined, "[] clears the list");
-    await ok(B, "delete_nodes", { nodeIds: [extra.id] });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [extra.id] })).classes, undefined, "[] clears the list");
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [extra.id] });
 
     // Screenshots/computed styles use the same cascade: base class → layer's own styles → states/@media/nested on top.
     // The renderer's viewport is the artboard (800px wide), so the (max-width: 900px) breakpoint applies.
     if (browser) {
-      const c = await ok(B, "get_computed_styles", { nodeIds: [one, two, note, value], properties: ["padding-top", "background-color", "border-top-left-radius", "gap", "color", "font-size"] });
+      const c = await ok(B, "inspect_nodes", { nodeIds: [one, two, note, value], include: ["computedStyles"], properties: ["padding-top", "background-color", "border-top-left-radius", "gap", "color", "font-size"] });
       assert.equal(c[one].styles["background-color"], "rgb(0, 0, 255)");
       assert.equal(c[one].styles["padding-top"], "20px", "@media applies at the artboard's width");
       assert.equal(c[value].styles["font-size"], "18px", "nested rule inside @media");
       assert.equal(c[one].styles["border-top-left-radius"], "12px");
       assert.equal(c[one].styles.gap, "4px", "the layer's own override applies on top of its class");
       assert.equal(c[note].styles.color, "rgb(0, 0, 255)");
-      await ok(B, "update_root_css", { vars: { "--color-primary": "#00aa00" } });
-      const after = await ok(B, "get_computed_styles", { nodeIds: [one, two, note], properties: ["background-color", "color"] });
+      await ok(B, "root_css", { action: "update",  vars: { "--color-primary": "#00aa00" } });
+      const after = await ok(B, "inspect_nodes", { nodeIds: [one, two, note], include: ["computedStyles"], properties: ["background-color", "color"] });
       assert.equal(after[one].styles["background-color"], "rgb(0, 170, 0)", "one variable edit restyles every layer");
       assert.equal(after[two].styles["background-color"], "rgb(0, 170, 0)");
       assert.equal(after[note].styles.color, "rgb(0, 170, 0)");
-      await ok(B, "update_root_css", { vars: { "--color-primary": "#0000ff" } });
+      await ok(B, "root_css", { action: "update",  vars: { "--color-primary": "#0000ff" } });
     }
 
     // The copy-code snippet carries only the root CSS it uses, in cascade order.
-    const snippet = await ok(B, "get_jsx", { nodeId: one, format: "html" });
+    const snippet = await ok(B, "export", { nodeId: one, format: "html" });
     assert.match(snippet, /--color-primary: #0000ff;/);
     assert.doesNotMatch(snippet, /--font-ui|\.muted-text/, "unused variables and classes are left out");
     const pos = (re) => snippet.search(re);
     assert.ok(pos(/\.stat-card \{/) < pos(new RegExp(`\\.layer-${one} \\{`)) && pos(new RegExp(`\\.layer-${one} \\{`)) < pos(/\.stat-card:hover \{/), "base → own → states");
     assert.match(snippet, /@media \(max-width: 900px\) \{\n {2}\.stat-card \{\n {4}padding: 20px;/, "exports are plain, un-nested CSS");
     assert.match(snippet, new RegExp(`<div class="stat-card layer-${one}">`));
-    const jsx = await ok(B, "get_jsx", { nodeId: one, format: "jsx" });
+    const jsx = await ok(B, "export", { nodeId: one, format: "jsx" });
     assert.match(jsx, /Root CSS used by these components[\s\S]*\.stat-card \{[\s\S]*&:hover/);
     assert.match(jsx, /className="stat-card" style=\{\{ gap: "4px" \}\}/);
 
     // Undo puts the root CSS back too.
-    await ok(B, "update_root_css", { vars: { "--radius": "20px" } });
-    await ok(B, "undo");
-    assert.equal((await ok(B, "get_root_css")).vars["--radius"], "12px");
-    await ok(B, "redo");
-    await ok(B, "update_root_css", { vars: { "--radius": "12px" } });
+    await ok(B, "root_css", { action: "update",  vars: { "--radius": "20px" } });
+    await ok(B, "history", { action: "undo" });
+    assert.equal((await ok(B, "root_css", { action: "get" })).vars["--radius"], "12px");
+    await ok(B, "history", { action: "redo" });
+    await ok(B, "root_css", { action: "update",  vars: { "--radius": "12px" } });
 
     // Removing a class takes it off every layer, in the same undo step.
-    await ok(B, "update_root_css", { classes: { "muted-text": null } });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [note] })).classes, undefined);
-    await ok(B, "undo");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [note] })).classes, ["muted-text"], "undo restores the class and its use");
+    await ok(B, "root_css", { action: "update",  classes: { "muted-text": null } });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [note] })).classes, undefined);
+    await ok(B, "history", { action: "undo" });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [note] })).classes, ["muted-text"], "undo restores the class and its use");
     sharedIds = [one, two, note];
   });
 
@@ -995,24 +993,24 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.match(jsx, /^import "\.\.\/tokens\.css";\nimport "\.\.\/components\.css";/);
     assert.match(jsx, /className="stat-card">\{"Two"\}/);
     assert.doesNotMatch(jsx, /style=\{\{/);
-    await ok(B, "delete_nodes", { nodeIds: sharedIds });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: sharedIds });
   });
 
   await t.test("root CSS P0: replace flushes to disk, @media merges, pruneUnused + undo", async () => {
-    const prev = await ok(B, "get_root_css");
-    await ok(B, "update_root_css", { css: ":root { --dead-only: #123456; } .dead-class { color: var(--dead-only); }" });
-    const beforePrune = await ok(B, "get_root_css");
+    const prev = await ok(B, "root_css", { action: "get" });
+    await ok(B, "root_css", { action: "update",  css: ":root { --dead-only: #123456; } .dead-class { color: var(--dead-only); }" });
+    const beforePrune = await ok(B, "root_css", { action: "get" });
     assert.ok(beforePrune.unusedClasses.includes("dead-class"));
     assert.ok(beforePrune.unusedVars.includes("--dead-only"));
 
-    const pruned = await ok(B, "update_root_css", { pruneUnused: true });
+    const pruned = await ok(B, "root_css", { action: "update",  pruneUnused: true });
     assert.ok(pruned.removedClasses.includes("dead-class"));
     assert.ok(pruned.removedVars.includes("--dead-only"));
-    assert.equal((await ok(B, "get_root_css")).classes["dead-class"], undefined);
-    await ok(B, "undo");
-    assert.ok((await ok(B, "get_root_css")).classes["dead-class"], "undo restores pruned CSS");
+    assert.equal((await ok(B, "root_css", { action: "get" })).classes["dead-class"], undefined);
+    await ok(B, "history", { action: "undo" });
+    assert.ok((await ok(B, "root_css", { action: "get" })).classes["dead-class"], "undo restores pruned CSS");
 
-    const rep = await ok(B, "update_root_css", {
+    const rep = await ok(B, "root_css", { action: "update", 
       replace: true,
       css: ":root { --nf-red: #e50914; } .nf-hero { color: var(--nf-red); @media (max-width:640px) { padding: 8px; } } @media ( max-width : 640px ) { .nf-hero { gap: 4px; } }",
     });
@@ -1022,43 +1020,43 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(onDisk.rules.filter((r) => r.selector === ".nf-hero" && r.media).length, 1, "@media rules merge canonically");
 
     const created = await ok(B, "write_html", { parentId: board, html: `<div class="nf-hero">Hero</div>` });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [created.created[0].id] })).classes, ["nf-hero"]);
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [created.created[0].id] })).classes, ["nf-hero"]);
     assert.equal((created.warnings || []).some((w) => /nf-hero/.test(w)), false);
-    await ok(B, "delete_nodes", { nodeIds: [created.created[0].id] });
-    await ok(B, "update_root_css", { replace: true, css: prev.css });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [created.created[0].id] });
+    await ok(B, "root_css", { action: "update",  replace: true, css: prev.css });
   });
 
   await t.test("cross-project design system: import_root_css, W3C tokens.json, and expanded linter", async () => {
-    const kit = await ok(B, "create_project", { name: "UI Kit", open: false });
-    const target = await ok(B, "create_project", { name: "Consumer" });
-    await ok(B, "open_project", { projectId: kit.id });
-    await ok(B, "update_root_css", {
+    const kit = await ok(B, "projects", { action: "create",  name: "UI Kit", open: false });
+    const target = await ok(B, "projects", { action: "create",  name: "Consumer" });
+    await ok(B, "projects", { action: "open",  projectId: kit.id });
+    await ok(B, "root_css", { action: "update", 
       css: `:root { --color-brand: #0000ff; --space-4: 16px; --radius-lg: 12px; --font-size-body: 15px; --unused-var: 99px; }
         .kit-btn { padding: var(--space-4); border-radius: var(--radius-lg); color: var(--color-brand); @media (max-width: 640px) { padding: 8px; } }
         .kit-badge { font-size: var(--font-size-body); }`,
     });
-    const tokensJson = await ok(B, "design_tokens");
+    const tokensJson = await ok(B, "root_css", { action: "export_tokens" });
     assert.equal(tokensJson.color.brand.$value, "#0000ff");
     assert.equal(tokensJson.space["4"].$value, "16px");
     const restTokens = await (await fetch(`${B}/api/tokens?project=${kit.id}`)).json();
     assert.equal(restTokens.radius.lg.$value, "12px");
 
-    await ok(B, "open_project", { projectId: target.id });
+    await ok(B, "projects", { action: "open",  projectId: target.id });
     // Scoped import pulls only .kit-btn and its referenced vars (excluding --unused-var and .kit-badge)
-    const scoped = await ok(B, "import_root_css", { sourceProjectId: kit.id, classes: ["kit-btn"], verbose: true });
+    const scoped = await ok(B, "root_css", { action: "import",  sourceProjectId: kit.id, classes: ["kit-btn"], verbose: true });
     assert.deepEqual(scoped.definedClasses, ["kit-btn"]);
     assert.ok(scoped.addedVars.includes("--color-brand") && !scoped.addedVars.includes("--unused-var"));
-    assert.ok((await ok(B, "get_root_css")).vars["--color-brand"]);
+    assert.ok((await ok(B, "root_css", { action: "get" })).vars["--color-brand"]);
 
     // Merge import brings the rest
-    const merged = await ok(B, "import_root_css", { sourceProjectId: kit.id, mode: "merge", verbose: true });
+    const merged = await ok(B, "root_css", { action: "import",  sourceProjectId: kit.id, mode: "merge", verbose: true });
     assert.deepEqual(merged.definedClasses.sort(), ["kit-badge", "kit-btn"]);
     assert.ok(merged.addedVars.includes("--font-size-body"));
-    assert.equal((await ok(B, "get_root_css")).vars["--font-size-body"], "15px");
+    assert.equal((await ok(B, "root_css", { action: "get" })).vars["--font-size-body"], "15px");
 
     // Import W3C Design Tokens via MCP in replace mode (preserves classes, swaps vars)
-    const impTok = await ok(B, "design_tokens", {
-      action: "import",
+    const impTok = await ok(B, "root_css", {
+      action: "import_tokens",
       mode: "replace",
       verbose: true,
       tokens: {
@@ -1070,7 +1068,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     });
     assert.equal(impTok.imported, 4);
     assert.ok(impTok.removedVars.includes("--unused-var"), "replace removes old tokens");
-    assert.equal((await ok(B, "get_root_css")).vars["--unused-var"], undefined, "replace removes old tokens");
+    assert.equal((await ok(B, "root_css", { action: "get" })).vars["--unused-var"], undefined, "replace removes old tokens");
     assert.deepEqual(impTok.definedClasses.sort(), ["kit-badge", "kit-btn"], "classes are preserved");
 
     // Expanded design system linter warns on spacing, radii, font sizes, and colors
@@ -1089,13 +1087,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(quiet.updated, 1, "lint: false suppresses design system scale warnings");
     assert.ok(quiet.historyId, "update_styles still returns a historyId when lint: false");
 
-    await ok(B, "open_project", { projectId });
-    await ok(B, "delete_project", { projectId: target.id });
-    await ok(B, "delete_project", { projectId: kit.id });
+    await ok(B, "projects", { action: "open",  projectId });
+    await ok(B, "projects", { action: "delete",  projectId: target.id });
+    await ok(B, "projects", { action: "delete",  projectId: kit.id });
   });
 
   await t.test("icon registry: register_icons, list_icons, delete_icon, and <icon /> expansion", async () => {
-    const reg = await ok(B, "register_icons", {
+    const reg = await ok(B, "icons", { action: "register", 
       icons: [
         { name: "nf-n", svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M4 2V22M20 2V22" stroke="#e50914" stroke-width="4"/></svg>' },
         { name: "dot", svg: '<svg viewBox="0 0 8 8" width="8" height="8"><circle cx="4" cy="4" r="3" fill="#ffffff"/></svg>' },
@@ -1103,9 +1101,9 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     });
     assert.deepEqual(reg.registered, ["nf-n", "dot"]);
     assert.equal(reg.total, 2);
-    const list = await ok(B, "list_icons");
+    const list = (await ok(B, "icons", { action: "list" })).icons;
     assert.deepEqual(list.map((i) => i.name), ["dot", "nf-n"]);
-    await fails(B, "register_icons", { name: "evil", svg: '<svg><script>alert(1)</script><path d="M0 0"/></svg>' }, /unsafe/i);
+    await fails(B, "icons", { action: "register",  name: "evil", svg: '<svg><script>alert(1)</script><path d="M0 0"/></svg>' }, /unsafe/i);
 
     const wRes = await ok(B, "write_html", {
       parentId: section,
@@ -1113,17 +1111,17 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     });
     assert.ok(wRes.warnings.some((w) => /ghost.*isn't registered/.test(w)), wRes.warnings.join("\n"));
     const rowId = wRes.created[0].id;
-    const kids = await ok(B, "get_children", { nodeId: rowId });
+    const kids = (await ok(B, "inspect_nodes", { nodeId: rowId, include: ["children"] })).children;
     assert.deepEqual(kids.map((k) => k.tag), ["svg", "svg", "span"]);
 
-    const htmlOut = await ok(B, "get_jsx", { nodeId: rowId, format: "html" });
+    const htmlOut = await ok(B, "export", { nodeId: rowId, format: "html" });
     assert.equal((htmlOut.match(/<symbol /g) || []).length, 1, "repeated <icon> instances deduplicate into one <symbol>");
     assert.equal((htmlOut.match(/<use href="#icon-1"\/>/g) || []).length, 2);
 
-    assert.deepEqual(await ok(B, "delete_icon", { name: "dot" }).then((r) => ({ deleted: r.deleted, total: r.total })), { deleted: "dot", total: 1 });
-    await ok(B, "undo");
-    assert.equal((await ok(B, "list_icons")).length, 2, "delete_icon is undoable");
-    await ok(B, "delete_nodes", { nodeIds: [rowId] });
+    assert.deepEqual(await ok(B, "icons", { action: "delete",  name: "dot" }).then((r) => ({ deleted: r.deleted, total: r.total })), { deleted: "dot", total: 1 });
+    await ok(B, "history", { action: "undo" });
+    assert.equal((await ok(B, "icons", { action: "list" })).icons.length, 2, "delete_icon is undoable");
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [rowId] });
   });
 
   await t.test("semantic HTML attributes round-trip: write_html, update_nodes_matching, get_jsx", async () => {
@@ -1133,19 +1131,19 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     });
     assert.ok(!res.warnings?.some((w) => /Attribute ".*" is not supported/.test(w)), (res.warnings || []).join("\n"));
     const row = res.created[0].id;
-    const [btn, link] = await ok(B, "get_children", { nodeId: row });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [btn.id] })).attrs, { type: "button", role: "switch", "aria-label": "Dark mode", "aria-pressed": "false" });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [link.id] })).attrs.rel, "noopener noreferrer");
+    const [btn, link] = (await ok(B, "inspect_nodes", { nodeId: row, include: ["children"] })).children;
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [btn.id] })).attrs, { type: "button", role: "switch", "aria-label": "Dark mode", "aria-pressed": "false" });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [link.id] })).attrs.rel, "noopener noreferrer");
 
-    await ok(B, "update_nodes_matching", { artboardIds: [board], tag: "button", query: "Attr Btn", attrs: { type: "submit" } });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [btn.id] })).attrs.type, "submit");
-    await fails(B, "update_nodes_matching", { artboardIds: [board], tag: "button", query: "Attr Btn", attrs: { onclick: "x()" } }, /not supported/);
+    await ok(B, "manage_nodes", { action: "update_matching",  artboardIds: [board], tag: "button", query: "Attr Btn", attrs: { type: "submit" } });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [btn.id] })).attrs.type, "submit");
+    await fails(B, "manage_nodes", { action: "update_matching",  artboardIds: [board], tag: "button", query: "Attr Btn", attrs: { onclick: "x()" } }, /not supported/);
 
-    const html = await ok(B, "get_jsx", { nodeId: row, format: "html" });
+    const html = await ok(B, "export", { nodeId: row, format: "html" });
     assert.match(html, /<button[^>]* type="submit" role="switch" aria-label="Dark mode" aria-pressed="false">/);
-    const jsx = await ok(B, "get_jsx", { nodeId: row, format: "jsx" });
+    const jsx = await ok(B, "export", { nodeId: row, format: "jsx" });
     assert.match(jsx, /aria-label="Dark mode"/);
-    await ok(B, "delete_nodes", { nodeIds: [row] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [row] });
   });
 
   await t.test("tabindex, aria-label without data-name, and warned drops of unsafe attributes", async () => {
@@ -1157,80 +1155,80 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     });
     const warnings = res.warnings || [];
     const row = res.created[0].id;
-    const [named, focusable, unsafe, big] = await ok(B, "get_children", { nodeId: row });
+    const [named, focusable, unsafe, big] = (await ok(B, "inspect_nodes", { nodeId: row, include: ["children"] })).children;
 
     // aria-label names the layer AND stays an attribute; tabindex is allowed.
     assert.equal(named.name, "Close dialog");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [named.id] })).attrs, { "aria-label": "Close dialog", tabindex: "0" });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [focusable.id] })).attrs, { tabindex: "-1" });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [named.id] })).attrs, { "aria-label": "Close dialog", tabindex: "0" });
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [focusable.id] })).attrs, { tabindex: "-1" });
     assert.ok(!warnings.some((w) => /tabindex" is not supported/.test(w)), warnings.join("\n"));
 
     // A rejected aria-label leaves no markup in the layer name, and every dropped attribute is warned about.
     assert.doesNotMatch(unsafe.name, /[<>]/);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [unsafe.id] })).attrs || {}, {});
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [unsafe.id] })).attrs || {}, {});
     assert.ok(warnings.some((w) => /Unsafe value for aria-label/.test(w)), warnings.join("\n"));
     assert.ok(warnings.some((w) => /"onclick" isn't allowed; dropped/.test(w)), warnings.join("\n"));
     assert.ok(warnings.some((w) => /"onmouseover" isn't allowed; dropped/.test(w)), warnings.join("\n"));
     assert.ok(warnings.some((w) => /Unsafe value for tabindex/.test(w)), warnings.join("\n"));
-    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [big.id] })).attrs || {}, {});
+    assert.deepEqual((await ok(B, "inspect_nodes", { nodeIds: [big.id] })).attrs || {}, {});
 
-    const jsx = await ok(B, "get_jsx", { nodeId: row, format: "jsx" });
+    const jsx = await ok(B, "export", { nodeId: row, format: "jsx" });
     assert.match(jsx, /<button aria-label="Close dialog" tabIndex="0">/);
-    const html = await ok(B, "get_jsx", { nodeId: row, format: "html" });
+    const html = await ok(B, "export", { nodeId: row, format: "html" });
     assert.match(html, /<button[^>]* aria-label="Close dialog" tabindex="0">/);
-    await ok(B, "delete_nodes", { nodeIds: [row] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [row] });
   });
 
   await t.test("string params with quotes or JSON-looking content arrive as strings (bugs.md #5 regression)", async () => {
     const svg = `<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="20" stroke="#0000ff" stroke-width="4"/></svg>`;
-    const reg = await ok(B, "register_icons", { name: "q-ring", svg });
+    const reg = await ok(B, "icons", { action: "register",  name: "q-ring", svg });
     assert.deepEqual(reg.registered, ["q-ring"]);
 
     const res = await ok(B, "write_html", { parentId: section, html: `<div data-name='Quote Row' style="gap: 4px">${svg}<p>{"a":1}</p><p>[1, "two"]</p><p>it's "quoted"</p></div>` });
     const row = res.created[0].id;
-    const kids = await ok(B, "get_children", { nodeId: row });
+    const kids = (await ok(B, "inspect_nodes", { nodeId: row, include: ["children"] })).children;
     assert.deepEqual(kids.map((k) => k.tag), ["svg", "p", "p", "p"]);
     assert.deepEqual(kids.slice(1).map((k) => k.text), ['{"a":1}', '[1, "two"]', `it's "quoted"`]);
 
-    const css = await ok(B, "update_root_css", { css: `.quote-test { font-family: "Geist", 'Geist Mono', sans-serif; }` });
+    const css = await ok(B, "root_css", { action: "update",  css: `.quote-test { font-family: "Geist", 'Geist Mono', sans-serif; }` });
     assert.ok(css.addedClasses.includes("quote-test"), JSON.stringify(css));
     assert.equal(typeof (await ok(B, "write_html", { parentId: row, html: '{"tag":"div"}' })), "object", "a JSON-looking html string is parsed as HTML text, not as an object");
 
-    await ok(B, "update_root_css", { classes: { "quote-test": null } });
-    await ok(B, "delete_icon", { name: "q-ring" });
-    await ok(B, "delete_nodes", { nodeIds: [row] });
+    await ok(B, "root_css", { action: "update",  classes: { "quote-test": null } });
+    await ok(B, "icons", { action: "delete",  name: "q-ring" });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [row] });
   });
 
   await t.test("components expand <icon /> in create_component and update_component (html + appendHtml)", async () => {
     const svgSlot = (slots) => slots.filter((s) => s.tag === "svg");
     const noIconTagWarning = (res) => assert.ok(!(res.warnings || []).some((w) => /Tag "icon" is not allowed/.test(w)), (res.warnings || []).join("\n"));
 
-    const created = await ok(B, "create_component", { name: "icon-card", html: '<div><icon name="nf-n" /><p data-slot="title">Title</p></div>' });
+    const created = await ok(B, "components", { action: "create",  name: "icon-card", html: '<div><icon name="nf-n" /><p data-slot="title">Title</p></div>' });
     noIconTagWarning(created);
     assert.equal(svgSlot(created.slots).length, 1, "the <icon> becomes the registered <svg>");
     assert.ok(!created.slots.some((s) => s.tag === "div" && s.name === "icon"));
 
-    const updated = await ok(B, "update_component", { component: "icon-card", html: '<div><icon name="dot" /><icon name="nf-n" /><p data-slot="title">Title</p></div>', verbose: true });
+    const updated = await ok(B, "components", { action: "update",  component: "icon-card", html: '<div><icon name="dot" /><icon name="nf-n" /><p data-slot="title">Title</p></div>', verbose: true });
     noIconTagWarning(updated);
     assert.equal(svgSlot(updated.slots).length, 2);
 
-    const appended = await ok(B, "update_component", { component: "icon-card", appendHtml: { html: '<icon name="dot" />' }, verbose: true });
+    const appended = await ok(B, "components", { action: "update",  component: "icon-card", appendHtml: { html: '<icon name="dot" />' }, verbose: true });
     noIconTagWarning(appended);
     assert.equal(svgSlot(appended.slots).length, 3);
 
-    const inst = await ok(B, "instantiate_component", { component: "icon-card", parentId: section });
-    const kids = await ok(B, "get_children", { nodeId: inst.id });
+    const inst = await ok(B, "components", { action: "instantiate",  component: "icon-card", parentId: section });
+    const kids = (await ok(B, "inspect_nodes", { nodeId: inst.id, include: ["children"] })).children;
     assert.deepEqual(kids.map((k) => k.tag), ["svg", "svg", "p", "svg"]);
-    const svgKids = await ok(B, "get_children", { nodeId: kids[1].id });
+    const svgKids = (await ok(B, "inspect_nodes", { nodeId: kids[1].id, include: ["children"] })).children;
     assert.ok(svgKids.length >= 1 && svgKids.every((k) => k.tag === "path"), "icon shapes are copied into the instance");
 
-    const ghost = await ok(B, "create_component", { name: "ghost-card", html: '<div><icon name="ghost" /><p>Hi</p></div>' });
+    const ghost = await ok(B, "components", { action: "create",  name: "ghost-card", html: '<div><icon name="ghost" /><p>Hi</p></div>' });
     assert.ok(ghost.warnings.some((w) => /ghost.*isn't registered/.test(w)), ghost.warnings.join("\n"));
-    await fails(B, "update_component", { component: "ghost-card", appendHtml: { html: '<icon name="ghost" />' } }, /isn't registered/);
+    await fails(B, "components", { action: "update",  component: "ghost-card", appendHtml: { html: '<icon name="ghost" />' } }, /isn't registered/);
 
-    await ok(B, "delete_nodes", { nodeIds: [inst.id] });
-    await ok(B, "delete_component", { component: "icon-card" });
-    await ok(B, "delete_component", { component: "ghost-card" });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [inst.id] });
+    await ok(B, "components", { action: "delete",  component: "icon-card" });
+    await ok(B, "components", { action: "delete",  component: "ghost-card" });
   });
 
   await t.test("preview: a screen opens as a live page sized to its artboard", async () => {
@@ -1261,25 +1259,25 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   await t.test("presence: edits mark nodes, finish_working_on_nodes clears them", async () => {
     await ok(B, "update_styles", { updates: [{ nodeIds: [title], styles: { color: "#ffffff" } }] });
     assert.ok((await ok(B, "get_basic_info")).agentWorkingOn.includes(title));
-    assert.deepEqual(await ok(B, "finish_working_on_nodes", { nodeIds: [title] }).then((r) => ({ ok: r.ok })), { ok: true });
+    assert.deepEqual(await ok(B, "agent_session", { action: "finish",  nodeIds: [title] }).then((r) => ({ ok: r.ok })), { ok: true });
     assert.equal((await ok(B, "get_basic_info")).agentWorkingOn.includes(title), false);
-    await ok(B, "finish_working_on_nodes");
+    await ok(B, "agent_session", { action: "finish" });
     assert.deepEqual((await ok(B, "get_basic_info")).agentWorkingOn, []);
   });
 
   await t.test("export_frames checks its destination before rendering", async () => {
-    await fails(B, "export_frames", { path: "relative/out.png" }, /path must be absolute/);
-    await fails(B, "export_frames", { path: path.join(srv.dataDir, "nope", "out.png") }, /folder .*nope does not exist/);
-    await fails(B, "export_frames", { path: path.join(srv.dataDir, "out.txt") }, /must end in \.png, \.zip or \.pdf/);
-    await fails(B, "export_frames", { format: "pdf", scale: 2 }, /scale applies to PNG only/);
-    await fails(B, "export_frames", { format: "svg" }, /format/);
-    await fails(B, "export_frames", { nodeIds: ["abc"], scope: "project" }, /scope "project" exports every artboard: leave out nodeIds/);
-    await fails(B, "export_frames", { scope: "site" }, /scope/);
+    await fails(B, "export", { path: "relative/out.png" }, /path must be absolute/);
+    await fails(B, "export", { path: path.join(srv.dataDir, "nope", "out.png") }, /folder .*nope does not exist/);
+    await fails(B, "export", { path: path.join(srv.dataDir, "out.txt") }, /must end in \.png, \.zip or \.pdf/);
+    await fails(B, "export", { format: "pdf", scale: 2 }, /scale applies to PNG only/);
+    await fails(B, "export", { format: "svg" }, /format/);
+    await fails(B, "export", { nodeIds: ["abc"], scope: "project" }, /scope "project" exports every artboard: leave out nodeId\/nodeIds/);
+    await fails(B, "export", { scope: "site" }, /scope/);
   });
 
   await t.test("export_frames saves PNGs and PDFs to disk", { skip: !browser && "no Chrome/Chromium available" }, async () => {
     // Default: DATA_DIR/exports/, named after the layer, numbered when taken; the url downloads the same export.
-    const png = await ok(B, "export_frames", { nodeIds: [section] });
+    const png = await ok(B, "export", { format: "png", nodeIds: [section] });
     assert.equal(png.path, path.join(srv.dataDir, "exports", "hero@2x.png"));
     assert.equal(png.type, "image/png");
     const bytes = await fs.readFile(png.path);
@@ -1287,24 +1285,24 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(bytes.readUInt32BE(16), 1600, "800 px wide at 2×");
     assert.equal(png.url, `${B}/api/export/png?ids=${section}&scale=2`);
     assert.equal((await fetch(png.url)).headers.get("content-type"), "image/png");
-    assert.equal((await ok(B, "export_frames", { nodeIds: [section] })).path, path.join(srv.dataDir, "exports", "hero@2x 2.png"));
+    assert.equal((await ok(B, "export", { format: "png", nodeIds: [section] })).path, path.join(srv.dataDir, "exports", "hero@2x 2.png"));
 
     // A file path: the extension must match, and an existing file is kept unless overwrite.
     const out = path.join(srv.dataDir, "screen.pdf");
-    await fails(B, "export_frames", { nodeIds: [section], path: path.join(srv.dataDir, "screen.png"), format: "pdf" }, /this export is a \.pdf file/);
-    const pdf = await ok(B, "export_frames", { nodeIds: [section], format: "pdf", path: out });
+    await fails(B, "export", { nodeIds: [section], path: path.join(srv.dataDir, "screen.png"), format: "pdf" }, /this export is a \.pdf file/);
+    const pdf = await ok(B, "export", { nodeIds: [section], format: "pdf", path: out });
     assert.equal(pdf.path, out);
     assert.match((await fs.readFile(out)).subarray(0, 5).toString(), /^%PDF-/);
-    await fails(B, "export_frames", { nodeIds: [section], format: "pdf", path: out }, /already exists: pass overwrite: true/);
-    assert.equal((await ok(B, "export_frames", { nodeIds: [section], format: "pdf", path: out, overwrite: true })).path, out);
+    await fails(B, "export", { nodeIds: [section], format: "pdf", path: out }, /already exists: pass overwrite: true/);
+    assert.equal((await ok(B, "export", { nodeIds: [section], format: "pdf", path: out, overwrite: true })).path, out);
 
     // A folder: the file goes inside under its default name.
     const dir = await fs.mkdtemp(path.join(srv.dataDir, "dl-"));
-    const one = await ok(B, "export_frames", { nodeIds: [section], scale: 1, path: dir });
+    const one = await ok(B, "export", { format: "png", nodeIds: [section], scale: 1, path: dir });
     assert.equal(one.path, path.join(dir, "hero.png"));
 
     // The whole project: one PDF of every page's artboards; the url asks for the same.
-    const all = await ok(B, "export_frames", { scope: "project", format: "pdf", path: dir });
+    const all = await ok(B, "export", { scope: "project", format: "pdf", path: dir });
     assert.match(all.url, /\/api\/export\/pdf\?scope=project$/);
     const pdf2 = (await fs.readFile(all.path)).toString("latin1");
     const st = await (await fetch(`${B}/api/state`)).json();
@@ -1320,7 +1318,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(Buffer.from(img.data, "base64").subarray(1, 4).toString(), "PNG");
     assert.match(shot.text, /Hero .* · 800×\d+px at scale 1/);
 
-    const computed = await ok(B, "get_computed_styles", { nodeIds: [section, title], properties: ["display", "gap", "background-color"] });
+    const computed = await ok(B, "inspect_nodes", { nodeIds: [section, title], include: ["computedStyles"], properties: ["display", "gap", "background-color"] });
     assert.deepEqual(computed[section].box, { x: 0, y: 0, width: 800, height: computed[section].box.height });
     assert.equal(computed[section].styles.display, "flex");
     assert.equal(computed[section].styles.gap, "16px");
@@ -1329,7 +1327,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // get_node_info stamps box.source so an agent can budget loop turns: "tab" is free (live editor answers),
     // "headless" means a Chrome load was paid. The source is one of those two when a box is returned at all.
-    const info = await ok(B, "get_node_info", { nodeIds: [section] });
+    const info = await ok(B, "inspect_nodes", { nodeIds: [section] });
     assert.ok(info.box, "section is measurable, so box is present");
     assert.ok(["tab", "headless"].includes(info.box.source), `box.source is one of the documented paths (got ${info.box.source})`);
 
@@ -1344,7 +1342,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(imgs.length, 2, "one PNG per requested viewport width");
     assert.match(caps[0].text, /@ 390px · 390×\d+px/);
     assert.match(caps[1].text, /@ 834px · 834×\d+px/);
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [board] })).styles.width, "800px", "saved artboard width unchanged");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [board] })).styles.width, "800px", "saved artboard width unchanged");
 
     const batchShots = await call(B, "get_screenshot", { nodeIds: [board, section], scale: 0.5, diagnostics: "off" });
     assert.equal(batchShots.isError, false, batchShots.text);
@@ -1425,7 +1423,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(!offTexts[0].startsWith("audit: "));
 
     await fails(B, "audit_artboard", { nodeIds: ["ghost"] }, /not found/);
-    await ok(B, "delete_nodes", { nodeIds: [cleanAb, sickAb] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [cleanAb, sickAb] });
   });
 
   await t.test("audit_artboard follows linked artboards and surfaces top-level truncation flags", { skip: !browser && "no Chrome/Chromium available" }, async () => {
@@ -1444,50 +1442,50 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // The pair names are enriched; per-artboard findings also carry the parent artboardId.
     assert.equal(linkedAudit.audits.every((a) => a.artboardId), true);
 
-    await ok(B, "delete_nodes", { nodeIds: [desktop] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [desktop] });
   });
 
   // ---------------------------------------------------------------- pages
   await t.test("pages: create, switch, update, delete", async () => {
     const info0 = await ok(B, "get_basic_info");
     const first = info0.page.id;
-    const page2 = await ok(B, "create_page", { name: "Second" });
+    const page2 = await ok(B, "pages", { action: "create",  name: "Second" });
     assert.equal((await ok(B, "get_basic_info")).page.id, page2.id, "create_page switches to it");
     assert.deepEqual((await ok(B, "get_basic_info")).artboards, []);
 
     const ab = await ok(B, "create_artboard", { name: "On page two" });
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [ab.id] })).pageId, page2.id);
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [ab.id] })).pageId, page2.id);
     assert.equal((await ok(B, "find_nodes", { query: "Title" })).nodes.some((n) => n.page === info0.page.name), true, "find_nodes searches all pages");
 
-    const upPage = await ok(B, "update_page", { pageId: page2.id, name: "Mobile flows", index: 0 });
+    const upPage = await ok(B, "pages", { action: "update",  pageId: page2.id, name: "Mobile flows", index: 0 });
     assert.equal(upPage.id, page2.id);
     assert.equal(upPage.name, "Mobile flows");
     assert.ok(upPage.historyId, "update_page returns a historyId");
     assert.equal((await ok(B, "get_basic_info")).pages[0].id, page2.id);
-    const swPage = await ok(B, "switch_page", { pageId: first });
+    const swPage = await ok(B, "pages", { action: "switch",  pageId: first });
     assert.equal(swPage.id, first);
     assert.equal(swPage.name, info0.page.name);
     assert.equal(swPage.historyId, null, "switch_page doesn't add a history step");
     assert.equal((await ok(B, "get_basic_info")).page.id, first);
 
-    await ok(B, "delete_page", { pageId: page2.id });
-    await fails(B, "get_node_info", { nodeIds: [ab.id] }, /not found/);
-    await fails(B, "delete_page", { pageId: first }, /at least one page/);
-    await fails(B, "switch_page", { pageId: "ghost" }, /not found/);
-    await ok(B, "undo");
+    await ok(B, "pages", { action: "delete",  pageId: page2.id });
+    await fails(B, "inspect_nodes", { nodeIds: [ab.id] }, /not found/);
+    await fails(B, "pages", { action: "delete",  pageId: first }, /at least one page/);
+    await fails(B, "pages", { action: "switch",  pageId: "ghost" }, /not found/);
+    await ok(B, "history", { action: "undo" });
     assert.equal((await ok(B, "get_basic_info")).pages.length, 2, "delete_page is undoable");
     assert.equal((await ok(B, "get_basic_info")).page.id, first, "undo keeps the current page");
-    await ok(B, "delete_page", { pageId: page2.id });
+    await ok(B, "pages", { action: "delete",  pageId: page2.id });
   });
 
   // ---------------------------------------------------------------- fonts
 
   await t.test("reusable components: create, instantiate, override, update propagation and undo", async () => {
-    await ok(B, "update_root_css", { css: ".nf-card { padding: 12px; } .nf-card-lg { border-radius: 16px; } .nf-badge { background: #0000ff; color: #fff; }" });
+    await ok(B, "root_css", { action: "update",  css: ".nf-card { padding: 12px; } .nf-card-lg { border-radius: 16px; } .nf-badge { background: #0000ff; color: #fff; }" });
     const mobileBoard = await ok(B, "create_artboard", { name: "Mobile", width: 390, height: 844 });
     const desktopBoard = await ok(B, "create_artboard", { name: "Desktop", width: 1280, height: 800 });
 
-    const created = await ok(B, "create_component", {
+    const created = await ok(B, "components", { action: "create", 
       name: "nf-card",
       html: `<div class="nf-card" data-name="Show Card"><img data-slot="poster" src="https://example.com/default.jpg" alt="Poster"><h3 data-slot="title">Default Show</h3></div>`,
     });
@@ -1495,7 +1493,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(created.slots.some((s) => s.slot === "poster") && created.slots.some((s) => s.slot === "title"));
 
     // Instantiate via MCP tool with slot overrides on Desktop
-    const inst1 = await ok(B, "instantiate_component", {
+    const inst1 = await ok(B, "components", { action: "instantiate", 
       component: "nf-card",
       parentId: desktopBoard.id,
       overrides: {
@@ -1511,19 +1509,19 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       html: `<div data-component="nf-card"><h3 data-slot="title">Dark</h3></div>`,
     });
     const inst2Id = wRes.created[0].id;
-    const inst1Children = await ok(B, "get_children", { nodeId: inst1.id });
-    const inst2Children = await ok(B, "get_children", { nodeId: inst2Id });
+    const inst1Children = (await ok(B, "inspect_nodes", { nodeId: inst1.id, include: ["children"] })).children;
+    const inst2Children = (await ok(B, "inspect_nodes", { nodeId: inst2Id, include: ["children"] })).children;
     const inst1TitleId = inst1Children[1].id;
     const inst2TitleId = inst2Children[1].id;
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1TitleId] })).text, "Stranger Things");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst2TitleId] })).text, "Dark");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1TitleId] })).text, "Stranger Things");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst2TitleId] })).text, "Dark");
 
     // Manual edit via update_node text tracks override too
     await ok(B, "update_node", { updates: [{ nodeId: inst2TitleId, text: "Dark (S3)" }] });
 
     // Duplicate an instance -> also stays linked
-    const [dupInst] = await ok(B, "duplicate_nodes", { nodeIds: [inst1.id] });
-    const nfCard = (await ok(B, "list_components")).find((c) => c.id === "nf-card");
+    const { nodes: [dupInst] } = await ok(B, "manage_nodes", { action: "duplicate", nodeIds: [inst1.id] });
+    const nfCard = (await ok(B, "components", { action: "list" })).components.find((c) => c.id === "nf-card");
     assert.equal(nfCard.instanceCount, 3);
     // instanceCountByPage groups instances by page so an agent answering "where is this component used?"
     // doesn't have to call find_nodes and dedupe by hand. All three instances are on the current page here.
@@ -1532,7 +1530,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((Object.values(nfCard.instanceCountByPage) as number[]).reduce((a, b) => a + b, 0), nfCard.instanceCount, "page counts sum to the total");
 
     // Master update propagates class, tag, and a newly appended badge slot across ALL 3 instances while preserving overrides!
-    const up = await ok(B, "update_component", {
+    const up = await ok(B, "components", { action: "update", 
       component: "nf-card",
       patch: { tag: "article", addClasses: ["nf-card-lg"] },
       appendHtml: { html: `<span data-slot="badge" class="nf-badge">TOP 10</span>` },
@@ -1540,59 +1538,59 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(up.updatedInstances, 3);
     assert.equal(up.createdNodes, 3);
 
-    const inst1Info = await ok(B, "get_node_info", { nodeIds: [inst1.id] });
+    const inst1Info = await ok(B, "inspect_nodes", { nodeIds: [inst1.id] });
     assert.equal(inst1Info.tag, "article");
     assert.deepEqual(inst1Info.classes, ["nf-card", "nf-card-lg"]);
     assert.equal(inst1Info.children.length, 3, "new badge slot added to instance");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1TitleId] })).text, "Stranger Things", "override preserved after master update");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1Children[0].id] })).attrs.src, "https://example.com/st.jpg", "poster override preserved");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst2TitleId] })).text, "Dark (S3)", "manual edit override preserved");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1TitleId] })).text, "Stranger Things", "override preserved after master update");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1Children[0].id] })).attrs.src, "https://example.com/st.jpg", "poster override preserved");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst2TitleId] })).text, "Dark (S3)", "manual edit override preserved");
 
-    const dupInfo = await ok(B, "get_node_info", { nodeIds: [dupInst.id] });
+    const dupInfo = await ok(B, "inspect_nodes", { nodeIds: [dupInst.id] });
     assert.equal(dupInfo.tag, "article");
     assert.equal(dupInfo.children.length, 3, "duplicated instance also received new badge slot");
 
     // Undo restores previous master & removes added badge slots atomically
-    await ok(B, "undo");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).tag, "div");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).children.length, 2);
-    await ok(B, "redo");
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).children.length, 3);
+    await ok(B, "history", { action: "undo" });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1.id] })).tag, "div");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1.id] })).children.length, 2);
+    await ok(B, "history", { action: "redo" });
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1.id] })).children.length, 3);
 
     // Create component from existing node + detach + delete component
-    const customBox = await ok(B, "create_node", { parentId: desktopBoard.id, name: "Banner", tag: "div", styles: { padding: 8 } });
-    const compFromNode = await ok(B, "create_component", { name: "banner-box", nodeId: customBox.id });
+    const customBox = await ok(B, "manage_nodes", { action: "create",  parentId: desktopBoard.id, name: "Banner", tag: "div", styles: { padding: 8 } });
+    const compFromNode = await ok(B, "components", { action: "create",  name: "banner-box", nodeId: customBox.id });
     assert.equal(compFromNode.linkedSource, true);
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [customBox.id] })).component.id, "banner-box");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [customBox.id] })).component.id, "banner-box");
 
-    const delComp = await ok(B, "delete_component", { component: "nf-card" });
+    const delComp = await ok(B, "components", { action: "delete",  component: "nf-card" });
     assert.equal(delComp.detachedInstances, 3);
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).component, undefined, "layers stay on canvas detached");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [inst1.id] })).component, undefined, "layers stay on canvas detached");
 
-    await ok(B, "delete_component", { component: "banner-box" });
-    await ok(B, "delete_nodes", { nodeIds: [mobileBoard.id, desktopBoard.id] });
-    await ok(B, "update_root_css", { classes: { "nf-card": null, "nf-card-lg": null, "nf-badge": null } });
+    await ok(B, "components", { action: "delete",  component: "banner-box" });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [mobileBoard.id, desktopBoard.id] });
+    await ok(B, "root_css", { action: "update",  classes: { "nf-card": null, "nf-card-lg": null, "nf-badge": null } });
   });
 
   await t.test("fonts: list, add (Google + file), remove", async () => {
-    const fontsBefore = await ok(B, "list_fonts");
+    const fontsBefore = (await ok(B, "fonts", { action: "list" })).fonts;
     assert.ok(fontsBefore.some((f) => f.id === "builtin-geist" && f.cssFamily.startsWith("'Geist'")));
 
-    const inter = await ok(B, "add_font", { family: "Inter", axes: "wght@400;600" });
+    const inter = await ok(B, "fonts", { action: "add",  family: "Inter", axes: "wght@400;600" });
     assert.equal(inter.family, "Inter");
     assert.equal(inter.cssFamily, "'Inter', system-ui, sans-serif");
-    await fails(B, "add_font", { family: "Inter" }, /already/);
-    await fails(B, "add_font", { family: "Bad'; }" }, /Invalid/);
-    await fails(B, "add_font", { family: "Inter Tight", axes: "wght@400;}" }, /axes/);
-    await fails(B, "add_font", {}, /Provide family/);
-    await fails(B, "add_font", { fileName: "x.woff2", dataBase64: Buffer.from("not a font").toString("base64") }, /Not a font/);
-    await fails(B, "add_font", { filePath: path.join(WEFT_ROOT, "package.json") }, /woff2/);
-    await fails(B, "add_font", { filePath: path.join(WEFT_ROOT, "missing.woff2") }, /not found/);
+    await fails(B, "fonts", { action: "add",  family: "Inter" }, /already/);
+    await fails(B, "fonts", { action: "add",  family: "Bad'; }" }, /Invalid/);
+    await fails(B, "fonts", { action: "add",  family: "Inter Tight", axes: "wght@400;}" }, /axes/);
+    await fails(B, "fonts", { action: "add" }, /Provide family/);
+    await fails(B, "fonts", { action: "add",  fileName: "x.woff2", dataBase64: Buffer.from("not a font").toString("base64") }, /Not a font/);
+    await fails(B, "fonts", { action: "add",  filePath: path.join(WEFT_ROOT, "package.json") }, /woff2/);
+    await fails(B, "fonts", { action: "add",  filePath: path.join(WEFT_ROOT, "missing.woff2") }, /not found/);
 
     // A minimal valid TrueType header is enough for format sniffing.
     const ttf = Buffer.alloc(64);
     ttf.writeUInt32BE(0x00010000, 0);
-    const uploaded = await ok(B, "add_font", { fileName: "Brand-Bold.ttf", dataBase64: ttf.toString("base64") });
+    const uploaded = await ok(B, "fonts", { action: "add",  fileName: "Brand-Bold.ttf", dataBase64: ttf.toString("base64") });
     assert.equal(uploaded.family, "Brand");
     assert.equal(uploaded.weight, 700);
     const css = await (await fetch(`${B}/fonts.css`)).text();
@@ -1603,23 +1601,23 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // Fonts reached only through root CSS (a class rule's var, or a font shorthand) are exported too.
     const fontBoard = (await ok(B, "create_artboard", { name: "Font export" })).id;
-    await ok(B, "update_root_css", { css: `:root { --font-brand: 'Inter', system-ui, sans-serif; }
+    await ok(B, "root_css", { action: "update",  css: `:root { --font-brand: 'Inter', system-ui, sans-serif; }
       .fx-title { font-family: var(--font-brand); }
       .fx-label { font: 700 12px/1.2 'Brand', sans-serif; }` });
     await ok(B, "write_html", { parentId: fontBoard, html: `<h1 class="fx-title">Title</h1><span class="fx-label">Label</span>` });
-    const fontHtml = await ok(B, "get_jsx", { nodeId: fontBoard, format: "html" });
+    const fontHtml = await ok(B, "export", { nodeId: fontBoard, format: "html" });
     assert.match(fontHtml, /family=Inter/, "Google font used via a root CSS variable is loaded");
     assert.match(fontHtml, /font-family: 'Brand'/, "uploaded font used via a font shorthand is loaded");
-    const fontJsx = await ok(B, "get_jsx", { nodeId: fontBoard, format: "jsx" });
+    const fontJsx = await ok(B, "export", { nodeId: fontBoard, format: "jsx" });
     assert.match(fontJsx, /Fonts used: .*Inter/);
-    await ok(B, "delete_nodes", { nodeIds: [fontBoard] });
-    await ok(B, "update_root_css", { classes: { "fx-title": null, "fx-label": null }, vars: { "--font-brand": null } });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [fontBoard] });
+    await ok(B, "root_css", { action: "update",  classes: { "fx-title": null, "fx-label": null }, vars: { "--font-brand": null } });
 
-    assert.deepEqual(await ok(B, "remove_font", { fontId: uploaded.id }).then((r) => ({ removed: r.removed })), { removed: "Brand" });
-    assert.deepEqual(await ok(B, "remove_font", { fontId: inter.id }).then((r) => ({ removed: r.removed })), { removed: "Inter" });
-    await fails(B, "remove_font", { fontId: "builtin-geist" }, /Built-in/);
-    await fails(B, "remove_font", { fontId: "ghost" }, /not found/);
-    assert.deepEqual((await ok(B, "list_fonts")).map((f) => f.id), fontsBefore.map((f) => f.id));
+    assert.deepEqual(await ok(B, "fonts", { action: "remove",  fontId: uploaded.id }).then((r) => ({ removed: r.removed })), { removed: "Brand" });
+    assert.deepEqual(await ok(B, "fonts", { action: "remove",  fontId: inter.id }).then((r) => ({ removed: r.removed })), { removed: "Inter" });
+    await fails(B, "fonts", { action: "remove",  fontId: "builtin-geist" }, /Built-in/);
+    await fails(B, "fonts", { action: "remove",  fontId: "ghost" }, /not found/);
+    assert.deepEqual((await ok(B, "fonts", { action: "list" })).fonts.map((f) => f.id), fontsBefore.map((f) => f.id));
   });
 
   // ---------------------------------------------------------------- assets
@@ -1627,21 +1625,21 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // Tiny 1×1 PNG, base64 (smallest valid PNG).
     const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     const refB64 = "JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PC9MZW5ndGggMz4+PnN0cmVhbQp4nDPQM1Qo5ypUMAB4ehkKZWdlAOKhCjEKuAplbmRzdHJlYW0KZW5kb2JqCnRyYWlsZXIKPDwKL1NpemUgMTIKL1Jvb3QgMSAwIFIKPj4Kc3RhcnR4cmVmCjEzCiUlRU9GCg=="; // tiny "PDF" placeholder
-    const designed = await ok(B, "upload_asset", { fileName: "hero.png", dataBase64: pngB64 });
+    const designed = await ok(B, "assets", { action: "upload",  fileName: "hero.png", dataBase64: pngB64 });
     assert.equal(designed.kind, "asset", "default upload is kind: asset");
-    const doc = await ok(B, "upload_asset", { fileName: "weft-studio.pdf", dataBase64: refB64, kind: "reference" });
+    const doc = await ok(B, "assets", { action: "upload",  fileName: "weft-studio.pdf", dataBase64: refB64, kind: "reference" });
     assert.equal(doc.kind, "reference", "kind: reference is stored on the upload");
 
-    const all = await ok(B, "list_assets");
+    const all = (await ok(B, "assets", { action: "list" })).assets;
     assert.ok(all.some((a) => a.id === designed.id));
     assert.ok(all.some((a) => a.id === doc.id));
-    const onlyAssets = await ok(B, "list_assets", { kind: "asset" });
+    const onlyAssets = (await ok(B, "assets", { action: "list", kind: "asset" })).assets;
     assert.ok(onlyAssets.every((a) => a.kind !== "reference"), "kind: asset drops reference docs");
-    const onlyRefs = await ok(B, "list_assets", { kind: "reference" });
+    const onlyRefs = (await ok(B, "assets", { action: "list", kind: "reference" })).assets;
     assert.equal(onlyRefs.length, 1);
     assert.equal(onlyRefs[0].id, doc.id);
-    await ok(B, "remove_asset", { assetId: designed.id });
-    await ok(B, "remove_asset", { assetId: doc.id });
+    await ok(B, "assets", { action: "remove",  assetId: designed.id });
+    await ok(B, "assets", { action: "remove",  assetId: doc.id });
   });
 
   // ---------------------------------------------------------------- safety
@@ -1651,14 +1649,14 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       html: `<div data-name='${XSS.replace(/'/g, "&#39;")}' style="padding:4px">${XSS.replace(/</g, "&lt;")}</div>`,
     });
     const id = res.created[0].id;
-    assert.equal((await ok(B, "get_node_info", { nodeIds: [id] })).name.includes("</style>"), true, "the name itself is stored verbatim");
+    assert.equal((await ok(B, "inspect_nodes", { nodeIds: [id] })).name.includes("</style>"), true, "the name itself is stored verbatim");
 
     const render = await (await fetch(`${B}/render/${board}`)).text();
     for (const url of [`${B}/preview/${id}`, `${B}/preview/${id}/frame`]) {
       const out = await (await fetch(url)).text();
       assert.doesNotMatch(out, /<script>window\.__pwn|<img src=x onerror/, `${url} escapes names and text`);
     }
-    const html = await ok(B, "get_jsx", { nodeId: board, format: "html" });
+    const html = await ok(B, "export", { nodeId: board, format: "html" });
     const zipRes = await fetch(`${B}/api/export/zip?format=both`);
     assert.equal(zipRes.status, 200);
     // The render page wraps the export in its own document, which has one extra <style> of its own.
@@ -1667,11 +1665,11 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       assert.doesNotMatch(out, /<img src=x onerror/, `${label} must not contain a raw <img onerror>`);
       assert.equal((out.match(/<\/style>/g) || []).length, styles, `${label}: the layer name must not close a <style> block`);
     }
-    const jsx = await ok(B, "get_jsx", { nodeId: id, format: "jsx" });
+    const jsx = await ok(B, "export", { nodeId: id, format: "jsx" });
     // JSX text is emitted as a quoted JS string expression, which React renders as plain text.
     assert.match(jsx, /\{"<\/style><script>window\.__pwn=1<\/script>/);
     assert.match(jsx, /^export function [A-Za-z0-9]+\(\)/m, "component name is sanitised");
-    await ok(B, "delete_nodes", { nodeIds: [id] });
+    await ok(B, "manage_nodes", { action: "delete",  nodeIds: [id] });
   });
 
   await t.test("REST guards: bad ids, formats and hosts", async () => {
@@ -1697,7 +1695,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 test("persistence: projects and edits survive a restart", { timeout: 60_000 }, async (t) => {
   const srv = await startTestServer();
   const B = srv.baseUrl;
-  const proj = await ok(B, "create_project", { name: "Persisted" });
+  const proj = await ok(B, "projects", { action: "create",  name: "Persisted" });
   const ab = await ok(B, "create_artboard", { name: "Saved board", width: 500, height: 300 });
   await ok(B, "write_html", { parentId: ab.id, html: `<p data-name="Saved text">Hello</p>` });
   // A resolved comment whose layer is later deleted must keep its page, layer name and resolved time.
@@ -1705,8 +1703,8 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   const thread = await (await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: gone, text: "Remove this" }) })).json();
   const resolved = await (await fetch(`${B}/api/comments/${thread.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "resolved" }) })).json();
   assert.equal((await fetch(`${B}/api/nodes/${gone}`, { method: "DELETE" })).status, 200);
-  await ok(B, "add_font", { family: "Inter" });
-  await ok(B, "update_root_css", { css: ":root { --brand: #0000ff; } .saved { color: var(--brand); &:hover { color: #000; } @media (max-width: 600px) { color: red; } }" });
+  await ok(B, "fonts", { action: "add",  family: "Inter" });
+  await ok(B, "root_css", { action: "update",  css: ":root { --brand: #0000ff; } .saved { color: var(--brand); &:hover { color: #000; } @media (max-width: 600px) { color: red; } }" });
   await ok(B, "write_html", { parentId: ab.id, html: `<p data-name="Shared text" class="saved">Shared</p>` });
 
   // Saves are batched (PERSIST_THROTTLE_MS, 300 ms by default) and each goes through a temp file that is renamed into
@@ -1747,18 +1745,18 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   assert.equal(info.project.id, proj.id, "the last open project reopens");
   assert.equal(info.artboards[0].name, "Saved board");
   assert.equal((await ok(B2, "find_nodes", { query: "Saved text" })).nodes.length, 1);
-  assert.ok((await ok(B2, "list_fonts")).some((f) => f.family === "Inter"));
+  assert.ok((await ok(B2, "fonts", { action: "list" })).fonts.some((f) => f.family === "Inter"));
   const reloaded = (await (await fetch(`${B2}/api/comments`)).json()).find((c) => c.id === thread.id);
   assert.equal(reloaded.status, "resolved");
   assert.equal(reloaded.resolvedAt, resolved.resolvedAt, "resolved time survives a restart");
   assert.equal(reloaded.pageId, info.page.id, "page survives a restart");
   assert.equal(reloaded.layerName, "Doomed", "layer name survives a restart");
-  const root = await ok(B2, "get_root_css");
+  const root = await ok(B2, "root_css", { action: "get" });
   assert.deepEqual(root.vars, { "--brand": "#0000ff" }, "root CSS survives a restart");
   assert.deepEqual(root.classes, { saved: { color: "var(--brand)" } });
   assert.deepEqual(root.rules, [{ selector: ".saved:hover", styles: { color: "#000" } }, { selector: ".saved", media: "(max-width: 600px)", styles: { color: "red" } }], "states and @media survive a restart");
   const [shared] = (await ok(B2, "find_nodes", { query: "Shared text" })).nodes;
-  assert.deepEqual((await ok(B2, "get_node_info", { nodeIds: [shared.id] })).classes, ["saved"]);
+  assert.deepEqual((await ok(B2, "inspect_nodes", { nodeIds: [shared.id] })).classes, ["saved"]);
 });
 
 test("startup survives a corrupt project file and reports it clearly", { timeout: 60_000 }, async (t) => {
@@ -1791,7 +1789,7 @@ test("startup survives a corrupt project file and reports it clearly", { timeout
   }
   assert.equal(up, true, "server boots even though the last active project is corrupt");
   assert.equal((await ok(B, "get_basic_info")).project.id, "bbbbbbbb", "falls back to the next readable project");
-  await fails(B, "open_project", { projectId: "aaaaaaaa" }, /could not be read \(file is corrupt\)/);
+  await fails(B, "projects", { action: "open",  projectId: "aaaaaaaa" }, /could not be read \(file is corrupt\)/);
   assert.equal((await ok(B, "get_basic_info")).project.id, "bbbbbbbb", "a failed open leaves the current project in place");
 });
 
@@ -1876,10 +1874,10 @@ test("browser UI escapes hostile project, page, layer and text names", { skip: !
   const B = srv.baseUrl;
   const evil = `<img src=x onerror="window.__pwn=(window.__pwn||0)+1">"'&`;
 
-  await ok(B, "create_project", { name: evil, open: false });
-  const proj = await ok(B, "create_project", { name: `${evil} open` });
-  await ok(B, "update_page", { pageId: (await ok(B, "get_basic_info")).page.id, name: evil });
-  await ok(B, "create_page", { name: `${evil} 2` });
+  await ok(B, "projects", { action: "create",  name: evil, open: false });
+  const proj = await ok(B, "projects", { action: "create",  name: `${evil} open` });
+  await ok(B, "pages", { action: "update",  pageId: (await ok(B, "get_basic_info")).page.id, name: evil });
+  await ok(B, "pages", { action: "create",  name: `${evil} 2` });
   const ab = await ok(B, "create_artboard", { name: evil, width: 600, height: 400 });
   const res = await ok(B, "write_html", { parentId: ab.id, html: `<p style="padding:8px">x</p><a href="/x">link</a><img src="https://example.com/i.png" alt="x">` });
   await ok(B, "update_node", { updates: res.created.map((c) => ({ nodeId: c.id, name: evil })) });
@@ -1905,9 +1903,9 @@ test("browser UI escapes hostile project, page, layer and text names", { skip: !
     await ui.evalJs(s);
     await sleep(200);
   }
-  await ok(B, "set_selection", { nodeIds: [res.created[0].id] });
+  await ok(B, "agent_session", { action: "select",  nodeIds: [res.created[0].id] });
   await ok(B, "update_styles", { updates: [{ nodeIds: [res.created[0].id], styles: { color: "#0a0b0d" } }] });
-  await ok(B, "open_project", { projectId: proj.id });
+  await ok(B, "projects", { action: "open",  projectId: proj.id });
   await sleep(800);
 
   assert.equal(await ui.evalJs("window.__pwn ?? 0"), 0, "no injected handler ran");
@@ -1940,9 +1938,9 @@ test("stdio relay forwards MCP traffic to the HTTP server", { timeout: 60_000 },
     { jsonrpc: "2.0", method: "notifications/initialized" },
     { jsonrpc: "2.0", id: 2, method: "tools/list" },
     // bugs.md #5: quoted / JSON-looking strings must arrive as strings through the stdio relay too.
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "register_icons", arguments: { name: "relay-dot", svg: `<svg viewBox="0 0 24 24" fill='none'><circle cx="12" cy="12" r="4" stroke="#000"/></svg>` } } },
-    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "update_root_css", arguments: { css: `.relay-q { font-family: "Geist", 'Geist Mono', sans-serif; }` } } },
-    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "create_project", arguments: { name: `{"a":1} it's "quoted"` } } },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "icons", arguments: { action: "register", name: "relay-dot", svg: `<svg viewBox="0 0 24 24" fill='none'><circle cx="12" cy="12" r="4" stroke="#000"/></svg>` } } },
+    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "root_css", arguments: { action: "update", css: `.relay-q { font-family: "Geist", 'Geist Mono', sans-serif; }` } } },
+    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "projects", arguments: { action: "create", name: `{"a":1} it's "quoted"` } } },
   ]);
   assert.equal(replies.find((r) => r.id === 1)?.result?.serverInfo?.name, "weft");
   assert.equal(replies.find((r) => r.id === 2)?.result?.tools?.length, EXPECTED_TOOLS.length);

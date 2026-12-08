@@ -213,13 +213,13 @@ func MetaDiff(before, after *types.PatchMeta) map[string]any {
 		diff["pages"] = map[string]any{"before": bPages, "after": aPages}
 	}
 	if !jsonEqual(bRoot, aRoot) {
-		diff["rootCss"] = map[string]any{"changed": true, "hint": "get_root_css() for the new state"}
+		diff["rootCss"] = map[string]any{"changed": true, "hint": "root_css() for the new state"}
 	}
 	if !jsonEqual(bIcons, aIcons) {
-		diff["icons"] = map[string]any{"changed": true, "hint": "list_icons() for the new state"}
+		diff["icons"] = map[string]any{"changed": true, "hint": "icons() for the new state"}
 	}
 	if !jsonEqual(bComps, aComps) {
-		diff["components"] = map[string]any{"changed": true, "hint": "list_components() for the new state"}
+		diff["components"] = map[string]any{"changed": true, "hint": "components() for the new state"}
 	}
 	if len(diff) == 0 {
 		return nil

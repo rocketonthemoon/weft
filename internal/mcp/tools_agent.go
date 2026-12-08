@@ -313,7 +313,7 @@ func searchDesignSystem(doc *types.Doc, query string, kinds []string, limit int)
 		list := []map[string]any{}
 		for _, c := range comps {
 			if matchesAll(words, c.Name, c.Tree.Tag) {
-				add("components", &list, map[string]any{"id": c.ID, "name": c.Name, "rootTag": c.Tree.Tag, "instances": counts[c.ID], "use": "instantiate_component({ component: \"" + c.Name + "\", parentId })"})
+				add("components", &list, map[string]any{"id": c.ID, "name": c.Name, "rootTag": c.Tree.Tag, "instances": counts[c.ID], "use": `components({ action: "instantiate", component: "` + c.Name + `", parentId })`})
 			}
 		}
 		out["components"] = list
@@ -342,73 +342,8 @@ func searchDesignSystem(doc *types.Doc, query string, kinds []string, limit int)
 }
 
 func registerAgentTools(srv *sdkmcp.Server, a *app.App) {
-	registerTool(srv, "align_nodes",
-		`Align, distribute or tidy layers in one undo step, the same as the canvas's Align buttons. action "left" | "center" | "right" | "top" | "middle" | "bottom" lines the layers up with each other (to: "selection", the default for 2+) or with their parent (to: "parent", always for 1 layer); "distribute-h" | "distribute-v" spaces 3+ layers evenly between the outermost two; "tidy" puts 2+ layers in a row or column with an even gap (rounded to 4px). Layers must share a parent and be position absolute (or be artboards); layers in flex/grid are placed by their parent's styles instead. Changes their left/top.`,
-		objSchema(map[string]any{
-			"nodeIds": idsProp(""),
-			"action":  enumProp(alignActions, ""),
-			"to":      enumProp([]string{"selection", "parent"}, "What to align to (left…bottom only): the layers' combined bounds (default) or their parent's box"),
-		}, "nodeIds", "action"),
-		writeAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			p := a.ProjectFrom(ctx)
-			var in struct {
-				NodeIDs []string `json:"nodeIds"`
-				Action  string   `json:"action"`
-				To      string   `json:"to"`
-			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeIds", "action", "to"}, &in); err != nil {
-				return errResult(err)
-			}
-			if err := checkEnum("action", in.Action, alignActions...); err != nil {
-				return errResult(err)
-			}
-			if err := checkEnum("to", in.To, "selection", "parent"); err != nil {
-				return errResult(err)
-			}
-			if len(in.NodeIDs) == 0 {
-				return errMsgResult("nodeIds must have at least 1 id")
-			}
-			n, err := runAlign(ctx, p, in.NodeIDs, in.Action, in.To)
-			if err != nil {
-				return errResult(err)
-			}
-			if n == 0 {
-				return writeNullHistory(map[string]any{"moved": 0, "note": "Already aligned"})
-			}
-			return writeResult(p, map[string]any{"moved": n})
-		},
-	)
-
-	registerTool(srv, "create_comment",
-		"Start a comment thread on a layer or artboard, written by you, e.g. to flag a question or a decision for the user. It shows on the canvas and in the Comments panel; reply_to_comment adds to it, and only the user resolves it.",
-		objSchema(map[string]any{
-			"nodeId": strProp("The layer or artboard the comment is pinned to"),
-			"text":   minStrProp(1, "The comment (up to 4000 characters)"),
-		}, "nodeId", "text"),
-		writeAnnotations,
-		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			p := a.ProjectFrom(ctx)
-			var in struct {
-				NodeID string `json:"nodeId"`
-				Text   string `json:"text"`
-			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeId", "text"}, &in); err != nil {
-				return errResult(err)
-			}
-			if in.NodeID == "" {
-				return errMsgResult("nodeId is required")
-			}
-			c, err := p.MCPAddComment(ctx, in.NodeID, in.Text)
-			if err != nil {
-				return errResult(err)
-			}
-			return writeNullHistory(map[string]any{"id": c.ID, "nodeId": c.NodeID, "layerName": c.LayerName, "status": c.Status})
-		},
-	)
-
 	registerTool(srv, "search_design_system",
-		`Find what the open project already has before you style or draw anything: one query searches root CSS variables (name and value), shared classes (name and declarations), components and icons, and says how to use each hit (var(--x), class="x", instantiate_component, <icon name="x" />). Words must all match (case-insensitive); an empty query lists everything. Narrow with kinds; limit caps hits per kind (default 20).`,
+		`Find what the open project already has before you style or draw anything: one query searches root CSS variables (name and value), shared classes (name and declarations), components and icons, and says how to use each hit (var(--x), class="x", components({ action: "instantiate" }), <icon name="x" />). Words must all match (case-insensitive); an empty query lists everything. Narrow with kinds; limit caps hits per kind (default 20).`,
 		objSchema(map[string]any{
 			"query": strProp(`e.g. "primary", "radius", "button", "arrow", "#0f62fe"`),
 			"kinds": arrProp(enumProp(designKinds, ""), intPtr(1), nil, "Only these kinds (default: all)"),

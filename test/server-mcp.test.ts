@@ -232,21 +232,22 @@ test("server + MCP integration & edge cases", { timeout: 120_000 }, async (t) =>
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ids: [bannerId] }),
     });
-    const selInfo = mcpTextJson(await mcp(srv.baseUrl, "tools/call", { name: "get_selection", arguments: {} }));
+    const selInfo = mcpTextJson(await mcp(srv.baseUrl, "tools/call", { name: "inspect_nodes", arguments: {} }));
     assert.equal(selInfo.nodes.length, 1);
     assert.equal(selInfo.nodes[0].artboard, "Hero Screen");
 
     // Edge case: set_selection([]) clears selection without throwing 404
     const cleared = mcpTextJson(await mcp(srv.baseUrl, "tools/call", {
-      name: "set_selection",
-      arguments: { nodeIds: [], zoom: false },
+      name: "agent_session",
+      arguments: { action: "select", nodeIds: [], zoom: false },
     }));
     assert.deepEqual(cleared.selected, []);
 
-    const children = mcpTextJson(await mcp(srv.baseUrl, "tools/call", {
-      name: "get_children",
-      arguments: { nodeId: bannerId },
+    const childrenRes = mcpTextJson(await mcp(srv.baseUrl, "tools/call", {
+      name: "inspect_nodes",
+      arguments: { nodeId: bannerId, include: ["children"] },
     }));
+    const children = childrenRes.children;
     const replaced = mcpTextJson(await mcp(srv.baseUrl, "tools/call", {
       name: "write_html",
       arguments: {
@@ -257,7 +258,7 @@ test("server + MCP integration & edge cases", { timeout: 120_000 }, async (t) =>
     }));
     assert.equal(replaced.created[0].name, "Updated Title");
 
-    await mcp(srv.baseUrl, "tools/call", { name: "finish_working_on_nodes", arguments: {} });
+    await mcp(srv.baseUrl, "tools/call", { name: "agent_session", arguments: { action: "finish" } });
     const info2 = mcpTextJson(await mcp(srv.baseUrl, "tools/call", { name: "get_basic_info", arguments: {} }));
     assert.deepEqual(info2.agentWorkingOn, []);
 

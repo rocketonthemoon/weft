@@ -85,12 +85,19 @@ func mcpToolDetail(toolName string, args map[string]any) string {
 		if mode, _ := args["mode"].(string); mode == "replace" {
 			return "replace"
 		}
-	case "create_artboard", "create_project":
+	case "create_artboard", "projects", "illustration_create":
 		if name, _ := args["name"].(string); name != "" {
 			if len(name) > 28 {
 				return name[:28]
 			}
 			return name
+		}
+		if act, _ := args["action"].(string); act != "" {
+			return act
+		}
+	case "illustrations":
+		if act, _ := args["action"].(string); act != "" {
+			return act
 		}
 	case "get_screenshot":
 		if scale, ok := args["scale"]; ok && scale != nil {
@@ -100,15 +107,16 @@ func mcpToolDetail(toolName string, args map[string]any) string {
 		if width, ok := args["width"]; ok && width != nil {
 			return fmt.Sprintf("%vpx", width)
 		}
-	case "get_jsx":
+	case "export":
 		if f, _ := args["format"].(string); f != "" {
 			return f
 		}
-	case "export_frames":
-		if f, _ := args["format"].(string); f != "" {
-			return f
+		for _, k := range []string{"scale", "scope", "path", "overwrite"} {
+			if _, ok := args[k]; ok {
+				return "png"
+			}
 		}
-		return "png"
+		return "jsx"
 	}
 	return ""
 }
@@ -342,6 +350,7 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			initClientName string
 			hasInit        bool
 			tool           string
+			toolArgs       map[string]any
 			detail         string
 		)
 		for _, m := range msgs {
@@ -351,7 +360,8 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			}
 			if m.Method == "tools/call" && tool == "" {
 				tool = m.Params.Name
-				detail = mcpToolDetail(tool, m.Params.Arguments)
+				toolArgs = m.Params.Arguments
+				detail = mcpToolDetail(tool, toolArgs)
 			}
 		}
 
@@ -393,7 +403,12 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			Detail: detail,
 		}
 		ctx := app.WithAgent(app.WithProject(history.ContextWithMCP(r.Context(), store), p), agentKey)
-		if tool != "" {
+		skipActivity := false
+		if tool == "agent_session" {
+			act, _ := toolArgs["action"].(string)
+			skipActivity = act == "finish" || act == "select"
+		}
+		if tool != "" && !skipActivity {
 			p.Presence.NoteMCPActivity(ctx, tool, detail)
 		}
 

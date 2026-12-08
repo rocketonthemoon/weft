@@ -352,7 +352,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.equal(selCheck.pickedHex, "#0000ff");
 
   // finish_working_on_nodes clears the MCP badge live in #right-head via SSE
-  await mcpCall(srv.baseUrl, "finish_working_on_nodes", {});
+  await mcpCall(srv.baseUrl, "agent_session", { action: "finish" });
   await sleep(150);
   assert.equal(await cdp.evalJs(`Boolean(document.querySelector("#right-head .mcp-badge"))`), false);
 
@@ -555,7 +555,7 @@ test("browser: edits arrive as patches and only changed canvas elements are rebu
   await tag();
   v = await version();
   await mcpCall(srv.baseUrl, "update_node", { updates: [{ nodeId: items[5], text: "Changed" }] });
-  await mcpCall(srv.baseUrl, "delete_nodes", { nodeIds: [items[6]] });
+  await mcpCall(srv.baseUrl, "manage_nodes", { action: "delete", nodeIds: [items[6]] });
   await rest("PATCH", `/api/nodes/${items[39]}`, { parentId: list, index: 0 });
   await waitFor(`S.version >= ${v + 3}`, "three patches");
   assert.equal(await text(items[5]), "Changed");
@@ -780,7 +780,7 @@ test("browser: Comments panel (Svelte): open/resolved tabs, rows open threads, l
   await waitFor(`document.querySelector('#comments-panel [data-cf="open"]').textContent === "Open2"`, "live update");
   // An agent's reply shows under your note with the agent's name, drawn in its colour.
   const cd = await rest("POST", "/api/comments", { nodeId: board.id, text: "Tighten the board" });
-  await mcpCall(srv.baseUrl, "reply_to_comment", { id: cd.id, text: "Done, tightened it." });
+  await mcpCall(srv.baseUrl, "comments", { action: "reply", id: cd.id, text: "Done, tightened it." });
   const reply = (await rest("GET", "/api/comments")).find((c) => c.id === cd.id).messages.at(-1);
   assert.match(reply.color, /^#[0-9a-f]{6}$/i, "the reply records the agent's colour");
   const row = `document.querySelector('#comments-panel .cmt-row[data-open-cmt="${cd.id}"]')`;
@@ -800,7 +800,7 @@ test("browser: Comments panel (Svelte): open/resolved tabs, rows open threads, l
   const typeDraft = (v) => cdp.evalJs(`(() => { const ta = document.getElementById("ct-input"); ta.value = ${JSON.stringify(v)}; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
   await typeDraft("half-written");
   await cdp.evalJs(`document.getElementById("ct-vis").click()`);
-  await mcpCall(srv.baseUrl, "reply_to_comment", { id: ca.id, text: "On it" });
+  await mcpCall(srv.baseUrl, "comments", { action: "reply", id: ca.id, text: "On it" });
   await waitFor(`document.querySelectorAll("#comment-thread .ct-msg").length === 2`, "reply arrives");
   assert.equal(await cdp.evalJs(`document.getElementById("ct-input").value`), "half-written");
   assert.equal(await cdp.evalJs(`document.getElementById("ct-vis").classList.contains("on")`), false);
@@ -1227,7 +1227,7 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   assert.equal(await cdp.evalJs(`Boolean(document.querySelector('#export-menu [data-exp-scope]'))`), false, "one page: no page/project choice");
 
   // With a second page: "All pages" exports the whole project.
-  await mcpCall(srv.baseUrl, "create_page", { name: "Second" });
+  await mcpCall(srv.baseUrl, "pages", { action: "create", name: "Second" });
   await mcpCall(srv.baseUrl, "create_artboard", { name: "Other", width: 300, height: 200 });
   await waitFor(`S.pages.length === 2 && Object.values(S.nodes).some((n) => n.name === "Other")`, "second page arrives");
   await cdp.evalJs(`select(null); if (!document.getElementById("export-menu").hidden) document.getElementById("export-btn").click(); document.getElementById("export-btn").click()`);
@@ -1341,7 +1341,7 @@ test("browser: get_computed_styles is measured in the open editor tab, matching 
   };
   const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
   // A design that exercises layout: flex, grid, padding, gap, text, a root CSS class with a variable, absolute.
-  await call("update_root_css", { vars: { "--accent": "#3355ff" }, classes: { pill: { borderRadius: "999px", backgroundColor: "var(--accent)", padding: "6px 12px" } } });
+  await call("root_css", { action: "update", vars: { "--accent": "#3355ff" }, classes: { pill: { borderRadius: "999px", backgroundColor: "var(--accent)", padding: "6px 12px" } } });
   const ab = await call("create_artboard", { name: "Measure", width: 640, height: 480 });
   await call("write_html", { parentId: ab.id, html: `<section data-name="Wrap" style="display:flex;flex-direction:column;gap:12px;padding:24px">
     <h1 data-name="Title" style="font-size:28px;font-weight:700;line-height:1.2;letter-spacing:-0.5px">Hello there</h1>
@@ -1355,15 +1355,15 @@ test("browser: get_computed_styles is measured in the open editor tab, matching 
   assert.equal(ids.length, 9);
 
   // Headless Chrome only (no editor tab connected yet).
-  const fromChrome = await call("get_computed_styles", { nodeIds: ids });
-  const fromChromePlacement = await call("get_computed_styles", { nodeIds: ids, properties: ["position", "left", "top", "right", "bottom", "inset", "width", "height", "transform"] });
+  const fromChrome = await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"] });
+  const fromChromePlacement = await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"], properties: ["position", "left", "top", "right", "bottom", "inset", "width", "height", "transform"] });
 
   await cdp.send("Page.navigate", { url: srv.baseUrl });
   await waitFor(`document.readyState === "complete" && document.querySelector("#live.live") && document.fonts.status === "loaded" && document.querySelector('#world [data-node-id="${ab.id}"]')`, "artboard on the canvas");
   // Record the tab's answers.
   await cdp.evalJs(`(() => { window.__answers = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).startsWith("/api/measure/")) window.__answers.push(JSON.parse(o.body)); return f(u, o); }; })()`);
 
-  const fromTab = await call("get_computed_styles", { nodeIds: ids });
+  const fromTab = await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"] });
   assert.equal(await cdp.evalJs(`window.__answers.length === 1 && Boolean(window.__answers[0].result)`), true, "the tab answered");
   assert.deepEqual(fromTab, fromChrome, "same styles and boxes as headless Chrome");
 
@@ -1371,20 +1371,20 @@ test("browser: get_computed_styles is measured in the open editor tab, matching 
   await cdp.evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true }))`);
   await cdp.evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true }))`);
   assert.ok(await cdp.evalJs(`view.z < 1`));
-  assert.deepEqual(await call("get_computed_styles", { nodeIds: ids }), fromChrome, "zoom doesn't change the boxes");
+  assert.deepEqual(await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"] }), fromChrome, "zoom doesn't change the boxes");
   assert.equal(await cdp.evalJs(`window.__answers.length === 2 && Boolean(window.__answers[1].result)`), true);
 
   // Placement properties: the artboard is reported as the render page has it (relative at 0,0), layers as laid out.
-  const placement = { nodeIds: ids, properties: ["position", "left", "top", "right", "bottom", "inset", "width", "height", "transform"] };
-  assert.deepEqual(await call("get_computed_styles", placement), fromChromePlacement);
+  const placement = { nodeIds: ids, include: ["computedStyles"], properties: ["position", "left", "top", "right", "bottom", "inset", "width", "height", "transform"] };
+  assert.deepEqual(await call("inspect_nodes", placement), fromChromePlacement);
   assert.equal(await cdp.evalJs(`Boolean(window.__answers.at(-1).result)`), true);
 
   // Previewed at another width on the canvas (390 / 834 / 1440 toggles), the tab declines; back to normal, it answers.
   await cdp.evalJs(`window.weft.setViewportOverride(${JSON.stringify(ab.id)}, 390)`);
-  assert.deepEqual(await call("get_computed_styles", { nodeIds: ids }), fromChrome, "Chrome measures the artboard at its own width");
+  assert.deepEqual(await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"] }), fromChrome, "Chrome measures the artboard at its own width");
   assert.equal(await cdp.evalJs(`window.__answers.at(-1).unavailable === true`), true, "declined while previewing at 390px");
   await cdp.evalJs(`window.weft.setViewportOverride(${JSON.stringify(ab.id)}, null)`);
-  await call("get_computed_styles", { nodeIds: ids });
+  await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"] });
   assert.equal(await cdp.evalJs(`Boolean(window.__answers.at(-1).result)`), true, "answers again without the preview");
 
   // An artboard that hugs its content could lay out differently on the canvas: the tab declines.
@@ -1392,13 +1392,13 @@ test("browser: get_computed_styles is measured in the open editor tab, matching 
   await call("update_styles", { updates: [{ nodeIds: [hug.id], styles: { height: "fit-content" } }] });
   await waitFor(`S.nodes[${JSON.stringify(hug.id)}]?.styles.height === "fit-content"`, "hug artboard synced");
   const n = (await cdp.evalJs(`window.__answers.length`));
-  await call("get_computed_styles", { nodeIds: [hug.id] });
+  await call("inspect_nodes", { nodeIds: [hug.id], include: ["computedStyles"] });
   assert.equal(await cdp.evalJs(`window.__answers.length === ${n + 1} && window.__answers.at(-1).unavailable === true`), true, "declined for a hug artboard");
 
   // On another page the tab can't see the artboard: it says so and headless Chrome answers instead.
-  await call("create_page", { name: "Other" });
+  await call("pages", { action: "create", name: "Other" });
   await waitFor(`S.rootId !== ${JSON.stringify(s.rootId)} && !document.querySelector('#world [data-node-id="${ab.id}"]')`, "other page shown");
-  assert.deepEqual(await call("get_computed_styles", { nodeIds: ids }), fromChrome);
+  assert.deepEqual(await call("inspect_nodes", { nodeIds: ids, include: ["computedStyles"] }), fromChrome);
   assert.equal(await cdp.evalJs(`window.__answers.at(-1).unavailable === true`), true, "the tab declined");
 });
 
@@ -1418,7 +1418,8 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   };
   const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
 
-  await call("update_root_css", {
+  await call("root_css", {
+    action: "update",
     classes: { "flex-card": { display: "flex", flexDirection: "column", gap: "8px", padding: "12px" } },
   });
   const topAb = await call("create_artboard", { name: "Very Long Artboard Screen Title That Should Ellipsize Cleanly", width: 800, height: 500, x: 0, y: 0 });

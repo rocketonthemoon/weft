@@ -32,6 +32,11 @@ var (
 		DestructiveHint: boolPtr(false),
 		OpenWorldHint:   boolPtr(true),
 	}
+	openWorldDestructiveAnnotations = &sdkmcp.ToolAnnotations{
+		ReadOnlyHint:    false,
+		DestructiveHint: boolPtr(true),
+		OpenWorldHint:   boolPtr(true),
+	}
 )
 
 // Schema helper builders for JSON Schema 2020-12 tool input schemas.
@@ -138,7 +143,7 @@ func idsProp(desc string) map[string]any {
 
 func classesProp(desc string) map[string]any {
 	if desc == "" {
-		desc = `Shared classes from the root CSS, applied in order, e.g. ["card", "card-elevated"]`
+		desc = `Shared classes from the root CSS, e.g. ["card", "card-elevated"]`
 	}
 	return arrProp(map[string]any{"type": "string"}, nil, intPtr(12), desc)
 }
@@ -281,6 +286,91 @@ func decodeStrictArgs(raw json.RawMessage, known []string, dst any) error {
 		}
 	}
 	return nil
+}
+
+// decodeActionArgs validates top-level keys, resolves actionField (via explicit value
+// or defaultActionFn), enforces per-action valid arguments, and unmarshals into dst.
+func decodeActionArgs(
+	raw json.RawMessage,
+	allKnown []string,
+	actionField string,
+	byAction map[string][]string,
+	defaultActionFn func(obj map[string]any) (string, error),
+	dst any,
+) (string, map[string]any, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		trimmed = "{}"
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+		return "", nil, fmt.Errorf("Invalid arguments: %w", err)
+	}
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	if err := checkUnknownKeys(obj, allKnown); err != nil {
+		return "", nil, err
+	}
+
+	allowedActions := make([]string, 0, len(byAction))
+	for k := range byAction {
+		allowedActions = append(allowedActions, k)
+	}
+	sort.Strings(allowedActions)
+
+	var action string
+	if rawAct, present := obj[actionField]; present && rawAct != nil {
+		s, ok := rawAct.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("%s must be a string", actionField)
+		}
+		action = s
+	}
+	if action != "" {
+		if err := checkEnum(actionField, action, allowedActions...); err != nil {
+			return "", nil, err
+		}
+	} else if defaultActionFn != nil {
+		resolved, err := defaultActionFn(obj)
+		if err != nil {
+			return "", nil, err
+		}
+		action = resolved
+		if err := checkEnum(actionField, action, allowedActions...); err != nil {
+			return "", nil, err
+		}
+	} else {
+		return "", nil, fmt.Errorf("%s is required; expected one of: %s", actionField, strings.Join(allowedActions, ", "))
+	}
+
+	validKeys := byAction[action]
+	allowedSet := make(map[string]struct{}, len(validKeys)+1)
+	allowedSet[actionField] = struct{}{}
+	for _, k := range validKeys {
+		allowedSet[k] = struct{}{}
+	}
+	var bad []string
+	for k := range obj {
+		if _, ok := allowedSet[k]; !ok {
+			bad = append(bad, k)
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		expected := "(none)"
+		if len(validKeys) > 0 {
+			expected = strings.Join(validKeys, ", ")
+		}
+		return "", nil, fmt.Errorf("Argument %q is not valid for %s=%q; valid arguments: %s", bad[0], actionField, action, expected)
+	}
+
+	if dst != nil {
+		if err := json.Unmarshal([]byte(trimmed), dst); err != nil {
+			return "", nil, fmt.Errorf("Invalid arguments: %w", err)
+		}
+	}
+	return action, obj, nil
 }
 
 // validateStrictRawObjects checks a slice of raw JSON objects against known keys.

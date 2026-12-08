@@ -44,7 +44,7 @@ func TestAgentsHaveTheirOwnProject(t *testing.T) {
 	activeName := a.Get(active).PublishedState().Name
 
 	// Agent one creates "Agent Work": it becomes agent one's project only.
-	call("one", "create_project", map[string]any{"name": "Agent Work"})
+	call("one", "projects", map[string]any{"action": "create", "name": "Agent Work"})
 	if a.Projects.ActiveID() != active {
 		t.Fatal("create_project by an agent changed the user's active project")
 	}
@@ -83,7 +83,7 @@ func TestAgentsHaveTheirOwnProject(t *testing.T) {
 			work = p.ID
 		}
 	}
-	call("two", "open_project", map[string]any{"projectId": work})
+	call("two", "projects", map[string]any{"action": "open", "projectId": work})
 	if got := call("two", "get_basic_info", map[string]any{}); !strings.Contains(got, "Agent Work") {
 		t.Fatalf("open_project did not move agent two: %s", got)
 	}
@@ -146,7 +146,7 @@ func TestAgentOpeningAProjectIsAnnounced(t *testing.T) {
 	readEvents(t, ts.URL+"/events?role=editor&project="+mine, func(name, data string) bool {
 		if name == "state" { // connected: now the agent acts
 			go func() {
-				body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_project","arguments":{"name":"Agent Side"}}}`
+				body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"projects","arguments":{"action":"create","name":"Agent Side"}}}`
 				req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Accept", "application/json, text/event-stream")

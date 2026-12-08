@@ -70,21 +70,21 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   await t.test("artboard sizes must be positive and sane; keywords still pass", async () => {
     for (const width of [-5, 0, "0px", 1e9]) await assert.rejects(call("create_artboard", { width }), /between 1 and/);
     const ok = await call("create_artboard", { name: "Fluid", width: "100%", height: "fit-content" });
-    await call("delete_nodes", { nodeIds: [ok.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [ok.id] });
   });
 
   const a = await call("create_artboard", { name: "A", width: 400, height: 400, x: 0, y: 0 });
   const b = await call("create_artboard", { name: "B", width: 400, height: 400, x: 480, y: 0 });
-  await call("create_component", { name: "chip", html: `<div data-name="Chip"><span data-slot="label">Default</span></div>` });
+  await call("components", { action: "create",  name: "chip", html: `<div data-name="Chip"><span data-slot="label">Default</span></div>` });
 
   await t.test("an override key that matches no slot is reported", async () => {
-    const res = await call("instantiate_component", { component: "chip", parentId: a.id, overrides: { label: "Mine", nope: "x" } });
+    const res = await call("components", { action: "instantiate",  component: "chip", parentId: a.id, overrides: { label: "Mine", nope: "x" } });
     assert.ok(res.warnings?.some((w) => /"nope" matches no slot/.test(w)), JSON.stringify(res));
   });
 
   await t.test("a duplicated artboard's instances keep their overrides through update_component", async () => {
-    const [copy] = await call("duplicate_nodes", { nodeIds: [a.id] });
-    await call("update_component", { component: "chip", slot: "root", patch: { styles: { padding: "4px" } } });
+    const { nodes: [copy] } = await call("manage_nodes", { action: "duplicate", nodeIds: [a.id] });
+    await call("components", { action: "update",  component: "chip", slot: "root", patch: { styles: { padding: "4px" } } });
     const s = await state();
     const inst = s.nodes[s.nodes[copy.id].children[0]];
     assert.equal(s.nodes[inst.children[0]].text, "Mine");
@@ -96,9 +96,9 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   });
 
   await t.test("update_component refuses no-ops and misshapen patch / appendHtml", async () => {
-    await assert.rejects(call("update_component", { component: "chip" }), /Nothing to update/);
-    await assert.rejects(call("update_component", { component: "chip", patch: { label: { styles: { color: "red" } } } }), /Unknown argument "label"/);
-    await assert.rejects(call("update_component", { component: "chip", appendHtml: { slot: "label", html: "<b>x</b>" } }), /Unknown argument "slot"/);
+    await assert.rejects(call("components", { action: "update",  component: "chip" }), /Nothing to update/);
+    await assert.rejects(call("components", { action: "update",  component: "chip", patch: { label: { styles: { color: "red" } } } }), /Unknown argument "label"/);
+    await assert.rejects(call("components", { action: "update",  component: "chip", appendHtml: { slot: "label", html: "<b>x</b>" } }), /Unknown argument "slot"/);
   });
 
   await t.test("unknown or misspelled arguments are refused with a suggestion, top level and nested", async () => {
@@ -108,71 +108,71 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   });
 
   await t.test("void tags hold no text; delete_nodes checks every id", async () => {
-    await assert.rejects(call("create_node", { parentId: a.id, tag: "img", text: "x" }), /can't hold text/);
-    const n = await call("create_node", { parentId: a.id, name: "T", text: "words" });
+    await assert.rejects(call("manage_nodes", { action: "create",  parentId: a.id, tag: "img", text: "x" }), /can't hold text/);
+    const n = await call("manage_nodes", { action: "create",  parentId: a.id, name: "T", text: "words" });
     await call("update_node", { nodeId: n.id, tag: "img" });
     assert.equal((await state()).nodes[n.id].text, "");
-    await assert.rejects(call("delete_nodes", { nodeIds: [n.id, "nope"] }), /"nope" not found; nothing was deleted/);
+    await assert.rejects(call("manage_nodes", { action: "delete",  nodeIds: [n.id, "nope"] }), /"nope" not found; nothing was deleted/);
     assert.ok((await state()).nodes[n.id]);
-    await call("delete_nodes", { nodeIds: [n.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [n.id] });
   });
 
   await t.test("control characters are stripped from text; names also lose bidi overrides", async () => {
-    const n = await call("create_node", { parentId: a.id, tag: "p", name: "Na\u202eme\u0000", text: "a\u0000b\u001bc \u202ertl" });
+    const n = await call("manage_nodes", { action: "create",  parentId: a.id, tag: "p", name: "Na\u202eme\u0000", text: "a\u0000b\u001bc \u202ertl" });
     const node = (await state()).nodes[n.id];
     assert.equal(node.name, "Name");
     assert.equal(node.text, "abc \u202ertl");
-    await call("delete_nodes", { nodeIds: [n.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [n.id] });
   });
 
   await t.test("data-slot from write_html names the slot of a component made from those layers", async () => {
     const w = await call("write_html", { parentId: a.id, html: `<div data-name="Card"><h3 data-slot="title">T</h3></div>` });
-    const comp = await call("create_component", { name: "card-from-node", nodeId: w.created[0].id });
+    const comp = await call("components", { action: "create",  name: "card-from-node", nodeId: w.created[0].id });
     assert.ok(comp.slots.some((sl) => sl.slot === "title" && sl.key === "title"), JSON.stringify(comp.slots));
   });
 
   await t.test("lint hints only cover the styles a call set; @import gets a plain error", async () => {
-    await call("update_root_css", { vars: { "--color-primary": "#0000ff", "--space-4": "16px" } });
-    const res = await call("update_nodes_matching", { artboardIds: [a.id], styles: { padding: "16px" } });
+    await call("root_css", { action: "update",  vars: { "--color-primary": "#0000ff", "--space-4": "16px" } });
+    const res = await call("manage_nodes", { action: "update_matching",  artboardIds: [a.id], styles: { padding: "16px" } });
     assert.ok(res.hints?.length && res.hints.every((h) => /padding/.test(h)), JSON.stringify(res.hints));
-    await assert.rejects(call("update_root_css", { css: "@import url(https://example.com/x.css);" }), /@import isn't supported/);
+    await assert.rejects(call("root_css", { action: "update",  css: "@import url(https://example.com/x.css);" }), /@import isn't supported/);
   });
 
   await t.test("a layer moved onto the page goes to a free spot", async () => {
-    const kid = await call("create_node", { parentId: a.id, name: "Kid", styles: { width: "50px", height: "50px" } });
-    await call("move_nodes", { nodeIds: [kid.id], parentId: (await state()).rootId });
+    const kid = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Kid", styles: { width: "50px", height: "50px" } });
+    await call("manage_nodes", { action: "move",  nodeIds: [kid.id], parentId: (await state()).rootId });
     const s = await state();
     const right = Math.max(...s.nodes[s.rootId].children.filter((id) => id !== kid.id).map((id) => parseFloat(s.nodes[id].styles.left) + parseFloat(s.nodes[id].styles.width)));
     assert.ok(parseFloat(s.nodes[kid.id].styles.left) >= right, `Kid at ${s.nodes[kid.id].styles.left}`);
   });
 
   await t.test("agent ergonomics: names for ids, unitless lengths, unknown CSS properties, layer-named hints", async () => {
-    await assert.rejects(call("get_node_info", { nodeIds: ["a"] }), /did you mean layer "A" \(/);
+    await assert.rejects(call("inspect_nodes", { nodeIds: ["a"] }), /did you mean layer "A" \(/);
     const page = (await state()).rootId;
-    await assert.rejects(call("switch_page", { pageId: a.id }), new RegExp(`that's a layer, not a page; its page is ${page}`));
-    await assert.rejects(call("instantiate_component", { component: "CHIP", parentId: a.id }), /Ids are case-sensitive: did you mean component "chip"/);
-    const n = await call("create_node", { parentId: a.id, name: "Typo", styles: { width: "120", colour: "red" } });
+    await assert.rejects(call("pages", { action: "switch",  pageId: a.id }), new RegExp(`that's a layer, not a page; its page is ${page}`));
+    await assert.rejects(call("components", { action: "instantiate",  component: "CHIP", parentId: a.id }), /Ids are case-sensitive: did you mean component "chip"/);
+    const n = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Typo", styles: { width: "120", colour: "red" } });
     assert.equal((await state()).nodes[n.id].styles.width, "120px", "a bare number string for a length becomes px");
     assert.ok(n.hints.some((h) => h.startsWith(`Typo (${n.id}): colour isn't a CSS property`) && h.includes("did you mean color?")), JSON.stringify(n.hints));
     await call("update_styles", { updates: [{ nodeIds: [n.id], styles: { lineHeight: "1.5", flex: "1" } }] });
     const st = (await state()).nodes[n.id].styles;
     assert.equal(st.lineHeight, "1.5");
     assert.equal(st.flex, "1");
-    await call("delete_nodes", { nodeIds: [n.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [n.id] });
   });
 
   await t.test("big results are capped and say so", async () => {
-    const box = await call("create_node", { parentId: a.id, name: "Box" });
+    const box = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Box" });
     const w = await call("write_html", { parentId: box.id, html: Array.from({ length: 120 }, (_, i) => `<span>r${i}</span>`).join("") });
     assert.equal(w.created.length, 50);
     assert.equal(w.createdTotal, 120);
-    const kids = await call("get_children", { nodeId: box.id, limit: 100 });
+    const kids = await call("inspect_nodes", { nodeId: box.id, include: ["children"], limit: 100 });
     assert.equal(kids.total, 120);
     assert.equal(kids.nextOffset, 100);
-    const rest = await call("get_children", { nodeId: box.id, offset: 100 });
+    const rest = await call("inspect_nodes", { nodeId: box.id, include: ["children"], offset: 100 });
     assert.equal(rest.children.length, 20);
     assert.equal(rest.nextOffset, undefined);
-    const info = await call("get_node_info", { nodeIds: [box.id] });
+    const info = await call("inspect_nodes", { nodeIds: [box.id] });
     assert.equal(info.children.length, 50);
     assert.equal(info.childrenTotal, 120);
     const tree = await call("get_tree_summary", { nodeId: box.id });
@@ -180,53 +180,53 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     const found = await call("find_nodes", { query: "r1", limit: 5 });
     assert.equal(found.more, true);
     assert.deepEqual(found.nodes.map((x) => x.text), ["r1", "r10", "r11", "r12", "r13"], "document order");
-    await call("delete_nodes", { nodeIds: [box.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [box.id] });
   });
 
   await t.test("agent undo takes back only its own step and keeps the user's later edit", async () => {
-    const n = await call("create_node", { parentId: a.id, name: "Mine", styles: { width: "40px" } });
+    const n = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Mine", styles: { width: "40px" } });
     await call("update_styles", { updates: [{ nodeIds: [n.id], styles: { width: "80px", color: "red" } }] });
     const res = await fetch(`${srv.baseUrl}/api/nodes/${n.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: { color: "green" } }) });
     assert.equal(res.status, 200);
-    const undone = await call("undo");
+    const undone = await call("history", { action: "undo" });
     assert.equal(undone.mode, "selective");
     assert.equal(undone.step.by, "agent");
     assert.deepEqual(undone.kept.map((k) => [k.layer, k.fields, k.editedBy]), [["Mine", ["styles.color"], ["you"]]]);
     let st = (await state()).nodes[n.id].styles;
     assert.equal(st.width, "40px", "the agent's own change is taken back");
     assert.equal(st.color, "green", "the user's later edit is kept");
-    const redone = await call("redo");
+    const redone = await call("history", { action: "redo" });
     assert.equal(redone.redone, true);
     st = (await state()).nodes[n.id].styles;
     assert.equal(st.width, "80px");
     assert.equal(st.color, "green");
     // Only when asked, and only when the user's step is the latest, does the agent move the user's step.
-    const forced = await call("undo", { includeUserEdits: true });
+    const forced = await call("history", { action: "undo",  includeUserEdits: true });
     assert.equal(forced.step.by, "agent", "the latest step is the agent's redo, so this is still its own");
-    await call("delete_nodes", { nodeIds: [n.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [n.id] });
   });
 
 
   await t.test("small result accuracy: move counts, copy names, import gaps, long replies", async () => {
-    const n = await call("create_node", { parentId: a.id, name: "Twice" });
-    assert.equal((await call("move_nodes", { nodeIds: [n.id, n.id], parentId: a.id })).moved, 1);
-    await call("delete_nodes", { nodeIds: [n.id] });
+    const n = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Twice" });
+    assert.equal((await call("manage_nodes", { action: "move",  nodeIds: [n.id, n.id], parentId: a.id })).moved, 1);
+    await call("manage_nodes", { action: "delete",  nodeIds: [n.id] });
 
-    const open = (await call("list_projects")).find((p) => p.active);
-    const c1 = await call("duplicate_project", { projectId: open.id });
-    const c2 = await call("duplicate_project", { projectId: open.id });
+    const open = (await call("projects", { action: "list" })).projects.find((p) => p.active);
+    const c1 = await call("projects", { action: "duplicate",  projectId: open.id });
+    const c2 = await call("projects", { action: "duplicate",  projectId: open.id });
     assert.equal(c2.name, `${c1.name} 2`, "a second copy gets a distinct name");
-    await call("update_root_css", { classes: { tile: { padding: "2px" } } });
-    const other = await call("create_project", { name: "Importer" });
-    const imp = await call("import_root_css", { sourceProjectId: open.id, classes: ["tile", "ghost"] });
+    await call("root_css", { action: "update",  classes: { tile: { padding: "2px" } } });
+    const other = await call("projects", { action: "create",  name: "Importer" });
+    const imp = await call("root_css", { action: "import",  sourceProjectId: open.id, classes: ["tile", "ghost"] });
     assert.deepEqual(imp.notInSource, ["ghost"]);
-    await assert.rejects(call("import_root_css", { sourceProjectId: other.id }), /is the open project/);
-    await call("open_project", { projectId: open.id });
-    for (const id of [c1.id, c2.id, other.id]) await call("delete_project", { projectId: id });
+    await assert.rejects(call("root_css", { action: "import",  sourceProjectId: other.id }), /is the open project/);
+    await call("projects", { action: "open",  projectId: open.id });
+    for (const id of [c1.id, c2.id, other.id]) await call("projects", { action: "delete",  projectId: id });
 
     const res = await fetch(`${srv.baseUrl}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: a.id, text: "Long?" }) });
     const thread = await res.json();
-    const reply = await call("reply_to_comment", { id: thread.id, text: "y".repeat(5000) });
+    const reply = await call("comments", { action: "reply",  id: thread.id, text: "y".repeat(5000) });
     assert.match(reply.truncated, /cut to 4000 of 5000/);
   });
 
@@ -255,13 +255,13 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.equal(st.nodes[st.nodes[desk.id].children[1]].name, "ReplacedSec");
 
     // Deleting one linked artboard preserves shared children on the survivor and clears linkedGroupId
-    await call("delete_nodes", { nodeIds: [mob.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [mob.id] });
     st = await state();
     assert.equal(st.nodes[mob.id], undefined);
     assert.equal(st.nodes[desk.id].children.length, 12);
     assert.equal(st.nodes[desk.id].linkedGroupId, undefined);
     assert.equal(st.nodes[st.nodes[desk.id].children[0]].linkedGroupId, undefined);
-    await call("delete_nodes", { nodeIds: [desk.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [desk.id] });
 
     // Multi-artboard write_html on a page places artboards side-by-side without overlapping
     const multi = await call("write_html", {
@@ -277,80 +277,80 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     const ws = multi.created.map((c: any) => parseFloat(st.nodes[c.id].styles.width));
     assert.ok(xs[1] >= xs[0] + ws[0] + 80, `MultiB (${xs[1]}) should sit right of MultiA (${xs[0]} + ${ws[0]})`);
     assert.ok(xs[2] >= xs[1] + ws[1] + 80, `MultiC (${xs[2]}) should sit right of MultiB (${xs[1]} + ${ws[1]})`);
-    await call("delete_nodes", { nodeIds: multi.created.map((c: any) => c.id) });
+    await call("manage_nodes", { action: "delete",  nodeIds: multi.created.map((c: any) => c.id) });
   });
 
   await t.test("a copy of a layer inside an instance is a plain layer, so update_component keeps both", async () => {
-    await call("create_component", { name: "pair", html: `<div data-name="Pair"><h3 data-slot="title">T</h3><p data-slot="body">B</p></div>` });
-    const inst = await call("instantiate_component", { component: "pair", parentId: a.id, overrides: { title: "Mine" } });
+    await call("components", { action: "create",  name: "pair", html: `<div data-name="Pair"><h3 data-slot="title">T</h3><p data-slot="body">B</p></div>` });
+    const inst = await call("components", { action: "instantiate",  component: "pair", parentId: a.id, overrides: { title: "Mine" } });
     const title = (await state()).nodes[inst.id].children[0];
-    const [copy] = await call("duplicate_nodes", { nodeIds: [title] });
+    const { nodes: [copy] } = await call("manage_nodes", { action: "duplicate", nodeIds: [title] });
     let st = await state();
     assert.equal(st.nodes[copy.id].componentKey, undefined, "the copy doesn't claim the slot");
     await call("update_styles", { updates: [{ nodeIds: [copy.id], styles: { color: "red" } }] });
-    await call("update_component", { component: "pair", slot: "title", patch: { styles: { fontSize: "30px" } } });
+    await call("components", { action: "update",  component: "pair", slot: "title", patch: { styles: { fontSize: "30px" } } });
     st = await state();
     assert.ok(st.nodes[title], "the original title layer survives");
     assert.equal(st.nodes[title].text, "Mine");
     assert.equal(st.nodes[title].styles.fontSize, "30px");
     assert.ok(st.nodes[copy.id] && st.nodes[inst.id].children.includes(copy.id), "the copy stays in the instance");
     assert.equal(st.nodes[copy.id].styles.color, "red");
-    await call("delete_nodes", { nodeIds: [inst.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [inst.id] });
   });
 
   await t.test("update_nodes_matching lists ids in document order", async () => {
-    const box = await call("create_node", { parentId: a.id, name: "Ordered" });
+    const box = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Ordered" });
     const w = await call("write_html", { parentId: box.id, html: Array.from({ length: 8 }, (_, i) => `<em data-name="o${i}">o</em>`).join("") });
-    const res = await call("update_nodes_matching", { artboardIds: [a.id], tag: "em", styles: { color: "blue" } });
+    const res = await call("manage_nodes", { action: "update_matching",  artboardIds: [a.id], tag: "em", styles: { color: "blue" } });
     assert.deepEqual(res.nodeIds, w.created.map((c) => c.id));
-    await call("delete_nodes", { nodeIds: [box.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [box.id] });
   });
 
   await t.test("a layer moved onto the page gets artboard fill and clipping unless it has its own", async () => {
-    const plain = await call("create_node", { parentId: a.id, name: "Plain", styles: { width: "40px", height: "40px" } });
-    const own = await call("create_node", { parentId: a.id, name: "Own", styles: { width: "40px", height: "40px", backgroundColor: "#ff0000", overflow: "visible" } });
-    await call("move_nodes", { nodeIds: [plain.id, own.id], parentId: (await state()).rootId });
+    const plain = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Plain", styles: { width: "40px", height: "40px" } });
+    const own = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Own", styles: { width: "40px", height: "40px", backgroundColor: "#ff0000", overflow: "visible" } });
+    await call("manage_nodes", { action: "move",  nodeIds: [plain.id, own.id], parentId: (await state()).rootId });
     const s = await state();
     assert.equal(s.nodes[plain.id].styles.backgroundColor, "#ffffff");
     assert.equal(s.nodes[plain.id].styles.overflow, "hidden");
     assert.equal(s.nodes[own.id].styles.backgroundColor, "#ff0000");
     assert.equal(s.nodes[own.id].styles.overflow, "visible");
-    await call("delete_nodes", { nodeIds: [plain.id, own.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [plain.id, own.id] });
   });
 
   await t.test("an agent's reply keeps a resolved thread resolved unless it reopens it", async () => {
     const thread = await (await fetch(`${srv.baseUrl}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: a.id, text: "Fix spacing" }) })).json();
     await fetch(`${srv.baseUrl}/api/comments/${thread.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "resolved" }) });
-    const kept = await call("reply_to_comment", { id: thread.id, text: "FYI: also aligned the icon" });
+    const kept = await call("comments", { action: "reply",  id: thread.id, text: "FYI: also aligned the icon" });
     assert.equal(kept.status, "resolved");
     assert.match(kept.note, /stays resolved/);
-    const reopened = await call("reply_to_comment", { id: thread.id, text: "Actually one more thing", reopen: true });
+    const reopened = await call("comments", { action: "reply",  id: thread.id, text: "Actually one more thing", reopen: true });
     assert.equal(reopened.status, "replied");
   });
 
   await t.test("two agents at once: each undoes only its own step and never clears the other's outlines", async () => {
     const as = (client: string) => (name: string, args?: Record<string, unknown>) => mcpCall(srv.baseUrl, name, args, { "x-weft-client": client });
     const A = as("agent-a"), B = as("agent-b");
-    const mineA = await A("create_node", { parentId: a.id, name: "From A" });
-    const mineB = await B("create_node", { parentId: a.id, name: "From B" });
-    const undoneA = await A("undo");
+    const mineA = await A("manage_nodes", { action: "create",  parentId: a.id, name: "From A" });
+    const mineB = await B("manage_nodes", { action: "create",  parentId: a.id, name: "From B" });
+    const undoneA = await A("history", { action: "undo" });
     assert.equal(undoneA.mode, "selective");
     let s = await state();
     assert.ok(!s.nodes[mineA.id], "A's own layer is taken back");
     assert.ok(s.nodes[mineB.id], "B's layer stays");
-    assert.equal((await A("redo")).redone, true);
+    assert.equal((await A("history", { action: "redo" })).redone, true);
     s = await state();
     assert.ok(s.nodes[mineA.id] && s.nodes[mineB.id]);
     assert.deepEqual(s.nodes[a.id].children.filter((c) => [mineA.id, mineB.id].includes(c)), [mineA.id, mineB.id], "redo puts A's layer back in its place");
 
     await A("update_styles", { updates: [{ nodeIds: [mineA.id], styles: { color: "red" } }] });
     await B("update_styles", { updates: [{ nodeIds: [mineB.id], styles: { color: "blue" } }] });
-    await B("finish_working_on_nodes", {});
+    await B("agent_session", { action: "finish" });
     const working = (await A("get_basic_info")).agentWorkingOn;
     assert.ok(working.includes(mineA.id), "A's outline survives B finishing");
     assert.ok(!working.includes(mineB.id), "B's outline is gone");
-    await A("finish_working_on_nodes", {});
-    await A("delete_nodes", { nodeIds: [mineA.id, mineB.id] });
+    await A("agent_session", { action: "finish" });
+    await A("manage_nodes", { action: "delete",  nodeIds: [mineA.id, mineB.id] });
   });
 
 
@@ -362,8 +362,8 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       assert.match(one.transport.sessionId!, /^weft-/);
       assert.notEqual(one.transport.sessionId, two.transport.sessionId);
       const tool = async (c, name, args) => JSON.parse((await c.client.callTool({ name, arguments: args })).content[0].text);
-      const x = await tool(one, "create_node", { parentId: a.id, name: "One" });
-      const y = await tool(two, "create_node", { parentId: a.id, name: "Two" });
+      const x = await tool(one, "manage_nodes", { action: "create",  parentId: a.id, name: "One" });
+      const y = await tool(two, "manage_nodes", { action: "create",  parentId: a.id, name: "Two" });
 
       const ctl = new AbortController();
       const res = await fetch(`${srv.baseUrl}/events`, { signal: ctl.signal });
@@ -377,12 +377,12 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       assert.notEqual(cursorOne.color, cursorTwo.color, "different colors");
       assert.notEqual(cursorOne.name, cursorTwo.name, "different labels (Claude, Claude 2)");
       assert.equal(presence.nodes.find((n) => n.id === x.id).color, cursorOne.color, "outline in the agent's color");
-      const undo = JSON.parse(((await one.client.callTool({ name: "undo", arguments: {} })) as any).content[0].text);
+      const undo = JSON.parse(((await one.client.callTool({ name: "history", arguments: { action: "undo" } })) as any).content[0].text);
       assert.equal(undo.mode, "selective", "the other connection edited later, so only this one's own step goes");
       const after = await state();
       assert.ok(!after.nodes[x.id] && after.nodes[y.id], "separate agents never undo each other");
-      await tool(one, "redo", {});
-      await tool(one, "delete_nodes", { nodeIds: [x.id, y.id] });
+      await tool(one, "history", { action: "redo" });
+      await tool(one, "manage_nodes", { action: "delete",  nodeIds: [x.id, y.id] });
     } finally {
       for (const c of [one, two]) { await c.transport.terminateSession().catch(() => {}); await c.client.close(); }
     }
@@ -392,7 +392,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     const { client, transport } = await connectMcpSession(srv.baseUrl, { name: "antigravity", version: "1" });
     try {
       const tool = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
-      const n = await tool("create_node", { parentId: a.id, name: "Antigravity Node" });
+      const n = await tool("manage_nodes", { action: "create", parentId: a.id, name: "Antigravity Node" });
       const ctl = new AbortController();
       const res = await fetch(`${srv.baseUrl}/events`, { signal: ctl.signal });
       const reader = res.body!.getReader();
@@ -404,7 +404,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       assert.equal(cursor?.name, "Antigravity");
 
       // Stateless/uninitialized call without clientInfo falls back to "Agent", not "Claude".
-      const anon = await mcpCall(srv.baseUrl, "create_node", { parentId: a.id, name: "Anon Node" }, { "x-weft-client": "anon-agent" });
+      const anon = await mcpCall(srv.baseUrl, "manage_nodes", { action: "create",  parentId: a.id, name: "Anon Node" }, { "x-weft-client": "anon-agent" });
       const ctl2 = new AbortController();
       const res2 = await fetch(`${srv.baseUrl}/events`, { signal: ctl2.signal });
       const reader2 = res2.body!.getReader();
@@ -416,7 +416,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       assert.ok(anonCursor?.name?.startsWith("Agent"), `expected Agent*, got ${anonCursor?.name}`);
 
       // User-Agent inference works even without initialize (e.g. after a server restart).
-      const uaNode = await mcpCall(srv.baseUrl, "create_node", { parentId: a.id, name: "UA Node" }, { "x-weft-client": "ua-agent", "user-agent": "antigravity-mcp/1.0" });
+      const uaNode = await mcpCall(srv.baseUrl, "manage_nodes", { action: "create",  parentId: a.id, name: "UA Node" }, { "x-weft-client": "ua-agent", "user-agent": "antigravity-mcp/1.0" });
       const ctl3 = new AbortController();
       const res3 = await fetch(`${srv.baseUrl}/events`, { signal: ctl3.signal });
       const reader3 = res3.body!.getReader();
@@ -427,10 +427,10 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       const uaCursor = presence3.agents.find((c: any) => c.nodeIds.includes(uaNode.id));
       assert.ok(uaCursor?.name?.startsWith("Antigravity"), `expected Antigravity*, got ${uaCursor?.name}`);
 
-      await tool("finish_working_on_nodes", {});
-      await mcpCall(srv.baseUrl, "finish_working_on_nodes", {}, { "x-weft-client": "anon-agent" });
-      await mcpCall(srv.baseUrl, "finish_working_on_nodes", {}, { "x-weft-client": "ua-agent" });
-      await tool("delete_nodes", { nodeIds: [n.id, anon.id, uaNode.id] });
+      await tool("agent_session", { action: "finish" });
+      await mcpCall(srv.baseUrl, "agent_session", { action: "finish" }, { "x-weft-client": "anon-agent" });
+      await mcpCall(srv.baseUrl, "agent_session", { action: "finish" }, { "x-weft-client": "ua-agent" });
+      await tool("manage_nodes", { action: "delete", nodeIds: [n.id, anon.id, uaNode.id] });
     } finally {
       await transport.terminateSession().catch(() => {});
       await client.close();
@@ -453,15 +453,15 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
         const res: any = await client.callTool({ name, arguments: args });
         return JSON.parse(res.content[0].text);
       };
-      await callTool("update_root_css", { css: ":root { --ink: #111318; }" });
+      await callTool("root_css", { action: "update", css: ":root { --ink: #111318; }" });
       let p = await readPresence();
-      const act = p.active?.find((x: any) => x.tool === "update_root_css");
-      assert.ok(act, `expected active entry for update_root_css, got ${JSON.stringify(p.active)}`);
+      const act = p.active?.find((x: any) => x.tool === "root_css");
+      assert.ok(act, `expected active entry for root_css, got ${JSON.stringify(p.active)}`);
       assert.equal(act.mode, "plan");
       assert.equal(act.phase, "Setting tokens");
       assert.equal(p.agents.length, 0, "node-less call keeps presence.agents empty");
 
-      await callTool("finish_working_on_nodes", {});
+      await callTool("agent_session", { action: "finish" });
       p = await readPresence();
       assert.ok(!p.active.some((x: any) => x.id === act.id), "finish_working_on_nodes clears this client active presence");
 
@@ -481,10 +481,10 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   await t.test("activity: one session per agent; reverting a session takes back only its own changes", async () => {
     const as = (client: string) => (name: string, args?: Record<string, unknown>) => mcpCall(srv.baseUrl, name, args, { "x-weft-client": client });
     const A = as("act-a"), B = as("act-b");
-    await A("set_session_title", { text: "A: header pass" });
-    const na = await A("create_node", { parentId: a.id, name: "Header (A)" });
-    await B("set_session_title", { text: "B: footer pass" });
-    const nb = await B("create_node", { parentId: a.id, name: "Footer (B)" });
+    await A("agent_session", { action: "set_title",  text: "A: header pass" });
+    const na = await A("manage_nodes", { action: "create",  parentId: a.id, name: "Header (A)" });
+    await B("agent_session", { action: "set_title",  text: "B: footer pass" });
+    const nb = await B("manage_nodes", { action: "create",  parentId: a.id, name: "Footer (B)" });
     await A("update_styles", { updates: [{ nodeIds: [na.id, nb.id], styles: { color: "red" } }] });
     await B("update_styles", { updates: [{ nodeIds: [nb.id], styles: { color: "blue" } }] });
     const { sessions } = await (await fetch(`${srv.baseUrl}/api/activity`)).json();
@@ -512,58 +512,58 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.ok((await refused.json()).othersEdits >= 1);
     s = await state();
     assert.ok(s.nodes[nb.id], "a refused restore changes nothing");
-    await call("delete_nodes", { nodeIds: [nb.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [nb.id] });
   });
 
   await t.test("restore_checkpoint over MCP refuses to discard others' later work unless forced", async () => {
-    const cp = await call("save_checkpoint", { name: "guard" });
-    const n = await call("create_node", { parentId: a.id, name: "Guarded" });
+    const cp = await call("checkpoints", { action: "save",  name: "guard" });
+    const n = await call("manage_nodes", { action: "create",  parentId: a.id, name: "Guarded" });
     await fetch(`${srv.baseUrl}/api/nodes/${n.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "User touched" }) });
-    await assert.rejects(call("restore_checkpoint", { id: cp.id }), /discard 1 later edit by you/);
+    await assert.rejects(call("checkpoints", { action: "restore",  id: cp.id }), /discard 1 later edit by you/);
     assert.ok((await state()).nodes[n.id]);
-    await call("restore_checkpoint", { id: cp.id, force: true });
+    await call("checkpoints", { action: "restore",  id: cp.id, force: true });
     assert.ok(!(await state()).nodes[n.id]);
   });
 
 
   await t.test("components: a layer moved out of an instance detaches; layers inside removed parts move up, not orphaned", async () => {
     const consistent = (st) => Object.entries<any>(st.nodes).every(([id, n]) => (st.pages.includes(id) || (st.nodes[n.parentId]?.children.includes(id))) && n.children.every((c) => st.nodes[c]?.parentId === id));
-    await call("create_component", { name: "moveout", html: `<div data-name="M"><p data-slot="label">L</p><span data-slot="tag">T</span></div>` });
-    const one = await call("instantiate_component", { component: "moveout", parentId: a.id });
-    const two = await call("instantiate_component", { component: "moveout", parentId: a.id });
+    await call("components", { action: "create",  name: "moveout", html: `<div data-name="M"><p data-slot="label">L</p><span data-slot="tag">T</span></div>` });
+    const one = await call("components", { action: "instantiate",  component: "moveout", parentId: a.id });
+    const two = await call("components", { action: "instantiate",  component: "moveout", parentId: a.id });
     let st = await state();
     const label = st.nodes[one.id].children[0];
-    await call("move_nodes", { nodeIds: [label], parentId: two.id });
+    await call("manage_nodes", { action: "move",  nodeIds: [label], parentId: two.id });
     st = await state();
     assert.equal(st.nodes[label].componentRootId, undefined, "moved out of its instance, it is a plain layer");
-    await call("update_component", { component: "moveout", slot: "root", patch: { styles: { gap: "4px" } } });
+    await call("components", { action: "update",  component: "moveout", slot: "root", patch: { styles: { gap: "4px" } } });
     st = await state();
     assert.ok(st.nodes[label] && st.nodes[two.id].children.includes(label), "an update keeps it where it was moved");
     assert.ok(consistent(st));
 
     // A layer someone put inside a part the component no longer has moves up into the instance.
     const tagId = st.nodes[two.id].children.find((c) => st.nodes[c].componentKey === "tag");
-    const note = await call("create_node", { parentId: tagId, name: "Note" });
-    await call("update_component", { component: "moveout", html: `<div data-name="M"><p data-slot="label">L</p></div>` });
+    const note = await call("manage_nodes", { action: "create",  parentId: tagId, name: "Note" });
+    await call("components", { action: "update",  component: "moveout", html: `<div data-name="M"><p data-slot="label">L</p></div>` });
     st = await state();
     assert.ok(!st.nodes[tagId], "the removed part is gone");
     assert.equal(st.nodes[note.id]?.parentId, two.id, "the layer inside it moved up into the instance");
     assert.ok(consistent(st));
-    await call("delete_nodes", { nodeIds: [one.id, two.id, label].filter((id) => st.nodes[id]) });
+    await call("manage_nodes", { action: "delete",  nodeIds: [one.id, two.id, label].filter((id) => st.nodes[id]) });
   });
 
   await t.test("update_component puts a part someone moved inside the instance back, listed by one parent only", async () => {
-    await call("create_component", { name: "regroup", html: `<div data-name="R"><p data-slot="label">L</p></div>` });
-    const inst = await call("instantiate_component", { component: "regroup", parentId: a.id });
+    await call("components", { action: "create",  name: "regroup", html: `<div data-name="R"><p data-slot="label">L</p></div>` });
+    const inst = await call("components", { action: "instantiate",  component: "regroup", parentId: a.id });
     let st = await state();
     const label = st.nodes[inst.id].children[0];
-    const wrap = await call("create_node", { parentId: inst.id, name: "Wrapper" }); // a layer added inside the instance
-    await call("move_nodes", { nodeIds: [label], parentId: wrap.id });
-    await call("update_component", { component: "regroup", slot: "root", patch: { styles: { gap: "2px" } } });
+    const wrap = await call("manage_nodes", { action: "create",  parentId: inst.id, name: "Wrapper" }); // a layer added inside the instance
+    await call("manage_nodes", { action: "move",  nodeIds: [label], parentId: wrap.id });
+    await call("components", { action: "update",  component: "regroup", slot: "root", patch: { styles: { gap: "2px" } } });
     st = await state();
     const claimants = Object.values<any>(st.nodes).filter((n) => n.children.includes(label)).map((n) => n.id);
     assert.deepEqual(claimants, [st.nodes[label].parentId], "exactly one parent lists the part");
-    await call("delete_nodes", { nodeIds: [inst.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [inst.id] });
   });
 
   await t.test("after an agent's undo its cursor shows undo, or disappears when its layers are gone", async () => {
@@ -576,12 +576,12 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       ctl.abort();
       return JSON.parse(/event: presence\ndata: (.*)\n/.exec(buf)![1]).agents.find(pred);
     };
-    const n = await as("create_node", { parentId: a.id, name: "Cursor target" });
+    const n = await as("manage_nodes", { action: "create",  parentId: a.id, name: "Cursor target" });
     await as("update_styles", { updates: [{ nodeIds: [n.id], styles: { color: "red" } }] });
-    await as("undo");
+    await as("history", { action: "undo" });
     const c = await cursorOf((x) => x.nodeIds.includes(n.id));
     assert.equal(c?.tool, "undo");
-    await as("undo"); // undoes the creation: the layer is gone
+    await as("history", { action: "undo" }); // undoes the creation: the layer is gone
     assert.equal(await cursorOf((x) => x.nodeIds.includes(n.id)), undefined);
     assert.equal(await cursorOf((x) => x.tool === "undo" && x.nodeIds.length === 0), undefined);
   });
@@ -590,56 +590,56 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     const big = await call("create_artboard", { name: "Big checkpoint", width: 1200, height: 3000 });
     await call("write_html", { parentId: big.id, html: Array.from({ length: 500 }, (_, i) => `<div data-name="row ${i}" style="padding:${i % 9}px"><p>text ${i}</p><span>${"x".repeat(i % 40)}</span></div>`).join("") });
     const snapshot = (await state()).nodes;
-    const cp = await call("save_checkpoint", { name: "big one" });
-    await call("delete_nodes", { nodeIds: [big.id] });
-    await call("restore_checkpoint", { id: cp.id, force: true });
+    const cp = await call("checkpoints", { action: "save",  name: "big one" });
+    await call("manage_nodes", { action: "delete",  nodeIds: [big.id] });
+    await call("checkpoints", { action: "restore",  id: cp.id, force: true });
     assert.deepStrictEqual((await state()).nodes, snapshot, "every layer comes back exactly");
-    const listed = (await call("list_checkpoints")).find((c) => c.id === cp.id);
+    const listed = (await call("checkpoints", { action: "list" })).checkpoints.find((c) => c.id === cp.id);
     assert.ok(listed.commit, "the checkpoint is a saved commit");
-    await call("delete_nodes", { nodeIds: [big.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [big.id] });
   });
 
   await t.test("switching to another project and back keeps undo history (a rename meanwhile is fine)", async () => {
     const home = (await state()).id;
     const made = await call("create_artboard", { name: "Undo me later", width: 200, height: 200 });
-    const other = await call("create_project", { name: "Elsewhere", open: true });
-    await call("rename_project", { projectId: home, name: "Home renamed" });
-    await call("open_project", { projectId: home });
-    const res = await call("undo");
+    const other = await call("projects", { action: "create",  name: "Elsewhere", open: true });
+    await call("projects", { action: "rename",  projectId: home, name: "Home renamed" });
+    await call("projects", { action: "open",  projectId: home });
+    const res = await call("history", { action: "undo" });
     assert.equal(res.undone, true, JSON.stringify(res));
     assert.ok(!(await state()).nodes[made.id], "the artboard made before the switch is undone");
-    await call("redo");
+    await call("history", { action: "redo" });
     assert.ok((await state()).nodes[made.id]);
-    await call("delete_project", { projectId: other.id });
-    await call("delete_nodes", { nodeIds: [made.id] });
+    await call("projects", { action: "delete",  projectId: other.id });
+    await call("manage_nodes", { action: "delete",  nodeIds: [made.id] });
   });
 
   await t.test("update_root_css warns about var() loops", async () => {
-    const res = await call("update_root_css", { vars: { "--x": "var(--y)", "--y": "var(--x)", "--fine": "var(--x)" } });
+    const res = await call("root_css", { action: "update",  vars: { "--x": "var(--y)", "--y": "var(--x)", "--fine": "var(--x)" } });
     assert.ok(res.warnings.some((w) => w.includes("--x → --y → --x")), JSON.stringify(res.warnings));
     assert.ok(!res.warnings.some((w) => w.includes("--fine →")));
   });
 
   await t.test("set_session_title accepts title alias and comment tools accept commentId alias", async () => {
-    const titled = await call("set_session_title", { title: "Title via alias" });
+    const titled = await call("agent_session", { action: "set_title",  title: "Title via alias" });
     assert.equal(titled.title, "Title via alias");
-    await assert.rejects(call("set_session_title", {}), /Provide text/);
-    await assert.rejects(call("set_session_title", { text: "A", title: "B" }), /different values/);
+    await assert.rejects(call("agent_session", { action: "set_title" }), /Provide text/);
+    await assert.rejects(call("agent_session", { action: "set_title",  text: "A", title: "B" }), /different values/);
 
     const thread = await (await fetch(`${srv.baseUrl}/api/comments`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ nodeId: a.id, text: "Check alias" }),
     })).json();
-    const replied = await call("reply_to_comment", { commentId: thread.id, text: "Done via commentId" });
+    const replied = await call("comments", { action: "reply",  commentId: thread.id, text: "Done via commentId" });
     assert.equal(replied.status, "replied");
-    await assert.rejects(call("reply_to_comment", { text: "Missing id" }), /Provide id/);
-    await assert.rejects(call("reply_to_comment", { id: thread.id, commentId: "other", text: "x" }), /different values/);
+    await assert.rejects(call("comments", { action: "reply",  text: "Missing id" }), /Provide id/);
+    await assert.rejects(call("comments", { action: "reply",  id: thread.id, commentId: "other", text: "x" }), /different values/);
   });
 
   await t.test("upload_asset({ url }) blocks localhost SSRF by default", async () => {
     await assert.rejects(
-      call("upload_asset", { url: "http://127.0.0.1:9/secret.png" }),
+      call("assets", { action: "upload",  url: "http://127.0.0.1:9/secret.png" }),
       /Refusing to fetch private or local asset URL host/,
     );
   });
@@ -648,7 +648,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   await t.test("upload_asset refuses >4 KB dataBase64 and POST /api/assets supports multipart & raw binary", async () => {
     const bigB64 = Buffer.alloc(4097, 0x41).toString("base64");
     await assert.rejects(
-      call("upload_asset", { fileName: "huge.png", dataBase64: bigB64 }),
+      call("assets", { action: "upload",  fileName: "huge.png", dataBase64: bigB64 }),
       /Refusing dataBase64.*curl -sS -F/,
     );
 
@@ -694,7 +694,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     });
     const heroId = wrote.created[0].id;
     // Nested child added inside `Hero` stays inside `Hero` even when `linkedTo` is active.
-    const sub = await call("create_node", { parentId: heroId, name: "Badge", tag: "span", text: "New" });
+    const sub = await call("manage_nodes", { action: "create",  parentId: heroId, name: "Badge", tag: "span", text: "New" });
 
     let st = await state();
     assert.deepEqual(st.nodes[desk.id].children, [heroId]);
@@ -705,15 +705,15 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.deepEqual(deskInfo.linkedSiblings, [mob.id], "linkedSiblings lists only sibling artboards, not child layers");
 
     // Delete a child layer inside a linked artboard -> synced to both siblings, and undo restores both.
-    const extra = await call("create_node", { parentId: mob.id, name: "Extra", tag: "div" });
+    const extra = await call("manage_nodes", { action: "create",  parentId: mob.id, name: "Extra", tag: "div" });
     assert.ok((await state()).nodes[desk.id].children.includes(extra.id));
-    await call("delete_nodes", { nodeIds: [extra.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [extra.id] });
     st = await state();
     assert.ok(!st.nodes[desk.id].children.includes(extra.id) && !st.nodes[mob.id].children.includes(extra.id));
-    await call("undo");
+    await call("history", { action: "undo" });
     st = await state();
     assert.ok(st.nodes[desk.id].children.includes(extra.id) && st.nodes[mob.id].children.includes(extra.id));
-    await call("delete_nodes", { nodeIds: [extra.id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [extra.id] });
 
     // Delete desktop via UI endpoint (DELETE /api/nodes/:id) -> mobile survives with shared children intact.
     const delDesk = await fetch(`${srv.baseUrl}/api/nodes/${desk.id}`, { method: "DELETE" });
@@ -738,25 +738,25 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     st = await state();
     assert.ok(st.nodes[desk.id] && st.nodes[mob.id] && st.nodes[heroId]);
     const homePageId = st.rootId;
-    const p2 = await call("create_page", { name: "MobilePage" });
+    const p2 = await call("pages", { action: "create",  name: "MobilePage" });
     const mob2 = await call("create_artboard", { name: "Mob2", width: 390, height: 600, pageId: p2.id, linkedTo: desk.id });
-    await call("delete_page", { pageId: p2.id });
+    await call("pages", { action: "delete",  pageId: p2.id });
     st = await state();
     assert.ok(st.nodes[desk.id] && st.nodes[mob.id] && st.nodes[heroId], "deleting second page keeps linked layers on first page");
     assert.equal(st.nodes[mob2.id], undefined);
     // Creating a linked artboard is atomic under undo/redo.
     const tmpMob = await call("create_artboard", { name: "TmpMob", width: 390, height: 600, pageId: homePageId, linkedTo: desk.id });
     assert.deepEqual((await state()).nodes[tmpMob.id].children, [heroId]);
-    await call("undo");
+    await call("history", { action: "undo" });
     assert.equal((await state()).nodes[tmpMob.id], undefined);
-    await call("redo");
+    await call("history", { action: "redo" });
     assert.deepEqual((await state()).nodes[tmpMob.id].children, [heroId]);
-    await call("undo");
-    await call("switch_page", { pageId: homePageId });
+    await call("history", { action: "undo" });
+    await call("pages", { action: "switch",  pageId: homePageId });
 
     // Duplicating a linked artboard yields an independent copy whose subtree is never clobbered by linked writes.
-    const dupRes = await call("duplicate_nodes", { nodeIds: [desk.id] });
-    const deskCopyId = dupRes[0].id;
+    const dupRes = await call("manage_nodes", { action: "duplicate", nodeIds: [desk.id] });
+    const deskCopyId = dupRes.nodes[0].id;
     st = await state();
     assert.equal(st.nodes[deskCopyId].linkedGroupId, undefined, "duplicated artboard drops linkedGroupId");
     const dupHeroId = st.nodes[deskCopyId].children[0];
@@ -768,7 +768,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.ok(st.nodes[mob.id].children.includes(extra2.created[0].id));
     assert.deepEqual(st.nodes[deskCopyId].children, [dupHeroId], "duplicated artboard keeps its own children");
     assert.ok(st.nodes[dupHeroId], "duplicated artboard subtree is not orphaned");
-    await call("delete_nodes", { nodeIds: [deskCopyId, extra2.created[0].id] });
+    await call("manage_nodes", { action: "delete",  nodeIds: [deskCopyId, extra2.created[0].id] });
 
     // Deleting a page with 2+ linked artboards preserves shared children on the remaining single survivor.
     const soloDesk = await call("create_artboard", { name: "SoloDesk", width: 1280, height: "fit-content" });
@@ -777,10 +777,10 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       html: `<div data-name="SoloHero"><p data-name="SoloCopy">Keep me</p></div>`,
     });
     const soloHeroId = soloWrite.created[0].id;
-    const p3 = await call("create_page", { name: "MultiLinkedPage" });
+    const p3 = await call("pages", { action: "create",  name: "MultiLinkedPage" });
     const p3Mob = await call("create_artboard", { name: "P3Mob", width: 390, height: 600, pageId: p3.id, linkedTo: soloDesk.id });
     const p3Tab = await call("create_artboard", { name: "P3Tab", width: 768, height: 600, pageId: p3.id, linkedTo: soloDesk.id });
-    await call("delete_page", { pageId: p3.id });
+    await call("pages", { action: "delete",  pageId: p3.id });
     st = await state();
     assert.equal(st.nodes[p3Mob.id], undefined);
     assert.equal(st.nodes[p3Tab.id], undefined);
@@ -790,8 +790,8 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.equal(st.nodes[soloDesk.id].linkedGroupId, undefined, "single remaining artboard leaves linked group");
     assert.equal(st.nodes[soloHeroId].linkedGroupId, undefined, "shared child leaves linked group");
 
-    await call("switch_page", { pageId: homePageId });
-    await call("delete_nodes", { nodeIds: [desk.id, mob.id, soloDesk.id] });
+    await call("pages", { action: "switch",  pageId: homePageId });
+    await call("manage_nodes", { action: "delete",  nodeIds: [desk.id, mob.id, soloDesk.id] });
   });
 
   await t.test("aborted SSE /events?role=editor connections do not leak dead editor clients or delay get_computed_styles", async () => {
@@ -800,7 +800,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       ctl.abort();
       await fetch(`${srv.baseUrl}/events?role=editor`, { signal: ctl.signal }).catch(() => {});
     }
-    const res = await call("get_computed_styles", { nodeIds: [a.id], properties: ["width", "height"] });
+    const res = await call("inspect_nodes", { nodeIds: [a.id], include: ["computedStyles"], properties: ["width", "height"] });
     assert.ok(res[a.id]?.styles);
   });
 });
@@ -827,7 +827,7 @@ test("MCP upload_asset({ url }), audit_artboard overlap ok-gate/backdrop filter,
   const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
 
   // 1. Ingest remote asset from extensionless URL via upload_asset({ url })
-  const uploaded = await call("upload_asset", { url: `http://127.0.0.1:${assetPort}/hero?w=1200` });
+  const uploaded = await call("assets", { action: "upload",  url: `http://127.0.0.1:${assetPort}/hero?w=1200` });
   assert.equal(uploaded.format, "png");
   assert.equal(uploaded.name, "hero.png");
   assert.ok(uploaded.file.endsWith(".png"));

@@ -32,7 +32,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 
 ![A comment thread pinned to a layer: threaded user feedback, live MCP agent reply with View/Undo step link, and Resolve toggle](assets/images/weft-comment-thread.png)
 
-- **Screenshots & design audits.** Headless Chrome renders artboards for `get_screenshot` (multi-viewport captures with a compact one-line diagnostic summary by default, or full JSON on request), `get_computed_styles`, and `audit_artboard` (overflow, broken images, missing fonts and `.notdef` glyphs, contrast, tap targets, and sibling overlap/stacking checks).
+- **Screenshots & design audits.** Headless Chrome renders artboards for `get_screenshot` (multi-viewport captures with a compact one-line diagnostic summary by default, or full JSON on request), `inspect_nodes` (`include: ["computedStyles"]`), and `audit_artboard` (overflow, broken images, missing fonts and `.notdef` glyphs, contrast, tap targets, and sibling overlap/stacking checks).
 - **Export.** Export to React JSX, standalone HTML, or a ZIP bundle (comments are excluded from all exports). Exports stay compact: identical styles share one rule, repeated icons are one SVG `<symbol>`, and in JSX repeated parts (a sidebar on every screen) become one component, in `components/` in the ZIP.
 - **Plain files on disk.** Projects and activity sessions are JSON files in `DATA_DIR` (uploaded assets live under `DATA_DIR/assets/files/`); each project's checkpoints are commits in its own git repo (`projects/<id>.git`), with one design-data file per layer under `.weft/`, so unchanged layers are stored once.
 - **Small build.** The editor UI is Svelte 5 + Vite; `npm start` builds it automatically when the sources change.
@@ -112,25 +112,19 @@ If your client only supports stdio, start the server first, then use the relay:
 }
 ```
 
-## MCP tools (69)
+## MCP tools (29)
 
 Browse the interactive tool reference and guides at [weftdesign.vercel.app](https://weftdesign.vercel.app/).
 
 | Category | Tools |
 | --- | --- |
-| Projects & pages | `list_projects`, `create_project`, `open_project`, `rename_project`, `duplicate_project`, `delete_project`, `create_page`, `switch_page`, `update_page`, `delete_page` |
-| Authoring | `create_artboard`, `start_section`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `duplicate_nodes`, `move_nodes`, `delete_nodes`, `align_nodes` (align, distribute, tidy) |
-| Vectors | `boolean_nodes` (union, subtract, intersect, difference, flatten, split — the canvas's own engine, run on the server), `edit_path` (read and edit a path point by point: move, handles, smooth / corner, insert, delete, open / close) |
-| Inspection & selection | `get_guide` (`topic` filter), `get_basic_info`, `get_selection`, `set_selection`, `get_tree_summary`, `get_children`, `get_node_info`, `find_nodes` (`name`, `text`, `component`, `class`, `tag`), `get_computed_styles` |
-| Review | `get_screenshot` (one or many widths, compact diagnostics or full JSON), `audit_artboard` (broken images, overflow, missing fonts & glyphs, tap targets, contrast, sibling overlap & stacking), `get_last_step` (per-node field diff for any past history step) |
-| Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
-| Root CSS & design tokens | `search_design_system` (variables, classes, components and icons in one query), `get_root_css`, `update_root_css`, `import_root_css`, `design_tokens` (export / import) |
-| Icons | `register_icons`, `list_icons`, `delete_icon` |
-| Assets | `list_assets`, `upload_asset` (`url`, `filePath`, or `<= 4 KB` `dataBase64`; larger local files via `POST /api/assets` multipart/binary), `remove_asset` |
-| Comments & collaboration | `get_comments`, `create_comment`, `reply_to_comment`, `finish_working_on_nodes`, `set_session_title` |
-| Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
-| Git remote | `git_sync` (status / push / pull) |
-| Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx`, `export_frames` (PNG at 1–4×, or a PDF with a page per artboard, for a page or the whole project, saved to a path) |
+| Projects & pages | `projects` (`list`, `create`, `open`, `rename`, `duplicate`, `delete`), `pages` (`create`, `switch`, `update`, `delete`) |
+| Authoring | `create_artboard` (supports `pageName` + initial `html` in one call), `write_html`, `update_styles`, `update_node`, `manage_nodes` (`create`, `move`, `duplicate`, `delete`, `update_matching`, `align`) |
+| Vectors & illustrations | `boolean_nodes` (union, subtract, intersect, difference, flatten, split), `edit_path` (read and edit path points & Bezier handles), `illustration_create` (presets, `svgMarkup`, tracing, optional one-call `insert`), `illustrations` (`list`, `get`, `patch`, `validate`, `compile`, `insert`) |
+| Inspection | `get_guide` (`topic` filter), `get_basic_info`, `inspect_nodes` (UI selection, `info`, `children`, `computedStyles`), `get_tree_summary`, `find_nodes` (`name`, `text`, `component`, `class`, `tag`) |
+| Review & export | `get_screenshot` (one or many widths, compact diagnostics or full JSON), `audit_artboard` (broken images, overflow, missing fonts & glyphs, tap targets, contrast, sibling overlap & stacking), `export` (`jsx`, `html`, `png` at 1–4×, or `pdf` saved to a path) |
+| Design system & assets | `search_design_system` (variables, classes, components and icons in one query), `root_css` (`get`, `update`, `import`, `export_tokens`, `import_tokens`), `components` (`list`, `create`, `instantiate`, `update`, `delete`), `icons` (`register`, `list`, `delete`), `fonts` (`list`, `add`, `remove`), `assets` (`list`, `upload`, `remove`) |
+| Session, comments & history | `agent_session` (`start_section`, `finish`, `select`, `set_title`), `comments` (`list`, `create`, `reply`), `checkpoints` (`list`, `save`, `restore`, `git_status`, `git_push`, `git_pull`), `history` (`list`, `get_step`, `undo`, `redo`) |
 
 Tool arguments are checked strictly: a misspelt or unknown argument is refused with the closest valid name, rather
 than ignored.
@@ -206,14 +200,14 @@ Any number of agents can work on the same canvas alongside you.
 - **Each MCP connection is its own agent**, with its own cursor color and label ("Claude", "Claude 2", …). The server
   gives every connection a session id when it connects (the endpoint itself stays stateless); the stdio relay sends
   its own id per process.
-- **Progressive loading & ephemeral presence.** Any MCP tool call emits live phase activity to the top bar even before layers exist, blank pages show a centered planning card, and empty artboards created via `create_artboard` display a shimmer skeleton until `write_html` populates them. Active cursor/presence indicators stay alive for 45 seconds across generation steps, clear immediately on `finish_working_on_nodes` or `DELETE /mcp`, and never appear in saved JSON, checkpoints, screenshots, or exports.
+- **Progressive loading & ephemeral presence.** Any MCP tool call emits live phase activity to the top bar even before layers exist, blank pages show a centered planning card, and empty artboards created via `create_artboard` display a shimmer skeleton until `write_html` populates them. Active cursor/presence indicators stay alive for 45 seconds across generation steps, clear immediately on `agent_session({ action: "finish" })` or `DELETE /mcp`, and never appear in saved JSON, checkpoints, screenshots, or exports.
 - **Undo never takes back anyone else's work.** An agent's `undo` reverts that agent's own latest step. If you or
   another agent edited afterwards, only the agent's own changes are reverted, field by field, like `git revert`:
   whatever someone else changed since is kept, and the result lists it under `kept`. `redo` reapplies the change.
 - **Revert session** on the dashboard's Agent activity feed works the same way for a whole agent session. When that
   session's steps are no longer in the undo history (after a restart, or more than 60 steps ago), it offers to
   restore the whole project to before the session instead, and says whose later edits that would discard.
-- **`restore_checkpoint`** rolls back everyone's work, so over MCP it is refused while you or another agent edited
+- **`checkpoints({ action: "restore" })`** rolls back everyone's work, so over MCP it is refused while you or another agent edited
   since the checkpoint, unless the agent passes `force: true`.
 - **The History panel and the activity feed** show which agent made each step, and each agent's run gets its own
   session and its own "Before agent run" checkpoint.
@@ -231,7 +225,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 - The token needs read and write access to the repository contents (on GitHub, a fine-grained token with *Contents: Read and write* on that one repo).
 - The token is stored on the server only, in `projects/<id>.remote.json` (mode 600, outside the repo), and is never sent to the browser or to agents.
 - **Pull never changes your design.** It adds the remote's checkpoints to the list; restore one to apply it. If both sides have new checkpoints, a merge commit keeps both sets, so nothing is lost.
-- Agents can call `git_sync` (status, push, pull); only a person can connect a remote.
+- Agents can call `checkpoints` (`git_status`, `git_push`, `git_pull`); only a person can connect a remote.
 
 ![The History panel in the studio: saved Before agent run checkpoints, Git remote connect action, and per-agent undo history](assets/images/weft-git-workflow.png)
 
@@ -247,8 +241,8 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 | `CHROME_PATH` | auto-detected | Chrome/Chromium/`chrome-headless-shell` binary |
 | `RENDER_IDLE_MS` | `900000` (15 min) | How long headless Chrome stays running after the last screenshot / computed-styles call; starting it again takes ~0.5–1 s |
 | `CHROME_FLAGS` | empty (`--no-sandbox --disable-dev-shm-usage --disable-gpu` in Docker) | Extra Chrome flags, space-separated |
-| `WEFT_RENDERER` | on | `off` never starts headless Chrome. Screenshots then fail; `get_computed_styles`, layer boxes and `audit_artboard` are answered by an open editor tab when it shows the artboard. In the desktop app, `chrome` renders with headless Chrome instead of the built-in web engine |
-| `TAB_MEASURE_MS` | `500` | `get_computed_styles` first asks open editor tabs, which already have the artboard laid out (a few ms, and no headless Chrome start). A tab answers only if it shows that artboard at the current version; otherwise, or after this long, headless Chrome measures. `0` always uses headless Chrome |
+| `WEFT_RENDERER` | on | `off` never starts headless Chrome. Screenshots then fail; `inspect_nodes` (`include: ["computedStyles"]`), layer boxes and `audit_artboard` are answered by an open editor tab when it shows the artboard. In the desktop app, `chrome` renders with headless Chrome instead of the built-in web engine |
+| `TAB_MEASURE_MS` | `500` | `inspect_nodes` (`computedStyles`) first asks open editor tabs, which already have the artboard laid out (a few ms, and no headless Chrome start). A tab answers only if it shows that artboard at the current version; otherwise, or after this long, headless Chrome measures. `0` always uses headless Chrome |
 | `PERSIST_THROTTLE_MS` | `300` | Edits apply in memory at once; disk writes are coalesced to at most one per this interval (`0` writes immediately). Pending writes are flushed on shutdown |
 | `WEFT_URL` | `http://localhost:3000/mcp` | Server URL used by `cmd/weft-stdio` |
 

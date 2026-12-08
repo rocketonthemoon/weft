@@ -52,9 +52,9 @@ func TestRelayEndToEnd(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"relay-test","version":"1"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"register_icons","arguments":{"name":"relay-dot","svg":"<svg viewBox=\"0 0 24 24\" fill='none'><circle cx=\"12\" cy=\"12\" r=\"4\" stroke=\"#000\"/></svg>"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"update_root_css","arguments":{"css":".relay-q { font-family: \"Geist\", 'Geist Mono', sans-serif; }"}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_project","arguments":{"name":"{\"a\":1} it's \"quoted\""}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"icons","arguments":{"action":"register","name":"relay-dot","svg":"<svg viewBox=\"0 0 24 24\" fill='none'><circle cx=\"12\" cy=\"12\" r=\"4\" stroke=\"#000\"/></svg>"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"root_css","arguments":{"action":"update","css":".relay-q { font-family: \"Geist\", 'Geist Mono', sans-serif; }"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"projects","arguments":{"action":"create","name":"{\"a\":1} it's \"quoted\""}}}`,
 	}
 	var out, errBuf bytes.Buffer
 	if err := runRelay(strings.NewReader(strings.Join(inputLines, "\n")+"\n"), &out, &errBuf, ts.URL, "stdio-deadbeef", ts.Client()); err != nil {
@@ -87,8 +87,8 @@ func TestRelayEndToEnd(t *testing.T) {
 
 	toolsRes, _ := byID[2]["result"].(map[string]any)
 	tools, _ := toolsRes["tools"].([]any)
-	if len(tools) != 75 {
-		t.Fatalf("expected 75 tools, got %d", len(tools))
+	if len(tools) != 29 {
+		t.Fatalf("expected 29 tools, got %d", len(tools))
 	}
 
 	parseToolJSON := func(id float64) map[string]any {

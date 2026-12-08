@@ -62,7 +62,7 @@ func editablePath(doc *types.Doc, id string) (shape, svg *types.Layer, err error
 		return nil, nil, fmt.Errorf("%s (%q) isn't a vector shape (path, rect, ellipse, circle, line, polygon or polyline)", shape.ID, shape.Name)
 	}
 	if shape.Attrs["data-bool-role"] == "result" {
-		return nil, nil, fmt.Errorf("%s is a Boolean's result, which is worked out from its sources: edit a source path (get_children of the Boolean group lists them), or flatten it first with boolean_nodes", shape.ID)
+		return nil, nil, fmt.Errorf("%s is a Boolean's result, which is worked out from its sources: edit a source path (inspect_nodes with include: [\"children\"] lists them), or flatten it first with boolean_nodes", shape.ID)
 	}
 	svg = enclosingSvg(doc, shape.ID)
 	if svg == nil {
@@ -399,10 +399,10 @@ func registerPathTools(srv *sdkmcp.Server, a *app.App) {
 			},
 			"description": "handles: the outgoing handle { x, y }, relative to the point; null removes it",
 		},
-		"mode":    enumProp([]string{vector.ModeStraight, vector.ModeMirrored, vector.ModeAsymmetric, vector.ModeIndependent}, "mode: straight (corner, no handles), mirrored (smooth, equal handles), asymmetric (smooth, own lengths), independent (cusp)"),
-		"t":       numProp(nil, nil, false, "insert with index: where on the segment, between 0 and 1 (default 0.5)"),
-		"points":  arrProp(arrProp(map[string]any{"type": "number"}, intPtr(2), nil, ""), intPtr(2), nil, "add_subpath: [[x, y], …]"),
-		"closed":  boolProp("add_subpath: close it"),
+		"mode":   enumProp([]string{vector.ModeStraight, vector.ModeMirrored, vector.ModeAsymmetric, vector.ModeIndependent}, "mode: straight (corner, no handles), mirrored (smooth, equal handles), asymmetric (smooth, own lengths), independent (cusp)"),
+		"t":      numProp(nil, nil, false, "insert with index: where on the segment, between 0 and 1 (default 0.5)"),
+		"points": arrProp(arrProp(map[string]any{"type": "number"}, intPtr(2), nil, ""), intPtr(2), nil, "add_subpath: [[x, y], …]"),
+		"closed": boolProp("add_subpath: close it"),
 	}, "op")
 	registerTool(srv, "edit_path",
 		`Edit a vector path point by point, like the canvas's point editor. Without edits it lists the path: subpaths of numbered points, each with x, y, mode (straight | mirrored | asymmetric | independent) and in / out handles relative to the point, in the <svg>'s viewBox units (scale says how many px one unit is when it isn't 1). With edits (applied in order, each seeing the result of the last) it changes the path in one undo step: move a point (x, y or dx, dy), set its handles, change its mode (mirrored on a corner adds smooth handles), insert a point on the curve without changing its shape (at x, y nearest the path, or on segment index at t), add a point after index, delete one, close / open a subpath, add_subpath / delete_subpath. nodeId: a path, a shape (rect, ellipse, … becomes a path), or an <svg> holding one shape. The <svg> frame refits around the path, and editing a Boolean's source recalculates its result. Returns the path as it is after the edits (coordinates shift when the frame refits).`,
@@ -446,7 +446,7 @@ func registerPathTools(srv *sdkmcp.Server, a *app.App) {
 				}
 			}
 			if len(subs) == 0 {
-				return errMsgResult("the edits would leave no path: delete the layer with delete_nodes instead")
+				return errMsgResult("the edits would leave no path: delete the layer with manage_nodes({ action: \"delete\", nodeIds: [...] }) instead")
 			}
 			if err := savePathEdit(ctx, p, doc, shape, svg, subs); err != nil {
 				return errResult(err)
