@@ -147,6 +147,7 @@ test("exports share rules, icons and components instead of repeating them", { ti
   await t.test("ZIP: uploaded asset URLs rewrite to assets/<file>, relative to each file (../assets/ in a page folder)", async () => {
     const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const asset = await mcpCall(srv.baseUrl, "upload_asset", { fileName: "bg.png", dataBase64: pngB64 });
+    const unusedAsset = await mcpCall(srv.baseUrl, "upload_asset", { fileName: "unused.png", dataBase64: pngB64 });
     const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Assets", width: 400, height: 300 });
     await mcpCall(srv.baseUrl, "write_html", {
       parentId: ab.id,
@@ -163,9 +164,15 @@ test("exports share rules, icons and components instead of repeating them", { ti
     assert.match(files["tokens.css"], new RegExp(`url\\(assets/${asset.file}\\)`));
     assert.doesNotMatch(files["tokens.css"], new RegExp(`\\.\\./assets/${asset.file}`));
     assert.ok(files[`assets/${asset.file}`]);
+    assert.equal(files[`assets/${unusedAsset.file}`], undefined, "unreferenced workspace assets are excluded from ZIP");
     // tokens.css sits at the top of the ZIP, next to assets/: its links have no "../".
     const tokens = String(files["tokens.css"]);
     assert.match(tokens, new RegExp(`--hero-bg: url\\(assets/${asset.file}\\)`), tokens);
+    // Another project that does not reference any asset should not receive the workspace's assets/ folder.
+    const otherProj = await mcpCall(srv.baseUrl, "create_project", { name: "Clean Project", open: false });
+    const otherFiles = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?projectId=${encodeURIComponent(otherProj.id)}&format=html`)).arrayBuffer()));
+    assert.deepEqual(Object.keys(otherFiles).filter((k) => k.startsWith("assets/")), []);
+
     await mcpCall(srv.baseUrl, "update_root_css", { vars: { "--hero-bg": null } });
   });
 });

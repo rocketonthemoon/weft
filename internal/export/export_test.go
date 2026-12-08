@@ -298,13 +298,20 @@ func TestExportsShareRulesIconsComponentsAndAssets(t *testing.T) {
 		t.Fatalf("unexpected PromoCard JSX:\n%s", promoJSX)
 	}
 
-	// Upload asset and verify URL rewrite in ZIP
+	// Upload used + unused assets and verify URL rewrite & asset filtering in ZIP
 	asset, err := assetLib.AddUpload(assets.AddUploadOptions{
 		FileName: "bg.png",
 		Data:     []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a},
 	})
 	if err != nil {
 		t.Fatalf("AddUpload asset: %v", err)
+	}
+	unusedAsset, err := assetLib.AddUpload(assets.AddUploadOptions{
+		FileName: "other.png",
+		Data:     []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0b},
+	})
+	if err != nil {
+		t.Fatalf("AddUpload unused asset: %v", err)
 	}
 	addSpec(promoAB, types.LayerSpec{
 		Tag:   "img",
@@ -316,6 +323,9 @@ func TestExportsShareRulesIconsComponentsAndAssets(t *testing.T) {
 		t.Fatalf("ExportProjectZIP: %v", err)
 	}
 	files := unzipToMap(t, zipRes.Buffer)
+	if _, hasUnused := files["assets/"+unusedAsset.File]; hasUnused {
+		t.Fatalf("ZIP included unreferenced workspace asset %q", unusedAsset.File)
+	}
 	if !strings.HasPrefix(files["components/Sidebar.jsx"], `import { Icon } from "./Icon.jsx";`) ||
 		!strings.Contains(files["components/PromoCard.jsx"], `export function PromoCard({ title = "Title", bodyCopy = "Body text" })`) ||
 		!strings.Contains(files["icons.svg"], `id="icon-bell"`) ||
@@ -458,5 +468,91 @@ func TestExportPainterlySVGDefsHTMLAndJSX(t *testing.T) {
 	}
 	if !strings.Contains(jsxOut, `stopColor="#e5b895"`) || !strings.Contains(jsxOut, `stopOpacity="0.85"`) {
 		t.Fatalf("JSX export missing camelCase stop attrs:\n%s", jsxOut)
+	}
+}
+
+func TestExportProjectZIPExcludesOtherProjectAssets(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	assetLib := assets.NewLibrary(tmp + "/assets")
+	if err := assetLib.Load(); err != nil {
+		t.Fatalf("Load assetLib: %v", err)
+	}
+
+	usedA, err := assetLib.AddUpload(assets.AddUploadOptions{
+		FileName: "hero-a.png",
+		Data:     []byte{0x89, 0x50, 0x4e, 0x47, 0x01},
+	})
+	if err != nil {
+		t.Fatalf("AddUpload usedA: %v", err)
+	}
+	usedB, err := assetLib.AddUpload(assets.AddUploadOptions{
+		FileName: "hero-b.png",
+		Data:     []byte{0x89, 0x50, 0x4e, 0x47, 0x02},
+	})
+	if err != nil {
+		t.Fatalf("AddUpload usedB: %v", err)
+	}
+
+	docA := model.EmptyProject("pa", "Project A")
+	pageA := docA.Pages[0]
+	docA.Nodes[pageA].Children = []string{"ab_a"}
+	docA.Nodes["ab_a"] = &types.Layer{
+		ID: "ab_a", Name: "Board A", Tag: "div", ParentID: &pageA,
+		Children: []string{"img_a"},
+		Styles:   types.StyleMap{"width": "400px", "height": "300px"},
+	}
+	abAID := "ab_a"
+	docA.Nodes["img_a"] = &types.Layer{
+		ID: "img_a", Name: "Hero A", Tag: "img", ParentID: &abAID,
+		Attrs: types.StyleMap{"src": "/api/assets/" + usedA.File, "alt": "A"},
+	}
+
+	docB := model.EmptyProject("pb", "Project B")
+	pageB := docB.Pages[0]
+	docB.Nodes[pageB].Children = []string{"ab_b"}
+	docB.Nodes["ab_b"] = &types.Layer{
+		ID: "ab_b", Name: "Board B", Tag: "div", ParentID: &pageB,
+		Styles: types.StyleMap{"width": "400px", "height": "300px"},
+	}
+
+	sv := New(Deps{
+		GetState:  func() *types.Doc { return &docA },
+		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
+			if id == docB.ID {
+				return &docB, nil
+			}
+			return &docA, nil
+		},
+		PublicURL: "http://127.0.0.1:3000",
+		DataDir:   tmp,
+	})
+
+	for _, format := range []string{"html", "jsx", "both"} {
+		resA, err := sv.ExportProjectZIP(ctx, docA.ID, format)
+		if err != nil {
+			t.Fatalf("ExportProjectZIP(A, %s): %v", format, err)
+		}
+		filesA := unzipToMap(t, resA.Buffer)
+		if filesA["assets/"+usedA.File] == "" {
+			t.Fatalf("Project A (%s) missing its own asset %s", format, usedA.File)
+		}
+		if _, ok := filesA["assets/"+usedB.File]; ok {
+			t.Fatalf("Project A (%s) leaked unrelated asset %s", format, usedB.File)
+		}
+	}
+
+	resB, err := sv.ExportProjectZIP(ctx, docB.ID, "both")
+	if err != nil {
+		t.Fatalf("ExportProjectZIP(B): %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(resB.Buffer), int64(len(resB.Buffer)))
+	if err != nil {
+		t.Fatalf("zip.NewReader(B): %v", err)
+	}
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "assets/") {
+			t.Fatalf("Project B with no referenced assets should not contain %q", f.Name)
+		}
 	}
 }

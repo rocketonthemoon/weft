@@ -1836,9 +1836,9 @@ type manifestPage struct {
 }
 
 // projectEntries builds the files of a project export: per page a folder with one HTML and/or JSX file per
-// artboard, shared stylesheets, design tokens, the icon sprite, used uploaded fonts and the assets (only the ones
-// the files use when onlyReferencedAssets is set), plus a manifest of the pages for an index.
-func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferencedAssets bool) ([]ZipEntry, []manifestPage, error) {
+// artboard, shared stylesheets, design tokens, the icon sprite, and the uploaded fonts and assets those files use,
+// plus a manifest of the pages for an index.
+func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]ZipEntry, []manifestPage, error) {
 	var entries []ZipEntry
 	// "nodes" is the old checkpoint layout's layer folder: checkpoints leave out files under it, so no page takes it.
 	usedPageDirs := map[string]bool{"fonts": true, "components": true, "assets": true, "nodes": true}
@@ -2001,12 +2001,12 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 		}
 	}
 
-	if sv.deps.DataDir != "" {
+	if len(referenced) > 0 && sv.deps.DataDir != "" {
 		assetDir := filepath.Join(sv.deps.DataDir, "assets", "files")
 		if dirEntries, err := os.ReadDir(assetDir); err == nil {
 			var names []string
 			for _, de := range dirEntries {
-				if !de.IsDir() && (!onlyReferencedAssets || referenced[de.Name()]) {
+				if !de.IsDir() && referenced[de.Name()] {
 					names = append(names, de.Name())
 				}
 			}
@@ -2051,7 +2051,7 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 
 	wantHTML := format == "html" || format == "both"
 	wantJSX := format == "jsx" || format == "both"
-	entries, manifest, err := sv.projectEntries(doc, wantHTML, wantJSX, false)
+	entries, manifest, err := sv.projectEntries(doc, wantHTML, wantJSX)
 	if err != nil {
 		return ZipResult{}, err
 	}
@@ -2111,7 +2111,7 @@ func isSetMember(m map[string]struct{}, k string) bool {
 // components.css, tokens.json, icons.svg, and the fonts and assets those files use. The README names no
 // checkpoint or time (the commit carries both), so it only changes when the screens do.
 func (sv *Service) RepoFiles(doc *types.Doc) ([]ZipEntry, error) {
-	entries, manifest, err := sv.projectEntries(doc, true, false, true)
+	entries, manifest, err := sv.projectEntries(doc, true, false)
 	if err != nil {
 		return nil, err
 	}
