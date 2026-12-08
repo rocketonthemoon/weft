@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -104,6 +105,47 @@ func writeResult(a *app.Project, val any) (*sdkmcp.CallToolResult, error) {
 
 func writeNullHistory(val any) (*sdkmcp.CallToolResult, error) {
 	return textResult(withHistoryID(val, nil))
+}
+
+func appendWarning(out map[string]any, msg string) {
+	if msg == "" || out == nil {
+		return
+	}
+	switch prev := out["warnings"].(type) {
+	case nil:
+		out["warnings"] = []string{msg}
+	case []string:
+		out["warnings"] = append(prev, msg)
+	case []any:
+		out["warnings"] = append(prev, msg)
+	}
+}
+
+// attachPageNotice resolves nodeOrPageID's owning page, pins it for the caller agent if unset, and
+// attaches a warning + userPage metadata whenever the UI viewport is currently on a different page.
+func attachPageNotice(ctx context.Context, proj *app.Project, nodeOrPageID string, out map[string]any) {
+	if proj == nil || out == nil || nodeOrPageID == "" {
+		return
+	}
+	pageID := nodeOrPageID
+	if !proj.IsPage(pageID) {
+		pid, err := proj.PageOf(nodeOrPageID)
+		if err != nil || pid == "" {
+			return
+		}
+		pageID = pid
+	}
+	proj.PinAgentPageIfUnset(ctx, pageID)
+	uiPageID, uiPageName, pageName, mismatch := proj.PageMismatch(ctx, pageID)
+	if !mismatch {
+		return
+	}
+	out["pageId"] = pageID
+	out["userPage"] = map[string]any{"id": uiPageID, "name": uiPageName}
+	appendWarning(out, fmt.Sprintf(
+		"Worked on page %q (%s) while the user switched the viewport to %q (%s). Call switch_page({ pageId: %q }) if you want to move to their page.",
+		pageName, pageID, uiPageName, uiPageID, uiPageID,
+	))
 }
 
 // workspaceTools act on the workspace (or take a project id of their own), not on one project, so they don't

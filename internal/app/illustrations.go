@@ -254,12 +254,13 @@ func (a *Project) InsertIllustration(ctx context.Context, illID, parentID string
 	targetParent := strings.TrimSpace(parentID)
 	if targetParent == "" {
 		doc := a.PublishedState()
+		pageID := a.ResolvePageID(ctx)
 		if doc != nil {
-			if root := doc.Nodes[doc.RootID]; root != nil {
+			if root := doc.Nodes[pageID]; root != nil {
 				if len(root.Children) > 0 {
 					targetParent = root.Children[0]
 				} else {
-					targetParent = doc.RootID
+					targetParent = pageID
 				}
 			}
 		}

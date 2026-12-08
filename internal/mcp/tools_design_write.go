@@ -274,10 +274,12 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				height = *in.Height
 			}
 			a.Presence.StartSection(ctx, in.ParentID, in.Index, name, height)
-			return writeNullHistory(map[string]any{
+			out := map[string]any{
 				"ok":   true,
 				"next": fmt.Sprintf("Placeholder %q is on the canvas. Now write_html({ parentId: %q, html }) with that section; it replaces the placeholder.", name, in.ParentID),
-			})
+			}
+			attachPageNotice(ctx, a, in.ParentID, out)
+			return writeNullHistory(out)
 		},
 	)
 
@@ -351,6 +353,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			for k, v := range CapSlice(res.Created, "created") {
 				out[k] = v
 			}
+			attachPageNotice(ctx, a, res.ParentID, out)
 			return writeResult(a, out)
 		},
 	)
@@ -392,7 +395,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					return errMsgResult("previewWidths values must be between 200 and 4096")
 				}
 			}
-			node, err := a.CreateArtboard(ctx, app.CreateArtboardOpts{
+			node, abWarnings, err := a.CreateArtboardWithWarnings(ctx, app.CreateArtboardOpts{
 				Name:          in.Name,
 				Width:         in.Width,
 				Height:        in.Height,
@@ -412,7 +415,12 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			if sum == nil {
 				return textResult(map[string]any{"error": "Node not found", "id": node.ID})
 			}
-			return writeResult(a, summaryToMap(sum))
+			out := summaryToMap(sum)
+			for _, w := range abWarnings {
+				appendWarning(out, w)
+			}
+			attachPageNotice(ctx, a, node.ID, out)
+			return writeResult(a, out)
 		},
 	)
 
@@ -492,6 +500,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			if len(hints) > 0 {
 				m["hints"] = hints
 			}
+			attachPageNotice(ctx, a, n.ID, m)
 			return writeResult(a, m)
 		},
 	)
@@ -555,6 +564,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			out := map[string]any{"updated": len(touched)}
 			if len(hints) > 0 {
 				out["hints"] = hints
+			}
+			if len(touched) > 0 {
+				attachPageNotice(ctx, a, touched[0], out)
 			}
 			return writeResult(a, out)
 		},
@@ -640,6 +652,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				if len(hints) > 0 {
 					out["hints"] = hints
 				}
+				if len(updated) > 0 {
+					attachPageNotice(ctx, a, updated[0].ID, out)
+				}
 				return writeResult(a, out)
 			}
 
@@ -697,7 +712,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			if sum == nil {
 				return textResult(map[string]any{"error": "Node not found", "id": *in.NodeID})
 			}
-			return writeResult(a, summaryToMap(sum))
+			out := summaryToMap(sum)
+			attachPageNotice(ctx, a, *in.NodeID, out)
+			return writeResult(a, out)
 		},
 	)
 
@@ -780,6 +797,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				if hints := a.DesignSystem.RootCssHints(res.NodeIDs, a.PublishedState(), designtokens.LintOptions{Props: props}); len(hints) > 0 {
 					out["hints"] = hints
 				}
+			}
+			if len(res.NodeIDs) > 0 {
+				attachPageNotice(ctx, a, res.NodeIDs[0], out)
 			}
 			return writeResult(a, out)
 		},
@@ -869,7 +889,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			if err != nil {
 				return errResult(err)
 			}
-			return writeResult(a, map[string]any{"moved": moved, "parentId": *in.ParentID})
+			out := map[string]any{"moved": moved, "parentId": *in.ParentID}
+			attachPageNotice(ctx, a, *in.ParentID, out)
+			return writeResult(a, out)
 		},
 	)
 
@@ -1012,7 +1034,18 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				return errResult(err)
 			}
 			a.Presence.Touch(ctx, []string{res.ID}, "instantiate_component", res.Component)
-			return writeResult(a, res)
+			out := map[string]any{
+				"id":        res.ID,
+				"component": res.Component,
+				"name":      res.Name,
+				"parentId":  res.ParentID,
+				"layers":    res.Layers,
+			}
+			if len(res.Warnings) > 0 {
+				out["warnings"] = append([]string(nil), res.Warnings...)
+			}
+			attachPageNotice(ctx, a, res.ID, out)
+			return writeResult(a, out)
 		},
 	)
 

@@ -384,7 +384,17 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 			if err != nil {
 				return errResult(err)
 			}
-			return writeResult(p, res)
+			out := map[string]any{
+				"nodeId":         res.NodeID,
+				"illustrationId": res.Illustration,
+				"name":           res.Name,
+				"kind":           res.Kind,
+			}
+			if res.AssetURL != "" {
+				out["assetUrl"] = res.AssetURL
+			}
+			attachPageNotice(ctx, p, res.NodeID, out)
+			return writeResult(p, out)
 		},
 	)
 }

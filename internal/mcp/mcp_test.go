@@ -739,6 +739,112 @@ func TestStreamableHTTPPoolConcurrentAgentsAndRaceSafety(t *testing.T) {
 	}
 }
 
+func TestAgentPagePinnedAcrossUISwitchAndNoArtboardOverlap(t *testing.T) {
+	a := newTestApp(t)
+	cs := connectInMemory(t, a)
+	proj := a.Active()
+
+	info1 := callToolJSON(t, cs, "get_basic_info", nil)
+	p1 := info1["page"].(map[string]any)["id"].(string)
+
+	callToolJSON(t, cs, "create_artboard", map[string]any{
+		"name": "Home Board", "width": 400, "height": 600, "x": 0, "y": 0,
+	})
+
+	// UI user creates and switches to a second page while the agent is mid-task.
+	p2, err := proj.CreatePage(context.Background(), "UI Page", "ui")
+	if err != nil {
+		t.Fatalf("CreatePage UI: %v", err)
+	}
+	zero := 0.0
+	if _, err := proj.CreateArtboard(context.Background(), app.CreateArtboardOpts{
+		Name: "UI Existing", Width: 400, Height: 600, X: &zero, Y: &zero, PageID: p2.ID,
+	}, "ui"); err != nil {
+		t.Fatalf("CreateArtboard UI: %v", err)
+	}
+	if _, err := proj.SwitchPage(context.Background(), p2.ID, "ui"); err != nil {
+		t.Fatalf("SwitchPage UI: %v", err)
+	}
+
+	// Agent omits pageId and requests x=0,y=0: must stay pinned on Page 1 and avoid overlapping Home Board.
+	ab2 := callToolJSON(t, cs, "create_artboard", map[string]any{
+		"name": "Next On P1", "width": 400, "height": 600, "x": 0, "y": 0,
+	})
+	if got := ab2["pageId"]; got != p1 {
+		t.Fatalf("expected create_artboard to stay pinned on %s, got %v", p1, got)
+	}
+	userPage, ok := ab2["userPage"].(map[string]any)
+	if !ok || userPage["id"] != p2.ID {
+		t.Fatalf("expected userPage.id=%s, got %#v", p2.ID, ab2["userPage"])
+	}
+	warningsRaw, ok := ab2["warnings"].([]any)
+	if !ok || len(warningsRaw) < 2 {
+		t.Fatalf("expected overlap + cross-page warnings, got %#v", ab2["warnings"])
+	}
+	var joined strings.Builder
+	for _, w := range warningsRaw {
+		joined.WriteString(fmt.Sprint(w))
+		joined.WriteByte('\n')
+	}
+	if !strings.Contains(joined.String(), "overlapped") {
+		t.Fatalf("expected overlap warning, got %q", joined.String())
+	}
+	if !strings.Contains(joined.String(), p2.ID) {
+		t.Fatalf("expected cross-page warning mentioning %s, got %q", p2.ID, joined.String())
+	}
+
+	ab2ID := ab2["id"].(string)
+	p1Children := callToolJSONArray(t, cs, "get_children", map[string]any{"nodeId": p1})
+	if len(p1Children) != 2 {
+		t.Fatalf("expected 2 artboards on Page 1, got %d", len(p1Children))
+	}
+	p2Children := callToolJSONArray(t, cs, "get_children", map[string]any{"nodeId": p2.ID})
+	if len(p2Children) != 1 {
+		t.Fatalf("expected Page 2 to stay untouched with 1 artboard, got %d", len(p2Children))
+	}
+	ab2Node, err := proj.GetNode(ab2ID)
+	if err != nil {
+		t.Fatalf("GetNode(%s): %v", ab2ID, err)
+	}
+	if left := fmt.Sprint(ab2Node.Styles["left"]); left == "0px" || left == "" || left == "<nil>" {
+		t.Fatalf("expected Next On P1 to be shifted off x=0px to avoid Home Board, got left=%q", left)
+	}
+
+	// Agent's get_basic_info stays pinned on Page 1 and reports userPage + note.
+	info2 := callToolJSON(t, cs, "get_basic_info", nil)
+	if got := info2["page"].(map[string]any)["id"]; got != p1 {
+		t.Fatalf("expected get_basic_info page.id=%s, got %v", p1, got)
+	}
+	if up, ok := info2["userPage"].(map[string]any); !ok || up["id"] != p2.ID {
+		t.Fatalf("expected get_basic_info userPage.id=%s, got %#v", p2.ID, info2["userPage"])
+	}
+	if note := fmt.Sprint(info2["note"]); !strings.Contains(note, "UI Page") {
+		t.Fatalf("expected cross-page note mentioning UI Page, got %q", note)
+	}
+
+	// Follow-up write_html continues cleanly on pinned Page 1 and still surfaces userPage notice.
+	wh := callToolJSON(t, cs, "write_html", map[string]any{
+		"parentId": ab2ID,
+		"html":     `<section style="padding: 16px;"><h1>Hero</h1></section>`,
+	})
+	if got := wh["pageId"]; got != p1 {
+		t.Fatalf("expected write_html pageId=%s, got %v", p1, got)
+	}
+	if up, ok := wh["userPage"].(map[string]any); !ok || up["id"] != p2.ID {
+		t.Fatalf("expected write_html userPage.id=%s, got %#v", p2.ID, wh["userPage"])
+	}
+
+	// Finishing work clears the agent pin so subsequent get_basic_info follows UI's Page 2.
+	callToolJSON(t, cs, "finish_working_on_nodes", map[string]any{})
+	info3 := callToolJSON(t, cs, "get_basic_info", nil)
+	if got := info3["page"].(map[string]any)["id"]; got != p2.ID {
+		t.Fatalf("expected get_basic_info after finish_working_on_nodes to follow UI page %s, got %v", p2.ID, got)
+	}
+	if _, exists := info3["userPage"]; exists {
+		t.Fatalf("expected userPage to clear once agent and UI match, got %#v", info3["userPage"])
+	}
+}
+
 type headerRoundTripper struct {
 	base  http.RoundTripper
 	agent string

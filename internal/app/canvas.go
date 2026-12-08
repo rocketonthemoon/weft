@@ -455,11 +455,25 @@ func artboardRect(st types.StyleMap) (x, y, w, h float64) {
 	return parsePxFloat(st["left"], 0), parsePxFloat(st["top"], 0), parsePxFloat(st["width"], 390), parsePxFloat(st["height"], 844)
 }
 
-func (a *Project) artboardOverlapsLocked(pageID string, board *types.Layer, ignoreID string) bool {
+func formatPxVal(v any, fallback string) string {
+	switch x := v.(type) {
+	case int:
+		return fmt.Sprintf("%dpx", x)
+	case float64:
+		return fmt.Sprintf("%gpx", x)
+	case string:
+		if strings.TrimSpace(x) != "" {
+			return x
+		}
+	}
+	return fallback
+}
+
+func (a *Project) overlappingArtboardLocked(pageID string, board *types.Layer, ignoreID string) *types.Layer {
 	nodes := a.peekNodesLocked()
 	page := nodes[pageID]
 	if page == nil {
-		return false
+		return nil
 	}
 	rx, ry, rw, rh := artboardRect(board.Styles)
 	for _, cid := range page.Children {
@@ -472,10 +486,45 @@ func (a *Project) artboardOverlapsLocked(pageID string, board *types.Layer, igno
 		}
 		ox, oy, ow, oh := artboardRect(o.Styles)
 		if rx < ox+ow && ox < rx+rw && ry < oy+oh && oy < ry+rh {
-			return true
+			return o
 		}
 	}
-	return false
+	return nil
+}
+
+func (a *Project) artboardOverlapsLocked(pageID string, board *types.Layer, ignoreID string) bool {
+	return a.overlappingArtboardLocked(pageID, board, ignoreID) != nil
+}
+
+func (a *Project) nextNonOverlappingPosLocked(pageID string, w, h any) (int, int) {
+	px, py := a.nextArtboardPositionTupleLocked(pageID)
+	wStr := formatPxVal(w, "390px")
+	hStr := formatPxVal(h, "844px")
+	nodes := a.peekNodesLocked()
+	page := nodes[pageID]
+	maxTries := 2
+	if page != nil {
+		maxTries += len(page.Children)
+	}
+	for i := 0; i < maxTries; i++ {
+		probe := &types.Layer{Styles: types.StyleMap{
+			"left":   fmt.Sprintf("%dpx", px),
+			"top":    fmt.Sprintf("%dpx", py),
+			"width":  wStr,
+			"height": hStr,
+		}}
+		hit := a.overlappingArtboardLocked(pageID, probe, "")
+		if hit == nil {
+			break
+		}
+		ox, _, ow, _ := artboardRect(hit.Styles)
+		nextX := int(math.Round(ox + ow + 80))
+		if nextX <= px {
+			nextX = px + int(math.Round(parsePxFloat(wStr, 390))) + 80
+		}
+		px = nextX
+	}
+	return px, py
 }
 
 func (a *Project) nextArtboardPositionTupleLocked(pageID string) (int, int) {
@@ -539,6 +588,9 @@ func (a *Project) CreatePage(ctx context.Context, name, source string) (types.La
 		created = page
 		return nil
 	}, &history.EditMeta{Tool: tool, Target: nextName})
+	if err == nil {
+		a.App.setAgentPage(ctx, a.id, created.ID)
+	}
 	return created, err
 }
 
@@ -549,7 +601,11 @@ func (a *Project) SwitchPage(ctx context.Context, id, source string) (types.Laye
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	return a.switchPageLocked(id, source)
+	layer, err := a.switchPageLocked(id, source)
+	if err == nil {
+		a.App.setAgentPage(ctx, a.id, id)
+	}
+	return layer, err
 }
 
 func (a *Project) switchPageLocked(id, source string) (types.Layer, error) {
@@ -741,7 +797,7 @@ func (a *Project) CreateNode(ctx context.Context, input CreateNodeInput, source 
 func (a *Project) createNodeLocked(ctx context.Context, input CreateNodeInput, source string, meta *history.EditMeta) (*types.Layer, error) {
 	rawParentID := strings.TrimSpace(input.ParentID)
 	if rawParentID == "" {
-		rawParentID = a.state.RootID
+		rawParentID = a.App.resolveAgentPageLocked(ctx, a.id, a.state)
 	}
 	parentID := a.linkedSourceLocked(rawParentID)
 	parent := a.peekNodeLocked(parentID)
@@ -751,6 +807,9 @@ func (a *Project) createNodeLocked(ctx context.Context, input CreateNodeInput, s
 		if err != nil {
 			return nil, err
 		}
+	}
+	if pid, err := a.pageOfLocked(parent.ID); err == nil {
+		a.App.pinAgentPageIfUnset(ctx, a.id, pid)
 	}
 
 	tag, err := model.CleanTag(input.Tag)
@@ -1785,6 +1844,12 @@ type CreateArtboardOpts struct {
 
 // CreateArtboard creates a new artboard (or linked sibling artboard) on the active/specified page.
 func (a *Project) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, source string) (*types.Layer, error) {
+	created, _, err := a.CreateArtboardWithWarnings(ctx, opts, source)
+	return created, err
+}
+
+// CreateArtboardWithWarnings creates an artboard on the resolved/pinned page and prevents silent overlaps.
+func (a *Project) CreateArtboardWithWarnings(ctx context.Context, opts CreateArtboardOpts, source string) (*types.Layer, []string, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1800,24 +1865,26 @@ func (a *Project) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, s
 		h = 844
 	}
 	if err := checkArtboardSize("width", w); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := checkArtboardSize("height", h); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	pageID := strings.TrimSpace(opts.PageID)
 	if pageID != "" {
 		p, err := a.getPageLocked(pageID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		pageID = p.ID
+		a.App.setAgentPage(ctx, a.id, pageID)
 	} else {
-		pageID = a.state.RootID
+		pageID = a.App.resolveAgentPageLocked(ctx, a.id, a.state)
 	}
 
-	px, py := a.nextArtboardPositionTupleLocked(pageID)
+	var warnings []string
+	px, py := a.nextNonOverlappingPosLocked(pageID, w, h)
 	leftVal := any(px)
 	if opts.X != nil {
 		leftVal = *opts.X
@@ -1825,6 +1892,20 @@ func (a *Project) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, s
 	topVal := any(py)
 	if opts.Y != nil {
 		topVal = *opts.Y
+	}
+	probe := &types.Layer{Styles: types.StyleMap{
+		"left":   formatPxVal(leftVal, "0px"),
+		"top":    formatPxVal(topVal, "0px"),
+		"width":  formatPxVal(w, "390px"),
+		"height": formatPxVal(h, "844px"),
+	}}
+	if hit := a.overlappingArtboardLocked(pageID, probe, ""); hit != nil {
+		warnings = append(warnings, fmt.Sprintf(
+			"Requested position (%s, %s) overlapped existing artboard %q (%s); placed at (%d, %d) instead.",
+			formatPxVal(leftVal, "0px"), formatPxVal(topVal, "0px"), hit.Name, hit.ID, px, py,
+		))
+		leftVal = px
+		topVal = py
 	}
 
 	var cleanPreviewWidths []int
@@ -1916,7 +1997,7 @@ func (a *Project) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, s
 		created = history.CloneLayer(liveAb)
 		return nil
 	}, &history.EditMeta{Tool: tool, Target: targetName, Artboard: targetName})
-	return created, err
+	return created, warnings, err
 }
 
 // ---------------------------------------------------------------------------
@@ -2035,6 +2116,15 @@ func (a *Project) addSubtreeLocked(
 			merged[k] = v
 		}
 		merged["position"] = "absolute"
+		if hit := a.overlappingArtboardLocked(parent.ID, &types.Layer{Styles: merged}, ""); hit != nil {
+			nx, ny := a.nextNonOverlappingPosLocked(parent.ID, merged["width"], merged["height"])
+			*warnings = append(*warnings, fmt.Sprintf(
+				"%s: position (%s, %s) overlapped existing artboard %q (%s); placed at (%d, %d) instead.",
+				label, merged["left"], merged["top"], hit.Name, hit.ID, nx, ny,
+			))
+			merged["left"] = fmt.Sprintf("%dpx", nx)
+			merged["top"] = fmt.Sprintf("%dpx", ny)
+		}
 		styles = merged
 		defOrder := []string{"left", "top", "width", "height", "backgroundColor", "overflow"}
 		styleOrder = types.MergeKeyOrder(defOrder, append(slices.Clone(styleOrder), "position"), styles)
@@ -2187,8 +2277,8 @@ func (a *Project) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source stri
 		mode = "insert-children"
 	}
 	parent := strings.TrimSpace(opts.ParentID)
-	if parent == "" {
-		parent = a.state.RootID
+	if parent == "" && mode != "replace" {
+		parent = a.App.resolveAgentPageLocked(ctx, a.id, a.state)
 	}
 	at := opts.Index
 	replaceTargetName := ""
@@ -2237,6 +2327,9 @@ func (a *Project) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source stri
 	parentNode, err := a.getNodeLocked(parent)
 	if err != nil {
 		return WriteHTMLResult{}, err
+	}
+	if pid, err := a.pageOfLocked(parentNode.ID); err == nil {
+		a.App.pinAgentPageIfUnset(ctx, a.id, pid)
 	}
 	for _, sp := range specs {
 		if err := a.assertCanNestLocked(parentNode, specTag(sp), false); err != nil {
@@ -2352,11 +2445,16 @@ func (a *Project) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source stri
 
 // Outline returns an indented tree outline starting at nodeID (defaults to RootID).
 func (a *Project) Outline(nodeID string, depth, maxLines, maxChildren int) (string, error) {
+	return a.OutlineCtx(context.Background(), nodeID, depth, maxLines, maxChildren)
+}
+
+// OutlineCtx returns an indented tree outline starting at nodeID (defaults to caller's effective page).
+func (a *Project) OutlineCtx(ctx context.Context, nodeID string, depth, maxLines, maxChildren int) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
 
 	if nodeID == "" {
-		nodeID = a.state.RootID
+		nodeID = a.App.resolveAgentPageLocked(ctx, a.id, a.state)
 	}
 	root, err := a.getNodeLocked(nodeID)
 	if err != nil {
@@ -2463,10 +2561,11 @@ func (a *Project) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (
 		a.docMu.Unlock()
 		return nil, err
 	}
+	activePageID := a.resolveAgentPageLocked(ctx, a.id, a.state)
 	var rawIDs []string
 	if len(opts.NodeIDs) > 0 {
 		rawIDs = opts.NodeIDs
-	} else {
+	} else if activePageID == a.state.RootID {
 		for _, id := range a.Presence.GetUISelection().IDs {
 			if a.state.Nodes[id] != nil && !a.isPageLocked(id) {
 				rawIDs = append(rawIDs, id)
@@ -2510,7 +2609,7 @@ func (a *Project) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (
 				pushAb(ab)
 			}
 		}
-	} else if rootNode := a.state.Nodes[a.state.RootID]; rootNode != nil {
+	} else if rootNode := a.state.Nodes[activePageID]; rootNode != nil {
 		for _, cid := range rootNode.Children {
 			pushAb(cid)
 		}

@@ -94,7 +94,8 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			if s == nil {
 				return errMsgResult("No project loaded")
 			}
-			root := s.Nodes[s.RootID]
+			activePageID := a.ResolvePageID(ctx)
+			root := s.Nodes[activePageID]
 			buildArtboards := func() []map[string]any {
 				if root == nil {
 					return []map[string]any{}
@@ -151,8 +152,11 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 						"name":      p.Name,
 						"artboards": len(p.Children),
 					}
-					if pid == s.RootID {
+					if pid == activePageID {
 						pm["current"] = true
+					}
+					if pid == s.RootID && s.RootID != activePageID {
+						pm["userViewing"] = true
 					}
 					pages = append(pages, pm)
 				}
@@ -167,7 +171,23 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 						fill = bg
 					}
 				}
-				out["page"] = map[string]any{"id": s.RootID, "name": name, "fill": fill}
+				out["page"] = map[string]any{"id": activePageID, "name": name, "fill": fill}
+			}
+			if s.RootID != "" && s.RootID != activePageID && (want("page") || want("pages")) {
+				uiName := ""
+				if un := s.Nodes[s.RootID]; un != nil {
+					uiName = un.Name
+				}
+				out["userPage"] = map[string]any{"id": s.RootID, "name": uiName}
+				out["note"] = fmt.Sprintf(
+					"User is currently viewing page %q (%s) in the UI, while your MCP session is pinned to %q (%s). Call switch_page({ pageId: %q }) to move to the user's page.",
+					uiName, s.RootID, func() string {
+						if root != nil {
+							return root.Name
+						}
+						return ""
+					}(), activePageID, s.RootID,
+				)
 			}
 			if want("artboards") || want("artboardsById") {
 				abs := buildArtboards()
@@ -322,7 +342,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 				}
 				depth = *in.Depth
 			}
-			out, err := a.Outline(in.NodeID, depth, 0, 0)
+			out, err := a.OutlineCtx(ctx, in.NodeID, depth, 0, 0)
 			if err != nil {
 				return errResult(err)
 			}
@@ -950,8 +970,11 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 				sel := a.Selection()
 				if len(sel.IDs) > 0 {
 					targets = []string{sel.IDs[0]}
-				} else if doc := a.PublishedState(); doc != nil && doc.Nodes[doc.RootID] != nil && len(doc.Nodes[doc.RootID].Children) > 0 {
-					targets = []string{doc.Nodes[doc.RootID].Children[0]}
+				} else if doc := a.PublishedState(); doc != nil {
+					pid := a.ResolvePageID(ctx)
+					if doc.Nodes[pid] != nil && len(doc.Nodes[pid].Children) > 0 {
+						targets = []string{doc.Nodes[pid].Children[0]}
+					}
 				}
 				if len(targets) == 0 {
 					return errMsgResult("Canvas is empty")
