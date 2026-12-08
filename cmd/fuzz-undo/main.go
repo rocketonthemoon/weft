@@ -184,7 +184,7 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 		}
 		if project != "" && !opened[client] {
 			opened[client] = true
-			if _, errTxt, err := callMCP(client, "open_project", map[string]any{"projectId": project}); err != nil || errTxt != "" {
+			if _, errTxt, err := callMCP(client, "projects", map[string]any{"action": "open", "projectId": project}); err != nil || errTxt != "" {
 				return nil, "", fmt.Errorf("agent %s could not open project %s: %v %s", client, project, err, errTxt)
 			}
 		}
@@ -498,7 +498,8 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 				if target == "" {
 					ran = false
 				} else {
-					res, mcpErr, err = callMCP(who, "move_nodes", map[string]any{
+					res, mcpErr, err = callMCP(who, "manage_nodes", map[string]any{
+						"action":   "move",
 						"nodeIds":  []string{target},
 						"parentId": pick(r, validContainers),
 						"index":    r.intn(3),
@@ -508,13 +509,13 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 				if target == "" {
 					ran = false
 				} else {
-					res, mcpErr, err = callMCP(who, "delete_nodes", map[string]any{"nodeIds": []string{target}})
+					res, mcpErr, err = callMCP(who, "manage_nodes", map[string]any{"action": "delete", "nodeIds": []string{target}})
 				}
 			case "dup":
 				if target == "" {
 					ran = false
 				} else {
-					res, mcpErr, err = callMCP(who, "duplicate_nodes", map[string]any{"nodeIds": []string{target}})
+					res, mcpErr, err = callMCP(who, "manage_nodes", map[string]any{"action": "duplicate", "nodeIds": []string{target}})
 				}
 			case "text":
 				if target == "" {
@@ -525,7 +526,7 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 					})
 				}
 			case "page":
-				res, mcpErr, err = callMCP(who, "create_page", map[string]any{"name": fmt.Sprintf("%sp%d", who, i)})
+				res, mcpErr, err = callMCP(who, "pages", map[string]any{"action": "create", "name": fmt.Sprintf("%sp%d", who, i)})
 			case "page-delete":
 				if len(s.Pages) <= 1 {
 					ran = false
@@ -542,7 +543,7 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 					if len(others) == 0 {
 						ran = false
 					} else {
-						res, mcpErr, err = callMCP(who, "delete_page", map[string]any{"pageId": pick(r, others)})
+						res, mcpErr, err = callMCP(who, "pages", map[string]any{"action": "delete", "pageId": pick(r, others)})
 					}
 				}
 			case "page-switch":
@@ -550,9 +551,10 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 				slices.SortFunc(pages, func(a, b string) int {
 					return strings.Compare(s.Nodes[a].Name, s.Nodes[b].Name)
 				})
-				res, mcpErr, err = callMCP(who, "switch_page", map[string]any{"pageId": pick(r, pages)})
+				res, mcpErr, err = callMCP(who, "pages", map[string]any{"action": "switch", "pageId": pick(r, pages)})
 			case "css":
-				res, mcpErr, err = callMCP(who, "update_root_css", map[string]any{
+				res, mcpErr, err = callMCP(who, "root_css", map[string]any{
+					"action": "update",
 					"vars": map[string]any{
 						pick(r, []string{"--a", "--b", "--c"}): pick(r, []string{"1px", "2px", "#fff"}),
 					},
@@ -566,7 +568,8 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 				if target == "" || s.Nodes[target].Tag != "div" {
 					ran = false
 				} else {
-					res, mcpErr, err = callMCP(who, "create_component", map[string]any{
+					res, mcpErr, err = callMCP(who, "components", map[string]any{
+						"action":    "create",
 						"name":      pick(r, []string{"c1", "c2"}),
 						"nodeId":    target,
 						"overwrite": true,
@@ -581,7 +584,8 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 						keys = append(keys, k)
 					}
 					slices.Sort(keys)
-					res, mcpErr, err = callMCP(who, "instantiate_component", map[string]any{
+					res, mcpErr, err = callMCP(who, "components", map[string]any{
+						"action":    "instantiate",
 						"component": pick(r, keys),
 						"parentId":  pick(r, validContainers),
 						"overrides": map[string]any{"root": map[string]any{"name": fmt.Sprintf("inst%d", i)}},
@@ -596,7 +600,8 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 						keys = append(keys, k)
 					}
 					slices.Sort(keys)
-					res, mcpErr, err = callMCP(who, "update_component", map[string]any{
+					res, mcpErr, err = callMCP(who, "components", map[string]any{
+						"action":    "update",
 						"component": pick(r, keys),
 						"patch":     map[string]any{"styles": map[string]any{"color": pick(r, []string{"red", "blue"})}},
 					})
@@ -612,9 +617,9 @@ func runSeedIn(baseURL, project string, seedIn uint64, ops int, verbose bool) (b
 					})
 				}
 			case "undo":
-				res, mcpErr, err = callMCP(who, "undo", nil)
+				res, mcpErr, err = callMCP(who, "history", map[string]any{"action": "undo"})
 			case "redo":
-				res, mcpErr, err = callMCP(who, "redo", nil)
+				res, mcpErr, err = callMCP(who, "history", map[string]any{"action": "redo"})
 			default:
 				ran = false
 			}

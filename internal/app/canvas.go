@@ -1135,7 +1135,7 @@ func (a *Project) updateNodeLocked(ctx context.Context, id string, patch map[str
 	}
 	if moving {
 		if a.isPageLocked(id) {
-			return nil, model.NewHttpError(400, "Pages are reordered with update_page")
+			return nil, model.NewHttpError(400, "Pages are reordered with pages")
 		}
 		curParent := ""
 		if node.ParentID != nil {
@@ -1626,7 +1626,7 @@ func (a *Project) DeleteNode(ctx context.Context, id, source string) ([]string, 
 
 func (a *Project) deleteNodeLocked(ctx context.Context, id, source string) ([]string, error) {
 	if a.isPageLocked(id) {
-		return nil, model.NewHttpError(400, "Use delete_page to remove a page")
+		return nil, model.NewHttpError(400, "Use pages({ action: \"delete\" }) to remove a page")
 	}
 	node, err := a.getNodeLocked(id)
 	if err != nil {
@@ -2201,7 +2201,7 @@ func (a *Project) addSubtreeLocked(
 		if len(missing) == 1 {
 			verb, pron = "isn't", "it"
 		}
-		*warnings = append(*warnings, fmt.Sprintf("%s: %s %s in the root CSS; add %s with update_root_css first. Dropped", label, strings.Join(dotted, ", "), verb, pron))
+		*warnings = append(*warnings, fmt.Sprintf("%s: %s %s in the root CSS; add %s with root_css first. Dropped", label, strings.Join(dotted, ", "), verb, pron))
 	}
 	if len(kept) > 0 {
 		node.Classes = kept
@@ -2522,7 +2522,7 @@ func (a *Project) OutlineCtx(ctx context.Context, nodeID string, depth, maxLines
 			walk(c, lvl+1)
 		}
 		if len(n.Children) > maxChildren && len(lines) < maxLines {
-			lines = append(lines, fmt.Sprintf(`%s… %d more children of %s (get_children({ nodeId: "%s", offset: %d }))`,
+			lines = append(lines, fmt.Sprintf(`%s… %d more children of %s (inspect_nodes({ nodeId: "%s", include: ["children"], offset: %d }))`,
 				strings.Repeat("  ", lvl+1), len(n.Children)-maxChildren, n.Name, id, maxChildren))
 		}
 	}

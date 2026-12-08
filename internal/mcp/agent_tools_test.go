@@ -75,7 +75,7 @@ func TestVectorAlignCommentAndSearchTools(t *testing.T) {
 	if kids := doc.Nodes[svg.ID].Children; len(kids) != 1 || doc.Nodes[kids[0]].Tag != "path" || doc.Nodes[kids[0]].Attrs["data-bool-role"] != "" {
 		t.Fatalf("flatten left %v", kids)
 	}
-	callToolJSON(t, cs, "undo", nil)
+	callToolJSON(t, cs, "history", map[string]any{"action": "undo"})
 	if g := a.Active().PublishedState().Nodes[grp.ID]; g == nil {
 		t.Fatalf("undo did not restore the boolean group")
 	}
@@ -98,7 +98,7 @@ func TestVectorAlignCommentAndSearchTools(t *testing.T) {
 		t.Fatalf("split part placed at %v", first.Styles)
 	}
 
-	// Align and distribute.
+	// Align and distribute via manage_nodes.
 	callToolJSON(t, cs, "write_html", map[string]any{"parentId": abID, "html": `
 		<div data-name="A1" style="position:absolute;left:10px;top:300px;width:20px;height:20px"></div>
 		<div data-name="A2" style="position:absolute;left:100px;top:310px;width:40px;height:20px"></div>
@@ -106,10 +106,10 @@ func TestVectorAlignCommentAndSearchTools(t *testing.T) {
 		<p data-name="Flow">Not positioned</p>`})
 	doc = a.Active().PublishedState()
 	a1, a2, a3 := byName(doc, "A1").ID, byName(doc, "A2").ID, byName(doc, "A3").ID
-	callToolErr(t, cs, "align_nodes", map[string]any{"nodeIds": []string{a1, byName(doc, "Flow").ID}, "action": "left"}, "position absolute")
-	callToolErr(t, cs, "align_nodes", map[string]any{"nodeIds": []string{a1, a2}, "action": "distribute-h"}, "3 or more")
-	callToolJSON(t, cs, "align_nodes", map[string]any{"nodeIds": []string{a1, a2, a3}, "action": "top"})
-	callToolJSON(t, cs, "align_nodes", map[string]any{"nodeIds": []string{a1, a2, a3}, "action": "distribute-h"})
+	callToolErr(t, cs, "manage_nodes", map[string]any{"action": "align", "nodeIds": []string{a1, byName(doc, "Flow").ID}, "align": "left"}, "position absolute")
+	callToolErr(t, cs, "manage_nodes", map[string]any{"action": "align", "nodeIds": []string{a1, a2}, "align": "distribute-h"}, "3 or more")
+	callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "align", "nodeIds": []string{a1, a2, a3}, "align": "top"})
+	callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "align", "nodeIds": []string{a1, a2, a3}, "align": "distribute-h"})
 	doc = a.Active().PublishedState()
 	if got := []string{doc.Nodes[a1].Styles["top"], doc.Nodes[a2].Styles["top"], doc.Nodes[a3].Styles["top"]}; strings.Join(got, ",") != "300px,300px,300px" {
 		t.Fatalf("align top: %v", got)
@@ -118,25 +118,25 @@ func TestVectorAlignCommentAndSearchTools(t *testing.T) {
 	if l := doc.Nodes[a2].Styles["left"]; l != "145px" {
 		t.Fatalf("distribute: A2 left=%s", l)
 	}
-	callToolJSON(t, cs, "align_nodes", map[string]any{"nodeIds": []string{a3}, "action": "right"})
+	callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "align", "nodeIds": []string{a3}, "align": "right"})
 	if l := a.Active().PublishedState().Nodes[a3].Styles["left"]; l != "580px" {
 		t.Fatalf("align one layer right in a 600px artboard: left=%s", l)
 	}
-	if res := callToolJSON(t, cs, "align_nodes", map[string]any{"nodeIds": []string{a3}, "action": "right"}); res["moved"].(float64) != 0 {
+	if res := callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "align", "nodeIds": []string{a3}, "align": "right"}); res["moved"].(float64) != 0 {
 		t.Fatalf("aligning again should move nothing: %v", res)
 	}
 
 	// Comments by the agent.
-	c := callToolJSON(t, cs, "create_comment", map[string]any{"nodeId": a1, "text": "Is this the right blue?"})
+	c := callToolJSON(t, cs, "comments", map[string]any{"action": "create", "nodeId": a1, "text": "Is this the right blue?"})
 	threads := a.Active().PublishedState().Comments
 	if c["id"] == nil || len(threads) != 1 || threads[0].Messages[0].Author == "you" || threads[0].Messages[0].Text != "Is this the right blue?" {
 		t.Fatalf("comment %v / %+v", c, threads)
 	}
-	callToolErr(t, cs, "create_comment", map[string]any{"nodeId": a1, "text": "   "}, "empty")
+	callToolErr(t, cs, "comments", map[string]any{"action": "create", "nodeId": a1, "text": "   "}, "empty")
 
 	// Design system search.
-	callToolJSON(t, cs, "update_root_css", map[string]any{"css": `:root { --color-primary: #0f62fe; --radius-card: 12px; } .btn-primary { background: var(--color-primary); }`})
-	callToolJSON(t, cs, "register_icons", map[string]any{"icons": []map[string]any{{"name": "arrow-right", "svg": `<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>`}}})
+	callToolJSON(t, cs, "root_css", map[string]any{"action": "update", "css": `:root { --color-primary: #0f62fe; --radius-card: 12px; } .btn-primary { background: var(--color-primary); }`})
+	callToolJSON(t, cs, "icons", map[string]any{"action": "register", "icons": []map[string]any{{"name": "arrow-right", "svg": `<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>`}}})
 	hits := callToolJSON(t, cs, "search_design_system", map[string]any{"query": "primary"})
 	if v := hits["variables"].([]any); len(v) != 1 || v[0].(map[string]any)["use"] != "var(--color-primary)" {
 		t.Fatalf("variables %v", hits)

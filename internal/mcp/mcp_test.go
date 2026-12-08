@@ -22,13 +22,10 @@ import (
 )
 
 var expectedTools = []string{
-	"add_font", "align_nodes", "art_struct_compile", "art_struct_create", "art_struct_get", "art_struct_patch", "art_struct_validate", "audit_artboard", "boolean_nodes", "create_artboard", "create_comment", "create_component", "create_node", "create_page", "create_project",
-	"delete_component", "delete_icon", "delete_nodes", "delete_page", "delete_project", "design_tokens", "duplicate_nodes", "duplicate_project", "edit_path", "export_frames",
-	"find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles", "get_guide", "get_jsx", "get_last_step", "get_node_info",
-	"get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_sync", "import_root_css", "insert_illustration", "instantiate_component", "list_assets", "list_checkpoints", "list_components",
-	"list_fonts", "list_history", "list_icons", "list_illustrations", "list_projects", "move_nodes", "open_project", "redo", "register_icons", "remove_asset", "remove_font",
-	"rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "search_design_system", "set_selection", "set_session_title", "start_section", "switch_page", "undo",
-	"update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
+	"agent_session", "assets", "audit_artboard", "boolean_nodes", "checkpoints", "comments", "components", "create_artboard",
+	"edit_path", "export", "find_nodes", "fonts", "get_basic_info", "get_guide", "get_screenshot", "get_tree_summary",
+	"history", "icons", "illustration_create", "illustrations", "inspect_nodes", "manage_nodes", "pages", "projects",
+	"root_css", "search_design_system", "update_node", "update_styles", "write_html",
 }
 
 func newTestApp(t *testing.T, opts ...func(*app.Config)) *app.App {
@@ -109,19 +106,6 @@ func callToolJSON(t *testing.T, cs *sdkmcp.ClientSession, name string, args any)
 	var out map[string]any
 	if err := json.Unmarshal([]byte(txt), &out); err != nil {
 		t.Fatalf("CallTool(%s) non-JSON output %q: %v", name, txt, err)
-	}
-	return out
-}
-
-func callToolJSONArray(t *testing.T, cs *sdkmcp.ClientSession, name string, args any) []map[string]any {
-	t.Helper()
-	res, txt := callToolRaw(t, cs, name, args)
-	if res.IsError {
-		t.Fatalf("CallTool(%s) returned error: %s", name, txt)
-	}
-	var out []map[string]any
-	if err := json.Unmarshal([]byte(txt), &out); err != nil {
-		t.Fatalf("CallTool(%s) non-JSON array %q: %v", name, txt, err)
 	}
 	return out
 }
@@ -218,8 +202,8 @@ func TestToolsListMetadataAndStrictValidation(t *testing.T) {
 	if !byName["get_basic_info"].Annotations.ReadOnlyHint {
 		t.Fatalf("get_basic_info should be ReadOnlyHint=true")
 	}
-	if byName["delete_nodes"].Annotations.DestructiveHint == nil || !*byName["delete_nodes"].Annotations.DestructiveHint {
-		t.Fatalf("delete_nodes should be DestructiveHint=true")
+	if byName["manage_nodes"].Annotations.DestructiveHint == nil || !*byName["manage_nodes"].Annotations.DestructiveHint {
+		t.Fatalf("manage_nodes should be DestructiveHint=true")
 	}
 
 	// Guide topics
@@ -237,8 +221,8 @@ func TestToolsListMetadataAndStrictValidation(t *testing.T) {
 		t.Fatalf("get_guide still tells agents to write whole screens per call")
 	}
 	_, guideTopic := callToolRaw(t, cs, "get_guide", map[string]any{"topic": "html-rules"})
-	if !strings.Contains(guideTopic, "register_icons") {
-		t.Fatalf("get_guide(html-rules) missing register_icons")
+	if !strings.Contains(guideTopic, "icons({ action:") {
+		t.Fatalf("get_guide(html-rules) missing icons hint: %s", guideTopic)
 	}
 
 	// Strict validation + suggestions
@@ -250,16 +234,19 @@ func TestToolsListMetadataAndStrictValidation(t *testing.T) {
 	callToolErr(t, cs, "update_node", map[string]any{"nodeId": abID}, `Nothing to update`)
 	callToolErr(t, cs, "update_node", map[string]any{"nodeId": abID, "updates": []map[string]any{{"nodeId": abID, "name": "X"}}}, `not both`)
 
-	callToolJSON(t, cs, "create_component", map[string]any{
-		"name": "chip",
-		"html": `<div data-name="Chip"><span data-slot="label">Default</span></div>`,
+	callToolJSON(t, cs, "components", map[string]any{
+		"action": "create",
+		"name":   "chip",
+		"html":   `<div data-name="Chip"><span data-slot="label">Default</span></div>`,
 	})
-	callToolErr(t, cs, "update_component", map[string]any{"component": "chip"}, `Nothing to update`)
-	callToolErr(t, cs, "update_component", map[string]any{
+	callToolErr(t, cs, "components", map[string]any{"action": "update", "component": "chip"}, `Nothing to update`)
+	callToolErr(t, cs, "components", map[string]any{
+		"action":    "update",
 		"component": "chip",
 		"patch":     map[string]any{"label": map[string]any{"styles": map[string]any{"color": "red"}}},
 	}, `Unknown argument "label"`)
-	callToolErr(t, cs, "update_component", map[string]any{
+	callToolErr(t, cs, "components", map[string]any{
+		"action":     "update",
 		"component":  "chip",
 		"appendHtml": map[string]any{"slot": "label", "html": "<b>x</b>"},
 	}, `Unknown argument "slot"`)
@@ -274,43 +261,43 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 		callToolErr(t, cs, "create_artboard", map[string]any{"width": badW}, "between 1 and")
 	}
 	fluid := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "Fluid", "width": "100%", "height": "fit-content"})
-	callToolJSON(t, cs, "delete_nodes", map[string]any{"nodeIds": []any{fluid["id"]}})
+	callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "delete", "nodeIds": []any{fluid["id"]}})
 
 	abA := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "A", "width": 400, "height": 400, "x": 0, "y": 0})
 	abAID := abA["id"].(string)
 	abB := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "B", "width": 400, "height": 400, "x": 480, "y": 0})
 	abBID := abB["id"].(string)
 
-	// Root CSS + Design Tokens
-	callToolErr(t, cs, "update_root_css", map[string]any{"css": `@import url(https://example.com/x.css);`}, `@import isn't supported`)
-	rcUpd := callToolJSON(t, cs, "update_root_css", map[string]any{
+	// Root CSS + Design Tokens (explicit actions & smart defaults)
+	callToolErr(t, cs, "root_css", map[string]any{"css": `@import url(https://example.com/x.css);`}, `@import isn't supported`)
+	rcUpd := callToolJSON(t, cs, "root_css", map[string]any{
 		"css":     `:root { --brand: #4c7dff; } .card { background: var(--brand); padding: 12px; }`,
 		"verbose": true,
 	})
 	if rcUpd["historyId"] == nil {
 		t.Fatalf("expected non-null historyId")
 	}
-	rcSum := callToolJSON(t, cs, "get_root_css", map[string]any{"format": "names"})
+	rcSum := callToolJSON(t, cs, "root_css", map[string]any{"format": "names"})
 	if len(rcSum["definedClasses"].([]any)) < 1 || rcSum["rulesCount"].(float64) < 1 {
 		t.Fatalf("expected definedClasses and rulesCount >= 1, got %v", rcSum)
 	}
+	callToolErr(t, cs, "root_css", map[string]any{"action": "get", "css": ":root{}"}, `not valid for action="get"`)
 	origProjID := a.Active().PublishedState().ID
-	donor := callToolJSON(t, cs, "create_project", map[string]any{"name": "Donor"})
+	donor := callToolJSON(t, cs, "projects", map[string]any{"action": "create", "name": "Donor"})
 	donorID := donor["id"].(string)
-	callToolJSON(t, cs, "update_root_css", map[string]any{"css": `.pill { border-radius: 999px; }`})
-	callToolJSON(t, cs, "open_project", map[string]any{"projectId": origProjID})
-	callToolJSON(t, cs, "import_root_css", map[string]any{
+	callToolJSON(t, cs, "root_css", map[string]any{"action": "update", "css": `.pill { border-radius: 999px; }`})
+	callToolJSON(t, cs, "projects", map[string]any{"action": "open", "projectId": origProjID})
+	callToolJSON(t, cs, "root_css", map[string]any{
 		"sourceProjectId": donorID,
 		"mode":            "merge",
 	})
-	callToolJSON(t, cs, "delete_project", map[string]any{"projectId": donorID})
+	callToolJSON(t, cs, "projects", map[string]any{"action": "delete", "projectId": donorID})
 
-	tokensRes := callToolJSON(t, cs, "design_tokens", nil)
+	tokensRes := callToolJSON(t, cs, "root_css", map[string]any{"action": "export_tokens"})
 	if tokensRes["brand"] == nil {
-		t.Fatalf("expected brand token in design_tokens, got %v", tokensRes)
+		t.Fatalf("expected brand token in export_tokens, got %v", tokensRes)
 	}
-	callToolJSON(t, cs, "design_tokens", map[string]any{
-		"action": "import",
+	callToolJSON(t, cs, "root_css", map[string]any{
 		"tokens": map[string]any{
 			"color": map[string]any{
 				"accent": map[string]any{"$type": "color", "$value": "#ff5500"},
@@ -319,7 +306,7 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	})
 
 	// Icons
-	reg := callToolJSON(t, cs, "register_icons", map[string]any{
+	reg := callToolJSON(t, cs, "icons", map[string]any{
 		"icons": []map[string]any{
 			{"name": "star", "svg": `<svg viewBox="0 0 24 24"><path d="M12 2L15 9H22L16 14L18 21L12 17L6 21L8 14L2 9H9Z"/></svg>`},
 		},
@@ -327,14 +314,15 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	if len(reg["registered"].([]any)) != 1 {
 		t.Fatalf("expected 1 registered icon, got %v", reg)
 	}
-	icons := callToolJSONArray(t, cs, "list_icons", nil)
-	if len(icons) != 1 {
-		t.Fatalf("expected 1 icon, got %d", len(icons))
+	iconsRes := callToolJSON(t, cs, "icons", nil)
+	if len(iconsRes["icons"].([]any)) != 1 {
+		t.Fatalf("expected 1 icon, got %v", iconsRes)
 	}
 
 	// Nodes, write_html, edge cases
-	callToolErr(t, cs, "create_node", map[string]any{"parentId": abAID, "tag": "img", "text": "x"}, "can't hold text")
-	n := callToolJSON(t, cs, "create_node", map[string]any{
+	callToolErr(t, cs, "manage_nodes", map[string]any{"action": "create", "parentId": abAID, "tag": "img", "text": "x"}, "can't hold text")
+	n := callToolJSON(t, cs, "manage_nodes", map[string]any{
+		"action":   "create",
 		"parentId": abAID,
 		"name":     "Typo",
 		"styles":   map[string]any{"width": "120", "colour": "red"},
@@ -356,20 +344,21 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	})
 	callToolJSON(t, cs, "update_node", map[string]any{"updates": []map[string]any{{"nodeId": nID, "text": "Hello"}}})
 	callToolJSON(t, cs, "update_node", map[string]any{"updates": []map[string]any{{"nodeId": nID, "name": "BoxRenamed"}}})
-	callToolJSON(t, cs, "update_nodes_matching", map[string]any{
+	callToolJSON(t, cs, "manage_nodes", map[string]any{
+		"action":      "update_matching",
 		"artboardIds": []string{abAID},
 		"styles":      map[string]any{"padding": "16px"},
 	})
 
-	callToolErr(t, cs, "delete_nodes", map[string]any{"nodeIds": []string{nID, "nope"}}, "nothing was deleted")
-	callToolJSON(t, cs, "delete_nodes", map[string]any{"nodeIds": []string{nID}})
+	callToolErr(t, cs, "manage_nodes", map[string]any{"action": "delete", "nodeIds": []string{nID, "nope"}}, "nothing was deleted")
+	callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "delete", "nodeIds": []string{nID}})
 
 	// start_section shows a placeholder for the next section only; the write_html that follows replaces it.
-	callToolErr(t, cs, "start_section", map[string]any{"parentId": "nope", "name": "Hero"}, "not found")
-	callToolErr(t, cs, "start_section", map[string]any{"parentId": abAID, "name": "  "}, "name is required")
-	callToolErr(t, cs, "start_section", map[string]any{"parentId": a.Active().StateSnapshot().Pages[0], "name": "Hero"}, "create_artboard first")
+	callToolErr(t, cs, "agent_session", map[string]any{"action": "start_section", "parentId": "nope", "name": "Hero"}, "not found")
+	callToolErr(t, cs, "agent_session", map[string]any{"action": "start_section", "parentId": abAID, "name": "  "}, "name is required")
+	callToolErr(t, cs, "agent_session", map[string]any{"action": "start_section", "parentId": a.Active().StateSnapshot().Pages[0], "name": "Hero"}, "create_artboard first")
 	lastStep := a.Active().LastHistoryID()
-	ss := callToolJSON(t, cs, "start_section", map[string]any{"parentId": abAID, "name": "Hero", "height": 420})
+	ss := callToolJSON(t, cs, "agent_session", map[string]any{"parentId": abAID, "name": "Hero", "height": 420})
 	if !strings.Contains(fmt.Sprint(ss["next"]), "write_html") {
 		t.Fatalf("start_section result: %v", ss)
 	}
@@ -385,7 +374,7 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	}
 
 	// 120 children cap & pagination
-	box := callToolJSON(t, cs, "create_node", map[string]any{"parentId": abAID, "name": "Box"})
+	box := callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "create", "parentId": abAID, "name": "Box"})
 	boxID := box["id"].(string)
 	var sb strings.Builder
 	for i := 0; i < 120; i++ {
@@ -401,13 +390,13 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	if ws := fmt.Sprint(wh["warnings"]); !strings.Contains(ws, "created 120 layers") || !strings.Contains(ws, "one section per write_html") {
 		t.Fatalf("big write_html should warn about sections: %v", wh["warnings"])
 	}
-	kids := callToolJSON(t, cs, "get_children", map[string]any{"nodeId": boxID, "limit": 100})
+	kids := callToolJSON(t, cs, "inspect_nodes", map[string]any{"nodeId": boxID, "include": []string{"children"}, "limit": 100})
 	if kids["total"].(float64) != 120 || kids["nextOffset"].(float64) != 100 {
-		t.Fatalf("unexpected get_children page 1: %v", kids)
+		t.Fatalf("unexpected inspect_nodes children page 1: %v", kids)
 	}
-	rest := callToolJSON(t, cs, "get_children", map[string]any{"nodeId": boxID, "offset": 100})
+	rest := callToolJSON(t, cs, "inspect_nodes", map[string]any{"nodeId": boxID, "include": []string{"children"}, "offset": 100})
 	if len(rest["children"].([]any)) != 20 || rest["nextOffset"] != nil {
-		t.Fatalf("unexpected get_children page 2: %v", rest)
+		t.Fatalf("unexpected inspect_nodes children page 2: %v", rest)
 	}
 	_, tree := callToolRaw(t, cs, "get_tree_summary", map[string]any{"nodeId": boxID})
 	if !strings.Contains(tree, "more children of Box") {
@@ -423,22 +412,24 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	}
 
 	// Move & duplicate
-	kid := callToolJSON(t, cs, "create_node", map[string]any{"parentId": abAID, "name": "Kid"})
-	callToolJSON(t, cs, "move_nodes", map[string]any{"nodeIds": []string{kid["id"].(string)}, "parentId": abBID})
-	dups := callToolJSONArray(t, cs, "duplicate_nodes", map[string]any{"nodeIds": []string{abAID}})
-	if len(dups) != 1 {
-		t.Fatalf("expected 1 duplicated artboard, got %v", dups)
+	kid := callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "create", "parentId": abAID, "name": "Kid"})
+	callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "move", "nodeIds": []string{kid["id"].(string)}, "parentId": abBID})
+	dupsRes := callToolJSON(t, cs, "manage_nodes", map[string]any{"action": "duplicate", "nodeIds": []string{abAID}})
+	if dups := dupsRes["nodes"].([]any); len(dups) != 1 {
+		t.Fatalf("expected 1 duplicated artboard, got %v", dupsRes)
 	}
 
 	// Components lifecycle
-	comp := callToolJSON(t, cs, "create_component", map[string]any{
-		"name": "chip",
-		"html": `<div data-name="Chip" class="card"><span data-slot="label">Default</span></div>`,
+	comp := callToolJSON(t, cs, "components", map[string]any{
+		"action": "create",
+		"name":   "chip",
+		"html":   `<div data-name="Chip" class="card"><span data-slot="label">Default</span></div>`,
 	})
 	if comp["name"] != "chip" {
-		t.Fatalf("unexpected create_component result: %v", comp)
+		t.Fatalf("unexpected components create result: %v", comp)
 	}
-	inst := callToolJSON(t, cs, "instantiate_component", map[string]any{
+	inst := callToolJSON(t, cs, "components", map[string]any{
+		"action":    "instantiate",
 		"component": "chip",
 		"parentId":  abBID,
 		"overrides": map[string]any{"label": "Mine", "nope": "x"},
@@ -446,43 +437,46 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	if inst["warnings"] == nil {
 		t.Fatalf("expected missing slot warning, got %v", inst)
 	}
-	callToolJSON(t, cs, "update_component", map[string]any{
+	callToolJSON(t, cs, "components", map[string]any{
+		"action":    "update",
 		"component": "chip",
 		"slot":      "root",
 		"patch":     map[string]any{"styles": map[string]any{"padding": "6px"}},
 	})
-	comps := callToolJSONArray(t, cs, "list_components", nil)
-	if len(comps) != 1 {
-		t.Fatalf("expected 1 component, got %d", len(comps))
+	compsRes := callToolJSON(t, cs, "components", nil)
+	if comps := compsRes["components"].([]any); len(comps) != 1 {
+		t.Fatalf("expected 1 component, got %v", compsRes)
 	}
 
 	// Computed styles synthetic fallback & JSX export & History inspection
-	csOut := callToolJSON(t, cs, "get_computed_styles", map[string]any{
+	csOut := callToolJSON(t, cs, "inspect_nodes", map[string]any{
 		"nodeIds":    []string{abAID},
+		"include":    []string{"computedStyles"},
 		"properties": []string{"backgroundColor", "width"},
 	})
 	abStyles := csOut[abAID].(map[string]any)
 	if abStyles["source"] != "synthetic" {
 		t.Fatalf("expected synthetic source, got %v", abStyles)
 	}
-	_, jsxCode := callToolRaw(t, cs, "get_jsx", map[string]any{"nodeId": abBID, "format": "jsx"})
+	_, jsxCode := callToolRaw(t, cs, "export", map[string]any{"nodeId": abBID, "format": "jsx"})
 	if !strings.Contains(jsxCode, "function ") && !strings.Contains(jsxCode, "const ") && !strings.Contains(jsxCode, "<") {
 		t.Fatalf("unexpected JSX output: %s", jsxCode)
 	}
 
-	histList := callToolJSONArray(t, cs, "list_history", map[string]any{"limit": 10})
+	histRes := callToolJSON(t, cs, "history", map[string]any{"limit": 10})
+	histList := histRes["steps"].([]any)
 	if len(histList) == 0 {
 		t.Fatalf("expected history entries")
 	}
-	firstHistID := histList[0]["id"].(string)
-	step := callToolJSON(t, cs, "get_last_step", map[string]any{"historyId": firstHistID})
+	firstHistID := histList[0].(map[string]any)["id"].(string)
+	step := callToolJSON(t, cs, "history", map[string]any{"historyId": firstHistID})
 	if step["id"] != firstHistID {
 		t.Fatalf("expected step id %s, got %v", firstHistID, step["id"])
 	}
 
 	// Cleanup component & icon
-	callToolJSON(t, cs, "delete_component", map[string]any{"component": "chip"})
-	callToolJSON(t, cs, "delete_icon", map[string]any{"name": "star"})
+	callToolJSON(t, cs, "components", map[string]any{"action": "delete", "component": "chip"})
+	callToolJSON(t, cs, "icons", map[string]any{"action": "delete", "name": "star"})
 	basic := callToolJSON(t, cs, "get_basic_info", map[string]any{"include": []string{"project", "fonts", "artboards", "openComments"}})
 	if basic["project"] == nil {
 		t.Fatalf("expected project metadata in get_basic_info")
@@ -508,8 +502,8 @@ func TestArtboardAutoPlacementAndAttrOrderRoundTrip(t *testing.T) {
 		t.Fatalf("expected ab2 left=880px (auto-placed to right of 800px ab1), got %q", got)
 	}
 
-	rawArgs := json.RawMessage(`{"parentId":` + string(mustJSON(ab1ID)) + `,"tag":"button","name":"Toggle","text":"Theme","attrs":{"type":"button","role":"switch","aria-pressed":"false"}}`)
-	created := callToolJSON(t, cs, "create_node", rawArgs)
+	rawArgs := json.RawMessage(`{"action":"create","parentId":` + string(mustJSON(ab1ID)) + `,"tag":"button","name":"Toggle","text":"Theme","attrs":{"type":"button","role":"switch","aria-pressed":"false"}}`)
+	created := callToolJSON(t, cs, "manage_nodes", rawArgs)
 	btnID := created["id"].(string)
 
 	// Update preserving existing attribute order and appending aria-label
@@ -537,40 +531,40 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	cs := connectInMemory(t, a)
 
 	// Pages
-	p2 := callToolJSON(t, cs, "create_page", map[string]any{"name": "Mobile"})
+	p2 := callToolJSON(t, cs, "pages", map[string]any{"action": "create", "name": "Mobile"})
 	p2ID := p2["id"].(string)
-	callToolJSON(t, cs, "update_page", map[string]any{"pageId": p2ID, "name": "Mobile 2"})
-	callToolJSON(t, cs, "switch_page", map[string]any{"pageId": p2ID})
-	callToolJSON(t, cs, "delete_page", map[string]any{"pageId": p2ID})
+	callToolJSON(t, cs, "pages", map[string]any{"action": "update", "pageId": p2ID, "name": "Mobile 2"})
+	callToolJSON(t, cs, "pages", map[string]any{"action": "switch", "pageId": p2ID})
+	callToolJSON(t, cs, "pages", map[string]any{"action": "delete", "pageId": p2ID})
 
 	// Projects
-	proj := callToolJSON(t, cs, "create_project", map[string]any{"name": "Alt Project"})
+	proj := callToolJSON(t, cs, "projects", map[string]any{"action": "create", "name": "Alt Project"})
 	projID := proj["id"].(string)
-	projs := callToolJSONArray(t, cs, "list_projects", nil)
+	projs := callToolJSON(t, cs, "projects", nil)["projects"].([]any)
 	if len(projs) < 2 {
 		t.Fatalf("expected >= 2 projects, got %d", len(projs))
 	}
-	callToolJSON(t, cs, "rename_project", map[string]any{"projectId": projID, "name": "Alt Renamed"})
-	dupProj := callToolJSON(t, cs, "duplicate_project", map[string]any{"projectId": projID, "name": "Alt Copy"})
-	callToolJSON(t, cs, "open_project", map[string]any{"projectId": projID})
-	callToolJSON(t, cs, "delete_project", map[string]any{"projectId": dupProj["id"]})
+	callToolJSON(t, cs, "projects", map[string]any{"action": "rename", "projectId": projID, "name": "Alt Renamed"})
+	dupProj := callToolJSON(t, cs, "projects", map[string]any{"action": "duplicate", "projectId": projID, "name": "Alt Copy"})
+	callToolJSON(t, cs, "projects", map[string]any{"action": "open", "projectId": projID})
+	callToolJSON(t, cs, "projects", map[string]any{"action": "delete", "projectId": dupProj["id"]})
 
 	// Checkpoints & Git status
-	callToolJSON(t, cs, "set_session_title", map[string]any{"title": "Build hero"})
-	cp := callToolJSON(t, cs, "save_checkpoint", map[string]any{"name": "v1"})
-	cps := callToolJSONArray(t, cs, "list_checkpoints", nil)
+	callToolJSON(t, cs, "agent_session", map[string]any{"action": "set_title", "title": "Build hero"})
+	cp := callToolJSON(t, cs, "checkpoints", map[string]any{"action": "save", "name": "v1"})
+	cps := callToolJSON(t, cs, "checkpoints", nil)["checkpoints"].([]any)
 	if len(cps) == 0 {
 		t.Fatalf("expected checkpoints")
 	}
 	ab := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "Temp"})
 	abID := ab["id"].(string)
-	callToolJSON(t, cs, "restore_checkpoint", map[string]any{"id": cp["id"]})
+	callToolJSON(t, cs, "checkpoints", map[string]any{"action": "restore", "id": cp["id"]})
 	if a.Active().PublishedState().Nodes[abID] != nil {
 		t.Fatalf("expected Temp artboard gone after restoring v1")
 	}
-	gs := callToolJSON(t, cs, "git_sync", nil)
+	gs := callToolJSON(t, cs, "checkpoints", map[string]any{"action": "git_status"})
 	if _, ok := gs["branch"]; !ok {
-		t.Fatalf("unexpected git_sync response: %v", gs)
+		t.Fatalf("unexpected git_status response: %v", gs)
 	}
 
 	// Comments (visible vs hidden from agent)
@@ -584,38 +578,38 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	if _, err := a.Active().AddComment(comments.AddCommentOptions{NodeID: ab2ID, Text: "Secret", AgentsCanSee: &hidden}); err != nil {
 		t.Fatalf("AddComment hidden: %v", err)
 	}
-	commentList := callToolJSONArray(t, cs, "get_comments", map[string]any{"nodeId": ab2ID})
-	if len(commentList) != 1 || commentList[0]["id"] != visible.ID {
+	commentList := callToolJSON(t, cs, "comments", map[string]any{"nodeId": ab2ID})["comments"].([]any)
+	if len(commentList) != 1 || commentList[0].(map[string]any)["id"] != visible.ID {
 		t.Fatalf("unexpected comments: %v", commentList)
 	}
-	callToolJSON(t, cs, "reply_to_comment", map[string]any{"commentId": visible.ID, "text": "Fixed!"})
+	callToolJSON(t, cs, "comments", map[string]any{"action": "reply", "commentId": visible.ID, "text": "Fixed!"})
 
 	// Selection & finish working
-	setSel := callToolJSON(t, cs, "set_selection", map[string]any{"nodeIds": []string{ab2ID}, "zoom": false})
+	setSel := callToolJSON(t, cs, "agent_session", map[string]any{"action": "select", "nodeIds": []string{ab2ID}, "zoom": false})
 	if len(setSel["selected"].([]any)) != 1 {
 		t.Fatalf("expected 1 selected node, got %v", setSel)
 	}
 	a.Active().Presence.SetUISelection([]string{ab2ID})
-	sel := callToolJSON(t, cs, "get_selection", nil)
+	sel := callToolJSON(t, cs, "inspect_nodes", nil)
 	if len(sel["nodes"].([]any)) != 1 {
-		t.Fatalf("expected 1 selected node in get_selection, got %v", sel)
+		t.Fatalf("expected 1 selected node in inspect_nodes selection, got %v", sel)
 	}
-	callToolJSON(t, cs, "finish_working_on_nodes", map[string]any{"nodeIds": []string{ab2ID}})
+	callToolJSON(t, cs, "agent_session", map[string]any{"action": "finish", "nodeIds": []string{ab2ID}})
 
 	// Fonts & Assets (including 4KB base64 rejection)
-	_ = callToolJSONArray(t, cs, "list_fonts", nil)
+	_ = callToolJSON(t, cs, "fonts", nil)
 	bigB64 := base64.StdEncoding.EncodeToString(make([]byte, 5000))
-	callToolErr(t, cs, "upload_asset", map[string]any{"fileName": "big.png", "dataBase64": bigB64}, "4096 byte MCP cap")
+	callToolErr(t, cs, "assets", map[string]any{"action": "upload", "fileName": "big.png", "dataBase64": bigB64}, "4096 byte MCP cap")
 
 	// Tiny 1x1 PNG upload, list, remove
 	tinyPNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-	up := callToolJSON(t, cs, "upload_asset", map[string]any{"fileName": "pixel.png", "dataBase64": tinyPNG})
+	up := callToolJSON(t, cs, "assets", map[string]any{"action": "upload", "fileName": "pixel.png", "dataBase64": tinyPNG})
 	assetID := up["id"].(string)
-	assetsList := callToolJSONArray(t, cs, "list_assets", nil)
+	assetsList := callToolJSON(t, cs, "assets", nil)["assets"].([]any)
 	if len(assetsList) != 1 {
 		t.Fatalf("expected 1 asset, got %d", len(assetsList))
 	}
-	callToolJSON(t, cs, "remove_asset", map[string]any{"assetId": assetID})
+	callToolJSON(t, cs, "assets", map[string]any{"action": "remove", "assetId": assetID})
 
 	// Multi-agent selective undo & redo (preserving user edit on color)
 	box := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "UndoBox", "width": 40})
@@ -628,7 +622,7 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 		t.Fatalf("user edit: %v", err)
 	}
 	// Agent undo refuses by default if user step is latest? No, agent undo skips user step and undoes agent step keeping user's color!
-	callToolJSON(t, cs, "undo", nil)
+	callToolJSON(t, cs, "history", map[string]any{"action": "undo"})
 	docAfterUndo := a.Active().PublishedState()
 	if docAfterUndo.Nodes[boxID].Styles["width"] != "40px" {
 		t.Fatalf("expected width reverted to 40px, got %q", docAfterUndo.Nodes[boxID].Styles["width"])
@@ -636,7 +630,7 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	if docAfterUndo.Nodes[boxID].Styles["color"] != "green" {
 		t.Fatalf("expected user's color=green preserved, got %q", docAfterUndo.Nodes[boxID].Styles["color"])
 	}
-	callToolJSON(t, cs, "redo", nil)
+	callToolJSON(t, cs, "history", map[string]any{"action": "redo"})
 	if a.Active().PublishedState().Nodes[boxID].Styles["width"] != "80px" {
 		t.Fatalf("expected width redone to 80px")
 	}
@@ -704,7 +698,7 @@ func TestStreamableHTTPPoolConcurrentAgentsAndRaceSafety(t *testing.T) {
 	boardID := board["id"].(string)
 
 	// Trigger an error in one request and verify subsequent requests succeed
-	if _, err := callHTTP("agent-0", "get_node_info", map[string]any{"nodeIds": []string{"missing"}}); err == nil {
+	if _, err := callHTTP("agent-0", "inspect_nodes", map[string]any{"nodeIds": []string{"missing"}}); err == nil {
 		t.Fatalf("expected error on missing node")
 	}
 
@@ -794,11 +788,11 @@ func TestAgentPagePinnedAcrossUISwitchAndNoArtboardOverlap(t *testing.T) {
 	}
 
 	ab2ID := ab2["id"].(string)
-	p1Children := callToolJSONArray(t, cs, "get_children", map[string]any{"nodeId": p1})
+	p1Children := callToolJSON(t, cs, "inspect_nodes", map[string]any{"nodeId": p1, "include": []string{"children"}})["children"].([]any)
 	if len(p1Children) != 2 {
 		t.Fatalf("expected 2 artboards on Page 1, got %d", len(p1Children))
 	}
-	p2Children := callToolJSONArray(t, cs, "get_children", map[string]any{"nodeId": p2.ID})
+	p2Children := callToolJSON(t, cs, "inspect_nodes", map[string]any{"nodeId": p2.ID, "include": []string{"children"}})["children"].([]any)
 	if len(p2Children) != 1 {
 		t.Fatalf("expected Page 2 to stay untouched with 1 artboard, got %d", len(p2Children))
 	}
@@ -835,14 +829,71 @@ func TestAgentPagePinnedAcrossUISwitchAndNoArtboardOverlap(t *testing.T) {
 	}
 
 	// Finishing work clears the agent pin so subsequent get_basic_info follows UI's Page 2.
-	callToolJSON(t, cs, "finish_working_on_nodes", map[string]any{})
+	callToolJSON(t, cs, "agent_session", map[string]any{"action": "finish"})
 	info3 := callToolJSON(t, cs, "get_basic_info", nil)
 	if got := info3["page"].(map[string]any)["id"]; got != p2.ID {
-		t.Fatalf("expected get_basic_info after finish_working_on_nodes to follow UI page %s, got %v", p2.ID, got)
+		t.Fatalf("expected get_basic_info after agent_session finish to follow UI page %s, got %v", p2.ID, got)
 	}
 	if _, exists := info3["userPage"]; exists {
 		t.Fatalf("expected userPage to clear once agent and UI match, got %#v", info3["userPage"])
 	}
+}
+
+
+func TestOneShotCreateArtboardPageNameHTMLAndRollback(t *testing.T) {
+	a := newTestApp(t)
+	cs := connectInMemory(t, a)
+
+	// Reject passing both pageId and pageName
+	baseInfo := callToolJSON(t, cs, "get_basic_info", map[string]any{"include": []string{"page"}})
+	p1ID := baseInfo["page"].(map[string]any)["id"].(string)
+	callToolErr(t, cs, "create_artboard", map[string]any{"name": "Bad", "pageId": p1ID, "pageName": "Pricing"}, "not both")
+
+	// Create page + artboard + HTML in one call
+	landing := callToolJSON(t, cs, "create_artboard", map[string]any{
+		"name":     "Desktop",
+		"pageName": "Pricing",
+		"width":    1280,
+		"height":   800,
+		"html":     `<section data-name="Plans"><h1>Pricing</h1></section>`,
+		"lint":     false,
+	})
+	pricingPageID := landing["pageId"].(string)
+	if pricingPageID == p1ID {
+		t.Fatalf("expected new Pricing page id != %s", p1ID)
+	}
+	if landing["layers"].(float64) < 2 || len(landing["created"].([]any)) != 1 {
+		t.Fatalf("expected created HTML layers in create_artboard response, got %v", landing)
+	}
+
+	// Case-insensitive pageName reuse attaches to the same page
+	mobile := callToolJSON(t, cs, "create_artboard", map[string]any{
+		"name":     "Mobile",
+		"pageName": "pricing",
+		"width":    390,
+		"height":   844,
+	})
+	if mobile["pageId"] != pricingPageID {
+		t.Fatalf("expected case-insensitive pageName reuse (%s), got %v", pricingPageID, mobile["pageId"])
+	}
+	pagesRes := callToolJSON(t, cs, "pages", nil)["pages"].([]any)
+	if len(pagesRes) != 2 {
+		t.Fatalf("expected 2 pages total, got %d", len(pagesRes))
+	}
+
+	// Failing HTML rolls back the newly created artboard
+	beforeNodes := len(a.Active().PublishedState().Nodes)
+	callToolErr(t, cs, "create_artboard", map[string]any{
+		"name": "RollbackMe",
+		"html": "<!-- empty -->",
+	}, "No elements found in html")
+	afterNodes := len(a.Active().PublishedState().Nodes)
+	if afterNodes != beforeNodes {
+		t.Fatalf("expected failed create_artboard HTML to roll back artboard (%d vs %d)", beforeNodes, afterNodes)
+	}
+
+	// root_css action=update rejects array classes
+	callToolErr(t, cs, "root_css", map[string]any{"action": "update", "classes": []string{"btn"}}, "object map")
 }
 
 type headerRoundTripper struct {

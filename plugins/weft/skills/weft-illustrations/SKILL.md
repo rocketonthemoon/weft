@@ -7,20 +7,23 @@ description: Create reusable monochrome ink or multi-color vector SVG illustrati
 
 Use Weft's Illustration Store and `art-struct/1.0` compiler to create clean, scalable **monochrome ink** (`editorial-ink`) or **multi-color editorial vector** (`editorial-color` / `spot-vector` / `hero-vector`) SVG illustrations, then insert them directly as editable `<svg>` DOM onto any website artboard.
 
-> Use `weft-vector` when building or sculpting `<svg>` layers, Boolean operations, or Bezier handles directly on a website artboard (`write_html`, `boolean_nodes`, `edit_path`, `register_icons`). Use `weft-illustrations` for Store-backed vector art, raster-to-SVG tracing, or parameterized `art-struct/1.0` compositions shared across projects.
+> Use `weft-vector` when building or sculpting `<svg>` layers, Boolean operations, or Bezier handles directly on a website artboard (`write_html`, `boolean_nodes`, `edit_path`, `icons`). Use `weft-illustrations` for Store-backed vector art, raster-to-SVG tracing, or parameterized `art-struct/1.0` compositions shared across projects.
 
-Always call `list_illustrations` first to avoid duplicating existing assets in the Store.
+Call `illustrations({ action: "list" })` first to avoid duplicating existing assets in the Store.
 
 ---
 
 ## Vector Creation Workflows
 
 1. **Direct clean `<svg>` (`svgMarkup`) — Best for custom hand-crafted vectors (with or without color):**
-   - When you want full control over smooth cubic curves, rounded caps, gradients, or multi-color editorial characters (e.g. curly hair, glasses, apparel, spot icons), build a clean self-contained `<svg>` string and pass `svgMarkup` directly to `art_struct_create`:
+   - When you want full control over smooth cubic curves, rounded caps, gradients, or multi-color editorial characters (e.g. curly hair, glasses, apparel, spot icons), build a clean self-contained `<svg>` string and pass `svgMarkup` directly to `illustration_create` (pass `insert: true` with optional `parentId` / `maxWidth` to save and insert in one call; `previewSvg` is omitted by default to save tokens unless `includeSvg: true`):
      ```json
-     art_struct_create({
+     illustration_create({
        "name": "Curly Reader (Color)",
-       "svgMarkup": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\">...</svg>"
+       "svgMarkup": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\">...</svg>",
+       "insert": true,
+       "parentId": "<artboardId>",
+       "maxWidth": 520
      })
      ```
    - Automatically detects monochrome vs multi-color palettes, wraps a companion `art-struct/1.0` spec, saves as `kind: "vector"` in the Illustration Store, and updates open editors live. Pass `illustrationId` to replace an existing Store item in place.
@@ -28,7 +31,7 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
 2. **Pixel-accurate vectorization (`traceImagePath` / `traceImageData`):**
    - Monochrome ink linework (**without color**, clean B&W `evenodd` cutouts; tune `traceThreshold` `1..254`, `traceInkColor`, `transparent`):
      ```json
-     art_struct_create({
+     illustration_create({
        "name": "Curly Reader Ink",
        "traceImagePath": "C:/path/to/sketch.png",
        "traceMode": "mono",
@@ -38,7 +41,7 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
      ```
    - Multi-color editorial vectors (**with color**, quantized flat palette layers or locked `tracePalette` hex list + crisp ink contours):
      ```json
-     art_struct_create({
+     illustration_create({
        "name": "Curly Reader Color",
        "traceImagePath": "C:/path/to/artwork.png",
        "traceMode": "color",
@@ -52,7 +55,7 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
 3. **Structured `art-struct/1.0` presets, dry-run validation & surgical patching:**
    - Start from `"editorial-color"`, `"editorial-ink"`, `"spot-vector"`, or `"hero-vector"` (or supply a custom `spec`):
      ```json
-     art_struct_create({
+     illustration_create({
        "preset": "editorial-color",
        "name": "Hero Vector",
        "width": 1440,
@@ -60,22 +63,23 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
        "transparent": true
      })
      ```
-   - Dry-run custom specs with `art_struct_validate({ spec })` before saving.
-   - Inspect structure, grayscale values, or compiled artwork via `art_struct_get({ illustrationId, mode: "structure" | "value" | "artwork" })`.
-   - Refine individual elements without regenerating the whole artwork using `art_struct_patch` (`ops` with ID predicates like `/layout/actors[@id='focal-subject']/fill`, optional `baseRev` and `strict`).
+   - Dry-run custom specs with `illustrations({ action: "validate", spec })` before saving.
+   - Inspect structure, grayscale values, or compiled artwork via `illustrations({ action: "get", illustrationId, mode: "structure" | "value" | "artwork" })`.
+   - Refine individual elements without regenerating the whole artwork using `illustrations({ action: "patch", illustrationId, ops, baseRev, strict })` (`ops` with ID predicates like `/layout/actors[@id='focal-subject']/fill`).
 
-4. **Compile & place onto a website artboard (`art_struct_compile` / `insert_illustration`):**
+4. **Compile & place onto a website artboard (`illustrations`):**
    - Compile and insert in one call for `art-struct/1.0` Store items:
      ```json
-     art_struct_compile({
+     illustrations({
+       "action": "compile",
        "illustrationId": "il-...",
        "insert": true,
        "parentId": "<artboardId>",
        "maxWidth": 520
      })
      ```
-   - Or insert any Store item directly via `insert_illustration({ illustrationId, parentId, maxWidth })`.
-   - Verify rendered quality on the website with `get_screenshot({ nodeIds })` and `audit_artboard({ nodeIds })`, then call `finish_working_on_nodes()`.
+   - Or insert any Store item directly via `illustrations({ action: "insert", illustrationId, parentId, maxWidth })`.
+   - Verify rendered quality on the website with `get_screenshot({ nodeIds })` and `audit_artboard({ nodeIds })`, then call `agent_session({ action: "finish" })`.
 
 ---
 

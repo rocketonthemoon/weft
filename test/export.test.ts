@@ -102,7 +102,7 @@ test("exports share rules, icons and components instead of repeating them", { ti
   });
 
   await t.test("icons.svg: registered icons under their own names, and their placed copies aren't added again", async () => {
-    await mcpCall(srv.baseUrl, "register_icons", { icons: [{ name: "bell", svg: '<svg viewBox="0 0 16 16" fill="none"><path d="M8 2a4 4 0 00-4 4v3l-1 2h10l-1-2V6a4 4 0 00-4-4z" stroke="#444"/></svg>' }] });
+    await mcpCall(srv.baseUrl, "icons", { action: "register", icons: [{ name: "bell", svg: '<svg viewBox="0 0 16 16" fill="none"><path d="M8 2a4 4 0 00-4 4v3l-1 2h10l-1-2V6a4 4 0 00-4-4z" stroke="#444"/></svg>' }] });
     const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Alerts", width: 400, height: 300 });
     await mcpCall(srv.baseUrl, "write_html", { parentId: ab.id, html: `<div data-name="Row"><icon name="bell"></icon><span>One</span></div><div data-name="Row 2"><icon name="bell" style="width:24px;height:24px"></icon></div>` });
     const files = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?format=html`)).arrayBuffer()));
@@ -115,9 +115,9 @@ test("exports share rules, icons and components instead of repeating them", { ti
   });
 
   await t.test("JSX: declared components become <Card title=… />; instances changed beyond slot text are written out", async () => {
-    await mcpCall(srv.baseUrl, "create_component", { name: "promo-card", html: `<div style="padding:12px;border:1px solid #ddd"><h3 data-slot="title" style="margin:0">Title</h3><p data-slot="body-copy">Body text</p></div>` });
+    await mcpCall(srv.baseUrl, "components", { action: "create",  name: "promo-card", html: `<div style="padding:12px;border:1px solid #ddd"><h3 data-slot="title" style="margin:0">Title</h3><p data-slot="body-copy">Body text</p></div>` });
     const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Promos", width: 400, height: 600 });
-    const inst = (overrides?: Record<string, unknown>) => mcpCall(srv.baseUrl, "instantiate_component", { component: "promo-card", parentId: ab.id, ...(overrides ? { overrides } : {}) });
+    const inst = (overrides?: Record<string, unknown>) => mcpCall(srv.baseUrl, "components", { action: "instantiate",  component: "promo-card", parentId: ab.id, ...(overrides ? { overrides } : {}) });
     await inst({ title: "First" });
     await inst();
     await inst({ "body-copy": 'Say "hi" & bye' });
@@ -146,14 +146,14 @@ test("exports share rules, icons and components instead of repeating them", { ti
 
   await t.test("ZIP: uploaded asset URLs rewrite to assets/<file>, relative to each file (../assets/ in a page folder)", async () => {
     const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    const asset = await mcpCall(srv.baseUrl, "upload_asset", { fileName: "bg.png", dataBase64: pngB64 });
-    const unusedAsset = await mcpCall(srv.baseUrl, "upload_asset", { fileName: "unused.png", dataBase64: pngB64 });
+    const asset = await mcpCall(srv.baseUrl, "assets", { action: "upload",  fileName: "bg.png", dataBase64: pngB64 });
+    const unusedAsset = await mcpCall(srv.baseUrl, "assets", { action: "upload",  fileName: "unused.png", dataBase64: pngB64 });
     const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Assets", width: 400, height: 300 });
     await mcpCall(srv.baseUrl, "write_html", {
       parentId: ab.id,
       html: `<div style="background-image:url(/api/assets/${asset.file})"></div><img src="${asset.url}" alt="full"><img src="https://cdn.example.com/api/assets/keep.png" alt="ext">`,
     });
-    await mcpCall(srv.baseUrl, "update_root_css", { vars: { "--hero-bg": `url(${asset.url})` } });
+    await mcpCall(srv.baseUrl, "root_css", { action: "update",  vars: { "--hero-bg": `url(${asset.url})` } });
     const files = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?format=html`)).arrayBuffer()));
     const pageHtml = Object.entries<any>(files).find(([n]) => n.endsWith("/assets.html"))![1];
     assert.match(pageHtml, new RegExp(`src="\\.\\./assets/${asset.file}"`));
@@ -169,11 +169,11 @@ test("exports share rules, icons and components instead of repeating them", { ti
     const tokens = String(files["tokens.css"]);
     assert.match(tokens, new RegExp(`--hero-bg: url\\(assets/${asset.file}\\)`), tokens);
     // Another project that does not reference any asset should not receive the workspace's assets/ folder.
-    const otherProj = await mcpCall(srv.baseUrl, "create_project", { name: "Clean Project", open: false });
+    const otherProj = await mcpCall(srv.baseUrl, "projects", { action: "create",  name: "Clean Project", open: false });
     const otherFiles = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?projectId=${encodeURIComponent(otherProj.id)}&format=html`)).arrayBuffer()));
     assert.deepEqual(Object.keys(otherFiles).filter((k) => k.startsWith("assets/")), []);
 
-    await mcpCall(srv.baseUrl, "update_root_css", { vars: { "--hero-bg": null } });
+    await mcpCall(srv.baseUrl, "root_css", { action: "update",  vars: { "--hero-bg": null } });
   });
 });
 
@@ -242,7 +242,7 @@ test("PDF export: one page per artboard at its size, vector text", { timeout: 60
     const res = await fetch(`${srv.baseUrl}/api/export/pdf?ids=${long.id}`);
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /Long is 390×20000 px: a PDF page can be at most 19200 px/);
-    await mcpCall(srv.baseUrl, "delete_nodes", { nodeIds: [long.id] });
+    await mcpCall(srv.baseUrl, "manage_nodes", { action: "delete",  nodeIds: [long.id] });
   });
 
   await t.test("prints", { skip: !chromePath && "no CHROME_PATH" }, async () => {
@@ -285,7 +285,7 @@ test("whole-project export: every page's artboards, PNGs in a folder per page, p
   const srv = await startServer(dataDir, { CHROME_PATH: chromePath });
   t.after(async () => { await srv.stop(); await fs.rm(dataDir, { recursive: true, force: true }); });
   await mcpCall(srv.baseUrl, "create_artboard", { name: "Desktop", width: 640, height: 400, styles: { background: "#4c7dff" } });
-  await mcpCall(srv.baseUrl, "create_page", { name: "Mobile" });
+  await mcpCall(srv.baseUrl, "pages", { action: "create",  name: "Mobile" });
   await mcpCall(srv.baseUrl, "create_artboard", { name: "Home", width: 390, height: 844, styles: { background: "#f5f5f7" } });
   await mcpCall(srv.baseUrl, "create_artboard", { name: "Settings", width: 390, height: 844, x: 500 });
 

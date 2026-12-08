@@ -57,7 +57,7 @@ func TestEditPathTool(t *testing.T) {
 	if svg.Styles["top"] != "0px" || svg.Styles["height"] != "120px" || svg.Attrs["viewBox"] != "0 0 100 120" {
 		t.Fatalf("frame did not refit: %v %v", svg.Styles, svg.Attrs)
 	}
-	callToolJSON(t, cs, "undo", nil)
+	callToolJSON(t, cs, "history", map[string]any{"action": "undo"})
 	if d := a.Active().PublishedState().Nodes[pathID].Attrs["d"]; d != "M 0 100 L 50 0 L 100 100 Z" {
 		t.Fatalf("undo restored %q", d)
 	}

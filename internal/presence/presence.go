@@ -739,11 +739,11 @@ func classifyTool(tool, detail string) (AgentMode, string) {
 		return ModePlan, "Reading guide"
 	case "get_basic_info", "list_projects":
 		return ModePlan, "Reading project"
-	case "get_root_css":
+	case "get_root_css", "fonts", "assets":
 		return ModePlan, "Inspecting styles"
-	case "create_project", "open_project", "create_page", "switch_page":
+	case "create_project", "open_project", "create_page", "switch_page", "projects", "pages":
 		return ModePlan, "Setting up canvas"
-	case "update_root_css", "import_root_css", "design_tokens", "add_font", "register_icons":
+	case "update_root_css", "import_root_css", "design_tokens", "add_font", "register_icons", "root_css", "icons":
 		return ModePlan, "Setting tokens"
 	case "create_artboard":
 		if d != "" {
@@ -755,18 +755,21 @@ func classifyTool(tool, detail string) (AgentMode, string) {
 			return ModeBuild, "Starting " + d
 		}
 		return ModeBuild, "Starting a section"
-	case "write_html", "create_node", "instantiate_component":
+	case "write_html", "create_node", "instantiate_component", "illustration_create":
 		if d != "" {
 			return ModeBuild, "Building " + d
 		}
 		return ModeBuild, "Writing layout"
 	case "update_styles", "update_node", "update_nodes_matching", "set_text_content",
-		"move_nodes", "duplicate_nodes", "rename_nodes", "update_component", "create_component":
+		"move_nodes", "duplicate_nodes", "rename_nodes", "update_component", "create_component",
+		"manage_nodes", "components", "edit_path", "boolean_nodes", "illustrations",
+		"checkpoints", "history", "comments":
 		return ModeEdit, "Refining design"
-	case "export_frames":
+	case "export_frames", "export":
 		return ModeLook, "Exporting"
 	case "get_screenshot", "audit_artboard", "get_computed_styles", "get_node_info",
-		"get_tree_summary", "get_selection", "get_comments", "get_jsx", "find_nodes", "get_children":
+		"get_tree_summary", "get_selection", "get_comments", "get_jsx", "find_nodes", "get_children",
+		"inspect_nodes", "search_design_system":
 		if tool == "get_screenshot" || tool == "audit_artboard" {
 			return ModeLook, "Reviewing render"
 		}

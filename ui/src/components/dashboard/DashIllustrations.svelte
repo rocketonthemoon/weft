@@ -83,7 +83,7 @@
 {#if filtered.length === 0}
   <div class="is-empty">
     <strong>No illustrations saved yet</strong>
-    <span>Create or trace an SVG on your Website Canvas and click <b>Save to Store</b>, or ask an agent with <code>art_struct_create</code>.</span>
+    <span>Create or trace an SVG on your Website Canvas and click <b>Save to Store</b>, or ask an agent with <code>illustration_create</code>.</span>
   </div>
 {:else}
   <div class="dash-grid">

@@ -6,132 +6,91 @@ import (
 	"strings"
 )
 
-// ServerInstructions matches SERVER_INSTRUCTIONS in server/mcp-tools.ts.
-const ServerInstructions = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
-Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes (reply to them; only the user resolves them).
-Style through the project's root CSS: search_design_system({ query }) finds the variables, classes, components and icons that already exist (with how to use each); get_root_css shows the shared variables, classes, states, @media and nested rules; update_root_css adds them (real CSS with nesting). Layers use class="card" and var(--color-primary); inline style="" only holds what differs.
-Build section by section: call create_artboard first for a new screen (name, width, background) so the frame appears live, set up its root CSS in one update_root_css call, then write the screen one section per write_html call (nav, then hero, then features, about 10–40 layers each) back to back, calling start_section({ parentId, name, height }) right before each so the user sees where it will land while you write it: get_screenshot only the first section, to check the style, then once when the screen is done. Batch edits to existing layers: all style tweaks in one update_styles call, all text and names in one update_node({ updates: [{ nodeId, text | name }] }) call. save_checkpoint before major rewrites, set_session_title to label your run, reply_to_comment if responding to feedback, and call finish_working_on_nodes when done. All writes are undoable (undo).`
+// ServerInstructions keeps session startup fast and low-token.
+const ServerInstructions = `weft is a live HTML/CSS design canvas where layers are real DOM nodes styled by shared root CSS plus camelCase inline overrides.
+Orient fast with get_basic_info (project, pages, artboards, fonts, rootCss, selection, openComments). Use inspect_nodes() for current selection or inspect_nodes({ nodeId|nodeIds }) for layers and computed boxes; use comments to read/reply to feedback.
+Style via tokens: call root_css to inspect or update shared :root variables, classes, states, and @media rules, or search_design_system({ query }) to find existing tokens, components, and icons.
+Build fast: call create_artboard({ name, width, pageName?, html? }) to scaffold a page, artboard, and initial HTML in one call, or follow up with write_html one section (~10–40 layers) at a time. Call illustration_create({ ..., insert: true, parentId }) to generate and place vector SVG artwork in one step. Check visuals with get_screenshot (first section + finished screen) and audit_artboard. Batch edits via update_styles, update_node({ updates }), or manage_nodes. Finish with agent_session({ action: "finish" }); all edits support history({ action: "undo" }). See get_guide for detailed HTML/CSS rules.`
 
-// Guide matches GUIDE in server/mcp-tools.ts.
+// Guide is the full weft MCP reference returned by get_guide.
 const Guide = `# weft MCP guide
 
-> Tip: pass ` + "`topic`" + ` to fetch one section instead of the whole doc (~1–2 KB instead of ~9 KB):
+> Pass ` + "`topic`" + ` to fetch one section (~1 KB):
 > "workspace" | "root-css" | "sections" | "workflow" | "html-rules" | "styling" | "quality".
 
 
 ## Workspace
-- Projects (files) hold pages; pages hold artboards; artboards hold layers. The user has several projects open as tabs.
-  You start in the project the user opened last; open_project / create_project make another project your current one
-  and show it to the user as a background tab (their view doesn't move). list_projects / rename_project /
-  duplicate_project / delete_project manage files; create_page / switch_page / update_page / delete_page manage pages.
-- Tools act on your current project and its current page. Pass projectId to any tool to act on another project
-  for that one call.
-- Fonts: list_fonts shows the font library (Geist + Geist Mono built in, plus user-uploaded files and Google Fonts).
-  Use the returned cssFamily as fontFamily. add_font adds a Google family or a local .woff2/.woff/.ttf/.otf file.
-- Assets / Images: NEVER base64-encode local or generated images into upload_asset (it burns LLM tokens and > 4 KB is refused). Use upload_asset({ url }) for remote URLs, or upload local/generated files directly over HTTP with zero tokens: curl -sS -F "file=@/path/to/image.jpg" <canvas>/api/assets (returns { url } for <img src="…">).
+- Projects hold pages; pages hold artboards; artboards hold layers. Tools act on your current project and its current page (pass projectId to target another project for one call).
+- projects({ action: "list" | "create" | "open" | "rename" | "duplicate" | "delete" }) manages project files.
+- pages({ action: "list" | "create" | "switch" | "update" | "delete" }) manages pages. To scaffold a page + artboard + HTML in one call, pass pageName and html directly to create_artboard.
+- fonts({ action: "list" | "add" | "remove" }) manages the shared font library (Geist + Geist Mono built in, uploaded font files, or Google Fonts). Use the returned cssFamily as fontFamily.
+- assets({ action: "list" | "upload" | "remove" }): NEVER base64-encode local/generated images > 4 KB into upload. Pass url, server-readable filePath, or upload directly over HTTP: curl -sS -F "file=@/path/to/image.jpg" <canvas>/api/assets (returns { url } for <img src="…">).
 
 ## Root CSS (shared styles)
-- Every project has one root CSS: variables in :root and shared classes. It is the single source of truth for
-  colours, type, spacing, radii and repeated components. get_root_css reads it (vars, classes, css text, usage).
-- Before building screens, set up the tokens and components you need with update_root_css, e.g.
-  update_root_css({ css: ":root { --color-primary: #0000ff; --space-4: 16px; --radius-md: 12px; } .card { padding: var(--space-4); border-radius: var(--radius-md); }" })
-  or { vars: { "--color-primary": "#0000ff" }, classes: { card: { padding: "var(--space-4)" } } }. null removes one.
-- Layers share it: <div class="card" style="gap: 8px">. Use var(--name) for every colour, font, size and spacing that
-  has a variable, never the raw value.
-- It is real CSS with nesting: states, breakpoints and descendants belong in the root CSS, not on layers:
+- Every project has one root CSS (:root variables + shared classes). root_css({ action: "get" }) reads vars, classes, css text, and usage counts.
+- Set up tokens before building screens with root_css({ css: ":root { --color-primary: #0000ff; --space-4: 16px; } .card { padding: var(--space-4); }" }) or structured vars / classes ({ card: { padding: "var(--space-4)" } }; null removes a property).
+- Layers share classes (<div class="card" style="gap: 8px">) and reference var(--name) rather than repeating raw values. write_html and update_styles warn when raw values duplicate a variable.
+- Nested CSS, states, and @media belong in root_css:
     .card { padding: var(--space-4);
-      &:hover { box-shadow: var(--shadow-1); }        /* :hover :focus-visible :active :disabled :first-child … */
-      & .card-title { font-size: 20px; }              /* also > + ~, :not() :is() :has() :nth-child() */
-      &--featured { border-color: var(--color-primary); }   /* & concatenates, like Sass: .card--featured */
-      @media (max-width: 640px) { padding: var(--space-2); & .card-title { font-size: 16px; } }
+      &:hover { box-shadow: var(--shadow-1); }
+      & .card-title { font-size: 20px; }
+      &--featured { border-color: var(--color-primary); }
+      @media (max-width: 640px) { padding: var(--space-2); }
     }
-    @media (prefers-color-scheme: dark) { :root { --color-bg: #0a0b0d; } }
-  Selectors may use classes, canvas tags and * (no ids or [attributes]). Only @media at-rules are supported.
-- Cascade everywhere (canvas, screenshots, exports): :root variables → plain .class rules → the layer's own styles →
-  states, @media and nested rules. So a layer's own style beats its base class, and :hover / breakpoints still apply.
-- Breakpoints: screenshots render at the artboard's width; on the canvas, width queries follow each artboard's width.
-  Design the mobile artboard (390px) and desktop artboard (1280px+) from the same classes.
-- Inline styles are for layout and one-off overrides only. If two layers repeat the same styles, make a class.
-- Changing a variable or class restyles every layer that uses it, on every screen. Removing a class removes it from
-  the layers that use it. write_html and update_styles warn when a raw value duplicates a variable.
-- update_root_css({ css }) merges each rule into the rule with the same selector and @media (or appends it);
-  replace: true makes the text the whole root CSS, in order. get_root_css returns the nested text as css.
-- Removing a property: in the vars / classes object params, set its value to null (e.g. classes: { card: { fontSize: null } }).
-  Inside the css text, null is not a value — either delete the declaration or use the structured params.
-- Cross-project design systems: import_root_css imports variables, classes and @media rules from another project;
-  design_tokens({ action: "export" | "import" }) converts between :root CSS variables and W3C Design Tokens (tokens.json).
+  Only @media at-rules are supported (no ids or [attributes]).
+- Cascade: :root variables -> plain .class rules -> layer inline styles -> states / @media / nested rules.
+- Design Mobile (390px) and Desktop (1280px+) from shared classes; linked artboards (linkedTo) or previewWidths reuse one tree across breakpoints.
+- Cross-project tokens: root_css({ action: "import", sourceProjectId }) imports rules/vars; root_css({ action: "export_tokens" | "import_tokens", tokens }) converts W3C Design Tokens.
 
 ## Build section by section
-Write a screen in sections, one write_html per section, back to back. A section is
-one idea: a nav, a hero, a card grid, a footer, about 10–40 layers. Smaller pieces appear on the canvas sooner, are
-easier to get right, and each is its own undo step. A whole screen in one call (80+ layers) is slow to show up and
-hard to fix: write_html warns when a call is that big.
-- Set up all the root CSS a screen needs in one update_root_css call before its first section.
-- Before each section's write_html, call start_section({ parentId, name, height }): the user sees a wireframe
-  of it in the layout, where it will land, while you compose it, and your write_html replaces it. Only the next
-  section, never the whole screen; it changes nothing in the design and adds no undo step.
-- Don't screenshot between sections: each capture is a render plus an image in your context, and doing it per
-  section costs more time than it saves. Screenshot the first section once, to confirm the root CSS and type look
-  right, then write the rest and take one get_screenshot + audit_artboard of the finished screen. Fix what's off
-  in one update_styles / update_node({ updates }) call.
-- Repeated parts (cards, list rows): write one, check it, then write the rest, or register a component.
-- Edits to existing layers still go in one call each: update_styles / update_node({ updates }) / move_nodes /
-  delete_nodes take lists, so collect every change and send one call, not one per layer.
-- undo takes back only your own latest step, even after the user or another agent edited: their changes stay, and
-  whatever you couldn't revert without overwriting them is listed under kept. restore_checkpoint rolls back
-  everyone's work, so prefer undo to fix your own mistakes.
-- Fonts: only families from list_fonts (or system-ui / serif / monospace) render. Use px for font sizes, em for letter-spacing.
-- Artboards are top-level frames placed with left/top in world space. Exported code starts them at 0,0.
-- Long text: give the text layer a width (or a flex parent) so it wraps.
-- get_computed_styles reads several layers at once.
-- Read once, then act: get_tree_summary or get_basic_info gives the ids you need for a batch of edits.
+Write screens in focused sections (~10–40 layers: nav, hero, card grid, footer) rather than huge 80+ layer dumps (write_html warns above 80 layers).
+- One-call start: create_artboard({ name, width, pageName, html }) creates/switches the page, creates the artboard, and writes the first section in one round-trip.
+- Optional live wireframe: agent_session({ action: "start_section", parentId, name, height }) shows a temporary placeholder before write_html (never required).
+- Screenshot the first section once to verify typography/tokens, write the remaining sections back to back, then run get_screenshot + audit_artboard on the finished screen.
+- Batch edits in one call: update_styles, update_node({ updates }), manage_nodes({ action: "move" | "duplicate" | "delete" | "update_matching" | "align" }).
+- history({ action: "undo" | "redo" }) takes back only your latest step without overwriting user/other-agent edits. checkpoints({ action: "restore" }) rolls back the whole project.
 
 ## Workflow
-1. get_basic_info: project, pages, artboards on the current page (id, name, position, size), fonts, root CSS names, the user's selection, openComments count.
-1b. search_design_system({ query: "primary" }) to find the variables, classes, components and icons that already fit, then get_root_css for the full set; add missing ones with update_root_css before writing layers.
-2. get_selection / get_tree_summary / find_nodes / get_node_info / get_comments: read before you write. Ids are short hex strings.
-3. Safety & runs: save_checkpoint before big rewrites; set_session_title("Short run summary") to name your activity session.
-4. Create:
-   - create_artboard first for a new screen (default 390×844; use height "fit-content" to grow with content) — this shows the screen shell + loading state immediately on the canvas while you prepare update_root_css and write_html.
-   - start_section({ parentId, name, height }) then write_html({ parentId, html }) to add content: one section per call, back to back (see above).
-   - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
-5. Edit: update_styles, update_node({ updates: [{ nodeId, text, name, … }] }), move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
-   - Absolutely positioned layers: align_nodes({ nodeIds, action: "left" | "center" | … | "distribute-h" | "tidy" }) instead of computing left/top yourself.
-   - Vector shapes: boolean_nodes({ nodeIds, op: "union" | "subtract" | "intersect" | "difference" }) combines <svg> layers, shapes or empty boxes into one editable Boolean layer (order matters: subtract = first minus the rest); op "flatten" makes it one plain path, op "split" breaks a path with separate parts into layers.
-   - Paths point by point: edit_path({ nodeId }) lists the points (x, y, mode, in / out handles); edit_path({ nodeId, edits: [{ op: "move" | "handles" | "mode" | "insert" | "add" | "delete" | "close" | "open", … }] }) changes single points in one undo step, like the canvas's point editor. Draw new shapes with write_html (<svg><path d="…" /></svg>).
-   - Illustration Store (list_illustrations, art_struct_create, art_struct_patch, insert_illustration): create/trace vectors via art_struct_create({ preset: "editorial-color" | "editorial-ink" | "spot-vector" | "hero-vector" }), raw svgMarkup, or traceImagePath/traceImageData; inspect with art_struct_get({ illustrationId, mode: "structure" | "value" | "artwork" }), iterate cleanly via ID-addressed JSON patches (art_struct_patch), and drop saved Store artworks into artboards with art_struct_compile({ insert: true }) or insert_illustration.
-   - Component instances: update_node({ nodeId: <instance root>, detachComponent: true }) turns one back into plain layers.
-6. Review & collaborate: get_screenshot({ nodeIds }) after the first section and when the screen is done, audit_artboard({ nodeIds }) once the screen is done (broken images, overflows, missing fonts, missing glyphs, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; **get_last_step({ historyId }) to confirm exactly which fields a batched edit touched (every write tool's response includes the historyId)**; reply_to_comment on user notes when you have addressed them: only the user resolves a thread; create_comment({ nodeId, text }) pins your own question or note on a layer for the user. Fix a commented layer in place (update_styles, update_node) rather than deleting it; write_html mode "replace" carries its comments over to the new layers.
-7. Finish: finish_working_on_nodes. Use set_selection to point the user at the result.
-8. Code: get_jsx({ nodeId, format: "jsx" | "html" }). Files for people: export_frames({ nodeIds, format: "png" | "pdf", path }) writes PNGs (1–4×) or a PDF with a page per artboard to disk.
+1. Orient: get_basic_info({ include? }), search_design_system({ query }), inspect_nodes() (selection), comments({ action: "list" }).
+2. Style: inspect or update shared tokens via root_css; upload/list media via assets.
+3. Scaffold & build:
+   - create_artboard({ name, width, height?, pageName?, html? }) creates an artboard (default 390×844; supports height: "fit-content") and optionally writes initial HTML immediately.
+   - write_html({ parentId, html }) appends sections; mode: "replace" with targetNodeId rebuilds a subtree cleanly (carrying comments over).
+4. Edit & vector:
+   - update_node / update_styles / manage_nodes({ action: "create" | "duplicate" | "delete" | "move" | "update_matching" | "align" }).
+   - boolean_nodes({ nodeIds, op: "union" | "subtract" | "intersect" | "difference" | "flatten" | "split" }) combines/flattens/splits vector shapes.
+   - edit_path({ nodeId, edits? }) reads or edits Bezier anchor points and handles.
+   - Illustrations: illustration_create({ preset | svgMarkup | traceImagePath, name, insert: true, parentId, maxWidth? }) creates and places crisp SVGs in one call (pass includeSvg: true only if you need the SVG XML back). Inspect/patch/insert stored artworks via illustrations({ action: "list" | "get" | "patch" | "validate" | "compile" | "insert" }).
+   - Detach component instances via update_node({ nodeId, detachComponent: true }).
+5. Review & finish:
+   - get_screenshot({ nodeIds, widths?, viewport? }) renders PNGs (+ summary audit by default).
+   - audit_artboard({ nodeIds }) checks broken images, overflows, missing fonts/glyphs, tap targets, overlaps, stacking, and optional WCAG contrast.
+   - inspect_nodes({ nodeId | nodeIds, include: ["info", "children", "computedStyles"] }) reads node metadata, paginated children, or live CSS boxes.
+   - history({ action: "list" | "get_step" | "undo" | "redo" }) inspects per-node field diffs via the historyId returned by write tools.
+   - comments({ action: "list" | "create" | "reply" }): reply when feedback is addressed (only the user resolves threads).
+   - agent_session({ action: "set_title" | "select" | "finish" }): label runs, focus user viewport, and clear agent outlines when done.
+6. Code & files: export({ format: "jsx" | "html" | "png" | "pdf", nodeId?, nodeIds?, path? }).
 
 ## HTML rules (write_html)
-- class="card primary" applies shared classes from the root CSS (undefined ones are dropped with a warning).
-  style="" holds the layer's own styles. id / <style> / scripts are ignored; put shared CSS in update_root_css.
-- Allowed tags: div section header footer nav main article aside h1–h6 p span strong em small label a button img ul ol li
-  figure figcaption hr br, plus svg g path circle rect ellipse line polyline polygon defs linearGradient radialGradient stop filter feGaussianBlur clipPath mask. Others are mapped: b→strong, i→em
-  quietly; table/form/input→div with a warning.
-- Nesting: SVG shapes only inside <svg>/<g>/<defs>/<clipPath>/<mask> (<stop> inside gradients, <feGaussianBlur> inside <filter>); no HTML inside SVG; nothing inside <img>/<hr>/<br>; artboards stay at
-  the top level. A misplaced top-level element fails the call; a misplaced nested one is skipped with a warning.
-- Name layers with data-name="Card". Text-only elements become text layers; mixed text becomes span layers.
-- Reusable components: create_component({ name, html|nodeId }), instantiate_component / <div data-component="nf-card"> with data-slot="..." overrides, and update_component to propagate changes across every artboard.
-- SVG: presentation attributes (viewBox, d, fill, stroke, stroke-width, cx, cy, r, …) plus local fragment references url(#id) on fill, stroke, filter, clip-path, mask for <defs> gradients/filters/masks. No external url() or href.
-  For repeated icons, register them once with register_icons and reference <icon name="nf-n" /> in write_html (exported HTML deduplicates repeated icons with <symbol>/<use>).
-- Images: <img src="https://…" alt="…"> or an uploaded asset URL from list_assets / upload_asset / POST <canvas>/api/assets (upload generated/local files via ` + "`curl -sS -F \"file=@/path/to/img.jpg\" <canvas>/api/assets`" + `, never base64).
-- Attributes: src / href / alt, title, role, aria-* (plain text, no < >, max 200 chars), tabindex (-999…999), type on <button> (button | submit | reset), target (_blank | _self) and rel on <a>. aria-label also names the layer when there is no data-name. Event handlers (on*) are dropped with a warning; id, style and data-* are dropped.
+- class="card primary" applies root CSS classes (undefined classes warn); style="" holds overrides; <style> and scripts are stripped.
+- Allowed tags: div, section, header, footer, nav, main, article, aside, h1–h6, p, span, strong, em, small, label, a, button, img, ul, ol, li, figure, figcaption, hr, br, icon, and SVG elements (svg, g, path, circle, rect, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, filter, feGaussianBlur, clipPath, mask). b→strong, i→em; table/form/input→div with a warning.
+- SVG shapes stay inside <svg>/<g>/<defs>/<clipPath>/<mask>; no HTML inside SVG; nothing inside <img>/<hr>/<br>.
+- Use data-name="Card" to name layers.
+- Components: components({ action: "create" | "instantiate" | "update" | "delete" | "list" }) or <div data-component="nf-card"> with data-slot="..." overrides.
+- Icons: register reusable SVGs with icons({ action: "register", ... }) and embed <icon name="icon-name" />.
+- Images: <img src="…" alt="…"> using asset URLs from assets / POST <canvas>/api/assets.
+- Allowed attrs: src, href, alt, title, role, aria-*, tabindex, type (on button), target, rel. Event handlers (on*), id, and arbitrary data-* are dropped.
 
 ## Styling
-- Colours, fonts and spacing come from root CSS variables: color: var(--color-text).
-- Prefer flexbox (display:flex; flexDirection; gap; padding) over absolute positioning.
-- Numbers in update_styles become px (except opacity, zIndex, fontWeight, lineHeight, flexGrow…). null removes a property.
-- Fonts: only families from list_fonts (or system-ui / serif / monospace) render. Use px for font sizes, em for letter-spacing.
-- Artboards are top-level frames placed with left/top in world space. Exported code starts them at 0,0.
-- Long text: give the text layer a width (or a flex parent) so it wraps.
+- Use root CSS variables (var(--color-text)) and prefer flexbox (display: flex; flexDirection; gap; padding) over absolute positioning.
+- Numeric style values in update_styles become px (except opacity, zIndex, fontWeight, lineHeight, flexGrow…). null removes a property.
+- Fonts render only from fonts (built-in Geist/Geist Mono, uploaded, or Google) or system-ui/serif/monospace.
+- Long text needs an explicit width or flex parent to wrap.
 
 ## Quality
-- One idea per write_html call keeps diffs reviewable and undo granular.
-- Repeated rows (lists, nav): give icon and trailing-action slots fixed widths (flexShrink: 0) so columns align.
-- If content clips, set the artboard height to "fit-content" instead of guessing a fixed height.
+- One focused idea per write_html call keeps diffs and undo steps clean.
+- Give icon and trailing action slots fixed widths (flexShrink: 0) in repeated rows.
+- Use height: "fit-content" on artboards when content length varies so sections never clip.
 `
 
 var (

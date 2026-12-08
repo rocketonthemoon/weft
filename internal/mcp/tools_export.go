@@ -14,46 +14,100 @@ import (
 	"github.com/rocketonthemoon/weft/internal/app"
 )
 
-var exportFrameFormats = []string{"png", "pdf"}
+var exportFormats = []string{"jsx", "html", "png", "pdf"}
 
 func registerExportTools(srv *sdkmcp.Server, a *app.App) {
-	registerTool(srv, "export_frames",
-		`Save layers or artboards as image files: format "png" (default, at scale 1–4, default 2) gives one .png per layer, zipped when there are several; "pdf" gives one PDF with a page per artboard at its size (a layer stands for its artboard), with selectable text (should the renderer be unable to print, the pages are images, and the result says so). Omit nodeIds for every artboard on the current page, or pass scope: "project" for every artboard on every page (PNGs get a folder per page; the PDF has them all in page order). The server writes the file itself (nothing passes through the conversation): to path when given (an absolute path to a new file with the matching extension, or to an existing folder, which gets the file's default name, numbered when taken; an existing file is only replaced with overwrite: true), else to DATA_DIR/exports/. The result gives the saved path, its size, and a url that downloads the same export, for when the server's disk is not yours (e.g. Docker). To look at a render yourself, use get_screenshot instead.`,
+	registerTool(srv, "export",
+		`Export code or image files for layers, artboards, pages, or the whole project. format: "jsx" (default when no png/pdf options are given — React components + used root CSS), "html" (standalone <style> + markup), "png" (PNG, or .zip when multiple frames; default when scale/scope/path/overwrite is passed), or "pdf" (one page per artboard). For png/pdf: omit nodeId/nodeIds to export every artboard in scope ("page" default or "project"); files are written to path (absolute file or folder) or DATA_DIR/exports/ and { path, bytes, type, url } is returned without passing image bytes through context. For screenshots to inspect yourself, use get_screenshot.`,
 		objSchema(map[string]any{
-			"nodeIds":   arrProp(strProp(""), intPtr(1), intPtr(100), "Layers or artboards to export (default: every artboard in scope)"),
-			"scope":     enumProp([]string{app.ScopePage, app.ScopeProject}, `Without nodeIds: "page" (default, the current page's artboards) or "project" (every page's)`),
-			"format":    enumProp(exportFrameFormats, `"png" (default) or "pdf"`),
-			"scale":     numProp(floatPtr(app.MinExportScale), floatPtr(app.MaxExportScale), false, "PNG pixel density, 0.25–4 (default 2). PDFs ignore it"),
-			"path":      strProp("Absolute path of the file to write, or of an existing folder to write it into. Default: DATA_DIR/exports/"),
-			"overwrite": boolProp("Replace the file at path if it exists (default false)"),
+			"format":    enumProp(exportFormats, `"jsx" (default) | "html" | "png" | "pdf"`),
+			"nodeId":    strProp("Single layer or artboard id (all formats; omit for active page / scope)"),
+			"nodeIds":   arrProp(strProp(""), intPtr(1), intPtr(100), "Layer or artboard ids (png/pdf; jsx/html accepts at most 1)"),
+			"scope":     enumProp([]string{app.ScopePage, app.ScopeProject}, `png/pdf without nodeIds: "page" (default) or "project"`),
+			"scale":     numProp(floatPtr(app.MinExportScale), floatPtr(app.MaxExportScale), false, "png pixel density 0.25–4 (default 2)"),
+			"path":      strProp("png/pdf: absolute file path or existing folder (default: DATA_DIR/exports/)"),
+			"overwrite": boolProp("png/pdf: replace existing file at path (default false)"),
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			a := a.ProjectFrom(ctx)
 			var in struct {
+				Format    string   `json:"format"`
+				NodeID    string   `json:"nodeId"`
 				NodeIDs   []string `json:"nodeIds"`
 				Scope     string   `json:"scope"`
-				Format    string   `json:"format"`
 				Scale     *float64 `json:"scale"`
 				Path      string   `json:"path"`
 				Overwrite bool     `json:"overwrite"`
 			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeIds", "scope", "format", "scale", "path", "overwrite"}, &in); err != nil {
+			known := []string{"format", "nodeId", "nodeIds", "scope", "scale", "path", "overwrite"}
+			if err := decodeStrictArgs(req.Params.Arguments, known, &in); err != nil {
 				return errResult(err)
 			}
-			format := "png"
-			if in.Format != "" {
-				if err := checkEnum("format", in.Format, exportFrameFormats...); err != nil {
+			hasNodeID := rawPresent(req.Params.Arguments, "nodeId")
+			hasNodeIDs := rawPresent(req.Params.Arguments, "nodeIds")
+			if hasNodeID && hasNodeIDs {
+				return errMsgResult("Pass either nodeId or nodeIds, not both")
+			}
+			if hasNodeID && strings.TrimSpace(in.NodeID) == "" {
+				return errMsgResult("nodeId cannot be empty")
+			}
+
+			format := in.Format
+			if format != "" {
+				if err := checkEnum("format", format, exportFormats...); err != nil {
 					return errResult(err)
 				}
-				format = in.Format
+			} else {
+				hasFrameOpt := rawPresent(req.Params.Arguments, "scope") ||
+					rawPresent(req.Params.Arguments, "scale") ||
+					rawPresent(req.Params.Arguments, "path") ||
+					rawPresent(req.Params.Arguments, "overwrite") ||
+					len(in.NodeIDs) > 1
+				if hasFrameOpt {
+					format = "png"
+				} else {
+					format = "jsx"
+				}
+			}
+
+			if format == "jsx" || format == "html" {
+				for _, frameArg := range []string{"scope", "scale", "path", "overwrite"} {
+					if rawPresent(req.Params.Arguments, frameArg) {
+						return errMsgResult(fmt.Sprintf("Argument %q is only valid for png/pdf export", frameArg))
+					}
+				}
+				targetID := in.NodeID
+				if hasNodeIDs {
+					if len(in.NodeIDs) != 1 {
+						return errMsgResult("jsx/html export accepts at most one id in nodeIds")
+					}
+					targetID = in.NodeIDs[0]
+				}
+				if targetID != "" {
+					if doc := a.PublishedState(); doc != nil && doc.Nodes[targetID] != nil && !a.IsPage(targetID) {
+						a.Presence.Look(ctx, []string{targetID}, "export", doc.Nodes[targetID].Name)
+					}
+				}
+				code, err := a.ExportCode(format, targetID)
+				if err != nil {
+					return errResult(err)
+				}
+				return textResult(code)
+			}
+
+			ids := in.NodeIDs
+			if hasNodeID {
+				ids = []string{in.NodeID}
+			} else if hasNodeIDs && len(ids) == 0 {
+				return errMsgResult("nodeIds must have at least 1 id")
 			}
 			if in.Scope != "" {
 				if err := checkEnum("scope", in.Scope, app.ScopePage, app.ScopeProject); err != nil {
 					return errResult(err)
 				}
-				if len(in.NodeIDs) > 0 && in.Scope == app.ScopeProject {
-					return errMsgResult(`scope "project" exports every artboard: leave out nodeIds`)
+				if len(ids) > 0 && in.Scope == app.ScopeProject {
+					return errMsgResult(`scope "project" exports every artboard: leave out nodeId/nodeIds`)
 				}
 			}
 			if in.Scale != nil && format == "pdf" {
@@ -70,24 +124,24 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 				}
 			}
 
-			if doc := a.PublishedState(); doc != nil && len(in.NodeIDs) > 0 {
-				detail := fmt.Sprintf("%d layers", len(in.NodeIDs))
-				if n := doc.Nodes[in.NodeIDs[0]]; n != nil && len(in.NodeIDs) == 1 {
+			if doc := a.PublishedState(); doc != nil && len(ids) > 0 {
+				detail := fmt.Sprintf("%d layers", len(ids))
+				if n := doc.Nodes[ids[0]]; n != nil && len(ids) == 1 {
 					detail = n.Name
 				}
-				a.Presence.Look(ctx, in.NodeIDs, "export_frames", detail)
+				a.Presence.Look(ctx, ids, "export", detail)
 			}
 
 			var res app.FileExport
 			var err error
 			q := url.Values{}
-			if len(in.NodeIDs) > 0 {
-				q.Set("ids", strings.Join(in.NodeIDs, ","))
+			if len(ids) > 0 {
+				q.Set("ids", strings.Join(ids, ","))
 			}
 			if in.Scope == app.ScopeProject {
 				q.Set("scope", in.Scope)
 			}
-			exp := app.ExportRequest{IDs: in.NodeIDs, Scope: in.Scope, Scale: scale}
+			exp := app.ExportRequest{IDs: ids, Scope: in.Scope, Scale: scale}
 			if format == "pdf" {
 				res, err = a.ExportFramesPDF(ctx, exp)
 			} else {

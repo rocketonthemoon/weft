@@ -321,7 +321,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(r.parentId, board);
     assert.equal(r.styles.left, "200px", "measured against the artboard's live element, not a detached one");
     assert.equal(r.styles.top, "160px");
-    await mcp(B, "delete_nodes", { nodeIds: [r.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [r.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === r.id)), "cleanup");
   });
 
@@ -351,7 +351,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       await sleep(150);
       assert.equal(await ui.evalJs("tool"), "frame", "the late reply left the user's new tool alone");
       await ui.evalJs(`setTool("select"), true`);
-      await mcp(B, "delete_nodes", { nodeIds: [first.id, second.id] });
+      await mcp(B, "manage_nodes", { action: "delete", nodeIds: [first.id, second.id] });
     } finally {
       await ui.evalJs("window.__restoreFetch(), true");
     }
@@ -360,7 +360,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.drag(b.x + 296, b.y + 120, b.x + 336, b.y + 160);
     const third = await waitFor(() => at("296px", "120px"), "normal shape created");
     await waitFor(async () => (await ui.evalJs("tool")) === "select", "tool returns to Select");
-    await mcp(B, "delete_nodes", { nodeIds: [third.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [third.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === third.id)), "cleanup");
   });
 
@@ -1222,7 +1222,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await dnd(second.id, board, 0.5);
     await settle();
     assert.equal((await nodeBy((n) => n.id === second.id)).parentId, (await state()).rootId, "an artboard dropped on another artboard stays top-level");
-    await mcp(B, "delete_nodes", { nodeIds: [second.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [second.id] });
   });
 
   // ---------------------------------------------------------------- view
@@ -1434,6 +1434,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('#dash-menu [data-dact="delete"]').click()`);
     await ui.evalJs(`document.getElementById("dash-modal-ok").click()`);
     await waitFor(async () => !(await (await fetch(`${B}/api/projects`)).json()).some((p) => p.id === copyCard), "deleted from dashboard");
+    await waitFor(() => ui.evalJs(`document.getElementById("dash-modal").hidden`), "delete modal closed");
 
     await ui.evalJs(`document.getElementById("dash-new").click()`);
     await ui.evalJs(`document.getElementById("dash-modal-input").select()`);
@@ -1456,10 +1457,10 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const id = res.created[0].id;
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${id}"]'))`), "agent node rendered");
     // set_selection focuses the layer in the UI, which also expands its parent in the layers tree.
-    await mcp(B, "set_selection", { nodeIds: [id] });
+    await mcp(B, "agent_session", { action: "select", nodeIds: [id] });
     await waitFor(async () => (await uiSel()) === id, "agent selection focused in UI");
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#layers .row[data-id="${id}"] .mcp-badge'))`), "MCP badge in layers");
-    await mcp(B, "finish_working_on_nodes");
+    await mcp(B, "agent_session", { action: "finish" });
     await waitFor(() => ui.evalJs(`!document.querySelector('#layers .mcp-badge')`), "badges cleared");
     // set_selection zooms to the layer on the next animation frame. Measure only once the view has stopped moving,
     // or the click can land where the layer used to be and deselect it instead.
@@ -1469,7 +1470,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.click(rr.cx, rr.cy);
     await waitFor(async () => (await (await fetch(`${B}/mcp`, {
       method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_selection", arguments: {} } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "inspect_nodes", arguments: {} } }),
     })).text()).includes(id), "UI selection visible to agents");
   });
 
@@ -1539,7 +1540,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
   });
 
   await t.test("dashboard activity: live/ended agent sessions and revert to checkpoint", async () => {
-    await mcp(B, "set_session_title", { text: "Polish Pricing Card" });
+    await mcp(B, "agent_session", { action: "set_title", text: "Polish Pricing Card" });
     await mcp(B, "write_html", { parentId: board, html: `<div data-name="Session Target" style="width:80px;height:30px">V1</div>` });
     await ui.key("p", 10);
     await waitFor(() => ui.evalJs(`!document.getElementById("dashboard").hidden`), "dashboard open");
@@ -1552,7 +1553,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('[data-act-filter="agent"]').click()`);
     assert.ok(await ui.evalJs(`document.querySelectorAll("#dash-activity .dash-act-row").length >= 1`), "agent filter matches active session");
     await ui.evalJs(`document.querySelector('[data-act-filter="all"]').click()`);
-    await mcp(B, "finish_working_on_nodes");
+    await mcp(B, "agent_session", { action: "finish" });
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#dash-activity [data-act-revert]:not([disabled])'))`), "revert button enabled after agent finishes");
     await ui.evalJs(`document.querySelector('#dash-activity [data-act-revert]:not([disabled])').click()`);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.includes("Reverted")`), "revert toast shown");
@@ -1573,7 +1574,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       if (body.error || body.result?.isError) throw new Error(body.error?.message || "MCP call failed");
     };
     await callAsAgent("agent-primary", "Claude", "update_styles", { updates: [{ nodeIds: [tid], styles: { opacity: 0.95 } }] });
-    await callAsAgent("agent-reader", "Reviewer", "get_node_info", { nodeIds: [tid] });
+    await callAsAgent("agent-reader", "Reviewer", "inspect_nodes", { nodeIds: [tid] });
     await waitFor(() => ui.evalJs(`!document.getElementById("top-agent-chip").hidden && document.querySelectorAll("#top-agent-chip .agent-avatar").length >= 2 && document.querySelectorAll("#agents .agent-cursor").length >= 2`), "multi-agent chip avatars & a cursor per agent");
 
     const uiState = await ui.evalJs(`(() => ({
@@ -1604,8 +1605,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.match(await ui.evalJs(`document.querySelector("#top-agent-chip .agent-avatar.following").getAttribute("aria-label")`), /^Claude/);
     await ui.evalJs(`document.querySelector("#top-agent-chip .agent-avatar.following").click()`);
     await waitFor(() => ui.evalJs(`!document.querySelector("#top-agent-chip .agent-avatar.following") && !document.getElementById("stage").classList.contains("following")`), "clicking the avatar again stops following");
-    await callAsAgent("agent-primary", "Claude", "finish_working_on_nodes", {});
-    await callAsAgent("agent-reader", "Reviewer", "finish_working_on_nodes", {});
+    await callAsAgent("agent-primary", "Claude", "agent_session", { action: "finish" });
+    await callAsAgent("agent-reader", "Reviewer", "agent_session", { action: "finish" });
   });
 
   await t.test("presence updates measure the overlay once per frame, not once per event", async () => {
@@ -1631,8 +1632,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const back = await run(live);
     assert.equal(back.calls, 0);
     assert.equal(back.ring, true, "and showed it again for the live presence");
-    await mcp(B, "delete_nodes", { nodeIds: [res.created[0].id] });
-    await mcp(B, "finish_working_on_nodes", {});
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [res.created[0].id] });
+    await mcp(B, "agent_session", { action: "finish" });
     await synced();
   });
 
@@ -1650,13 +1651,13 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     // markRead is opt-in (default false) so read-only agent loops don't silently bump readAt. Pass it here because
     // the rest of this test relies on the comment having moved to "read" after the agent sees it.
-    const listed = await mcp(B, "get_comments", { markRead: true });
-    const found = listed.find((x) => x.id === cmtId);
+    const listed = await mcp(B, "comments", { markRead: true });
+    const found = listed.comments.find((x) => x.id === cmtId);
     assert.equal(found.status, "read");
     assert.ok(found.readAt, "readAt timestamp recorded");
 
     await ui.evalJs(`(() => { const ta = document.getElementById("ct-input"); ta.focus(); ta.value = "Draft reply in progress"; })()`);
-    await mcp(B, "reply_to_comment", { id: cmtId, text: "Updated padding and contrast", linkStep: true });
+    await mcp(B, "comments", { action: "reply", id: cmtId, text: "Updated padding and contrast", linkStep: true });
 
     await waitFor(() => ui.evalJs(`document.querySelectorAll("#comment-thread .ct-msg").length === 2`), "agent reply appeared via SSE");
     const draftAfter = await ui.evalJs(`document.getElementById("ct-input")?.value`);
@@ -1767,7 +1768,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.drag(ab2.x - 30, ab2.y + ab2.h + 30, ab2.x + 40, ab2.y + ab2.h - 40);
     await waitFor(async () => (await multi()).includes(ab.id) || (await uiSel()) === ab.id, "artboard selected by a marquee from empty canvas");
     await ui.key("Escape");
-    await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
   });
 
   await t.test("smart guides & auto-alignment: HUD toggle, center snap, Ctrl bypass, align/distribute & undo", async () => {
@@ -1842,14 +1843,14 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await styles(c1)).top === "130px" && (await styles(c2)).top === "130px" && (await styles(c3)).top === "130px", "aligned middle to artboard");
 
     await ui.key("Escape");
-    await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
   });
 
   await t.test("progressive MCP agent loading: clean blank canvas, dot strip scaling on zoom-out, cursor & cleanup", async () => {
     const startPage = await ui.evalJs("S.rootId");
-    const emptyPg = await mcp(B, "create_page", { name: "Loading Empty Page" });
+    const emptyPg = await mcp(B, "pages", { action: "create", name: "Loading Empty Page" });
     await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(emptyPg.id)}`), "switched to empty page");
-    await mcp(B, "finish_working_on_nodes", {});
+    await mcp(B, "agent_session", { action: "finish" });
     await waitFor(() => ui.evalJs("!document.getElementById(\"empty-onboarding\").hidden"), "onboarding shown on blank page");
 
     const callNamed = async (tool, args = {}) => {
@@ -1864,7 +1865,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     };
 
     // 1. Pre-layer MCP call activates topbar pill while keeping blank canvas free of any ghost card
-    await callNamed("update_root_css", { css: ":root { --brand: #d96b43; }" });
+    await callNamed("root_css", { action: "update", css: ":root { --brand: #d96b43; }" });
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const ghost = document.querySelector("#agents .agent-ghost");
@@ -1891,7 +1892,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(scaffoldInfo.hasBox, false, "no box overlay covering artboard");
 
     // 2b. start_section draws a plain outlined box for just the next section in the layout itself, at the top of the empty artboard
-    await callNamed("start_section", { parentId: ab.id, name: "Hero", height: 200 });
+    await callNamed("agent_session", { action: "start_section", parentId: ab.id, name: "Hero", height: 200 });
     const abSel = `'#world [data-node-id=' + JSON.stringify(${JSON.stringify(ab.id)}) + ']'`;
     await waitFor(() => ui.evalJs(`document.querySelectorAll("#world .weft-pending").length === 1`), "wireframe for the next section");
     const ph = await ui.evalJs(`(() => {
@@ -1920,7 +1921,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`document.querySelector(${heroSel})?.classList.contains("wn-mcp-wire") || document.querySelector(${heroSel})?.classList.contains("wn-mcp-reveal")`), "new layer starts as an outline");
     await waitFor(() => ui.evalJs(`(() => { const el = document.querySelector(${heroSel}); return Boolean(el) && !el.classList.contains("wn-mcp-wire") && !el.classList.contains("wn-mcp-reveal") && getComputedStyle(el).color !== "rgba(0, 0, 0, 0)"; })()`), "content filled in");
     // The next wireframe goes below what is already there.
-    await callNamed("start_section", { parentId: ab.id, name: "Features", height: 120 });
+    await callNamed("agent_session", { action: "start_section", parentId: ab.id, name: "Features", height: 120 });
     await waitFor(() => ui.evalJs(`(() => {
       const p = document.querySelector("#world .weft-pending")?.getBoundingClientRect();
       const hero = document.querySelector('#world [data-node-id=' + JSON.stringify(${JSON.stringify(wrote.created[0].id)}) + ']').getBoundingClientRect();
@@ -1947,17 +1948,17 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.key("0", 8); // Shift+0 restores 100%
 
     // 4. finish_working_on_nodes resets status & clears all overlays
-    await callNamed("finish_working_on_nodes", {});
+    await callNamed("agent_session", { action: "finish" });
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const st = document.getElementById("agent-status")?.textContent;
       return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-cursor") && !document.querySelector("#world .weft-pending"));
     })()`), "all loading overlays and top chip cleared on finish");
 
-    await mcp(B, "switch_page", { pageId: startPage });
+    await mcp(B, "pages", { action: "switch", pageId: startPage });
     await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(startPage)}`), "restored starting page");
-    await mcp(B, "delete_page", { pageId: emptyPg.id });
-    await mcp(B, "finish_working_on_nodes", {});
+    await mcp(B, "pages", { action: "delete", pageId: emptyPg.id });
+    await mcp(B, "agent_session", { action: "finish" });
   });
 
   await t.test("held and mistimed keys: Delete / Ctrl+D / arrows repeat safely; gestures and comment threads block edits", async () => {
@@ -2043,7 +2044,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.key("Enter");
     await ui.key("ArrowLeft");
     await ui.key("Escape");
-    await mcp(B, "delete_nodes", { nodeIds: [outer] }); // and the server agrees, so the tab stays in sync
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [outer] }); // and the server agrees, so the tab stays in sync
     await waitFor(async () => (await uiSel()) === null, "selection cleared");
   });
 
@@ -2415,7 +2416,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const targetRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Del Target" style="position:absolute;left:20px;top:20px;width:80px;height:30px">t</div>` });
     const delId = targetRes.created[0].id;
     const cmt = await (await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: delId, text: "Test comment" }) })).json();
-    await mcp(B, "reply_to_comment", { id: cmt.id, text: "Agent note" });
+    await mcp(B, "comments", { action: "reply", id: cmt.id, text: "Agent note" });
     await synced();
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#comments-panel [data-open-cmt="' + ${JSON.stringify(cmt.id)} + '"] .cmt-reply-who'))`), "agent reply row rendered");
     const whoColor = await ui.evalJs(`(() => {
@@ -2471,7 +2472,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       const dr = document.querySelector("#agents .agent-dots")?.getBoundingClientRect();
       return Boolean(dr && dr.top >= sr.top);
     })()`), "agent dot strip clamps inside visible stage top edge");
-    await mcp(B, "finish_working_on_nodes", {});
+    await mcp(B, "agent_session", { action: "finish" });
     await ui.key("0", 8);
   });
 
@@ -2500,7 +2501,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     // An agent creating a project gets a tab in the background; this window stays put.
     const before = (await tabIds()).length;
-    const bot = await mcp(B, "create_project", { name: "Agent project" }, { "X-Weft-Client": "tab-test-bot", "X-Weft-Client-Name": "Tab Bot" });
+    const bot = await mcp(B, "projects", { action: "create", name: "Agent project" }, { "X-Weft-Client": "tab-test-bot", "X-Weft-Client-Name": "Tab Bot" });
     await waitFor(async () => (await tabIds()).includes(bot.id), "a background tab for the agent's project");
     assert.equal((await tabIds()).length, before + 1);
     assert.equal(await ui.evalJs("S.id"), home, "the agent didn't move this window");
@@ -2603,7 +2604,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await ui.evalJs("tool")) === "select", "Escape exits pencil tool");
 
     // Clean up created vector nodes
-    await mcp(B, "delete_nodes", { nodeIds: createdIds });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: createdIds });
     await waitFor(async () => !(await nodeBy((n) => createdIds.includes(n.id))), "vector cleanup");
   });
 
@@ -2698,7 +2699,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.key("Escape");
     await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 0`), "Escape exits vector edit");
 
-    await mcp(B, "delete_nodes", { nodeIds: [vecSvg.id, lineSvg.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [vecSvg.id, lineSvg.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === vecSvg.id || n.id === lineSvg.id)), "phase 4 cleanup");
   });
 
@@ -2827,7 +2828,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const splitIds = await multi();
 
     const cleanupIds = [unionSvg.id, ...splitIds];
-    await mcp(B, "delete_nodes", { nodeIds: cleanupIds });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: cleanupIds });
     await waitFor(async () => !(await nodeBy((n) => cleanupIds.includes(n.id))), "phase 5 cleanup");
   });
 
@@ -2921,7 +2922,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.key("Escape");
     await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 0`), "Escape exits vector edit");
 
-    await mcp(B, "delete_nodes", { nodeIds: [vecSvg.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [vecSvg.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === vecSvg.id)), "phase 6 vector inspector cleanup");
   });
 
@@ -2987,7 +2988,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       return ch && ch.tag === "path" && !ch.attrs["data-bool-role"];
     }, "ContextBar Flatten converts Subtract group into single path");
 
-    await mcp(B, "delete_nodes", { nodeIds: [subSvg.id] });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [subSvg.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === subSvg.id)), "phase 6 boolean cleanup");
   });
   await t.test("no runtime errors in the UI and none logged by the server", () => {

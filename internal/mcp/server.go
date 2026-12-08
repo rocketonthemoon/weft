@@ -1,4 +1,4 @@
-// Package mcp implements weft's 69-tool Model Context Protocol server using
+// Package mcp implements weft's 29-tool Model Context Protocol server using
 // github.com/modelcontextprotocol/go-sdk/mcp.
 package mcp
 
@@ -17,7 +17,7 @@ import (
 
 var reLeadingFloat = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`)
 
-// NewServer constructs a configured MCP Server with all 69 weft tools registered.
+// NewServer constructs a configured MCP Server with all 29 weft tools registered.
 // Safe to call per-session or pooled; carries no package-global state.
 func NewServer(a *app.App) *sdkmcp.Server {
 	version := a.Config().Version
@@ -143,7 +143,7 @@ func attachPageNotice(ctx context.Context, proj *app.Project, nodeOrPageID strin
 	out["pageId"] = pageID
 	out["userPage"] = map[string]any{"id": uiPageID, "name": uiPageName}
 	appendWarning(out, fmt.Sprintf(
-		"Worked on page %q (%s) while the user switched the viewport to %q (%s). Call switch_page({ pageId: %q }) if you want to move to their page.",
+		"Worked on page %q (%s) while the user switched the viewport to %q (%s). Call pages({ action: \"switch\", pageId: %q }) if you want to move to their page.",
 		pageName, pageID, uiPageName, uiPageID, uiPageID,
 	))
 }
@@ -151,13 +151,10 @@ func attachPageNotice(ctx context.Context, proj *app.Project, nodeOrPageID strin
 // workspaceTools act on the workspace (or take a project id of their own), not on one project, so they don't
 // get the optional projectId argument every other tool has.
 var workspaceTools = map[string]bool{
-	"get_guide": true, "list_projects": true, "create_project": true, "open_project": true, "rename_project": true,
-	"duplicate_project": true, "delete_project": true, "list_fonts": true, "add_font": true, "remove_font": true,
-	"list_assets": true, "upload_asset": true, "remove_asset": true,
-	"list_illustrations": true, "art_struct_create": true, "art_struct_get": true, "art_struct_validate": true, "art_struct_patch": true,
+	"get_guide": true, "projects": true, "fonts": true, "assets": true,
 }
 
-const projectArgDesc = "Project to act on (from list_projects). Defaults to your current project: the one you last opened or created."
+const projectArgDesc = "Project to act on (from projects). Defaults to your current project."
 
 // projectArg runs a tool call that passes projectId in that project instead of the agent's current one.
 func projectArg(a *app.App) sdkmcp.Middleware {
@@ -220,10 +217,6 @@ func registerTool(srv *sdkmcp.Server, name, desc string, schema map[string]any, 
 		InputSchema: schema,
 		Annotations: ann,
 	}, fn)
-}
-
-func emptySchema() map[string]any {
-	return objSchema(nil)
 }
 
 func floatStrPx(raw string) float64 {

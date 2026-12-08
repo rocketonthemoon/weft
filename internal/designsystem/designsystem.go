@@ -68,7 +68,7 @@ func (sv *Service) DefinedClasses(list []string) ([]string, error) {
 		if len(missing) == 1 {
 			verb, pron = "isn't", "it"
 		}
-		return nil, model.NewHttpError(400, fmt.Sprintf("%s %s defined in the root CSS; add %s with update_root_css first", strings.Join(dotted, ", "), verb, pron))
+		return nil, model.NewHttpError(400, fmt.Sprintf("%s %s defined in the root CSS; add %s with root_css first", strings.Join(dotted, ", "), verb, pron))
 	}
 	return list, nil
 }
