@@ -266,7 +266,8 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 	}
 
 	publicURL := "http://" + net.JoinHostPort(host, strconv.Itoa(actualPort))
-	allowedList := []string{"wails.localhost"}
+	// Wails v2 uses wails://wails on macOS/Linux and wails.localhost on Windows.
+	allowedList := []string{"wails", "wails.localhost"}
 	allowedList = append(allowedList, opts.AllowedHosts...)
 	if rawAllowed := os.Getenv("ALLOWED_HOSTS"); rawAllowed != "" {
 		for _, part := range strings.Split(rawAllowed, ",") {

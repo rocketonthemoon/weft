@@ -1,9 +1,9 @@
 // Desktop (Wails v2 WebView) capability detection, origin resolution, and workspace/settings bindings.
 //
 // In standard browsers and automated E2E tests, isDesktop() is false and the UI uses
-// native location.origin. Inside the Wails desktop app, origin is wails://wails.localhost
-// (or http://wails.localhost), so URLs meant for external MCP clients and the system
-// browser resolve via GET /api/runtime.
+// native location.origin. Inside the Wails desktop app, origin is wails://wails
+// (macOS/Linux) or wails://wails.localhost / http://wails.localhost (Windows), so URLs
+// meant for external MCP clients and the system browser resolve via GET /api/runtime.
 
 export type DesktopSettings = {
   defaultWorkspaceDir: string;
@@ -88,7 +88,7 @@ export function isDesktop(win?: DesktopWindowLike): boolean {
   const w = win ?? defaultWindow();
   if (!w) return false;
   const host = w.location?.hostname ?? "";
-  return Boolean(w.runtime || w.go || host === "wails.localhost");
+  return Boolean(w.runtime || w.go || host === "wails" || host === "wails.localhost");
 }
 
 export function setRuntimePublicUrl(url: string): void {

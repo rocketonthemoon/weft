@@ -91,36 +91,43 @@ func TestDesktopAppLifecycleDualEndpointsAndBindings(t *testing.T) {
 		t.Fatal("expected NeedsWorkspace=false when DataDir provided")
 	}
 
-	// Verify AssetServer.Handler path accepts wails.localhost host & wails://wails.localhost origin.
-	req := httptest.NewRequest(http.MethodGet, "/api/runtime", nil)
-	req.Host = "wails.localhost"
-	req.Header.Set("Origin", "wails://wails.localhost")
-	rec := httptest.NewRecorder()
-	d.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("AssetServer handler /api/runtime status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var rt map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &rt); err != nil {
-		t.Fatalf("unmarshal /api/runtime: %v", err)
-	}
-	if rt["publicUrl"] != info.PublicURL || rt["mcpUrl"] != info.MCPURL || rt["needsWorkspace"] != false {
-		t.Fatalf("unexpected /api/runtime payload: %v", rt)
-	}
+	// Verify AssetServer.Handler path and loopback CORS accept both macOS/Linux (wails) and Windows (wails.localhost).
+	for _, tc := range []struct {
+		host   string
+		origin string
+	}{
+		{host: "wails", origin: "wails://wails"},
+		{host: "wails.localhost", origin: "wails://wails.localhost"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/runtime", nil)
+		req.Host = tc.host
+		req.Header.Set("Origin", tc.origin)
+		rec := httptest.NewRecorder()
+		d.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("AssetServer handler (%s) /api/runtime status=%d body=%s", tc.host, rec.Code, rec.Body.String())
+		}
+		var rt map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &rt); err != nil {
+			t.Fatalf("unmarshal /api/runtime (%s): %v", tc.host, err)
+		}
+		if rt["publicUrl"] != info.PublicURL || rt["mcpUrl"] != info.MCPURL || rt["needsWorkspace"] != false {
+			t.Fatalf("unexpected /api/runtime payload (%s): %v", tc.host, rt)
+		}
 
-	// Verify loopback HTTP server handles /events CORS for wails://wails.localhost and /mcp initializes cleanly.
-	evReq, _ := http.NewRequest(http.MethodGet, info.PublicURL+"/api/runtime", nil)
-	evReq.Header.Set("Origin", "wails://wails.localhost")
-	evResp, err := http.DefaultClient.Do(evReq)
-	if err != nil {
-		t.Fatalf("loopback GET /api/runtime: %v", err)
-	}
-	evResp.Body.Close()
-	if evResp.StatusCode != http.StatusOK {
-		t.Fatalf("loopback GET /api/runtime status=%d", evResp.StatusCode)
-	}
-	if got := evResp.Header.Get("Access-Control-Allow-Origin"); got != "wails://wails.localhost" {
-		t.Fatalf("Access-Control-Allow-Origin=%q, want wails://wails.localhost", got)
+		evReq, _ := http.NewRequest(http.MethodGet, info.PublicURL+"/api/runtime", nil)
+		evReq.Header.Set("Origin", tc.origin)
+		evResp, err := http.DefaultClient.Do(evReq)
+		if err != nil {
+			t.Fatalf("loopback GET /api/runtime (%s): %v", tc.origin, err)
+		}
+		evResp.Body.Close()
+		if evResp.StatusCode != http.StatusOK {
+			t.Fatalf("loopback GET /api/runtime (%s) status=%d", tc.origin, evResp.StatusCode)
+		}
+		if got := evResp.Header.Get("Access-Control-Allow-Origin"); got != tc.origin {
+			t.Fatalf("Access-Control-Allow-Origin=%q, want %s", got, tc.origin)
+		}
 	}
 
 	mcpReq, _ := http.NewRequest(
