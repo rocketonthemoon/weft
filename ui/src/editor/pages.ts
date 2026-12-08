@@ -1,9 +1,9 @@
 // Pages: the page list model (../components/PagesList.svelte) and the stage's page title.
 import { ed } from "./state.ts";
-import { $, api } from "./core.ts";
+import { $ } from "./core.ts";
 
-// The page list is ui/src/components/PagesList.svelte (switch, rename, delete); this keeps the title in sync and
-// hands it the pages.
+// The page list is ui/src/components/PagesList.svelte (collapse, filter, switch, rename, delete);
+// this keeps the title in sync and hands it the pages.
 export function renderPages() {
   const S = ed.S;
   if (!S) return;
@@ -18,6 +18,4 @@ export function pagesModel() {
 }
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
-export function setup() {
-  $("#add-page").addEventListener("click", () => api("POST", "/api/pages", {}));
-}
+export function setup() {}

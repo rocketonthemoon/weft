@@ -1014,6 +1014,27 @@ test("browser: pages list (Svelte): rename survives live updates, Escape cancels
   // Clicking a row switches page.
   await cdp.evalJs(`${row(p2.id)}.click()`);
   await waitFor(`${row(p2.id)}.classList.contains("cur")`, "switched page");
+
+  // Page count pill, collapse/expand toggle + active-page bar, auto-search at 6+ pages, and splitter resize.
+  assert.equal(await cdp.evalJs(`document.querySelector(".pages-count")?.textContent`), "3");
+  assert.equal(await cdp.evalJs(`Boolean(document.getElementById("page-filter"))`), false);
+
+  await rest("POST", "/api/pages", { name: "Fourth" });
+  await rest("POST", "/api/pages", { name: "Fifth" });
+  await rest("POST", "/api/pages", { name: "Sixth" });
+  await waitFor(`document.querySelectorAll("#pages .page-row").length === 6 && Boolean(document.getElementById("page-filter"))`, "filter appears at 6 pages");
+
+  await cdp.evalJs(`(() => { const i = document.getElementById("page-filter"); i.value = "six"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await waitFor(`document.querySelectorAll("#pages .page-row").length === 1`, "filtered to 1 page");
+  await cdp.evalJs(`document.getElementById("page-filter").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await waitFor(`document.querySelectorAll("#pages .page-row").length === 6`, "filter cleared on Escape");
+
+  // Collapse folds into the active-page bar; clicking the bar expands it back.
+  await cdp.evalJs(`document.getElementById("pages-toggle").click()`);
+  await waitFor(`document.getElementById("pages").hidden && Boolean(document.querySelector(".page-active-bar"))`, "collapsed");
+  assert.equal(await cdp.evalJs(`document.querySelector(".page-active-bar .nm").textContent`), "Sixth");
+  await cdp.evalJs(`document.querySelector(".page-active-bar").click()`);
+  await waitFor(`!document.getElementById("pages").hidden && !document.querySelector(".page-active-bar")`, "expanded");
 });
 
 test("browser: project menu (Svelte): forms, Cancel / Escape back to the list, live list, outside click closes", { timeout: 120_000 }, async (t) => {

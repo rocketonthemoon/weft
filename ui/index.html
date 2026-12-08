@@ -320,7 +320,7 @@
     display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   }
   #left {
-    position: relative; overflow: visible; z-index: 4; padding: 12px 10px; gap: 12px;
+    position: relative; overflow: visible; z-index: 4; padding: 10px 10px 12px; gap: 8px;
   }
 
   #show-ui {
@@ -464,24 +464,86 @@
   }
   .section-title .icon-btn { width: 22px; height: 22px; color: var(--text-2); }
   .left-section { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
-  #pages { max-height: 26vh; overflow: auto; display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
-  .page-row {
-    display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px;
-    border-radius: 8px; user-select: none; cursor: pointer; color: var(--text-2); font-size: 13px;
+  .pages-wrap { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+  .pages-head { padding: 0 2px 0 4px; gap: 4px; }
+  .pages-toggle {
+    flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 4px; border: 0; border-radius: 6px; background: none;
+    font: inherit; font-weight: 600; font-size: 12px; color: var(--muted); cursor: pointer; text-align: left;
   }
-  .page-row::before { content: ""; width: 8px; height: 8px; border-radius: 99px; background: var(--faint); flex-shrink: 0; }
-  .page-row:hover { background: var(--fill-2); }
-  .page-row.cur { background: var(--fill-2); color: var(--text); font-weight: 500; }
-  .page-row.cur::before { background: #7aa7ff; }
+  .pages-toggle:hover { color: var(--text); background: var(--fill); }
+  .pages-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .pages-chev { flex-shrink: 0; color: var(--faint); transition: transform 0.14s ease; }
+  .pages-wrap.collapsed .pages-chev { transform: rotate(-90deg); }
+  .pages-count {
+    font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; color: var(--muted);
+    font-variant-numeric: tabular-nums; background: var(--fill); padding: 0 6px; line-height: 16px; border-radius: 999px;
+  }
+  .page-active-bar {
+    display: flex; align-items: center; gap: 7px; height: 28px; width: 100%; padding: 0 8px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
+    color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; text-align: left;
+  }
+  .page-active-bar:hover { background: var(--fill); border-color: var(--line-2); }
+  .page-active-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .page-active-bar .dot { width: 6px; height: 6px; border-radius: 99px; background: var(--accent); flex-shrink: 0; }
+  .page-active-bar .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page-active-bar .pg-cnt { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .page-search { flex-shrink: 0; margin: 1px 0; }
+  .page-search .fld { height: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; gap: 6px; }
+  .page-search .fld:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .page-search .fld input { font-size: 12px; }
+  .page-search .fld input::placeholder { color: var(--muted); }
+  #pages {
+    max-height: clamp(120px, 22vh, 220px); overflow-y: auto; overflow-x: hidden;
+    display: flex; flex-direction: column; gap: 1px; flex-shrink: 0;
+    scrollbar-gutter: stable; padding-right: 2px;
+  }
+  .page-row {
+    display: flex; align-items: center; gap: 7px; height: 25px; min-height: 25px; padding: 0 5px 0 8px;
+    border-radius: 6px; user-select: none; cursor: pointer; color: var(--text-2); font-size: 12.5px;
+  }
+  .page-row::before {
+    content: ""; width: 6px; height: 6px; border-radius: 99px; background: transparent; flex-shrink: 0;
+    transition: background 0.12s;
+  }
+  .page-row:hover { background: var(--fill); color: var(--text); }
+  .page-row:hover:not(.cur)::before { background: var(--line-3); }
+  .page-row.cur { background: var(--accent-fill); color: var(--accent-text); font-weight: 500; }
+  .page-row.cur::before { background: var(--accent); }
   .page-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .page-row .pg-cnt { font-size: 12px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-  .page-row .del { display: none; width: 20px; height: 20px; }
-  .page-row:hover .del { display: grid; }
-  .page-row:hover .pg-cnt { display: none; }
+  .page-row .pg-cnt {
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); font-weight: 400;
+    font-variant-numeric: tabular-nums; flex-shrink: 0; opacity: 0; transition: opacity 0.1s;
+  }
+  .page-row.cur .pg-cnt { opacity: 0.75; color: var(--accent-text); }
+  .page-row:hover .pg-cnt { opacity: 0.85; }
+  .page-row .del { display: none; width: 18px; height: 18px; border-radius: 5px; flex-shrink: 0; color: var(--muted); }
+  .page-row .del:hover { background: var(--fill-2); color: var(--text); }
+  .page-row:hover .del, .page-row:focus-within .del { display: grid; }
+  .pages-empty { padding: 8px; font-size: 12px; color: var(--muted); }
+  .pages-splitter {
+    position: relative; height: 9px; margin: 2px -10px -4px; flex-shrink: 0;
+    cursor: row-resize; display: flex; align-items: center; justify-content: center; touch-action: none;
+  }
+  .pages-splitter::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px;
+    background: var(--line); transition: background 0.12s;
+  }
+  .pages-splitter::after {
+    content: ""; position: relative; width: 28px; height: 3px; border-radius: 99px;
+    background: transparent; transition: background 0.12s;
+  }
+  .pages-splitter:hover::before, .pages-splitter.dragging::before { background: var(--line-3); }
+  .pages-splitter:hover::after { background: var(--line-3); }
+  .pages-splitter.dragging::before, .pages-splitter.dragging::after { background: var(--accent); }
+  .pages-splitter.static { cursor: default; height: 1px; margin: 4px -10px 0; background: var(--line); }
+  .pages-splitter.static::before, .pages-splitter.static::after { display: none; }
   .page-row input, .row input {
     flex: 1; min-width: 0; background: #fff; color: var(--text); height: 24px;
     border: 1px solid var(--accent); border-radius: 6px; font: inherit; padding: 0 6px; outline: 3px solid var(--accent-fill);
   }
+  .page-row input { height: 21px; }
 
   .left-tabs { display: flex; gap: 2px; margin-left: -4px; min-width: 0; }
   .left-tabs button {
@@ -1760,7 +1822,8 @@
   .dash-dialog .btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; }
   .dash-dialog-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   @media (max-width: 900px) {
-    #left { padding: 10px 8px; gap: 10px; }
+    #left { padding: 8px 8px 10px; gap: 6px; }
+    .pages-splitter { margin-inline: -8px; }
     .layer-search .fld { padding: 0 8px; gap: 6px; }
     #layer-filter-kbd { display: none; }
     .left-foot { padding: 0 6px; gap: 4px; font-size: 11px; }
@@ -1780,10 +1843,7 @@
 <div id="context-menu"></div>
 <div id="app">
   <aside id="left" class="panel">
-    <div class="left-section">
-      <div class="section-title">Pages <button class="icon-btn" id="add-page" title="New page" aria-label="New page"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
-      <div id="pages"></div>
-    </div>
+    <div class="left-section pages-sec" id="pages-section"></div>
     <div class="left-section" style="flex:1">
       <div class="section-title"><span class="left-tabs" role="tablist" aria-label="Layers, components, or store"><button type="button" role="tab" id="left-tab-layers" data-left-tab="layers" aria-selected="true" aria-controls="layers-pane" class="on">Layers</button><button type="button" role="tab" id="left-tab-components" data-left-tab="components" aria-selected="false" aria-controls="components" tabindex="-1">Components</button><button type="button" role="tab" id="left-tab-illustrations" data-left-tab="illustrations" aria-selected="false" aria-controls="illustrations-pane" aria-label="Illustration Store" tabindex="-1">Store</button></span> <button class="icon-btn" id="add-artboard" title="New artboard" aria-label="New artboard"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
       <div class="left-pane" id="layers-pane" role="tabpanel" aria-labelledby="left-tab-layers">
