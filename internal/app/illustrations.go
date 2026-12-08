@@ -11,6 +11,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/illustrations"
 	"github.com/rocketonthemoon/weft/internal/model"
+	"github.com/rocketonthemoon/weft/internal/projects"
 	"github.com/rocketonthemoon/weft/internal/types"
 )
 
@@ -371,6 +372,98 @@ func (a *Project) InsertIllustration(ctx context.Context, illID, parentID string
 		Name:         item.Name,
 		Kind:         item.Kind,
 		AssetURL:     assetURL,
+	}, nil
+}
+
+// OpenIllustrationResult describes the temporary separate project created for viewing or editing a stored illustration.
+type OpenIllustrationResult struct {
+	ProjectID  string `json:"projectId"`
+	Name       string `json:"name"`
+	ArtboardID string `json:"artboardId"`
+	NodeID     string `json:"nodeId"`
+}
+
+// OpenIllustrationTempProject opens an independent copy of a stored illustration inside a temporary (placeholder) project.
+// The project stays hidden from saved projects and is discarded when closed/restarted unless the user edits it.
+func (a *App) OpenIllustrationTempProject(ctx context.Context, illID, source string) (OpenIllustrationResult, error) {
+	if source == "" {
+		source = "ui"
+	}
+	item, err := a.Illustrations.Get(illID)
+	if err != nil {
+		return OpenIllustrationResult{}, err
+	}
+
+	openTrue := true
+	ref, err := a.Projects.CreateProject(ctx, item.Name, projects.CreateProjectOpts{
+		Open:        &openTrue,
+		Source:      source,
+		Placeholder: true,
+	})
+	if err != nil {
+		return OpenIllustrationResult{}, err
+	}
+	a.Projects.DropPlaceholders(ctx, ref.ID, source)
+
+	cleanup := func() {
+		_, _ = a.Projects.DeleteProject(ctx, ref.ID, source)
+	}
+
+	proj, release, err := a.Use(ref.ID)
+	if err != nil {
+		cleanup()
+		return OpenIllustrationResult{}, err
+	}
+	defer release()
+
+	w := item.Width
+	h := item.Height
+	if w <= 0 {
+		w = 512
+	}
+	if h <= 0 {
+		h = 512
+	}
+
+	doc := proj.PublishedState()
+	if doc == nil {
+		cleanup()
+		return OpenIllustrationResult{}, model.NewHttpError(500, "Failed to initialize temporary project")
+	}
+	ab, err := proj.CreateNode(ctx, CreateNodeInput{
+		ParentID: doc.RootID,
+		Tag:      "section",
+		Name:     item.Name,
+		Styles: map[string]any{
+			"position":        "absolute",
+			"left":            0,
+			"top":             0,
+			"width":           w,
+			"height":          h,
+			"backgroundColor": "#ffffff",
+		},
+	}, source, nil)
+	if err != nil {
+		cleanup()
+		return OpenIllustrationResult{}, err
+	}
+
+	ins, err := proj.InsertIllustration(ctx, item.ID, ab.ID, nil, source)
+	if err != nil {
+		cleanup()
+		return OpenIllustrationResult{}, err
+	}
+
+	proj.History.ResetTimeline()
+	if err := a.Projects.SetPlaceholder(ref.ID, true); err != nil {
+		return OpenIllustrationResult{}, err
+	}
+
+	return OpenIllustrationResult{
+		ProjectID:  ref.ID,
+		Name:       ref.Name,
+		ArtboardID: ab.ID,
+		NodeID:     ins.NodeID,
 	}, nil
 }
 

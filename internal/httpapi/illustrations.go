@@ -3,7 +3,9 @@ package httpapi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/app"
@@ -15,12 +17,24 @@ import (
 type illustrationMetaResp struct {
 	illustrations.Meta
 	CompositeURL string `json:"compositeUrl,omitempty"`
+	PreviewURL   string `json:"previewUrl,omitempty"`
 }
+
+const inlinePreviewSVGMaxBytes = 4 << 10 // Keep list metadata compact; larger previews load from /preview.svg.
 
 func toMetaResp(publicURL string, m illustrations.Meta) illustrationMetaResp {
 	r := illustrationMetaResp{Meta: m}
 	if m.CompositeAsset != "" {
 		r.CompositeURL = publicURL + "/api/illustrations/" + m.ID + "/assets/" + m.CompositeAsset
+	}
+	if strings.TrimSpace(m.PreviewSVG) != "" {
+		r.PreviewURL = publicURL + "/api/illustrations/" + m.ID + "/preview.svg"
+		if m.UpdatedAt != "" {
+			r.PreviewURL += "?v=" + url.QueryEscape(m.UpdatedAt)
+		}
+		if len(m.PreviewSVG) > inlinePreviewSVGMaxBytes {
+			r.Meta.PreviewSVG = ""
+		}
 	}
 	return r
 }
@@ -269,7 +283,18 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 		if err := a.Illustrations.Delete(id); err != nil {
 			return nil, err
 		}
+		if a.SSE != nil {
+			a.SSE.SendEvent("illustrations", map[string]any{
+				"id":     id,
+				"action": "delete",
+				"source": who(r),
+			})
+		}
 		return map[string]string{"deleted": id}, nil
+	}))
+
+	mux.HandleFunc("POST /api/illustrations/{id}/open", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		return a.OpenIllustrationTempProject(r.Context(), r.PathValue("id"), who(r))
 	}))
 
 	mux.HandleFunc("POST /api/illustrations/{id}/insert", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -298,6 +323,28 @@ func registerIllustrationRoutes(mux *http.ServeMux, a *app.App) {
 		}
 		return proj.InsertIllustration(r.Context(), r.PathValue("id"), body.ParentID, body.MaxWidth, who(r))
 	}))
+
+	mux.HandleFunc("GET /api/illustrations/{id}/preview.svg", func(w http.ResponseWriter, r *http.Request) {
+		it, err := a.Illustrations.Get(r.PathValue("id"))
+		if err != nil || strings.TrimSpace(it.PreviewSVG) == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		etag := fmt.Sprintf(`"%s-%d"`, it.UpdatedAt, len(it.PreviewSVG))
+		w.Header().Set("ETag", etag)
+		if r.URL.Query().Get("v") != "" {
+			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		setUntrustedFileHeaders(w, "image/svg+xml", "")
+		_, _ = w.Write([]byte(it.PreviewSVG))
+	})
 
 	mux.HandleFunc("GET /api/illustrations/{id}/assets/{file}", func(w http.ResponseWriter, r *http.Request) {
 		p, ok := a.Illustrations.AssetPath(r.PathValue("id"), r.PathValue("file"))

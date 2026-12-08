@@ -1,11 +1,13 @@
 ---
 name: weft-illustrations
-description: Create website-ready monochrome ink or multi-color vector SVG illustrations in Weft's Illustrations Playground and insert them directly into web pages via MCP. Use whenever a user asks to illustrate, draw, trace, vectorize, or refine a reusable SVG illustration, mascot, spot graphic, or hero artwork.
+description: Create reusable monochrome ink or multi-color vector SVG illustrations in Weft's Illustration Store and insert them directly into website artboards via MCP. Use whenever a user asks to illustrate, draw, trace, vectorize, or refine a reusable SVG illustration, mascot, spot graphic, or hero artwork.
 ---
 
-# Weft Vector Illustrations Studio (`=svg`)
+# Weft Illustration Store (`art-struct/1.0` & SVG)
 
-Use Weft's Illustration Store and `art-struct/1.0` compiler to produce clean, scalable **monochrome ink** (`editorial-ink`) or **multi-color editorial vector** (`editorial-color` / `spot-vector` / `hero-vector`) SVG illustrations that insert directly as editable `<svg>` DOM onto any Weft web design.
+Use Weft's Illustration Store and `art-struct/1.0` compiler to create clean, scalable **monochrome ink** (`editorial-ink`) or **multi-color editorial vector** (`editorial-color` / `spot-vector` / `hero-vector`) SVG illustrations, then insert them directly as editable `<svg>` DOM onto any website artboard.
+
+> Use `weft-vector` when building or sculpting `<svg>` layers, Boolean operations, or Bezier handles directly on a website artboard (`write_html`, `boolean_nodes`, `edit_path`, `register_icons`). Use `weft-illustrations` for Store-backed vector art, raster-to-SVG tracing, or parameterized `art-struct/1.0` compositions shared across projects.
 
 Always call `list_illustrations` first to avoid duplicating existing assets in the Store.
 
@@ -14,17 +16,17 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
 ## Vector Creation Workflows
 
 1. **Direct clean `<svg>` (`svgMarkup`) — Best for custom hand-crafted vectors (with or without color):**
-   - When you want complete control over smooth cubic curves, rounded caps, gradients, or multi-color editorial characters (e.g. curly hair, glasses, apparel, spot icons), build a clean self-contained `<svg>` string and pass `svgMarkup` directly to `art_struct_create`:
+   - When you want full control over smooth cubic curves, rounded caps, gradients, or multi-color editorial characters (e.g. curly hair, glasses, apparel, spot icons), build a clean self-contained `<svg>` string and pass `svgMarkup` directly to `art_struct_create`:
      ```json
      art_struct_create({
        "name": "Curly Reader (Color)",
        "svgMarkup": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\">...</svg>"
      })
      ```
-   - Automatically detects monochrome vs multi-color palettes, wraps a companion `art-struct/1.0` spec, saves as `kind: "vector"`, and streams live to any Playground user in **Follow** mode.
+   - Automatically detects monochrome vs multi-color palettes, wraps a companion `art-struct/1.0` spec, saves as `kind: "vector"` in the Illustration Store, and updates open editors live. Pass `illustrationId` to replace an existing Store item in place.
 
 2. **Pixel-accurate vectorization (`traceImagePath` / `traceImageData`):**
-   - Monochrome ink linework (**without color**, clean B&W `evenodd` cutouts):
+   - Monochrome ink linework (**without color**, clean B&W `evenodd` cutouts; tune `traceThreshold` `1..254`, `traceInkColor`, `transparent`):
      ```json
      art_struct_create({
        "name": "Curly Reader Ink",
@@ -34,19 +36,21 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
        "transparent": true
      })
      ```
-   - Multi-color editorial vectors (**with color**, flat palette layers + crisp ink contours):
+   - Multi-color editorial vectors (**with color**, quantized flat palette layers or locked `tracePalette` hex list + crisp ink contours):
      ```json
      art_struct_create({
        "name": "Curly Reader Color",
        "traceImagePath": "C:/path/to/artwork.png",
        "traceMode": "color",
        "traceColors": 6,
+       "traceDespeckle": 4,
+       "traceCurveFit": true,
        "transparent": true
      })
      ```
 
-3. **Structured `art-struct/1.0` vector presets + surgical ID patching (`art_struct_patch`):**
-   - Start from `"editorial-color"`, `"editorial-ink"`, `"spot-vector"`, or `"hero-vector"`:
+3. **Structured `art-struct/1.0` presets, dry-run validation & surgical patching:**
+   - Start from `"editorial-color"`, `"editorial-ink"`, `"spot-vector"`, or `"hero-vector"` (or supply a custom `spec`):
      ```json
      art_struct_create({
        "preset": "editorial-color",
@@ -56,24 +60,28 @@ Always call `list_illustrations` first to avoid duplicating existing assets in t
        "transparent": true
      })
      ```
-   - Refine individual elements without regenerating the whole artwork using `art_struct_patch` (ID predicates like `/layout/actors[@id='focal-subject']/fill`), then verify via `art_struct_get`.
+   - Dry-run custom specs with `art_struct_validate({ spec })` before saving.
+   - Inspect structure, grayscale values, or compiled artwork via `art_struct_get({ illustrationId, mode: "structure" | "value" | "artwork" })`.
+   - Refine individual elements without regenerating the whole artwork using `art_struct_patch` (`ops` with ID predicates like `/layout/actors[@id='focal-subject']/fill`, optional `baseRev` and `strict`).
 
-4. **Place onto a website artboard (`art_struct_compile` / `insert_illustration`):**
-   - Drop the crisp vector SVG onto any artboard:
+4. **Compile & place onto a website artboard (`art_struct_compile` / `insert_illustration`):**
+   - Compile and insert in one call for `art-struct/1.0` Store items:
      ```json
-     insert_illustration({
+     art_struct_compile({
        "illustrationId": "il-...",
+       "insert": true,
        "parentId": "<artboardId>",
        "maxWidth": 520
      })
      ```
-   - Verify rendered quality on the website with `get_screenshot` and `audit_artboard`, then call `finish_working_on_nodes`.
+   - Or insert any Store item directly via `insert_illustration({ illustrationId, parentId, maxWidth })`.
+   - Verify rendered quality on the website with `get_screenshot({ nodeIds })` and `audit_artboard({ nodeIds })`, then call `finish_working_on_nodes()`.
 
 ---
 
 ## Vector `art-struct/1.0` Rules
 
 - Styles: `"editorial-ink"` (monochrome ink), `"editorial-color"` (multi-color flat vector + ink strokes), `"flat-vector"`, `"duotone-vector"`, or `"painterly-vector"`.
-- Coordinates in `art-struct/1.0` (`bounds`, `points`, `pathD`) are normalized `0.0..1.0` relative to `frame.width x frame.height`.
+- Coordinates in `art-struct/1.0` (`bounds`, `points`, `pathD`) are normalized `0.0..1.0` relative to `frame.width x frame.height` (range `64..8192`).
 - Use `fillRule: "evenodd"` for multi-loop ink paths with inner cutouts, and explicit `stroke`, `strokeWidth`, and `strokeLinecap: "round"` for crisp editorial linework.
 - Keep `intent.climaxNode` `contrastBudget` at least `0.05` higher than non-focal nodes when `enforceContrastHierarchy` is enabled.

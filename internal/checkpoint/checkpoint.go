@@ -405,11 +405,21 @@ func (r *Repo) openLocked() (*git.Repository, error) {
 		}
 		headRef := plumbing.NewSymbolicReference(plumbing.HEAD, mainRefName)
 		if err := repo.Storer.SetReference(headRef); err != nil {
+			closeGitRepo(repo)
 			return nil, err
 		}
 		return repo, nil
 	}
 	return git.PlainOpen(r.gitdir)
+}
+
+func closeGitRepo(repo *git.Repository) {
+	if repo == nil {
+		return
+	}
+	if c, ok := repo.Storer.(io.Closer); ok {
+		_ = c.Close()
+	}
 }
 
 func (r *Repo) headLocked(repo *git.Repository) (plumbing.Hash, bool) {
@@ -437,6 +447,7 @@ func (r *Repo) Head() (string, error) {
 	if err != nil {
 		return "", nil
 	}
+	defer closeGitRepo(repo)
 	h, ok := r.headLocked(repo)
 	if !ok {
 		return "", nil
@@ -745,6 +756,7 @@ func (r *Repo) Commit(cp types.Checkpoint, snap Snapshot) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer closeGitRepo(repo)
 
 	nodeIDs := make([]string, 0, len(snap.Nodes))
 	for id := range snap.Nodes {
@@ -889,6 +901,7 @@ func (r *Repo) List() ([]types.Checkpoint, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer closeGitRepo(repo)
 	headHash, ok := r.headLocked(repo)
 	if !ok {
 		return []types.Checkpoint{}, nil
@@ -969,6 +982,7 @@ func (r *Repo) Read(commitOID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	defer closeGitRepo(repo)
 	c, err := repo.CommitObject(plumbing.NewHash(commitOID))
 	if err != nil {
 		return Snapshot{}, err
@@ -1277,6 +1291,7 @@ func (r *Repo) Pull(ctx context.Context) (PullResult, error) {
 	if err != nil {
 		return PullResult{}, err
 	}
+	defer closeGitRepo(repo)
 
 	trackingRef := plumbing.ReferenceName("refs/remotes/origin/" + branchName)
 	err = repo.FetchContext(ctx, &git.FetchOptions{

@@ -122,9 +122,11 @@ test("old JSON checkpoint files migrate into git once", { timeout: 60_000 }, asy
 
 test("deleting a project removes its repo; duplicating starts a fresh one", { timeout: 60_000 }, async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-cpdel-"));
-  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
   const srv = await startServer(dataDir);
-  t.after(() => srv.stop("SIGKILL"));
+  t.after(async () => {
+    await srv.stop("SIGKILL");
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
   const call = api(srv.baseUrl);
   const s0 = await call("GET", "/api/state");
   await call("POST", "/api/checkpoints", { name: "One" });

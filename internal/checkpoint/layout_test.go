@@ -19,6 +19,7 @@ func commitFiles(t *testing.T, gitdir, oid string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer closeGitRepo(repo)
 	c, err := repo.CommitObject(plumbing.NewHash(oid))
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +91,7 @@ func TestReadAcceptsLegacyLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer closeGitRepo(g)
 	layerBytes, _ := marshalJSONPretty(doc.Nodes[doc.RootID])
 	docBytes, _ := marshalJSONPretty(weftJSONDoc{Format: 1, ID: doc.ID, Name: doc.Name, Pages: doc.Pages, RootID: doc.RootID})
 	oids, err := repo.blobsLocked([]string{string(layerBytes), string(docBytes)})

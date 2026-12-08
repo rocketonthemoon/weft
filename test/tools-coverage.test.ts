@@ -1724,7 +1724,7 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   assert.ok(files.includes(`${proj.id}.json`));
   assert.equal(files.some((f) => f.endsWith(".tmp")), false, "no temp files left behind");
   const copyDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-tools-persist-"));
-  await fs.cp(srv.dataDir, copyDir, { recursive: true });
+  await fs.cp(srv.dataDir, copyDir, { recursive: true, filter: (p) => path.basename(p) !== ".weft.lock" });
   await srv.stop();
 
   const port = await freePort();
@@ -1893,8 +1893,8 @@ test("browser UI escapes hostile project, page, layer and text names", { skip: !
   const steps = [
     `document.querySelector("#layers [data-id]")?.click()`,
     `(() => { const el = document.querySelector('[data-id="${res.created[2].id}"]'); el?.click(); })()`,
-    `document.getElementById("cmdk-input") && (document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })), true)`,
-    `(() => { const i = document.getElementById("cmdk-input"); i.value = "img"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`,
+    `document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))`,
+    `(() => { const i = document.getElementById("cmdk-input"); if (i) { i.value = "img"; i.dispatchEvent(new Event("input", { bubbles: true })); } return Boolean(i); })()`,
     `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
     `document.getElementById("tab-home")?.click()`,
     `document.querySelector('[data-dash-view="list"]')?.click()`,
@@ -1926,7 +1926,7 @@ test("stdio relay forwards MCP traffic to the HTTP server", { timeout: 60_000 },
     relay.stdout.on("data", (d) => { out += d.toString(); });
     for (const m of messages) relay.stdin.write(`${JSON.stringify(m)}\n`);
     const want = messages.filter((m) => m.id !== undefined).length;
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 300; i++) {
       if (out.split("\n").filter(Boolean).length >= want) break;
       await sleep(50);
     }

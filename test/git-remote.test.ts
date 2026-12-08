@@ -21,41 +21,50 @@ async function startGitHost(root) {
       return res.end("bad credentials");
     }
     const url = new URL(req.url!, "http://x");
-    const cgi = spawn("git", ["http-backend"], {
-      env: {
-        ...process.env,
-        GIT_PROJECT_ROOT: root,
-        GIT_HTTP_EXPORT_ALL: "1",
-        REMOTE_USER: auth.split(":")[0],
-        REMOTE_ADDR: "127.0.0.1",
-        PATH_INFO: decodeURIComponent(url.pathname),
-        QUERY_STRING: url.search.slice(1),
-        REQUEST_METHOD: req.method,
-        CONTENT_TYPE: req.headers["content-type"] || "",
-        ...(req.headers["content-encoding"] ? { HTTP_CONTENT_ENCODING: req.headers["content-encoding"] } : {}),
-      },
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const cgi = spawn("git", ["http-backend"], {
+        env: {
+          ...process.env,
+          GATEWAY_INTERFACE: "CGI/1.1",
+          SERVER_PROTOCOL: "HTTP/1.1",
+          GIT_PROJECT_ROOT: root,
+          GIT_HTTP_EXPORT_ALL: "1",
+          REMOTE_USER: auth.split(":")[0],
+          REMOTE_ADDR: "127.0.0.1",
+          PATH_INFO: decodeURIComponent(url.pathname),
+          QUERY_STRING: url.search.slice(1),
+          REQUEST_METHOD: req.method,
+          CONTENT_LENGTH: String(body.length),
+          CONTENT_TYPE: req.headers["content-type"] || "",
+          ...(req.headers["content-encoding"] ? { HTTP_CONTENT_ENCODING: req.headers["content-encoding"] } : {}),
+        },
+      });
+      cgi.stdin.end(body);
+      let head = Buffer.alloc(0), sent = false;
+      cgi.stdout.on("data", (chunk) => {
+        if (sent) return res.write(chunk);
+        head = Buffer.concat([head, chunk]);
+        let end = head.indexOf("\r\n\r\n"), sep = 4;
+        if (end === -1) { end = head.indexOf("\n\n"); sep = 2; }
+        if (end === -1) return;
+        const headers: Record<string, string> = {};
+        let status = 200;
+        for (const line of head.subarray(0, end).toString().split(/\r?\n/)) {
+          const i = line.indexOf(":");
+          const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
+          if (k.toLowerCase() === "status") status = parseInt(v, 10);
+          else headers[k] = v;
+        }
+        res.writeHead(status, headers);
+        res.write(head.subarray(end + sep));
+        sent = true;
+      });
+      cgi.stdout.on("end", () => res.end());
+      cgi.on("error", () => { if (!res.headersSent) res.writeHead(500); res.end(); });
     });
-    req.pipe(cgi.stdin);
-    let head = Buffer.alloc(0), sent = false;
-    cgi.stdout.on("data", (chunk) => {
-      if (sent) return res.write(chunk);
-      head = Buffer.concat([head, chunk]);
-      const end = head.indexOf("\r\n\r\n");
-      if (end === -1) return;
-      const headers = {};
-      let status = 200;
-      for (const line of head.subarray(0, end).toString().split("\r\n")) {
-        const i = line.indexOf(":");
-        const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
-        if (k.toLowerCase() === "status") status = parseInt(v, 10);
-        else headers[k] = v;
-      }
-      res.writeHead(status, headers);
-      res.write(head.subarray(end + 4));
-      sent = true;
-    });
-    cgi.stdout.on("end", () => res.end());
-    cgi.on("error", () => { if (!res.headersSent) res.writeHead(500); res.end(); });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   return { url: `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`, close: () => new Promise<void>((r) => server.close(() => r())) };
@@ -63,19 +72,20 @@ async function startGitHost(root) {
 
 test("checkpoints sync between two weft servers through a git host", { skip: !hasGit && "git not installed", timeout: 120_000 }, async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "weft-remote-"));
-  t.after(() => fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const hostRoot = path.join(tmp, "host");
   await fs.mkdir(hostRoot);
   execFileSync("git", ["init", "--bare", "-q", "-b", "main", path.join(hostRoot, "design.git")]);
   execFileSync("git", ["--git-dir", path.join(hostRoot, "design.git"), "config", "http.receivepack", "true"]);
   const host = await startGitHost(hostRoot);
-  t.after(() => host.close());
   const remoteUrl = `${host.url}/design.git`;
   const remoteLog = () => execFileSync("git", ["--git-dir", path.join(hostRoot, "design.git"), "log", "--format=%s", "main"], { encoding: "utf8" }).trim().split("\n");
 
   const a = await startServer(path.join(tmp, "a"));
   const b = await startServer(path.join(tmp, "b"));
-  t.after(() => Promise.all([a.stop(), b.stop()]));
+  t.after(async () => {
+    await Promise.all([a.stop("SIGKILL"), b.stop("SIGKILL"), host.close()]);
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
   const A = api(a.baseUrl), B = api(b.baseUrl);
 
   // --- connect: validation, wrong token, then the right one
@@ -160,14 +170,15 @@ test("checkpoints sync between two weft servers through a git host", { skip: !ha
 
 test("a large push goes up in parts and reports each one", { skip: !hasGit && "git not installed", timeout: 120_000 }, async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "weft-parts-"));
-  t.after(() => fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const gitDir = path.join(tmp, "host", "design.git");
   execFileSync("git", ["init", "--bare", "-q", "-b", "main", gitDir]);
   execFileSync("git", ["--git-dir", gitDir, "config", "http.receivepack", "true"]);
   const host = await startGitHost(path.join(tmp, "host"));
-  t.after(() => host.close());
   const srv = await startServer(path.join(tmp, "a"));
-  t.after(() => srv.stop());
+  t.after(async () => {
+    await Promise.all([srv.stop("SIGKILL"), host.close()]);
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
   const A = api(srv.baseUrl);
   await A("PUT", "/api/git/remote", { url: `${host.url}/design.git`, token: TOKEN });
 

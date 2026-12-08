@@ -141,6 +141,7 @@ export async function saveSelectionToIllustrationStore(): Promise<boolean> {
   })) as { id?: string; name?: string } | null;
   if (!saved?.id) return false;
   window.weft?.events.dispatchEvent(new CustomEvent("illustrations", { detail: { action: "save", id: saved.id, name: saved.name } }));
+  invalidateIllustrationsCatalog();
   toast(`Saved "${saved.name || art.name}" to Illustration Store`);
   return true;
 }
@@ -266,4 +267,44 @@ export function promptTraceImageToCanvas(mode: "color" | "mono" = "color") {
     reader.readAsDataURL(file);
   };
   input.click();
+}
+
+export type IllustrationMeta = {
+  id: string;
+  name: string;
+  kind: string;
+  tags?: string[];
+  width: number;
+  height: number;
+  updatedAt?: string;
+  compositeUrl?: string;
+  previewUrl?: string;
+  previewSvg?: string;
+  layerCount: number;
+};
+
+let catalogCache: IllustrationMeta[] | null = null;
+let catalogInflight: Promise<IllustrationMeta[]> | null = null;
+
+/** Invalidate the shared Illustration Store catalog cache after mutations or server events. */
+export function invalidateIllustrationsCatalog() {
+  catalogCache = null;
+}
+
+/** Load Illustration Store metadata, coalescing concurrent mounts and reusing cached responses. */
+export async function fetchIllustrationsCatalog(force = false): Promise<IllustrationMeta[]> {
+  if (!force && catalogCache) return catalogCache;
+  if (!force && catalogInflight) return catalogInflight;
+  const req = (api("GET", "/api/illustrations") as Promise<IllustrationMeta[] | null>)
+    .then((list) => {
+      const next = Array.isArray(list) ? list : [];
+      catalogCache = next;
+      return next;
+    })
+    .catch(() => catalogCache ?? [])
+    .finally(() => {
+      if (catalogInflight === req) catalogInflight = null;
+    });
+  catalogInflight = req;
+  return req;
 }

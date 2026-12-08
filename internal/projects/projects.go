@@ -1269,6 +1269,26 @@ func (s *Store) DropPlaceholders(ctx context.Context, keepID, source string) {
 	}
 }
 
+// SetPlaceholder marks project id as placeholder (temporary/unedited) or real and persists workspace metadata.
+func (s *Store) SetPlaceholder(id string, placeholder bool) error {
+	if _, err := s.MetaOf(id); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for i := range s.workspace.Projects {
+		if s.workspace.Projects[i].ID == id {
+			s.workspace.Projects[i].Placeholder = placeholder
+			break
+		}
+	}
+	s.mu.Unlock()
+	if err := s.SaveWorkspace(); err != nil {
+		return err
+	}
+	s.emitProjects()
+	return nil
+}
+
 // CreateProject initializes a new project file, sessions file, initial git checkpoint, and optionally opens it.
 func (s *Store) CreateProject(ctx context.Context, name string, opts CreateProjectOpts) (ProjectRef, error) {
 	shouldOpen := true

@@ -6,35 +6,32 @@
   import { api, toast } from "../editor/core.ts";
   import {
     canSaveIllustrationSelection,
+    fetchIllustrationsCatalog,
+    invalidateIllustrationsCatalog,
     insertPresetVectorOntoCanvas,
     promptTraceImageToCanvas,
     saveSelectionToIllustrationStore,
+    type IllustrationMeta,
   } from "../editor/illustrations.ts";
   import { render } from "../editor/render.ts";
 
-  type IllMeta = {
-    id: string;
-    name: string;
-    kind: string;
-    width: number;
-    height: number;
-    compositeUrl?: string;
-    previewSvg?: string;
-  };
+  type IllMeta = IllustrationMeta;
 
   let items = $state<IllMeta[]>([]);
   let query = $state("");
   let canSaveSel = $state(false);
 
-  async function refresh() {
-    const list = (await api("GET", "/api/illustrations")) as IllMeta[] | null;
-    if (list) items = list;
+  async function refresh(force = false) {
+    items = await fetchIllustrationsCatalog(force);
   }
 
   onMount(() => {
-    void refresh();
+    void refresh(false);
     canSaveSel = canSaveIllustrationSelection();
-    const h = () => void refresh();
+    const h = () => {
+      invalidateIllustrationsCatalog();
+      void refresh(true);
+    };
     const syncSel = () => { canSaveSel = canSaveIllustrationSelection(); };
     window.weft?.events?.addEventListener("illustrations", h);
     window.weft?.events?.addEventListener("overlay", syncSel);
@@ -96,8 +93,8 @@
     <div class="ilp-row" role="listitem">
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="ilp-thumb" style="cursor:pointer" title="Insert onto active canvas" onclick={() => void insert(item)}>
-        {#if item.compositeUrl}
-          <img src={item.compositeUrl} alt={item.name} />
+        {#if item.compositeUrl || item.previewUrl}
+          <img src={item.compositeUrl || item.previewUrl} alt={item.name} loading="lazy" decoding="async" />
         {:else if item.previewSvg}
           <!-- eslint-disable-next-line svelte/no-at-html-tags -->
           <div class="ilp-svg">{@html item.previewSvg}</div>

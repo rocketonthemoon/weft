@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -151,6 +152,16 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if os.Getenv("WEFT_EXIT_ON_STDIN_EOF") == "1" {
+		var cancelStdin context.CancelFunc
+		ctx, cancelStdin = context.WithCancel(ctx)
+		defer cancelStdin()
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			cancelStdin()
+		}()
+	}
 
 	if err := a.Start(ctx); err != nil {
 		_ = ln.Close()

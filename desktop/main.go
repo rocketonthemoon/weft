@@ -2,8 +2,10 @@ package main
 
 import (
 	"log"
+	goRuntime "runtime"
 
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
@@ -12,6 +14,11 @@ import (
 func main() {
 	desktopApp := NewDesktopApp(desktopStaticFS())
 
+	var appMenu *menu.Menu
+	if goRuntime.GOOS == "darwin" {
+		appMenu = buildDesktopMenu(desktopApp)
+	}
+
 	// The minimum size keeps the canvas roomy beside the docked panels; 700 tall still fits a 1366×768 laptop.
 	err := wails.Run(&options.App{
 		Title:     "Weft",
@@ -19,7 +26,7 @@ func main() {
 		Height:    900,
 		MinWidth:  1200,
 		MinHeight: 700,
-		Menu:      buildDesktopMenu(desktopApp),
+		Menu:      appMenu,
 		AssetServer: &assetserver.Options{
 			Assets:  desktopApp.AssetsFS(),
 			Handler: desktopApp.Handler(),

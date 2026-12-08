@@ -1360,7 +1360,16 @@ func removeProfileDir(dir string) {
 	if dir == "" {
 		return
 	}
-	for _, delay := range []time.Duration{0, 25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond} {
+	for _, delay := range []time.Duration{
+		0,
+		25 * time.Millisecond,
+		50 * time.Millisecond,
+		100 * time.Millisecond,
+		200 * time.Millisecond,
+		300 * time.Millisecond,
+		400 * time.Millisecond,
+		500 * time.Millisecond,
+	} {
 		if delay > 0 {
 			time.Sleep(delay)
 		}

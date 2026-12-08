@@ -81,7 +81,7 @@
         tabindex="0"
         aria-selected={t.active}
         data-tab-id={t.id}
-        title={t.agent ? `${t.name} · an agent is working here` : t.name}
+        title={t.agent ? `${t.name} · an agent is working here` : t.temp ? `${t.name} (temporary — edit to save)` : t.name}
         draggable={renaming !== t.id}
         ondragstart={(e) => dragStart(e, t.id)}
         ondragover={(e) => dragOver(e, i)}

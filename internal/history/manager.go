@@ -642,6 +642,16 @@ func (m *Manager) SendHistory() {
 	}
 }
 
+// ResetTimeline clears in-memory undo history and session activity after seeding a fresh temporary project.
+func (m *Manager) ResetTimeline() {
+	m.mu.Lock()
+	m.historyTimeline = nil
+	m.historyCursor = -1
+	m.projectSessions = []types.ActivitySession{}
+	m.mu.Unlock()
+	m.SendHistory()
+}
+
 type legacyCheckpoint struct {
 	types.Checkpoint
 	Snapshot json.RawMessage `json:"snapshot"`

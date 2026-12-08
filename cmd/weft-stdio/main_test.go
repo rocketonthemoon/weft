@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -179,7 +182,24 @@ func TestRelaySSEModeAndOfflineError(t *testing.T) {
 }
 
 func TestBinaryBuildsAndReportsUnreachable(t *testing.T) {
-	bin := t.TempDir() + "/weft-stdio"
+	name := "weft-stdio"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	dir := t.TempDir()
+	goTmp := strings.TrimSpace(os.Getenv("GOTMPDIR"))
+	if goTmp == "" {
+		if out, err := exec.Command("go", "env", "GOTMPDIR").Output(); err == nil {
+			goTmp = strings.TrimSpace(string(out))
+		}
+	}
+	if goTmp != "" {
+		if d, err := os.MkdirTemp(goTmp, "weft-stdio-test-*"); err == nil {
+			dir = d
+			t.Cleanup(func() { _ = os.RemoveAll(d) })
+		}
+	}
+	bin := filepath.Join(dir, name)
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build failed: %v\n%s", err, out)
 	}

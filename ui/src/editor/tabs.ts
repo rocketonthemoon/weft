@@ -23,6 +23,8 @@ let loadedKey = "";
 let ids: string[] = [];
 // Most recently shown last: which tab closes when there are too many.
 const recent: string[] = [];
+// Explicitly opened temporary projects (e.g. from Illustration Store) keep a tab while open, until closed or edited.
+const tempTabs = new Set<string>();
 
 function openIdsList(): string[] {
   const key = keyFor();
@@ -65,7 +67,7 @@ function setShown(id: string) {
   try { sessionStorage.setItem(SHOWN_KEY(), id); } catch { /* private mode */ }
 }
 
-export type TabRow = { id: string; name: string; color: string; agent: boolean; active: boolean };
+export type TabRow = { id: string; name: string; color: string; agent: boolean; active: boolean; temp: boolean };
 
 export function activeTab(): string {
   if (ed.settingsOpen) return "settings";
@@ -79,15 +81,18 @@ export function tabsModel() {
   // Before the project list arrives, keep the saved tabs as they are; after, drop deleted projects.
   const known = ed.projects.length > 0;
   const rows: TabRow[] = [];
+  const shown = shownId();
   for (const id of openIdsList()) {
     const p = byId.get(id);
-    if (known && (!p || p.placeholder)) continue;
+    const keepTemp = Boolean(p?.placeholder && (tempTabs.has(id) || shown === id));
+    if (known && (!p || (p.placeholder && !keepTemp))) continue;
     rows.push({
       id,
       name: p?.name || (ed.S?.id === id ? ed.S.name : "") || "Untitled",
       color: p?.accentColor || "",
       agent: Boolean(p?.agentEditing),
       active: active === id,
+      temp: Boolean(p?.placeholder),
     });
   }
   return { tabs: rows, active, settingsOpen: ed.settingsOpen, homeActive: active === "home", max: MAX_TABS };
@@ -119,7 +124,7 @@ function addTab(id: string): boolean {
 export function ensureTab(id: string | undefined) {
   if (!id) return;
   const p = ed.projects.find((x) => x.id === id);
-  if (p?.placeholder) return;
+  if (p?.placeholder && !tempTabs.has(id)) return;
   touch(id);
   addTab(id);
   notifyTabs();
@@ -128,7 +133,12 @@ export function ensureTab(id: string | undefined) {
 /** Forget tabs for projects that no longer exist; a window showing a deleted project moves to another tab. */
 export function pruneTabs() {
   if (!ed.projects.length) return;
-  const live = new Set(ed.projects.filter((p) => !p.placeholder).map((p) => p.id));
+  const shownNow = shownId();
+  for (const id of [...tempTabs]) {
+    const p = ed.projects.find((x) => x.id === id);
+    if (!p || !p.placeholder) tempTabs.delete(id);
+  }
+  const live = new Set(ed.projects.filter((p) => !p.placeholder || tempTabs.has(p.id) || p.id === shownNow).map((p) => p.id));
   const all = new Set(ed.projects.map((p) => p.id));
   const openIds = openIdsList();
   const shown = shownId();
@@ -178,11 +188,12 @@ export function goHome() {
 }
 
 let switching = false;
-export async function activateTab(id: string) {
+export async function activateTab(id: string, opts?: { temp?: boolean }) {
   if (switching) return;
   switching = true;
   try {
     if (ed.settingsOpen) openSettings(false);
+    if (opts?.temp) tempTabs.add(id);
     touch(id);
     if (addTab(id)) notifyTabs();
     if (!(await showProject(id))) return;
@@ -197,6 +208,9 @@ export async function closeTab(id: string) {
   const openIds = openIdsList();
   const i = openIds.indexOf(id);
   if (i < 0) return;
+  const proj = ed.projects.find((p) => p.id === id);
+  const wasTemp = Boolean(proj?.placeholder);
+  tempTabs.delete(id);
   const wasActive = activeTab() === id;
   const wasShown = shownId() === id;
   openIds.splice(i, 1);
@@ -204,14 +218,24 @@ export async function closeTab(id: string) {
   if (r >= 0) recent.splice(r, 1);
   save();
   notifyTabs();
-  if (!wasActive && !wasShown) return;
+  if (!wasActive && !wasShown) {
+    if (wasTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+    return;
+  }
   // Like a browser: move to the tab on the right, else the one on the left, else Home.
   const live = new Set(ed.projects.map((p) => p.id));
   const remaining = openIds.filter((x) => live.has(x));
   const next = remaining[Math.min(i, remaining.length - 1)];
-  if (next && wasActive) await activateTab(next);
-  else if (next) await showProject(next);
-  else goHome();
+  if (next && wasActive) {
+    await activateTab(next);
+    if (wasTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+  } else if (next) {
+    await showProject(next);
+    if (wasTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+  } else {
+    if (wasTemp) await api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+    goHome();
+  }
 }
 
 export function moveTab(id: string, toIndex: number) {

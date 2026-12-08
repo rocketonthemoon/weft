@@ -1619,8 +1619,6 @@
     width: 256px; flex-shrink: 0; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line);
     display: flex; flex-direction: column; padding: 12px 10px; gap: 18px;
   }
-  .dash-brand { display: flex; align-items: center; gap: 10px; padding: 0 4px; height: 40px; }
-  .dash-brand-name { font-size: 17px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; color: var(--ink); }
   .dash-search { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; height: 32px; color: var(--muted); }
   .dash-search svg { color: var(--muted); transition: color 0.12s; }
   .dash-search:focus-within svg.search-ic { color: var(--accent); }
@@ -1923,10 +1921,6 @@
 
 <section id="dashboard" aria-label="Projects dashboard" hidden>
   <aside class="dash-side">
-    <div class="dash-brand">
-      <svg width="32" height="32" viewBox="4.5 4.5 23 23" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="13.5" height="13.5" rx="3.2" fill="#2f5fe0"/><rect x="9.25" y="9.25" width="13.5" height="13.5" rx="3.2" fill="#4c7dff"/><rect x="13" y="13" width="13.5" height="13.5" rx="3.2" fill="#dbe5ff"/></svg>
-      <span class="dash-brand-name">weft</span>
-    </div>
     <label class="fld dash-search">
       <svg class="search-ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg>
       <input id="dash-search" placeholder="Search projects…" autocomplete="off">
@@ -1970,7 +1964,6 @@
           <button data-dash-view="grid" class="on" title="Grid view" aria-label="Grid view"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg></button>
           <button data-dash-view="list" title="List view" aria-label="List view"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="2" width="14" height="2.4" rx="1"/><rect x="1" y="6.8" width="14" height="2.4" rx="1"/><rect x="1" y="11.6" width="14" height="2.4" rx="1"/></svg></button>
         </div>
-        <button class="btn" id="dash-back"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8H3M6.5 4.5L3 8l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="dash-back-label">Back to canvas</span></button>
         <button class="btn primary" id="dash-new"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>New project</span></button>
       </div>
     </header>

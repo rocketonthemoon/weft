@@ -323,3 +323,42 @@ func TestTraceCubicBezierCurvesOnSmoothCircle(t *testing.T) {
 	}
 }
 
+func BenchmarkTraceColorImageToSpec(b *testing.B) {
+	w, h := 320, 240
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	palette := []color.NRGBA{
+		{R: 255, G: 255, B: 255, A: 255},
+		{R: 24, G: 28, B: 38, A: 255},
+		{R: 215, G: 72, B: 56, A: 255},
+		{R: 52, G: 132, B: 224, A: 255},
+		{R: 240, G: 186, B: 64, A: 255},
+		{R: 46, G: 168, B: 120, A: 255},
+		{R: 152, G: 88, B: 212, A: 255},
+		{R: 232, G: 122, B: 162, A: 255},
+		{R: 84, G: 96, B: 114, A: 255},
+		{R: 244, G: 228, B: 204, A: 255},
+		{R: 126, G: 68, B: 42, A: 255},
+		{R: 20, G: 160, B: 188, A: 255},
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			idx := ((x / 40) + (y/40)*3) % len(palette)
+			img.SetNRGBA(x, y, palette[idx])
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		b.Fatalf("encode png: %v", err)
+	}
+	raw := buf.Bytes()
+	opts := TraceOptions{Name: "Bench", Mode: "color", Colors: 12}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := TraceImageToSpec(raw, opts); err != nil {
+			b.Fatalf("TraceImageToSpec: %v", err)
+		}
+	}
+}
+

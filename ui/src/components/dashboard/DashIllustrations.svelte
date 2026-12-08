@@ -3,43 +3,45 @@
   import { onMount } from "svelte";
   import { api, toast } from "../../editor/core.ts";
   import { openDashboard } from "../../editor/dashboard.ts";
+  import { fetchIllustrationsCatalog, invalidateIllustrationsCatalog, type IllustrationMeta } from "../../editor/illustrations.ts";
   import { copyText } from "../../editor/inspector.ts";
   import { render } from "../../editor/render.ts";
 
-  type IllMeta = {
-    id: string;
-    name: string;
-    kind: string;
-    width: number;
-    height: number;
-    compositeUrl?: string;
-    previewSvg?: string;
-    layerCount: number;
-  };
+  type IllMeta = IllustrationMeta;
 
   let items = $state<IllMeta[]>([]);
   let kindFilter = $state<"all" | "vector">("all");
 
-  async function refresh() {
-    const list = (await api("GET", "/api/illustrations")) as IllMeta[] | null;
-    if (!list) return;
+  async function refresh(force = false) {
+    const list = await fetchIllustrationsCatalog(force);
     items = list;
     const badge = document.getElementById("dash-illus-count");
     if (badge) badge.textContent = String(list.length);
   }
 
   onMount(() => {
-    void refresh();
-    const h = () => void refresh();
-    window.weft?.events?.addEventListener("illustrations", h);
-    window.weft?.events?.addEventListener("dashboard", h);
+    void refresh(false);
+    const onIll = () => {
+      invalidateIllustrationsCatalog();
+      void refresh(true);
+    };
+    const onDash = () => void refresh(false);
+    window.weft?.events?.addEventListener("illustrations", onIll);
+    window.weft?.events?.addEventListener("dashboard", onDash);
     return () => {
-      window.weft?.events?.removeEventListener("illustrations", h);
-      window.weft?.events?.removeEventListener("dashboard", h);
+      window.weft?.events?.removeEventListener("illustrations", onIll);
+      window.weft?.events?.removeEventListener("dashboard", onDash);
     };
   });
 
   const filtered = $derived(items.filter((it) => kindFilter === "all" || it.kind === kindFilter));
+
+  async function openInTempProject(item: IllMeta) {
+    const res = (await api("POST", `/api/illustrations/${encodeURIComponent(item.id)}/open`)) as { projectId?: string } | null;
+    if (!res?.projectId) return;
+    await window.weft.openTempProject(res.projectId);
+    toast(`Opened "${item.name}" in temporary project (edit to save)`);
+  }
 
   async function insertIntoWebsite(item: IllMeta) {
     const res = await api("POST", `/api/illustrations/${encodeURIComponent(item.id)}/insert`, { maxWidth: 560 });
@@ -50,8 +52,8 @@
   }
 
   async function copySvg(item: IllMeta) {
-    const detail = (await api("GET", `/api/illustrations/${encodeURIComponent(item.id)}`)) as { svgMarkup?: string } | null;
-    const svg = detail?.svgMarkup || item.previewSvg || "";
+    const detail = (await api("GET", `/api/illustrations/${encodeURIComponent(item.id)}`)) as { svgMarkup?: string; compiledSvg?: string; previewSvg?: string } | null;
+    const svg = detail?.svgMarkup || detail?.compiledSvg || detail?.previewSvg || item.previewSvg || "";
     if (!svg) {
       toast("No SVG markup found on this illustration");
       return;
@@ -63,7 +65,10 @@
     const ok = await window.weft.confirm(`Delete "${item.name}"?`, { title: "Delete illustration?", okText: "Delete", danger: true });
     if (!ok) return;
     const res = await api("DELETE", `/api/illustrations/${encodeURIComponent(item.id)}`);
-    if (res) await refresh();
+    if (res) {
+      invalidateIllustrationsCatalog();
+      await refresh(true);
+    }
   }
 </script>
 
@@ -85,17 +90,17 @@
     {#each filtered as item (item.id)}
       <article class="is-card" data-illustration-id={item.id}>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="dash-thumb is-thumb" title="Insert onto Website Canvas" onclick={() => void insertIntoWebsite(item)}>
-          {#if item.previewSvg}
+        <div class="dash-thumb is-thumb" title="Open in temporary project" onclick={() => void openInTempProject(item)}>
+          {#if item.compositeUrl || item.previewUrl}
+            <img src={item.compositeUrl || item.previewUrl} alt={item.name} loading="lazy" decoding="async" />
+          {:else if item.previewSvg}
             <!-- eslint-disable-next-line svelte/no-at-html-tags -->
             <div class="is-svg">{@html item.previewSvg}</div>
-          {:else if item.compositeUrl}
-            <img src={item.compositeUrl} alt={item.name} />
           {/if}
         </div>
         <div class="dash-card-foot">
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="dash-meta" title="Insert onto Website Canvas" onclick={() => void insertIntoWebsite(item)}>
+          <div class="dash-meta" title="Open in temporary project" onclick={() => void openInTempProject(item)}>
             <div class="dash-name-row"><span class="dash-name">{item.name}</span><span class="dash-inline-badge">{item.kind}</span></div>
             <div class="dash-sub">{item.width} × {item.height}</div>
           </div>

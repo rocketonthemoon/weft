@@ -599,6 +599,7 @@ export function weftBridge() {
     inspectorFocusout: () => inspectorFocusout(),
     inspectorAction: (button: HTMLElement) => inspectorAction(button),
     openProject: (id: string) => activateTab(id),
+    openTempProject: (id: string) => activateTab(id, { temp: true }),
     openDashMenu: (pid: string, btn: HTMLElement) => openDashMenu(pid, btn),
     dashMenuAction: (act: string) => dashMenuAction(act),
     revertSession: (id: string) => revertSession(id),
@@ -610,6 +611,7 @@ export function weftBridge() {
 
 export function setup() {
   window.weft = weftBridge();
+  window.dispatchEvent(new Event("weft:ready"));
   $("#right-tabs").addEventListener("click", (e) => { const b = closestTo(e, "[data-tab]"); if (b?.dataset.tab) setRightTab(b.dataset.tab); });
 
   $("#empty-onboarding")?.addEventListener("click", (e) => {
