@@ -1434,6 +1434,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('#dash-menu [data-dact="delete"]').click()`);
     await ui.evalJs(`document.getElementById("dash-modal-ok").click()`);
     await waitFor(async () => !(await (await fetch(`${B}/api/projects`)).json()).some((p) => p.id === copyCard), "deleted from dashboard");
+    await waitFor(() => ui.evalJs(`document.getElementById("dash-modal").hidden`), "delete modal closed");
 
     await ui.evalJs(`document.getElementById("dash-new").click()`);
     await ui.evalJs(`document.getElementById("dash-modal-input").select()`);
