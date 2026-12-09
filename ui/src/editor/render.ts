@@ -1,48 +1,30 @@
 // Canvas rendering: the root CSS and per-artboard stylesheets, the keyed DOM sync of the design tree (only
 // changed nodes are rebuilt), the view transform and grid, and the measurements the overlay components draw
-// (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
+// (labels, agents, breadcrumbs; ../components/canvas) plus the layer rows for the Layers panel.
 import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { publicOrigin } from "../lib/desktop.ts";
 import { ed, type AgentPending } from "./state.ts";
-import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
+import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkStageBg, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
 import { followAgentTick, measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
-import { canSaveIllustrationSelection } from "./illustrations.ts";
-import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
+import { applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
 import { createCanvasCssCache } from "./css-cache.ts";
 import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
 import { clearVectorOverlay } from "./vector/canvas-utils.ts";
-import { canBooleanSelection, canFlattenSelection, canSplitSelection } from "./vector/boolean-ops.ts";
-import { findEditableVectorTarget, syncVectorEditFromDoc } from "./vector/edit.ts";
+import { syncVectorEditFromDoc } from "./vector/edit.ts";
 import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../lib/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
-export type OverlayCtx = {
-  name: string,
-  preview: boolean,
-  canFlex: boolean,
-  isFlex: boolean,
-  isVector: boolean,
-  canFlatten: boolean,
-  canSplit: boolean,
-  canSaveIllus: boolean,
-  multiCount: number,
-  canAlign: boolean,
-  canDistribute: boolean,
-  canTidy: boolean,
-  canWrapFlex: boolean,
-  canBoolean: boolean,
-};
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
 export type OverlayCursor = { id: string, nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
 export type OverlayShimmer = { id: string, x: number, y: number, w: number, h: number, color: string, name: string, phase: string, compact: boolean };
 export type OverlayGhost = { color: string, name: string, phase: string } | null;
 export type OverlayDotStrip = { id: string, x: number, y: number, scale: number, color: string };
-export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[] },
+export type Overlay = { labels: OverlayLabel[], agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[] },
   crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null,
@@ -332,7 +314,9 @@ export function render() {
   const bg = S.nodes[S.rootId].styles.backgroundColor;
   stage.style.background = !bg || bg.toLowerCase() === "#eef2f6" ? "" : bg;
   updateGrid();
-  $("#stage-page-name").textContent = S.nodes[S.rootId].name || "Page 1";
+  const pageName = S.nodes[S.rootId].name || "Page 1";
+  $("#stage-page-name").textContent = pageName;
+  $("#collapsed-page-name").textContent = pageName;
   renderPages();
   renderCanvasCss();
   window.weft.events.dispatchEvent(new Event("root-vars")); // RootVars.svelte
@@ -415,8 +399,11 @@ export function requestOverlay() {
 
 export function updateHoverBox() {
   hoverDirty = false;
-  const hovEl = !ed.vectorEdit && ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
-  placeBox($("#hover-box"), hovEl ? rectOnStage(hovEl) : null);
+  const cmtTargetEl = !ed.vectorEdit && ed.draftCommentNodeId ? elOf(ed.draftCommentNodeId) : null;
+  const hovEl = cmtTargetEl || (!ed.vectorEdit && ed.hoverId && (ed.tool === "comment" || ed.hoverId !== ed.sel) && elOf(ed.hoverId));
+  const box = $("#hover-box");
+  box.classList.toggle("cmt-target", Boolean(cmtTargetEl) || (ed.tool === "comment" && Boolean(hovEl)));
+  placeBox(box, hovEl ? rectOnStage(hovEl) : null);
 }
 
 export function scheduleHoverBox() {
@@ -467,7 +454,7 @@ function updateGrid() {
   st.setProperty("--grid-major-size", `${GRID * 8 * z}px`);
   st.setProperty("--grid-x", `${ed.view.x}px`);
   st.setProperty("--grid-y", `${ed.view.y}px`);
-  const dark = Boolean(ed.S && isDarkColor(ed.S.nodes[ed.S.rootId]?.styles.backgroundColor));
+  const dark = !ed.S || isDarkStageBg(ed.S.nodes[ed.S.rootId]?.styles.backgroundColor);
   stage.classList.toggle("stage-dark", dark);
   const showMinor = GRID * z >= 6; // 8px cells closer than 6 screen px turn into noise
   // Lines stay one screen pixel wide. Zoom is rounded to 2% steps so a pinch doesn't rebuild the tiles every frame.
@@ -493,9 +480,56 @@ export function layoutSize(el: Element) {
   return { w: r.width / z, h: r.height / z };
 }
 
+const fmtDim = (v: number) => String(Math.round(v * 100) / 100);
+function createOutlineBox(): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "multi-box";
+  for (const dir of ["nw", "ne", "sw", "se"]) {
+    const i = document.createElement("i");
+    i.className = dir;
+    el.append(i);
+  }
+  const size = document.createElement("span");
+  size.className = "mb-size";
+  el.append(size);
+  return el;
+}
+function syncOutlineBoxes(
+  container: HTMLElement,
+  items: { rect: StageRect, w: number, h: number }[],
+  stageW: number,
+  stageH: number,
+) {
+  while (container.children.length > items.length) container.lastChild?.remove();
+  while (container.children.length < items.length) container.append(createOutlineBox());
+  const placedPills: { x: number, y: number, w: number, h: number }[] = [];
+  items.forEach(({ rect, w, h }, idx) => {
+    const el = container.children[idx] as HTMLElement;
+    placeBox(el, rect);
+    el.classList.toggle("tiny", rect.w < 18 || rect.h < 18);
+    const sizeEl = el.lastElementChild as HTMLElement;
+    const text = `${fmtDim(w)} × ${fmtDim(h)}`;
+    if (sizeEl.textContent !== text) sizeEl.textContent = text;
+    const pw = text.length * 6.4 + 12;
+    const ph = 17;
+    const px = rect.x + rect.w / 2 - pw / 2;
+    const py = rect.y + rect.h + 6;
+    const onScreen = rect.w > 0 && rect.h > 0 && rect.x + rect.w > 0 && rect.x < stageW && rect.y + rect.h > 0 && rect.y < stageH
+      && px + pw > 4 && px < stageW - 4 && py + ph < stageH - 6 && py > 4;
+    const collides = onScreen && placedPills.some((p) => px < p.x + p.w + 4 && px + pw + 4 > p.x && py < p.y + p.h + 4 && py + ph + 4 > p.y);
+    const showPill = onScreen && !collides;
+    el.classList.toggle("hide-size", !showPill);
+    if (showPill) placedPills.push({ x: px, y: py, w: pw, h: ph });
+  });
+}
 export function placeBox(box: HTMLElement, r: StageRect | null) {
   if (!r) { box.style.display = "none"; return; }
   Object.assign(box.style, { display: "block", left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+}
+
+export function setDropIndicator(targetRect: StageRect | null, lineRect: StageRect | null) {
+  placeBox($("#drop-target"), targetRect);
+  placeBox($("#drop-line"), lineRect);
 }
 
 function nodePageId(nid: string) {
@@ -527,8 +561,6 @@ export function commentPinMap() {
   return map;
 }
 
-let lastCtxSig: string | null = null;
-
 // Figma-style cursors, one per working agent, at what it is working on: the section it announced (start_section),
 // else the layer it touched last. Clamped to the canvas so an agent working off-screen still shows which way it is.
 function agentCursorsOnStage(stageRect: DOMRect, stageW: number, stageH: number): OverlayCursor[] {
@@ -559,9 +591,9 @@ function agentCursorsOnStage(stageRect: DOMRect, stageW: number, stageH: number)
   return out;
 }
 
-// The overlay's labels, context-bar contents, agent boxes and cursors, and the breadcrumb are
+// The overlay's labels, agent boxes and cursors, and the breadcrumb are
 // ui/src/components/canvas/*.svelte. This measures where everything sits (it owns the canvas DOM and view), hands that
-// over as window.weft.overlay, and still places the selection and hover boxes and the context bar itself.
+// over as window.weft.overlay, and still places the selection and hover boxes.
 export function updateOverlay() {
   const S = ed.S;
   if (overlayRequest) { cancelAnimationFrame(overlayRequest); overlayRequest = 0; }
@@ -592,8 +624,19 @@ export function updateOverlay() {
     return { id, name: S.nodes[id].name, dim, vp, sel: isSel, occluded, x: r.x, y: r.y - 24, maxW };
   });
   const selEl = ed.sel && elOf(ed.sel);
-  // Several layers: the selection box goes around all of them (no resize handles), and each gets its own outline.
-  const multiRects = ed.multi.length ? ed.multi.flatMap((id) => { const el = elOf(id); return el ? [rectOnStage(el, stageRect)] : []; }) : [];
+  const measureOutline = (id: string) => {
+    const el = elOf(id);
+    if (!el) return null;
+    const rect = rectOnStage(el, stageRect);
+    const { w, h } = layoutSize(el);
+    return { rect, w, h };
+  };
+  // Several layers: each selected layer gets its own outline & size pill (no big outer union rectangle covering everything).
+  const multiItems = ed.multi.length ? ed.multi.flatMap((id) => { const m = measureOutline(id); return m ? [m] : []; }) : [];
+  const multiRects = multiItems.map((m) => m.rect);
+  const highlightItems = !ed.vectorEdit && ed.highlightIds.length
+    ? ed.highlightIds.flatMap((id) => { const m = measureOutline(id); return m ? [m] : []; })
+    : [];
   const unionOf = (rs: StageRect[]) => {
     const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y));
     return { x: x0, y: y0, w: Math.max(...rs.map((r) => r.x + r.w)) - x0, h: Math.max(...rs.map((r) => r.y + r.h)) - y0 };
@@ -601,53 +644,9 @@ export function updateOverlay() {
   const selRect = ed.vectorEdit ? null : (multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl, stageRect) : null);
   let selSizeText: string | null = null;
   if (multiRects.length) selSizeText = `${ed.multi.length} layers`;
-  else if (selEl) { const { w, h } = layoutSize(selEl); selSizeText = `${Math.round(w)} × ${Math.round(h)}`; }
+  else if (selEl) { const { w, h } = layoutSize(selEl); selSizeText = `${fmtDim(w)} × ${fmtDim(h)}`; }
 
   const selNode = nodeOf(ed.sel);
-  const onStage = selRect && selRect.x + selRect.w > 0 && selRect.x < stageW && selRect.y + selRect.h > 44 && selRect.y < stageH;
-  const isMultiCtx = multiRects.length >= 2;
-  const showCtx = Boolean(onStage && (selNode || isMultiCtx) && !ed.busy && !ed.editingId && !ed.vectorEdit && ed.tool === "select");
-  let ctx: OverlayCtx | null = null;
-  if (showCtx) {
-    const am = alignContextModel();
-    if (isMultiCtx) {
-      ctx = {
-        name: `${am.count} layers`,
-        preview: false,
-        canFlex: am.canWrapFlex,
-        isFlex: false,
-        isVector: false,
-        canFlatten: false,
-        canSplit: false,
-        canSaveIllus: false,
-        multiCount: am.count,
-        canAlign: am.canAlign,
-        canDistribute: am.canDistribute,
-        canTidy: am.canTidy,
-        canWrapFlex: am.canWrapFlex,
-        canBoolean: canBooleanSelection(),
-      };
-    } else if (selNode) {
-      const selEffDisplay = selNode.styles.display ?? effectiveClassStyles(selNode).display;
-      const isVector = Boolean(SVG_TAGS.has(selNode.tag) && findEditableVectorTarget(selNode.id));
-      ctx = {
-        name: selNode.name,
-        preview: Boolean(isArtboard(selNode.id)), // screens only; layers preview from the inspector header or P
-        canFlex: !VOID_TAGS.has(selNode.tag) && !SVG_TAGS.has(selNode.tag),
-        isFlex: selEffDisplay === "flex" || selEffDisplay === "inline-flex",
-        isVector,
-        canFlatten: isVector ? canFlattenSelection() : false,
-        canSplit: isVector ? canSplitSelection() : false,
-        canSaveIllus: canSaveIllustrationSelection(),
-        multiCount: 0,
-        canAlign: am.canAlign,
-        canDistribute: false,
-        canTidy: false,
-        canWrapFlex: false,
-        canBoolean: false,
-      };
-    }
-  }
   const activeWorking = [...ed.agentActive].filter((a) => a.mode !== "look").sort((a, b) => b.at - a.at);
   const abOfNode = (nid: string): string | null => {
     let cur = S.nodes[nid];
@@ -703,53 +702,38 @@ export function updateOverlay() {
   }
   const crumbs = { page: root.name || "Page 1", artboard: abNode ? abNode.name : (root.children.length ? "" : "Empty canvas"), badge, snapped };
 
-  const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
+  const cmtTargetEl = !ed.vectorEdit && ed.draftCommentNodeId ? elOf(ed.draftCommentNodeId) : null;
+  const hovEl = cmtTargetEl || (!ed.vectorEdit && ed.hoverId && (ed.tool === "comment" || ed.hoverId !== ed.sel) && elOf(ed.hoverId));
   const hovRect = hovEl ? rectOnStage(hovEl, stageRect) : null;
+  const parentEl = !ed.vectorEdit && !ed.multi.length && selNode && selNode.parentId && selNode.parentId !== S.rootId && !isArtboard(selNode.parentId) ? elOf(selNode.parentId) : null;
+  const parentRect = parentEl ? rectOnStage(parentEl, stageRect) : null;
   const commentPlan = measureCommentPins(stageRect, stageW, stageH);
   const guidesPlan = measureGuidesOverlay(stageRect);
 
   const selBoxEl = $("#sel-box");
   const selSizeEl = $("#sel-size");
-  const ctxBar = $("#ctx-bar");
   const selSizeStable = Boolean(selRect && selBoxEl.style.display === "block" && (selSizeText === null || selSizeEl.textContent === selSizeText));
   let sw = 72, sh = 19;
   if (selSizeStable) {
     sw = selSizeEl.offsetWidth || 72;
     sh = selSizeEl.offsetHeight || 19;
   }
-  const ctxSig = showCtx && ctx
-    ? `${ctx.name}\0${ctx.preview}\0${ctx.canFlex}\0${ctx.isFlex}\0${ctx.isVector}\0${ctx.canFlatten}\0${ctx.canSplit}\0${ctx.canSaveIllus}\0${ctx.multiCount}\0${ctx.canAlign}\0${ctx.canDistribute}\0${ctx.canTidy}\0${ctx.canWrapFlex}\0${ctx.canBoolean}`
-    : null;
-  const ctxBarStable = Boolean(ctxSig !== null && selRect && ctxBar.style.display === "flex" && ctxSig === lastCtxSig);
-  let bw = 260, bh = 30;
-  if (ctxBarStable) {
-    bw = ctxBar.offsetWidth || 260;
-    bh = ctxBar.offsetHeight || 30;
-  }
 
   // Phase 2: Commit DOM / Svelte mutations; only re-measure pills if their content or visibility changed.
-  window.weft.overlay = { labels, ctx, agents: { boxes, cursors, shimmers, ghost, dots }, crumbs };
+  window.weft.overlay = { labels, agents: { boxes, cursors, shimmers, ghost, dots }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
   syncEmptyOnboarding(Boolean(S.nodes[S.rootId].children.length === 0 && activeWorking.length > 0));
 
   placeBox(selBoxEl, selRect);
   selBoxEl.classList.toggle("multi", multiRects.length > 0);
+  selBoxEl.classList.toggle("dimmed", highlightItems.length > 0);
+  selBoxEl.classList.toggle("compact-h", Boolean(selRect && (selRect.w < 38 || selRect.h < 28)));
+  selBoxEl.classList.toggle("compact-v", Boolean(selRect && (selRect.h < 38 || selRect.w < 28)));
   if (selSizeText !== null && selSizeEl.textContent !== selSizeText) selSizeEl.textContent = selSizeText;
-  if (showCtx && selRect) {
-    if (ctxBar.style.display !== "flex") ctxBar.style.display = "flex";
-    lastCtxSig = ctxSig;
-  } else {
-    if (ctxBar.style.display !== "none") ctxBar.style.display = "none";
-    lastCtxSig = null;
-  }
 
   if (selRect && !selSizeStable) {
     sw = selSizeEl.offsetWidth || 72;
     sh = selSizeEl.offsetHeight || 19;
-  }
-  if (showCtx && selRect && !ctxBarStable) {
-    bw = ctxBar.offsetWidth || 260;
-    bh = ctxBar.offsetHeight || 30;
   }
 
   if (selRect) {
@@ -758,7 +742,7 @@ export function updateOverlay() {
     const clampedCx = maxCx >= minCx ? Math.max(minCx, Math.min(maxCx, cx)) : stageW / 2;
     const dx = Math.round(clampedCx - cx);
     const bx0 = clampedCx - sw / 2, bx1 = clampedCx + sw / 2;
-    const belowY0 = selRect.y + selRect.h + 8, belowY1 = belowY0 + sh;
+    const belowY0 = selRect.y + selRect.h + 6, belowY1 = belowY0 + sh;
     const hitsHud = belowY1 > stageH - 56;
     const hitsLabel = labels.some((l) => {
       const lw = l.sel || l.vp ? Math.max(l.maxW, 200) : l.maxW;
@@ -781,20 +765,17 @@ export function updateOverlay() {
     } else {
       selSizeEl.style.top = "100%";
       selSizeEl.style.bottom = "auto";
-      selSizeEl.style.transform = `translate(calc(-50% + ${dx}px), 8px)`;
+      selSizeEl.style.transform = `translate(calc(-50% + ${dx}px), 6px)`;
     }
   }
-  const outlines = $("#multi-boxes");
-  while (outlines.children.length > multiRects.length) outlines.lastChild?.remove();
-  while (outlines.children.length < multiRects.length) outlines.append(Object.assign(document.createElement("span"), { className: "multi-box" }));
-  multiRects.forEach((r, i) => placeBox((outlines.children[i] as HTMLElement), r));
-  if (showCtx && selRect) {
-    const abOffset = !isMultiCtx && isArtboard(ed.sel) ? 24 : 8;
-    ctxBar.style.left = `${Math.max(12, Math.min(Math.max(12, stageW - bw - 12), selRect.x))}px`;
-    ctxBar.style.top = `${Math.max(48, Math.min(Math.max(48, stageH - bh - 68), selRect.y - bh - abOffset))}px`;
-  }
+  syncOutlineBoxes($("#multi-boxes"), highlightItems.length > 0 ? [] : multiItems, stageW, stageH);
+  syncOutlineBoxes($("#highlight-boxes"), highlightItems, stageW, stageH);
   renderCommentPins(commentPlan);
-  placeBox($("#hover-box"), hovRect);
+  placeBox($("#parent-box"), parentRect);
+  const hoverBoxEl = $("#hover-box");
+  hoverBoxEl.classList.toggle("cmt-target", Boolean(cmtTargetEl) || (ed.tool === "comment" && Boolean(hovEl)));
+  placeBox(hoverBoxEl, hovRect);
+  if (!ed.busy) setDropIndicator(null, null);
   applyGuidesOverlay(guidesPlan);
   if (ed.vectorEdit) syncVectorEditFromDoc();
   else if (ed.tool === "pen" && isPenActive()) renderPenOverlay();
@@ -802,14 +783,14 @@ export function updateOverlay() {
 }
 
 export const ICONS = {
-  frame: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4.5 1v14M11.5 1v14M1 4.5h14M1 11.5h14"/></svg>`,
-  text: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4h9M8 4v8.5M6 12.5h4"/></svg>`,
+  frame: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5V2.5h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"/></svg>`,
+  text: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 12.5L4.8 4h.4l3 8.5M2.7 10h4.6M10 8.2c.5-.6 1.2-.9 2-.9 1.2 0 1.9.7 1.9 1.9v3.3M13.9 9.9h-2.1c-1.1 0-1.9.5-1.9 1.3s.7 1.3 1.7 1.3c1 0 1.8-.5 2.3-1.2"/></svg>`,
   row: `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M3 3v8M7 3v8M11 3v8"/></svg>`,
   col: `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M3 3h8M3 7h8M3 11h8"/></svg>`,
   box: `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="10" height="8" rx="1.5"/></svg>`,
   vec: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5 14 4v4.5c0 3.3-2.6 5.4-6 6.5-3.4-1.1-6-3.2-6-6.5V4z"/></svg>`,
-  img: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M2 12l4-4 3 3 2-2 3 3"/></svg>`,
-  component: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5 10.5 4 8 6.5 5.5 4zM8 9.5l2.5 2.5L8 14.5 5.5 12zM4 5.5 6.5 8 4 10.5 1.5 8zM12 5.5 14.5 8 12 10.5 9.5 8z"/></svg>`,
+  img: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H3.5A1.5 1.5 0 002 4.5v7A1.5 1.5 0 003.5 13h8A1.5 1.5 0 0013 11.5V7"/><path d="M2.5 11.5l3.2-3 2.3 2.2 2-1.8 2.5 2.4"/><path d="M12.5 1l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" stroke="none"/></svg>`,
+  component: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M8 5l3 3-3 3-3-3z"/></svg>`,
 };
 export function iconFor(n: Layer) {
   if (n.parentId === ed.S?.rootId) return ICONS.frame;

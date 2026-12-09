@@ -81,7 +81,7 @@
   {#each model.rows as r (r.id)}
     <div class="comp-row" class:cur={r.current} role="listitem" data-component={r.id} oncontextmenu={(e) => menu(e, r.id)}>
       <button type="button" class="comp-main" onclick={() => weft.selectInstances(r.id)} title={r.here.length ? "Select its instances on this page" : "No instances on this page"}>
-        <span class="ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5 10.5 4 8 6.5 5.5 4zM8 9.5l2.5 2.5L8 14.5 5.5 12zM4 5.5 6.5 8 4 10.5 1.5 8zM12 5.5 14.5 8 12 10.5 9.5 8z" /></svg></span>
+        <span class="ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1" /><path d="M8 5l3 3-3 3-3-3z" /></svg></span>
         <span class="txt"><span class="nm">{r.name}</span><span class="sub">{instancesLabel(r.instances.length, r.here.length)} · {weft.plural(r.layers, "layer")}</span></span>
       </button>
       <button type="button" class="icon-btn" data-comp-insert={r.id} disabled={!model.canInsert} onclick={() => weft.insertComponent(r.id)}
@@ -93,6 +93,6 @@
       </button>
     </div>
   {:else}
-    <div class="layers-empty-card"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#848a96" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.5 10.5 4 8 6.5 5.5 4zM8 9.5l2.5 2.5L8 14.5 5.5 12zM4 5.5 6.5 8 4 10.5 1.5 8zM12 5.5 14.5 8 12 10.5 9.5 8z" /></svg><strong>No components yet</strong><span>Select a layer and click Create component, or right-click it on the canvas. Each instance follows edits to the component.</span></div>
+    <div class="layers-empty-card"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#848a96" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1" /><path d="M8 5l3 3-3 3-3-3z" /></svg><strong>No components yet</strong><span>Select a layer and click Create component, or right-click it on the canvas. Each instance follows edits to the component.</span></div>
   {/each}
 </div>

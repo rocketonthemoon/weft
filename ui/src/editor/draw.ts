@@ -1,6 +1,6 @@
 // Drawing new layers with the Frame, Rectangle, Ellipse, Line and Text tools.
 import { ed } from "./state.ts";
-import { $, GRID, elOf, isArtboard, isDarkColor, snapInput, stage, world } from "./core.ts";
+import { $, GRID, elOf, isArtboard, isDarkStageBg, snapInput, stage, world } from "./core.ts";
 import { placeBox, render } from "./render.ts";
 import { createNode, setTool } from "./selection.ts";
 import { snapAngle45 } from "./vector/bezier.ts";
@@ -230,7 +230,7 @@ export function startCreate(e: PointerEvent) {
     const top = parentId === S.rootId;
     const count = S.nodes[S.rootId].children.length + 1;
     if (gestureTool === "text") {
-      const darkPage = isDarkColor(S.nodes[S.rootId].styles.backgroundColor);
+      const darkPage = isDarkStageBg(S.nodes[S.rootId].styles.backgroundColor);
       const styles = { ...pos, margin: 0, fontFamily: "'Geist', system-ui, sans-serif", fontSize: 16, color: top && darkPage ? "#e6e6e6" : "#0a0b0d", whiteSpace: "pre-wrap" };
       if (top) Object.assign(styles, { width: null, height: null, backgroundColor: null, overflow: null });
       return createNode({ parentId, tag: "p", name: "Text", text: "Text", styles }, { edit: true });

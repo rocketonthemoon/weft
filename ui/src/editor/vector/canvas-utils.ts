@@ -1,6 +1,6 @@
 // Canvas coordinate mapping, SVG overlay helpers, and atomic vector node creation.
 import { ed } from "../state.ts";
-import { $, api, elOf, GRID, isArtboard, isDarkColor, snapInput, stage, SVG_NS, world } from "../core.ts";
+import { $, api, elOf, GRID, isArtboard, isDarkColor, isDarkStageBg, snapInput, stage, SVG_NS, world } from "../core.ts";
 import type { Vec2 } from "./types.ts";
 
 /** Returns the #vector-overlay SVG element (mounted inside #overlay). */
@@ -29,14 +29,14 @@ export function clientToParent(clientX: number, clientY: number, parentId: strin
   const z = ed.view.z || 1;
   const board = S && parentId !== S.rootId ? elOf(parentId) : null;
   if (board) {
-    const br = board.getBoundingClientRect();
-    return { x: (clientX - br.left) / z, y: (clientY - br.top) / z };
+    const r = board.getBoundingClientRect();
+    return { x: (clientX - r.left) / z, y: (clientY - r.top) / z };
   }
   const sr = stage.getBoundingClientRect();
   return { x: (clientX - sr.left - ed.view.x) / z, y: (clientY - sr.top - ed.view.y) / z };
 }
 
-/** Converts local px inside `parentId` into #stage-relative px for #vector-overlay rendering. */
+/** Converts local px inside `parentId` to stage overlay CSS px. */
 export function parentToStage(pt: Vec2, parentId: string): Vec2 {
   const S = ed.S;
   const z = ed.view.z || 1;
@@ -44,7 +44,7 @@ export function parentToStage(pt: Vec2, parentId: string): Vec2 {
   if (board) {
     const br = board.getBoundingClientRect();
     const sr = stage.getBoundingClientRect();
-    return { x: (br.left - sr.left) + pt.x * z, y: (br.top - sr.top) + pt.y * z };
+    return { x: br.left - sr.left + pt.x * z, y: br.top - sr.top + pt.y * z };
   }
   return { x: ed.view.x + pt.x * z, y: ed.view.y + pt.y * z };
 }
@@ -58,17 +58,19 @@ export function snapCanvasCoord(v: number, bypassSnap = false): number {
 /** Picks high-contrast default stroke color for the target container surface. */
 export function defaultStrokeColor(parentId: string): string {
   const S = ed.S;
-  if (!S) return "#111318";
-  const parentBg = S.nodes[parentId]?.styles.backgroundColor || S.nodes[S.rootId]?.styles.backgroundColor;
-  return isDarkColor(parentBg) ? "#ffffff" : "#111318";
+  if (!S) return "#ffffff";
+  const ownBg = S.nodes[parentId]?.styles.backgroundColor;
+  if (ownBg && parentId !== S.rootId) return isDarkColor(ownBg) ? "#ffffff" : "#111318";
+  return isDarkStageBg(S.nodes[S.rootId]?.styles.backgroundColor) ? "#ffffff" : "#111318";
 }
 
 /** Picks Sketch-like default fill color for closed shapes and ellipses. */
 export function defaultShapeFill(parentId: string): string {
   const S = ed.S;
-  if (!S) return "#dde3e9";
-  const parentBg = S.nodes[parentId]?.styles.backgroundColor || S.nodes[S.rootId]?.styles.backgroundColor;
-  return isDarkColor(parentBg) ? "#2c313d" : "#dde3e9";
+  if (!S) return "#2c313d";
+  const ownBg = S.nodes[parentId]?.styles.backgroundColor;
+  if (ownBg && parentId !== S.rootId) return isDarkColor(ownBg) ? "#2c313d" : "#dde3e9";
+  return isDarkStageBg(S.nodes[S.rootId]?.styles.backgroundColor) ? "#2c313d" : "#dde3e9";
 }
 
 /** Helper to create an SVG overlay element with attributes in one call. */

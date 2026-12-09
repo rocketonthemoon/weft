@@ -587,4 +587,131 @@ test("ui cssfx: fills read from background layers and written back", async () =>
   assert.deepEqual(fx.convertFill({ kind: "solid", color: "#336699" }, "linear"), { kind: "linear", angle: 180, stops: [{ color: "#336699", pos: 0 }, { color: "rgba(51, 102, 153, 0)", pos: 100 }] });
   assert.deepEqual(fx.convertFill({ kind: "linear", angle: 30, stops: [{ color: "#111", pos: 0 }, { color: "#eee", pos: 100 }] }, "radial"), { kind: "radial", shape: "ellipse", stops: [{ color: "#111", pos: 0 }, { color: "#eee", pos: 100 }] });
   assert.deepEqual(fx.convertFill({ kind: "radial", shape: "circle", stops: [{ color: "#111", pos: 0 }, { color: "#eee", pos: 100 }] }, "solid"), { kind: "solid", color: "#111" });
+
+  // Paper-style fill helpers: reverse, distribute, var refs, interpolation, image URL formatting, color detection.
+  assert.deepEqual(fx.reverseStops([{ color: "#000", pos: 0 }, { color: "#444", pos: 30 }, { color: "#fff", pos: 100 }]), [
+    { color: "#fff", pos: 0 },
+    { color: "#444", pos: 70 },
+    { color: "#000", pos: 100 },
+  ]);
+  assert.deepEqual(fx.distributeStops([{ color: "#a", pos: 90 }, { color: "#b", pos: 10 }, { color: "#c", pos: 25 }]), [
+    { color: "#b", pos: 0 },
+    { color: "#c", pos: 50 },
+    { color: "#a", pos: 100 },
+  ]);
+  assert.deepEqual(fx.cssVarRef("var(--void)"), { name: "--void", fallback: "" });
+  assert.deepEqual(fx.cssVarRef("var(--brand, #2f5fe0)"), { name: "--brand", fallback: "#2f5fe0" });
+  assert.equal(fx.cssVarRef("#111111"), null);
+  assert.equal(fx.interpolateStopColor([{ color: "#000000", pos: 0 }, { color: "#ffffff", pos: 100 }], 50, (v) => v), "#808080");
+  assert.equal(fx.extractImageUrl('url("/assets/pic.png")'), "/assets/pic.png");
+  assert.equal(fx.formatImageCss("/assets/pic.png"), 'url("/assets/pic.png")');
+  assert.equal(fx.formatImageCss("url(/x.png)"), "url(/x.png)");
+  assert.equal(fx.isColorValue("#ff0000", (v) => v), true);
+  assert.equal(fx.isColorValue("16px", (v) => v), false);
+});
+
+
+test("ui desktop: detects Wails desktop and macOS unified-titlebar mode", async () => {
+  const { isDesktop, isMacDesktop } = await import("../ui/src/lib/desktop.ts");
+  assert.equal(isDesktop({ location: { hostname: "localhost" } }), false);
+  assert.equal(isDesktop({ location: { hostname: "wails" } }), true);
+  assert.equal(isDesktop({ runtime: {} }), true);
+  assert.equal(
+    isMacDesktop({ location: { hostname: "localhost" } }, { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" }),
+    false,
+    "standard macOS browsers should not reserve desktop traffic-light inset",
+  );
+  assert.equal(
+    isMacDesktop({ location: { hostname: "wails" } }, { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" }),
+    true,
+  );
+  assert.equal(
+    isMacDesktop({ location: { hostname: "wails.localhost" } }, { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" }),
+    false,
+  );
+});
+
+test("ui selnav: LCA deep-selection navigation & flow drag drop calculation", async () => {
+  const sn = await import("../ui/src/lib/selnav.ts");
+  // Tree: root -> ab -> grid -> [row1 -> [card1 -> title1, card2 -> title2], row2 -> [card3 -> title3]]
+  const nodes = {
+    root: { id: "root", parentId: null },
+    ab: { id: "ab", parentId: "root" },
+    grid: { id: "grid", parentId: "ab" },
+    row1: { id: "row1", parentId: "grid" },
+    card1: { id: "card1", parentId: "row1" },
+    title1: { id: "title1", parentId: "card1" },
+    card2: { id: "card2", parentId: "row1" },
+    title2: { id: "title2", parentId: "card2" },
+    row2: { id: "row2", parentId: "grid" },
+    card3: { id: "card3", parentId: "row2" },
+    title3: { id: "title3", parentId: "card3" },
+  };
+  assert.equal(sn.pickTargetNode("title1", null, nodes, "root"), "grid", "no selection picks artboard direct child");
+  assert.equal(sn.pickTargetNode("title1", "ab", nodes, "root"), "grid", "clicking inside selected artboard enters top child");
+  assert.equal(sn.pickTargetNode("title1", "card1", nodes, "root"), "card1", "clicking inside selected layer keeps selection");
+  assert.equal(sn.pickTargetNode("title2", "card1", nodes, "root"), "card2", "cousin click in same row selects sibling card directly");
+  assert.equal(sn.pickTargetNode("title2", "title1", nodes, "root"), "card2", "deep leaf in card1 clicking card2 selects card2 (LCA=row1)");
+  assert.equal(sn.pickTargetNode("title3", "title1", nodes, "root"), "row2", "clicking row2 while in row1 stays at row depth (LCA=grid)");
+  assert.equal(sn.pickTargetNode("grid", "title1", nodes, "root"), "grid", "clicking exposed padding of ancestor selects that ancestor");
+
+  // Flow drop calculation in horizontal row with an absolute badge among children
+  const rowDrop = sn.computeFlowDropTarget({
+    dragId: "c2",
+    parentChildren: ["abs1", "c1", "c2", "c3"],
+    flowSiblings: [
+      { id: "c1", rect: { x: 10, y: 10, w: 80, h: 40 } },
+      { id: "c3", rect: { x: 190, y: 10, w: 80, h: 40 } },
+    ],
+    pointer: { x: 20, y: 30 },
+    direction: "row",
+    parentRect: { x: 0, y: 0, w: 300, h: 60 },
+  });
+  assert.equal(rowDrop.index, 1, "inserting before c1 preserves preceding absolute child abs1");
+  assert.ok(rowDrop.line.w === 3 && rowDrop.line.h >= 40, "row indicator is a vertical bar");
+
+  // Wrapped 2x2 grid drop onto second band
+  const wrapDrop = sn.computeFlowDropTarget({
+    dragId: "c1",
+    parentChildren: ["c1", "c2", "c3", "c4"],
+    flowSiblings: [
+      { id: "c2", rect: { x: 110, y: 10, w: 80, h: 40 } },
+      { id: "c3", rect: { x: 10, y: 60, w: 80, h: 40 } },
+      { id: "c4", rect: { x: 110, y: 60, w: 80, h: 40 } },
+    ],
+    pointer: { x: 165, y: 80 },
+    direction: "row",
+    wrap: true,
+    parentRect: { x: 0, y: 0, w: 220, h: 120 },
+  });
+  assert.equal(wrapDrop.index, 3, "drops after c4 on second visual row");
+});
+
+test("ui layoutfx: resizeFlexOverrides clears flex growth/shrink and class styles per axis", async () => {
+  const lx = await import("../ui/src/lib/layoutfx.ts");
+  assert.deepEqual(
+    lx.resizeFlexOverrides("width", { flex: "1 1 0px" }, {}, "flex-row"),
+    { flex: null, flexShrink: 0 },
+    "main-axis resize clears own flex fill and prevents flex-shrink",
+  );
+  assert.deepEqual(
+    lx.resizeFlexOverrides("width", {}, { flex: "1 1 0%" }, "flex-row"),
+    { flex: "0 0 auto" },
+    "main-axis resize overrides shared class flex fill",
+  );
+  assert.deepEqual(
+    lx.resizeFlexOverrides("height", { flex: "1 1 0px", alignSelf: "stretch" }, {}, "flex-row"),
+    { alignSelf: null },
+    "cross-axis resize leaves main-axis flex untouched while clearing stretch",
+  );
+  assert.deepEqual(
+    lx.resizeFlexOverrides("height", {}, { alignSelf: "stretch" }, "flex-row"),
+    { alignSelf: "flex-start" },
+    "cross-axis resize overrides inherited class stretch",
+  );
+  assert.deepEqual(
+    lx.resizeFlexOverrides("width", { width: "100px" }, {}, "other"),
+    {},
+    "non-flex parent needs no flex overrides",
+  );
 });

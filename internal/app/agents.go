@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/presence"
 	"github.com/rocketonthemoon/weft/internal/types"
 )
 
@@ -25,12 +26,22 @@ type agentPageKey struct {
 	project string
 }
 
+type anonymousClient struct {
+	key             string
+	name            string
+	claimedByHeader bool
+}
+
 type agentProjects struct {
-	mu         sync.Mutex
-	byKey      map[string]string
-	order      []string
-	pagesByKey map[agentPageKey]string
-	pageOrder  []agentPageKey
+	mu          sync.Mutex
+	byKey       map[string]string
+	order       []string
+	pagesByKey  map[agentPageKey]string
+	pageOrder   []agentPageKey
+	identities  map[string]presence.AgentSession
+	idOrder     []string
+	anonByUA    map[string]anonymousClient
+	anonUAOrder []string
 }
 
 type agentKeyCtx struct{}
@@ -165,6 +176,125 @@ func (p *Project) PageMismatch(ctx context.Context, targetPageID string) (uiPage
 	return s.RootID, uiPageName, targetPageName, true
 }
 
+// AgentIdentity returns the workspace-level remembered AgentSession for key, if any.
+func (a *App) AgentIdentity(key string) (presence.AgentSession, bool) {
+	if key == "" {
+		return presence.AgentSession{}, false
+	}
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	if a.agents.identities == nil {
+		return presence.AgentSession{}, false
+	}
+	s, ok := a.agents.identities[key]
+	return s, ok
+}
+
+// SetAgentIdentity records or refreshes the workspace-level AgentSession for key.
+func (a *App) SetAgentIdentity(key string, sess presence.AgentSession) {
+	if key == "" || sess.ID == "" {
+		return
+	}
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	if a.agents.identities == nil {
+		a.agents.identities = map[string]presence.AgentSession{}
+	}
+	if cur, ok := a.agents.identities[key]; ok {
+		if (sess.Name == "" || sess.Name == "Agent") && cur.Name != "" && cur.Name != "Agent" {
+			sess.Name = cur.Name
+		}
+		a.agents.idOrder = slices.DeleteFunc(a.agents.idOrder, func(k string) bool { return k == key })
+	}
+	a.agents.identities[key] = sess
+	a.agents.idOrder = append(a.agents.idOrder, key)
+	for len(a.agents.idOrder) > maxAgentProjects {
+		delete(a.agents.identities, a.agents.idOrder[0])
+		a.agents.idOrder = a.agents.idOrder[1:]
+	}
+}
+
+// AgentIdentities returns a snapshot of all workspace-level agent identities.
+func (a *App) AgentIdentities() []presence.AgentSession {
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	out := make([]presence.AgentSession, 0, len(a.agents.identities))
+	for _, s := range a.agents.identities {
+		out = append(out, s)
+	}
+	return out
+}
+
+// ForgetAgentIdentity removes the workspace-level identity whose ID is id.
+func (a *App) ForgetAgentIdentity(id string) bool {
+	if id == "" {
+		return false
+	}
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	for k, s := range a.agents.identities {
+		if s.ID == id {
+			delete(a.agents.identities, k)
+			a.agents.idOrder = slices.DeleteFunc(a.agents.idOrder, func(x string) bool { return x == k })
+			return true
+		}
+	}
+	return false
+}
+
+// RememberAnonymousClient stores the issued session key and clientInfo name from an un-sessioned
+// initialize request keyed by User-Agent (or "mcp-default"), so stateless HTTP clients that ignore
+// Mcp-Session-Id on follow-up requests stay bound to their initialized identity.
+func (a *App) RememberAnonymousClient(uaKey, issuedKey, name string) {
+	if uaKey == "" || issuedKey == "" {
+		return
+	}
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	if a.agents.anonByUA == nil {
+		a.agents.anonByUA = map[string]anonymousClient{}
+	}
+	if _, ok := a.agents.anonByUA[uaKey]; ok {
+		a.agents.anonUAOrder = slices.DeleteFunc(a.agents.anonUAOrder, func(k string) bool { return k == uaKey })
+	}
+	a.agents.anonByUA[uaKey] = anonymousClient{key: issuedKey, name: name}
+	a.agents.anonUAOrder = append(a.agents.anonUAOrder, uaKey)
+	for len(a.agents.anonUAOrder) > maxAgentProjects {
+		delete(a.agents.anonByUA, a.agents.anonUAOrder[0])
+		a.agents.anonUAOrder = a.agents.anonUAOrder[1:]
+	}
+}
+
+// MarkAnonymousClientClaimed marks any un-sessioned UA cache entry matching sessionKey as claimed
+// by a compliant client that echoes Mcp-Session-Id, preventing a different anonymous client from reusing it.
+func (a *App) MarkAnonymousClientClaimed(sessionKey string) {
+	if sessionKey == "" {
+		return
+	}
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	for ua, entry := range a.agents.anonByUA {
+		if entry.key == sessionKey {
+			entry.claimedByHeader = true
+			a.agents.anonByUA[ua] = entry
+		}
+	}
+}
+
+// ResolveAnonymousClient returns the unclaimed issued key and client name for uaKey, if any.
+func (a *App) ResolveAnonymousClient(uaKey string) (key, name string, ok bool) {
+	if uaKey == "" {
+		return "", "", false
+	}
+	a.agents.mu.Lock()
+	defer a.agents.mu.Unlock()
+	entry, exists := a.agents.anonByUA[uaKey]
+	if !exists || entry.claimedByHeader || entry.key == "" {
+		return "", "", false
+	}
+	return entry.key, entry.name, true
+}
+
 // AgentProject returns the project agent key works in: the one it last opened, if it still exists, else the
 // active project.
 func (a *App) AgentProject(key string) string {
@@ -224,10 +354,21 @@ func (a *App) OpenProjectFor(ctx context.Context, id, source string) (*types.Doc
 	a.setAgentProject(key, id)
 	ev := AgentOpenEvent{ProjectID: id}
 	cur := a.ProjectFrom(ctx)
+	ident, hasIdent := a.AgentIdentity(key)
 	if cur != nil {
 		if s := cur.Presence.AgentByKey(key); s != nil {
-			ev.AgentID, ev.AgentName, ev.Color = s.ID, s.Name, s.Color
+			live := *s
+			if hasIdent && (live.Name == "" || live.Name == "Agent") && ident.Name != "" && ident.Name != "Agent" {
+				live.Name = ident.Name
+			}
+			ident = live
+			hasIdent = true
 		}
+	}
+	if hasIdent {
+		a.SetAgentIdentity(key, ident)
+		p.Presence.SeedSession(key, ident)
+		ev.AgentID, ev.AgentName, ev.Color = ident.ID, ident.Name, ident.Color
 	}
 	a.SSE.SendEvent("agent-project", ev)
 	// It left the project it was in: it no longer shows as working there.

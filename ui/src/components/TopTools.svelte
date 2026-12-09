@@ -1,9 +1,8 @@
 <script lang="ts">
   // The top bar's tools, as in Sketch: rounded groups of icon buttons above the canvas. Insert (a drawing tool or an
-  // image), auto layout, the vector tools (edit, flatten, split, swap fill and stroke), layer order and flips. Booleans
-  // are in the context bar over a multi-selection (and the command palette).
-  // Each button runs the same action as the context bar, shortcut or inspector (weft.ctxAction), and is enabled only when
-  // the selection allows it (weft.toolbarModel). When the canvas is too narrow for every button, the vector and
+  // image), auto layout, the vector tools (edit, flatten, split, swap fill and stroke), boolean ops, layer order and flips.
+  // Each button runs an editor action (weft.ctxAction), and is enabled only when
+  // the selection allows it (weft.toolbarModel). When the canvas is too narrow for every button, the vector, boolean and
   // arrange groups fold into one menu each. Hovering or focusing a button shows its name and shortcut.
   import { flushSync, onMount, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.ts";
@@ -20,12 +19,18 @@
   const act = (a: string) => () => weft.ctxAction(a);
   const item = (id: string, label: string, key: string, on: (m: Model) => boolean, run = act(id)): Item => ({ id, label, key, on, run });
   const GROUPS: Group[] = [
-    { id: "layout", label: "Layout", items: [item("auto-layout", "Auto layout", "Shift A", (m) => m.hasSel && (!m.multi || m.canWrapFlex), () => weft.ctxAction(m.multi ? "wrap-flex" : "flex"))] },
+    { id: "layout", label: "Layout", items: [item("auto-layout", "Auto layout", "Shift A", (m) => (m.multi ? m.canWrapFlex : m.canFlex), () => weft.ctxAction(m.multi ? "wrap-flex" : "flex"))] },
     { id: "vector", label: "Vector", items: [
       item("vec-edit", "Edit points", "Enter", (m) => m.isVector),
       item("vec-flatten", "Flatten", "", (m) => m.canFlatten),
       item("vec-split", "Split into shapes", "", (m) => m.canSplit),
       item("vec-swap", "Swap fill and stroke", "Shift X", (m) => m.isVector),
+    ] },
+    { id: "boolean", label: "Boolean", items: [
+      item("bool-union", "Union selection", "", (m) => m.canBoolean),
+      item("bool-subtract", "Subtract selection", "", (m) => m.canBoolean),
+      item("bool-intersect", "Intersect selection", "", (m) => m.canBoolean),
+      item("bool-difference", "Difference selection", "", (m) => m.canBoolean),
     ] },
     { id: "arrange", label: "Arrange", items: [
       item("forward", "Bring forward", "Ctrl ]", (m) => m.canForward),
@@ -35,16 +40,16 @@
     ] },
   ];
   // Groups that fold into a menu when there isn't room; the arrange group splits into order and flip when there is.
-  const FOLDS = new Set(["vector", "arrange"]);
+  const FOLDS = new Set(["vector", "boolean", "arrange"]);
   const INSERT = [
-    ["frame", "Frame", "F", "M4.5 1v14M11.5 1v14M1 4.5h14M1 11.5h14"],
-    ["rect", "Rectangle", "R", "M3.5 2.5h9a1 1 0 011 1v9a1 1 0 01-1 1h-9a1 1 0 01-1-1v-9a1 1 0 011-1z"],
+    ["frame", "Frame", "F", "M2.5 5.5V2.5h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"],
+    ["rect", "Rectangle", "R", "M3.2 2.5h9.6a.7.7 0 01.7.7v9.6a.7.7 0 01-.7.7H3.2a.7.7 0 01-.7-.7V3.2a.7.7 0 01.7-.7z"],
     ["ellipse", "Ellipse", "O", "M8 2.5a5.5 5.5 0 110 11 5.5 5.5 0 010-11z"],
     ["line", "Line", "L", "M3 13L13 3"],
-    ["pen", "Pen", "P", "M12.5 2L14 3.5 9.5 11 3.5 12.5 5 6.5 12.5 2zM3.5 12.5L7.5 8.5"],
+    ["pen", "Pen", "P", "M3 3C6.8 3.5 9.8 5.2 11.5 8.8L8.8 11.5C5.2 9.8 3.5 6.8 3 3ZM3 3L6.8 6.8M9.2 11.9l2.7-2.7 1.2 1.2-2.7 2.7zM8.6 7.6a1 1 0 11-2 0 1 1 0 012 0z"],
     ["pencil", "Pencil", "B", "M10.8 2.8a1.5 1.5 0 012.1 2.1L5.6 12.2l-3.1.8.8-3.1zM9.5 4.1l2.4 2.4"],
     ["calligraphy", "Brush stroke", "Shift B", "M13 2.5L14.5 4l-6 6c-.6.6-1.4.8-2.2.7l-2.3.8.8-2.3c-.1-.8.1-1.6.7-2.2l6-6zM3.5 13c1.8 0 3-.7 3.5-1.5"],
-    ["text", "Text", "T", "M3 3.5h10M8 3.5v9.5M6 13h4"],
+    ["text", "Text", "T", "M1.8 12.5L4.8 4h.4l3 8.5M2.7 10h4.6M10 8.2c.5-.6 1.2-.9 2-.9 1.2 0 1.9.7 1.9 1.9v3.3M13.9 9.9h-2.1c-1.1 0-1.9.5-1.9 1.3s.7 1.3 1.7 1.3c1 0 1.8-.5 2.3-1.2"],
   ] as const;
 
   // Fold when the row of every button is wider than the bar. The full width is measured while unfolded, so the bar
@@ -75,6 +80,12 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menu = { id, left: Math.round(r.left), top: Math.round(r.bottom + 6) };
     await tick();
+    if (menuEl && menu?.id === id) {
+      const mr = menuEl.getBoundingClientRect();
+      const left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - Math.ceil(mr.width) - 8));
+      const top = Math.max(8, Math.min(Math.round(r.bottom + 6), window.innerHeight - Math.ceil(mr.height) - 8));
+      if (left !== menu.left || top !== menu.top) menu = { id, left, top };
+    }
     if (e.detail === 0) menuEl?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }
   function closeMenu(refocus = false) {
@@ -120,7 +131,7 @@
   const tipFocus = (e: FocusEvent) => { const b = e.target as HTMLElement; if (b.matches?.(".tt:focus-visible")) showTip(b, true); };
 </script>
 
-<svelte:window onpointerdown={outside} onkeydowncapture={esc} onscroll={hideTip} />
+<svelte:window onpointerdown={outside} onkeydowncapture={esc} onscroll={hideTip} onresize={() => { hideTip(); closeMenu(); }} />
 
 {#snippet icon(id: string)}
   <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -130,6 +141,10 @@
     {:else if id === "vec-flatten"}<path d="M3.5 5.5h8l3 3v6h-11z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M11.5 5.5v3h3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
     {:else if id === "vec-split"}<rect x="2.75" y="5" width="6" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" /><rect x="11.25" y="5" width="6" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" />
     {:else if id === "vec-swap"}<path d="M4 7.5h10.5L12 5M16 12.5H5.5L8 15" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+    {:else if id === "bool-union" || id === "boolean"}<path d="M3.5 3.5h8.5v3.5h4.5v9.5H8V13H3.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+    {:else if id === "bool-subtract"}<rect x="3.5" y="3.5" width="9.5" height="9.5" rx="1.2" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.35" /><rect x="8" y="8" width="8.5" height="8.5" rx="1.2" fill="var(--panel)" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.5" />
+    {:else if id === "bool-intersect"}<rect x="3.5" y="3.5" width="9.5" height="9.5" rx="1.2" stroke="currentColor" stroke-width="1.2" stroke-opacity=".45" /><rect x="7" y="7" width="9.5" height="9.5" rx="1.2" stroke="currentColor" stroke-width="1.2" stroke-opacity=".45" /><rect x="7" y="7" width="6" height="6" fill="currentColor" fill-opacity=".3" stroke="currentColor" stroke-width="1.35" />
+    {:else if id === "bool-difference"}<path d="M3.5 3.5h9.5v3.5h3.5v9.5H7V13H3.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.35" /><rect x="7" y="7" width="6" height="6" fill="var(--panel)" stroke="currentColor" stroke-width="1.2" />
     {:else if id === "forward" || id === "arrange"}<rect x="3.5" y="7.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3" opacity=".5" /><rect x="7.5" y="3.5" width="9" height="9" rx="1.5" fill="var(--panel)" stroke="currentColor" stroke-width="1.4" /><rect x="7.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" fill-opacity=".22" />
     {:else if id === "backward"}<rect x="7.5" y="3.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3" opacity=".5" /><rect x="3.5" y="7.5" width="9" height="9" rx="1.5" fill="var(--panel)" stroke="currentColor" stroke-width="1.4" /><rect x="3.5" y="7.5" width="9" height="9" rx="1.5" fill="currentColor" fill-opacity=".22" />
     {:else if id === "flip-h"}<path d="M10 3v14" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.6 1.6" /><path d="M8 5.5L3 14.5h5zM12 5.5l5 9h-5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M12 5.5l5 9h-5z" fill="currentColor" fill-opacity=".22" />
@@ -173,11 +188,11 @@
       {/each}
       <div class="sep"></div>
       <button type="button" role="menuitem" data-insert="image" onclick={() => pick(() => void weft.insertImage())}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" /><circle cx="5.75" cy="6.5" r="1.25" fill="currentColor" /><path d="M2.5 11.5l3.5-3 3 2.5 2-1.5 2.5 2" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 3H3.5A1.5 1.5 0 002 4.5v7A1.5 1.5 0 003.5 13h8A1.5 1.5 0 0013 11.5V7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /><path d="M2.5 11.5l3.2-3 2.3 2.2 2-1.8 2.5 2.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /><path d="M12.5 1l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" /></svg>
         <span>Image…</span>
       </button>
       <button type="button" role="menuitem" data-insert="trace-svg" onclick={() => pick(() => weft.traceImageToSvg("color"))}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.5 2.5l2 2-6.2 6.2c-.6.6-1.4.8-2.3.7l-2.2.8.8-2.2c-.1-.9.1-1.7.7-2.3L11.5 2.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.7 3.5h4.3M12.5 7v4.3M4.7 12.5h6.6M3.5 4.7v6.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="3.5" cy="3.5" r="1.2" stroke="currentColor" stroke-width="1.2" /><circle cx="3.5" cy="12.5" r="1.2" stroke="currentColor" stroke-width="1.2" /><circle cx="12.5" cy="12.5" r="1.2" stroke="currentColor" stroke-width="1.2" /><path d="M12.5 1l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" /></svg>
         <span>Trace image to SVG…</span>
       </button>
     {:else}

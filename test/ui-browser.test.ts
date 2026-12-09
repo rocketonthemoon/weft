@@ -280,7 +280,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     tick();
   })`);
 
-  // 1. Light Precision CSS tokens + SVG logo favicon
+  // 1. Dark Mode CSS tokens + SVG logo favicon
   const theme = await cdp.evalJs(`(() => {
     const cs = getComputedStyle(document.documentElement);
     return {
@@ -294,12 +294,12 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
       hudVisible: getComputedStyle(document.getElementById("stage-hud")).display !== "none"
     };
   })()`);
-  assert.equal(theme.panel, "#ffffff");
+  assert.equal(theme.panel, "#1b1b1f");
   assert.equal(theme.accent, "#3b66f5", "selection blue is the focus accent");
   assert.equal(theme.agent, "#d96b43", "agent orange");
   assert.match(theme.title, /weft$/);
   assert.equal(theme.favicon, "/favicon.svg");
-  assert.equal(theme.stage, "#f1f4f8");
+  assert.equal(theme.stage, "#141417");
   assert.equal(theme.hasFavicon, true);
   assert.equal(theme.hudVisible, true);
 
@@ -323,18 +323,18 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.match(cmdkResult, /Studio Landing · button/);
   await sleep(250);
 
-  // 3. Selection -> Context Bar, Right Inspector Header + Footer + Collapsed CSS JSON + Live MCP badge + RGB hex conversion
+  // 3. Selection -> Top toolbar, Right Inspector Header + Footer + Collapsed CSS JSON + Live MCP badge + RGB hex conversion
   const selCheck = await cdp.evalJs(`(() => {
-    const ctx = document.getElementById("ctx-bar");
     const rh = document.getElementById("right-head");
     const foot = document.getElementById("inspector-foot");
     const cssJson = document.getElementById("css-json");
     const colorInput = document.querySelector('#inspector [data-section="node-fill"] .swatch input[type="color"]');
     const mcpBadge = rh.querySelector(".mcp-badge");
+    const autoLayoutBtn = document.querySelector('#top-tools [data-top-tool="auto-layout"]');
     return {
-      ctxDisplay: getComputedStyle(ctx).display,
-      ctxName: document.getElementById("ctx-name").textContent,
-      ctxFlexHidden: document.getElementById("ctx-flex").hidden,
+      ctxBarAbsent: document.getElementById("ctx-bar") === null,
+      rightName: rh.querySelector(".right-title")?.textContent,
+      autoLayoutEnabled: Boolean(autoLayoutBtn && !autoLayoutBtn.disabled),
       rightKind: rh.querySelector(".right-id")?.dataset.kind,
       hasMcpBadge: Boolean(mcpBadge),
       footHidden: foot.hidden,
@@ -342,9 +342,9 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
       pickedHex: colorInput?.value
     };
   })()`);
-  assert.equal(selCheck.ctxDisplay, "flex");
-  assert.equal(selCheck.ctxName, "Deep Target Label");
-  assert.equal(selCheck.ctxFlexHidden, false);
+  assert.equal(selCheck.ctxBarAbsent, true);
+  assert.equal(selCheck.rightName, "Deep Target Label");
+  assert.equal(selCheck.autoLayoutEnabled, true);
   assert.equal(selCheck.rightKind, "layer");
   assert.equal(selCheck.hasMcpBadge, true);
   assert.equal(selCheck.footHidden, true, "copy actions moved to the context bar and Export menu");
@@ -360,31 +360,30 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   await cdp.evalJs(`document.querySelector('[data-action="toggle-css-json"]').click()`);
   assert.equal(await cdp.evalJs(`Boolean(document.getElementById("css-json"))`), true);
 
-  // Select tall Studio Landing artboard and pan slightly off-top -> ctx-bar stays clamped visible
+  // Select tall Studio Landing artboard and pan slightly off-top -> no floating canvas bar blocks content; preview stays in topbar/header
   await cdp.evalJs(`(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
     const inp = document.getElementById("cmdk-input");
-    inp.value = "Studio Landing Artboard";
+    inp.value = "Studio Landing";
     inp.dispatchEvent(new Event("input", { bubbles: true }));
-    document.querySelector("#cmdk-list .cmdk-item")?.click();
+    const abItem = [...document.querySelectorAll("#cmdk-list .cmdk-item")].find((el) => el.textContent?.includes("Artboard"));
+    abItem?.click();
   })()`);
   await sleep(150);
-  const clampedCtx = await cdp.evalJs(`(() => {
+  const abPanCheck = await cdp.evalJs(`(() => {
     const st = document.getElementById("stage");
     st.dispatchEvent(new WheelEvent("wheel", { deltaY: 220, cancelable: true }));
-    const ctx = document.getElementById("ctx-bar");
-    const r = ctx.getBoundingClientRect();
-    const sr = st.getBoundingClientRect();
     return {
-      display: getComputedStyle(ctx).display,
-      topRel: Math.round(r.top - sr.top),
-      bottomRel: Math.round(sr.bottom - r.bottom),
+      ctxBarAbsent: document.getElementById("ctx-bar") === null,
+      rightKind: document.querySelector("#right-head .right-id")?.dataset.kind,
+      topPreview: Boolean(document.getElementById("top-preview-btn")),
     };
   })()`);
-  assert.equal(clampedCtx.display, "flex");
-  assert.ok(clampedCtx.topRel >= 47, `Expected ctx-bar top >= 48, got ${clampedCtx.topRel}`);
+  assert.equal(abPanCheck.ctxBarAbsent, true);
+  assert.equal(abPanCheck.rightKind, "artboard");
+  assert.equal(abPanCheck.topPreview, true);
 
-  // Selecting Hero Image via Cmd+K hides + Flex button & shows empty fill swatch
+  // Selecting Hero Image via Cmd+K disables Auto layout tool & shows empty fill swatch
   await cdp.evalJs(`(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
     const inp = document.getElementById("cmdk-input");
@@ -394,25 +393,39 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   })()`);
   await sleep(150);
   const imgCheck = await cdp.evalJs(`({
-    ctxFlexHidden: document.getElementById("ctx-flex").hidden,
+    autoLayoutDisabled: document.querySelector('#top-tools [data-top-tool="auto-layout"]')?.disabled,
     emptySwatch: Boolean(document.querySelector('#inspector [data-section="node-fill"] [data-fx-add="fill"]')) && !document.querySelector('#inspector [data-section="node-fill"] .fx-item')
   })`);
-  assert.equal(imgCheck.ctxFlexHidden, true);
+  assert.equal(imgCheck.autoLayoutDisabled, true);
   assert.equal(imgCheck.emptySwatch, true);
 
-  // 4. Bottom canvas bar and the tool rail (both stay when the UI is hidden): Snap toggle + Hide UI + Show UI
+  // 4. Bottom canvas bar, tool rail, and top-left collapsed pill (HUD has no Hide/Show UI button)
   await cdp.evalJs(`document.getElementById("snap-btn").click()`);
   assert.equal(await cdp.evalJs(`document.getElementById("snap-btn").classList.contains("snap-on")`), true);
 
-  await cdp.evalJs(`document.getElementById("hud-hide-ui").click()`);
+  await cdp.evalJs(`document.getElementById("hide-ui").click()`);
   await sleep(60);
   assert.deepEqual(await cdp.evalJs(`({
     hidden: document.getElementById("app").classList.contains("ui-hidden"),
     hudDisplay: getComputedStyle(document.getElementById("stage-hud")).display,
     railShown: document.getElementById("rail").getBoundingClientRect().width > 30 && getComputedStyle(document.getElementById("rail")).flexDirection === "column",
-    hudToggle: document.getElementById("hud-hide-ui").textContent,
-    showUiDisplay: getComputedStyle(document.getElementById("show-ui")).display
-  })`), { hidden: true, hudDisplay: "flex", railShown: true, hudToggle: "Show UI", showUiDisplay: "flex" });
+    hasHudHideBtn: Boolean(document.getElementById("hud-hide-ui")),
+    collapsedPillDisplay: getComputedStyle(document.getElementById("collapsed-ui")).display,
+    collapsedProject: document.getElementById("collapsed-project-name").textContent,
+    collapsedPage: document.getElementById("collapsed-page-name").textContent,
+    rightShownWithSel: getComputedStyle(document.getElementById("right")).visibility === "visible" && document.getElementById("right").getBoundingClientRect().width > 200,
+    showUiVisible: getComputedStyle(document.getElementById("show-ui")).display !== "none"
+  })`), {
+    hidden: true,
+    hudDisplay: "flex",
+    railShown: true,
+    hasHudHideBtn: false,
+    collapsedPillDisplay: "flex",
+    collapsedProject: "Untitled",
+    collapsedPage: "Page 1",
+    rightShownWithSel: true,
+    showUiVisible: true
+  });
 
   await cdp.evalJs(`document.getElementById("show-ui").click()`);
   await sleep(60);
@@ -478,13 +491,16 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     ds.value = "Second";
     ds.dispatchEvent(new Event("input", { bubbles: true }));
     const cards = document.querySelectorAll(".dash-card");
-    const thumbBg = cards[0]?.querySelector(".dash-thumb")?.style.background;
+    const thumb = cards[0]?.querySelector(".dash-thumb");
+    const thumbBg = thumb ? getComputedStyle(thumb).backgroundColor : "";
+    const thumbDark = Boolean(thumb?.classList.contains("dark"));
     ds.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    return { countWhileFiltered: cards.length, clearedValue: ds.value, thumbBg };
+    return { countWhileFiltered: cards.length, clearedValue: ds.value, thumbBg, thumbDark };
   })()`);
   assert.equal(bgStyle.countWhileFiltered, 1);
   assert.equal(bgStyle.clearedValue, "");
-  assert.match(bgStyle.thumbBg, /238,\s*242,\s*246|#eef2f6/i);
+  assert.equal(bgStyle.thumbDark, true);
+  assert.match(bgStyle.thumbBg, /20,\s*20,\s*23|#141417/i);
 
   // Delete Second Light Project via Dashboard actions menu + confirmation modal
   await cdp.evalJs(`(() => {
@@ -1173,19 +1189,16 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
   assert.ok(await cdp.evalJs(`window.__label === ${label}`), "same label element");
   await cdp.evalJs(`select(${JSON.stringify(ab.id)})`);
   assert.ok(await cdp.evalJs(`${label}.classList.contains("sel")`));
-  assert.equal(await cdp.evalJs(`document.getElementById("ctx-preview").hidden`), false, "screens offer Preview");
+  assert.equal(await cdp.evalJs(`Boolean(document.querySelector('#right-head [data-action="preview"]'))`), true, "screens offer Preview in header");
+  assert.equal(await cdp.evalJs(`document.getElementById("ctx-bar")`), null, "no floating context bar over canvas");
 
-  // Context bar for a layer: name, no Preview, Flex icon follows the layer's display.
+  // Selection in inspector & top toolbar: name, breadcrumb, Auto layout toggle follows live edits.
   await cdp.evalJs(`select(${JSON.stringify(card.id)})`);
-  assert.equal(await cdp.evalJs(`document.getElementById("ctx-name").textContent`), "Card");
-  assert.equal(await cdp.evalJs(`document.getElementById("ctx-preview").hidden`), true);
+  assert.equal(await cdp.evalJs(`document.querySelector("#right-head .right-title").textContent`), "Card");
   assert.equal(await cdp.evalJs(`document.getElementById("crumb-ab").textContent`), "Home v2", "breadcrumb shows the selection's artboard");
-  const flexPath = `document.querySelector("#ctx-flex path").getAttribute("d")`;
-  assert.equal(await cdp.evalJs(flexPath), "M8 3v10M3 8h10");
+  assert.equal(await cdp.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-flex"] [data-action="flex"]'))`), true);
   await rest("PATCH", `/api/nodes/${card.id}`, { styles: { display: "flex" } });
-  await waitFor(`${flexPath} === "M3.5 8h9"`, "flex icon after live edit");
-  const bar = await cdp.evalJs(`(() => { const b = document.getElementById("ctx-bar").getBoundingClientRect(), c = document.querySelector('#world [data-node-id="${card.id}"]').getBoundingClientRect(); return { show: getComputedStyle(document.getElementById("ctx-bar")).display, above: b.bottom <= c.top }; })()`);
-  assert.deepEqual(bar, { show: "flex", above: true }, "bar shown above the layer");
+  await waitFor(`Boolean(document.querySelector('#inspector [data-section="node-flex"] [data-action="unflex"]'))`, "flex action updates after live edit");
 
   // An agent working on the card: its cursor (click-through) & dot strip, nothing covering the layers; clicking the topbar agent avatar selects the layer.
   await cdp.evalJs(`select(null)`);
@@ -1489,26 +1502,26 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   assert.equal(sheetCheck.sameBotSheet, true, "untouched sibling artboard stylesheet element stays intact");
   assert.equal(sheetCheck.topHasBlock, true, "edited artboard stylesheet reflects display: block");
 
-  // 6. Narrow viewport 768x700: #ctx-bar zero overflow, #layer-filter-kbd hidden, #live-text does not collide
+  // 6. Narrow viewport 768x700: #top-tools folds cleanly with zero overflow, #layer-filter-kbd hidden, #live-text does not collide
   await cdp.evalJs(`select(${JSON.stringify(topAb.id)})`);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 768, height: 700, deviceScaleFactor: 1, mobile: false });
   await sleep(150);
   const narrow = await cdp.evalJs(`(() => {
-    const ctx = document.getElementById("ctx-bar");
+    const tt = document.getElementById("top-tools");
     const kbd = document.getElementById("layer-filter-kbd");
     const ltEl = document.getElementById("live-text");
     const lt = ltEl.getBoundingClientRect();
     const ag = document.getElementById("agent-status").getBoundingClientRect();
     return {
       overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      ctxOverflow: ctx.scrollWidth > ctx.clientWidth + 1,
+      topToolsOverflow: tt.scrollWidth > tt.clientWidth + 1,
       kbdDisplay: getComputedStyle(kbd).display,
       liveNoOverlap: lt.right <= ag.left + 1,
       liveNotTruncated: ltEl.scrollWidth <= ltEl.clientWidth + 1,
     };
   })()`);
   assert.equal(narrow.overflow, false, "no page horizontal overflow at 768x700");
-  assert.equal(narrow.ctxOverflow, false, "ctx-bar fits without horizontal scroll at 768x700");
+  assert.equal(narrow.topToolsOverflow, false, "top-tools fits without horizontal scroll at 768x700");
   assert.equal(narrow.kbdDisplay, "none", "layer-filter-kbd hidden at 768px");
   assert.equal(narrow.liveNoOverlap, true, "live status does not overlap agent pill");
   assert.equal(narrow.liveNotTruncated, true, "live status does not truncate at 768px");

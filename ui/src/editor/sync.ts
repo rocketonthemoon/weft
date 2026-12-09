@@ -6,14 +6,14 @@ import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, viewKey, world } from "./core.ts";
+import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
 import { insertPresetVectorOntoCanvas, promptTraceImageToCanvas, saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
 import { layerContextMenu, showMenu, type Menu } from "./contextmenu.ts";
-import { batchEdit, createNode, select, selectMany, setTool, shareSelection, toggleSelected } from "./selection.ts";
+import { batchEdit, createNode, select, selectMany, setHighlights, setTool, shareSelection, toggleSelected } from "./selection.ts";
 import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
@@ -26,7 +26,7 @@ import { activateTab, agentOpenedProject, closeTab, cycleTab, ensureTab, goHome,
 import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
-import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, followAgentTick, followedAgentId, toggleFollow, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
+import { closeCommentThread, commentDraftDot, commentPins, commentRows, commentThread, focusAgentNode, followAgentTick, followedAgentId, toggleFollow, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
 import {
   browseAndSelectWorkspace,
   browseDesktopFolder,
@@ -485,6 +485,7 @@ export function weftBridge() {
     // Selection colors (SelectionColors.svelte): change a colour across layers as one undo step; select its layers
     batchEdit: (ops: Record<string, unknown>[]) => batchEdit(ops),
     selectMany: (ids: string[]) => selectMany(ids),
+    setHighlights: (ids: string[]) => setHighlights(ids),
     setVectorGradient: (shapeId: string, kind: "solid" | "linear" | "radial", opts?: { color?: string; angle?: number; stops?: { color: string; offset: number; opacity: number }[] }) => applyVectorGradientFill(shapeId, kind, opts),
     setVectorFeather: (shapeId: string, stdDeviation: number) => applyVectorFeather(shapeId, stdDeviation),
     h: { px, num, hex6, resolveVars, baseStylesOf, rulesUsing, kebabCss, fontStack, classableStyles, TAGS, TEXT_TAGS, VOID_TAGS, SVG_TAGS },
@@ -561,6 +562,7 @@ export function weftBridge() {
     set showResolvedPins(on) { ed.showResolvedPins = Boolean(on); renderCommentPins(); },
     // Pins and thread popover on the canvas (comments/*.svelte)
     commentPins: () => commentPins(),
+    commentDraftDot: () => commentDraftDot(),
     commentThread: () => commentThread(),
     submitComment: (text: string, agentsCanSee: boolean) => submitComment(text, agentsCanSee),
     closeCommentThread: () => closeCommentThread(),
@@ -577,7 +579,7 @@ export function weftBridge() {
     // Dashboard dialog and card menu (dashboard/DashDialog.svelte, DashMenu.svelte)
     dashModal: () => ed.dashModalOpts,
     closeDashModal: (submitted = false) => closeDashModal(submitted),
-    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null, dots: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
+    overlay: (({ labels: [], agents: { boxes: [], cursors: [], shimmers: [], ghost: null, dots: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
     toolbarModel: () => toolbarModel(),
     // Right-click menus (ContextMenu.svelte draws them; LayersPanel and PagesList open them)
@@ -586,6 +588,7 @@ export function weftBridge() {
     // Top bar Insert menu (TopTools.svelte): a drawing tool, or images from a file
     setTool: (tool: string) => setTool(tool),
     insertImage: () => pickAndAddImages(),
+    uploadAsset: (blob: Blob, fileName: string) => uploadAsset(blob, fileName),
     traceImageToSvg: (mode: "color" | "mono" = "color") => promptTraceImageToCanvas(mode),
     insertPresetVector: (preset: string) => insertPresetVectorOntoCanvas(preset),
     saveSelectionAsIllustration: () => saveSelectionToIllustrationStore(),

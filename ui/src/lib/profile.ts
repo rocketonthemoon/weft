@@ -13,8 +13,8 @@ export function setUserName(name: string) {
   const clean = name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
   if (clean) store.set(KEY, clean);
   else store.remove(KEY);
-  // Re-render everything that shows the name.
-  for (const type of ["profile", "comments", "comment-thread"]) window.weft?.events.dispatchEvent(new Event(type));
+  // Re-render everything that shows the name or avatar.
+  for (const type of ["profile", "comments", "comment-pins", "comment-thread"]) window.weft?.events.dispatchEvent(new Event(type));
 }
 
 /** The label used for the user's own actions: their name, or "You" when none is set. */

@@ -27,7 +27,8 @@ type rpcEnvelope struct {
 		Name       string         `json:"name"`
 		Arguments  map[string]any `json:"arguments"`
 		ClientInfo struct {
-			Name string `json:"name"`
+			Name  string `json:"name"`
+			Title string `json:"title"`
 		} `json:"clientInfo"`
 	} `json:"params"`
 }
@@ -273,6 +274,9 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		key := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 		deleted := false
 		if strings.HasPrefix(key, "weft-") {
+			if ident, ok := a.AgentIdentity(key); ok {
+				deleted = a.ForgetAgentIdentity(ident.ID) || deleted
+			}
 			for _, p := range a.OpenProjects() {
 				deleted = p.Presence.DeleteSession(key) || deleted
 			}
@@ -347,16 +351,18 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		}
 
 		var (
-			initClientName string
-			hasInit        bool
-			tool           string
-			toolArgs       map[string]any
-			detail         string
+			initClientName  string
+			initClientTitle string
+			hasInit         bool
+			tool            string
+			toolArgs        map[string]any
+			detail          string
 		)
 		for _, m := range msgs {
 			if m.Method == "initialize" && !hasInit {
 				hasInit = true
 				initClientName = m.Params.ClientInfo.Name
+				initClientTitle = m.Params.ClientInfo.Title
 			}
 			if m.Method == "tools/call" && tool == "" {
 				tool = m.Params.Name
@@ -379,8 +385,28 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			UserAgent:      r.Header.Get("User-Agent"),
 		}
 
+		explicitName := firstNonEmpty(initClientName, initClientTitle, headers.WeftClientName)
+		sessionKeyArg := issuedKey
+		if weftClient == "" {
+			if mcpSessionID != "" {
+				a.MarkAnonymousClientClaimed(mcpSessionID)
+			} else {
+				uaKey := firstNonEmpty(headers.UserAgent, "mcp-default")
+				if hasInit && issuedKey != "" {
+					a.RememberAnonymousClient(uaKey, issuedKey, explicitName)
+				} else if !hasInit {
+					if anonKey, anonName, ok := a.ResolveAnonymousClient(uaKey); ok {
+						sessionKeyArg = anonKey
+						if explicitName == "" {
+							explicitName = anonName
+						}
+					}
+				}
+			}
+		}
+
 		// Each agent works in a project of its own: the one it last opened, else the active one.
-		agentKey := presence.AgentKey(headers, issuedKey)
+		agentKey := presence.AgentKey(headers, sessionKeyArg)
 		p, release, err := a.Use(a.AgentProject(agentKey))
 		if err != nil { // deleted just now: back to the user's project
 			p, release, err = a.Use(a.Projects.ActiveID())
@@ -391,7 +417,11 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		}
 		defer release()
 
-		agent := p.Presence.AgentFromHeaders(headers, firstNonEmpty(initClientName, r.Header.Get("X-Weft-Client-Name")), issuedKey)
+		if ident, ok := a.AgentIdentity(agentKey); ok {
+			p.Presence.SeedSession(agentKey, ident)
+		}
+		agent := p.Presence.AgentFromHeaders(headers, explicitName, sessionKeyArg)
+		a.SetAgentIdentity(agentKey, agent)
 
 		store := &history.MCPStore{
 			Agent: &history.AgentSession{

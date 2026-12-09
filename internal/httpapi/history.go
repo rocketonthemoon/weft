@@ -150,9 +150,11 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("POST /api/comments", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		a := a.ProjectFrom(r.Context())
 		var body struct {
-			NodeID       string `json:"nodeId"`
-			Text         any    `json:"text"`
-			AgentsCanSee *bool  `json:"agentsCanSee"`
+			NodeID       string   `json:"nodeId"`
+			Text         any      `json:"text"`
+			AgentsCanSee *bool    `json:"agentsCanSee"`
+			AnchorX      *float64 `json:"anchorX"`
+			AnchorY      *float64 `json:"anchorY"`
 		}
 		if err := decodeOptionalJSON(r, &body); err != nil {
 			return nil, err
@@ -161,6 +163,8 @@ func registerHistoryRoutes(mux *http.ServeMux, a *app.App) {
 			NodeID:       body.NodeID,
 			Text:         anyToString(body.Text),
 			AgentsCanSee: body.AgentsCanSee,
+			AnchorX:      body.AnchorX,
+			AnchorY:      body.AnchorY,
 		})
 	}))
 

@@ -89,7 +89,7 @@
 
 <div class="cmdk-box">
   <div class="cmdk-head">
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="#1d1d1f" stroke-width="1.5" /><path d="M10.5 10.5L14 14" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round" /></svg>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="var(--muted)" stroke-width="1.5" /><path d="M10.5 10.5L14 14" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" /></svg>
     <input id="cmdk-input" placeholder="Jump to a layer, page, tool or action…" autocomplete="off" bind:value={query} bind:this={input} oninput={onInput} onkeydown={onKeydown}>
     <span class="cmdk-scope">Layers, pages, tools, actions</span>
     <button type="button" class="cmdk-esc" id="cmdk-esc" onclick={() => weft.closeCmdk()}>Esc</button>
@@ -108,6 +108,6 @@
     {/each}
   </div>
   <div class="cmdk-foot">
-    <span><span class="cmdk-arrows"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M4.5 6.5L8 3l3.5 3.5" stroke="#8a8a87" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg><svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5" stroke="#8a8a87" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></span>Move</span><span><kbd>Enter</kbd>Run</span><span><kbd>Tab</kbd>Next group</span><span class="cmdk-count" id="cmdk-count">{items.length} {items.length === 1 ? "result" : "results"}</span>
+    <span><span class="cmdk-arrows"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M4.5 6.5L8 3l3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg><svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></span>Move</span><span><kbd>Enter</kbd>Run</span><span><kbd>Tab</kbd>Next group</span><span class="cmdk-count" id="cmdk-count">{items.length} {items.length === 1 ? "result" : "results"}</span>
   </div>
 </div>

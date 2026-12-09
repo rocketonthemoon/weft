@@ -2,14 +2,14 @@
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
 import { store } from "../lib/storage.ts";
-import { flipScale, parseScale, rotateCss } from "../lib/layoutfx.ts";
+import { flipScale, grows, parseScale, rotateCss, sizeMode, type ParentLayout } from "../lib/layoutfx.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, SVG_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
+import { $, SVG_TAGS, VOID_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, isArtboard, num, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
-import { classUsage, definedClassList, effectiveClassStyles, rootOf, setViewportOverride } from "./render.ts";
+import { classUsage, definedClassList, effectiveClassStyles, layoutSize, rootOf, setViewportOverride } from "./render.ts";
 import { duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
@@ -19,7 +19,7 @@ import { openNewComment } from "./comments.ts";
 import { saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { enterVectorEdit, findEditableVectorTarget, isEditableVectorTag, setSelectedVectorPointMode } from "./vector/edit.ts";
 import { inspectVectorPaint } from "./vector/paint-defs.ts";
-import { canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
+import { canBooleanSelection, canFlattenSelection, canSplitSelection, flattenSelectedVector, runBooleanOp, splitSelectedVector } from "./vector/boolean-ops.ts";
 import type { PointMode } from "./vector/types.ts";
 import type { Doc, Layer } from "../lib/types.ts";
 
@@ -660,12 +660,51 @@ export function inspectorChange(e: Event) {
 // Where a layer sits inside its parent layer's padding box, in canvas pixels: what left/top must be once it
 // becomes position: absolute. (offsetLeft/offsetTop are relative to the nearest *positioned* ancestor, which
 // isn't the parent when the parent is static, so the layer used to jump.)
-function positionInParent(id: string): { left?: number, top?: number } {
-  const pid = ed.S?.nodes[id]?.parentId;
+function absContainingBlock(parentEl: HTMLElement): HTMLElement {
+  let cur: HTMLElement | null = parentEl;
+  while (cur && cur.id !== "world") {
+    if (cur.dataset.nodeId && isArtboard(cur.dataset.nodeId)) return cur;
+    const cs = getComputedStyle(cur);
+    if (cs.position !== "static" || cs.transform !== "none" || cs.backdropFilter !== "none" || cs.filter !== "none") return cur;
+    cur = cur.parentElement;
+  }
+  return parentEl;
+}
+
+function positionInParent(id: string): Record<string, unknown> {
+  const n = ed.S?.nodes[id];
+  const pid = n?.parentId;
   const el = elOf(id), parentEl = pid ? elOf(pid) : null;
-  if (!el || !parentEl) return {};
-  const r = el.getBoundingClientRect(), pr = parentEl.getBoundingClientRect(), z = ed.view.z || 1;
-  return { left: Math.round((r.left - pr.left) / z - parentEl.clientLeft), top: Math.round((r.top - pr.top) / z - parentEl.clientTop) };
+  if (!n || !el || !parentEl) return {};
+  const cbEl = absContainingBlock(parentEl);
+  const r = el.getBoundingClientRect(), pr = cbEl.getBoundingClientRect(), z = ed.view.z || 1;
+  const out: Record<string, unknown> = {
+    left: Math.round((r.left - pr.left) / z - cbEl.clientLeft),
+    top: Math.round((r.top - pr.top) / z - cbEl.clientTop),
+  };
+  const cls = effectiveClassStyles(n);
+  const eff = { ...cls, ...n.styles };
+  const pcs = getComputedStyle(parentEl);
+  const pLayout: ParentLayout = /flex/.test(pcs.display) ? (pcs.flexDirection.startsWith("column") ? "flex-column" : "flex-row") : "other";
+  const sz = layoutSize(el);
+  if (sizeMode("width", eff, pLayout) !== "fixed") out.width = `${Math.max(1, Math.round(sz.w))}px`;
+  if (sizeMode("height", eff, pLayout) !== "fixed") out.height = `${Math.max(1, Math.round(sz.h))}px`;
+  if (grows(n.styles)) Object.assign(out, { flex: null, flexGrow: null, flexBasis: null });
+  if (n.styles.alignSelf === "stretch") out.alignSelf = null;
+  return out;
+}
+
+export function toggleAbsolutePosition(id: string) {
+  const n = ed.S?.nodes[id];
+  if (!n || isArtboard(id)) return;
+  const cls = effectiveClassStyles(n);
+  const effPos = n.styles.position ?? cls.position;
+  if (effPos === "absolute") {
+    toast("Switched to flow position");
+    return patchStyles(id, { position: cls.position === "absolute" ? "static" : null, left: null, top: null });
+  }
+  toast("Switched to absolute position");
+  return patchStyles(id, { position: "absolute", ...positionInParent(id) });
 }
 
 // Field keys: Ctrl/Cmd+Enter applies CSS, arrows step numbers (Shift = 10), Enter commits, Escape cancels.
@@ -812,6 +851,7 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "delete") return removeSelected();
   if (act === "duplicate") return duplicateSelected();
   if (act === "flex" || act === "unflex") return toggleFlex(ed.sel);
+  if (act === "toggle-absolute") return toggleAbsolutePosition(ed.sel);
   if (act === "dir") return patchStyles(ed.sel, { flexDirection: b.dataset.dir });
   if (act === "align") return patchStyles(ed.sel, { justifyContent: b.dataset.j, alignItems: b.dataset.a });
   if (act === "textAlign") {
@@ -835,7 +875,6 @@ export async function inspectorAction(b: HTMLElement) {
   }
 }
 
-// The context bar's buttons (../components/canvas/ContextBar.svelte), on the selected layer.
 // The top bar's action groups (TopTools.svelte), as Sketch's toolbar: which of them the selection allows.
 export function toolbarModel() {
   const S = ed.S;
@@ -846,6 +885,7 @@ export function toolbarModel() {
   return {
     hasSel: Boolean(ed.sel || ed.multi.length),
     multi: ed.multi.length > 1,
+    canFlex: Boolean(n && !VOID_TAGS.has(n.tag) && !SVG_TAGS.has(n.tag)),
     canAlign: am.canAlign,
     canDistribute: am.canDistribute,
     canWrapFlex: am.canWrapFlex,
@@ -855,6 +895,7 @@ export function toolbarModel() {
     isVector: Boolean(n && findEditableVectorTarget(n.id)),
     canFlatten: canFlattenSelection(),
     canSplit: canSplitSelection(),
+    canBoolean: canBooleanSelection(),
     canFlip: canFlip(),
   };
 }
@@ -917,7 +958,4 @@ export function ctxAction(act: string) {
 }
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
-export function setup() {
-  // The context bar is placed over the canvas; a press on it must not reach the canvas or close menus.
-  $("#ctx-bar").addEventListener("pointerdown", (e) => e.stopPropagation());
-}
+export function setup() {}

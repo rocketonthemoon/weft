@@ -256,7 +256,7 @@
         <button class="btn primary" data-hist="cp-save" disabled={saving} onclick={saveCheckpoint}>Save</button>
       </div>
     {:else}
-      <button class="btn primary" data-hist="cp-new" onclick={startNaming}><Bookmark color="#ffffff" />Save checkpoint</button>
+      <button class="btn primary" data-hist="cp-new" onclick={startNaming}><Bookmark color="currentColor" />Save checkpoint</button>
     {/if}
     {#each shownCheckpoints as c (c.id)}
       <div class="cp-row">

@@ -1,6 +1,7 @@
 package comments
 
 import (
+	"math"
 	"testing"
 
 	"github.com/rocketonthemoon/weft/internal/model"
@@ -127,5 +128,39 @@ func TestReplyKeepsAgentColour(t *testing.T) {
 		if got := res.Messages[len(res.Messages)-1].Color; got != tc.want {
 			t.Fatalf("author %q colour %q: got %q, want %q", tc.author, tc.color, got, tc.want)
 		}
+	}
+}
+
+func floatPtr(f float64) *float64 { return &f }
+
+func TestCommentAnchorClamping(t *testing.T) {
+	doc := model.EmptyProject("p1", "Anchor")
+	doc.Nodes["n1"] = &types.Layer{ID: "n1", Name: "Row", Tag: "div", ParentID: &doc.RootID, Styles: types.StyleMap{}, Attrs: types.StyleMap{}}
+	doc.Nodes[doc.RootID].Children = []string{"n1"}
+	sv := New(Deps{
+		GetState: func() *types.Doc { return &doc },
+		GetNode: func(id string) (*types.Layer, error) {
+			if n := doc.Nodes[id]; n != nil {
+				return n, nil
+			}
+			return nil, model.NewHttpError(404, "Not found")
+		},
+		IsPage: func(id string) bool { return id == doc.RootID },
+	})
+
+	c1, err := sv.AddComment(AddCommentOptions{NodeID: "n1", Text: "Point here", AnchorX: floatPtr(0.73124), AnchorY: floatPtr(-0.5)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.AnchorX == nil || *c1.AnchorX != 0.7312 || c1.AnchorY == nil || *c1.AnchorY != 0 {
+		t.Fatalf("unexpected clamped anchors: x=%v y=%v", c1.AnchorX, c1.AnchorY)
+	}
+
+	c2, err := sv.AddComment(AddCommentOptions{NodeID: "n1", Text: "Out of bounds", AnchorX: floatPtr(1.5), AnchorY: floatPtr(math.NaN())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c2.AnchorX == nil || *c2.AnchorX != 1 || c2.AnchorY != nil {
+		t.Fatalf("unexpected NaN/high clamp: x=%v y=%v", c2.AnchorX, c2.AnchorY)
 	}
 }

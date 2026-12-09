@@ -36,6 +36,7 @@ func TestRelayEndToEnd(t *testing.T) {
 
 	srv := weftmcp.NewServer(a)
 	var seenClientHeaders []string
+	var seenClientNames []string
 	var seenSessions []string
 	mcpHandler := sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server {
 		return srv
@@ -43,6 +44,7 @@ func TestRelayEndToEnd(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenClientHeaders = append(seenClientHeaders, r.Header.Get("x-weft-client"))
+		seenClientNames = append(seenClientNames, r.Header.Get("X-Weft-Client-Name"))
 		seenSessions = append(seenSessions, r.Header.Get("Mcp-Session-Id"))
 		mcpHandler.ServeHTTP(w, r)
 	}))
@@ -121,8 +123,33 @@ func TestRelayEndToEnd(t *testing.T) {
 			t.Fatalf("req %d x-weft-client=%q", i, h)
 		}
 	}
+	for i, h := range seenClientNames {
+		if h != "relay-test" {
+			t.Fatalf("req %d X-Weft-Client-Name=%q, want %q", i, h, "relay-test")
+		}
+	}
 	if seenSessions[1] == "" {
 		t.Fatalf("expected Mcp-Session-Id to be tracked after initialize, got %v", seenSessions)
+	}
+}
+
+func TestRelayForwardsClientTitleHeader(t *testing.T) {
+	var seenNames []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenNames = append(seenNames, r.Header.Get("X-Weft-Client-Name"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	defer ts.Close()
+
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"title":"Antigravity"}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
+	var out, errBuf bytes.Buffer
+	if err := runRelay(strings.NewReader(in), &out, &errBuf, ts.URL, "stdio-title", ts.Client()); err != nil {
+		t.Fatalf("runRelay: %v", errBuf.String())
+	}
+	if len(seenNames) != 2 || seenNames[0] != "Antigravity" || seenNames[1] != "Antigravity" {
+		t.Fatalf("expected X-Weft-Client-Name Antigravity on all requests, got %v", seenNames)
 	}
 }
 

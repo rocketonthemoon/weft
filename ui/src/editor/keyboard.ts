@@ -1,18 +1,19 @@
 // Keyboard shortcuts for the canvas (tools, nudging, undo / redo, zoom, copy / paste, …).
 import { ed } from "./state.ts";
-import { $, $input, api, commentThreadEl, isTextNode, num, patchStyles, setSmartGuides, setSnap, snapInput, stage, toast, topmostSelected, nodeOf } from "./core.ts";
+import { $, $input, api, commentThreadEl, elOf, isArtboard, isTextNode, num, patchStyles, setSmartGuides, setSnap, snapInput, stage, toast, topmostSelected, nodeOf } from "./core.ts";
 import { renderGuidesOverlay } from "./guides.ts";
-import { arrange, copyExport, flipSelected, openPreview, swapVectorFillStroke, toggleFlex } from "./inspector.ts";
+import { arrange, copyExport, flipSelected, openPreview, swapVectorFillStroke, toggleAbsolutePosition, toggleFlex } from "./inspector.ts";
 import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTool, startEdit } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { render } from "./render.ts";
+import { refreshHover } from "./pointer.ts";
 import { cancelPenSession, finishPenSession, isPenActive, undoPenLastPoint } from "./vector/pen.ts";
 import { enterVectorEdit, findEditableVectorTarget, handleVectorEditKeyDown } from "./vector/edit.ts";
 import { openProjectMenu, projectMenu } from "./projects.ts";
 import { cmdkEl, openCmdk } from "./cmdk.ts";
 import { dashEl, openDashboard } from "./dashboard.ts";
 import { closeDashModal, dashModal } from "./modals.ts";
-import { exportMenu, openExportMenu, setUiHidden, setZoomMenuOpen } from "./chrome.ts";
+import { collapsedPageMenu, exportMenu, openExportMenu, setCollapsedPageMenuOpen, setUiHidden, setZoomMenuOpen } from "./chrome.ts";
 import { closeCommentThread, setFollowAgent } from "./comments.ts";
 import { settingsEl, openSettings, openWorkspacePicker, workspacePickerEl } from "./workspace.ts";
 import { activeTab, closeTab, cycleTab, newProjectTab, tabByNumber } from "./tabs.ts";
@@ -96,11 +97,13 @@ async function sendNudges() {
 export function setup() {
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
+    const modChanged = ed.modDown !== mod;
     const altChanged = ed.altDown !== e.altKey;
     ed.shiftDown = e.shiftKey;
     ed.modDown = mod;
     ed.altDown = e.altKey;
     if (altChanged && !typing(e)) renderGuidesOverlay();
+    if (modChanged && !typing(e)) refreshHover();
 
     const k = e.key.toLowerCase();
     // Tabs, as in a browser. The browser keeps Ctrl+Tab, Ctrl+1–9, Ctrl+T and Ctrl+W for its own tabs, so in
@@ -140,6 +143,7 @@ export function setup() {
     if (!cmdkEl.hidden) { if (e.key === "Escape") openCmdk(false); return; }
     if (!exportMenu.hidden && e.key === "Escape") { e.preventDefault(); return openExportMenu(false); }
     if (!projectMenu.hidden && e.key === "Escape") { e.preventDefault(); return openProjectMenu(false); }
+    if (!collapsedPageMenu.hidden && e.key === "Escape") { e.preventDefault(); return setCollapsedPageMenuOpen(false); }
     if (!$("#zoom-menu").hidden && e.key === "Escape") { e.preventDefault(); return setZoomMenuOpen(false); }
     if (mod && k === "f" && dashEl.hidden) { e.preventDefault(); window.weft.events.dispatchEvent(new CustomEvent("left-tab", { detail: "layers" })); $input("#layer-filter").focus(); $input("#layer-filter").select(); return; }
     if (typing(e)) return;
@@ -179,6 +183,10 @@ export function setup() {
       setSmartGuides(!ed.smartGuides);
       toast(ed.smartGuides ? "Smart guides on" : "Smart guides off");
       return;
+    }
+    if (!mod && e.altKey && !e.shiftKey && k === "p" && ed.sel && !ed.multi.length && !isArtboard(ed.sel)) {
+      e.preventDefault();
+      return toggleAbsolutePosition(ed.sel);
     }
     if (mod || e.altKey) return;
     if (e.shiftKey && (e.code === "Digit1" || e.key === "!")) return zoomCmd("fit");
@@ -243,26 +251,42 @@ export function setup() {
       if (n.children[0]) select(n.children[0]);
       return;
     }
-    if (arrows[k] && n.styles.position === "absolute") {
-      e.preventDefault();
-      nudge([ed.sel], arrows[k][0] * step, arrows[k][1] * step);
+    if (arrows[k]) {
+      if (n.styles.position === "absolute") {
+        e.preventDefault();
+        nudge([ed.sel], arrows[k][0] * step, arrows[k][1] * step);
+      } else if (!e.shiftKey && !isArtboard(ed.sel)) {
+        e.preventDefault();
+        if (!e.repeat) {
+          const pEl = n.parentId ? elOf(n.parentId) : null;
+          const pcs = pEl ? getComputedStyle(pEl) : null;
+          const rev = Boolean(pcs && /reverse/.test(pcs.flexDirection));
+          const stepDir = (k === "arrowleft" || k === "arrowup") ? -1 : 1;
+          void arrange((rev ? -stepDir : stepDir) as 1 | -1);
+        }
+      }
     }
   });
   document.addEventListener("keyup", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const modChanged = ed.modDown !== mod;
     const altChanged = ed.altDown !== e.altKey;
     ed.shiftDown = e.shiftKey;
-    ed.modDown = e.ctrlKey || e.metaKey;
+    ed.modDown = mod;
     ed.altDown = e.altKey;
     if (altChanged) renderGuidesOverlay();
+    if (modChanged) refreshHover();
     if (e.code === "Space" || e.key === " ") { ed.spaceDown = false; stage.classList.remove("pan-ready"); }
   });
   window.addEventListener("blur", () => {
     const hadAlt = ed.altDown;
+    const hadMod = ed.modDown;
     ed.spaceDown = false;
     ed.shiftDown = false;
     ed.modDown = false;
     ed.altDown = false;
     stage.classList.remove("pan-ready");
     if (hadAlt) renderGuidesOverlay();
+    if (hadMod) refreshHover();
   });
 }

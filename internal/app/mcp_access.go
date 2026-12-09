@@ -78,12 +78,36 @@ func (a *App) SetMCPEnabled(enabled bool) error {
 
 // MCPAgents lists the agents that have connected over MCP, most recently seen first.
 func (a *App) MCPAgents() []presence.AgentSession {
-	p := a.Active()
-	if p == nil {
-		return []presence.AgentSession{}
+	byID := map[string]presence.AgentSession{}
+	merge := func(s presence.AgentSession) {
+		if s.ID == "" {
+			return
+		}
+		cur, ok := byID[s.ID]
+		if !ok {
+			byID[s.ID] = s
+			return
+		}
+		if s.SeenAt > cur.SeenAt {
+			if (s.Name == "" || s.Name == "Agent") && cur.Name != "" && cur.Name != "Agent" {
+				s.Name = cur.Name
+			}
+			byID[s.ID] = s
+		} else if (cur.Name == "" || cur.Name == "Agent") && s.Name != "" && s.Name != "Agent" {
+			cur.Name = s.Name
+			byID[s.ID] = cur
+		}
 	}
-	out := []presence.AgentSession{}
-	for _, s := range p.Presence.SnapshotSessions() {
+	for _, s := range a.AgentIdentities() {
+		merge(s)
+	}
+	for _, p := range a.OpenProjects() {
+		for _, s := range p.Presence.SnapshotSessions() {
+			merge(s)
+		}
+	}
+	out := make([]presence.AgentSession, 0, len(byID))
+	for _, s := range byID {
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SeenAt > out[j].SeenAt })
@@ -92,8 +116,13 @@ func (a *App) MCPAgents() []presence.AgentSession {
 
 // ForgetMCPAgent drops an agent's session, its cursor and activity. A client that calls again reconnects.
 func (a *App) ForgetMCPAgent(id string) error {
-	p := a.Active()
-	if p == nil || !p.Presence.DeleteSessionByID(id) {
+	removed := a.ForgetAgentIdentity(id)
+	for _, p := range a.OpenProjects() {
+		if p.Presence.DeleteSessionByID(id) {
+			removed = true
+		}
+	}
+	if !removed {
 		return model.NewHttpError(404, "Agent not found")
 	}
 	return nil

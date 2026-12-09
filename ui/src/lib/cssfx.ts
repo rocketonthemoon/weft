@@ -288,3 +288,75 @@ export function convertFill(f: Fill, kind: Fill["kind"]): Fill {
   if (kind === "radial") return { kind: "radial", shape: f.kind === "radial" ? f.shape : "ellipse", stops };
   return f;
 }
+
+/** Reverses a gradient's stops and mirrors their positions (0–100%). */
+export function reverseStops(stops: Stop[]): Stop[] {
+  return [...stops].reverse().map((s) => ({ ...s, pos: Math.round((100 - s.pos) * 100) / 100 }));
+}
+
+/** Evenly spreads stops from 0% to 100% while keeping their sorted order. */
+export function distributeStops(stops: Stop[]): Stop[] {
+  if (stops.length <= 1) return stops;
+  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+  return sorted.map((s, idx) => ({
+    ...s,
+    pos: Math.round((idx / (sorted.length - 1)) * 10000) / 100,
+  }));
+}
+
+/** Extracts a CSS custom property reference from a color string (`var(--name, fallback)`). */
+export function cssVarRef(color: string): { name: string, fallback: string } | null {
+  const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)\s*$/i.exec(color);
+  return m ? { name: m[1], fallback: (m[2] ?? "").trim() } : null;
+}
+
+/** Interpolates a stop colour at `pos` (0–100%) from surrounding stops when their colours resolve cleanly. */
+export function interpolateStopColor(stops: Stop[], pos: number, resolve: (v: string) => string): string {
+  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+  if (!sorted.length) return "#d9d9d9";
+  if (pos <= sorted[0].pos) return sorted[0].color;
+  if (pos >= sorted[sorted.length - 1].pos) return sorted[sorted.length - 1].color;
+  let left = sorted[0], right = sorted[sorted.length - 1];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    if (pos >= sorted[i].pos && pos <= sorted[i + 1].pos) {
+      left = sorted[i];
+      right = sorted[i + 1];
+      break;
+    }
+  }
+  const span = right.pos - left.pos;
+  const t = span <= 0 ? 0 : Math.max(0, Math.min(1, (pos - left.pos) / span));
+  const a = colorParts(resolve(left.color));
+  const b = colorParts(resolve(right.color));
+  if (!a || !b) return left.color;
+  const ch = [1, 3, 5].map((off) => {
+    const c1 = parseInt(a.hex.slice(off, off + 2), 16);
+    const c2 = parseInt(b.hex.slice(off, off + 2), 16);
+    return Math.round(c1 + (c2 - c1) * t).toString(16).padStart(2, "0");
+  });
+  return withAlpha(`#${ch.join("")}`, a.alpha + (b.alpha - a.alpha) * t);
+}
+
+/** Extracts the URL inside `url(...)` for display/editing. */
+export function extractImageUrl(css: string): string {
+  const m = /^\s*url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)\s*$/i.exec(css);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? "").trim() : css.trim();
+}
+
+/** Formats an image URL (or existing `url(...)` / `image-set(...)`) into valid CSS `background-image`. */
+export function formatImageCss(raw: string): string {
+  const t = raw.trim();
+  if (!t) return "";
+  if (/^(url|image-set)\(/i.test(t)) return t;
+  const safe = t.replace(/"/g, '\\"');
+  return `url("${safe}")`;
+}
+
+/** Whether a raw or resolved CSS value represents a colour (used to filter `:root` variables for the token picker). */
+export function isColorValue(raw: string, resolve: (v: string) => string): boolean {
+  const resolved = resolve(raw).trim();
+  if (!resolved || /^var\(/i.test(resolved)) return false;
+  const cssApi = (globalThis as { CSS?: { supports?: (p: string, v: string) => boolean } }).CSS;
+  if (cssApi?.supports) return cssApi.supports("color", resolved);
+  return /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(rgba?|hsla?|oklch|oklab|lch|lab|color)\(|transparent$|currentcolor$)/i.test(resolved);
+}

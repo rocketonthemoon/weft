@@ -44,6 +44,7 @@ export const ed = {
   S: ((null) as Doc | null),
   sel: (null) as string | null, // selected node id (with several selected, the one the inspector and context bar refer to)
   multi: ([]) as string[], // every selected id when more than one layer is selected (marquee, Shift+click, Ctrl+A); else empty
+  highlightIds: ([]) as string[], // layer ids temporarily highlighted on the canvas (e.g. Selection colors hover)
   pendingMulti: (null) as string[] | null, // ids to select once they arrive from the server (a duplicated multi-selection)
   hoverId: (null) as string | null,
   tool: "select",
@@ -87,6 +88,7 @@ export const ed = {
   followTimer: (0) as ReturnType<typeof setTimeout> | 0,
   activeThreadId: (null) as string | null,
   draftCommentNodeId: (null) as string | null,
+  draftCommentAnchor: (null) as { x: number, y: number } | null,
   showResolvedPins: false,
   activitySessions: ([]) as import("../lib/types.ts").ActivitySession[], // dashboard activity sessions
   // The toast's contents are ui/src/components/Toast.svelte; this shows and hides it.

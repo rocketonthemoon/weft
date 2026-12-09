@@ -55,6 +55,45 @@ export function sizeStyles(axis: Axis, mode: SizeMode, st: Styles, parent: Paren
   return out;
 }
 
+/**
+ * Minimal style patch when individually resizing a node along `axis` inside a flex container so that
+ * `flex: 1` / `flex-basis: 0px` / `flex-shrink: 1` / `align-self: stretch` (own or from a shared class)
+ * doesn't override or squash the explicit pixel dimension.
+ */
+export function resizeFlexOverrides(axis: Axis, st: Styles, cls: Styles, parent: ParentLayout): Styles {
+  const out: Styles = {};
+  const main = isMain(axis, parent);
+  const cross = isCross(axis, parent);
+  if (main) {
+    const clsFlex = str(cls.flex);
+    const clsBasis = str(cls.flexBasis);
+    const clsSetsFlex = grows(cls) || (clsFlex !== "" && clsFlex !== "none" && clsFlex !== "0 0 auto") || (clsBasis !== "" && clsBasis !== "auto");
+    if (clsSetsFlex) {
+      if (str(st.flex) !== "0 0 auto") out.flex = "0 0 auto";
+      if (st.flexGrow != null) out.flexGrow = null;
+      if (st.flexShrink != null) out.flexShrink = null;
+      if (st.flexBasis != null) out.flexBasis = null;
+    } else {
+      const ownFlex = str(st.flex);
+      if (ownFlex === "0 0 auto") {
+        // Already fixed along the flex main axis.
+      } else {
+        if (grows(st) || (ownFlex !== "" && ownFlex !== "none")) out.flex = null;
+        if (st.flexGrow != null) out.flexGrow = null;
+        if (st.flexBasis != null) out.flexBasis = null;
+        if (str(st.flexShrink) !== "0") out.flexShrink = 0;
+      }
+    }
+  } else if (cross) {
+    if (str(cls.alignSelf) === "stretch") {
+      if (str(st.alignSelf) !== "flex-start") out.alignSelf = "flex-start";
+    } else if (str(st.alignSelf) === "stretch") {
+      out.alignSelf = null;
+    }
+  }
+  return out;
+}
+
 export type Padding = { top: string, right: string, bottom: string, left: string };
 /**
  * The four values of a padding (top, right, bottom, left) or border-radius (top-left, top-right, bottom-right,

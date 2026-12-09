@@ -354,6 +354,7 @@ func startupWorkspace(s DesktopSettings) string {
 
 // Startup is called by Wails once the desktop runtime context is ready.
 func (d *DesktopApp) Startup(ctx context.Context) {
+	configurePlatformTitlebar()
 	d.mu.Lock()
 	d.ctx = ctx
 	d.mu.Unlock()
@@ -364,6 +365,7 @@ func (d *DesktopApp) Startup(ctx context.Context) {
 
 // DomReady is called by Wails once the WebView DOM has finished loading.
 func (d *DesktopApp) DomReady(ctx context.Context) {
+	configurePlatformTitlebar()
 	d.mu.Lock()
 	if d.ctx == nil {
 		d.ctx = ctx

@@ -7,6 +7,7 @@ interface Window {
     BrowserOpenURL?: (url: string) => void;
     ClipboardSetText?: (text: string) => Promise<boolean>;
     EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
+    WindowToggleMaximise?: () => void;
   };
   go?: {
     main?: {
