@@ -41,10 +41,10 @@
   ];
   // Groups that fold into a menu when there isn't room; the arrange group splits into order and flip when there is.
   const FOLDS = new Set(["vector", "boolean", "arrange"]);
-  const hasSelection = $derived(GROUPS.some((g) => g.items.some((it) => it.on(m))));
+  const itemsActive = (items: Item[]) => items.some((it) => it.on(m));
+  const hasSelection = $derived(GROUPS.some((g) => itemsActive(g.items)));
 
-  // Fold when the row of every button is wider than the bar. The full width is measured while unfolded, so the bar
-  // unfolds again once it is that wide.
+  // Fold when the row of visible groups is wider than the bar.
   let row: HTMLDivElement | undefined = $state();
   let compact = $state(false);
   let fullW = 0;
@@ -55,6 +55,11 @@
     const room = stageEl.clientWidth - 48;
     if (compact !== room < fullW) { compact = room < fullW; flushSync(); }
   }
+  $effect(() => {
+    void m;
+    const id = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(id);
+  });
   onMount(() => {
     const ro = new ResizeObserver(measure);
     if (row?.parentElement?.parentElement) ro.observe(row.parentElement.parentElement);
@@ -153,14 +158,14 @@
 <div class="tt-row" role="toolbar" aria-label="Selection tools" tabindex="-1" class:compact class:is-empty={!hasSelection} bind:this={row} onpointerover={tipOver} onpointerleave={hideTip} onfocusin={tipFocus} onfocusout={hideTip} onpointerdown={(e) => { e.stopPropagation(); hideTip(); }}>
   {#each GROUPS as g (g.id)}
     {#if compact && FOLDS.has(g.id)}
-      <div class="tt-group">
-        <button type="button" class="tt" data-top-tool="menu-{g.id}" data-tip={g.label} aria-label={g.label} aria-haspopup="menu" aria-expanded={menu?.id === g.id} disabled={!g.items.some((it) => it.on(m))} onclick={(e) => openMenu(g.id, e)}>{@render icon(g.id)}{@render caret()}</button>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items)}>
+        <button type="button" class="tt" data-top-tool="menu-{g.id}" data-tip={g.label} aria-label={g.label} aria-haspopup="menu" aria-expanded={menu?.id === g.id} disabled={!itemsActive(g.items)} onclick={(e) => openMenu(g.id, e)}>{@render icon(g.id)}{@render caret()}</button>
       </div>
     {:else if g.id === "arrange"}
-      <div class="tt-group">{#each g.items.slice(0, 2) as it (it.id)}{@render tool(it)}{/each}</div>
-      <div class="tt-group">{#each g.items.slice(2) as it (it.id)}{@render tool(it)}{/each}</div>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items.slice(0, 2))}>{#each g.items.slice(0, 2) as it (it.id)}{@render tool(it)}{/each}</div>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items.slice(2))}>{#each g.items.slice(2) as it (it.id)}{@render tool(it)}{/each}</div>
     {:else}
-      <div class="tt-group">{#each g.items as it (it.id)}{@render tool(it)}{/each}</div>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items)}>{#each g.items as it (it.id)}{@render tool(it)}{/each}</div>
     {/if}
   {/each}
 </div>

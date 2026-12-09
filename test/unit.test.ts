@@ -759,9 +759,9 @@ test("ui cssfx: hidden layer merge/split, filters, text shadows, and text fills"
   assert.deepEqual(split.visible, ["a", "c"]);
   assert.deepEqual(split.hidden, [{ index: 1, item: "b" }]);
 
-  const pf = fx.parseFilterProp("blur(6px) saturate(2) sepia(0.5)", "filter");
-  assert.deepEqual(pf, { entries: [{ kind: "blur", value: 6 }, { kind: "saturate", value: 200 }], extras: ["sepia(0.5)"] });
-  assert.equal(fx.formatFilterProp(pf!.entries, pf!.extras, "filter"), "blur(6px) saturate(200%) sepia(0.5)");
+  const pf = fx.parseFilterProp("blur(6px) saturate(2) sepia(50%) drop-shadow(0 2px 4px #000)", "filter");
+  assert.deepEqual(pf, { entries: [{ kind: "blur", value: 6 }, { kind: "saturate", value: 200 }, { kind: "sepia", value: 50 }], extras: ["drop-shadow(0 2px 4px #000)"] });
+  assert.equal(fx.formatFilterProp(pf!.entries, pf!.extras, "filter"), "blur(6px) saturate(200%) sepia(50%) drop-shadow(0 2px 4px #000)");
   assert.equal(fx.parseFilterProp("url(#x)", "filter"), null);
 
   const ts = fx.parseTextShadows("0 2px 4px rgba(0, 0, 0, 0.25)");

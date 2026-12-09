@@ -844,10 +844,10 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await click(`${filtersSec} [data-fx-filter="0"] [data-fx-toggle]`);
     await waitFor(async () => (await styles()).filter === "blur(6px)", "blur restored via eye toggle");
 
-    await patchNode({ filter: "blur(6px) sepia(0.5)" });
-    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(`${filtersSec} [data-fx-filter]`))}).length === 2`), "unrecognized sepia(0.5) preserved alongside structured filters");
+    await patchNode({ filter: "blur(6px) drop-shadow(0 2px 4px #000)" });
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(`${filtersSec} [data-fx-filter]`))}).length === 2`), "unrecognized drop-shadow() preserved alongside structured filters");
     await click(`${filtersSec} [data-fx-filter="0"] [data-fx-remove]`);
-    await waitFor(async () => (await styles()).filter === "sepia(0.5)", "removing blur preserves unrecognized sepia(0.5)");
+    await waitFor(async () => (await styles()).filter === "drop-shadow(0 2px 4px #000)", "removing blur preserves unrecognized drop-shadow()");
 
     await patchNode({ filter: "url(#x)", backdropFilter: null });
     await waitFor(async () => (await val('input[data-style="filter"]')) === "url(#x)", "raw field for a filter the fields can't show");

@@ -232,9 +232,16 @@
       <div class="fx-line">
         <label class="fld fx-filter-kind">
           <select data-fx="filter-kind" aria-label="Filter type" value={item.kind} onchange={(e) => changeKind(idx, (e.currentTarget as HTMLSelectElement).value as FilterKind)}>
-            {#each FILTER_KINDS as k (k)}
-              <option value={k} disabled={FILTER_SPECS[k].target === "filter" ? parsedFilter === null : parsedBackdrop === null}>{FILTER_SPECS[k].label}</option>
-            {/each}
+            <optgroup label="Layer">
+              {#each FILTER_KINDS.filter((k) => FILTER_SPECS[k].target === "filter") as k (k)}
+                <option value={k} disabled={parsedFilter === null}>{FILTER_SPECS[k].label}</option>
+              {/each}
+            </optgroup>
+            <optgroup label="Backdrop">
+              {#each FILTER_KINDS.filter((k) => FILTER_SPECS[k].target === "backdropFilter") as k (k)}
+                <option value={k} disabled={parsedBackdrop === null}>{FILTER_SPECS[k].label}</option>
+              {/each}
+            </optgroup>
           </select>
         </label>
         <EyeBtn {hidden} label={spec.label.toLowerCase()} onclick={() => toggleVisibility(idx)} />

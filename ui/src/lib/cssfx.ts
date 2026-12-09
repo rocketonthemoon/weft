@@ -556,7 +556,7 @@ export const BORDER_SIDES: readonly BorderSide[] = ["all", "top", "right", "bott
 
 // ---------------------------------------------------------------- filters (filter + backdrop-filter)
 
-export type FilterKind = "blur" | "backdrop-blur" | "brightness" | "contrast" | "saturate" | "hue-rotate" | "grayscale";
+export type FilterKind = "blur" | "backdrop-blur" | "brightness" | "contrast" | "saturate" | "hue-rotate" | "grayscale" | "invert" | "sepia";
 export type FilterEntry = { kind: FilterKind, value: number };
 export type FilterSpec = {
   label: string;
@@ -577,6 +577,8 @@ export const FILTER_SPECS: Record<FilterKind, FilterSpec> = {
   saturate: { label: "Saturate", fn: "saturate", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 150 },
   "hue-rotate": { label: "Hue rotate", fn: "hue-rotate", target: "filter", unit: "deg", min: -180, max: 180, step: 5, def: 45 },
   grayscale: { label: "Grayscale", fn: "grayscale", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
+  invert: { label: "Invert", fn: "invert", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
+  sepia: { label: "Sepia", fn: "sepia", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
 };
 
 export const FILTER_KINDS: readonly FilterKind[] = [
@@ -587,6 +589,8 @@ export const FILTER_KINDS: readonly FilterKind[] = [
   "saturate",
   "hue-rotate",
   "grayscale",
+  "invert",
+  "sepia",
 ];
 
 /** Parses one CSS filter/backdrop-filter string into structured FilterEntry[] + preserved extra filter functions, or null if unparseable. */
@@ -611,7 +615,7 @@ export function parseFilterProp(
       const num = arg === "" ? 0 : Number.parseFloat(lengthCss(arg) ?? arg);
       if (!Number.isFinite(num)) return null;
       entries.push({ kind: target === "backdropFilter" ? "backdrop-blur" : "blur", value: Math.round(num * 100) / 100 });
-    } else if (target === "filter" && (fnName === "brightness" || fnName === "contrast" || fnName === "saturate" || fnName === "grayscale")) {
+    } else if (target === "filter" && (fnName === "brightness" || fnName === "contrast" || fnName === "saturate" || fnName === "grayscale" || fnName === "invert" || fnName === "sepia")) {
       const pct = /^(-?[\d.]+)%$/.exec(arg);
       const dec = /^(-?[\d.]+)$/.exec(arg);
       if (!pct && !dec) { extras.push(fnStr); continue; }
