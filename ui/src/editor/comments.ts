@@ -191,9 +191,15 @@ export function followAgentTick() {
 }
 
 export function updateCommentsBadge() {
-  const openCount = pageCommentsList().filter((c) => c.status !== "resolved").length;
+  const list = pageCommentsList();
+  const openCount = list.filter((c) => c.status !== "resolved").length;
   const b = $("#comments-tab-count");
   if (b) { b.textContent = String(openCount); b.hidden = openCount === 0; }
+  const tabEl = document.querySelector<HTMLElement>('#right-tabs [data-tab="comments"]');
+  if (tabEl) {
+    const anyComments = list.length > 0;
+    tabEl.hidden = !anyComments && ed.tool !== "comment" && ed.rightTab !== "comments";
+  }
 }
 
 function defaultCommentAnchor(r: { w: number, h: number }): { x: number, y: number } {
@@ -471,16 +477,20 @@ export async function submitComment(text: string, agentsCanSee: boolean) {
 }
 // The Comments tab is ui/src/components/CommentsPanel.svelte; it asks for these rows (via window.weft) whenever
 // renderCommentsPanel() says they changed.
-export function commentRows() {
+export function commentRows(allPages = false) {
   const S = ed.S;
   if (!S) return [];
   const pinMap = commentPinMap();
-  return pageCommentsList().map((c) => {
+  const source = allPages ? (ed.comments || []) : pageCommentsList();
+  return source.map((c) => {
     const node = S.nodes[c.nodeId];
     const orphan = !node;
     const msgs = c.messages || [];
     const first = msgs[0];
     const last = msgs[msgs.length - 1];
+    const pid = commentPageId(c);
+    const pageName = pid ? (S.nodes[pid]?.name || "Page") : "";
+    const firstAuthor = first?.author ? (first.author === "you" ? youLabel() : first.author) : youLabel();
     // The newest message after your note, when there is one: an agent's reply, or your follow-up.
     const reply = msgs.length > 1 ? last : null;
     const replyIsAgent = Boolean(reply && reply.author !== "you");
@@ -496,6 +506,9 @@ export function commentRows() {
       id: c.id,
       status: c.status,
       orphan,
+      pageId: pid || "",
+      pageName,
+      firstAuthor,
       deletedInStep: c.deletedInStep ?? null,
       deletedInHistoryId: c.deletedInHistoryId || null,
       layerTitle: node?.name || c.layerName || "Deleted layer",

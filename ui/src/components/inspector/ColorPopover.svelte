@@ -126,9 +126,11 @@
     const w = popEl?.offsetWidth || 264;
     const h = popEl?.offsetHeight || 360;
     const gap = 8;
-    // Prefer opening to the left of the right inspector panel so it never covers adjacent inspector controls.
-    let left = r.left - w - gap;
-    if (left < 12) left = Math.min(window.innerWidth - w - 12, Math.max(12, r.right - w));
+    // Open rightward from left sidebar triggers (Theme tab), or leftward from right inspector triggers.
+    let left = r.left < window.innerWidth / 2
+      ? Math.min(window.innerWidth - w - 12, Math.max(12, r.right + gap))
+      : r.left - w - gap;
+    if (left < 12) left = Math.min(window.innerWidth - w - 12, Math.max(12, r.right + gap));
     let top = r.top - 12;
     if (top + h > window.innerHeight - 12) top = Math.max(12, window.innerHeight - h - 12);
     if (top < 12) top = 12;

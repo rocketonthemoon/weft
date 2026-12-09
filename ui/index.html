@@ -201,19 +201,23 @@
     position: relative;
     display: grid; height: calc(100vh - var(--tabbar-h));
     grid-template-columns: var(--left-w) 44px minmax(0, 1fr) var(--right-w);
-    grid-template-rows: 52px minmax(0, 1fr) 44px;
+    grid-template-rows: 52px minmax(0, 1fr);
     background: var(--panel);
   }
   /* One toolbar across the window, as in Sketch: its zones line up with the panels below it (subgrid). */
-  #left { grid-column: 1; grid-row: 2 / span 2; border-right: 1px solid var(--line); }
-  #topbar { grid-column: 1 / -1; grid-row: 1; }
-  #rail { grid-column: 2; grid-row: 2 / span 2; }
+  #left { grid-column: 1; grid-row: 2; border-right: 1px solid var(--line); }
+  #topbar { grid-column: 1 / -1; grid-row: 1; border-bottom: 1px solid var(--line); }
+  #rail { grid-column: 2; grid-row: 2; }
   #stage { grid-column: 3; grid-row: 2; }
-  #stage-hud { grid-column: 3; grid-row: 3; }
-  #right { grid-column: 4; grid-row: 2 / span 2; border-left: 1px solid var(--line); }
+  #right { grid-column: 4; grid-row: 2; border-left: 1px solid var(--line); }
   #app.ui-hidden {
     grid-template-columns: 0 0 minmax(0, 1fr) 0;
-    grid-template-rows: 0 minmax(0, 1fr) 44px;
+    grid-template-rows: 0 minmax(0, 1fr);
+  }
+  #app.pixel-grid-on #stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+    background-image: linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px);
+    background-size: 8px 8px;
   }
   #app.ui-hidden .panel, #app.ui-hidden #topbar { visibility: hidden; overflow: hidden; padding: 0; border-width: 0; }
   #app.ui-hidden #rail {
@@ -428,8 +432,13 @@
   }
   #app.ui-hidden #topbar { grid-template-columns: 0 0 minmax(0, 1fr) 0; }
   #topbar .file-head { grid-column: 1; padding: 0 10px; min-width: 0; overflow: hidden; background: var(--panel); border-right: 1px solid var(--line); }
-  #topbar .top-tools { grid-column: 2 / span 2; min-width: 0; }
-  #topbar .top-actions { grid-column: 4; padding: 0 12px; min-width: 0; overflow: hidden; background: var(--panel); border-left: 1px solid var(--line); }
+  #topbar .top-actions { grid-column: 2 / -1; padding: 0 12px; min-width: 0; overflow: visible; background: var(--panel); }
+  .top-tools.selection-pill {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 16;
+    max-width: calc(100% - 24px); padding: 0; overflow: hidden; pointer-events: none;
+  }
+  .top-tools.selection-pill .tt-row { pointer-events: auto; transition: opacity 0.14s ease, transform 0.14s ease; }
+  .top-tools.selection-pill .tt-row.is-empty { opacity: 0; pointer-events: none; transform: translateY(-6px); }
   #topbar .project-btn { flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; height: 40px; min-width: 0; overflow: hidden; }
   .project-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .project-ico { flex-shrink: 0; display: block; border-radius: 4px; }
@@ -508,6 +517,71 @@
   .btn-top.primary:hover:not(:disabled) { background: #1d44cc; border-color: #1d44cc; }
   .btn-top.primary:active:not(:disabled), .btn-top.primary[aria-expanded="true"] { background: #1a3bb5; border-color: #1a3bb5; }
   .btn-top.primary[aria-expanded="true"] { outline: 3px solid var(--accent-fill); }
+  .btn-top.subtle-top { background: var(--fill); border-color: var(--line); height: 30px; padding: 0 9px; font-size: 12px; color: var(--text-2); }
+  .btn-top.subtle-top:hover { background: var(--fill-2); color: var(--text); }
+  .btn-top.subtle-top .kbd { font-size: 10.5px; }
+  .top-zoom-wrap { position: relative; }
+  .btn-top.zoom-pill { height: 30px; padding: 0 9px; font-family: var(--font-mono); font-size: 12px; font-weight: 600; gap: 5px; }
+  .btn-top.zoom-pill svg { color: var(--muted); }
+  #zoom-menu {
+    position: absolute; right: 0; top: calc(100% + 8px);
+    background: var(--pop); border: 1px solid var(--line-2); border-radius: 12px; padding: 5px;
+    min-width: 242px; z-index: 70; box-shadow: var(--shadow-float);
+  }
+  #zoom-menu button {
+    display: flex; justify-content: flex-start; align-items: center; width: 100%; height: 30px; gap: 6px;
+    background: none; border: 0; color: var(--text); padding: 0 10px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  }
+  #zoom-menu button:hover { background: var(--fill); }
+  #zoom-menu button.snap-on, #zoom-menu button.follow-on { color: var(--accent-text); font-weight: 600; }
+  #zoom-menu button.snap-on::before, #zoom-menu button.follow-on::before { content: "✓"; margin-right: 2px; }
+  #zoom-menu .zoom-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+  #zoom-menu kbd { margin-left: auto; border: 0; padding: 0; background: none; color: var(--muted); font-size: 11px; }
+
+  /* Left sidebar Design | Theme switcher & ThemePanel tokens */
+  .left-mode-tabs { flex-shrink: 0; }
+  .left-mode-tabs button { height: 26px; font-size: 12px; }
+  .left-design-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .left-design-pane[hidden] { display: none; }
+  .left-theme-pane { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+  .left-theme-pane[hidden] { display: none; }
+  .theme-panel { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+  .theme-sec { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
+  .theme-sec-h { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+  .theme-sec-title { flex: 1; }
+  .theme-sec-n { font-family: var(--font-mono); font-size: 10px; padding: 0 5px; border-radius: 999px; background: var(--fill-2); color: var(--muted); }
+  .theme-rows { display: flex; flex-direction: column; gap: 4px; }
+  .theme-row { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 5px; border-radius: 7px; background: var(--fill); border: 1px solid transparent; }
+  .theme-row:hover { border-color: var(--line); }
+  .theme-sw { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); flex-shrink: 0; cursor: pointer; padding: 0; }
+  .theme-var-k { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); max-width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+  .theme-var-v { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font-family: var(--font-mono); font-size: 11px; outline: none; text-align: right; }
+  .theme-del { width: 18px; height: 18px; font-size: 12px; color: var(--muted); opacity: 0.7; flex-shrink: 0; }
+  .theme-del:hover { opacity: 1; color: var(--danger); }
+  .theme-empty { font-size: 11px; color: var(--muted); padding: 2px 2px; }
+  .theme-add-box { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line-2); }
+  .theme-add-box input { height: 26px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--fill); color: var(--text); font-family: var(--font-mono); font-size: 11.5px; }
+  .theme-add-box .btn { height: 26px; font-size: 11.5px; }
+  .theme-classes { display: flex; flex-wrap: wrap; gap: 5px; }
+  .theme-io { gap: 8px; }
+  .theme-io .ds-row { flex-direction: column; gap: 6px; }
+  .theme-io .ds-row .btn { flex: none; width: 100%; justify-content: center; }
+
+  /* Contextual Comments search & filters */
+  .cmts-tools { display: flex; align-items: center; gap: 6px; padding: 6px 12px 0; }
+  .cmts-search { flex: 1; min-width: 0; height: 28px; padding: 0 8px; gap: 6px; }
+  .cmts-search input { font-size: 12px; }
+  .cmts-scope-btn {
+    height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--fill);
+    color: var(--text-2); font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .cmts-scope-btn.on { background: var(--accent-fill); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .cmts-authors { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px 0; }
+  .cmts-authors button {
+    height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2);
+    color: var(--muted); font-size: 11px; cursor: pointer;
+  }
+  .cmts-authors button.on { background: var(--accent-fill); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
   .btn-top.primary:disabled { background: var(--line-2); border-color: transparent; color: var(--faint); cursor: default; }
 
   /* ---------------------------------------------------------------- left panel */
@@ -1105,18 +1179,6 @@
     #stage-hud #snap-btn, #stage-hud #guides-btn, #stage-hud .stage-hud-pill:first-child .hud-sep,
     #stage-hud #hud-fit, #stage-hud #hud-fit + .hud-sep, #stage-hud #hud-cmdk, #stage-hud #hud-cmdk + .hud-sep { display: none; }
   }
-
-  #zoom-menu {
-    position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
-    background: var(--pop); border: 1px solid var(--line-2); border-radius: 12px; padding: 5px;
-    min-width: 216px; z-index: 20; box-shadow: var(--shadow-float);
-  }
-  #zoom-menu button {
-    display: flex; justify-content: space-between; align-items: center; width: 100%; height: 32px; gap: 16px;
-    background: none; border: 0; color: var(--text); padding: 0 10px; border-radius: 8px; cursor: pointer; font-size: 13px;
-  }
-  #zoom-menu button:hover { background: var(--fill); }
-  #zoom-menu kbd { border: 0; padding: 0; background: none; }
 
   #toast {
     position: fixed; right: 312px; top: 72px; z-index: 60; display: flex; align-items: center; gap: 10px;
@@ -2461,7 +2523,9 @@
     #left { padding: 8px 8px 10px; gap: 6px; }
     .pages-splitter { margin-inline: -8px; }
     .layer-search .fld { padding: 0 8px; gap: 6px; }
-    #layer-filter-kbd { display: none; }
+    .left-tabs { gap: 0; margin-left: -2px; }
+    .left-tabs button { font-size: 10.5px; padding: 0 3.5px; }
+    #layer-filter-kbd, #hud-cmdk .kbd { display: none; }
     .left-foot { padding: 0 6px; gap: 4px; font-size: 11px; }
     .left-foot .agent { padding: 0 5px; font-size: 10px; }
     #right .right-head { padding: 0 8px 0 12px; }
@@ -2486,23 +2550,30 @@
 <div id="context-menu"></div>
 <div id="app">
   <aside id="left" class="panel">
-    <div class="left-section pages-sec" id="pages-section"></div>
-    <div class="left-section" style="flex:1">
-      <div class="section-title"><span class="left-tabs" role="tablist" aria-label="Layers, components, or store"><button type="button" role="tab" id="left-tab-layers" data-left-tab="layers" aria-selected="true" aria-controls="layers-pane" class="on">Layers</button><button type="button" role="tab" id="left-tab-components" data-left-tab="components" aria-selected="false" aria-controls="components" tabindex="-1">Components</button><button type="button" role="tab" id="left-tab-illustrations" data-left-tab="illustrations" aria-selected="false" aria-controls="illustrations-pane" aria-label="Illustration Store" tabindex="-1">Store</button></span> <button class="icon-btn" id="add-artboard" title="New artboard" aria-label="New artboard"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
-      <div class="left-pane" id="layers-pane" role="tabpanel" aria-labelledby="left-tab-layers">
-      <div class="layer-search">
-        <label class="fld">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="#848a96" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="#848a96" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <input id="layer-filter" placeholder="Filter layers…" autocomplete="off">
-          <span class="kbd-pill" id="layer-filter-kbd">Ctrl F</span>
-          <button type="button" class="clear-btn" id="layer-filter-clear" title="Clear filter" aria-label="Clear filter" hidden><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-        </label>
-      </div>
-      <div id="layers" role="tree"></div>
-      </div>
-      <div class="left-pane" id="components" role="tabpanel" aria-labelledby="left-tab-components" hidden></div>
-      <div class="left-pane" id="illustrations-pane" role="tabpanel" aria-labelledby="left-tab-illustrations" hidden></div>
+    <div class="seg left-mode-tabs" id="left-mode-tabs" role="tablist" aria-label="Workspace mode">
+      <button type="button" role="tab" data-left-mode="design" aria-selected="true" class="on">Design</button>
+      <button type="button" role="tab" data-left-mode="theme" aria-selected="false">Theme</button>
     </div>
+    <div id="left-design-pane" class="left-design-pane">
+      <div class="left-section pages-sec" id="pages-section"></div>
+      <div class="left-section" style="flex:1">
+        <div class="section-title"><span class="left-tabs" role="tablist" aria-label="Layers, components, or store"><button type="button" role="tab" id="left-tab-layers" data-left-tab="layers" aria-selected="true" aria-controls="layers-pane" class="on">Layers</button><button type="button" role="tab" id="left-tab-components" data-left-tab="components" aria-selected="false" aria-controls="components" tabindex="-1">Components</button><button type="button" role="tab" id="left-tab-illustrations" data-left-tab="illustrations" aria-selected="false" aria-controls="illustrations-pane" aria-label="Illustration Store" tabindex="-1">Store</button></span> <button class="icon-btn" id="add-artboard" title="New artboard" aria-label="New artboard"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+        <div class="left-pane" id="layers-pane" role="tabpanel" aria-labelledby="left-tab-layers">
+        <div class="layer-search">
+          <label class="fld">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="#848a96" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="#848a96" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <input id="layer-filter" placeholder="Filter layers…" autocomplete="off">
+            <span class="kbd-pill" id="layer-filter-kbd">Ctrl F</span>
+            <button type="button" class="clear-btn" id="layer-filter-clear" title="Clear filter" aria-label="Clear filter" hidden><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          </label>
+        </div>
+        <div id="layers" role="tree"></div>
+        </div>
+        <div class="left-pane" id="components" role="tabpanel" aria-labelledby="left-tab-components" hidden></div>
+        <div class="left-pane" id="illustrations-pane" role="tabpanel" aria-labelledby="left-tab-illustrations" hidden></div>
+      </div>
+    </div>
+    <div id="left-theme-pane" class="left-theme-pane" hidden></div>
     <div class="left-foot" id="live">
       <span id="live-dot"></span>
       <span id="live-text">Connecting…</span>
@@ -2518,9 +2589,29 @@
       </button>
       <button class="icon-btn" id="hide-ui" title="Hide UI (Ctrl+\)" aria-label="Hide UI"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
     </div>
-    <div class="top-tools" id="top-tools"></div>
     <div class="top-actions" id="top-actions">
       <div class="agent-avatars" id="top-agent-chip" hidden></div>
+      <button type="button" class="btn-top subtle-top" id="hud-cmdk" title="Command palette (Ctrl+K)"><span>Actions</span> <span class="kbd">Ctrl K</span></button>
+      <div class="top-zoom-wrap">
+        <button type="button" class="btn-top subtle-top zoom-pill" id="zoom-btn" aria-haspopup="menu" aria-expanded="false" title="Zoom &amp; View preferences"><span id="zoom-pct">100%</span> <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div id="zoom-menu" role="menu" hidden>
+          <button type="button" data-zoom="in">Zoom in <kbd>Ctrl +</kbd></button>
+          <button type="button" data-zoom="out">Zoom out <kbd>Ctrl −</kbd></button>
+          <button type="button" data-zoom="100">Zoom to 100% <kbd>Shift 0</kbd></button>
+          <button type="button" data-zoom="fit" id="hud-fit">Zoom to fit <kbd>Shift 1</kbd></button>
+          <button type="button" data-zoom="selection">Zoom to selection <kbd>Shift 2</kbd></button>
+          <div class="zoom-sep"></div>
+          <input type="checkbox" id="snap" hidden>
+          <button type="button" id="snap-btn" aria-pressed="false" title="Snap moves and resizes to 8px grid (Shift+G)">Snap 8px <kbd>Shift G</kbd></button>
+          <input type="checkbox" id="smart-guides" hidden checked>
+          <button type="button" id="guides-btn" class="snap-on" aria-pressed="true" title="Smart alignment guides (Alt+Shift+G)">Smart guides <kbd>⌥⇧G</kbd></button>
+          <button type="button" id="pixel-grid-btn" aria-pressed="false">Show pixel grid</button>
+          <button type="button" id="follow-agent-btn" aria-pressed="false">Follow agent</button>
+          <div class="zoom-sep"></div>
+          <button type="button" id="zoom-center-btn" aria-pressed="false">Zoom centers selection</button>
+          <button type="button" id="wheel-zooms-btn" aria-pressed="false">Scroll wheel zooms</button>
+        </div>
+      </div>
       <button type="button" class="btn-top icon" id="top-preview-btn" title="Preview screen in a new tab (Shift+P)" aria-label="Preview screen"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.2 2.2l6.4 3.8-6.4 3.8z"/></svg></button>
       <button class="btn-top primary" id="export-btn" aria-haspopup="menu" aria-expanded="false" title="Export"><span>Export</span> <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
@@ -2558,6 +2649,7 @@
     <div id="grid" aria-hidden="true"></div>
     <div id="world"></div>
     <div id="shader-stage" aria-hidden="true"></div>
+    <div class="top-tools selection-pill" id="top-tools"></div>
     <div id="overlay">
       <div id="guides-overlay" aria-hidden="true"><svg id="guides-svg"></svg><div id="guides-badges"></div></div>
       <svg id="vector-overlay" aria-hidden="true"></svg>
@@ -2576,39 +2668,12 @@
       <div id="comment-thread" hidden></div>
     </div>
   </main>
-  <div id="stage-hud" class="stage-hud-bar" role="toolbar" aria-label="Canvas controls">
-    <div class="stage-hud-pill">
-      <button type="button" class="hud-btn" id="follow-agent-btn" title="Follow agent edits"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg><span class="hud-long">Follow</span></button>
-      <span class="hud-sep"></span>
-      <input type="checkbox" id="snap" hidden>
-      <button type="button" class="hud-btn" id="snap-btn" title="Show the 8px grid and snap moves and resizes to it (Shift+G)">Snap 8px</button>
-      <span class="hud-sep"></span>
-      <input type="checkbox" id="smart-guides" hidden checked>
-      <button type="button" class="hud-btn snap-on" id="guides-btn" aria-pressed="true" title="Toggle magnetic smart alignment guides (Alt+Shift+G)">Guides</button>
-    </div>
-    <div class="stage-hud-pill">
-      <button type="button" class="hud-btn" id="hud-cmdk" title="Command palette (Ctrl+K)"><span>Actions</span> <span class="kbd">Ctrl K</span></button>
-      <span class="hud-sep"></span>
-      <div style="position:relative">
-        <button type="button" class="hud-btn hud-zoom" id="zoom-btn" aria-haspopup="menu" aria-expanded="false" title="Zoom">100%</button>
-        <div id="zoom-menu" role="menu" hidden>
-          <button data-zoom="in">Zoom in <kbd>Ctrl +</kbd></button>
-          <button data-zoom="out">Zoom out <kbd>Ctrl −</kbd></button>
-          <button data-zoom="100">Zoom to 100% <kbd>Shift 0</kbd></button>
-          <button data-zoom="fit">Zoom to fit <kbd>Shift 1</kbd></button>
-          <button data-zoom="selection">Zoom to selection <kbd>Shift 2</kbd></button>
-        </div>
-      </div>
-      <span class="hud-sep"></span>
-      <button type="button" class="hud-btn" id="hud-fit" title="Zoom to fit (Shift+1)"><span>Fit</span> <span class="kbd">Shift 1</span></button>
-    </div>
-  </div>
 
   <aside id="right" class="panel">
     <div class="seg right-tabs" id="right-tabs" role="tablist" aria-label="Right panel">
       <button type="button" role="tab" data-tab="design" class="on">Design</button>
       <button type="button" role="tab" data-tab="history">History</button>
-      <button type="button" role="tab" data-tab="comments" class="tab-comments" style="flex:1.55;white-space:nowrap">Comments <span class="tab-count" id="comments-tab-count" hidden>0</span></button>
+      <button type="button" role="tab" data-tab="comments" class="tab-comments" hidden style="flex:1.55;white-space:nowrap">Comments <span class="tab-count" id="comments-tab-count" hidden>0</span></button>
     </div>
     <div class="right-head" id="right-head"></div>
     <div id="inspector"></div>

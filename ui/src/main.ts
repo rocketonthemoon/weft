@@ -34,6 +34,8 @@ import TabBar from "./components/TabBar.svelte";
 import TopTools from "./components/TopTools.svelte";
 import ContextMenu from "./components/ContextMenu.svelte";
 import ShadersGallery from "./components/ShadersGallery.svelte";
+import ThemePanel from "./components/ThemePanel.svelte";
+import { setLeftMode } from "./editor/chrome.ts";
 
 // Every mount point is in ui/index.html (test/lint.ts checks the ids exist).
 const byId = (id: string) => (document.getElementById(id) as HTMLElement);
@@ -60,6 +62,8 @@ mount(Crumbs, { target: byId("crumbs") });
 mount(TopTools, { target: byId("top-tools") });
 mount(ContextMenu, { target: byId("context-menu") });
 mount(ShadersGallery, { target: byId("shaders-gallery") });
+mount(ThemePanel, { target: byId("left-theme-pane") });
+window.weft.events.addEventListener("left-tab", () => setLeftMode("design"));
 mount(ExportMenu, { target: byId("export-menu") });
 mount(FontList, { target: byId("font-families") });
 mount(Toast, { target: byId("toast") });

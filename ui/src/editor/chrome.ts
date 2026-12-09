@@ -149,6 +149,18 @@ export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
   }
   setTimeout(scheduleOverlay);
 }
+export function setLeftMode(mode: "design" | "theme") {
+  const designPane = $("#left-design-pane");
+  const themePane = $("#left-theme-pane");
+  designPane.hidden = mode !== "design";
+  themePane.hidden = mode !== "theme";
+  for (const b of document.querySelectorAll<HTMLElement>("#left-mode-tabs [data-left-mode]")) {
+    const on = b.dataset.leftMode === mode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  }
+}
+
 export function setZoomMenuOpen(open: boolean) {
   $("#zoom-menu").hidden = !open;
   $("#zoom-btn").setAttribute("aria-expanded", String(open));
@@ -206,6 +218,7 @@ export function setup() {
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
   $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
+  $("#hud-cmdk").addEventListener("click", () => openCmdk(true));
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));
@@ -215,6 +228,12 @@ export function setup() {
     const b = worldBounds([...world.children]);
     createNode({ parentId: S.rootId, tag: "section", name: `Frame ${S.nodes[S.rootId].children.length + 1}`,
       styles: { left: b ? Math.round(b.x + b.w + 80) : 0, top: b ? Math.round(b.y) : 0 } });
+  });
+  $("#left-mode-tabs").addEventListener("click", (e) => {
+    const b = closestTo(e, "[data-left-mode]");
+    if (b?.dataset.leftMode === "theme" || b?.dataset.leftMode === "design") {
+      setLeftMode(b.dataset.leftMode);
+    }
   });
   window.addEventListener("resize", scheduleOverlay);
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(scheduleOverlay).observe(stage);

@@ -356,6 +356,7 @@ export function setRightTab(tab: string) {
   if (design) renderInspector(true);
   if (tab === "history") renderHistory();
   ed.renderRightPanels?.();
+  updateCommentsBadge();
 }
 
 function applyDesktopSnapshot(snapshot: import("../lib/desktop.ts").DesktopSyncSnapshot, gen: number) {
@@ -619,7 +620,7 @@ export function weftBridge() {
     deleteComponent: (id: string) => deleteComponent(id),
     selectInstances: (id: string) => selectInstances(id),
     // Comments tab (CommentsPanel.svelte)
-    commentRows: () => commentRows(),
+    commentRows: (allPages?: boolean) => commentRows(allPages),
     openCommentThread: (id: string) => openCommentThread(id),
     get showResolvedPins() { return ed.showResolvedPins; },
     set showResolvedPins(on) { ed.showResolvedPins = Boolean(on); renderCommentPins(); },

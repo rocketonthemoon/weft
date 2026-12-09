@@ -168,7 +168,10 @@ export function swapVectorFillStroke(targetId = ed.sel): boolean {
   return true;
 }
 
+let rootCssAttempt = 0;
+
 async function applyRootCssText(css: string) {
+  const attempt = ++rootCssAttempt;
   // Classes missing from the new text are removed from their layers too; say so before doing it.
   let kept;
   try { kept = new Set(WeftRootCss.definedClasses(WeftRootCss.parse(css))); } catch (err) { return toast(errMsg(err), { ms: 6000 }); }
@@ -182,7 +185,7 @@ async function applyRootCssText(css: string) {
     if (owner) owner.initial = css;
   }
   renderInspector(true);
-  toast(res.changed.length ? `Root CSS updated · ${res.changed.length} change${res.changed.length === 1 ? "" : "s"}` : "Root CSS unchanged");
+  if (attempt === rootCssAttempt) toast(res.changed.length ? `Root CSS updated · ${res.changed.length} change${res.changed.length === 1 ? "" : "s"}` : "Root CSS unchanged");
 }
 
 async function makeClassFrom(id: string) {

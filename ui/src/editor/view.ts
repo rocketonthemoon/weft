@@ -46,7 +46,15 @@ export function fitTo(b: Bounds | null, maxZ: number = 2) {
 }
 
 export function zoomCmd(mode: string) {
-  const [cx, cy] = stageCenter();
+  let [cx, cy] = stageCenter();
+  if (ed.zoomCentersSelection && (mode === "in" || mode === "out")) {
+    const els = selectedIds().flatMap((id) => { const el = elOf(id); return el ? [el] : []; });
+    const b = worldBounds(els);
+    if (b) {
+      cx = b.x * ed.view.z + ed.view.x + (b.w * ed.view.z) / 2;
+      cy = b.y * ed.view.z + ed.view.y + (b.h * ed.view.z) / 2;
+    }
+  }
   if (mode === "in") zoomAt(1.25, cx, cy);
   else if (mode === "out") zoomAt(0.8, cx, cy);
   else if (mode === "100") zoomAt(1 / ed.view.z, cx, cy);
@@ -82,7 +90,7 @@ export function setup() {
     e.preventDefault();
     const r = stage.getBoundingClientRect();
     if (ed.followAgent) setFollowAgent(false, true);
-    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top, true);
+    if (e.ctrlKey || e.metaKey || ed.wheelZooms) zoomAt(Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top, true);
     else { ed.view.x -= e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX; ed.view.y -= e.shiftKey && !e.deltaX ? 0 : e.deltaY; applyView(true); }
   }, { passive: false });
 }

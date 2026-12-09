@@ -925,10 +925,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await enabled("backward")) && !(await enabled("forward")), "now on top");
     await click(tool("flip-h"));
     await waitFor(async () => (await nodeBy((n) => n.id === a.id)).styles.scale === "-1 1", "flipped horizontally");
-    await click(tool("insert"));
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.tt-menu [data-insert="rect"]'))`), "insert menu open");
-    await click('.tt-menu [data-insert="rect"]');
-    await waitFor(() => ui.evalJs(`window.weft.tool === "rect" && !document.querySelector(".tt-menu")`), "rectangle tool picked, menu closed");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool="insert"]'))`), false, "Insert tool removed from selection pill (single home in #rail)");
+    await click('#rail [data-tool="rect"]');
+    await waitFor(() => ui.evalJs(`window.weft.tool === "rect"`), "rectangle tool picked from left rail");
     await ui.evalJs(`(window.weft.setTool("select"), true)`);
     await fetch(`${B}/api/nodes/${a.id}`, { method: "DELETE" });
     await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });
@@ -1532,9 +1531,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`select(${JSON.stringify(rectId)})`);
     await ui.key("2", 8);
     assert.ok((await z()) > fitZ, "Shift+2 zooms to the selection");
+    await ui.click(zb.cx, zb.cy);
+    await waitFor(() => ui.evalJs(`!document.getElementById("zoom-menu").hidden`), "zoom menu opens for Fit");
     const hud = await rect("#hud-fit");
     await ui.click(hud.cx, hud.cy);
-    assert.equal(await z(), fitZ);
+    const zAfterFit = await z();
+    assert.ok(Math.abs(zAfterFit - fitZ) < 1e-6, `Zoom to fit returns to fit zoom (${zAfterFit} vs ${fitZ})`);
 
     const v0 = await ui.evalJs("({ x: view.x, y: view.y })");
     await ui.key("h");
@@ -3542,6 +3544,59 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('#inspector [data-fx-shader-remove]').click(); true`);
     await waitFor(async () => !(await attrs())?.["data-weft-shader"], "shader removed from layer");
     await waitFor(() => ui.evalJs(`!document.querySelector('#shader-stage canvas.weft-shader-canvas')`), "shader canvas overlay cleaned up");
+  });
+
+  await t.test("PR D: Consolidated topbar/zoom menu, Design|Theme token manager, and contextual Comments drawer", async () => {
+    // 1. #stage-hud retired; #top-tools has no repeating Insert tool and lives inside #stage as floating .selection-pill.
+    assert.equal(await ui.evalJs(`Boolean(document.getElementById("stage-hud"))`), false, "#stage-hud permanently retired");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#stage #top-tools.selection-pill'))`), true, "#top-tools floats inside #stage");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool="insert"]'))`), false, "no redundant Insert tool menu in selection pill");
+
+    // 2. Unified Zoom & View menu in #topbar includes pixel grid, zoom-center, wheel-zoom, snap, and guides.
+    await ui.evalJs(`document.getElementById("zoom-btn").click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("zoom-menu").hidden`), "Zoom & View popover opens");
+    await ui.evalJs(`document.getElementById("pixel-grid-btn").click(); true`);
+    assert.equal(await ui.evalJs(`document.getElementById("app").classList.contains("pixel-grid-on")`), true, "Pixel grid toggled on");
+    await ui.evalJs(`document.getElementById("pixel-grid-btn").click(); true`);
+    await ui.evalJs(`document.getElementById("zoom-center-btn").click(); true`);
+    assert.equal(await ui.evalJs(`document.getElementById("zoom-center-btn").classList.contains("snap-on")`), true, "Zoom centers selection toggled on");
+    await ui.evalJs(`document.getElementById("zoom-center-btn").click(); true`);
+    await ui.key("Escape");
+
+    // 3. Left Sidebar Design | Theme switcher manages tokens by category cleanly.
+    await ui.evalJs(`document.querySelector('#left-mode-tabs [data-left-mode="theme"]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("left-theme-pane").hidden`), "Theme panel visible");
+    await ui.evalJs(`document.querySelector('#left-theme-pane [data-theme-add="colors"]').click(); true`);
+    await ui.evalJs(`(() => {
+      const n = document.querySelector('#left-theme-pane [data-theme-new-name]');
+      const v = document.querySelector('#left-theme-pane [data-theme-new-val]');
+      n.value = '--brand-gold';
+      n.dispatchEvent(new Event('input', { bubbles: true }));
+      v.value = '#f59e0b';
+      v.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#left-theme-pane [data-theme-save]').click();
+      return true;
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane [data-theme-var="--brand-gold"]'))`), "new color token added in Theme panel");
+    await ui.evalJs(`document.querySelector('#left-theme-pane [data-theme-var="--brand-gold"] .theme-sw').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop'))`), "Theme color swatch opens ColorPopover");
+    await ui.key("Escape");
+    await fetch(`${B}/api/root-css`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ vars: { "--brand-gold": null } }) });
+    await ui.evalJs(`document.querySelector('#left-mode-tabs [data-left-mode="design"]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("left-design-pane").hidden`), "switched back to Design panel");
+
+    // 4. Contextual Comments tab reveals on Comment tool ('c') and hides on a clean page with 0 comments.
+    const curPage = await ui.evalJs(`S.rootId`);
+    const tmpPage = await (await fetch(`${B}/api/pages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Empty Comments Check" }) })).json();
+    await fetch(`${B}/api/pages/${encodeURIComponent(tmpPage.id)}/open`, { method: "POST" });
+    await waitFor(async () => (await ui.evalJs(`S.rootId`)) === tmpPage.id, "switched to empty comments page");
+    await waitFor(() => ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab starts hidden with 0 page comments");
+    await ui.key("c");
+    await waitFor(() => ui.evalJs(`!document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab reveals on Comment tool");
+    await ui.key("v");
+    await waitFor(() => ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab hides again when no threads exist");
+    await fetch(`${B}/api/pages/${encodeURIComponent(curPage)}/open`, { method: "POST" });
+    await fetch(`${B}/api/pages/${encodeURIComponent(tmpPage.id)}`, { method: "DELETE" });
   });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);

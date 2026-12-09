@@ -409,8 +409,9 @@ export function applyView(coalesce: boolean = false) {
   world.style.transform = `translate(${ed.view.x}px, ${ed.view.y}px) scale(${ed.view.z})`;
   updateGrid();
   const zoomBtn = $("#zoom-btn");
+  const zoomTarget = zoomBtn.querySelector("#zoom-pct") || zoomBtn;
   const pct = `${Math.round(ed.view.z * 100)}%`;
-  if (zoomBtn.textContent !== pct) zoomBtn.textContent = pct;
+  if (zoomTarget.textContent !== pct) zoomTarget.textContent = pct;
   const key = viewKey();
   if (key) {
     if (coalesce) scheduleViewSave(key);
