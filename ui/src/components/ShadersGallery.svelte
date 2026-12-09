@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Visual WebGL Shaders & Effects Gallery launcher opened from #rail or Filters +.
-  // Renders live WebGL thumbnails for all 10 curated presets and applies selected shaders atomically.
+  // Floating Shaders popover anchored beside #rail (or Filters +).
+  // Renders live WebGL thumbnails for the 10 curated presets cleanly without modal chrome or filler copy.
   import { weft } from "../lib/bridge.svelte.ts";
   import { SHADER_PRESETS, parseShaderAttr, defaultShaderSpec, type ShaderPresetDef, type ShaderPresetId } from "../lib/shaders/presets.ts";
   import { shaderEngine } from "../lib/shaders/runtime.ts";
@@ -49,7 +49,7 @@
     let raf = 0;
     const spec = defaultShaderSpec(preset.id);
     const draw = (tSec: number) => {
-      shaderEngine.renderToCanvas(canvas, 240, 152, spec, `gallery:${preset.id}`, `gallery:${preset.id}`, null, tSec);
+      shaderEngine.renderToCanvas(canvas, 200, 125, spec, `gallery:${preset.id}`, `gallery:${preset.id}`, null, tSec);
     };
     draw(0.4);
     if (preset.animated) {
@@ -76,24 +76,19 @@
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="shader-backdrop" onclick={(e) => { if (e.target === e.currentTarget) open = false; }}>
-    <div bind:this={dialogEl} class="shader-pop" role="dialog" aria-label="Shaders & Filters Gallery">
+    <div bind:this={dialogEl} class="shader-pop" role="dialog" aria-label="Shaders">
       <div class="shader-head">
-        <div class="shader-title-wrap">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M8 1.5l1.6 3.7 3.9 1.3-3.9 1.3L8 11.5l-1.6-3.7-3.9-1.3 3.9-1.3L8 1.5z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-            <path d="M12.5 11l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7.7-1.6z" fill="currentColor" />
-          </svg>
-          <div>
-            <strong>Shaders & Effects</strong>
-            <span>Real-time WebGL surfaces for images, cards & hero shapes</span>
-          </div>
-        </div>
+        <strong>Shaders</strong>
+        <label class="fld shader-search">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+          <input aria-label="Filter shaders" placeholder="Filter…" bind:value={query}>
+        </label>
         <button type="button" class="icon-btn" aria-label="Close shaders gallery" onclick={() => { open = false; }}>×</button>
       </div>
 
       <div class="shader-bar">
-        <div class="typo-filter-pills shader-tabs" role="tablist">
-          {#each [["all", "All (10)"], ["surface", "Image & Surface"], ["animated", "Animated"]] as [id, label] (id)}
+        <div class="seg shader-tabs" role="tablist">
+          {#each [["all", "All"], ["surface", "Surface"], ["animated", "Animated"]] as [id, label] (id)}
             <button
               type="button"
               role="tab"
@@ -103,10 +98,6 @@
             >{label}</button>
           {/each}
         </div>
-        <label class="typo-search-fld shader-search">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-          <input aria-label="Filter shaders" placeholder="Search presets…" bind:value={query}>
-        </label>
       </div>
 
       <div class="shader-grid">
@@ -116,16 +107,13 @@
             class="shader-card"
             class:on={activePreset === p.id}
             data-shader-preset={p.id}
+            title={p.description}
             onclick={() => void choosePreset(p.id)}
           >
             <div class="shader-thumb-wrap">
-              <canvas class="shader-thumb" width="240" height="152" use:renderPreviewThumb={p}></canvas>
-              {#if p.animated}<span class="shader-badge">Live</span>{/if}
+              <canvas class="shader-thumb" width="200" height="125" use:renderPreviewThumb={p}></canvas>
             </div>
-            <div class="shader-card-meta">
-              <span class="shader-card-name">{p.name}</span>
-              <span class="shader-card-desc">{p.description}</span>
-            </div>
+            <span class="shader-card-name">{p.name}</span>
           </button>
         {/each}
       </div>
