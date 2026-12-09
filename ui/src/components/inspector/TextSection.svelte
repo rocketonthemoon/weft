@@ -7,8 +7,22 @@
   import { onMount, tick, untrack } from "svelte";
   import { weft } from "../../lib/bridge.svelte.ts";
   import Section from "./Section.svelte";
-  import ColorFld from "./ColorFld.svelte";
-  import { cssVarRef } from "../../lib/cssfx.ts";
+  import Fld from "./Fld.svelte";
+  import FxColor from "./FxColor.svelte";
+  import EyeBtn from "./EyeBtn.svelte";
+  import FillsSection from "./FillsSection.svelte";
+  import {
+    NEW_TEXT_SHADOW,
+    cssVarRef,
+    formatTextShadows,
+    lengthCss,
+    lengthField,
+    mergeVisibleAndHidden,
+    parseHiddenAttr,
+    parseTextShadows,
+    splitVisibleAndHidden,
+    type TextShadow,
+  } from "../../lib/cssfx.ts";
   import {
     DEFAULT_ON_FEATURES,
     FEATURE_GROUPS,
@@ -610,6 +624,246 @@
     if (input.files?.length) void weft.uploadFonts(input.files);
     input.value = "";
   }
+
+  // ---- Rich Text Decorations: Underline, Stroke, Text Shadow (collapsible + subsections + eye toggles) ----
+  let textFxPatchEl = $state<HTMLInputElement | null>(null);
+  type HiddenUnderline = { line: string; thickness?: string; offset?: string; style?: string; color?: string };
+  type HiddenStroke = { width: string; color?: string; paintOrder?: string };
+  type HiddenTextFx = {
+    fills?: unknown[];
+    underline?: HiddenUnderline;
+    stroke?: HiddenStroke;
+    shadows?: unknown[];
+  };
+  const hiddenTextFx = $derived.by((): HiddenTextFx => {
+    const raw = node.attrs?.["data-weft-hidden-textfx"];
+    if (!raw) return {};
+    try {
+      const obj = JSON.parse(raw);
+      return obj && typeof obj === "object" ? (obj as HiddenTextFx) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  function commitTextFx(nextStyles: Record<string, unknown>, patchHidden?: Partial<HiddenTextFx>) {
+    if (!textFxPatchEl) return;
+    const attrsPatch: Record<string, unknown> = {};
+    if (patchHidden) {
+      const nextObj: Record<string, unknown> = { ...hiddenTextFx };
+      for (const [k, v] of Object.entries(patchHidden)) {
+        if (v === undefined || (Array.isArray(v) && v.length === 0)) delete nextObj[k];
+        else nextObj[k] = v;
+      }
+      const nextStr = Object.keys(nextObj).length ? JSON.stringify(nextObj) : null;
+      if ((nextStr ?? null) !== (node.attrs?.["data-weft-hidden-textfx"] ?? null)) {
+        attrsPatch["data-weft-hidden-textfx"] = nextStr;
+      }
+    }
+    if (!Object.keys(nextStyles).length && !Object.keys(attrsPatch).length) return;
+    textFxPatchEl.value = JSON.stringify({
+      ...(Object.keys(nextStyles).length ? { styles: nextStyles } : {}),
+      ...(Object.keys(attrsPatch).length ? { attrs: attrsPatch } : {}),
+    });
+    textFxPatchEl.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Underline
+  const UNDERLINE_STYLES = ["solid", "wavy", "dotted", "dashed", "double"] as const;
+  const ownUnderlineOn = $derived(String(st.textDecorationLine || "").split(/\s+/).includes("underline"));
+  const inhUnderlineOn = $derived(String(inherited.textDecorationLine || "").split(/\s+/).includes("underline"));
+  const hiddenUnderline = $derived(hiddenTextFx.underline || null);
+  const underlineHidden = $derived(!ownUnderlineOn && Boolean(hiddenUnderline));
+  const underlinePresent = $derived(ownUnderlineOn || inhUnderlineOn || Boolean(hiddenUnderline));
+  const uLine = $derived(underlineHidden && hiddenUnderline ? hiddenUnderline.line : String(eff.textDecorationLine || "underline"));
+  const uThick = $derived(underlineHidden && hiddenUnderline ? (hiddenUnderline.thickness || "1px") : String(eff.textDecorationThickness || "1px"));
+  const uOffset = $derived(underlineHidden && hiddenUnderline ? (hiddenUnderline.offset || "auto") : String(eff.textUnderlineOffset || "auto"));
+  const uStyle = $derived(underlineHidden && hiddenUnderline ? (hiddenUnderline.style || "solid") : String(eff.textDecorationStyle || "solid"));
+  const uColor = $derived(underlineHidden && hiddenUnderline ? (hiddenUnderline.color || "") : String(st.textDecorationColor ?? inherited.textDecorationColor ?? ""));
+
+  function addUnderline() {
+    commitTextFx(
+      {
+        textDecorationLine: "underline",
+        textDecorationStyle: "solid",
+        textDecorationThickness: "1px",
+        textUnderlineOffset: "auto",
+      },
+      { underline: undefined },
+    );
+  }
+  function setUnderline(patch: Partial<HiddenUnderline>) {
+    if (underlineHidden && hiddenUnderline) {
+      commitTextFx({}, { underline: { ...hiddenUnderline, ...patch } });
+      return;
+    }
+    const stylesPatch: Record<string, unknown> = {};
+    if (patch.line !== undefined) stylesPatch.textDecorationLine = patch.line;
+    if (patch.thickness !== undefined) stylesPatch.textDecorationThickness = patch.thickness;
+    if (patch.offset !== undefined) stylesPatch.textUnderlineOffset = patch.offset;
+    if (patch.style !== undefined) stylesPatch.textDecorationStyle = patch.style;
+    if (patch.color !== undefined) stylesPatch.textDecorationColor = patch.color || null;
+    commitTextFx(stylesPatch);
+  }
+  function toggleUnderline() {
+    if (underlineHidden && hiddenUnderline) {
+      commitTextFx(
+        {
+          textDecorationLine: hiddenUnderline.line || "underline",
+          textDecorationThickness: hiddenUnderline.thickness ?? null,
+          textUnderlineOffset: hiddenUnderline.offset ?? null,
+          textDecorationStyle: hiddenUnderline.style ?? null,
+          textDecorationColor: hiddenUnderline.color || null,
+        },
+        { underline: undefined },
+      );
+      return;
+    }
+    commitTextFx(
+      {
+        textDecorationLine: inhUnderlineOn ? "none" : null,
+        textDecorationThickness: inherited.textDecorationThickness ? "auto" : null,
+        textUnderlineOffset: inherited.textUnderlineOffset ? "auto" : null,
+        textDecorationStyle: inherited.textDecorationStyle ? "solid" : null,
+        textDecorationColor: inherited.textDecorationColor ? "currentcolor" : null,
+      },
+      {
+        underline: {
+          line: uLine,
+          thickness: uThick,
+          offset: uOffset,
+          style: uStyle,
+          color: uColor || undefined,
+        },
+      },
+    );
+  }
+  function removeUnderline() {
+    commitTextFx(
+      {
+        textDecorationLine: inhUnderlineOn ? "none" : null,
+        textDecorationThickness: inherited.textDecorationThickness ? "auto" : null,
+        textUnderlineOffset: inherited.textUnderlineOffset ? "auto" : null,
+        textDecorationStyle: inherited.textDecorationStyle ? "solid" : null,
+        textDecorationColor: inherited.textDecorationColor ? "currentcolor" : null,
+      },
+      { underline: undefined },
+    );
+  }
+
+  // Stroke
+  const hasStrokeWidth = (v: unknown) => {
+    const s = String(v ?? "").trim();
+    return s !== "" && s !== "0" && s !== "0px";
+  };
+  const ownStrokeOn = $derived(hasStrokeWidth(st.WebkitTextStrokeWidth));
+  const inhStrokeOn = $derived(hasStrokeWidth(inherited.WebkitTextStrokeWidth));
+  const hiddenStroke = $derived(hiddenTextFx.stroke || null);
+  const strokeHidden = $derived(!ownStrokeOn && Boolean(hiddenStroke));
+  const strokePresent = $derived(ownStrokeOn || inhStrokeOn || Boolean(hiddenStroke));
+  const strokeWidth = $derived(strokeHidden && hiddenStroke ? hiddenStroke.width : String(eff.WebkitTextStrokeWidth || "1px"));
+  const strokeColor = $derived(strokeHidden && hiddenStroke ? (hiddenStroke.color || "#000000") : String(eff.WebkitTextStrokeColor || "#000000"));
+  const strokePaintOrder = $derived(strokeHidden && hiddenStroke ? (hiddenStroke.paintOrder || "") : String(eff.paintOrder || ""));
+
+  function addStroke() {
+    commitTextFx(
+      {
+        WebkitTextStrokeWidth: "1px",
+        WebkitTextStrokeColor: "#000000",
+        paintOrder: "stroke fill",
+      },
+      { stroke: undefined },
+    );
+  }
+  function setStroke(patch: Partial<HiddenStroke>) {
+    if (strokeHidden && hiddenStroke) {
+      commitTextFx({}, { stroke: { ...hiddenStroke, ...patch } });
+      return;
+    }
+    const stylesPatch: Record<string, unknown> = {};
+    if (patch.width !== undefined) stylesPatch.WebkitTextStrokeWidth = patch.width;
+    if (patch.color !== undefined) stylesPatch.WebkitTextStrokeColor = patch.color;
+    if (patch.paintOrder !== undefined) stylesPatch.paintOrder = patch.paintOrder || null;
+    commitTextFx(stylesPatch);
+  }
+  function toggleStroke() {
+    if (strokeHidden && hiddenStroke) {
+      commitTextFx(
+        {
+          WebkitTextStrokeWidth: hiddenStroke.width || "1px",
+          WebkitTextStrokeColor: hiddenStroke.color || "#000000",
+          paintOrder: hiddenStroke.paintOrder || null,
+        },
+        { stroke: undefined },
+      );
+      return;
+    }
+    commitTextFx(
+      {
+        WebkitTextStrokeWidth: inhStrokeOn ? "0px" : null,
+        WebkitTextStrokeColor: inherited.WebkitTextStrokeColor ? "transparent" : null,
+        paintOrder: inherited.paintOrder ? "normal" : null,
+      },
+      {
+        stroke: {
+          width: strokeWidth,
+          color: strokeColor,
+          paintOrder: strokePaintOrder || undefined,
+        },
+      },
+    );
+  }
+  function removeStroke() {
+    commitTextFx(
+      {
+        WebkitTextStrokeWidth: inhStrokeOn ? "0px" : null,
+        WebkitTextStrokeColor: inherited.WebkitTextStrokeColor ? "transparent" : null,
+        paintOrder: inherited.paintOrder ? "normal" : null,
+      },
+      { stroke: undefined },
+    );
+  }
+
+  // Text Shadow
+  const ownTextShadow = $derived(st.textShadow != null && String(st.textShadow).trim() !== "");
+  const rawTextShadow = $derived(String((ownTextShadow ? st.textShadow : inherited.textShadow) ?? ""));
+  const parsedTextShadows = $derived(parseTextShadows(rawTextShadow));
+  const hiddenTextShadows = $derived(
+    Array.isArray(hiddenTextFx.shadows) ? parseHiddenAttr<TextShadow>(JSON.stringify(hiddenTextFx.shadows)) : [],
+  );
+  const mergedTextShadows = $derived(
+    parsedTextShadows !== null ? mergeVisibleAndHidden(parsedTextShadows, hiddenTextShadows) : [],
+  );
+
+  function commitTextShadows(nextMerged: { item: TextShadow; hidden: boolean }[]) {
+    const { visible, hidden } = splitVisibleAndHidden(nextMerged);
+    const nextCss = formatTextShadows(visible) || (String(inherited.textShadow ?? "").trim() ? "none" : "");
+    const stylesPatch: Record<string, unknown> = {};
+    if (!(ownTextShadow && nextCss === String(st.textShadow ?? "").trim()) && !(!ownTextShadow && nextCss === "")) {
+      stylesPatch.textShadow = nextCss || null;
+    }
+    commitTextFx(stylesPatch, { shadows: hidden.length ? hidden : undefined });
+  }
+  const addTextShadow = () =>
+    commitTextShadows([...mergedTextShadows.map(({ item, hidden }) => ({ item, hidden })), { item: { ...NEW_TEXT_SHADOW }, hidden: false }]);
+  const setTextShadow = (idx: number, patch: Partial<TextShadow>) =>
+    commitTextShadows(mergedTextShadows.map((m, j) => (j === idx ? { item: { ...m.item, ...patch }, hidden: m.hidden } : { item: m.item, hidden: m.hidden })));
+  const toggleTextShadow = (idx: number) =>
+    commitTextShadows(mergedTextShadows.map((m, j) => (j === idx ? { item: m.item, hidden: !m.hidden } : { item: m.item, hidden: m.hidden })));
+  const removeTextShadow = (idx: number) =>
+    commitTextShadows(mergedTextShadows.filter((_, j) => j !== idx).map(({ item, hidden }) => ({ item, hidden })));
+
+  function stepTextShadowLen(e: KeyboardEvent, idx: number, k: "x" | "y" | "blur") {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    const el = e.currentTarget as HTMLInputElement;
+    if (!/^-?\d*\.?\d+$/.test(el.value.trim())) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let n = Number(el.value) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
+    if (k === "blur") n = Math.max(0, n);
+    el.value = String(n);
+    setTextShadow(idx, { [k]: lengthCss(String(n)) ?? "0" });
+  }
 </script>
 
 <Section key="node-type" collapsible={false} title="Text">
@@ -792,9 +1046,145 @@
     </div>
   </div>
 
-  <!-- Text color -->
-  <div class="typo-color">
-    <ColorFld key="color" value={st.color} placeholder={ph("color", "inherit")} fallback={inherited.color || ""} />
+  <!-- Unified Text Fill (Solid -> color; Gradient/Image -> background-clip: text) + synced hidden color input -->
+  <input type="hidden" data-style="color" value={st.color ?? ""} />
+  <input type="hidden" data-patch bind:this={textFxPatchEl} />
+  <FillsSection mode="text" styles={st} inherited={inherited} attrs={node.attrs || {}} {rootVars} />
+
+  <!-- Collapsible + Text Decorations: Underline, Stroke, Text shadow -->
+  <div class="typo-sub" data-typo-sub="underline">
+    <div class="sub-h">
+      <span>Underline</span>
+      <span class="sub-acts">
+        {#if !underlinePresent}
+          <button type="button" class="icon-btn" data-typo-add="underline" title="Add underline" aria-label="Add underline" onclick={addUnderline}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
+        {:else}
+          <EyeBtn hidden={underlineHidden} label="underline" onclick={toggleUnderline} />
+          <button type="button" class="icon-btn" data-typo-remove="underline" title="Remove underline" aria-label="Remove underline" onclick={removeUnderline}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
+        {/if}
+      </span>
+    </div>
+    {#if underlinePresent}
+      <div class="fx-item" class:is-hidden={underlineHidden} class:inherited={!ownUnderlineOn && !underlineHidden}>
+        <FxColor color={uColor || String(eff.color || "#111111")} label="Underline color" {rootVars} onchange={(c) => setUnderline({ color: c })} />
+        <div class="typo-metrics">
+          <label class="fld" title="Thickness">
+            <span>Thk</span>
+            <input data-typo-u="thickness" value={uThick === "auto" || uThick === "from-font" ? uThick : lengthField(uThick)} onchange={(e) => {
+              const raw = (e.currentTarget as HTMLInputElement).value.trim();
+              if (!raw || raw === "auto" || raw === "from-font") { setUnderline({ thickness: raw || "auto" }); return; }
+              const v = lengthCss(raw);
+              if (v == null || v.startsWith("-")) { weft.toast(`“${raw}” isn't a valid thickness`, { ms: 2500 }); return; }
+              setUnderline({ thickness: v });
+            }} />
+          </label>
+          <label class="fld" title="Offset (Auto or px)">
+            <span>Off</span>
+            <input data-typo-u="offset" value={uOffset === "auto" ? "auto" : lengthField(uOffset)} onchange={(e) => {
+              const raw = (e.currentTarget as HTMLInputElement).value.trim();
+              if (!raw || raw === "auto") { setUnderline({ offset: "auto" }); return; }
+              const v = lengthCss(raw);
+              if (v == null) { weft.toast(`“${raw}” isn't a valid offset`, { ms: 2500 }); return; }
+              setUnderline({ offset: v });
+            }} />
+          </label>
+          <label class="fld" title="Underline style">
+            <select data-typo-u="style" aria-label="Underline style" value={uStyle} onchange={(e) => setUnderline({ style: (e.currentTarget as HTMLSelectElement).value })}>
+              {#each UNDERLINE_STYLES as us (us)}<option value={us}>{us}</option>{/each}
+            </select>
+          </label>
+        </div>
+      </div>
+    {/if}
+  </div>
+
+  <div class="typo-sub" data-typo-sub="stroke">
+    <div class="sub-h">
+      <span>Stroke</span>
+      <span class="sub-acts">
+        {#if !strokePresent}
+          <button type="button" class="icon-btn" data-typo-add="stroke" title="Add text stroke" aria-label="Add text stroke" onclick={addStroke}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
+        {:else}
+          <EyeBtn hidden={strokeHidden} label="text stroke" onclick={toggleStroke} />
+          <button type="button" class="icon-btn" data-typo-remove="stroke" title="Remove text stroke" aria-label="Remove text stroke" onclick={removeStroke}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
+        {/if}
+      </span>
+    </div>
+    {#if strokePresent}
+      <div class="fx-item" class:is-hidden={strokeHidden} class:inherited={!ownStrokeOn && !strokeHidden}>
+        <FxColor color={strokeColor} label="Stroke color" {rootVars} onchange={(c) => setStroke({ color: c })} />
+        <div class="grid2 typo-stroke-grid">
+          <label class="fld" title="Stroke width">
+            <span>Width</span>
+            <input data-typo-s="width" value={lengthField(strokeWidth)} onchange={(e) => {
+              const raw = (e.currentTarget as HTMLInputElement).value.trim();
+              const v = lengthCss(raw);
+              if (v == null || v.startsWith("-")) { weft.toast(`“${raw}” isn't a valid stroke width`, { ms: 2500 }); return; }
+              setStroke({ width: v });
+            }} />
+          </label>
+          <label class="fld" title="Stroke paint position">
+            <span>Pos</span>
+            <select data-typo-s="position" aria-label="Stroke position" value={strokePaintOrder === "stroke fill" ? "outside" : "center"} onchange={(e) => setStroke({ paintOrder: (e.currentTarget as HTMLSelectElement).value === "outside" ? "stroke fill" : "" })}>
+              <option value="outside">Below fill</option>
+              <option value="center">Center</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    {/if}
+  </div>
+
+  <div class="typo-sub" data-typo-sub="text-shadow">
+    <div class="sub-h">
+      <span>Text shadow</span>
+      <span class="sub-acts">
+        {#if parsedTextShadows !== null}
+          <button type="button" class="icon-btn" data-typo-add="text-shadow" title="Add text shadow" aria-label="Add text shadow" onclick={addTextShadow}>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
+        {/if}
+      </span>
+    </div>
+    {#if parsedTextShadows === null}
+      <div class="grid2"><Fld label="CSS" key="textShadow" value={st.textShadow} placeholder={String(inherited.textShadow || "none")} mono wide /></div>
+    {:else}
+      {#each mergedTextShadows as { item: ts, hidden }, ti (ti)}
+        <div class="fx-item" class:is-hidden={hidden} class:inherited={!ownTextShadow && !hidden} data-typo-shadow={ti}>
+          <div class="fx-line">
+            <FxColor color={ts.color} label="Text shadow color" {rootVars} onchange={(c) => setTextShadow(ti, { color: c })} />
+            <EyeBtn {hidden} label="text shadow" onclick={() => toggleTextShadow(ti)} />
+            <button type="button" class="icon-btn" data-typo-remove="text-shadow" title="Remove text shadow" aria-label="Remove text shadow" onclick={() => removeTextShadow(ti)}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+            </button>
+          </div>
+          <div class="typo-metrics">
+            {#each [["X", "x"], ["Y", "y"], ["Blur", "blur"]] as const as [lbl, k] (k)}
+              <label class="fld">
+                <span>{lbl}</span>
+                <input data-typo-ts={k} value={lengthField(ts[k])} onchange={(e) => {
+                  const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                  const v = lengthCss(raw);
+                  if (v == null || (k === "blur" && v.startsWith("-"))) {
+                    weft.toast(`“${raw}” isn't a valid ${lbl.toLowerCase()}`, { ms: 2500 });
+                    return;
+                  }
+                  setTextShadow(ti, { [k]: v });
+                }} onkeydown={(e) => stepTextShadowLen(e, ti, k)} />
+              </label>
+            {/each}
+          </div>
+        </div>
+      {/each}
+    {/if}
   </div>
 
   <!-- Expandable text content editor (kept focusable in DOM without duplicating a second Text card) -->

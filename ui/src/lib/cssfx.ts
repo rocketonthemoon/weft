@@ -360,3 +360,264 @@ export function isColorValue(raw: string, resolve: (v: string) => string): boole
   if (cssApi?.supports) return cssApi.supports("color", resolved);
   return /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(rgba?|hsla?|oklch|oklab|lch|lab|color)\(|transparent$|currentcolor$)/i.test(resolved);
 }
+
+// ---------------------------------------------------------------- non-destructive hidden layer helpers
+
+export type HiddenEntry<T> = { index: number, item: T };
+export type MergedItem<T> = { item: T, hidden: boolean, visIdx: number, hidIdx: number };
+
+export function parseHiddenAttr<T>(raw: unknown): HiddenEntry<T>[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((x): x is HiddenEntry<T> => Boolean(x && typeof x === "object" && typeof x.index === "number" && "item" in x));
+  } catch {
+    return [];
+  }
+}
+
+export function formatHiddenAttr<T>(list: HiddenEntry<T>[]): string | null {
+  return list.length ? JSON.stringify(list) : null;
+}
+
+/** Interleaves active (visible) items and hidden items back into their preserved visual indices. */
+export function mergeVisibleAndHidden<T>(visible: T[], hidden: HiddenEntry<T>[]): MergedItem<T>[] {
+  const bySlot = new Map<number, { item: T, hidIdx: number }[]>();
+  hidden.forEach((h, hidIdx) => {
+    const slot = Math.max(0, Math.round(h.index));
+    const bucket = bySlot.get(slot);
+    if (bucket) bucket.push({ item: h.item, hidIdx });
+    else bySlot.set(slot, [{ item: h.item, hidIdx }]);
+  });
+  const total = visible.length + hidden.length;
+  const out: MergedItem<T>[] = [];
+  let vi = 0;
+  for (let slot = 0; slot < total; slot++) {
+    const hList = bySlot.get(slot);
+    if (hList) {
+      for (const h of hList) out.push({ item: h.item, hidden: true, visIdx: -1, hidIdx: h.hidIdx });
+      bySlot.delete(slot);
+    } else if (vi < visible.length) {
+      out.push({ item: visible[vi], hidden: false, visIdx: vi, hidIdx: -1 });
+      vi++;
+    }
+  }
+  while (vi < visible.length) {
+    out.push({ item: visible[vi], hidden: false, visIdx: vi, hidIdx: -1 });
+    vi++;
+  }
+  for (const hList of [...bySlot.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])) {
+    for (const h of hList) out.push({ item: h.item, hidden: true, visIdx: -1, hidIdx: h.hidIdx });
+  }
+  return out;
+}
+
+/** Splits a merged list back into active visible items and indexed hidden entries. */
+export function splitVisibleAndHidden<T>(merged: { item: T, hidden: boolean }[]): { visible: T[], hidden: HiddenEntry<T>[] } {
+  const visible: T[] = [];
+  const hidden: HiddenEntry<T>[] = [];
+  merged.forEach((entry, index) => {
+    if (entry.hidden) hidden.push({ index, item: entry.item });
+    else visible.push(entry.item);
+  });
+  return { visible, hidden };
+}
+
+// ---------------------------------------------------------------- per-side borders
+
+export type BorderSide = "all" | "top" | "right" | "bottom" | "left";
+export const BORDER_SIDE_KEYS: Record<BorderSide, string> = {
+  all: "border",
+  top: "borderTop",
+  right: "borderRight",
+  bottom: "borderBottom",
+  left: "borderLeft",
+};
+export const BORDER_SIDES: readonly BorderSide[] = ["all", "top", "right", "bottom", "left"];
+
+// ---------------------------------------------------------------- filters (filter + backdrop-filter)
+
+export type FilterKind = "blur" | "backdrop-blur" | "brightness" | "contrast" | "saturate" | "hue-rotate" | "grayscale";
+export type FilterEntry = { kind: FilterKind, value: number };
+export type FilterSpec = {
+  label: string;
+  fn: string;
+  target: "filter" | "backdropFilter";
+  unit: string;
+  min: number;
+  max: number;
+  step: number;
+  def: number;
+};
+
+export const FILTER_SPECS: Record<FilterKind, FilterSpec> = {
+  blur: { label: "Blur", fn: "blur", target: "filter", unit: "px", min: 0, max: 64, step: 1, def: 4 },
+  "backdrop-blur": { label: "Backdrop blur", fn: "blur", target: "backdropFilter", unit: "px", min: 0, max: 64, step: 1, def: 8 },
+  brightness: { label: "Brightness", fn: "brightness", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 120 },
+  contrast: { label: "Contrast", fn: "contrast", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 120 },
+  saturate: { label: "Saturate", fn: "saturate", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 150 },
+  "hue-rotate": { label: "Hue rotate", fn: "hue-rotate", target: "filter", unit: "deg", min: -180, max: 180, step: 5, def: 45 },
+  grayscale: { label: "Grayscale", fn: "grayscale", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
+};
+
+export const FILTER_KINDS: readonly FilterKind[] = [
+  "blur",
+  "backdrop-blur",
+  "brightness",
+  "contrast",
+  "saturate",
+  "hue-rotate",
+  "grayscale",
+];
+
+/** Parses one CSS filter/backdrop-filter string into structured FilterEntry[] + preserved extra filter functions, or null if unparseable. */
+export function parseFilterProp(
+  value: unknown,
+  target: "filter" | "backdropFilter",
+): { entries: FilterEntry[], extras: string[] } | null {
+  const v = String(value ?? "").trim();
+  if (v === "" || v === "none") return { entries: [], extras: [] };
+  const fns = splitTopLevel(v, " ");
+  if (fns.some((f) => !/^[a-z-]+\(.*\)$/i.test(f) || /^url\(/i.test(f))) return null;
+  const entries: FilterEntry[] = [];
+  const extras: string[] = [];
+  for (const fnStr of fns) {
+    const m = /^([a-z-]+)\((.*)\)$/i.exec(fnStr);
+    if (!m) return null;
+    const fnName = m[1].toLowerCase();
+    const arg = m[2].trim();
+    if (/var\(/i.test(arg)) return null;
+    if (fnName === "blur") {
+      if (arg !== "" && !LENGTH.test(arg)) return null;
+      const num = arg === "" ? 0 : Number.parseFloat(lengthCss(arg) ?? arg);
+      if (!Number.isFinite(num)) return null;
+      entries.push({ kind: target === "backdropFilter" ? "backdrop-blur" : "blur", value: Math.round(num * 100) / 100 });
+    } else if (target === "filter" && (fnName === "brightness" || fnName === "contrast" || fnName === "saturate" || fnName === "grayscale")) {
+      const pct = /^(-?[\d.]+)%$/.exec(arg);
+      const dec = /^(-?[\d.]+)$/.exec(arg);
+      if (!pct && !dec) { extras.push(fnStr); continue; }
+      const val = pct ? Number(pct[1]) : Number(dec![1]) * 100;
+      if (!Number.isFinite(val)) return null;
+      entries.push({ kind: fnName, value: Math.round(val * 100) / 100 });
+    } else if (target === "filter" && fnName === "hue-rotate") {
+      const dm = /^(-?[\d.]+)(deg|turn|rad)?$/i.exec(arg);
+      if (!dm) { extras.push(fnStr); continue; }
+      const raw = Number(dm[1]);
+      if (!Number.isFinite(raw)) return null;
+      const unit = (dm[2] || "deg").toLowerCase();
+      const deg = unit === "turn" ? raw * 360 : unit === "rad" ? (raw * 180) / Math.PI : raw;
+      entries.push({ kind: "hue-rotate", value: Math.round(deg * 100) / 100 });
+    } else {
+      extras.push(fnStr);
+    }
+  }
+  return { entries, extras };
+}
+
+export function formatFilterEntry(e: FilterEntry): string {
+  const spec = FILTER_SPECS[e.kind];
+  const n = Math.round(e.value * 100) / 100;
+  return `${spec.fn}(${n}${spec.unit})`;
+}
+
+export function formatFilterProp(entries: FilterEntry[], extras: string[], target: "filter" | "backdropFilter"): string | null {
+  const parts = [
+    ...entries.filter((e) => FILTER_SPECS[e.kind].target === target).map(formatFilterEntry),
+    ...extras,
+  ];
+  return parts.length ? parts.join(" ") : null;
+}
+
+// ---------------------------------------------------------------- text shadows & text fills
+
+export type TextShadow = { x: string, y: string, blur: string, color: string };
+export const NEW_TEXT_SHADOW: TextShadow = { x: "0", y: "2px", blur: "4px", color: "rgba(0, 0, 0, 0.25)" };
+
+export function parseTextShadows(value: unknown): TextShadow[] | null {
+  const v = String(value ?? "").trim();
+  if (v === "" || v === "none") return [];
+  const list: TextShadow[] = [];
+  for (const part of splitTopLevel(v, ",")) {
+    const tokens = splitTopLevel(part, " ");
+    let splitAfterColor = false;
+    const lengths: string[] = [];
+    const rest: string[] = [];
+    for (const t of tokens) {
+      if (LENGTH.test(t)) {
+        if (rest.length && lengths.length && !splitAfterColor) return null;
+        if (rest.length) splitAfterColor = true;
+        lengths.push(t);
+      } else {
+        rest.push(t);
+      }
+    }
+    if (lengths.length < 2 || lengths.length > 3 || rest.length > 1) return null;
+    const [x, y, blur = "0"] = lengths;
+    list.push({ x, y, blur, color: rest[0] || "currentcolor" });
+  }
+  return list;
+}
+
+export function formatTextShadows(list: TextShadow[]): string {
+  return list.map((s) => [
+    lengthCss(s.x) ?? "0",
+    lengthCss(s.y) ?? "0",
+    lengthCss(s.blur) ?? "0",
+    s.color.trim() || "currentcolor",
+  ].join(" ")).join(", ");
+}
+
+export function isTextClipped(styles: { backgroundClip?: unknown, WebkitBackgroundClip?: unknown }): boolean {
+  return styles.backgroundClip === "text" || styles.WebkitBackgroundClip === "text";
+}
+
+/** Reads text paint as FillsSection fills: gradient/image when background-clip:text is active, else solid `color`. */
+export function parseTextFills(styles: {
+  color?: unknown;
+  backgroundImage?: unknown;
+  backgroundClip?: unknown;
+  WebkitBackgroundClip?: unknown;
+}): Fill[] | null {
+  if (isTextClipped(styles) && styles.backgroundImage != null && String(styles.backgroundImage).trim() !== "" && String(styles.backgroundImage).trim() !== "none") {
+    return parseFills({ backgroundImage: styles.backgroundImage });
+  }
+  const c = String(styles.color ?? "").trim();
+  if (!c || c === "inherit" || c === "transparent") return [];
+  return [{ kind: "solid", color: c }];
+}
+
+/** Compiles text fills into CSS `color` (solid) or `backgroundImage` + `backgroundClip: text` (gradient/image). */
+export function textFillStyles(
+  fills: Fill[],
+  inherited: { color?: unknown; backgroundImage?: unknown; backgroundClip?: unknown; WebkitBackgroundClip?: unknown },
+  hadClippedBg = false,
+): Record<string, string | null> {
+  const clearClip = hadClippedBg || isTextClipped(inherited);
+  if (fills.length === 0) {
+    return {
+      color: inherited.color ? "inherit" : null,
+      ...(clearClip ? {
+        backgroundImage: inherited.backgroundImage ? "none" : null,
+        backgroundClip: inherited.backgroundClip === "text" ? "border-box" : null,
+        WebkitBackgroundClip: inherited.WebkitBackgroundClip === "text" ? "border-box" : null,
+      } : {}),
+    };
+  }
+  if (fills.length === 1 && fills[0].kind === "solid") {
+    return {
+      color: fills[0].color,
+      ...(clearClip ? {
+        backgroundImage: inherited.backgroundImage ? "none" : null,
+        backgroundClip: inherited.backgroundClip === "text" ? "border-box" : null,
+        WebkitBackgroundClip: inherited.WebkitBackgroundClip === "text" ? "border-box" : null,
+      } : {}),
+    };
+  }
+  return {
+    backgroundImage: fills.map(fillLayerCss).join(", "),
+    backgroundClip: "text",
+    WebkitBackgroundClip: "text",
+    color: "transparent",
+  };
+}

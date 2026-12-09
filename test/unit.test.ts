@@ -750,3 +750,40 @@ test("ui typography: classifies font-family and font-weight CSS tokens cleanly",
   assert.equal(ty.parseWeightNumber("bold"), 700);
   assert.equal(ty.parseWeightNumber("normal"), 400);
 });
+
+test("ui cssfx: hidden layer merge/split, filters, text shadows, and text fills", async () => {
+  const fx = await import("../ui/src/lib/cssfx.ts");
+  const merged = fx.mergeVisibleAndHidden(["a", "c"], [{ index: 1, item: "b" }]);
+  assert.deepEqual(merged.map((m) => [m.item, m.hidden]), [["a", false], ["b", true], ["c", false]]);
+  const split = fx.splitVisibleAndHidden(merged);
+  assert.deepEqual(split.visible, ["a", "c"]);
+  assert.deepEqual(split.hidden, [{ index: 1, item: "b" }]);
+
+  const pf = fx.parseFilterProp("blur(6px) saturate(2) sepia(0.5)", "filter");
+  assert.deepEqual(pf, { entries: [{ kind: "blur", value: 6 }, { kind: "saturate", value: 200 }], extras: ["sepia(0.5)"] });
+  assert.equal(fx.formatFilterProp(pf!.entries, pf!.extras, "filter"), "blur(6px) saturate(200%) sepia(0.5)");
+  assert.equal(fx.parseFilterProp("url(#x)", "filter"), null);
+
+  const ts = fx.parseTextShadows("0 2px 4px rgba(0, 0, 0, 0.25)");
+  assert.deepEqual(ts, [{ x: "0", y: "2px", blur: "4px", color: "rgba(0, 0, 0, 0.25)" }]);
+  assert.equal(fx.formatTextShadows(ts!), "0 2px 4px rgba(0, 0, 0, 0.25)");
+
+  assert.deepEqual(fx.parseTextFills({ color: "#111111" }), [{ kind: "solid", color: "#111111" }]);
+  const grad: import("../ui/src/lib/cssfx.ts").Fill = {
+    kind: "linear",
+    angle: 90,
+    stops: [{ color: "#ff0000", pos: 0 }, { color: "#0000ff", pos: 100 }],
+  };
+  assert.deepEqual(fx.textFillStyles([grad], {}), {
+    backgroundImage: "linear-gradient(90deg, #ff0000 0%, #0000ff 100%)",
+    backgroundClip: "text",
+    WebkitBackgroundClip: "text",
+    color: "transparent",
+  });
+  assert.deepEqual(fx.textFillStyles([{ kind: "solid", color: "#222222" }], {}, true), {
+    color: "#222222",
+    backgroundImage: null,
+    backgroundClip: null,
+    WebkitBackgroundClip: null,
+  });
+});

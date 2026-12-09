@@ -175,7 +175,7 @@ func exportStyles(node Styled, doc *types.Doc) (types.StyleMap, []string) {
 }
 
 func isInternalBoolAttr(k string) bool {
-	return k == "data-bool" || k == "data-bool-role"
+	return k == "data-bool" || k == "data-bool-role" || strings.HasPrefix(k, "data-weft-hidden-")
 }
 
 func isBoolSourceLayer(n *types.Layer) bool {

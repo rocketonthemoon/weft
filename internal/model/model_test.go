@@ -158,6 +158,10 @@ func TestMergeAttrs(t *testing.T) {
 			t.Fatalf("expected rejection for %q", bad)
 		}
 	}
+	hid, err := MergeAttrs(nil, map[string]any{"data-weft-hidden-border": `{"side":"all","borders":{"border":"1px solid #000"}}`}, "div")
+	if err != nil || hid["data-weft-hidden-border"] == "" {
+		t.Fatalf("expected data-weft-hidden-border to be accepted: %+v %v", hid, err)
+	}
 }
 
 func TestLenientMergeAndNormalizeProject(t *testing.T) {

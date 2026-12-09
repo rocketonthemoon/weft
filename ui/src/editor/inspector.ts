@@ -562,6 +562,24 @@ export function inspectorChange(e: Event) {
     if (add.length) patch(sel, { classes: [...have, ...add] });
     return;
   }
+  if (t.dataset.patch !== undefined) {
+    let body: { styles?: Record<string, unknown>, attrs?: Record<string, unknown> };
+    try { body = JSON.parse(t.value); } catch { return; }
+    if (!body || typeof body !== "object") return;
+    if (body.styles && typeof body.styles === "object") {
+      for (const [key, value] of Object.entries(body.styles)) {
+        if (!validStyleValue(key, value)) {
+          toast(`“${String(value)}” isn't a valid ${key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)} value`, { ms: 3000 });
+          return;
+        }
+      }
+    }
+    const payload: Record<string, unknown> = {};
+    if (body.styles && Object.keys(body.styles).length) payload.styles = body.styles;
+    if (body.attrs && Object.keys(body.attrs).length) payload.attrs = body.attrs;
+    if (Object.keys(payload).length) patch(sel, payload);
+    return;
+  }
   // An editor that sets several properties together (Fills: background-image and background-color, clearing the
   // background shorthand) commits a JSON object of them through one hidden field.
   if (t.dataset.styles !== undefined) {

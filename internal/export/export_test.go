@@ -423,6 +423,21 @@ func TestExportSVGVectorAttrsAndBooleanCleanup(t *testing.T) {
 	if !strings.Contains(jsxOut, `vectorEffect="non-scaling-stroke"`) || !strings.Contains(jsxOut, `strokeDashoffset="3"`) {
 		t.Fatalf("JSX export missing camelCased SVG vector attrs:\n%s", jsxOut)
 	}
+
+	doc.Nodes["hid-box"] = &types.Layer{
+		ID: "hid-box", Name: "HiddenFx", Tag: "div", ParentID: &abID,
+		Attrs: types.StyleMap{"data-weft-hidden-shadows": `[{"index":0,"item":{"inset":false,"x":"0","y":"4px","blur":"12px","spread":"0","color":"#000"}}]`},
+	}
+	doc.Nodes[abID].Children = append(doc.Nodes[abID].Children, "hid-box")
+	sv.ClearCache()
+	hidHTML, err := sv.ExportCode("html", abID)
+	if err != nil || strings.Contains(hidHTML, "data-weft-hidden") {
+		t.Fatalf("HTML export leaked data-weft-hidden attr: %v\n%s", err, hidHTML)
+	}
+	hidJSX, err := sv.ExportCode("jsx", abID)
+	if err != nil || strings.Contains(hidJSX, "dataWeftHidden") || strings.Contains(hidJSX, "data-weft-hidden") {
+		t.Fatalf("JSX export leaked data-weft-hidden attr: %v\n%s", err, hidJSX)
+	}
 }
 
 // Text no layer gives a font uses the default sans stack in an exported page (the canvas and preview use the same).

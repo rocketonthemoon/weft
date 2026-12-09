@@ -96,6 +96,13 @@
   });
   const raw = $derived(styles[kind]);
   const rawPh = $derived(String(inherited[kind] != null ? paddingField(String(inherited[kind])) : "0"));
+  const uniformRadiusNum = $derived(vals ? Math.max(0, Math.min(64, Math.round(Number.parseFloat(vals.top) || 0))) : 0);
+  let radiusDraft = $state<number | null>(null);
+  $effect(() => {
+    void raw;
+    radiusDraft = null;
+  });
+  const radiusDisplay = $derived(radiusDraft !== null ? String(radiusDraft) : weft.h.px(raw));
 </script>
 
 <div class="sub-h sides-head"><span>{spec.title}</span>
@@ -105,9 +112,30 @@
     </button>
   {/if}
 </div>
-{#if vals === null || (!sides && kind === "borderRadius")}
-  <!-- One value, or CSS the fields can't split: the plain field (typed sums, var(), validation as everywhere). -->
-  <div class="grid2"><Fld label={vals === null ? "CSS" : "All"} key={kind} value={raw} placeholder={rawPh} wide /></div>
+{#if vals === null}
+  <!-- CSS the fields can't split: the plain field (typed sums, var(), validation as everywhere). -->
+  <div class="grid2"><Fld label="CSS" key={kind} value={raw} placeholder={rawPh} wide /></div>
+{:else if !sides && kind === "borderRadius"}
+  <div class="radius-row" class:inherited={!own && set1(inherited[kind])}>
+    <input
+      type="range"
+      class="radius-slider"
+      data-radius-slider
+      min="0"
+      max="64"
+      step="1"
+      aria-label="Corner radius slider"
+      value={radiusDraft ?? uniformRadiusNum}
+      oninput={(e) => { radiusDraft = Number((e.currentTarget as HTMLInputElement).value); }}
+      onchange={(e) => {
+        const n = Math.max(0, Math.round(Number((e.currentTarget as HTMLInputElement).value) || 0));
+        radiusDraft = null;
+        const css = n === 0 ? "" : `${n}px`;
+        apply(SIDES, css || "0");
+      }}
+    />
+    <Fld label="All" key={kind} value={radiusDisplay} placeholder={rawPh} />
+  </div>
 {:else}
   <div class="grid2" class:inherited={!own}>
     {#each groups as g (g.label)}

@@ -1,46 +1,92 @@
 <script lang="ts">
-  // Shadows or Inner shadows, as a list like Sketch's and Figma's: + adds one, − removes it, and each has its colour,
-  // opacity, X, Y, blur and spread. Both sections edit the same box-shadow (inner ones are the `inset` entries), so
-  // each writes the whole list back through a hidden data-style="boxShadow" field: the editor engine commits that like
-  // any other field (undo, validation, the agent's view). A value these can't show as fields keeps the raw CSS field.
+  // Shadows or Inner shadows: + adds one, eye hides non-destructively (data-weft-hidden-shadows), − removes it.
+  // When empty, collapses to a strict 32px header (+). Unparseable CSS falls back to the raw boxShadow field.
   import { weft } from "../../lib/bridge.svelte.ts";
   import Section from "./Section.svelte";
   import Fld from "./Fld.svelte";
   import FxColor from "./FxColor.svelte";
-  import { NEW_INNER_SHADOW, NEW_SHADOW, formatShadows, lengthCss, lengthField, parseShadows, type Shadow } from "../../lib/cssfx.ts";
+  import EyeBtn from "./EyeBtn.svelte";
+  import {
+    NEW_INNER_SHADOW,
+    NEW_SHADOW,
+    formatHiddenAttr,
+    formatShadows,
+    lengthCss,
+    lengthField,
+    mergeVisibleAndHidden,
+    parseHiddenAttr,
+    parseShadows,
+    splitVisibleAndHidden,
+    type Shadow,
+  } from "../../lib/cssfx.ts";
 
-  let { value, inherited = "", inner = false }: { value: unknown, inherited?: unknown, inner?: boolean } = $props();
+  let {
+    value,
+    inherited = "",
+    attrs = {},
+    rootVars = {},
+    inner = false,
+  }: {
+    value: unknown;
+    inherited?: unknown;
+    attrs?: Record<string, string>;
+    rootVars?: Record<string, string>;
+    inner?: boolean;
+  } = $props();
+
   const own = $derived(value != null && String(value).trim() !== "");
   const raw = $derived(String((own ? value : inherited) ?? ""));
   const all = $derived(parseShadows(raw));
-  const rows = $derived((all || []).map((s, i) => ({ s, i })).filter(({ s }) => s.inset === inner));
+  const hiddenEntries = $derived(parseHiddenAttr<Shadow>(attrs["data-weft-hidden-shadows"]));
+  const merged = $derived(all !== null ? mergeVisibleAndHidden(all, hiddenEntries) : []);
+  const rows = $derived(merged.map((m, mergedIdx) => ({ ...m, mergedIdx })).filter(({ item }) => item.inset === inner));
   const title = $derived(inner ? "Inner shadows" : "Shadows");
   const fields = [["X", "x"], ["Y", "y"], ["Blur", "blur"], ["Spread", "spread"]] as const;
   const NON_NEGATIVE = new Set(["blur"]);
-  let hidden = $state<HTMLInputElement | null>(null);
+  let patchEl = $state<HTMLInputElement | null>(null);
 
-  function commit(list: Shadow[]) {
-    // No shadows left on a layer whose class has some: "none" keeps them off (clearing would bring the class's back).
-    const next = formatShadows(list) || (String(inherited ?? "").trim() ? "none" : "");
-    if (!hidden || (own && next === String(value).trim())) return;
-    hidden.value = next;
-    hidden.dispatchEvent(new Event("change", { bubbles: true }));
+  function commitMerged(nextMerged: { item: Shadow; hidden: boolean }[]) {
+    if (!patchEl) return;
+    const { visible, hidden } = splitVisibleAndHidden(nextMerged);
+    const nextBoxShadow: string | null = formatShadows(visible) || (String(inherited ?? "").trim() ? "none" : null);
+    const nextHiddenAttr = formatHiddenAttr(hidden);
+    const stylesPatch: Record<string, unknown> = {};
+    if (!(own && (nextBoxShadow ?? "") === String(value ?? "").trim()) && !(!own && nextBoxShadow === null)) {
+      stylesPatch.boxShadow = nextBoxShadow;
+    }
+    const attrsPatch: Record<string, unknown> = {};
+    const curHidden = attrs["data-weft-hidden-shadows"] ?? null;
+    if ((nextHiddenAttr ?? null) !== curHidden) {
+      attrsPatch["data-weft-hidden-shadows"] = nextHiddenAttr;
+    }
+    if (!Object.keys(stylesPatch).length && !Object.keys(attrsPatch).length) return;
+    patchEl.value = JSON.stringify({
+      ...(Object.keys(stylesPatch).length ? { styles: stylesPatch } : {}),
+      ...(Object.keys(attrsPatch).length ? { attrs: attrsPatch } : {}),
+    });
+    patchEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  const set = (i: number, patch: Partial<Shadow>) => commit((all || []).map((s, j) => (j === i ? { ...s, ...patch } : s)));
-  const add = () => commit([...(all || []), { ...(inner ? NEW_INNER_SHADOW : NEW_SHADOW) }]);
-  const remove = (i: number) => commit((all || []).filter((_, j) => j !== i));
 
-  function setLength(i: number, k: "x" | "y" | "blur" | "spread", el: HTMLInputElement) {
+  const set = (mergedIdx: number, patch: Partial<Shadow>) =>
+    commitMerged(merged.map((m, j) => (j === mergedIdx ? { item: { ...m.item, ...patch }, hidden: m.hidden } : m)));
+  const add = () =>
+    commitMerged([...merged.map(({ item, hidden }) => ({ item, hidden })), { item: { ...(inner ? NEW_INNER_SHADOW : NEW_SHADOW) }, hidden: false }]);
+  const remove = (mergedIdx: number) =>
+    commitMerged(merged.filter((_, j) => j !== mergedIdx).map(({ item, hidden }) => ({ item, hidden })));
+  const toggleVisibility = (mergedIdx: number) =>
+    commitMerged(merged.map((m, j) => (j === mergedIdx ? { item: m.item, hidden: !m.hidden } : { item: m.item, hidden: m.hidden })));
+
+  function setLength(mergedIdx: number, k: "x" | "y" | "blur" | "spread", el: HTMLInputElement) {
     const v = lengthCss(el.value);
     if (v == null || (NON_NEGATIVE.has(k) && v.startsWith("-"))) {
       weft.toast(`“${el.value.trim()}” isn't a valid ${k === "x" || k === "y" ? k.toUpperCase() : k}`, { ms: 3000 });
-      el.value = lengthField((all || [])[i][k]);
+      el.value = lengthField(merged[mergedIdx].item[k]);
       return;
     }
-    set(i, { [k]: v });
+    set(mergedIdx, { [k]: v });
   }
-  // Arrow keys step a plain number by 1 (Shift: 10), as in the other fields.
-  function step(e: KeyboardEvent, i: number, k: "x" | "y" | "blur" | "spread") {
+
+  function step(e: KeyboardEvent, mergedIdx: number, k: "x" | "y" | "blur" | "spread") {
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     const el = e.currentTarget as HTMLInputElement;
     if (!/^-?\d*\.?\d+$/.test(el.value.trim())) return;
@@ -49,7 +95,7 @@
     let n = Number(el.value) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
     if (NON_NEGATIVE.has(k)) n = Math.max(0, n);
     el.value = String(n);
-    set(i, { [k]: lengthCss(String(n)) ?? "0" });
+    set(mergedIdx, { [k]: lengthCss(String(n)) ?? "0" });
   }
 </script>
 
@@ -60,20 +106,21 @@
     </Section>
   {/if}
 {:else}
-  <Section key={inner ? "node-inner-shadows" : "node-shadows"} {title} collapsible={false} meta={!own && rows.length ? "from class" : ""}>
+  <Section key={inner ? "node-inner-shadows" : "node-shadows"} {title} collapsible={false} empty={rows.length === 0} meta={!own && rows.some((r) => !r.hidden) ? "from class" : ""}>
     {#snippet actions()}
       <button type="button" class="icon-btn" data-fx-add={inner ? "inner-shadow" : "shadow"} title={`Add ${inner ? "an inner shadow" : "a shadow"}`} aria-label={`Add ${inner ? "inner shadow" : "shadow"}`} onclick={add}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
     {/snippet}
-    <input type="hidden" data-style="boxShadow" bind:this={hidden}>
-    {#each rows as { s, i } (i)}
-      <div class="fx-item" class:inherited={!own} data-fx-shadow={i}>
+    <input type="hidden" data-patch bind:this={patchEl}>
+    {#each rows as { item: s, hidden, mergedIdx } (mergedIdx)}
+      <div class="fx-item" class:inherited={!own && !hidden} class:is-hidden={hidden} data-fx-shadow={mergedIdx}>
         <div class="fx-line">
-          <FxColor color={s.color} label={inner ? "Inner shadow color" : "Shadow color"} onchange={(c) => set(i, { color: c })} />
-          <button type="button" class="icon-btn" data-fx-remove title="Remove" aria-label={`Remove ${inner ? "inner shadow" : "shadow"}`} onclick={() => remove(i)}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
+          <FxColor color={s.color} label={inner ? "Inner shadow color" : "Shadow color"} {rootVars} onchange={(c) => set(mergedIdx, { color: c })} />
+          <EyeBtn {hidden} label={inner ? "inner shadow" : "shadow"} onclick={() => toggleVisibility(mergedIdx)} />
+          <button type="button" class="icon-btn" data-fx-remove title="Remove" aria-label={`Remove ${inner ? "inner shadow" : "shadow"}`} onclick={() => remove(mergedIdx)}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
         </div>
         <div class="grid2">
           {#each fields as [label, k] (k)}
-            <label class="fld"><span>{label}</span><input data-fx={k} value={lengthField(s[k])} onchange={(e) => setLength(i, k, e.currentTarget as HTMLInputElement)} onkeydown={(e) => step(e, i, k)}></label>
+            <label class="fld"><span>{label}</span><input data-fx={k} value={lengthField(s[k])} onchange={(e) => setLength(mergedIdx, k, e.currentTarget as HTMLInputElement)} onkeydown={(e) => step(e, mergedIdx, k)}></label>
           {/each}
         </div>
       </div>

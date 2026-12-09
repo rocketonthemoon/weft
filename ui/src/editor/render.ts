@@ -72,8 +72,8 @@ export function buildNodeEl(nodes: Record<string, Layer>, id: string): HTMLEleme
   const el = svg ? document.createElementNS(SVG_NS, n.tag) : document.createElement(n.tag);
   el.dataset.nodeId = id;
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
-  if (svg) { for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v); (n.children || []).forEach((c) => el.append(buildNodeEl(nodes, c))); return el; }
-  for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v);
+  if (svg) { for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v); (n.children || []).forEach((c) => el.append(buildNodeEl(nodes, c))); return el; }
+  for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v);
   if (n.tag === "button") (el as HTMLButtonElement).type = "button";
   if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) (el as HTMLElement).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
   if (n.tag === "img") (el as HTMLImageElement).draggable = false;
@@ -131,7 +131,7 @@ function nodeShell(n: Layer): Element {
   el.dataset.nodeId = n.id;
   el.classList.add(`${NODE_CLASS}${n.id}`);
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
-  for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v);
   if (svg) return el;
   if (n.tag === "button") (el as HTMLButtonElement).type = "button";
   if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) (el as HTMLElement).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
