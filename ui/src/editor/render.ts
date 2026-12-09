@@ -3,9 +3,8 @@
 // (labels, agents, breadcrumbs; ../components/canvas) plus the layer rows for the Layers panel.
 import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
-import { publicOrigin } from "../lib/desktop.ts";
 import { ed, type AgentPending } from "./state.ts";
-import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkStageBg, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
+import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, clearAppLoadingForProject, commentsPanelEl, elOf, expanded, isArtboard, isDarkStageBg, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
@@ -253,25 +252,6 @@ function renderCanvasCss() {
   if ((tailCreated || rootChanged) && tailEl.textContent !== tail) tailEl.textContent = tail;
 }
 
-function syncEmptyOnboarding(hasGhost: boolean) {
-  const S = ed.S;
-  if (!S) return;
-  const isEmpty = S.nodes[S.rootId].children.length === 0;
-  const onb = $("#empty-onboarding");
-  if (!onb) return;
-  const shouldHide = !isEmpty || hasGhost;
-  if (onb.hidden !== shouldHide) onb.hidden = shouldHide;
-  if (isEmpty && !hasGhost) {
-    const pgName = S.nodes[S.rootId].name || "Page 1";
-    const desc = `Create a screen preset below, press F to draw a frame, or let Claude Code write HTML directly to ${pgName}.`;
-    const descEl = $("#onb-desc");
-    if (descEl.textContent !== desc) descEl.textContent = desc;
-    const cmd = `claude mcp add --transport http weft ${publicOrigin()}/mcp`;
-    const cmdEl = $("#onb-mcp-cmd");
-    if (cmdEl.textContent !== cmd) cmdEl.textContent = cmd;
-  }
-}
-
 // Server patches can arrive tens of times a second while an agent works. They're applied to ed.S at once, but
 // the canvas re-renders at most once per frame (scheduleRender); anything that reads the DOM right after an
 // event calls flushRender first. A direct render() also satisfies a pending frame.
@@ -332,7 +312,6 @@ export function render() {
   const isEmpty = S.nodes[S.rootId].children.length === 0;
   const prevBtn = document.getElementById("top-preview-btn") as HTMLButtonElement | null;
   if (prevBtn) prevBtn.disabled = isEmpty;
-  syncEmptyOnboarding(Boolean(isEmpty && ed.agentActive.some((a) => a.mode !== "look")));
   markSelected();
   updateCommentsBadge();
   renderLayers();
@@ -341,6 +320,7 @@ export function render() {
   updateOverlay();
   if (ed.followAgent) followAgentTick();
   if (ed.pendingEdit && elOf(ed.pendingEdit)) { const id = ed.pendingEdit; ed.pendingEdit = null; startEdit(id); }
+  clearAppLoadingForProject(S.id);
 }
 
 const VIEW_SAVE_MS = 150;
@@ -355,8 +335,14 @@ export function flushViewSave() {
   }
 }
 
+function viewForStorage() {
+  return ed.uiHiddenShift.x || ed.uiHiddenShift.y
+    ? { x: ed.view.x - ed.uiHiddenShift.x, y: ed.view.y - ed.uiHiddenShift.y, z: ed.view.z }
+    : ed.view;
+}
+
 function scheduleViewSave(key: string) {
-  const json = JSON.stringify(ed.view);
+  const json = JSON.stringify(viewForStorage());
   if (pendingViewSave && pendingViewSave.key !== key) {
     store.set(pendingViewSave.key, pendingViewSave.json);
   }
@@ -430,7 +416,7 @@ export function applyView(coalesce: boolean = false) {
     else {
       pendingViewSave = null;
       if (viewSaveTimer !== null) { clearTimeout(viewSaveTimer); viewSaveTimer = null; }
-      store.set(key, JSON.stringify(ed.view));
+      store.set(key, JSON.stringify(viewForStorage()));
     }
   }
   if (coalesce) scheduleOverlay();
@@ -647,7 +633,6 @@ export function updateOverlay() {
   else if (selEl) { const { w, h } = layoutSize(selEl); selSizeText = `${fmtDim(w)} × ${fmtDim(h)}`; }
 
   const selNode = nodeOf(ed.sel);
-  const activeWorking = [...ed.agentActive].filter((a) => a.mode !== "look").sort((a, b) => b.at - a.at);
   const abOfNode = (nid: string): string | null => {
     let cur = S.nodes[nid];
     while (cur) {
@@ -722,7 +707,6 @@ export function updateOverlay() {
   // Phase 2: Commit DOM / Svelte mutations; only re-measure pills if their content or visibility changed.
   window.weft.overlay = { labels, agents: { boxes, cursors, shimmers, ghost, dots }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
-  syncEmptyOnboarding(Boolean(S.nodes[S.rootId].children.length === 0 && activeWorking.length > 0));
 
   placeBox(selBoxEl, selRect);
   selBoxEl.classList.toggle("multi", multiRects.length > 0);

@@ -7,11 +7,16 @@ import (
 	"syscall"
 )
 
+type procGuard struct{}
+
 func configureProcAttr(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func killProcessTree(cmd *exec.Cmd) {
+func attachProcessTree(*exec.Cmd) *procGuard { return nil }
+func (*procGuard) close()                    {}
+
+func killProcessTree(cmd *exec.Cmd, _ *procGuard) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}

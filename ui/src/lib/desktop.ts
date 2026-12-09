@@ -50,6 +50,8 @@ export type DesktopAppBindings = {
   SaveFramesPDF?: (ids: string[], scope: string, progress: string) => Promise<string>;
   OpenDataFolder?: () => Promise<void>;
   OpenFolderInOS?: (dir: string) => Promise<void>;
+  CopyMCPCommand?: () => Promise<string>;
+  RendererStatus?: () => Promise<string>;
   GetDesktopSettings?: () => Promise<DesktopSettings>;
   UpdateDesktopSettings?: (settings: DesktopSettings) => Promise<DesktopSettings>;
   RemoveRecentWorkspace?: (dir: string) => Promise<DesktopSettings>;
@@ -61,6 +63,10 @@ export type DesktopWindowLike = {
   runtime?: {
     BrowserOpenURL?: (url: string) => void;
     ClipboardSetText?: (text: string) => Promise<boolean>;
+    WindowMinimise?: () => void;
+    WindowToggleMaximise?: () => void;
+    WindowIsMaximised?: () => Promise<boolean>;
+    Quit?: () => void;
   };
   go?: {
     main?: {
@@ -100,6 +106,17 @@ export function isMacDesktop(
   const plat = String(n?.platform || "");
   const ua = String(n?.userAgent || "");
   return /mac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+}
+
+export function isWindowsDesktop(
+  win?: DesktopWindowLike,
+  nav?: { platform?: string; userAgent?: string },
+): boolean {
+  if (!isDesktop(win)) return false;
+  const n = nav ?? (globalThis as unknown as { navigator?: { platform?: string; userAgent?: string } }).navigator;
+  const plat = String(n?.platform || "");
+  const ua = String(n?.userAgent || "");
+  return /win/i.test(plat) || /windows/i.test(ua);
 }
 
 export function setRuntimePublicUrl(url: string): void {

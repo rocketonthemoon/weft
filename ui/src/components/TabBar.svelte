@@ -1,14 +1,45 @@
 <script lang="ts">
   // Browser-style tabs across the top of the window (#tabbar): Home (all projects), one tab per open project
   // (each shows its own project in this window), + for a new project, and Settings while it's open.
+  // On Windows desktop (frameless), also hosts the left application menu (≡) and right window controls (— □ ×).
   // Middle-click or × closes a tab, drag to reorder, double-click to rename. The model is ../editor/tabs.ts.
-  import { flushSync, tick } from "svelte";
+  import { flushSync, onMount, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.ts";
-  import { isDesktop } from "../lib/desktop.ts";
+  import { desktopAppBindings, isDesktop, isWindowsDesktop, publicOrigin } from "../lib/desktop.ts";
 
   let m = $state(weft.tabs());
-  const refresh = () => { m = weft.tabs(); flushSync(); };
+  let ds = $state.raw(weft.desktopState());
+  const refresh = () => {
+    m = weft.tabs();
+    ds = weft.desktopState();
+    flushSync();
+  };
   for (const ev of ["tabs", "projects", "dashboard", "desktop-state", "settings"]) weft.events.addEventListener(ev, refresh);
+
+  const desktop = isDesktop();
+  const winDesktop = isWindowsDesktop();
+  let isMaximised = $state(false);
+  let winMenuOpen = $state(false);
+  let winMenuEl: HTMLDivElement | undefined = $state();
+  let winMenuBtn: HTMLButtonElement | undefined = $state();
+
+  async function syncMaximised() {
+    if (!winDesktop) return;
+    try {
+      const max = Boolean(await window.runtime?.WindowIsMaximised?.());
+      isMaximised = max;
+      document.documentElement.classList.toggle("is-win-maximised", max);
+      if (window.wails?.flags) {
+        window.wails.flags.enableResize = !max;
+      }
+    } catch {
+      // Ignore when desktop runtime is unavailable.
+    }
+  }
+
+  onMount(() => {
+    void syncMaximised();
+  });
 
   // Rename in place.
   let renaming = $state<string | null>(null);
@@ -64,11 +95,107 @@
     if (e.key === "F2") { e.preventDefault(); const t = m.tabs.find((x) => x.id === id); if (t) void startRename(id, t.name); }
   }
   function onEmptyStripDblClick(e: MouseEvent) {
-    if (!isDesktop()) return;
-    if ((e.target as HTMLElement | null)?.closest("button, .tb-tab, input")) return;
+    if (!desktop) return;
+    if ((e.target as HTMLElement | null)?.closest("button, .tb-tab, input, .tb-win-menu")) return;
     window.runtime?.WindowToggleMaximise?.();
+    if (winDesktop) setTimeout(() => void syncMaximised(), 60);
   }
+
+  function toggleMaximise() {
+    window.runtime?.WindowToggleMaximise?.();
+    setTimeout(() => void syncMaximised(), 60);
+  }
+
+  async function toggleWinMenu(e: MouseEvent) {
+    winMenuOpen = !winMenuOpen;
+    if (!winMenuOpen) return;
+    await tick();
+    if (e.detail === 0) winMenuEl?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    else winMenuEl?.focus();
+  }
+
+  function closeWinMenu(refocus = false) {
+    if (!winMenuOpen) return;
+    winMenuOpen = false;
+    if (refocus) winMenuBtn?.focus();
+  }
+
+  function winMenuKeys(e: KeyboardEvent) {
+    if (!winMenuEl) return;
+    e.stopPropagation();
+    const items = [...winMenuEl.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "Escape") { e.preventDefault(); closeWinMenu(true); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = at < 0 ? (e.key === "ArrowDown" ? 0 : items.length - 1) : (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    } else if (e.key === "Tab") { e.preventDefault(); closeWinMenu(true); }
+  }
+
+  async function runDesktopExport(format: "html" | "jsx") {
+    closeWinMenu();
+    const activeTab = m.tabs.find((t) => t.active);
+    try {
+      const saved = await desktopAppBindings()?.SaveZipExport?.(activeTab?.id || "", format);
+      if (saved) {
+        const base = saved.split(/[\\/]/).pop() || saved;
+        weft.toast(`Saved ${base}`);
+      }
+    } catch (err) {
+      weft.toast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, { ms: 5000 });
+    }
+  }
+
+  async function openWorkspaceFolder() {
+    closeWinMenu();
+    try {
+      await desktopAppBindings()?.OpenDataFolder?.();
+    } catch (err) {
+      weft.toast(`Could not open workspace folder: ${err instanceof Error ? err.message : String(err)}`, { ms: 5000 });
+    }
+  }
+
+  async function copyMcpCommand() {
+    closeWinMenu();
+    try {
+      await desktopAppBindings()?.CopyMCPCommand?.();
+      weft.toast("Copied MCP command");
+    } catch (err) {
+      weft.toast(`Could not copy MCP command: ${err instanceof Error ? err.message : String(err)}`, { ms: 5000 });
+    }
+  }
+
+  async function checkRenderer() {
+    closeWinMenu();
+    try {
+      const msg = await desktopAppBindings()?.RendererStatus?.();
+      if (msg) weft.toast(msg, { ms: 5000 });
+    } catch (err) {
+      weft.toast(`Could not check renderer: ${err instanceof Error ? err.message : String(err)}`, { ms: 5000 });
+    }
+  }
+
+  const needsWorkspace = $derived(Boolean(ds?.info?.needsWorkspace));
+  const hasActiveProject = $derived(!needsWorkspace && m.tabs.some((t) => t.active));
 </script>
+
+<svelte:window
+  onpointerdown={(e) => {
+    if (!winMenuOpen) return;
+    const t = e.target as HTMLElement | null;
+    if (!t?.closest?.(".tb-win-menu, #tab-win-menu")) winMenuOpen = false;
+  }}
+  onkeydown={(e) => {
+    if (winMenuOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeWinMenu(true);
+    }
+  }}
+  onblur={() => { winMenuOpen = false; }}
+  onresize={() => { winMenuOpen = false; void syncMaximised(); }}
+/>
 
 {#snippet gear(size: number, strokeWidth = 1.9)}
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={strokeWidth} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -78,6 +205,24 @@
 {/snippet}
 
 <div class="tb-strip" role="tablist" tabindex="-1" aria-label="Open projects" ondblclick={onEmptyStripDblClick} ondragover={(e) => { if (dragging) e.preventDefault(); }} ondrop={drop}>
+  {#if winDesktop}
+    <button
+      type="button"
+      class="tb-menu"
+      class:on={winMenuOpen}
+      id="tab-win-menu"
+      title="Menu"
+      aria-label="Application menu"
+      aria-haspopup="menu"
+      aria-expanded={winMenuOpen}
+      bind:this={winMenuBtn}
+      onclick={toggleWinMenu}
+    >
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M2.5 4.25h11M2.5 8h11M2.5 11.75h11" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+      </svg>
+    </button>
+  {/if}
   <button type="button" class="tb-home" class:on={m.homeActive} role="tab" aria-selected={m.homeActive} id="tab-home" title="All projects" onclick={() => weft.goHome()}>
     <svg class="tb-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/></svg>
     <span>Home</span>
@@ -149,4 +294,50 @@
       {@render gear(15, 1.85)}
     </button>
   {/if}
+  {#if winDesktop}
+    <div class="tb-win-ctrls" role="group" aria-label="Window controls">
+      <button type="button" class="tb-win-btn" id="win-minimize" title="Minimize" aria-label="Minimize window" onclick={() => window.runtime?.WindowMinimise?.()}>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <path d="M1 5h8" stroke="currentColor" stroke-width="1"/>
+        </svg>
+      </button>
+      <button type="button" class="tb-win-btn" id="win-maximize" title={isMaximised ? "Restore" : "Maximize"} aria-label={isMaximised ? "Restore window" : "Maximize window"} onclick={toggleMaximise}>
+        {#if isMaximised}
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+            <rect x="1.5" y="3" width="5.5" height="5.5" stroke="currentColor" stroke-width="1"/>
+            <path d="M3.2 3V1.5h5.3v5.3H7" stroke="currentColor" stroke-width="1"/>
+          </svg>
+        {:else}
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" stroke-width="1"/>
+          </svg>
+        {/if}
+      </button>
+      <button type="button" class="tb-win-btn tb-win-close" id="win-close" title="Close" aria-label="Close window" onclick={() => window.runtime?.Quit?.()}>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  {/if}
 </div>
+
+{#if winDesktop && winMenuOpen}
+  <div class="menu tb-win-menu" role="menu" tabindex="-1" aria-label="Application menu" bind:this={winMenuEl} onkeydown={winMenuKeys}>
+    <button type="button" role="menuitem" disabled={needsWorkspace} onclick={() => { closeWinMenu(); weft.newProjectTab(); }}><span>New project…</span><kbd>Ctrl N</kbd></button>
+    <button type="button" role="menuitem" disabled={needsWorkspace} onclick={() => { closeWinMenu(); weft.goHome(); }}><span>Projects dashboard</span><kbd>Ctrl O</kbd></button>
+    <div class="sep"></div>
+    <button type="button" role="menuitem" onclick={() => { closeWinMenu(); weft.openWorkspacePicker(true); }}><span>Choose workspace folder…</span><kbd>Ctrl Shift O</kbd></button>
+    <button type="button" role="menuitem" disabled={needsWorkspace} onclick={() => void openWorkspaceFolder()}><span>Open workspace folder</span></button>
+    <div class="sep"></div>
+    <button type="button" role="menuitem" disabled={!hasActiveProject} onclick={() => void runDesktopExport("html")}><span>Export project ZIP (HTML)…</span></button>
+    <button type="button" role="menuitem" disabled={!hasActiveProject} onclick={() => void runDesktopExport("jsx")}><span>Export project ZIP (JSX)…</span></button>
+    <div class="sep"></div>
+    <button type="button" role="menuitem" disabled={needsWorkspace} onclick={() => void copyMcpCommand()}><span>Copy MCP add command</span></button>
+    <button type="button" role="menuitem" onclick={() => { closeWinMenu(); window.runtime?.BrowserOpenURL?.(publicOrigin()); }}><span>Open Studio in browser</span></button>
+    <button type="button" role="menuitem" onclick={() => void checkRenderer()}><span>Check screenshot renderer</span></button>
+    <div class="sep"></div>
+    <button type="button" role="menuitem" onclick={() => { closeWinMenu(); weft.openSettings(true); }}><span>Settings…</span><kbd>Ctrl ,</kbd></button>
+    <button type="button" role="menuitem" onclick={() => { closeWinMenu(); window.runtime?.Quit?.(); }}><span>Quit</span><kbd>Alt F4</kbd></button>
+  </div>
+{/if}

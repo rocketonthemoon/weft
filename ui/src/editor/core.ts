@@ -140,6 +140,66 @@ export let pendingWrites = 0;
 let leaving = false;
 export function setLeaving(on: boolean) { leaving = on; }
 
+let appLoadingHideTimer: ReturnType<typeof setTimeout> | undefined;
+let projectLoadSafetyTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingProjectLoadId = "";
+let activeProjectSwitch = false;
+
+export function setAppLoading(on: boolean) {
+  const el = document.getElementById("loading-screen");
+  if (!el) return;
+  clearTimeout(appLoadingHideTimer);
+  if (on) {
+    el.hidden = false;
+    el.classList.add("on");
+    el.dataset.loading = "1";
+    el.setAttribute("aria-busy", "true");
+    return;
+  }
+  el.classList.remove("on");
+  el.dataset.loading = "0";
+  el.setAttribute("aria-busy", "false");
+  appLoadingHideTimer = setTimeout(() => {
+    if (!el.classList.contains("on")) el.hidden = true;
+  }, 180);
+}
+
+export function beginProjectLoading(id: string) {
+  pendingProjectLoadId = id;
+  activeProjectSwitch = true;
+  clearTimeout(projectLoadSafetyTimer);
+  setAppLoading(true);
+  projectLoadSafetyTimer = setTimeout(() => {
+    pendingProjectLoadId = "";
+    activeProjectSwitch = false;
+    setAppLoading(false);
+  }, 8000);
+}
+
+export function finishTabSwitch(renderedId?: string | null) {
+  activeProjectSwitch = false;
+  if (!pendingProjectLoadId || renderedId === pendingProjectLoadId) {
+    pendingProjectLoadId = "";
+    clearTimeout(projectLoadSafetyTimer);
+    setAppLoading(false);
+  }
+}
+
+export function clearAppLoadingForProject(projectId?: string | null) {
+  if (activeProjectSwitch) return;
+  if (pendingProjectLoadId && projectId !== pendingProjectLoadId) return;
+  pendingProjectLoadId = "";
+  clearTimeout(projectLoadSafetyTimer);
+  setAppLoading(false);
+}
+
+export function cancelAppLoading() {
+  pendingProjectLoadId = "";
+  activeProjectSwitch = false;
+  clearTimeout(projectLoadSafetyTimer);
+  setAppLoading(false);
+}
+
 // `onError(status, data)`: handle an error response yourself (return true) instead of the default toast.
 // Requests that do real work on the server (exports, git, checkpoints, imports, fetching fonts or images) get
 // longer than ordinary edits before they're given up on.

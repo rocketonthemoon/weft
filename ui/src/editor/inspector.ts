@@ -203,7 +203,7 @@ async function makeClassFrom(id: string) {
 export function renderInspector(force = false) {
   if (!ed.S) return;
   const a = document.activeElement;
-  if (!force && a && inspector.contains(a) && a.matches("input:not([type=checkbox]):not([type=color]), textarea, select")) { ed.inspectorDirty = true; return; }
+  if (!force && a && inspector.contains(a) && !a.closest(".typo-pop") && a.matches("input:not([type=checkbox]):not([type=color]):not([type=range]), textarea, select")) { ed.inspectorDirty = true; return; }
   ed.inspectorDirty = false;
   renderRightHead();
   // Copy actions live in the context bar and the Export menu; the footer stays empty.
@@ -326,7 +326,7 @@ function validStyleValue(key: string, value: unknown) {
 }
 // Escape leaves a field without saving: blurring it would fire "change", so that one change is ignored.
 let cancellingField: Element | null = null;
-const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "borderRadius", "gap", "padding", "opacity", "rotate"]);
+const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "lineHeight", "letterSpacing", "borderRadius", "gap", "padding", "opacity", "rotate"]);
 // Properties that can't be negative: arrow-stepping stops at 0, and a typed negative number is refused.
 const NON_NEGATIVE = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "fontSize", "borderRadius",
   "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius", "gap", "rowGap", "columnGap",
@@ -339,7 +339,7 @@ type FieldOwner = { id: string | null, root: string | undefined, project: string
 const fieldOwner = new WeakMap<EventTarget, FieldOwner>();
 export function inspectorFocusin(e: FocusEvent) {
   const t = e.target as HTMLInputElement | null;
-  if (!t) return;
+  if (!t || t.closest?.(".typo-pop")) return;
   fieldOwner.set(t, { id: ed.sel, root: ed.S?.rootId, project: ed.S?.id, initial: t.value ?? "" });
 }
 
@@ -518,6 +518,7 @@ async function downloadFrom(url: string, fallbackName: string) {
 // Typing in a color picker previews the color on its swatch and in the text field next to it.
 export function inspectorInput(e: Event) {
   const t = (e.target as HTMLInputElement);
+  if (t.closest?.(".typo-pop")) return;
   if (t.matches('.swatch input[type="color"]')) {
     const sw = (t.closest(".swatch") as HTMLElement | null);
     const txt = ((t.closest(".fld")?.querySelector('input:not([type="color"])') ?? null) as HTMLInputElement | null);
@@ -529,7 +530,7 @@ export function inspectorInput(e: Event) {
 // A field was committed (Enter, blur, a select or checkbox change): save it to the selected layer or the page.
 export function inspectorChange(e: Event) {
   const t = (e.target as HTMLInputElement);
-  if (t === cancellingField) return;
+  if (t === cancellingField || t.closest?.(".typo-pop")) return;
   if (t.id === "font-file") return uploadFonts([...(t.files || [])]);
   if (t.id === "img-file") {
     const owner = fieldOwner.get(t);
@@ -580,6 +581,13 @@ export function inspectorChange(e: Event) {
     const key = t.dataset.style;
     let value = t.type === "checkbox" ? (t.checked ? t.value : null) : parseVal(t.value, t.dataset.kind);
     if (key === "lineHeight" && typeof value === "number" && value >= 4) value = `${value}px`;
+    if (key === "letterSpacing" && typeof value === "string") {
+      const pm = /^(-?\d+(?:\.\d+)?)%$/.exec(value.trim());
+      if (pm) {
+        const pct = Number(pm[1]);
+        value = pct === 0 ? "0" : `${Math.round(pct * 1000) / 100000}em`;
+      }
+    }
     // Bare numbers in a multi-value field ("8 16" padding, "1 solid red" border) mean px, when that's what makes it valid.
     // Only space-separated ones: numbers inside rgba(…) or calc(…) are left alone.
     if (typeof value === "string" && !validStyleValue(key, value)) {
@@ -710,6 +718,7 @@ export function toggleAbsolutePosition(id: string) {
 // Field keys: Ctrl/Cmd+Enter applies CSS, arrows step numbers (Shift = 10), Enter commits, Escape cancels.
 export function inspectorKeydown(e: KeyboardEvent) {
   const t = (e.target as HTMLInputElement);
+  if (t.closest?.(".typo-pop")) return;
   if (e.key === "Enter" && t.id === "css-json" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
     (inspector.querySelector('[data-action="apply-css"]') as HTMLElement | null)?.click();
@@ -722,13 +731,15 @@ export function inspectorKeydown(e: KeyboardEvent) {
   }
   if ((e.key === "ArrowUp" || e.key === "ArrowDown") && ((t.matches("input[data-style]") && t.dataset.style && STEP_KEYS.has(t.dataset.style)) || t.matches('input[data-attr="stroke-width"]'))) {
     const raw = t.value.trim();
-    if (/^-?\d+(\.\d+)?$/.test(raw)) {
+    const numMatch = /^(-?\d+(?:\.\d+)?)(%?)$/.exec(raw);
+    if (numMatch) {
       e.preventDefault();
       const step = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
-      const next = Math.round((Number(raw) + step) * 100) / 100;
+      const next = Math.round((Number(numMatch[1]) + step) * 100) / 100;
       const isNonNeg = t.dataset.attr === "stroke-width" || (t.dataset.style && NON_NEGATIVE.has(t.dataset.style)) || t.dataset.kind === "percent";
       const floor = isNonNeg ? 0 : -Infinity;
-      t.value = String(t.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : Math.max(floor, next));
+      const clamped = t.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : Math.max(floor, next);
+      t.value = `${clamped}${numMatch[2]}`;
       t.dispatchEvent(new Event("change", { bubbles: true }));
     }
     return;
@@ -765,7 +776,7 @@ export function inspectorKeydown(e: KeyboardEvent) {
 // Updates held back while a field had focus are shown once focus leaves the inspector.
 export function inspectorFocusout() {
   setTimeout(() => {
-    if (ed.inspectorDirty && !inspector.contains(document.activeElement)) renderInspector(true);
+    if (ed.inspectorDirty && !inspector.contains(document.activeElement)) renderInspector(!document.querySelector(".typo-pop"));
   });
 }
 

@@ -87,6 +87,8 @@ type DesktopApp struct {
 	allowedList   []string
 	settingsPath  string
 	settings      DesktopSettings
+	initializing  bool
+	pendingToasts []string
 }
 
 // NewDesktopApp creates a DesktopApp serving staticFS inside both Wails and the loopback server.
@@ -124,7 +126,7 @@ func (d *DesktopApp) Handler() http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
-		srvRunning := d.httpSrv != nil
+		srvRunning := d.httpSrv != nil && !d.initializing
 		appH := d.appHandler
 		publicURL := d.publicURL
 		dataDir := d.dataDir
@@ -223,7 +225,13 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		d.mu.Unlock()
 		return nil
 	}
+	d.initializing = true
 	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.initializing = false
+		d.mu.Unlock()
+	}()
 
 	explicitDataDir := strings.TrimSpace(opts.DataDir)
 	envDataDir := explicitEnvDataDir()
@@ -311,29 +319,64 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		errCh <- nil
 	}()
 
-	initialDir := explicitDataDir
-	strictInitial := true
-	if initialDir == "" {
-		initialDir = envDataDir
-	}
-	if initialDir == "" && settings.AutoOpenDefault && settings.DefaultWorkspaceDir != "" {
-		initialDir = settings.DefaultWorkspaceDir
-		strictInitial = false
-	}
-	if initialDir == "" && opts.OpenWorkspaceOnStart {
-		initialDir = startupWorkspace(settings)
-		strictInitial = false
+	var candidates []string
+	strictInitial := false
+	if explicitDataDir != "" {
+		candidates = []string{explicitDataDir}
+		strictInitial = true
+	} else if envDataDir != "" {
+		candidates = []string{envDataDir}
+		strictInitial = true
+	} else {
+		seen := make(map[string]struct{}, 3)
+		addCandidate := func(dir string) {
+			clean := strings.TrimSpace(dir)
+			if clean == "" {
+				return
+			}
+			if norm, err := normalizeDirPath(clean); err == nil && norm != "" {
+				clean = norm
+			}
+			key := clean
+			if goRuntime.GOOS == "windows" {
+				key = strings.ToLower(key)
+			}
+			if _, ok := seen[key]; ok {
+				return
+			}
+			seen[key] = struct{}{}
+			candidates = append(candidates, clean)
+		}
+		if settings.AutoOpenDefault && settings.DefaultWorkspaceDir != "" {
+			addCandidate(settings.DefaultWorkspaceDir)
+		}
+		if opts.OpenWorkspaceOnStart {
+			if last := strings.TrimSpace(settings.LastWorkspaceDir); last != "" {
+				if info, err := os.Stat(last); err == nil && info.IsDir() {
+					addCandidate(last)
+				}
+			}
+			addCandidate(settings.DefaultWorkspaceDir)
+			addCandidate(defaultWorkspaceLocation())
+		}
 	}
 
-	if initialDir != "" {
-		if _, err := d.selectWorkspaceLocked(initialDir); err != nil {
+	var lastErr error
+	for i, dir := range candidates {
+		if _, err := d.selectWorkspaceLocked(dir); err != nil {
 			if strictInitial {
 				d.shutdownLocked()
 				return err
 			}
-			log.Printf("[weft-desktop] auto-open default workspace %s failed: %v", initialDir, err)
-			d.emitToast(fmt.Sprintf("Could not open default folder: %v", err))
+			lastErr = err
+			log.Printf("[weft-desktop] startup workspace candidate %d (%s) failed: %v", i+1, dir, err)
+			continue
 		}
+		lastErr = nil
+		break
+	}
+	if lastErr != nil {
+		d.emitToast(fmt.Sprintf("Could not open workspace folder: %v", lastErr))
 	}
 	return nil
 }
@@ -370,11 +413,16 @@ func (d *DesktopApp) DomReady(ctx context.Context) {
 	if d.ctx == nil {
 		d.ctx = ctx
 	}
+	toasts := d.pendingToasts
+	d.pendingToasts = nil
 	preferred := d.preferredPort
 	actual := d.port
 	publicURL := d.publicURL
 	d.mu.Unlock()
 
+	for _, msg := range toasts {
+		d.emitToast(msg)
+	}
 	if preferred != 0 && actual != 0 && actual != preferred {
 		d.emitToast(fmt.Sprintf("Port %d was busy — Weft MCP is listening on %s", preferred, publicURL))
 	}
@@ -409,9 +457,18 @@ func (d *DesktopApp) emitEvent(name string, args ...any) {
 }
 
 func (d *DesktopApp) emitToast(msg string) {
-	if msg != "" {
-		d.emitEvent("desktop:toast", msg)
+	if msg == "" {
+		return
 	}
+	d.mu.Lock()
+	ctx := d.ctx
+	if ctx == nil {
+		d.pendingToasts = append(d.pendingToasts, msg)
+		d.mu.Unlock()
+		return
+	}
+	d.mu.Unlock()
+	runtime.EventsEmit(ctx, "desktop:toast", msg)
 }
 
 // Shutdown flushes pending edits, stops headless Chrome, and closes the HTTP/SSE server cleanly.
@@ -434,6 +491,8 @@ func (d *DesktopApp) shutdownLocked() {
 	d.httpSrv = nil
 	d.ln = nil
 	d.dataDir = ""
+	d.initializing = false
+	d.pendingToasts = nil
 	d.mu.Unlock()
 
 	shutdownEmbeddedApp(a, appCancel)

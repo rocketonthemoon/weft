@@ -220,8 +220,12 @@ type Renderer struct {
 
 	stateMu        sync.Mutex
 	proc           *exec.Cmd
+	procGuard      *procGuard
 	procDone       chan struct{}
 	procAlive      bool
+	stopSeq        uint64
+	nextStartID    uint64
+	startCancels   map[uint64]context.CancelFunc
 	cleanups       map[chan struct{}]struct{}
 	conn           *websocket.Conn
 	seq            atomic.Int64
@@ -354,12 +358,34 @@ func (r *Renderer) Start(ctx context.Context) error {
 	if r.Connected() {
 		return nil
 	}
+	startCtx, startCancel := context.WithCancel(ctx)
+	r.stateMu.Lock()
+	seq := r.stopSeq
+	r.nextStartID++
+	startID := r.nextStartID
+	if r.startCancels == nil {
+		r.startCancels = map[uint64]context.CancelFunc{}
+	}
+	r.startCancels[startID] = startCancel
+	r.stateMu.Unlock()
+	defer func() {
+		startCancel()
+		r.stateMu.Lock()
+		delete(r.startCancels, startID)
+		r.stateMu.Unlock()
+	}()
+
 	if r.newPage != nil {
-		pg, err := r.newPage(ctx)
+		pg, err := r.newPage(startCtx)
 		if err != nil {
 			return err
 		}
 		r.stateMu.Lock()
+		if r.stopSeq != seq {
+			r.stateMu.Unlock()
+			pg.Close()
+			return &ConnectionLostError{Msg: "Renderer stopped"}
+		}
 		r.page = pg
 		r.shown = nil
 		r.stateMu.Unlock()
@@ -387,16 +413,33 @@ func (r *Renderer) Start(ctx context.Context) error {
 
 	var lastErr error
 	for i, exe := range exes {
-		err := r.launch(ctx, exe)
+		err := r.launch(startCtx, exe)
 		if err == nil {
 			r.stateMu.Lock()
-			prevExe := r.exe
-			r.exe = exe
+			stopped := r.stopSeq != seq
+			var prevExe string
+			if !stopped {
+				prevExe = r.exe
+				r.exe = exe
+			}
 			r.stateMu.Unlock()
+			if stopped {
+				r.stop(false)
+				return &ConnectionLostError{Msg: "Renderer stopped"}
+			}
 			if prevExe != exe && len(exes) > 1 && i > 0 && r.logWarn != nil {
 				r.logWarn(fmt.Sprintf("[weft renderer] using %s (%s did not start)", exe, exes[0]))
 			}
 			return nil
+		}
+		r.stateMu.Lock()
+		stopped := r.stopSeq != seq
+		r.stateMu.Unlock()
+		if stopped {
+			return &ConnectionLostError{Msg: "Renderer stopped"}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		lastErr = err
 		if remembered != "" {
@@ -410,7 +453,7 @@ func (r *Renderer) Start(ctx context.Context) error {
 }
 
 func (r *Renderer) launch(ctx context.Context, exe string) error {
-	r.Stop()
+	r.stop(false)
 	profile, err := os.MkdirTemp("", "weft-render-")
 	if err != nil {
 		return err
@@ -442,10 +485,12 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 		_ = os.RemoveAll(profile)
 		return err
 	}
+	guard := attachProcessTree(cmd)
 
 	procDone := make(chan struct{})
 	r.stateMu.Lock()
 	r.proc = cmd
+	r.procGuard = guard
 	r.procDone = procDone
 	r.procAlive = true
 	r.profile = profile
@@ -479,11 +524,13 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 
 	go func() {
 		waitErr := cmd.Wait()
+		guard.close()
 		var cleanupDone chan struct{}
 		r.stateMu.Lock()
 		isCurrent := r.proc == cmd
 		if isCurrent {
 			r.proc = nil
+			r.procGuard = nil
 			r.procDone = nil
 			r.procAlive = false
 			if r.conn != nil {
@@ -522,26 +569,26 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 	select {
 	case wsURL = <-wsCh:
 	case e := <-errCh:
-		r.Stop()
+		r.stop(false)
 		return e
 	case <-startTimer.C:
-		r.Stop()
+		r.stop(false)
 		return fmt.Errorf("Chrome did not start within %v", r.startTimeout)
 	case <-ctx.Done():
-		r.Stop()
+		r.stop(false)
 		return ctx.Err()
 	}
 
 	parsed, err := url.Parse(wsURL)
 	if err != nil || parsed.Port() == "" {
-		r.Stop()
+		r.stop(false)
 		return fmt.Errorf("invalid DevTools URL %q", wsURL)
 	}
 	port := parsed.Port()
 
 	debuggerURL, err := r.waitForPageTarget(ctx, port)
 	if err != nil {
-		r.Stop()
+		r.stop(false)
 		return err
 	}
 
@@ -549,7 +596,7 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 	defer dialCancel()
 	conn, _, err := websocket.Dial(dialCtx, debuggerURL, nil)
 	if err != nil {
-		r.Stop()
+		r.stop(false)
 		return fmt.Errorf("CDP connect failed: %w", err)
 	}
 	conn.SetReadLimit(maxWSMessageBytes)
@@ -567,7 +614,7 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 	go r.readLoop(conn)
 
 	if _, err := r.send(ctx, "Page.enable", nil); err != nil {
-		r.Stop()
+		r.stop(false)
 		return err
 	}
 	return nil
@@ -1286,7 +1333,18 @@ func (r *Renderer) MeasureArtboard(ctx context.Context, artboardID string, fallb
 
 // Stop terminates Chrome immediately, closes the CDP socket, fails pending RPCs, and removes temp profiles before returning.
 func (r *Renderer) Stop() {
+	r.stop(true)
+}
+
+func (r *Renderer) stop(cancelStart bool) {
 	r.stateMu.Lock()
+	var cancels []context.CancelFunc
+	if cancelStart {
+		r.stopSeq++
+		for _, cancel := range r.startCancels {
+			cancels = append(cancels, cancel)
+		}
+	}
 	if pg := r.page; pg != nil {
 		r.page = nil
 		r.shown = nil
@@ -1300,11 +1358,15 @@ func (r *Renderer) Stop() {
 			r.lowMemTimer = nil
 		}
 		r.stateMu.Unlock()
+		for _, cancel := range cancels {
+			cancel()
+		}
 		pg.Close()
 		return
 	}
 	conn := r.conn
 	proc := r.proc
+	guard := r.procGuard
 	procDone := r.procDone
 	alive := r.procAlive
 	profile := r.profile
@@ -1313,8 +1375,13 @@ func (r *Renderer) Stop() {
 		r.idleTimer.Stop()
 		r.idleTimer = nil
 	}
+	if r.lowMemTimer != nil {
+		r.lowMemTimer.Stop()
+		r.lowMemTimer = nil
+	}
 	r.conn = nil
 	r.proc = nil
+	r.procGuard = nil
 	r.procDone = nil
 	r.procAlive = false
 	r.profile = ""
@@ -1325,11 +1392,16 @@ func (r *Renderer) Stop() {
 	}
 	r.stateMu.Unlock()
 
+	for _, cancel := range cancels {
+		cancel()
+	}
 	if conn != nil {
 		_ = conn.CloseNow()
 	}
 	if proc != nil && alive {
-		killProcessTree(proc)
+		killProcessTree(proc, guard)
+	} else {
+		guard.close()
 	}
 	r.failPending(&ConnectionLostError{Msg: "Renderer stopped"})
 	if procDone != nil {

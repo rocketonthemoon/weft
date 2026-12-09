@@ -1,6 +1,6 @@
 // Startup: the editor's initial state, the live connection, drag and resize (interact.js), and the read-only
 // handles the browser tests and the devtools console use.
-import { initRuntime, isDesktop, isMacDesktop, normalizeDesktopSettings, type DesktopServerInfo, type DesktopSettings } from "../lib/desktop.ts";
+import { initRuntime, isDesktop, isMacDesktop, isWindowsDesktop, normalizeDesktopSettings, type DesktopServerInfo, type DesktopSettings } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { api, app, pendingWrites, setLeaving, stage, toast } from "./core.ts";
 import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
@@ -11,6 +11,7 @@ import { dashEl, openDashboard, promptNewProject, renderDashboard } from "./dash
 import { connect, currentEventSource, setRightTab } from "./sync.ts";
 import { openNewComment, renderCommentPins } from "./comments.ts";
 import {
+  currentWorkspaceEpoch,
   handleSettingsChanged,
   handleWorkspaceChanged,
   markInitialWorkspaceConnected,
@@ -24,6 +25,7 @@ export function setup() {
   const desktop = isDesktop();
   document.documentElement.classList.toggle("is-desktop", desktop);
   document.documentElement.classList.toggle("is-mac-desktop", desktop && isMacDesktop());
+  document.documentElement.classList.toggle("is-win-desktop", desktop && isWindowsDesktop());
 
   setTool("select");
   applyView();
@@ -49,7 +51,19 @@ export function setup() {
       if (!payload || typeof payload !== "object") return;
       handleSettingsChanged(payload as Partial<DesktopSettings>);
     });
+    const runtimeStartEpoch = currentWorkspaceEpoch();
     void initRuntime().then((info) => {
+      if (currentWorkspaceEpoch() !== runtimeStartEpoch) {
+        if (info?.publicUrl && !ed.desktopInfo.publicUrl) {
+          ed.desktopInfo.publicUrl = info.publicUrl;
+          ed.desktopInfo.mcpUrl = info.mcpUrl;
+        }
+        if (!ed.desktopInfo.needsWorkspace && ed.desktopInfo.dataDir && !ed.S) {
+          syncWorkspaceUI();
+          connect();
+        }
+        return;
+      }
       if (info) {
         ed.desktopInfo = {
           publicUrl: info.publicUrl,

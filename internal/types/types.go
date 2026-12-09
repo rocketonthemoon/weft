@@ -564,6 +564,21 @@ type HistoryState struct {
 	Remote      *RemoteStatus    `json:"remote,omitempty"`
 }
 
+// FontAxis describes one OpenType variable font axis (from fvar or font catalog).
+type FontAxis struct {
+	Tag     string  `json:"tag"`
+	Name    string  `json:"name,omitempty"`
+	Min     float64 `json:"min"`
+	Max     float64 `json:"max"`
+	Default float64 `json:"default"`
+}
+
+// FontFeature describes one OpenType GSUB/GPOS layout feature supported by a font.
+type FontFeature struct {
+	Tag  string `json:"tag"`
+	Name string `json:"name,omitempty"`
+}
+
 // Font is a font in the library: a Google Fonts family or an uploaded font file.
 type Font struct {
 	ID           string `json:"id"`
@@ -577,7 +592,9 @@ type Font struct {
 	File         string `json:"file,omitempty"`
 	Format       string `json:"format,omitempty"`
 	OriginalName string `json:"originalName,omitempty"`
-	Bytes        *int64 `json:"bytes,omitempty"`
+	Bytes        *int64        `json:"bytes,omitempty"`
+	VarAxes      []FontAxis    `json:"varAxes,omitempty"`
+	Features     []FontFeature `json:"features,omitempty"`
 }
 
 // Asset is an uploaded file stored under DATA_DIR/assets/files/<id>.<ext>.

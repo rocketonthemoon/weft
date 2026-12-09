@@ -38,6 +38,7 @@ const (
 	slotQueryInterface             = 0
 	slotRelease                    = 2
 	slotCallDevToolsProtocolMethod = 3 + 33 // ICoreWebView2
+	slotGetBrowserProcessID        = 3 + 34 // ICoreWebView2::get_BrowserProcessId
 	slotPutMemoryUsageTargetLevel  = 120    // ICoreWebView2_19::put_MemoryUsageTargetLevel
 	slotControllerClose            = 3 + 21 // ICoreWebView2Controller
 
@@ -209,10 +210,13 @@ type page struct {
 	done     chan struct{}
 	dataDir  string
 
-	chromium   *edge.Chromium
-	controller *edge.ICoreWebView2Controller
-	webview    unsafe.Pointer // ICoreWebView2*
-	webview19  unsafe.Pointer // ICoreWebView2_19* (optional; nil on runtimes older than 116)
+	chromium    *edge.Chromium
+	controller  *edge.ICoreWebView2Controller
+	webview     unsafe.Pointer // ICoreWebView2*
+	webview19   unsafe.Pointer // ICoreWebView2_19* (optional; nil on runtimes older than 116)
+	browserPID  uint32
+	browserProc windows.Handle
+	browserJob  windows.Handle
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -326,6 +330,15 @@ func (pg *page) run(ready chan<- error) {
 	if hr := vtblCall(unsafe.Pointer(wv), slotQueryInterface, uintptr(unsafe.Pointer(&iidICoreWebView2_19)), uintptr(unsafe.Pointer(&wv19))); int32(hr) >= 0 {
 		pg.webview19 = wv19
 	}
+	var browserPID uint32
+	if hr := vtblCall(unsafe.Pointer(wv), slotGetBrowserProcessID, uintptr(unsafe.Pointer(&browserPID))); int32(hr) >= 0 && browserPID != 0 {
+		procH, jobH := attachBrowserProcess(browserPID)
+		pg.mu.Lock()
+		pg.browserPID = browserPID
+		pg.browserProc = procH
+		pg.browserJob = jobH
+		pg.mu.Unlock()
+	}
 	pg.chromium, pg.controller, pg.webview = ch, controller, unsafe.Pointer(wv)
 	ready <- nil
 
@@ -342,11 +355,16 @@ func (pg *page) run(ready chan<- error) {
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
+	ch.ShuttingDown()
 	if pg.webview19 != nil {
 		vtblCall(pg.webview19, slotRelease)
 		pg.webview19 = nil
 	}
 	vtblCall(unsafe.Pointer(controller), slotControllerClose)
+	if pg.webview != nil {
+		vtblCall(pg.webview, slotRelease)
+		pg.webview = nil
+	}
 }
 
 func (pg *page) runQueued() {
@@ -589,6 +607,59 @@ func (pg *page) PrintPDF(ctx context.Context) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(res.Data)
 }
 
+func attachBrowserProcess(pid uint32) (proc, job windows.Handle) {
+	proc, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE|windows.PROCESS_SET_QUOTA, false, pid)
+	if err != nil || proc == 0 {
+		return 0, 0
+	}
+	job, err = windows.CreateJobObject(nil, nil)
+	if err != nil || job == 0 {
+		return proc, 0
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+	); err != nil {
+		_ = windows.CloseHandle(job)
+		return proc, 0
+	}
+	if err := windows.AssignProcessToJobObject(job, proc); err != nil {
+		_ = windows.CloseHandle(job)
+		return proc, 0
+	}
+	return proc, job
+}
+
+func (pg *page) waitAndTerminateBrowser() {
+	pg.mu.Lock()
+	proc := pg.browserProc
+	job := pg.browserJob
+	pg.browserProc = 0
+	pg.browserJob = 0
+	pg.mu.Unlock()
+
+	if proc != 0 {
+		event, err := windows.WaitForSingleObject(proc, 1500)
+		if err != nil || event != windows.WAIT_OBJECT_0 {
+			if job != 0 {
+				_ = windows.TerminateJobObject(job, 1)
+			}
+			_ = windows.TerminateProcess(proc, 1)
+			_, _ = windows.WaitForSingleObject(proc, 1000)
+		}
+		_ = windows.CloseHandle(proc)
+	} else if job != 0 {
+		_ = windows.TerminateJobObject(job, 1)
+	}
+	if job != 0 {
+		_ = windows.CloseHandle(job)
+	}
+}
+
 func (pg *page) Close() {
 	pg.closeOnce.Do(func() {
 		_ = pg.onThread(func() { procPostQuitMessage.Call(0) })
@@ -599,6 +670,7 @@ func (pg *page) Close() {
 		case <-pg.done:
 		case <-t.C:
 		}
+		pg.waitAndTerminateBrowser()
 		if !removeDataDir(pg.dataDir) {
 			go removeDataDirDelayed(pg.dataDir)
 		}
