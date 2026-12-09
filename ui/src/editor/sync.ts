@@ -22,8 +22,8 @@ import { ensureFontCatalog, fontStack, queueFontPreview, refreshFontCatalog, ren
 import { pagesModel } from "./pages.ts";
 import { openProjectMenu, projectMenuModel } from "./projects.ts";
 import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
-import { activateTab, agentOpenedProject, closeTab, cycleTab, ensureTab, goHome, initShown, moveTab, newProjectTab, pruneTabs, renameProject, savedShown, shownId, tabsModel } from "./tabs.ts";
-import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
+import { activateTab, agentOpenedProject, closeDesignSystemTab, closeTab, cycleTab, ensureTab, goHome, initShown, moveTab, newProjectTab, openDesignSystemTab, pruneTabs, renameProject, savedShown, shownId, tabsModel } from "./tabs.ts";
+import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, refreshDesignDocsCount, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentDraftDot, commentPins, commentRows, commentThread, focusAgentNode, followAgentTick, followedAgentId, toggleFollow, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
@@ -73,6 +73,9 @@ function applyState(source: string, state: import("./state.ts").Doc) {
     if (freshIds.length) markMcpFreshNodes(freshIds);
   }
   ed.S = state;
+  if (prevS?.linkedDesignDocId !== state.linkedDesignDocId) {
+    window.weft?.events.dispatchEvent(new Event("linked-design-doc"));
+  }
   if (isDesktop()) ed.shownProject = state.id;
   if (prevProject !== state.id) { ensureTab(state.id); markShown(); }
   if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
@@ -147,7 +150,18 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           if (n) nextNodes[id] = n;
           else delete nextNodes[id];
         }
-        applyState(p.source, { ...ed.S, nodes: nextNodes, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: "components" in p ? p.components || {} : ed.S.components, icons: "icons" in p ? p.icons || {} : ed.S.icons });
+        applyState(p.source, {
+          ...ed.S,
+          nodes: nextNodes,
+          version: p.version,
+          name: p.name,
+          pages: p.pages,
+          rootId: p.rootId,
+          linkedDesignDocId: "linkedDesignDocId" in p ? (p.linkedDesignDocId || "") : (ed.S.linkedDesignDocId || ""),
+          rootCss: p.rootCss || ed.S.rootCss,
+          components: "components" in p ? p.components || {} : ed.S.components,
+          icons: "icons" in p ? p.icons || {} : ed.S.icons,
+        });
       });
       break;
     case "history":
@@ -321,6 +335,11 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
         }
       }
       window.weft.events.dispatchEvent(new CustomEvent("illustrations", { detail: data }));
+      break;
+    }
+    case "design-docs": {
+      refreshDesignDocsCount();
+      window.weft.events.dispatchEvent(new CustomEvent("design-docs", { detail: data }));
       break;
     }
   }
@@ -516,7 +535,7 @@ export function connect() {
     cancelAppLoading();
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
-  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus", "agent-project", "illustrations"]) {
+  for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus", "agent-project", "illustrations", "design-docs"]) {
     es.addEventListener(name, (ev) => {
       let data: unknown;
       try { data = JSON.parse(ev.data); } catch (err) {
@@ -580,6 +599,21 @@ export function weftBridge() {
     activateTab: (id: string) => activateTab(id),
     closeTab: (id: string) => closeTab(id),
     goHome: () => goHome(),
+    openDesignSystemTab: (docKey?: string) => openDesignSystemTab(docKey),
+    closeDesignSystemTab: () => closeDesignSystemTab(),
+    linkedDesignDocId: () => ed.S?.linkedDesignDocId || "",
+    linkProjectDesignDoc: async (designDocId: string, projectId = ed.S?.id || "") => {
+      if (!projectId) return null;
+      const res = await api("PUT", `/api/projects/${encodeURIComponent(projectId)}/design-doc`, { designDocId });
+      if (res) {
+        if (ed.S?.id === projectId) {
+          ed.S = { ...ed.S, linkedDesignDocId: res.linkedDesignDocId || "" };
+          window.weft?.events.dispatchEvent(new Event("linked-design-doc"));
+        }
+        toast(res.name ? `Linked “${res.name}” Design.md` : "Unlinked Design.md");
+      }
+      return res;
+    },
     moveTab: (id: string, to: number) => moveTab(id, to),
     cycleTab: (dir: 1 | -1) => cycleTab(dir),
     newProjectTab: () => newProjectTab(),

@@ -111,7 +111,10 @@ export const ed = {
   desktopSettings: (null) as DesktopSettings | null,
   workspacePickerOpen: false,
   settingsOpen: false,
+  settingsActive: false,
   settingsSection: "profile" as SettingsSection,
+  designSystemOpen: false,
+  designSystemActive: false,
   // The project this window shows (its tab), in the browser: each browser window keeps its own. "" until known.
   // The desktop app shows the active project (ed.S).
   shownProject: "",

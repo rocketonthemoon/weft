@@ -1465,17 +1465,20 @@ func NormalizeProject(raw map[string]any, opts NormalizeOptions) (types.Doc, err
 		return types.Doc{}, err
 	}
 
+	linkedDD, _ := asString(raw["linkedDesignDocId"])
+
 	doc := types.Doc{
-		Version:    version,
-		ID:         docID,
-		Name:       CleanName(docName, "Untitled"),
-		Pages:      pages,
-		RootID:     rootID,
-		Nodes:      nodes,
-		RootCss:    rc,
-		Icons:      icons,
-		Components: comps,
-		Comments:   normalizeComments(raw["comments"]),
+		Version:           version,
+		ID:                docID,
+		Name:              CleanName(docName, "Untitled"),
+		LinkedDesignDocID: strings.TrimSpace(linkedDD),
+		Pages:             pages,
+		RootID:            rootID,
+		Nodes:             nodes,
+		RootCss:           rc,
+		Icons:             icons,
+		Components:        comps,
+		Comments:          normalizeComments(raw["comments"]),
 	}
 	if len(opts.RawJSON) > 0 {
 		applyRawJSONOrder(&doc, opts.RawJSON)

@@ -30,25 +30,27 @@
   let savingWs = $state(false);
 
   const open = $derived(ds.settingsOpen);
+  const active = $derived(Boolean(ds.settingsOpen && ds.settingsActive));
   const desktop = $derived(ds.desktop);
 
   const sync = () => {
     ds = weft.desktopState();
-    if (ds.settingsOpen && !wasOpen) {
+    const isShowing = Boolean(ds.settingsOpen && ds.settingsActive);
+    if (isShowing && !wasOpen) {
       name = userName();
       defaultDir = ds.settings?.defaultWorkspaceDir || "";
       autoOpenDefault = Boolean(ds.settings?.autoOpenDefault);
       void loadMcp();
       clearInterval(poll);
       poll = setInterval(loadMcp, 5000);
-    } else if (!ds.settingsOpen && wasOpen) {
+    } else if (!isShowing && wasOpen) {
       clearInterval(poll);
-    } else if (ds.settingsOpen && !savingWs) {
+    } else if (isShowing && !savingWs) {
       defaultDir = ds.settings?.defaultWorkspaceDir || defaultDir;
       autoOpenDefault = Boolean(ds.settings?.autoOpenDefault);
     }
     section = ds.settingsSection;
-    wasOpen = ds.settingsOpen;
+    wasOpen = isShowing;
     flushSync();
   };
   weft.events.addEventListener("desktop-state", sync);
@@ -169,10 +171,10 @@
     <div class="set-main">
       <header class="set-head">
         <h3>{titles[section]}</h3>
-        <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" onclick={close}>×</button>
       </header>
 
       <div class="set-body">
+        <div class="set-body-inner">
         {#if section === "profile"}
           <section class="set-card">
             <div class="set-profile">
@@ -300,6 +302,7 @@
             </div>
           </section>
         {/if}
+        </div>
       </div>
     </div>
   </div>

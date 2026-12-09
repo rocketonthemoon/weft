@@ -2006,3 +2006,127 @@ test("browser: desktop startup skips workspace picker under stale runtime race a
   );
   assert.deepEqual(cdp.runtimeErrors, []);
 });
+
+test("browser: Home left pane Design System opens dedicated tab, stores named Design.md, and MCP reads it", { timeout: 90_000 }, async (t) => {
+  const browserBin = findBrowser();
+  if (!browserBin) {
+    t.skip("No headless Chromium/Chrome binary found");
+    return;
+  }
+
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const cdp = await startBrowser(browserBin);
+  t.after(() => cdp.stop());
+
+  const waitFor = async (expr: string, label: string) => {
+    for (let i = 0; i < 250; i++) {
+      if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; }
+      await sleep(50);
+    }
+    assert.fail(`timed out waiting for ${label}`);
+  };
+
+  await cdp.send("Page.navigate", { url: srv.baseUrl });
+  await waitFor(`document.readyState === "complete" && Boolean(document.getElementById("dash-nav-design-system"))`, "dashboard load");
+
+  // Startup empty workspace hides placeholder "Untitled" tab from Home tabbar
+  await sleep(150);
+  const startupTabs = await cdp.evalJs(`[...document.querySelectorAll("#tabbar .tb-tab[data-tab-id]")].map((el) => el.textContent?.trim())`);
+  assert.deepEqual(startupTabs, [], "placeholder Untitled tab is not shown on empty Home");
+
+  // Clicking user name does nothing; clicking gear opens Settings as a real tab
+  await cdp.evalJs(`document.getElementById("dash-profile").click()`);
+  await sleep(100);
+  assert.equal(await cdp.evalJs(`document.getElementById("dash-profile-pop")`), null, "no profile popover");
+  assert.equal(await cdp.evalJs(`document.getElementById("settings-modal").hidden`), true, "clicking profile does not open Settings");
+  assert.equal(await cdp.evalJs(`document.getElementById("tab-settings")`), null, "Settings tab stays closed on profile click");
+
+  await cdp.evalJs(`document.getElementById("dash-settings").click()`);
+  await waitFor(`Boolean(document.getElementById("tab-settings")) && !document.getElementById("settings-modal").hidden`, "Settings opens as full tab");
+  assert.equal(await cdp.evalJs(`document.getElementById("tab-settings").classList.contains("on")`), true);
+  await cdp.evalJs(`document.getElementById("tab-home").click()`);
+  await waitFor(`!document.getElementById("dashboard").hidden && document.getElementById("settings-modal").hidden`, "switching to Home hides Settings view while keeping tab");
+  assert.equal(await cdp.evalJs(`Boolean(document.getElementById("tab-settings"))`), true, "Settings tab stays in tabbar");
+  await cdp.evalJs(`document.querySelector("#tab-settings .tb-x").click()`);
+  await waitFor(`!document.getElementById("tab-settings")`, "closing Settings tab removes it");
+
+  // Open Design System from Home left pane -> opens dedicated tab in #tabbar
+  await cdp.evalJs(`document.getElementById("dash-nav-design-system").click()`);
+  await waitFor(`Boolean(document.getElementById("tab-design-system")) && !document.getElementById("design-system-view").hidden`, "Design System tab open");
+
+  const openedState = await cdp.evalJs(`({
+    dashHidden: document.getElementById("dashboard").hidden,
+    dsHidden: document.getElementById("design-system-view").hidden,
+    tabActive: document.getElementById("tab-design-system").classList.contains("on"),
+    emptyVisible: Boolean(document.getElementById("dd-empty-new-btn")),
+  })`);
+  assert.deepEqual(openedState, { dashHidden: true, dsHidden: false, tabActive: true, emptyVisible: true });
+
+  // Create a named Design.md file in UI, edit markdown, and save
+  await cdp.evalJs(`document.getElementById("dd-empty-new-btn").click()`);
+  await waitFor(`Boolean(document.getElementById("dd-name-input")) && Boolean(document.getElementById("dd-content-input"))`, "editor controls mounted");
+
+  const mdBody = "# Minimalist Editorial\n\nNeutral stone and charcoal surfaces with crisp hairline borders.\n\n- Accent: \`#18181b\`\n- Paper: \`#f5f5f4\`\n";
+  await cdp.evalJs(`(() => {
+    const nameEl = document.getElementById("dd-name-input");
+    nameEl.value = "Minimalist Editorial";
+    nameEl.dispatchEvent(new Event("input", { bubbles: true }));
+    const contentEl = document.getElementById("dd-content-input");
+    contentEl.value = ${JSON.stringify(mdBody)};
+    contentEl.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await cdp.evalJs(PAINTED);
+  await cdp.evalJs(`document.getElementById("dd-save-btn").click()`);
+  await waitFor(`document.getElementById("dd-save-btn")?.textContent?.trim() === "Saved"`, "saved Design.md");
+
+  const previewInfo = await cdp.evalJs(`({
+    heading: document.querySelector(".dd-md-preview h1")?.textContent,
+    swatchBg: document.querySelector(".dd-md-preview .dd-swatch")?.style.background,
+    countBadge: document.getElementById("dash-dd-count")?.textContent,
+  })`);
+  assert.equal(previewInfo.heading, "Minimalist Editorial");
+  assert.ok(previewInfo.swatchBg, "rendered preview shows inline color swatch");
+  assert.equal(previewInfo.countBadge, "1");
+
+  // Agents discover stored Design.md in designDocs, and linking it to a project delivers full linkedDesignDoc
+  const info = await mcpCall(srv.baseUrl, "get_basic_info", {});
+  assert.equal(info.designDocs?.length, 1);
+  assert.equal(info.designDocs?.[0]?.name, "Minimalist Editorial");
+  assert.equal(info.linkedDesignDoc, undefined);
+
+  const mcpDoc = await mcpCall(srv.baseUrl, "design_docs", { action: "get", name: "minimalist editorial" });
+  assert.equal(mcpDoc.name, "Minimalist Editorial");
+  assert.equal(mcpDoc.content, mdBody);
+
+  // Switch to the open project, link the Design.md from ThemePanel selector, and verify MCP get_basic_info delivers it
+  await cdp.evalJs(`document.getElementById("tab-home").click()`);
+  await waitFor(`!document.getElementById("dashboard").hidden && document.getElementById("design-system-view").hidden`, "return to Home");
+  await cdp.evalJs(`document.getElementById("dash-new").click()`);
+  await waitFor(`Boolean(document.getElementById("dash-modal-ok")) && !document.getElementById("dash-modal").hidden`, "new project modal");
+  await cdp.evalJs(`document.getElementById("dash-modal-ok").click()`);
+  await waitFor(`document.getElementById("dashboard").hidden && Boolean(document.querySelector('[data-left-mode="theme"]'))`, "new project opened");
+  await cdp.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+  await waitFor(`Boolean(document.getElementById("theme-linked-dd")) && document.getElementById("theme-linked-dd").options.length === 2`, "linked Design.md select populated");
+  await cdp.evalJs(`(() => {
+    const sel = document.getElementById("theme-linked-dd");
+    sel.value = ${JSON.stringify(mcpDoc.id)};
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await waitFor(`document.getElementById("theme-linked-dd")?.value === ${JSON.stringify(mcpDoc.id)}`, "linkedDesignDoc applied");
+  await sleep(120);
+
+  const linkedInfo = await mcpCall(srv.baseUrl, "get_basic_info", {});
+  assert.equal(linkedInfo.linkedDesignDoc?.id, mcpDoc.id);
+  assert.equal(linkedInfo.linkedDesignDoc?.name, "Minimalist Editorial");
+  assert.equal(linkedInfo.linkedDesignDoc?.content, mdBody);
+
+  // Switch back to Design System tab (persists in #tabbar) and close it cleanly
+  await cdp.evalJs(`document.getElementById("tab-design-system").click()`);
+  await waitFor(`document.getElementById("dashboard").hidden && !document.getElementById("design-system-view").hidden`, "reopen Design System tab");
+  await cdp.evalJs(`document.querySelector("#tab-design-system .tb-x").click()`);
+  await waitFor(`!document.getElementById("tab-design-system")`, "close Design System tab");
+
+  assert.deepEqual(cdp.runtimeErrors, []);
+});

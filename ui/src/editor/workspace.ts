@@ -33,6 +33,7 @@ export function desktopStateModel() {
     settings: ed.desktopSettings,
     pickerOpen: ed.workspacePickerOpen,
     settingsOpen: ed.settingsOpen,
+    settingsActive: ed.settingsActive,
     settingsSection: ed.settingsSection,
     pickerBusy: false,
     error: pickerError,
@@ -45,8 +46,8 @@ let pickerError = "";
 
 export function syncWorkspaceUI() {
   workspacePickerEl.hidden = !ed.workspacePickerOpen;
-  settingsEl.hidden = !ed.settingsOpen;
-  if (ed.workspacePickerOpen || ed.settingsOpen) cancelAppLoading();
+  settingsEl.hidden = !(ed.settingsOpen && ed.settingsActive);
+  if (ed.workspacePickerOpen || (ed.settingsOpen && ed.settingsActive)) cancelAppLoading();
 
   window.weft?.events.dispatchEvent(new Event("desktop-state"));
 }
@@ -79,18 +80,45 @@ export function openWorkspacePicker(open = !ed.workspacePickerOpen) {
   syncWorkspaceUI();
 }
 
-// Settings (SettingsModal.svelte): profile, MCP integrations and, in the desktop app, the workspace folder.
-export function openSettings(open = !ed.settingsOpen, section?: SettingsSection) {
+let settingsReturnTo: "home" | "project" | "design-system" = "home";
+
+// Settings (SettingsModal.svelte): opened as a closable full-page tab in #tabbar.
+export function openSettings(open = !(ed.settingsOpen && ed.settingsActive), section?: SettingsSection) {
   if (section) ed.settingsSection = section;
   if (ed.settingsSection === "workspace" && !isDesktop()) ed.settingsSection = "profile";
-  ed.settingsOpen = open;
   if (open) {
+    if (!ed.settingsActive) {
+      settingsReturnTo = !dashEl.hidden ? "home" : ed.designSystemActive ? "design-system" : "project";
+    }
+    ed.settingsOpen = true;
+    ed.settingsActive = true;
+    ed.designSystemActive = false;
+    const dsEl = document.getElementById("design-system-view");
+    if (dsEl) dsEl.hidden = true;
+    dashEl.hidden = true;
     openProjectMenu(false);
     openExportMenu(false);
     openCmdk(false);
     void refreshDesktopSettings();
+    syncWorkspaceUI();
+    window.weft?.events.dispatchEvent(new Event("tabs"));
+    return;
   }
+  const wasActive = ed.settingsActive;
+  ed.settingsOpen = false;
+  ed.settingsActive = false;
   syncWorkspaceUI();
+  if (wasActive) {
+    if (settingsReturnTo === "design-system" && ed.designSystemOpen) {
+      ed.designSystemActive = true;
+      const dsEl = document.getElementById("design-system-view");
+      if (dsEl) dsEl.hidden = false;
+    } else if (settingsReturnTo === "home" || !ed.S) {
+      dashEl.hidden = false;
+      renderDashboard();
+    }
+  }
+  window.weft?.events.dispatchEvent(new Event("tabs"));
 }
 
 export function handleWorkspaceChanged(
@@ -120,8 +148,13 @@ export function handleWorkspaceChanged(
     const wasOpen = Boolean(activeWorkspaceDir) && hasConnectedSSE && activeWorkspaceDir !== nextDir;
     activeWorkspaceDir = nextDir;
     hasConnectedSSE = true;
-    ed.workspacePickerOpen = false;
-    ed.settingsOpen = false;
+      ed.workspacePickerOpen = false;
+      ed.settingsOpen = false;
+      ed.settingsActive = false;
+      ed.designSystemOpen = false;
+    ed.designSystemActive = false;
+    const dsEl = document.getElementById("design-system-view");
+    if (dsEl) dsEl.hidden = true;
 
     if (wasOpen) {
       cancelAppLoading();
@@ -275,9 +308,6 @@ export function markInitialWorkspaceConnected(dir: string) {
 export function setup() {
   workspacePickerEl.addEventListener("pointerdown", (e) => {
     if (e.target === workspacePickerEl && !ed.desktopInfo.needsWorkspace) openWorkspacePicker(false);
-  });
-  settingsEl.addEventListener("pointerdown", (e) => {
-    if (e.target === settingsEl) openSettings(false);
   });
   syncWorkspaceUI();
 }

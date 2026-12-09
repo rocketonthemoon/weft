@@ -285,14 +285,15 @@ func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []stri
 		h.mu.Unlock()
 	}
 	payload := map[string]any{
-		"source":      source,
-		"id":          doc.ID,
-		"baseVersion": baseVersion,
-		"version":     doc.Version,
-		"name":        doc.Name,
-		"pages":       doc.Pages,
-		"rootId":      doc.RootID,
-		"nodes":       nodes,
+		"source":            source,
+		"id":                doc.ID,
+		"baseVersion":       baseVersion,
+		"version":           doc.Version,
+		"name":              doc.Name,
+		"linkedDesignDocId": doc.LinkedDesignDocID,
+		"pages":             doc.Pages,
+		"rootId":            doc.RootID,
+		"nodes":             nodes,
 	}
 	if rootCssChanged {
 		payload["rootCss"] = doc.RootCss
@@ -334,14 +335,15 @@ func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, bas
 	h.mu.Unlock()
 
 	payload := map[string]any{
-		"source":      source,
-		"id":          doc.ID,
-		"baseVersion": baseVersion,
-		"version":     doc.Version,
-		"name":        doc.Name,
-		"pages":       doc.Pages,
-		"rootId":      doc.RootID,
-		"nodes":       nodes,
+		"source":            source,
+		"id":                doc.ID,
+		"baseVersion":       baseVersion,
+		"version":           doc.Version,
+		"name":              doc.Name,
+		"linkedDesignDocId": doc.LinkedDesignDocID,
+		"pages":             doc.Pages,
+		"rootId":            doc.RootID,
+		"nodes":             nodes,
 	}
 	if sendRootCss {
 		payload["rootCss"] = doc.RootCss

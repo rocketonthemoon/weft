@@ -227,7 +227,7 @@
     <svg class="tb-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/></svg>
     <span>Home</span>
   </button>
-  {#if m.tabs.length > 0 || m.settingsOpen}
+  {#if m.tabs.length > 0 || m.designSystemOpen || m.settingsOpen}
     <span class="tb-sep" aria-hidden="true"></span>
   {/if}
   <div class="tb-tabs">
@@ -276,11 +276,49 @@
         </button>
       </div>
     {/each}
+    {#if m.designSystemOpen}
+      <div
+        class="tb-tab tb-design-system"
+        class:on={m.designSystemActive}
+        role="tab"
+        tabindex="0"
+        aria-selected={m.designSystemActive}
+        id="tab-design-system"
+        title="Workspace Design.md library"
+        onclick={() => weft.openDesignSystemTab()}
+        onauxclick={(e) => { if (e.button === 1) { e.preventDefault(); weft.closeDesignSystemTab(); } }}
+        onmousedown={(e) => { if (e.button === 1) e.preventDefault(); }}
+        onkeydown={(e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); weft.openDesignSystemTab(); }
+          else if (e.key === "Delete") { e.preventDefault(); weft.closeDesignSystemTab(); }
+        }}
+      >
+        <svg class="tb-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.25 2.75h6.25l3.25 3.25v7.25a1 1 0 01-1 1h-8.5a1 1 0 01-1-1v-9.5a1 1 0 011-1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.25 2.75V6h3.25M5.25 8.5h5.5M5.25 11h3.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        <span class="tb-name">Design System</span>
+        <button type="button" class="tb-x" tabindex="-1" title="Close Design System tab" aria-label="Close Design System tab" onclick={(e) => { e.stopPropagation(); weft.closeDesignSystemTab(); }}>
+          <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    {/if}
     {#if m.settingsOpen}
-      <div class="tb-tab on tb-settings" role="tab" tabindex="0" aria-selected="true" id="tab-settings">
+      <div
+        class="tb-tab tb-settings"
+        class:on={m.settingsActive}
+        role="tab"
+        tabindex="0"
+        aria-selected={m.settingsActive}
+        id="tab-settings"
+        onclick={() => weft.openSettings(true)}
+        onauxclick={(e) => { if (e.button === 1) { e.preventDefault(); weft.openSettings(false); } }}
+        onmousedown={(e) => { if (e.button === 1) e.preventDefault(); }}
+        onkeydown={(e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); weft.openSettings(true); }
+          else if (e.key === "Delete") { e.preventDefault(); weft.openSettings(false); }
+        }}
+      >
         {@render gear(14, 1.9)}
         <span class="tb-name">Settings</span>
-        <button type="button" class="tb-x" tabindex="-1" title="Close settings" aria-label="Close settings" onclick={() => weft.openSettings(false)}>
+        <button type="button" class="tb-x" tabindex="-1" title="Close settings" aria-label="Close settings" onclick={(e) => { e.stopPropagation(); weft.openSettings(false); }}>
           <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
       </div>
@@ -289,7 +327,7 @@
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     </button>
   </div>
-  {#if !m.settingsOpen && !m.homeActive}
+  {#if !m.settingsActive && !m.homeActive}
     <button type="button" class="tb-gear" id="tab-settings-btn" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => weft.openSettings(true)}>
       {@render gear(15, 1.85)}
     </button>

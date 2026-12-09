@@ -1,4 +1,4 @@
-// Package mcp implements weft's 29-tool Model Context Protocol server using
+// Package mcp implements weft's 30-tool Model Context Protocol server using
 // github.com/modelcontextprotocol/go-sdk/mcp.
 package mcp
 
@@ -17,7 +17,7 @@ import (
 
 var reLeadingFloat = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`)
 
-// NewServer constructs a configured MCP Server with all 29 weft tools registered.
+// NewServer constructs a configured MCP Server with all 30 weft tools registered.
 // Safe to call per-session or pooled; carries no package-global state.
 func NewServer(a *app.App) *sdkmcp.Server {
 	version := a.Config().Version
@@ -40,6 +40,7 @@ func NewServer(a *app.App) *sdkmcp.Server {
 	registerAgentTools(srv, a)
 	registerPathTools(srv, a)
 	registerIllustrationTools(srv, a)
+	registerDesignDocTools(srv, a)
 	return srv
 }
 

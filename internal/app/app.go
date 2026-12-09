@@ -23,6 +23,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/checkpoint"
 	"github.com/rocketonthemoon/weft/internal/comments"
 	"github.com/rocketonthemoon/weft/internal/components"
+	"github.com/rocketonthemoon/weft/internal/designdocs"
 	"github.com/rocketonthemoon/weft/internal/designsystem"
 	"github.com/rocketonthemoon/weft/internal/designtokens"
 	"github.com/rocketonthemoon/weft/internal/export"
@@ -89,6 +90,7 @@ type App struct {
 	Fonts         *fonts.FontLibrary
 	Assets        *assets.AssetLibrary
 	Illustrations *illustrations.Store
+	DesignDocs    *designdocs.Store
 	Projects      *projects.Store
 	Renderer *renderer.Renderer
 
@@ -193,6 +195,7 @@ func New(cfg Config) (*App, error) {
 		Fonts:         fonts.NewLibrary(filepath.Join(cfg.DataDir, "fonts")),
 		Assets:        assets.NewLibrary(filepath.Join(cfg.DataDir, "assets")),
 		Illustrations: illustrations.NewStore(filepath.Join(cfg.DataDir, "illustrations")),
+		DesignDocs:    designdocs.NewStore(filepath.Join(cfg.DataDir, "design-docs")),
 		open:          map[string]*Project{},
 		closedUndo:   map[string]history.UndoStash{},
 	}
@@ -224,9 +227,10 @@ func New(cfg Config) (*App, error) {
 			}
 			return p.PublishedState(), nil
 		},
-		Activated:  a.activated,
-		RenameOpen: a.renameOpen,
-		Drop:       a.drop,
+		Activated:        a.activated,
+		RenameOpen:       a.renameOpen,
+		SetDesignDocOpen: a.setDesignDocOpen,
+		Drop:             a.drop,
 		MakeCheckpointEntry: func(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint {
 			return a.wsHistory.MakeCheckpointEntry(name, auto, kind, doc, historyID)
 		},
@@ -376,6 +380,9 @@ func (a *App) Start(ctx context.Context) (err error) {
 	if err := a.Illustrations.Load(); err != nil {
 		return err
 	}
+	if err := a.DesignDocs.Load(); err != nil {
+		return err
+	}
 	if err = a.Projects.LoadWorkspace(ctx); err != nil {
 		return err
 	}
@@ -456,16 +463,17 @@ func cloneDoc(doc *types.Doc) *types.Doc {
 	}
 	snap := history.CloneSnapshot(doc)
 	return &types.Doc{
-		ID:         snap.ID,
-		Name:       snap.Name,
-		Version:    doc.Version,
-		Pages:      snap.Pages,
-		RootID:     snap.RootID,
-		Nodes:      snap.Nodes,
-		RootCss:    snap.RootCss,
-		Icons:      snap.Icons,
-		Components: snap.Components,
-		Comments:   cloneComments(doc.Comments),
+		ID:                snap.ID,
+		Name:              snap.Name,
+		LinkedDesignDocID: doc.LinkedDesignDocID,
+		Version:           doc.Version,
+		Pages:             snap.Pages,
+		RootID:            snap.RootID,
+		Nodes:             snap.Nodes,
+		RootCss:           snap.RootCss,
+		Icons:             snap.Icons,
+		Components:        snap.Components,
+		Comments:          cloneComments(doc.Comments),
 	}
 }
 
@@ -542,16 +550,17 @@ func (a *Project) publishPatchLocked(p *types.Patch) {
 		pages = []string{}
 	}
 	snap := &types.Doc{
-		ID:         st.ID,
-		Name:       st.Name,
-		Version:    st.Version,
-		Pages:      pages,
-		RootID:     st.RootID,
-		Nodes:      nodes,
-		RootCss:    rootCss,
-		Icons:      icons,
-		Components: comps,
-		Comments:   cloneComments(st.Comments),
+		ID:                st.ID,
+		Name:              st.Name,
+		LinkedDesignDocID: st.LinkedDesignDocID,
+		Version:           st.Version,
+		Pages:             pages,
+		RootID:            st.RootID,
+		Nodes:             nodes,
+		RootCss:           rootCss,
+		Icons:             icons,
+		Components:        comps,
+		Comments:          cloneComments(st.Comments),
 	}
 	if a.cfg.VerifySnapshots {
 		verifySnapshot(snap, cloneDoc(st))
@@ -920,6 +929,33 @@ func (a *App) CreateProject(ctx context.Context, name string, opts projects.Crea
 // RenameProject renames a project.
 func (a *App) RenameProject(ctx context.Context, id, name, source string) (projects.ProjectRef, error) {
 	return a.Projects.RenameProject(id, name, source)
+}
+
+// SetProjectDesignDoc links (or unlinks when idOrName is empty) a workspace Design.md document on project id.
+func (a *App) SetProjectDesignDoc(ctx context.Context, projectID, idOrName, source string) (map[string]any, error) {
+	if projectID == "" {
+		projectID = a.Projects.ActiveID()
+	}
+	trimmed := strings.TrimSpace(idOrName)
+	linkedID := ""
+	linkedName := ""
+	if trimmed != "" {
+		dd, err := a.DesignDocs.Get(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		linkedID = dd.ID
+		linkedName = dd.Name
+	}
+	if err := a.Projects.SetDesignDoc(projectID, linkedID, source); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"ok":                true,
+		"projectId":         projectID,
+		"linkedDesignDocId": linkedID,
+		"name":              linkedName,
+	}, nil
 }
 
 // DuplicateProject duplicates a project.

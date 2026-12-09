@@ -11,7 +11,7 @@ import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { api, beginProjectLoading, cancelAppLoading, finishTabSwitch, toast } from "./core.ts";
 import { dashEl, openDashboard, promptNewProject } from "./dashboard.ts";
-import { openSettings } from "./workspace.ts";
+import { openSettings, syncWorkspaceUI } from "./workspace.ts";
 import { connect, syncDesktopProject } from "./sync.ts";
 
 export const MAX_TABS = 10;
@@ -69,8 +69,13 @@ function setShown(id: string) {
 
 export type TabRow = { id: string; name: string; color: string; agent: boolean; active: boolean; temp: boolean };
 
+let designSystemReturnTo: "home" | "project" = "home";
+const designSystemEl = () => document.getElementById("design-system-view");
+const onCanvas = () => dashEl.hidden && !ed.designSystemActive && !ed.settingsActive;
+
 export function activeTab(): string {
-  if (ed.settingsOpen) return "settings";
+  if (ed.settingsActive) return "settings";
+  if (ed.designSystemActive) return "design-system";
   if (!dashEl.hidden) return "home";
   return shownId() || "home";
 }
@@ -82,9 +87,10 @@ export function tabsModel() {
   const known = ed.projects.length > 0;
   const rows: TabRow[] = [];
   const shown = shownId();
+  const canvasVisible = onCanvas();
   for (const id of openIdsList()) {
     const p = byId.get(id);
-    const keepTemp = Boolean(p?.placeholder && (tempTabs.has(id) || shown === id));
+    const keepTemp = Boolean(p?.placeholder && (tempTabs.has(id) || (canvasVisible && shown === id)));
     if (known && (!p || (p.placeholder && !keepTemp))) continue;
     rows.push({
       id,
@@ -95,7 +101,16 @@ export function tabsModel() {
       temp: Boolean(p?.placeholder),
     });
   }
-  return { tabs: rows, active, settingsOpen: ed.settingsOpen, homeActive: active === "home", max: MAX_TABS };
+  return {
+    tabs: rows,
+    active,
+    settingsOpen: ed.settingsOpen,
+    settingsActive: ed.settingsActive,
+    designSystemOpen: ed.designSystemOpen,
+    designSystemActive: ed.designSystemActive,
+    homeActive: active === "home",
+    max: MAX_TABS,
+  };
 }
 
 function touch(id: string) {
@@ -134,11 +149,14 @@ export function ensureTab(id: string | undefined) {
 export function pruneTabs() {
   if (!ed.projects.length) return;
   const shownNow = shownId();
+  const canvasVisible = onCanvas();
   for (const id of [...tempTabs]) {
     const p = ed.projects.find((x) => x.id === id);
     if (!p || !p.placeholder) tempTabs.delete(id);
   }
-  const live = new Set(ed.projects.filter((p) => !p.placeholder || tempTabs.has(p.id) || p.id === shownNow).map((p) => p.id));
+  const live = new Set(
+    ed.projects.filter((p) => !p.placeholder || tempTabs.has(p.id) || (canvasVisible && p.id === shownNow)).map((p) => p.id),
+  );
   const all = new Set(ed.projects.map((p) => p.id));
   const openIds = openIdsList();
   const shown = shownId();
@@ -192,9 +210,46 @@ export function initShown(id: string) {
 }
 
 export function goHome() {
-  if (ed.settingsOpen) openSettings(false);
+  if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
+  ed.designSystemActive = false;
+  const dsEl = designSystemEl();
+  if (dsEl) dsEl.hidden = true;
   openDashboard(true);
+  pruneTabs();
   notifyTabs();
+}
+
+export function openDesignSystemTab(docKey?: string) {
+  if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
+  if (!ed.designSystemActive) {
+    designSystemReturnTo = dashEl.hidden && shownId() ? "project" : "home";
+  }
+  ed.designSystemOpen = true;
+  ed.designSystemActive = true;
+  openDashboard(false);
+  pruneTabs();
+  const dsEl = designSystemEl();
+  if (dsEl) dsEl.hidden = false;
+  notifyTabs();
+  window.weft?.events.dispatchEvent(new CustomEvent("design-system-open", { detail: { docKey: docKey || "" } }));
+}
+
+export function closeDesignSystemTab() {
+  if (!ed.designSystemOpen && !ed.designSystemActive) return;
+  const wasActive = ed.designSystemActive;
+  ed.designSystemOpen = false;
+  ed.designSystemActive = false;
+  const dsEl = designSystemEl();
+  if (dsEl) dsEl.hidden = true;
+  notifyTabs();
+  if (!wasActive) return;
+  const openIds = openIdsList();
+  const shown = shownId();
+  if (designSystemReturnTo === "project" && shown && openIds.includes(shown)) {
+    void activateTab(shown);
+  } else {
+    goHome();
+  }
 }
 
 let switching = false;
@@ -204,7 +259,10 @@ export async function activateTab(id: string, opts?: { temp?: boolean }) {
   const showLoading = id !== ed.S?.id;
   if (showLoading) beginProjectLoading(id);
   try {
-    if (ed.settingsOpen) openSettings(false);
+    if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
+    ed.designSystemActive = false;
+    const dsEl = designSystemEl();
+    if (dsEl) dsEl.hidden = true;
     if (opts?.temp) tempTabs.add(id);
     touch(id);
     if (addTab(id)) notifyTabs();
@@ -234,8 +292,9 @@ export async function closeTab(id: string) {
   if (r >= 0) recent.splice(r, 1);
   save();
   notifyTabs();
+  const deleteTemp = wasTemp && ed.projects.length > 1;
   if (!wasActive && !wasShown) {
-    if (wasTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+    if (deleteTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
     return;
   }
   // Like a browser: move to the tab on the right, else the one on the left, else Home.
@@ -244,12 +303,12 @@ export async function closeTab(id: string) {
   const next = remaining[Math.min(i, remaining.length - 1)];
   if (next && wasActive) {
     await activateTab(next);
-    if (wasTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+    if (deleteTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
   } else if (next) {
     await showProject(next);
-    if (wasTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+    if (deleteTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
   } else {
-    if (wasTemp) await api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
+    if (deleteTemp) await api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
     goHome();
   }
 }
@@ -264,12 +323,19 @@ export function moveTab(id: string, toIndex: number) {
   notifyTabs();
 }
 
-/** Ctrl+Tab / Ctrl+Shift+Tab (desktop app) and Ctrl+PageDown/PageUp: cycle Home and the project tabs. */
+/** Ctrl+Tab / Ctrl+Shift+Tab (desktop app) and Ctrl+PageDown/PageUp: cycle Home, project tabs, Design System, and Settings. */
 export function cycleTab(dir: 1 | -1) {
-  const order = ["home", ...tabsModel().tabs.map((t) => t.id)];
+  const order = [
+    "home",
+    ...tabsModel().tabs.map((t) => t.id),
+    ...(ed.designSystemOpen ? ["design-system"] : []),
+    ...(ed.settingsOpen ? ["settings"] : []),
+  ];
   const cur = Math.max(0, order.indexOf(activeTab()));
   const next = order[(cur + dir + order.length) % order.length];
   if (next === "home") goHome();
+  else if (next === "design-system") openDesignSystemTab();
+  else if (next === "settings") openSettings(true);
   else void activateTab(next);
 }
 

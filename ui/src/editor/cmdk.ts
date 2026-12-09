@@ -18,7 +18,7 @@ import {
 import { zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
 import { openDashboard } from "./dashboard.ts";
-import { activateTab } from "./tabs.ts";
+import { activateTab, openDesignSystemTab } from "./tabs.ts";
 import { openExportMenu, setUiHidden } from "./chrome.ts";
 import { openCommentThread, openNewComment } from "./comments.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl } from "./imageAdd.ts";
@@ -202,6 +202,10 @@ export function buildCmdkEntries() {
       run: () => { if (ed.S && pr.id !== ed.S.id) void activateTab(pr.id); },
     });
   }
+  entries.push({
+    group: "Workspace", icon: CMDK_ICONS.page, label: "Open Design System (Design.md)", kbd: "Tab", search: "design system design.md guidelines brand tokens",
+    run: () => openDesignSystemTab(),
+  });
   return entries;
 }
 

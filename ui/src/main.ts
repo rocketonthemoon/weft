@@ -35,6 +35,7 @@ import TopTools from "./components/TopTools.svelte";
 import ContextMenu from "./components/ContextMenu.svelte";
 import ShadersGallery from "./components/ShadersGallery.svelte";
 import ThemePanel from "./components/ThemePanel.svelte";
+import DesignSystemView from "./components/DesignSystemView.svelte";
 import { setLeftMode } from "./editor/chrome.ts";
 
 // Every mount point is in ui/index.html (test/lint.ts checks the ids exist).
@@ -72,6 +73,7 @@ mount(DashMenu, { target: byId("dash-menu") });
 mount(DashDialog, { target: byId("dash-modal") });
 mount(WorkspacePicker, { target: byId("workspace-picker") });
 mount(SettingsModal, { target: byId("settings-modal") });
+mount(DesignSystemView, { target: byId("design-system-view") });
 mount(DashProfile, { target: byId("dash-me") });
 mount(TabBar, { target: byId("tabbar") });
 

@@ -409,16 +409,17 @@ func (s *LayerSpec) UnmarshalJSON(data []byte) error {
 
 // Doc is a complete project document.
 type Doc struct {
-	Version    int                  `json:"version"`
-	ID         string               `json:"id"`
-	Name       string               `json:"name"`
-	Pages      []string             `json:"pages"`
-	RootID     string               `json:"rootId"`
-	Nodes      map[string]*Layer    `json:"nodes"`
-	RootCss    RootCss              `json:"rootCss"`
-	Icons      map[string]Icon      `json:"icons"`
-	Components map[string]Component `json:"components"`
-	Comments   []Comment            `json:"comments"`
+	Version           int                  `json:"version"`
+	ID                string               `json:"id"`
+	Name              string               `json:"name"`
+	LinkedDesignDocID string               `json:"linkedDesignDocId,omitempty"`
+	Pages             []string             `json:"pages"`
+	RootID            string               `json:"rootId"`
+	Nodes             map[string]*Layer    `json:"nodes"`
+	RootCss           RootCss              `json:"rootCss"`
+	Icons             map[string]Icon      `json:"icons"`
+	Components        map[string]Component `json:"components"`
+	Comments          []Comment            `json:"comments"`
 }
 
 // PatchMeta records document-level metadata on one side of a history patch.

@@ -235,6 +235,7 @@
   @media (max-width: 1180px) { :root { --left-w: 224px; --right-w: 268px; } }
   /* Dashboard profile row (DashProfile.svelte) */
   .dash-me {
+    position: relative;
     display: flex; align-items: center; gap: 4px; padding: 6px; margin-top: 4px; flex-shrink: 0;
     border-top: 1px solid var(--line);
   }
@@ -259,28 +260,29 @@
   }
   .dash-me-gear:hover { color: var(--ink); }
 
-  /* Settings dialog (SettingsModal.svelte) */
+  /* Settings page (SettingsModal.svelte — full browser tab view) */
   .set-dialog {
-    width: 100%; max-width: 760px; height: min(560px, calc(100vh - 32px)); display: flex; overflow: hidden;
-    background: var(--pop); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: var(--shadow-float);
+    width: 100%; height: 100%; display: flex; overflow: hidden;
+    background: var(--panel);
   }
   .set-nav {
-    width: 200px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; padding: 16px 10px;
+    width: 248px; flex-shrink: 0; display: flex; flex-direction: column; gap: 3px; padding: 14px 10px;
     background: var(--surface-2); border-right: 1px solid var(--line);
   }
   .set-nav-h { padding: 2px 10px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
   .set-nav button {
-    display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px;
-    background: none; color: var(--text-2); font-size: 13px; text-align: left; cursor: pointer;
+    display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px;
+    background: none; color: var(--text-2); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer;
   }
   .set-nav button svg { color: var(--muted); flex-shrink: 0; }
   .set-nav button:hover { background: var(--fill-2); color: var(--ink); }
-  .set-nav button.on { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+  .set-nav button.on { background: var(--panel); border-color: var(--line); color: var(--ink); font-weight: 600; }
   .set-nav button.on svg { color: var(--ink); }
-  .set-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .set-head { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px 0 24px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
-  .set-head h3 { margin: 0; flex: 1; font-size: 15px; font-weight: 600; color: var(--text); }
-  .set-body { flex: 1; overflow: auto; padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .set-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
+  .set-head { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 24px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .set-head h3 { margin: 0; flex: 1; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+  .set-body { flex: 1; overflow: auto; padding: 24px 28px 40px; background: var(--surface-2); }
+  .set-body-inner { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
   .set-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
   .set-row, .set-profile { display: flex; align-items: center; gap: 16px; }
   .set-profile { align-items: flex-start; }
@@ -328,12 +330,14 @@
   .set-agent-nm .set-hint { margin: 0; }
   .set-dot { width: 10px; height: 10px; border-radius: 99px; flex-shrink: 0; }
   @media (max-width: 640px) { .set-nav { width: 64px; } .set-nav button { font-size: 0; justify-content: center; } .set-nav-h { display: none; } }
-  #workspace-picker, #settings-modal {
-    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.54); backdrop-filter: blur(4px);
+  #workspace-picker {
+    position: fixed; inset: 0; z-index: 51; background: rgba(0, 0, 0, 0.54); backdrop-filter: blur(4px);
     display: grid; place-items: center; padding: 16px;
   }
-  #workspace-picker { z-index: 51; }
-  #settings-modal { z-index: 53; top: var(--tabbar-h); }
+  #settings-modal {
+    position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 33; background: var(--panel); display: flex;
+  }
+  #settings-modal[hidden] { display: none; }
   .desktop-dialog {
     width: 100%; max-width: 500px; background: var(--pop); border: 1px solid var(--line-2);
     border-radius: 16px; padding: 22px; box-shadow: var(--shadow-float);
@@ -1975,22 +1979,6 @@
     min-width: 18px; text-align: right; font-family: var(--font-mono); font-size: 11px;
     font-variant-numeric: tabular-nums; color: var(--muted); flex-shrink: 0;
   }
-  /* Screen: device sizes for an artboard */
-  .screen-tools { display: flex; gap: 6px; align-items: center; }
-  .screen-search { flex: 1; }
-  .screen-search svg { color: var(--muted); flex-shrink: 0; }
-  .screen-tools .icon-btn.on { color: var(--accent); background: var(--accent-fill); }
-  .screen-tools .icon-btn:disabled { opacity: 0.4; cursor: default; }
-  .screen-groups { flex-wrap: wrap; }
-  .screen-list { display: flex; flex-direction: column; max-height: 232px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 3px; }
-  .screen-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; padding: 6px 8px; border-radius: 6px; cursor: pointer; text-align: left; }
-  .screen-row:hover { background: var(--fill); color: var(--text); }
-  .screen-row.on { background: var(--accent-fill); color: var(--accent-text); font-weight: 600; }
-  .screen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .screen-dim { flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
-  .screen-row.on .screen-dim { color: inherit; }
-  .screen-empty { color: var(--muted); font-size: 12px; padding: 8px; }
-  .screen-fit { justify-content: center; }
 
   .btn {
     background: var(--panel); color: var(--text); border: 1px solid var(--line-2);
@@ -2422,6 +2410,9 @@
 
   /* Projects Dashboard (weft) */
   #dashboard { position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 30; background: var(--panel); display: flex; flex-direction: row; }
+  #dashboard[hidden] { display: none; }
+  #design-system-view { position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 32; background: var(--panel); display: flex; }
+  #design-system-view[hidden] { display: none; }
   .dash-side {
     width: 256px; flex-shrink: 0; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line);
     display: flex; flex-direction: column; padding: 12px 10px; gap: 18px;
@@ -2762,6 +2753,11 @@
         <span>Illustration Store</span>
         <span class="dash-nav-right"><span class="dash-count" id="dash-illus-count">0</span></span>
       </button>
+      <button type="button" class="dash-nav-item" id="dash-nav-design-system">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.25 2.75h6.25l3.25 3.25v7.25a1 1 0 01-1 1h-8.5a1 1 0 01-1-1v-9.5a1 1 0 011-1z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M9.25 2.75V6h3.25M5.25 8.5h5.5M5.25 11h3.75" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+        <span>Design System</span>
+        <span class="dash-nav-right"><span class="dash-count" id="dash-dd-count">0</span></span>
+      </button>
     </nav>
     <div class="dash-recent">
       <div class="dash-recent-h" id="dash-recent-h">Recent</div>
@@ -2795,10 +2791,11 @@
     </div>
   </div>
 </section>
+<div id="design-system-view" hidden><!-- ui/src/components/DesignSystemView.svelte --></div>
 <div id="dash-menu" class="menu" role="menu" hidden></div>
 <div id="dash-modal" role="dialog" aria-modal="true" hidden></div>
 <div id="workspace-picker" role="dialog" aria-modal="true" aria-label="Choose workspace folder" hidden></div>
-<div id="settings-modal" role="dialog" aria-modal="true" aria-label="Settings" hidden></div>
+<div id="settings-modal" role="tabpanel" aria-label="Settings" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script type="module" src="/src/main.ts"></script>
