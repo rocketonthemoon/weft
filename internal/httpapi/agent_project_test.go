@@ -173,6 +173,124 @@ func TestAgentOpeningAProjectIsAnnounced(t *testing.T) {
 	}
 }
 
+// An agent's registered clientInfo name (and title) must survive creating/switching projects,
+// appear in /api/mcp, and not degrade to "Agent" even with a generic User-Agent or stateless HTTP client.
+func TestAgentIdentityPersistsAcrossProjectSwitch(t *testing.T) {
+	a, ts := setupTestServer(t)
+
+	postMCP := func(payload map[string]any, headers map[string]string) (string, string) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("POST /mcp -> %d: %s", res.StatusCode, body)
+		}
+		return res.Header.Get("Mcp-Session-Id"), string(body)
+	}
+
+	// 1) Sessioned client initializes with generic UA + clientInfo.name, then creates and works in a new project.
+	sid, _ := postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "antigravity-mcp", "version": "1.0"},
+		},
+	}, map[string]string{"User-Agent": "node-fetch/3.0"})
+	if sid == "" {
+		t.Fatal("expected Mcp-Session-Id from initialize")
+	}
+
+	_, createRes := postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "projects", "arguments": map[string]any{"action": "create", "name": "New Agent Project"}},
+	}, map[string]string{"User-Agent": "node-fetch/3.0", "Mcp-Session-Id": sid})
+	if !strings.Contains(createRes, "New Agent Project") {
+		t.Fatalf("unexpected projects create response: %s", createRes)
+	}
+
+	postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "create_artboard", "arguments": map[string]any{"name": "Home", "width": 390, "height": 844}},
+	}, map[string]string{"User-Agent": "node-fetch/3.0", "Mcp-Session-Id": sid})
+
+	newProjID := a.AgentProject(sid)
+	newProj := a.Get(newProjID)
+	if newProj == nil {
+		t.Fatalf("expected open project for %q", sid)
+	}
+	sess := newProj.Presence.AgentByKey(sid)
+	if sess == nil || sess.Name != "Antigravity" {
+		t.Fatalf("expected agent name Antigravity in new project, got %+v", sess)
+	}
+	active := newProj.Presence.Payload().Active
+	if len(active) == 0 || active[0].Name != "Antigravity" {
+		t.Fatalf("expected active presence name Antigravity, got %+v", active)
+	}
+
+	code, mcpOut, _ := doJSONReq(t, "GET", ts.URL+"/api/mcp", nil)
+	if code != 200 {
+		t.Fatalf("GET /api/mcp -> %d", code)
+	}
+	agentsRaw, _ := mcpOut["agents"].([]any)
+	foundAntigravity := false
+	for _, item := range agentsRaw {
+		m, _ := item.(map[string]any)
+		if m["name"] == "Antigravity" {
+			foundAntigravity = true
+		}
+	}
+	if !foundAntigravity {
+		t.Fatalf("expected Antigravity in /api/mcp agents list, got %v", agentsRaw)
+	}
+
+	// 2) Stateless HTTP client using clientInfo.title and omitting Mcp-Session-Id on follow-up calls.
+	statelessSid, _ := postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      10,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"title": "Cursor IDE", "version": "1.0"},
+		},
+	}, map[string]string{"User-Agent": "undici/6.0"})
+	postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      11,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "get_basic_info", "arguments": map[string]any{}},
+	}, map[string]string{"User-Agent": "undici/6.0"})
+
+	statelessSess := a.Active().Presence.AgentByKey(statelessSid)
+	if statelessSess == nil || statelessSess.Name != "Cursor IDE" {
+		t.Fatalf("expected Cursor IDE for stateless client, got %+v", statelessSess)
+	}
+	if _, mcpOut, _ := doJSONReq(t, "GET", ts.URL+"/api/mcp", nil); true {
+		list, _ := mcpOut["agents"].([]any)
+		if len(list) != 2 {
+			t.Fatalf("expected exactly 2 agents (Antigravity and Cursor IDE), got %v", list)
+		}
+	}
+}
+
 // A project a window shows stays open however idle, and however many others are opened.
 func TestShownProjectsStayOpen(t *testing.T) {
 	a, ts := setupTestServer(t)

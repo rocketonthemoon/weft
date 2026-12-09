@@ -4,6 +4,7 @@
   // Middle-click or × closes a tab, drag to reorder, double-click to rename. The model is ../editor/tabs.ts.
   import { flushSync, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.ts";
+  import { isDesktop } from "../lib/desktop.ts";
 
   let m = $state(weft.tabs());
   const refresh = () => { m = weft.tabs(); flushSync(); };
@@ -62,13 +63,28 @@
     if (e.key === "Delete") { e.preventDefault(); void weft.closeTab(id); }
     if (e.key === "F2") { e.preventDefault(); const t = m.tabs.find((x) => x.id === id); if (t) void startRename(id, t.name); }
   }
+  function onEmptyStripDblClick(e: MouseEvent) {
+    if (!isDesktop()) return;
+    if ((e.target as HTMLElement | null)?.closest("button, .tb-tab, input")) return;
+    window.runtime?.WindowToggleMaximise?.();
+  }
 </script>
 
-<div class="tb-strip" role="tablist" tabindex="-1" aria-label="Open projects" ondragover={(e) => { if (dragging) e.preventDefault(); }} ondrop={drop}>
+{#snippet gear(size: number, strokeWidth = 1.9)}
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={strokeWidth} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+    <circle cx="12" cy="12" r="3"/>
+  </svg>
+{/snippet}
+
+<div class="tb-strip" role="tablist" tabindex="-1" aria-label="Open projects" ondblclick={onEmptyStripDblClick} ondragover={(e) => { if (dragging) e.preventDefault(); }} ondrop={drop}>
   <button type="button" class="tb-home" class:on={m.homeActive} role="tab" aria-selected={m.homeActive} id="tab-home" title="All projects" onclick={() => weft.goHome()}>
-    <svg width="18" height="18" viewBox="4.5 4.5 23 23" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="13.5" height="13.5" rx="3.2" fill="#2f5fe0"/><rect x="9.25" y="9.25" width="13.5" height="13.5" rx="3.2" fill="#4c7dff"/><rect x="13" y="13" width="13.5" height="13.5" rx="3.2" fill="#dbe5ff"/></svg>
+    <svg class="tb-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35"/></svg>
     <span>Home</span>
   </button>
+  {#if m.tabs.length > 0 || m.settingsOpen}
+    <span class="tb-sep" aria-hidden="true"></span>
+  {/if}
   <div class="tb-tabs">
     {#each m.tabs as t, i (t.id)}
       <div
@@ -95,7 +111,7 @@
         {#if t.agent}
           <span class="tb-agent" aria-label="Agent working"><i></i></span>
         {:else}
-          <span class="tb-dot" style:background={t.color || "#9ad6a4"} aria-hidden="true"></span>
+          <svg class="tb-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.25 2.25h4.8L12.75 6v7.75a1 1 0 01-1 1h-7.5a1 1 0 01-1-1V3.25a1 1 0 011-1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.25V6h3.75" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>
         {/if}
         {#if renaming === t.id}
           <input
@@ -117,7 +133,7 @@
     {/each}
     {#if m.settingsOpen}
       <div class="tb-tab on tb-settings" role="tab" tabindex="0" aria-selected="true" id="tab-settings">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4"/><path d="M6.9 1.9h2.2l.35 1.6 1.2.7 1.55-.5 1.1 1.9-1.2 1.1v1.4l1.2 1.1-1.1 1.9-1.55-.5-1.2.7-.35 1.6H6.9l-.35-1.6-1.2-.7-1.55.5-1.1-1.9 1.2-1.1V7.3l-1.2-1.1 1.1-1.9 1.55.5 1.2-.7.35-1.6z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+        {@render gear(14, 1.9)}
         <span class="tb-name">Settings</span>
         <button type="button" class="tb-x" tabindex="-1" title="Close settings" aria-label="Close settings" onclick={() => weft.openSettings(false)}>
           <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -125,10 +141,12 @@
       </div>
     {/if}
     <button type="button" class="tb-new" id="tab-new" title="New project" aria-label="New project" onclick={() => weft.newProjectTab()}>
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     </button>
   </div>
-  <button type="button" class="tb-gear" id="tab-settings-btn" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => weft.openSettings(true)}>
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4"/><path d="M6.9 1.9h2.2l.35 1.6 1.2.7 1.55-.5 1.1 1.9-1.2 1.1v1.4l1.2 1.1-1.1 1.9-1.55-.5-1.2.7-.35 1.6H6.9l-.35-1.6-1.2-.7-1.55.5-1.1-1.9 1.2-1.1V7.3l-1.2-1.1 1.1-1.9 1.55.5 1.2-.7.35-1.6z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-  </button>
+  {#if !m.settingsOpen && !m.homeActive}
+    <button type="button" class="tb-gear" id="tab-settings-btn" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => weft.openSettings(true)}>
+      {@render gear(15, 1.85)}
+    </button>
+  {/if}
 </div>

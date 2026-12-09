@@ -76,6 +76,8 @@ export type Comment = {
   pageId?: string;
   layerName?: string;
   status: string;
+  anchorX?: number;
+  anchorY?: number;
   agentsCanSee: boolean;
   messages: CommentMessage[];
   readAt?: string;

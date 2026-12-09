@@ -11,6 +11,7 @@
   let { layers }: { layers: ColorLayer[] } = $props();
   const LIMIT = 8;
   let all = $state(false);
+  let hoveredKey = $state<string | null>(null);
 
   // In the browser every CSS colour form counts, a var() when it resolves to a colour, and the canvas says which are
   // the same colour.
@@ -34,16 +35,32 @@
     for (let i = 0; i < ops.length; i += 500) await weft.batchEdit(ops.slice(i, i + 500));
   }
   const users = (c: SelColor) => [...new Set(c.uses.map((u) => u.id))];
+
+  $effect(() => {
+    const match = hoveredKey ? colors.find((c) => c.key === hoveredKey) : null;
+    weft.setHighlights(match ? users(match) : []);
+  });
+  $effect(() => () => weft.setHighlights([]));
 </script>
 
 {#if colors.length && layers.length > 1}
   <Section key="node-selection-colors" title="Selection colors" collapsible={false} meta={String(colors.length)} info="Every colour used by the selected layers and the layers inside them. Changing one changes it everywhere in the selection.">
     {#each shown as c (c.key)}
-      <div class="fx-line sel-color" data-sel-color={c.key}>
+      <div
+        class="fx-line sel-color"
+        role="group"
+        aria-label={`Color ${c.token}`}
+        data-sel-color={c.key}
+        onmouseenter={() => (hoveredKey = c.key)}
+        onmouseleave={() => { if (hoveredKey === c.key) hoveredKey = null; }}
+        onfocusin={() => (hoveredKey = c.key)}
+        onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && hoveredKey === c.key) hoveredKey = null; }}
+      >
         <FxColor color={c.token} label="Selection color" onchange={(next) => recolor(c, next)} />
-        <button type="button" class="icon-btn sel-color-pick" title={`Select the ${users(c).length === 1 ? "layer" : `${users(c).length} layers`} using it`} aria-label="Select layers using this color" onclick={() => weft.selectMany(users(c))}>
+        <button type="button" class="icon-btn sel-color-pick" title={`Select the ${users(c).length === 1 ? "layer" : `${users(c).length} layers`} using it`} aria-label="Select layers using this color" onclick={() => { hoveredKey = null; weft.selectMany(users(c)); }}>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="4.5" stroke="currentColor" stroke-width="1.4" /><path d="M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
         </button>
+        <span class="sel-color-count" title={`${c.count} ${c.count === 1 ? "use" : "uses"}`}>{c.count}</span>
       </div>
     {/each}
     {#if colors.length > LIMIT}

@@ -19,7 +19,7 @@
   const nClasses = $derived(m.definedClasses.length);
   const nRules = $derived(m.rootCss.rules.length);
   const counts = $derived(`${vars.length} variable${vars.length === 1 ? "" : "s"} · ${nClasses} class${nClasses === 1 ? "" : "es"} · ${nRules} rule${nRules === 1 ? "" : "s"}`);
-  const surfaces = [["#eef2f6", "Light"], ["#ffffff", "White"], ["#282828", "Dark"]];
+  const surfaces = [["#eef2f6", "Default"], ["#ffffff", "White"], ["#282828", "Dark"]];
   const cssOpen = $derived(m.rootCssOpen);
   const stylesInfo = "Shared by every screen: layers use var(--name) and these classes, so an edit here restyles them everywhere. Nesting (&:hover, & .title), states and @media work; on the canvas, width queries follow each artboard's width. Ctrl+Enter applies.";
   const isColor = (v: string) => /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(h.resolveVars(v).trim());
@@ -70,9 +70,9 @@
 
 <Section key="page" title="Page" collapsible={false}>
   <div class="surface-row">
-    <div class="surface-fld"><ColorFld key="backgroundColor" value={root.styles.backgroundColor} placeholder="#eef2f6" attr="data-page" fallback="#eef2f6" /></div>
+    <div class="surface-fld"><ColorFld key="backgroundColor" value={root.styles.backgroundColor} placeholder="#141417" attr="data-page" fallback="#eef2f6" /></div>
     {#each surfaces as [c, label] (c)}
-      <button type="button" class="surface-sw" class:on={bg === c || (c === "#eef2f6" && !root.styles.backgroundColor)} style="background:{c}" data-action="page-bg" data-bg={c} title="{label} canvas" aria-label="{label} canvas"></button>
+      <button type="button" class="surface-sw" class:on={bg === c || (c === "#eef2f6" && !root.styles.backgroundColor)} style="background:{c === '#eef2f6' ? 'var(--stage)' : c}" data-action="page-bg" data-bg={c} title="{label} canvas" aria-label="{label} canvas"></button>
     {/each}
   </div>
 </Section>

@@ -85,20 +85,27 @@
       <button type="button" class="icon-btn" data-ct="close" aria-label="Close" title="Close" onclick={() => act("close")}>×</button>
     {/if}
   </div>
-  <div class="ct-msgs">
-    {#each t.messages as m, i (i)}
-      <div class="ct-msg">
-        <span class="ct-av" class:ai={m.isAi}>{m.initial}</span>
-        <div class="ct-body">
-          <div class="ct-meta"><strong>{m.author}</strong>{#if m.isAi}<span class="mcp-badge">MCP</span>{/if}<span>{m.clock}</span></div>
-          <div class="ct-text">{m.text}</div>
-          {#if m.link}<div class="ct-link"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5H10a3.5 3.5 0 010 7H7M6.5 4l-2.5 2.5L6.5 9" /></svg><code>{m.link.label}</code><button type="button" class="link-toggle" data-ct="jump-step" data-hid={m.link.historyId} disabled={acting} onclick={() => act("jump-step", m.link?.historyId)}>View</button><button type="button" class="link-toggle" style="color:var(--text-2)" data-ct="undo-step" disabled={acting} onclick={() => act("undo-step")}>Undo</button></div>{/if}
+  {#if t.messages.length}
+    <div class="ct-msgs">
+      {#each t.messages as m, i (i)}
+        <div class="ct-msg">
+          <span class="ct-av" class:ai={m.isAi} class:me={!m.isAi} class:compact={!m.isAi && m.initial.length > 1}>{m.initial}</span>
+          <div class="ct-body">
+            <div class="ct-meta"><strong>{m.author}</strong>{#if m.isAi}<span class="mcp-badge">MCP</span>{/if}<span>{m.clock}</span></div>
+            <div class="ct-text">{m.text}</div>
+            {#if m.link}<div class="ct-link"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5H10a3.5 3.5 0 010 7H7M6.5 4l-2.5 2.5L6.5 9" /></svg><code>{m.link.label}</code><button type="button" class="link-toggle" data-ct="jump-step" data-hid={m.link.historyId} disabled={acting} onclick={() => act("jump-step", m.link?.historyId)}>View</button><button type="button" class="link-toggle" style="color:var(--text-2)" data-ct="undo-step" disabled={acting} onclick={() => act("undo-step")}>Undo</button></div>{/if}
+          </div>
         </div>
-      </div>
-    {/each}
-  </div>
-  <div class="ct-comp">
-    <textarea id="ct-input" bind:this={input} bind:value={text} onkeydown={keys} placeholder={t.isNew ? "Leave a note for your agent…" : "Reply, or resolve if this looks right…"}></textarea>
+      {/each}
+    </div>
+  {/if}
+  <div class="ct-comp" class:new-comp={t.isNew}>
+    <div class="ct-comp-row">
+      {#if t.isNew}
+        <span class="ct-av me" class:compact={t.myInitial.length > 1} aria-hidden="true">{t.myInitial}</span>
+      {/if}
+      <textarea id="ct-input" bind:this={input} bind:value={text} onkeydown={keys} placeholder={t.isNew ? "Leave a comment…" : "Reply, or resolve if this looks right…"}></textarea>
+    </div>
     <div class="ct-comp-acts">
       <button type="button" class="ct-vis" class:on={agentsCanSee} id="ct-vis" onclick={() => (agentsCanSee = !agentsCanSee)}><i></i>Agents can see this</button>
       <span class="kbd" style="margin-left:auto">Ctrl Enter</span>

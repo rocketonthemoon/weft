@@ -4,12 +4,22 @@ import { nodeOf, api, elOf, expanded, isTextNode, markSelected, patch, saveExpan
 import { confirmAction } from "./modals.ts";
 import { markStale, render, renderLayers, updateOverlay } from "./render.ts";
 import { renderInspector } from "./inspector.ts";
+import { nodePath, pickTargetNode } from "../lib/selnav.ts";
 import { cancelPenSession, finishPenSession, isPenActive } from "./vector/pen.ts";
 import { clearVectorOverlay } from "./vector/canvas-utils.ts";
+
+export function setHighlights(ids: string[]) {
+  const S = ed.S;
+  const next = S ? [...new Set(ids)].filter((id) => S.nodes[id] && id !== S.rootId) : [];
+  if (next.length === ed.highlightIds.length && next.every((id, i) => id === ed.highlightIds[i])) return;
+  ed.highlightIds = next;
+  updateOverlay();
+}
 
 export function select(id: string | null) {
   ed.pendingSel = null; // an explicit choice wins over a selection still waiting on the server (e.g. a fresh duplicate)
   ed.pendingMulti = null;
+  ed.highlightIds = [];
   ed.selEpoch += 1;
   if (ed.vectorEdit && id !== ed.vectorEdit.svgId && id !== ed.vectorEdit.shapeId) {
     const veEl = elOf(ed.vectorEdit.shapeId);
@@ -39,6 +49,7 @@ export function selectMany(ids: string[], primary: string | null = null) {
   if (list.length <= 1) return select(list[0] ?? null);
   ed.pendingSel = null;
   ed.pendingMulti = null;
+  ed.highlightIds = [];
   ed.selEpoch += 1;
   if (ed.vectorEdit) {
     const veEl = elOf(ed.vectorEdit.shapeId);
@@ -70,9 +81,10 @@ export function previewSelection(ids: string[]) {
   const S = ed.S;
   if (!S) return;
   const list = [...new Set(ids)].filter((id) => S.nodes[id]);
+  ed.highlightIds = [];
   ed.multi = list.length > 1 ? list : [];
   ed.sel = list[list.length - 1] ?? null;
-  markSelected();
+  markSelected(false);
   updateOverlay();
 }
 
@@ -88,20 +100,13 @@ export const batchEdit = (ops: Record<string, unknown>[]) => api("POST", "/api/n
 export function pathTo(id: string) {
   const S = ed.S;
   if (!S) return [];
-  const path: string[] = [];
-  for (let n = nodeOf(id); n && n.id !== S.rootId; n = nodeOf(n.parentId)) path.unshift(n.id);
-  return path;
+  return nodePath(id, S.nodes, S.rootId);
 }
 
 export function pickTarget(deepest: string) {
-  const path = pathTo(deepest);
-  if (ed.sel) {
-    const i = path.indexOf(ed.sel);
-    if (i > 0) return ed.sel;
-    const pi = path.indexOf(nodeOf(ed.sel)?.parentId ?? "");
-    if (pi >= 0 && path[pi + 1]) return path[pi + 1];
-  }
-  return path[1] || path[0];
+  const S = ed.S;
+  if (!S) return deepest;
+  return pickTargetNode(deepest, ed.sel, S.nodes, S.rootId);
 }
 
 export function startEdit(id: string) {

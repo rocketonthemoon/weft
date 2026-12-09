@@ -124,9 +124,9 @@
     background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
     overflow: hidden; display: flex; flex-direction: column; transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
-  .is-card:hover { border-color: var(--line-3); box-shadow: 0 4px 16px rgba(10, 11, 13, 0.06); }
+  .is-card:hover { border-color: var(--line-3); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
   .is-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-  .is-thumb { display: flex; align-items: center; justify-content: center; padding: 14px; cursor: pointer; background: repeating-conic-gradient(#f3f5f8 0% 25%, #fff 0% 50%) 50%/16px 16px; }
+  .is-thumb { display: flex; align-items: center; justify-content: center; padding: 14px; cursor: pointer; background: repeating-conic-gradient(#232329 0% 25%, #1b1b1f 0% 50%) 50%/16px 16px; }
   .is-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; position: relative; z-index: 1; }
   .is-svg { position: relative; z-index: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .is-svg :global(svg) { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }

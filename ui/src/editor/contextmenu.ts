@@ -1,8 +1,8 @@
 // Right-click menus, as in Sketch and Figma: on a layer (canvas or Layers panel), on several layers, on empty canvas,
 // and on a page (PagesList.svelte builds its own items). ContextMenu.svelte draws whichever menu is open; the items
-// run the same actions as the toolbar, context bar and shortcuts.
+// run the same actions as the top toolbar, inspector and shortcuts.
 import { ed } from "./state.ts";
-import { nodeOf, setSmartGuides, setSnap, snapInput, stage, toast } from "./core.ts";
+import { app, nodeOf, setSmartGuides, setSnap, snapInput, stage, toast } from "./core.ts";
 import { arrange, copyExport, ctxAction, openPreview, toolbarModel } from "./inspector.ts";
 import { alignContextModel } from "./guides.ts";
 import { pickTarget, removeSelected, select, selectMany } from "./selection.ts";
@@ -68,7 +68,7 @@ export function selectionMenu(): MenuItem[] {
       "sep",
       { act: "snap", label: snapInput.checked ? "Turn off 8px snap" : "Turn on 8px snap", key: "Shift G" },
       { act: "guides", label: ed.smartGuides ? "Turn off smart guides" : "Turn on smart guides", key: "Alt Shift G" },
-      { act: "hide-ui", label: "Hide UI", key: "Ctrl \\" },
+      { act: "hide-ui", label: app.classList.contains("ui-hidden") ? "Show UI" : "Hide UI", key: "Ctrl \\" },
     ]);
   }
   const artboard = n.parentId === S.rootId;
@@ -114,7 +114,7 @@ export function selectionAction(act: string) {
     case "zoom-selection": return zoomCmd("selection");
     case "snap": setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return;
     case "guides": setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); return;
-    case "hide-ui": return setUiHidden(true);
+    case "hide-ui": return setUiHidden();
     case "delete": return removeSelected();
     case "copy": return copyExport("html", ed.sel);
     case "copy-jsx": return copyExport("jsx", ed.sel);
@@ -133,12 +133,13 @@ export function selectionAction(act: string) {
 export function setup() {
   stage.addEventListener("contextmenu", (e) => {
     const t = e.target as Element;
-    if (t.closest("#stage-hud, #ctx-bar, #comment-thread, input, textarea, [contenteditable]")) return;
+    if (t.closest("#stage-hud, #collapsed-ui, #collapsed-page-menu, #comment-thread, input, textarea, [contenteditable]")) return;
     e.preventDefault();
     if (ed.tool !== "select" || ed.vectorEdit || ed.editingId) return;
     const label = t.closest<HTMLElement>(".ab-label[data-id]");
     const hit = t.closest<HTMLElement>("#world [data-node-id]");
-    const target = label?.dataset.id || (hit?.dataset.nodeId ? pickTarget(hit.dataset.nodeId) : null);
+    const deepest = hit?.dataset.nodeId ?? null;
+    const target = label?.dataset.id || (deepest ? (e.ctrlKey || e.metaKey ? deepest : pickTarget(deepest)) : null);
     // Clicking an artboard's empty background counts as empty canvas, as a left click does.
     if (target && !(ed.sel === target || ed.multi.includes(target))) select(target);
     if (!target) select(null);

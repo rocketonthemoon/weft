@@ -65,7 +65,7 @@
       </article>
     {/each}
     {#if !m.query}
-      <button type="button" class="dash-card-new" id="dash-grid-new" onclick={newProject}><span class="dash-card-new-ic"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="#1d1d1f" stroke-width="1.6" stroke-linecap="round" /></svg></span><strong>New project</strong><span>Starts empty with Page 1. Agents can also call <code>projects</code>.</span></button>
+      <button type="button" class="dash-card-new" id="dash-grid-new" onclick={newProject}><span class="dash-card-new-ic"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></span><strong>New project</strong><span>Starts empty with Page 1. Agents can also call <code>projects</code>.</span></button>
     {/if}
   </div>
 {/if}

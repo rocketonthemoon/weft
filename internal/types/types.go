@@ -319,6 +319,8 @@ type Comment struct {
 	PageID        string           `json:"pageId,omitempty"`
 	LayerName     string           `json:"layerName,omitempty"`
 	Status        string           `json:"status"`
+	AnchorX       *float64         `json:"anchorX,omitempty"`
+	AnchorY       *float64         `json:"anchorY,omitempty"`
 	AgentsCanSee  bool             `json:"agentsCanSee"`
 	Messages      []CommentMessage `json:"messages"`
 	ReadAt        string           `json:"readAt,omitempty"`

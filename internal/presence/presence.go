@@ -520,6 +520,38 @@ func (m *Manager) AgentFromHeaders(h RequestHeaders, initClientName, issuedKey s
 	return *sess
 }
 
+// SeedSession ensures key is registered in this project's presence with the given
+// identity (preserving ID, Name, and Color across project switches) when not already present.
+func (m *Manager) SeedSession(key string, sess AgentSession) {
+	if key == "" || sess.ID == "" {
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur, exists := m.agentSessions[key]; exists {
+		if cur.Name == "Agent" && sess.Name != "" && sess.Name != "Agent" {
+			cur.Name = m.distinctAgentNameLocked(friendlyAgentName(sess.Name), nowMs)
+		}
+		return
+	}
+	copySess := sess
+	if copySess.Name == "" {
+		copySess.Name = "Agent"
+	}
+	if copySess.Color == "" {
+		copySess.Color = m.freeAgentColorLocked(nowMs)
+	}
+	copySess.SeenAt = nowMs
+	m.agentSessions[key] = &copySess
+	m.sessionOrder = append(m.sessionOrder, key)
+	for len(m.agentSessions) > maxAgentSessions && len(m.sessionOrder) > 0 {
+		oldest := m.sessionOrder[0]
+		m.sessionOrder = m.sessionOrder[1:]
+		delete(m.agentSessions, oldest)
+	}
+}
+
 // GetSession returns the cached AgentSession by session key if present.
 func (m *Manager) GetSession(key string) (AgentSession, bool) {
 	m.mu.Lock()

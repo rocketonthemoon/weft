@@ -134,7 +134,7 @@
     </div>
   {/if}
   {#if !ab}
-    <div class="grid2"><label class="fld wide"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select></label></div>
+    <div class="grid2"><label class="fld"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select></label><button type="button" class="btn subtle" data-action="toggle-absolute" title="Toggle absolute position (Alt+P)">{abs ? "In flow" : "Absolute"} <kbd style="opacity:.6;font-size:10px;margin-left:3px">⌥P</kbd></button></div>
     {#if !isSvg}
       <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
     {/if}
@@ -331,7 +331,7 @@
     <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
   </Section>
 
-  <FillsSection styles={st} inherited={fromClasses} />
+  <FillsSection styles={st} inherited={fromClasses} rootVars={m.rootCss.vars} />
 
   <Section key="node-appearance" collapsible={false} title="Appearance">
     <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>

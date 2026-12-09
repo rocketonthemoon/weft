@@ -4,6 +4,7 @@ package comments
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -127,8 +128,24 @@ type AddCommentOptions struct {
 	NodeID       string
 	Text         string
 	AgentsCanSee *bool
+	AnchorX      *float64
+	AnchorY      *float64
 	Author       string // who wrote it; empty means the person ("you")
 	Color        string // an agent author's highlight colour
+}
+
+func clampAnchor(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	x := *v
+	if x < 0 {
+		x = 0
+	} else if x > 1 {
+		x = 1
+	}
+	x = math.Round(x*10000) / 10000
+	return &x
 }
 
 // AddComment attaches a new comment thread to a layer or artboard (never a page).
@@ -166,6 +183,8 @@ func (sv *Service) AddComment(opts AddCommentOptions) (types.Comment, error) {
 		PageID:       pageID,
 		LayerName:    node.Name,
 		Status:       "open",
+		AnchorX:      clampAnchor(opts.AnchorX),
+		AnchorY:      clampAnchor(opts.AnchorY),
 		AgentsCanSee: canSee,
 		Messages: []types.CommentMessage{
 			{ID: model.NewID(), Author: author, Color: opts.Color, Text: cleanText, At: now},

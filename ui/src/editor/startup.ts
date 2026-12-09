@@ -1,6 +1,6 @@
 // Startup: the editor's initial state, the live connection, drag and resize (interact.js), and the read-only
 // handles the browser tests and the devtools console use.
-import { initRuntime, isDesktop, normalizeDesktopSettings, type DesktopServerInfo, type DesktopSettings } from "../lib/desktop.ts";
+import { initRuntime, isDesktop, isMacDesktop, normalizeDesktopSettings, type DesktopServerInfo, type DesktopSettings } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { api, app, pendingWrites, setLeaving, stage, toast } from "./core.ts";
 import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
@@ -21,10 +21,14 @@ import {
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
+  const desktop = isDesktop();
+  document.documentElement.classList.toggle("is-desktop", desktop);
+  document.documentElement.classList.toggle("is-mac-desktop", desktop && isMacDesktop());
+
   setTool("select");
   applyView();
   setRightTab(ed.rightTab);
-  if (isDesktop()) {
+  if (desktop) {
     window.runtime?.EventsOn?.("desktop:toast", (msg) => {
       if (typeof msg === "string" && msg) toast(msg, { ms: 5000 });
     });
@@ -72,7 +76,7 @@ export function setup() {
     connect();
   }
   // Opened at /#dashboard: show it once everything above (including window.weft) is set up.
-  if (location.hash === "#dashboard" && !isDesktop()) openDashboard(true);
+  if (location.hash === "#dashboard" && !desktop) openDashboard(true);
   document.fonts?.ready.then(updateOverlay);
   window.addEventListener("pagehide", flushViewSave);
   // Closing or reloading the tab mid-edit: commit an open text edit or a focused inspector field (no blur fires

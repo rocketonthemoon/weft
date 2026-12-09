@@ -1,7 +1,7 @@
 // Editor chrome: the tool rail, export menu, layer filter, Hide UI, zoom menu and the add-artboard button.
 import { openSettings } from "./workspace.ts";
 import { ed } from "./state.ts";
-import { $, closestTo, $input, app, plural, stage, world } from "./core.ts";
+import { $, SVG_NS, api, closestTo, $input, app, plural, stage, world } from "./core.ts";
 import { historyStep } from "./keyboard.ts";
 import { renderLayers, scheduleOverlay } from "./render.ts";
 import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview } from "./inspector.ts";
@@ -9,8 +9,10 @@ import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
 import { openCmdk } from "./cmdk.ts";
+import { pagesModel } from "./pages.ts";
 
 export const exportMenu = $("#export-menu");
+export const collapsedPageMenu = $("#collapsed-page-menu");
 function countProjectLayers() {
   const S = ed.S;
   if (!S) return 0;
@@ -77,13 +79,53 @@ export function openExportMenu(open = exportMenu.hidden) {
     window.weft.events.dispatchEvent(new Event("export-menu"));
   }
 }
-// Hide UI keeps the canvas controls: the HUD button flips to "Show UI".
+function renderCollapsedPageMenu() {
+  const frag = document.createDocumentFragment();
+  for (const p of pagesModel()) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.pageId = p.id;
+    if (p.current) btn.className = "cur";
+    const check = document.createElement("span");
+    check.className = "check-slot";
+    if (p.current) {
+      const svg = document.createElementNS(SVG_NS, "svg");
+      svg.setAttribute("width", "12");
+      svg.setAttribute("height", "12");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", "M2.5 6.2l2.3 2.3 4.7-5");
+      path.setAttribute("stroke", "currentColor");
+      path.setAttribute("stroke-width", "1.6");
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+      check.appendChild(svg);
+    }
+    const name = document.createElement("span");
+    name.className = "pn";
+    name.textContent = p.name;
+    btn.append(check, name);
+    frag.appendChild(btn);
+  }
+  collapsedPageMenu.replaceChildren(frag);
+}
+export function setCollapsedPageMenuOpen(open: boolean) {
+  if (open) {
+    openProjectMenu(false);
+    renderCollapsedPageMenu();
+  }
+  collapsedPageMenu.hidden = !open;
+  $("#collapsed-page-btn").setAttribute("aria-expanded", String(open));
+}
+// Hide UI collapses the top bar and sidebars (showing only the top-left pill, tool rail, and inspector when a layer is selected).
 export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
   app.classList.toggle("ui-hidden", on);
-  const b = $("#hud-hide-ui");
-  b.textContent = on ? "Show UI" : "Hide";
-  b.classList.toggle("show-ui-btn", on);
-  b.title = on ? "Show UI (Ctrl+\\)" : "Hide UI (Ctrl+\\)";
+  setCollapsedPageMenuOpen(false);
+  openProjectMenu(false);
+  openExportMenu(false);
   setTimeout(scheduleOverlay);
 }
 export function setZoomMenuOpen(open: boolean) {
@@ -104,7 +146,10 @@ export function setup() {
   });
   $("#top-preview-btn").addEventListener("click", () => openPreview(ed.sel || ed.S?.nodes[ed.S.rootId]?.children[0] || ""));
   $("#export-btn").addEventListener("click", () => openExportMenu());
-  document.addEventListener("pointerdown", (e) => { if (!exportMenu.hidden && !closestTo(e, "#export-menu, #export-btn")) openExportMenu(false); });
+  document.addEventListener("pointerdown", (e) => {
+    if (!exportMenu.hidden && !closestTo(e, "#export-menu, #export-btn")) openExportMenu(false);
+    if (!collapsedPageMenu.hidden && !closestTo(e, "#collapsed-page-menu, #collapsed-page-btn")) setCollapsedPageMenuOpen(false);
+  });
   $("#layer-filter").addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.stopPropagation(); e.preventDefault();
@@ -128,11 +173,18 @@ export function setup() {
     renderLayers(); $("#layer-filter").focus();
   });
   $("#show-ui").addEventListener("click", () => setUiHidden(false));
+  $("#collapsed-page-btn").addEventListener("click", () => setCollapsedPageMenuOpen(collapsedPageMenu.hidden));
+  collapsedPageMenu.addEventListener("click", (e) => {
+    const b = closestTo(e, "[data-page-id]");
+    const id = b?.dataset.pageId;
+    if (!id) return;
+    setCollapsedPageMenuOpen(false);
+    if (id !== ed.S?.rootId) void api("POST", `/api/pages/${encodeURIComponent(id)}/open`);
+  });
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
   $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
-  $("#hud-hide-ui").addEventListener("click", () => setUiHidden());
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));
   $("#add-artboard").addEventListener("click", () => {

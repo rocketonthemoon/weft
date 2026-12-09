@@ -297,4 +297,4 @@ export function setup() {
 
 const FONT_FILE = /\.(woff2?|ttf|otf)$/i;
 // Pasting adds to the canvas only when nothing covers it (the dashboard, a dialog, the command palette, a menu).
-const canvasInFront = () => ["#dashboard", "#dash-modal", "#cmdk", "#project-menu", "#export-menu"].every((sel) => (document.querySelector(sel) as HTMLElement | null)?.hidden !== false);
+const canvasInFront = () => ["#dashboard", "#dash-modal", "#cmdk", "#project-menu", "#export-menu", "#collapsed-page-menu"].every((sel) => (document.querySelector(sel) as HTMLElement | null)?.hidden !== false);

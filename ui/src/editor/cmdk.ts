@@ -2,10 +2,10 @@
 // comments, commands). Its UI is ../components/CommandPalette.svelte.
 import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, api, app, setSmartGuides, setSnap, snapInput, toast } from "./core.ts";
+import { $, api, app, isArtboard, setSmartGuides, setSnap, snapInput, toast } from "./core.ts";
 import { alignContextModel, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import { ICONS, commentPinMap, iconFor, pageCommentsList } from "./render.ts";
-import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview, screenOf } from "./inspector.ts";
+import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview, screenOf, toggleAbsolutePosition } from "./inspector.ts";
 import { select, setTool } from "./selection.ts";
 import {
   canBooleanSelection,
@@ -35,22 +35,23 @@ export const cmdkEl = $("#cmdk");
 
 const CMDK_ICONS = {
   code: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  comment: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5V11.5H3a1 1 0 01-1-1v-6a1 1 0 011-1z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  comment: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5A1 1 0 013.5 2.5H8a5.5 5.5 0 11-5.5 5.5V3.5z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 5.8v4.4M5.8 8h4.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
   grid: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 2v12M10.5 2v12M2 5.5h12M2 10.5h12" stroke="currentColor" stroke-width="1.3"/></svg>`,
   zoom: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
   panel: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg>`,
+  settings: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
   dash: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/></svg>`,
   plus: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
   export: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   undo: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 6.5H10a3.5 3.5 0 010 7H7M6.5 4l-2.5 2.5L6.5 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   redo: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 000 7h3M9.5 4l2.5 2.5L9.5 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   page: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8a1 1 0 01-1 1H4a1 1 0 01-1-1v-10a1 1 0 011-1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
-  select: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 1.5v12.2l3.3-3.1 2.2 4.9 2-.9-2.2-4.8 4.5-.3z"/></svg>`,
-  hand: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 8.5V4a1 1 0 012 0v3.5M7 7V2.75a1 1 0 012 0V7M9 7V3.5a1 1 0 012 0V9c0 3-1.8 5-4.3 5C4.6 14 3.5 12.4 2.7 10.6L2 9.2a1 1 0 011.7-1L5 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  rect: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/></svg>`,
-  ellipse: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/></svg>`,
-  line: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
-  pen: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.5 2L14 3.5 9.5 11 3.5 12.5 5 6.5 12.5 2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M3.5 12.5L7.5 8.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+  select: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 2.2L12.8 8.6L8 9.6L4.8 13.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+  hand: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.8 9.2V4.5a.9.9 0 011.8 0V8M6.6 8V3.2a.9.9 0 011.8 0V8M8.4 8V3.8a.9.9 0 011.8 0V8.5M10.2 8.5V5.3a.9.9 0 011.8 0V10c0 2.5-1.7 4-4.1 4H7.2c-1.8 0-3-1-3.7-2.4L2.3 9.2a.9.9 0 011.6-.9l.9 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  rect: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="0.8" stroke="currentColor" stroke-width="1.35"/></svg>`,
+  ellipse: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.35"/></svg>`,
+  line: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+  pen: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3C6.8 3.5 9.8 5.2 11.5 8.8L8.8 11.5C5.2 9.8 3.5 6.8 3 3Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M3 3L6.8 6.8M9.2 11.9l2.7-2.7 1.2 1.2-2.7 2.7z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.6" cy="7.6" r="1.1" stroke="currentColor" stroke-width="1.15"/></svg>`,
   pencil: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10.8 2.8a1.5 1.5 0 012.1 2.1L5.6 12.2l-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
   boolUnion: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3h6v3h4v7H7v-3H3V3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
   boolSub: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="6" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.5"/></svg>`,
@@ -78,6 +79,7 @@ export function buildCmdkEntries() {
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Copy HTML + CSS", dim: `· ${selName}`, kbd: "Ctrl C", isKbd: true, search: `copy html css ${selName}`.toLowerCase(), run: () => copyExport("html", selId) });
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Copy JSX", dim: `· ${selName}`, kbd: "", search: `copy jsx ${selName}`.toLowerCase(), run: () => copyExport("jsx", selId) });
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.comment, label: "Comment on", dim: selName, kbd: "C", isKbd: true, search: `comment on ${selName}`.toLowerCase(), run: () => openNewComment(selId) });
+    if (!isArtboard(selId)) entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: S.nodes[selId].styles.position === "absolute" ? "Switch to flow position" : "Switch to absolute position", dim: `· ${selName}`, kbd: "Alt P", isKbd: true, search: `absolute position flow free drag ${selName}`.toLowerCase(), run: () => toggleAbsolutePosition(selId) });
   }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${snapInput.checked ? "Disable" : "Enable"} 8px snap grid`, kbd: "Shift G", isKbd: true, run: () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); } });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${ed.smartGuides ? "Disable" : "Enable"} smart guides`, kbd: "Alt Shift G", isKbd: true, search: "smart guides align snap magnetic toggle".toLowerCase(), run: () => { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); } });
@@ -121,7 +123,7 @@ export function buildCmdkEntries() {
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.folder, label: "Choose workspace folder…", kbd: "", search: "workspace folder switch open directory".toLowerCase(), run: () => openWorkspacePicker(true) });
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.folder, label: "Open current workspace folder", kbd: "", search: "workspace reveal finder explorer folder".toLowerCase(), run: () => openFolderInOS() });
   }
-  entries.push({ group: "Quick actions", icon: CMDK_ICONS.panel, label: "Settings…", kbd: "Ctrl ,", isKbd: true, search: "settings preferences profile name mcp agents integrations default workspace folder", run: () => openSettings(true) });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.settings, label: "Settings…", kbd: "Ctrl ,", isKbd: true, search: "settings preferences profile name mcp agents integrations default workspace folder", run: () => openSettings(true) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New artboard", kbd: "", run: () => $("#add-artboard").click() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New page", kbd: "", run: () => api("POST", "/api/pages", {}) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from URL", kbd: "", search: "image add url upload picture photo".toLowerCase(), run: () => promptAndAddImageFromUrl() });

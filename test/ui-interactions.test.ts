@@ -648,6 +648,61 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => JSON.stringify(await bg()) === JSON.stringify([null, null, "#0000ff"]), "restored");
   });
 
+  await t.test("inspector: Fill segmented modes, reverse/midpoint/presets, token bind/unlink and image URL", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const q = (sel) => `#inspector [data-section="node-fill"] ${sel}`;
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
+    const setVal = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q(sel))}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const patchNode = (st) => fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: st }) });
+
+    // Define a CSS color variable and a non-color variable in root CSS.
+    await fetch(`${B}/api/root-css`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ vars: { "--void": "#090a0f", "--space-4": "16px" } }),
+    });
+
+    // Switch to Gradient mode via the segmented button.
+    await click('[data-fx-mode="gradient"]');
+    await waitFor(async () => String((await styles()).backgroundImage || "").startsWith("linear-gradient("), "segmented button converts to linear gradient");
+
+    // Midpoint diamond inserts a stop between 0% and 100%.
+    await click('.fx-grad-mid');
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(".fx-grad-bar i"))}).length === 3`), "midpoint inserts stop");
+
+    // Reverse gradient flips the stops order & positions.
+    await click('[data-fx-reverse]');
+    await waitFor(async () => String((await styles()).backgroundImage || "").includes("0%,") && String((await styles()).backgroundImage || "").endsWith("#0000ff 100%)"), "reverse stops flips gradient");
+
+    // Settings popover applies an angle preset.
+    await click('.fx-grad-gear');
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector(${JSON.stringify(q(".fx-grad-pop"))}))`), "gradient settings popover opens");
+    await ui.evalJs(`([...document.querySelectorAll(${JSON.stringify(q(".fx-ang-grid button"))})].find((b) => b.textContent.includes("45°")).click(), true)`);
+    await waitFor(async () => String((await styles()).backgroundImage || "").startsWith("linear-gradient(45deg,"), "angle preset applied");
+
+    // Bind stop 0 to --void via the token picker (and ignore non-color --space-4), then unlink it back to #090a0f.
+    await click('[data-fx-stop="0"] [data-fx-tokens]');
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(".fx-tok-row"))}).length === 1`), "only color tokens listed");
+    await click('.fx-tok-row');
+    await waitFor(async () => String((await styles()).backgroundImage || "").includes("var(--void) 0%"), "stop bound to var(--void)");
+    await waitFor(() => ui.evalJs(`document.querySelector(${JSON.stringify(q('[data-fx-stop="0"] .fx-token-pill'))})?.textContent?.trim() === "void"`), "token pill displayed");
+    await click('[data-fx-stop="0"] [data-fx-unlink]');
+    await waitFor(async () => String((await styles()).backgroundImage || "").includes("#090a0f 0%"), "unlink resolves token to concrete hex");
+
+    // Switch to Image mode and apply an image URL.
+    await click('[data-fx-mode="image"]');
+    await setVal('.fx-img-row input[data-mono]', "/assets/hero.png");
+    await waitFor(async () => (await styles()).backgroundImage === 'url("/assets/hero.png")', "image URL applied");
+
+    // Switch back to Solid and restore #0000ff for subsequent tests.
+    await click('[data-fx-mode="solid"]');
+    await waitFor(async () => (await styles()).backgroundColor === "#d9d9d9", "image converts to solid");
+    await patchNode({ background: null, backgroundImage: null, backgroundColor: "#0000ff" });
+    await fetch(`${B}/api/root-css`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ vars: { "--void": null, "--space-4": null } }) });
+    await waitFor(async () => (await styles()).backgroundColor === "#0000ff", "restored blue solid fill");
+  });
+
   await t.test("inspector: Layout sizing modes, rotation, flips and horizontal / vertical padding", async () => {
     await pick(rectId);
     const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
@@ -776,6 +831,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await pick(card.id);
     // #ffffff and white are one colour; #FF0000 and red (in a border, a shadow and a gradient) another.
     await waitFor(() => ui.evalJs(`[...document.querySelectorAll(${JSON.stringify(q("[data-sel-color]"))})].map((e) => e.dataset.selColor).join(" ") === "#ff0000 #ffffff #0000ff"`), "grouped colours, most used first");
+    assert.equal(await ui.evalJs(`document.querySelector(${JSON.stringify(q('[data-sel-color="#ff0000"] .sel-color-count'))})?.textContent?.trim()`), "3", "use count shown next to color");
+    const rowRect = await waitFor(() => rect(q('[data-sel-color="#ff0000"]')), "selection color row rect");
+    await ui.move(rowRect.cx, rowRect.cy);
+    await waitFor(() => ui.evalJs(`[...document.querySelectorAll("#highlight-boxes .multi-box")].filter((e) => e.style.display !== "none").length === 2 && document.getElementById("sel-box").classList.contains("dimmed") && getComputedStyle(document.getElementById("sel-box")).outlineStyle === "none"`), "hovering Selection colors highlights matching layers cleanly without outer box");
+    await ui.move(10, 10);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll("#highlight-boxes .multi-box").length === 0 && !document.getElementById("sel-box").classList.contains("dimmed")`), "moving off Selection colors row clears highlights");
     await ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q('[data-sel-color="#ff0000"] .fx-color-fld input[data-mono]'))}); el.focus(); el.value = "#16a34a"; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
     await waitFor(async () => (await st(label.id)).border === "1px solid #16a34a" && (await st(chip.id)).boxShadow === "0 1px 2px #16a34a" && (await st(chip.id)).backgroundImage === "linear-gradient(#16a34a, #00f)", "changed everywhere, the rest kept");
     assert.equal((await st(label.id)).color, "white", "other colours untouched");
@@ -822,7 +883,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const order = async () => (await state()).nodes[board].children.filter((id) => id === a.id || id === b.id);
     await pick(a.id);
     await waitFor(async () => (await enabled("forward")) && (await enabled("flip-h")), "forward and flip on for a layer under another");
-    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool^="bool-"], #top-tools [data-top-tool="menu-boolean"]'))`), false, "booleans live in the context bar, not the top bar");
+    assert.equal(await ui.evalJs(`document.getElementById("ctx-bar")`), null, "no floating context bar over the canvas");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool="bool-union"], #top-tools [data-top-tool="menu-boolean"]'))`), true, "booleans live in the top bar");
+    assert.equal(await enabled("bool-union"), false, "booleans disabled on a single layer");
     assert.equal(await enabled("vec-flatten"), false, "nothing to flatten");
     await click(tool("forward"));
     await waitFor(async () => JSON.stringify(await order()) === JSON.stringify([b.id, a.id]), "brought forward");
@@ -1102,17 +1165,17 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await synced();
   });
 
-  await t.test("preview: selecting a screen offers Preview, which opens a live page in a new tab", async () => {
+  await t.test("preview: selecting a screen offers Preview in the top bar and header, opening a live page in a new tab", async () => {
     await ui.evalJs(`window.__opened = []; window.open = (url, target) => { window.__opened.push([url, target]); return {}; }`);
     await pick(board);
-    await waitFor(() => ui.evalJs(`getComputedStyle(document.getElementById("ctx-preview")).display !== "none" && getComputedStyle(document.getElementById("ctx-bar")).display !== "none"`), "Preview in the context bar for a screen");
-    await ui.evalJs(`document.getElementById("ctx-preview").click()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("top-preview-btn").disabled && Boolean(document.querySelector('#right-head [data-action="preview"]'))`), "Preview in the top bar and header for a screen");
+    await ui.evalJs(`document.getElementById("top-preview-btn").click()`);
     assert.deepEqual(await ui.evalJs("window.__opened"), [[`/preview/${board}?project=${await ui.evalJs("S.id")}`, "_blank"]]);
     await waitFor(() => ui.evalJs(`document.getElementById("toast").textContent.startsWith("Previewing")`), "toast");
 
-    // Inside a screen: the context bar stays compact, but Shift+P and the inspector header still preview the screen.
+    // Inside a screen: Shift+P and the inspector header preview the screen.
     await pick(rectId);
-    await waitFor(() => ui.evalJs(`getComputedStyle(document.getElementById("ctx-preview")).display === "none"`), "no context-bar Preview on a layer");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#right-head [data-action="preview"]'))`), "header Preview on a layer");
     await ui.evalJs(`document.querySelector('#right-head [data-action="preview"]').click()`);
     await ui.evalJs("document.activeElement.blur()");
     await ui.key("p", 8);
@@ -1158,20 +1221,22 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await st()).styles.fontFamily === "'Geist Mono', ui-monospace, monospace", "font family stack");
   });
 
-  await t.test("context bar: + Flex, Duplicate and Copy HTML", async () => {
+  await t.test("toolbar & context menu: Auto layout, Duplicate and Copy HTML", async () => {
     await ui.evalJs(`select(${JSON.stringify(rectId)})`);
-    await waitFor(() => ui.evalJs(`getComputedStyle(document.getElementById("ctx-bar")).display === "flex"`), "context bar visible");
-    const flexBtn = await rect("#ctx-flex");
+    await waitFor(() => ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="auto-layout"]').disabled`), "Auto layout tool enabled");
+    const flexBtn = await rect('#top-tools [data-top-tool="auto-layout"]');
     await ui.click(flexBtn.cx, flexBtn.cy);
-    await waitFor(async () => (await nodeBy((n) => n.id === rectId)).styles.display === "flex", "ctx flex");
+    await waitFor(async () => (await nodeBy((n) => n.id === rectId)).styles.display === "flex", "top bar flex");
     const count = (await nodes()).length;
-    const dupBtn = await rect('#ctx-bar [data-ctx="duplicate"]');
+    const dupBtn = await rect('#right-head [data-action="duplicate"]');
     await ui.click(dupBtn.cx, dupBtn.cy);
-    await waitFor(async () => (await nodes()).length > count, "ctx duplicate");
+    await waitFor(async () => (await nodes()).length > count, "header duplicate");
     await waitFor(async () => (await uiSel()) !== rectId, "duplicate selected");
     await pick(rectId);
-    const copyBtn = await rect('#ctx-bar [data-ctx="copy"]');
-    await ui.click(copyBtn.cx, copyBtn.cy);
+    const r = await nodeRect(rectId);
+    await ui.evalJs(`document.querySelector('#world [data-node-id=${JSON.stringify(rectId)}]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: ${r.cx}, clientY: ${r.cy}, button: 2 }))`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.ctx-menu [data-menu="copy"]'))`), "context menu Copy HTML");
+    await ui.evalJs(`(document.querySelector('.ctx-menu [data-menu="copy"]').click(), true)`);
     const clip = await waitFor(() => ui.evalJs("navigator.clipboard.readText().catch(() => '')"), "clipboard");
     assert.match(clip, new RegExp(`class="layer-${rectId}"`));
   });
@@ -1266,9 +1331,38 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(await ui.evalJs("tool"), "select");
   });
 
-  await t.test("Ctrl+\\ hides and shows the studio UI", async () => {
+  await t.test("Ctrl+\\ hides and shows the studio UI, with top-left pill and selection-driven inspector", async () => {
+    await ui.evalJs("select(null)");
     await ui.key("\\", 2);
     assert.equal(await ui.evalJs(`app.classList.contains("ui-hidden")`), true);
+    assert.equal(await ui.evalJs(`document.getElementById("hud-hide-ui")`), null);
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("collapsed-ui")).display`), "flex");
+    assert.equal(await ui.evalJs(`document.getElementById("collapsed-project-name").textContent`), await ui.evalJs(`document.getElementById("project-name").textContent`));
+    assert.equal(await ui.evalJs(`document.getElementById("collapsed-page-name").textContent`), "Page 1");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("right")).visibility`), "hidden");
+    assert.equal((await rect("#right")).w, 0);
+    const pillBox = await rect("#collapsed-ui");
+    const railBox = await rect("#rail");
+    assert.equal(Math.round(railBox.x), Math.round(pillBox.x));
+    assert.ok(railBox.y > pillBox.y + pillBox.h);
+
+    // Selecting a layer while UI is collapsed brings back the right inspector; deselecting hides it again
+    await ui.evalJs(`select(${JSON.stringify(textId)})`);
+    assert.equal(await ui.evalJs(`app.classList.contains("has-sel")`), true);
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("right")).visibility`), "visible");
+    assert.ok((await rect("#right")).w > 200);
+
+    await ui.evalJs("select(null)");
+    assert.equal(await ui.evalJs(`app.classList.contains("has-sel")`), false);
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("right")).visibility`), "hidden");
+    assert.equal((await rect("#right")).w, 0);
+
+    const pageBtn = await rect("#collapsed-page-btn");
+    await ui.click(pageBtn.cx, pageBtn.cy);
+    assert.equal(await ui.evalJs(`document.getElementById("collapsed-page-menu").hidden`), false);
+    await ui.key("Escape");
+    assert.equal(await ui.evalJs(`document.getElementById("collapsed-page-menu").hidden`), true);
+
     const show = await rect("#show-ui");
     await ui.click(show.cx, show.cy);
     assert.equal(await ui.evalJs(`app.classList.contains("ui-hidden")`), false);
@@ -1683,6 +1777,66 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.querySelector('#comments-panel [data-restore-orphan]').click()`);
     await waitFor(() => ui.evalJs(`!document.querySelector("#comments-panel .cmt-row.orphaned")`), "Restore recovers deleted layer & clears orphan state");
   });
+
+  await t.test("comment tool: dot only after placing, dotted target outline, anchored avatar pin", async () => {
+    const rowRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Night Drive Synth" style="position:absolute;left:30px;top:200px;width:240px;height:52px;background:#18181b;color:#fff;padding:8px">Night Drive Synth</div>` });
+    const rowId = rowRes.created[0].id;
+    let postedId = "";
+    try {
+      await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${rowId}"]'))`), "row mounted");
+      await pick(board);
+      await ui.key("2", 8);
+      await settle();
+      await ui.evalJs(`select(null); localStorage.setItem("weft:user-name", "Abdul"); true`);
+      const box = await ui.evalJs(`(() => {
+        const r = document.querySelector('#world [data-node-id="${rowId}"]').getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      })()`);
+      const clickX = Math.round(box.left + box.width * 0.75);
+      const clickY = Math.round(box.top + box.height * 0.5);
+
+      await ui.key("c");
+      await waitFor(() => ui.evalJs(`document.getElementById("stage").classList.contains("tool-comment")`), "comment tool active");
+      await ui.move(clickX, clickY);
+      await waitFor(() => ui.evalJs(`getComputedStyle(document.getElementById("comment-placing")).display !== "none" && document.getElementById("hover-box").classList.contains("cmt-target")`), "dotted outline shown on hover");
+      assert.equal(await ui.evalJs(`Boolean(document.querySelector("#comment-placing .placing-dot") || document.querySelector("#comment-pins .cmt-dot"))`), false, "no dot shown while hovering before click");
+
+      const beforePinCount = await ui.evalJs(`document.querySelectorAll("#comment-pins .cmt-pin").length`);
+      await ui.click(clickX, clickY);
+      await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden && Boolean(document.querySelector("#comment-pins .cmt-dot")) && document.getElementById("hover-box").classList.contains("cmt-target")`), "draft dot, dotted outline, and composer shown");
+      assert.equal(await ui.evalJs(`document.querySelector("#comment-thread .ct-comp .ct-av.me")?.textContent`), "A");
+      assert.equal(await ui.evalJs(`document.querySelectorAll("#comment-pins .cmt-pin").length`), beforePinCount, "draft dot does not create a .cmt-pin before submit");
+
+      const dotPos = await ui.evalJs(`(() => {
+        const r = document.querySelector("#comment-pins .cmt-dot").getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      assert.ok(Math.abs(dotPos.x - clickX) <= 3 && Math.abs(dotPos.y - clickY) <= 3, "draft dot aligns with clicked position");
+
+      await ui.type("Check track padding");
+      await ui.evalJs(`document.querySelector('#comment-thread [data-ct="send"]').click()`);
+      await waitFor(() => ui.evalJs(`document.querySelectorAll("#comment-pins .cmt-pin").length === ${beforePinCount + 1} && !document.querySelector("#comment-pins .cmt-dot")`), "posted avatar pin replaces draft dot");
+      assert.equal(await ui.evalJs(`document.getElementById("hover-box").classList.contains("cmt-target")`), false, "dotted target cleared after submit");
+
+      postedId = await ui.evalJs(`activeThreadId`);
+      const pinInfo = await ui.evalJs(`(() => {
+        const el = document.querySelector('#comment-pins [data-pin-id="${postedId}"]');
+        const r = el.getBoundingClientRect();
+        return { text: el.textContent, radius: getComputedStyle(el).borderRadius, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      assert.equal(pinInfo.text, "A", "placed pin displays placer avatar initial");
+      assert.equal(pinInfo.radius, "999px", "placed pin is circular");
+      assert.ok(Math.abs(pinInfo.x - clickX) <= 3 && Math.abs(pinInfo.y - clickY) <= 3, "placed avatar pin sits at clicked point");
+
+      const saved = (await (await fetch(`${B}/api/comments`)).json()).find((c) => c.id === postedId);
+      assert.ok(saved.anchorX > 0.65 && saved.anchorX < 0.85, "anchorX persisted on server");
+      assert.ok(saved.anchorY > 0.35 && saved.anchorY < 0.65, "anchorY persisted on server");
+    } finally {
+      await ui.evalJs(`setTool?.("select"); window.weft?.closeCommentThread?.(); localStorage.removeItem("weft:user-name"); true`).catch(() => {});
+      if (postedId) await fetch(`${B}/api/comments/${encodeURIComponent(postedId)}`, { method: "DELETE" }).catch(() => {});
+      await fetch(`${B}/api/nodes/${encodeURIComponent(rowId)}`, { method: "DELETE" }).catch(() => {});
+    }
+  });
   await t.test("multi-select: marquee, Shift+click, move together, nudge, duplicate, delete, Ctrl+A", async () => {
     const ab = await mcp(B, "create_artboard", { name: "Multi", width: 600, height: 400 });
     const made = await mcp(B, "write_html", { parentId: ab.id, html: [
@@ -1705,13 +1859,16 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const board = await nodeRect(ab.id);
     await ui.drag(board.x + 8, board.y + 8, b.x + b.w + 10, b.y + b.h + 10);
     await waitFor(async () => JSON.stringify(await multi()) === JSON.stringify([A, Bx].sort()), "A and B selected by the marquee");
-    assert.equal(await ui.evalJs(`document.getElementById("sel-box").classList.contains("multi")`), true, "one box around both, without handles");
+    assert.equal(await ui.evalJs(`document.getElementById("sel-box").classList.contains("multi")`), true, "multi mode active without outer union outline");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("sel-box")).outlineStyle`), "none", "no giant outer union rectangle in multi-select");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("sel-size")).display`), "none", "no giant union size badge in multi-select");
     assert.equal(await ui.evalJs(`[...document.querySelectorAll("#multi-boxes .multi-box")].filter((e) => e.style.display !== "none").length`), 2);
+    assert.equal(await ui.evalJs(`[...document.querySelectorAll("#multi-boxes .multi-box .mb-size")].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.textContent).join("|")`), "80 × 60|80 × 60", "each selected layer shows its own clean dimension pill");
     assert.match(await ui.evalJs(`document.querySelector("#inspector .sec-h")?.textContent || ""`), /2 layers selected/);
     assert.equal(await ui.evalJs(`document.querySelector("#right-head .right-title").textContent`), "2 layers");
     assert.equal(await ui.evalJs(`document.querySelector('#right-head [data-action="preview"]')`), null, "no Preview for several layers");
-    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("ctx-bar")).display`), "flex");
-    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="align-left"]'))`), true, "multi-select ctx-bar shows align tools");
+    assert.equal(await ui.evalJs(`document.getElementById("ctx-bar")`), null, "no floating context bar in multi-select");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-action="align-op"][data-op="left"]'))`), true, "multi-select inspector shows align tools");
 
     // Dragging one of them moves both, as one undo step.
     // Counted by id: the history is capped, so its length can stay the same when a step is added.
@@ -1825,13 +1982,13 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.mouse("mouseReleased", r2.cx + 3 * z, r2.cy, { modifiers: 2 });
     await waitFor(async () => (await styles(c2)).left === "153px", "Ctrl+drag bypassed center snap");
 
-    // Multi-select C1, C2, C3 -> Context Bar Align Top & Distribute H + Undo
+    // Multi-select C1, C2, C3 -> Inspector Align Top & Distribute H + Undo
     await pick(c1);
     await ui.key("a", 2);
     await waitFor(() => ui.evalJs(`document.querySelectorAll("#world .is-selected").length === 3`), "3 layers selected");
-    await ui.evalJs(`document.querySelector('#ctx-bar [data-ctx="align-top"]').click()`);
+    await ui.evalJs(`document.querySelector('#inspector [data-action="align-op"][data-op="top"]').click()`);
     await waitFor(async () => (await styles(c2)).top === "40px" && (await styles(c3)).top === "40px", "all aligned to top");
-    await ui.evalJs(`document.querySelector('#ctx-bar [data-ctx="distribute-h"]').click()`);
+    await ui.evalJs(`document.querySelector('#inspector [data-action="align-op"][data-op="distribute-h"]').click()`);
     await waitFor(async () => (await styles(c2)).left === "150px", "evenly distributed horizontally");
     await ui.key("z", 2); // Ctrl+Z undoes distribute in 1 step
     await waitFor(async () => (await styles(c2)).left === "153px", "one undo restores pre-distribute position");
@@ -2843,13 +3000,13 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await ui.evalJs("tool")) === "select", "ellipse tool returns to select");
     await pick(vecSvg.id);
 
-    // Vector inspector replaces HTML-only sections, and ContextBar exposes vector actions
+    // Vector inspector replaces HTML-only sections, and top toolbar exposes vector actions
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-vector"]'))`), "node-vector section rendered");
     for (const htmlSec of ["node-flex", "node-fill", "node-appearance", "node-border", "node-blur"]) {
       assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-section="${htmlSec}"]')`), null, `HTML section ${htmlSec} hidden for SVG`);
     }
-    assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="vec-edit"]'))`), "ContextBar shows Edit path");
-    assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]'))`), "ContextBar shows Flatten");
+    assert.equal(await ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="vec-edit"]')?.disabled`), true, "Top bar enables Edit path");
+    assert.equal(await ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="vec-flatten"]')?.disabled`), true, "Top bar enables Flatten");
 
     const shapeNode = () => nodeBy((n) => n.id === vecSvg.children[0]);
     const setVecField = (sel, value) => ui.evalJs(`(() => { const el = document.querySelector('#inspector [data-section="node-vector"] ' + ${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
@@ -2882,13 +3039,13 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       assert.deepEqual((await shapeNode()).attrs, beforeAttrs, `invalid ${bad} leaves attrs unchanged`);
     }
 
-    // Stroke cap & join controls, then ContextBar Flatten -> fill-rule on resulting <path>
+    // Stroke cap & join controls, then Top bar Flatten -> fill-rule on resulting <path>
     await clickVec('[data-action="vec-linecap"][data-v="round"]');
     await waitFor(async () => (await shapeNode()).attrs["stroke-linecap"] === "round", "stroke-linecap round");
     await clickVec('[data-action="vec-linejoin"][data-v="round"]');
     await waitFor(async () => (await shapeNode()).attrs["stroke-linejoin"] === "round", "stroke-linejoin round");
-    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]').click(), true)`);
-    await waitFor(async () => (await shapeNode()).tag === "path", "ContextBar Flatten converts ellipse to path");
+    await ui.evalJs(`(document.querySelector('#top-tools [data-top-tool="vec-flatten"]').click(), true)`);
+    await waitFor(async () => (await shapeNode()).tag === "path", "Top bar Flatten converts ellipse to path");
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-vector"] [data-action="vec-fillrule"][data-v="evenodd"]'))`), "fill-rule visible on path");
     await clickVec('[data-action="vec-fillrule"][data-v="evenodd"]');
     await waitFor(async () => (await shapeNode()).attrs["fill-rule"] === "evenodd", "fill-rule evenodd");
@@ -2904,9 +3061,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await clickVec('[data-action="vec-clear-stroke"]');
     await waitFor(async () => !(await shapeNode()).attrs.stroke, "clear-stroke removes stroke");
 
-    // Vector edit mode via ContextBar: point mode segmented buttons track selected anchor
-    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="vec-edit"]').click(), true)`);
-    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 4`), "vector edit entered from ContextBar");
+    // Vector edit mode via Top bar: point mode segmented buttons track selected anchor
+    await ui.evalJs(`(document.querySelector('#top-tools [data-top-tool="vec-edit"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#vector-overlay [data-vec-role="anchor"]').length === 4`), "vector edit entered from Top bar");
     assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-section="node-vector"] [data-action="vec-mode"][data-mode="straight"]').disabled`), true, "point mode disabled when no anchor selected");
     const p0 = await ui.evalJs(`(() => {
       const el = document.querySelector('#vector-overlay [data-vec-role="anchor"][data-point="0"]');
@@ -2926,7 +3083,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => !(await nodeBy((n) => n.id === vecSvg.id)), "phase 6 vector inspector cleanup");
   });
 
-  await t.test("vector booleans in MultiPanel & ContextBar, and Shift corner resize preserves aspect ratio", async () => {
+  await t.test("vector booleans in top bar, and Shift corner resize preserves aspect ratio", async () => {
     await pick(board);
     const multi = () => ui.evalJs(`JSON.stringify([...document.querySelectorAll('#world .is-selected')].map((e) => e.dataset.nodeId).sort())`).then(JSON.parse);
     const b = await nodeRect(board);
@@ -2968,28 +3125,109 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.mouse("mouseReleased", r2.x + r2.w - 25, r2.cy, { modifiers: 8 });
     await waitFor(async () => (await multi()).length === 2, "two ellipses multi-selected");
 
-    // Booleans are in the context bar only (not the inspector, top bar or right-click menu)
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="bool-union"]'))`), "ContextBar boolean buttons");
+    // Booleans are in the top bar (not a floating canvas bar or inspector section)
+    await waitFor(() => ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="bool-union"]')?.disabled`), "Top bar boolean buttons enabled");
     for (const op of ["union", "subtract", "intersect", "difference"]) {
-      assert.ok(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="bool-${op}"]'))`), `ContextBar bool-${op} button`);
+      assert.equal(await ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="bool-${op}"]')?.disabled`), true, `Top bar bool-${op} enabled`);
     }
     assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="multi-boolean"]'))`), false, "no Boolean section in the inspector");
 
-    // Subtract via ContextBar, then Flatten via ContextBar
-    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="bool-subtract"]').click(), true)`);
+    // Subtract via top bar, then Flatten via top bar
+    await ui.evalJs(`(document.querySelector('#top-tools [data-top-tool="bool-subtract"]').click(), true)`);
     const subSvg = await waitFor(() => nodeBy((n) => n.parentId === board && n.tag === "svg" && n.name === "Subtract"), "Subtract boolean svg created");
     const grp = await nodeBy((n) => n.id === subSvg.children[0]);
     assert.equal(grp.attrs["data-bool"], "subtract");
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]'))`), "ContextBar shows Flatten for boolean result");
-    await ui.evalJs(`(document.querySelector('#ctx-bar [data-ctx="vec-flatten"]').click(), true)`);
+    await waitFor(() => ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="vec-flatten"]')?.disabled`), "Top bar enables Flatten for boolean result");
+    await ui.evalJs(`(document.querySelector('#top-tools [data-top-tool="vec-flatten"]').click(), true)`);
     await waitFor(async () => {
       const sv = await nodeBy((n) => n.id === subSvg.id);
       const ch = sv && sv.children.length === 1 ? await nodeBy((n) => n.id === sv.children[0]) : null;
       return ch && ch.tag === "path" && !ch.attrs["data-bool-role"];
-    }, "ContextBar Flatten converts Subtract group into single path");
+    }, "Top bar Flatten converts Subtract group into single path");
 
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [subSvg.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === subSvg.id)), "phase 6 boolean cleanup");
+  });
+  await t.test("deep selection (Ctrl+click / LCA / parent-box), flex reorder drag, individual edge resize & Alt+P", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Paper Ergonomics", x: 2400, y: 0, width: 800, height: 400 });
+    const made = await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: [
+        `<div data-name="Grid" style="display:flex;flex-direction:column;gap:16px;padding:24px;width:720px">`,
+        `<div data-name="Row 1" style="display:flex;flex-direction:row;gap:12px">`,
+        `<div data-name="Card A" style="flex:1 1 0px;padding:18px;background:#334155"><span data-name="Title A">Alpha</span></div>`,
+        `<div data-name="Card B" style="flex:1 1 0px;padding:18px;background:#475569"><span data-name="Title B">Beta</span></div>`,
+        `<div data-name="Card C" style="flex:1 1 0px;padding:18px;background:#64748b"><span data-name="Title C">Gamma</span></div>`,
+        `</div></div>`,
+      ].join(""),
+    });
+    const grid = made.created[0];
+    const row1 = await waitFor(() => nodeBy((n) => n.parentId === grid.id && n.name === "Row 1"), "Row 1 created");
+    const cardA = await waitFor(() => nodeBy((n) => n.parentId === row1.id && n.name === "Card A"), "Card A created");
+    const titleA = await waitFor(() => nodeBy((n) => n.parentId === cardA.id && n.name === "Title A"), "Title A created");
+    const cardB = await waitFor(() => nodeBy((n) => n.parentId === row1.id && n.name === "Card B"), "Card B created");
+    const titleB = await waitFor(() => nodeBy((n) => n.parentId === cardB.id && n.name === "Title B"), "Title B created");
+    const cardC = await waitFor(() => nodeBy((n) => n.parentId === row1.id && n.name === "Card C"), "Card C created");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${titleB.id}"]'))`), "nested layout mounted");
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+    await ui.key("Escape");
+
+    // 1. Ctrl+click directly selects the deepest node and shows the dashed #parent-box outline.
+    const tb = await nodeRect(titleB.id);
+    await ui.move(tb.cx, tb.cy);
+    await ui.mouse("mousePressed", tb.cx, tb.cy, { modifiers: 2 });
+    await ui.mouse("mouseReleased", tb.cx, tb.cy, { modifiers: 2 });
+    await waitFor(async () => (await uiSel()) === titleB.id, "Ctrl+click selects deepest Title B");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("parent-box")).display`), "block", "#parent-box outlines Card B");
+
+    // 2. Normal click on cousin Title A stays at Card depth (selects Card A via LCA, not Grid).
+    const ta = await nodeRect(titleA.id);
+    await ui.click(ta.cx, ta.cy);
+    await waitFor(async () => (await uiSel()) === cardA.id, "LCA cousin click selects Card A");
+
+    // 3. Individual edge resize on flex-fill Card B breaks out of flex:1 without locking height.
+    await pick(cardB.id);
+    const east = await waitFor(() => rect("#sel-box i.e"), "east edge pill handle visible");
+    const z = await ui.evalJs("view.z");
+    await ui.drag(east.cx, east.cy, east.cx - 40 * z, east.cy);
+    await waitFor(async () => {
+      const n = await nodeBy((x) => x.id === cardB.id);
+      return n?.styles?.width && n.styles.flex === undefined ? n : null;
+    }, "Card B resized individually out of flex fill");
+    const bAfter = await nodeBy((x) => x.id === cardB.id);
+    assert.equal(bAfter.styles.height, undefined, "single-axis horizontal resize preserves auto height");
+    assert.equal(bAfter.styles.flexShrink, "0", "flexShrink: 0 prevents flex parent from squashing explicit width");
+
+    // 4. Dragging non-absolute Card A reorders it after Card C inside Row 1, and Ctrl+Z restores order.
+    const ra = await nodeRect(cardA.id);
+    const rc = await nodeRect(cardC.id);
+    await ui.click(ra.cx, ra.cy);
+    await waitFor(async () => (await uiSel()) === cardA.id, "Card A selected for reorder");
+    await ui.drag(ra.cx, ra.cy, rc.cx + rc.w * 0.3, rc.cy);
+    await waitFor(async () => {
+      const r = await nodeBy((x) => x.id === row1.id);
+      return r && r.children[0] === cardB.id && r.children[2] === cardA.id ? r : null;
+    }, "Row 1 reordered to [Card B, Card C, Card A]");
+    await ui.key("z", 2);
+    await waitFor(async () => {
+      const r = await nodeBy((x) => x.id === row1.id);
+      return r && r.children[0] === cardA.id ? r : null;
+    }, "Ctrl+Z restores original flex order");
+
+    // 5. Alt+P switches flex child Card C to position: absolute without jumping or collapsing width.
+    await pick(cardC.id);
+    const cBefore = await nodeRect(cardC.id);
+    await ui.key("p", 1);
+    await waitFor(async () => (await nodeBy((x) => x.id === cardC.id))?.styles?.position === "absolute", "Alt+P sets position: absolute");
+    const cNode = await nodeBy((x) => x.id === cardC.id);
+    assert.ok(cNode.styles.left && cNode.styles.top && cNode.styles.width, "Alt+P captures left/top/width");
+    const cAfter = await nodeRect(cardC.id);
+    assert.ok(Math.abs(cAfter.x - cBefore.x) < 4 && Math.abs(cAfter.w - cBefore.w) < 4, "Card C stays visually in place");
+
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
+    await waitFor(async () => !(await nodeBy((n) => n.id === grid.id)), "ergonomics artboard cleaned up");
   });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);

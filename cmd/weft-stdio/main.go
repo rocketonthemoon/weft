@@ -41,8 +41,9 @@ func runRelay(in io.Reader, out io.Writer, errOut io.Writer, targetURL, clientID
 		client = &http.Client{Timeout: 120 * time.Second}
 	}
 	var (
-		outMu     sync.Mutex
-		sessionID string
+		outMu      sync.Mutex
+		sessionID  string
+		clientName string
 	)
 	writeLine := func(b []byte) {
 		trimmed := bytes.TrimSpace(b)
@@ -95,6 +96,25 @@ func runRelay(in io.Reader, out io.Writer, errOut io.Writer, targetURL, clientID
 					fmt.Fprintf(errOut, "[weft stdio] invalid JSON on stdin: %v\n", jErr)
 				}
 			} else {
+				var method string
+				if rawMethod, ok := envelope["method"]; ok {
+					_ = json.Unmarshal(rawMethod, &method)
+				}
+				if method == "initialize" {
+					var initParams struct {
+						ClientInfo struct {
+							Name  string `json:"name"`
+							Title string `json:"title"`
+						} `json:"clientInfo"`
+					}
+					if rawParams, ok := envelope["params"]; ok && json.Unmarshal(rawParams, &initParams) == nil {
+						if name := strings.TrimSpace(initParams.ClientInfo.Name); name != "" {
+							clientName = name
+						} else if title := strings.TrimSpace(initParams.ClientInfo.Title); title != "" {
+							clientName = title
+						}
+					}
+				}
 				reqID, hasID := envelope["id"]
 				req, rErr := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(trimmed))
 				if rErr != nil {
@@ -105,6 +125,9 @@ func runRelay(in io.Reader, out io.Writer, errOut io.Writer, targetURL, clientID
 					req.Header.Set("Content-Type", "application/json")
 					req.Header.Set("Accept", "application/json, text/event-stream")
 					req.Header.Set("x-weft-client", clientID)
+					if clientName != "" {
+						req.Header.Set("X-Weft-Client-Name", clientName)
+					}
 					if sessionID != "" {
 						req.Header.Set("Mcp-Session-Id", sessionID)
 					}

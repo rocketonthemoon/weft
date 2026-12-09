@@ -84,10 +84,11 @@ export const topmostSelected = () => {
   return ids.filter((id) => { for (let p = S.nodes[id]?.parentId; p; p = S.nodes[p]?.parentId) if (set.has(p)) return false; return true; });
 };
 // The .is-selected class (outline, and what interact.js drags) on exactly the selected layers' elements.
-export function markSelected() {
+export function markSelected(syncPanel = true) {
   const ids = new Set(selectedIds());
   for (const el of (world.querySelectorAll(".is-selected") as NodeListOf<HTMLElement>)) if (!ids.has(el.dataset.nodeId ?? "")) el.classList.remove("is-selected");
   for (const id of ids) elOf(id)?.classList.add("is-selected");
+  if (syncPanel) app.classList.toggle("has-sel", ids.size > 0);
 }
 export const isArtboard = (id: string | null | undefined) => Boolean(id && ed.S && ed.S.nodes[id] && ed.S.nodes[id].parentId === ed.S.rootId);
 export const isTextNode = (id: string) => { const n = ed.S?.nodes[id]; return Boolean(n && !n.children.length && !VOID_TAGS.has(n.tag) && !SVG_TAGS.has(n.tag) && (n.text !== "" || TEXT_TAGS.has(n.tag))); };
@@ -111,6 +112,7 @@ export const isDarkColor = (c: string | null | undefined) => {
   const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   return lum < 0.45;
 };
+export const isDarkStageBg = (c: string | null | undefined) => !c || c.trim().toLowerCase() === "#eef2f6" || isDarkColor(c);
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function toast(msg: unknown, { agent = false, action = null, onAction = null, ms = 1600 }: { agent?: boolean, action?: string | null, onAction?: (() => unknown) | null, ms?: number } = {}) {
   const t = $("#toast");

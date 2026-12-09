@@ -125,7 +125,7 @@
     height: 26px; border-radius: 6px; border: 1px solid var(--line); background: var(--fill);
     color: var(--ink); font-size: 11px; font-weight: 500; cursor: pointer; padding: 0 6px;
   }
-  .ilp-mini:hover { background: var(--surface); border-color: var(--line-3); }
+  .ilp-mini:hover { background: var(--fill-2); border-color: var(--line-3); }
   .ilp-search-wrap { padding: 4px 10px 6px; }
   .ilp-search { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--fill); padding: 0 8px; font-size: 12px; color: var(--ink); }
   .ilp-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 12px; overflow-y: auto; }

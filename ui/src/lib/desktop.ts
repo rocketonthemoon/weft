@@ -91,6 +91,17 @@ export function isDesktop(win?: DesktopWindowLike): boolean {
   return Boolean(w.runtime || w.go || host === "wails" || host === "wails.localhost");
 }
 
+export function isMacDesktop(
+  win?: DesktopWindowLike,
+  nav?: { platform?: string; userAgent?: string },
+): boolean {
+  if (!isDesktop(win)) return false;
+  const n = nav ?? (globalThis as unknown as { navigator?: { platform?: string; userAgent?: string } }).navigator;
+  const plat = String(n?.platform || "");
+  const ua = String(n?.userAgent || "");
+  return /mac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+}
+
 export function setRuntimePublicUrl(url: string): void {
   runtimePublicUrl = String(url || "").trim().replace(/\/+$/, "");
 }

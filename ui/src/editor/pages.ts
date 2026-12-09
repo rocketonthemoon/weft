@@ -8,6 +8,7 @@ export function renderPages() {
   const S = ed.S;
   if (!S) return;
   $("#project-name").textContent = S.name;
+  $("#collapsed-project-name").textContent = S.name;
   document.title = `${S.name} · weft`;
   window.weft.events.dispatchEvent(new Event("pages"));
 }
