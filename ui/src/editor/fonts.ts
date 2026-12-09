@@ -6,7 +6,7 @@ import type { FontCatalog } from "../lib/types.ts";
 
 export function fontStack(value: unknown) {
   const t = String(value || "").trim();
-  if (!t || t.includes(",")) return t;
+  if (!t || t.includes(",") || /^var\(/i.test(t)) return t;
   const name = t.replace(/^['"]|['"]$/g, "");
   if (GENERIC_FONTS.includes(name.toLowerCase())) return name.toLowerCase();
   const lib = ed.fontLib.find((f) => f.family.toLowerCase() === name.toLowerCase());

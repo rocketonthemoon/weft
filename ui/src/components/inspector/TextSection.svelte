@@ -1,13 +1,14 @@
 <script lang="ts">
   // Rich Paper-inspired Text inspector section with floating popovers:
-  //   1. Fonts (searchable 1,959 Google Fonts + OS System fonts + Project library, live typeface previews, favorites)
-  //   2. Styles | Variable (searchable weight/italic instances + interactive variable axis sliders & R R R preview)
+  //   1. Fonts | Favorites | Tokens (searchable Google + OS System + Project fonts, live previews, CSS var tokens)
+  //   2. Styles | Variable | Tokens (weight/italic instances, variable axis sliders & R R R preview, weight tokens)
   //   3. Formatting (live Lorem ipsum hover preview, 4-way align, case, wrap, keep words, line-clamp truncation)
   //   4. Features (live hover preview, OpenType GSUB/GPOS feature toggles)
   import { onMount, tick, untrack } from "svelte";
   import { weft } from "../../lib/bridge.svelte.ts";
   import Section from "./Section.svelte";
   import ColorFld from "./ColorFld.svelte";
+  import { cssVarRef } from "../../lib/cssfx.ts";
   import {
     DEFAULT_ON_FEATURES,
     FEATURE_GROUPS,
@@ -17,8 +18,11 @@
     featureSampleText,
     formatFeatureSettings,
     formatVariationSettings,
+    isFontFamilyToken,
+    isFontWeightToken,
     parseFeatureSettings,
     parseVariationSettings,
+    parseWeightNumber,
     primaryFamily,
     resolveFontInfo,
     truncationStyles,
@@ -32,10 +36,12 @@
   let {
     node,
     inherited,
+    rootVars = {},
     commitStyles,
   }: {
     node: Layer;
     inherited: Record<string, string>;
+    rootVars?: Record<string, string>;
     commitStyles: (styles: Record<string, unknown>) => void;
   } = $props();
 
@@ -62,7 +68,16 @@
     ["right", "M2.5 4h11M6.5 8h7M4 12h9.5"],
   ] as const;
 
-  const currentFamily = $derived(primaryFamily(eff.fontFamily) || "Geist");
+  const ownFontVarRef = $derived(cssVarRef(String(st.fontFamily || "")));
+  const effFontVarRef = $derived(cssVarRef(String(eff.fontFamily || "")));
+  const resolvedFontFamily = $derived.by(() => {
+    const raw = String(eff.fontFamily || "");
+    if (!effFontVarRef) return raw;
+    const resolved = h.resolveVars(raw).trim();
+    if (resolved && !/^var\(/i.test(resolved)) return resolved;
+    return effFontVarRef.fallback || "";
+  });
+  const currentFamily = $derived(primaryFamily(resolvedFontFamily) || "Geist");
   const isCustomFamily = $derived(Boolean(st.fontFamily && String(st.fontFamily).trim() !== ""));
   const fontInfo = $derived(
     resolveFontInfo(
@@ -74,11 +89,18 @@
   );
   const currentItalic = $derived((eff.fontStyle || "normal") === "italic");
   const varCoords = $derived(parseVariationSettings(eff.fontVariationSettings));
-  const currentWeightNum = $derived.by(() => {
-    if (varCoords.wght != null) return Math.round(varCoords.wght);
-    const w = Number(eff.fontWeight);
-    return Number.isFinite(w) && w > 0 ? w : 400;
+  const ownWeightVarRef = $derived(cssVarRef(String(st.fontWeight || "")));
+  const effWeightVarRef = $derived(cssVarRef(String(eff.fontWeight || "")));
+  const resolvedFontWeight = $derived.by(() => {
+    const raw = String(eff.fontWeight || "");
+    if (!effWeightVarRef) return raw;
+    const resolved = h.resolveVars(raw).trim();
+    if (resolved && !/^var\(/i.test(resolved)) return resolved;
+    return effWeightVarRef.fallback || "400";
   });
+  const currentWeightNum = $derived(
+    varCoords.wght != null ? Math.round(varCoords.wght) : parseWeightNumber(resolvedFontWeight, 400),
+  );
   const currentStyleLabel = $derived(weightLabel(currentWeightNum, currentItalic));
 
   const formatLetterDisplay = (v: unknown): string => {
@@ -109,18 +131,25 @@
   let searchInputEl = $state<HTMLInputElement | null>(null);
 
   // Fonts popover state
-  let fontTab = $state<"fonts" | "favorites">("fonts");
+  let fontTab = $state<"fonts" | "favorites" | "tokens">("fonts");
   let fontSourceFilter = $state<"all" | "library" | "system" | "google">("all");
   let fontQuery = $state("");
   let fontScrollTop = $state(0);
   let fontScrollEl = $state<HTMLDivElement | null>(null);
-  const FONT_ROW_H = 30;
-  const FONT_VIEW_H = 300;
+  const FONT_ROW_H = 36;
+  const FONT_VIEW_H = 324;
 
-  // Styles / Variable popover state
-  let styleTab = $state<"styles" | "variable">("styles");
+  // Styles / Variable / Tokens popover state
+  let styleTab = $state<"styles" | "variable" | "tokens">("styles");
   let styleQuery = $state("");
   let previewAxisTag = $state<string | null>(null);
+
+  // Token creation & inline Content textarea state
+  let newFontTokenName = $state("");
+  let savingFontToken = $state(false);
+  let newWeightTokenName = $state("");
+  let savingWeightToken = $state(false);
+  let contentOpen = $state(false);
 
   // Formatting popover state
   let fmtPreview = $state<[string, string] | null>(null);
@@ -128,7 +157,7 @@
   // Features popover state
   let featPreview = $state<{ tag: string; feature: FontFeature; on: boolean } | null>(null);
 
-  // Close popovers when the selected layer ID changes.
+  // Close popovers and reset transient text edit state when the selected layer ID changes.
   let lastNodeId = untrack(() => node.id);
   $effect(() => {
     if (node.id !== lastNodeId) {
@@ -136,6 +165,7 @@
       openPop = null;
       fmtPreview = null;
       featPreview = null;
+      contentOpen = false;
     }
   });
 
@@ -252,6 +282,50 @@
 
   const favSet = $derived(new Set(fontsState.favs.map((f) => f.toLowerCase())));
 
+  const fontTokens = $derived.by(() => {
+    const out: { name: string; short: string; raw: string; resolved: string; family: string }[] = [];
+    for (const [name, raw] of Object.entries(rootVars || {})) {
+      if (!isFontFamilyToken(name, raw, h.resolveVars)) continue;
+      const resolved = h.resolveVars(raw).trim();
+      out.push({
+        name,
+        short: name.replace(/^--/, ""),
+        raw,
+        resolved,
+        family: primaryFamily(resolved) || resolved,
+      });
+    }
+    return out.sort((a, b) => a.short.localeCompare(b.short));
+  });
+
+  const filteredFontTokens = $derived.by(() => {
+    const q = fontQuery.trim().toLowerCase();
+    if (!q) return fontTokens;
+    return fontTokens.filter((t) => t.short.toLowerCase().includes(q) || t.resolved.toLowerCase().includes(q));
+  });
+
+  const weightTokens = $derived.by(() => {
+    const out: { name: string; short: string; raw: string; resolved: string; weightNum: number }[] = [];
+    for (const [name, raw] of Object.entries(rootVars || {})) {
+      if (!isFontWeightToken(name, raw, h.resolveVars)) continue;
+      const resolved = h.resolveVars(raw).trim();
+      out.push({
+        name,
+        short: name.replace(/^--/, ""),
+        raw,
+        resolved,
+        weightNum: parseWeightNumber(resolved, 400),
+      });
+    }
+    return out.sort((a, b) => a.weightNum - b.weightNum || a.short.localeCompare(b.short));
+  });
+
+  const filteredWeightTokens = $derived.by(() => {
+    const q = styleQuery.trim().toLowerCase();
+    if (!q) return weightTokens;
+    return weightTokens.filter((t) => t.short.toLowerCase().includes(q) || t.resolved.toLowerCase().includes(q));
+  });
+
   const filteredFontRows = $derived.by(() => {
     const q = fontQuery.trim().toLowerCase();
     return allFontRows.filter((item) => {
@@ -295,6 +369,43 @@
     }
   }
 
+  function pickFontToken(tok: { name: string; family: string }) {
+    commitStyles({
+      fontFamily: `var(${tok.name})`,
+      fontVariationSettings: st.fontVariationSettings ? null : undefined,
+      fontOpticalSizing: st.fontOpticalSizing ? null : undefined,
+    });
+    if (tok.family) weft.queueFontPreview(tok.family);
+  }
+
+  function unlinkFontFamily() {
+    if (!ownFontVarRef) return;
+    const resolved = resolvedFontFamily.trim() || ownFontVarRef.fallback || h.fontStack(currentFamily);
+    commitStyles({ fontFamily: resolved });
+  }
+
+  async function createFontToken() {
+    const clean = newFontTokenName.trim().replace(/^--+/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!clean) {
+      weft.toast("Enter a token name (e.g. font-display)", { ms: 2500 });
+      return;
+    }
+    const cssName = `--${clean}`;
+    const value = (!ownFontVarRef && st.fontFamily?.trim())
+      ? st.fontFamily.trim()
+      : (resolvedFontFamily.trim() || h.fontStack(currentFamily));
+    savingFontToken = true;
+    try {
+      const res = await weft.api("PATCH", "/api/root-css", { vars: { [cssName]: value } });
+      if (res) {
+        newFontTokenName = "";
+        commitStyles({ fontFamily: `var(${cssName})` });
+      }
+    } finally {
+      savingFontToken = false;
+    }
+  }
+
   // Style list for Styles tab.
   type StyleItem = {
     code: string;
@@ -334,6 +445,48 @@
     }
     commitStyles(patchObj);
     openPop = null;
+  }
+
+  function pickWeightToken(tok: { name: string; weightNum: number }) {
+    const nextCoords = { ...varCoords };
+    const hasVarWght = fontInfo.axes.some((a) => a.tag === "wght");
+    const hasExtraCoords = Object.keys(nextCoords).some((k) => k !== "wght");
+    const patchObj: Record<string, unknown> = {
+      fontWeight: `var(${tok.name})`,
+    };
+    if (hasVarWght && hasExtraCoords) {
+      nextCoords.wght = tok.weightNum;
+      patchObj.fontVariationSettings = formatVariationSettings(nextCoords);
+    } else if (st.fontVariationSettings && !hasExtraCoords) {
+      patchObj.fontVariationSettings = null;
+    }
+    commitStyles(patchObj);
+    openPop = null;
+  }
+
+  function unlinkFontWeight() {
+    if (!ownWeightVarRef) return;
+    commitStyles({ fontWeight: String(parseWeightNumber(resolvedFontWeight, 400)) });
+  }
+
+  async function createWeightToken() {
+    const clean = newWeightTokenName.trim().replace(/^--+/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!clean) {
+      weft.toast("Enter a token name (e.g. weight-bold)", { ms: 2500 });
+      return;
+    }
+    const cssName = `--${clean}`;
+    const value = String(currentWeightNum);
+    savingWeightToken = true;
+    try {
+      const res = await weft.api("PATCH", "/api/root-css", { vars: { [cssName]: value } });
+      if (res) {
+        newWeightTokenName = "";
+        commitStyles({ fontWeight: `var(${cssName})` });
+      }
+    } finally {
+      savingWeightToken = false;
+    }
   }
 
   // Variable axes helpers.
@@ -461,6 +614,23 @@
 
 <Section key="node-type" collapsible={false} title="Text">
   {#snippet actions()}
+    {#if !node.children.length}
+      <button
+        type="button"
+        class="icon-btn"
+        class:on={contentOpen}
+        data-typo-content-toggle
+        aria-expanded={contentOpen}
+        title="Edit text content (or double-click on canvas)"
+        aria-label="Edit text content"
+        onclick={() => { contentOpen = !contentOpen; }}
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M11.5 10.5 14 8l-1-1-2.5 2.5-.4 1.4z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
+        </svg>
+      </button>
+    {/if}
     <button
       type="button"
       class="icon-btn"
@@ -492,38 +662,86 @@
   {/snippet}
 
   <div class="typo-triggers" bind:this={triggerWrapEl}>
-    <!-- Font family picker button + synced hidden input for inspector / test compatibility -->
-    <button
-      type="button"
-      class="typo-pick"
-      class:on={openPop === "fonts"}
-      class:inherited={!isCustomFamily && Boolean(inherited.fontFamily)}
-      data-typo-pop="fonts"
-      title="Choose font family"
-      onclick={() => void togglePop("fonts")}
-    >
-      <span class="typo-ico serif" aria-hidden="true">F</span>
-      <span class="typo-val">{currentFamily}</span>
-      <svg class="typo-caret" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-    </button>
+    <!-- Font family picker button + linked token pill + synced hidden input for inspector / test compatibility -->
+    <div class="typo-trig-row">
+      <button
+        type="button"
+        class="typo-pick"
+        class:on={openPop === "fonts"}
+        class:inherited={!isCustomFamily && Boolean(inherited.fontFamily)}
+        class:has-token={Boolean(effFontVarRef)}
+        data-typo-pop="fonts"
+        title={effFontVarRef ? `${effFontVarRef.name} (${currentFamily})` : "Choose font family"}
+        onclick={() => void togglePop("fonts")}
+      >
+        <span class="typo-ico serif" aria-hidden="true">F</span>
+        {#if effFontVarRef}
+          <span class="fx-token-pill typo-tok-pill">{effFontVarRef.name.replace(/^--/, "")}</span>
+          <span class="typo-val typo-val-sub">{currentFamily}</span>
+        {:else}
+          <span class="typo-val">{currentFamily}</span>
+        {/if}
+        <svg class="typo-caret" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+      {#if ownFontVarRef}
+        <button
+          type="button"
+          class="icon-btn fx-token-btn is-linked"
+          data-typo-unlink="fontFamily"
+          title={`Unlink ${ownFontVarRef.name}`}
+          aria-label="Unlink font token"
+          onclick={unlinkFontFamily}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6.6 9.4 5.2 10.8a2.3 2.3 0 1 1-3.25-3.25l1.8-1.8a2.3 2.3 0 0 1 3.25 0M9.4 6.6l1.4-1.4a2.3 2.3 0 1 1 3.25 3.25l-1.8 1.8a2.3 2.3 0 0 1-3.25 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            <path d="m3 3 10 10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          </svg>
+        </button>
+      {/if}
+    </div>
     <input type="hidden" data-style="fontFamily" data-kind="font" value={st.fontFamily ?? ""} />
 
     <!-- Font style & variable axes picker button + synced hidden select for inspector / test compatibility -->
-    <button
-      type="button"
-      class="typo-pick"
-      class:on={openPop === "styles"}
-      data-typo-pop="styles"
-      title="Choose font weight, italic, or variable axes"
-      onclick={() => void togglePop("styles")}
-    >
-      <span class="typo-ico axis" aria-hidden="true">A</span>
-      <span class="typo-val">{currentStyleLabel}</span>
-      {#if fontInfo.axes.length > 0}<span class="typo-badge">Var</span>{/if}
-      <svg class="typo-caret" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-    </button>
+    <div class="typo-trig-row">
+      <button
+        type="button"
+        class="typo-pick"
+        class:on={openPop === "styles"}
+        class:inherited={!st.fontWeight && Boolean(inherited.fontWeight)}
+        class:has-token={Boolean(effWeightVarRef)}
+        data-typo-pop="styles"
+        title={effWeightVarRef ? `${effWeightVarRef.name} (${currentStyleLabel})` : "Choose font weight, italic, or variable axes"}
+        onclick={() => void togglePop("styles")}
+      >
+        <span class="typo-ico axis" aria-hidden="true">A</span>
+        {#if effWeightVarRef}
+          <span class="fx-token-pill typo-tok-pill">{effWeightVarRef.name.replace(/^--/, "")}</span>
+          <span class="typo-val typo-val-sub">{currentStyleLabel}</span>
+        {:else}
+          <span class="typo-val">{currentStyleLabel}</span>
+        {/if}
+        {#if fontInfo.axes.length > 0}<span class="typo-badge">Var</span>{/if}
+        <svg class="typo-caret" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+      {#if ownWeightVarRef}
+        <button
+          type="button"
+          class="icon-btn fx-token-btn is-linked"
+          data-typo-unlink="fontWeight"
+          title={`Unlink ${ownWeightVarRef.name}`}
+          aria-label="Unlink font weight token"
+          onclick={unlinkFontWeight}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6.6 9.4 5.2 10.8a2.3 2.3 0 1 1-3.25-3.25l1.8-1.8a2.3 2.3 0 0 1 3.25 0M9.4 6.6l1.4-1.4a2.3 2.3 0 1 1 3.25 3.25l-1.8 1.8a2.3 2.3 0 0 1-3.25 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            <path d="m3 3 10 10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          </svg>
+        </button>
+      {/if}
+    </div>
     <select data-style="fontWeight" hidden tabindex="-1" aria-hidden="true" value={String(st.fontWeight || "")}>
       {#each weights as w (w)}<option value={w}>{w || "—"}</option>{/each}
+      {#if st.fontWeight && !weights.includes(String(st.fontWeight))}<option value={String(st.fontWeight)}>{st.fontWeight}</option>{/if}
     </select>
   </div>
 
@@ -578,6 +796,23 @@
   <div class="typo-color">
     <ColorFld key="color" value={st.color} placeholder={ph("color", "inherit")} fallback={inherited.color || ""} />
   </div>
+
+  <!-- Expandable text content editor (kept focusable in DOM without duplicating a second Text card) -->
+  {#if !node.children.length}
+    <div class="typo-content-wrap" class:is-open={contentOpen}>
+      {#if contentOpen}
+        <div class="sub-h"><span>Content</span><span class="muted">Double-click on canvas</span></div>
+      {/if}
+      <textarea
+        class="code text"
+        class:typo-sr-textarea={!contentOpen}
+        data-field="text"
+        aria-label="Text content"
+        tabindex={contentOpen ? undefined : -1}
+        value={node.text}
+      ></textarea>
+    </div>
+  {/if}
 </Section>
 
 {#if openPop}
@@ -596,6 +831,9 @@
           <button type="button" class:on={fontTab === "favorites"} onclick={() => { fontTab = "favorites"; fontScrollTop = 0; if (fontScrollEl) fontScrollEl.scrollTop = 0; }}>
             Favorites{#if fontsState.favs.length} <span class="typo-tab-n">{fontsState.favs.length}</span>{/if}
           </button>
+          <button type="button" class:on={fontTab === "tokens"} onclick={() => { fontTab = "tokens"; fontScrollTop = 0; }}>
+            Tokens{#if fontTokens.length} <span class="typo-tab-n">{fontTokens.length}</span>{/if}
+          </button>
         </div>
         <label class="icon-btn typo-up-btn" title="Upload font file (.woff2, .woff, .ttf, .otf)">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 10.5v-8M4.5 5.5 8 2l3.5 3.5M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -605,6 +843,9 @@
         <div class="typo-tabs">
           <button type="button" class:on={styleTab === "styles"} onclick={() => { styleTab = "styles"; }}>Styles</button>
           <button type="button" class:on={styleTab === "variable"} onclick={() => { styleTab = "variable"; previewAxisTag = fontInfo.axes[0]?.tag ?? null; }}>Variable</button>
+          <button type="button" class:on={styleTab === "tokens"} onclick={() => { styleTab = "tokens"; }}>
+            Tokens{#if weightTokens.length} <span class="typo-tab-n">{weightTokens.length}</span>{/if}
+          </button>
         </div>
       {:else if openPop === "formatting"}
         <div class="typo-tabs"><span class="typo-tab-title">Formatting</span></div>
@@ -624,7 +865,7 @@
           <input
             bind:this={searchInputEl}
             value={fontQuery}
-            placeholder={fontTab === "favorites" ? "Search favorites" : "Search fonts"}
+            placeholder={fontTab === "favorites" ? "Search favorites" : fontTab === "tokens" ? "Search font tokens" : "Search fonts"}
             oninput={(e) => { fontQuery = (e.currentTarget as HTMLInputElement).value; fontScrollTop = 0; if (fontScrollEl) fontScrollEl.scrollTop = 0; }}
             onkeydown={(e) => {
               if (e.key === "Escape" && fontQuery) {
@@ -646,7 +887,34 @@
         {/if}
       </div>
 
-      {#if fontsState.loading && !fontsState.catalog}
+      {#if fontTab === "tokens"}
+        {#if filteredFontTokens.length === 0}
+          <div class="typo-empty">
+            <strong>{fontTokens.length ? "No matching tokens" : "No font tokens yet"}</strong>
+            <span>Save the current font ({currentFamily}) as a CSS variable below.</span>
+          </div>
+        {:else}
+          <div class="typo-tok-list">
+            {#each filteredFontTokens as tok (tok.name)}
+              {@const active = ownFontVarRef?.name === tok.name || effFontVarRef?.name === tok.name}
+              <button type="button" class="typo-tok-row" class:on={active} onclick={() => pickFontToken(tok)}>
+                <span class="typo-tok-name">{tok.short}</span>
+                <span class="typo-tok-preview" style="font-family:{tok.resolved}">{tok.family}</span>
+                {#if active}<span class="typo-check" aria-hidden="true">✓</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="typo-tok-new">
+          <input
+            aria-label="New font token name"
+            placeholder="New token (e.g. font-display)"
+            bind:value={newFontTokenName}
+            onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void createFontToken(); } }}
+          />
+          <button type="button" class="btn subtle" data-typo-new-font-token disabled={savingFontToken} onclick={() => void createFontToken()}>Save</button>
+        </div>
+      {:else if fontsState.loading && !fontsState.catalog}
         <div class="typo-empty">Loading font catalog…</div>
       {:else if filteredFontRows.length === 0}
         <div class="typo-empty">
@@ -663,12 +931,12 @@
           <div style="position:relative;height:{virtualWindow.totalH}px">
             {#each virtualWindow.items as item, idx (item.family)}
               {@const top = (virtualWindow.start + idx) * FONT_ROW_H}
-              {@const active = item.family.toLowerCase() === currentFamily.toLowerCase()}
+              {@const active = item.family.toLowerCase() === currentFamily.toLowerCase() && !effFontVarRef}
               {@const fav = favSet.has(item.family.toLowerCase())}
               <div class="typo-font-row" class:on={active} style="top:{top}px;height:{FONT_ROW_H}px">
                 <button type="button" class="typo-font-pick" onclick={() => void pickFontFamily(item)}>
                   <span class="typo-font-sample" style="font-family:'{item.family}', var(--font-sans)">{item.family}</span>
-                  {#if item.badge}<span class="typo-font-src">{item.badge}</span>{/if}
+                  {#if active}<span class="typo-check" aria-hidden="true">✓</span>{/if}
                 </button>
                 <button
                   type="button"
@@ -686,7 +954,7 @@
         </div>
       {/if}
 
-    <!-- POPOVER 2: STYLES | VARIABLE -->
+    <!-- POPOVER 2: STYLES | VARIABLE | TOKENS -->
     {:else if openPop === "styles"}
       {#if styleTab === "styles"}
         <div class="typo-search-box">
@@ -705,7 +973,7 @@
             {#if idx === firstItalicIndex && idx > 0}
               <div class="typo-sep"></div>
             {/if}
-            {@const active = item.weight === currentWeightNum && item.italic === currentItalic}
+            {@const active = item.weight === currentWeightNum && item.italic === currentItalic && !effWeightVarRef}
             <button
               type="button"
               class="typo-style-row"
@@ -717,6 +985,44 @@
               {#if active}<span class="typo-check">✓</span>{/if}
             </button>
           {/each}
+        </div>
+      {:else if styleTab === "tokens"}
+        <div class="typo-search-box">
+          <div class="typo-search-fld">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4" /><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+            <input
+              bind:this={searchInputEl}
+              value={styleQuery}
+              placeholder="Search weight tokens"
+              oninput={(e) => { styleQuery = (e.currentTarget as HTMLInputElement).value; }}
+            />
+          </div>
+        </div>
+        {#if filteredWeightTokens.length === 0}
+          <div class="typo-empty">
+            <strong>{weightTokens.length ? "No matching tokens" : "No weight tokens yet"}</strong>
+            <span>Save the current weight ({currentWeightNum}) as a CSS variable below.</span>
+          </div>
+        {:else}
+          <div class="typo-tok-list">
+            {#each filteredWeightTokens as tok (tok.name)}
+              {@const active = ownWeightVarRef?.name === tok.name || effWeightVarRef?.name === tok.name}
+              <button type="button" class="typo-tok-row" class:on={active} onclick={() => pickWeightToken(tok)}>
+                <span class="typo-tok-name">{tok.short}</span>
+                <span class="typo-tok-preview" style="font-family:'{currentFamily}', var(--font-sans);font-weight:{tok.weightNum}">{weightLabel(tok.weightNum, false)} · {tok.resolved}</span>
+                {#if active}<span class="typo-check" aria-hidden="true">✓</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="typo-tok-new">
+          <input
+            aria-label="New weight token name"
+            placeholder="New token (e.g. weight-bold)"
+            bind:value={newWeightTokenName}
+            onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void createWeightToken(); } }}
+          />
+          <button type="button" class="btn subtle" data-typo-new-weight-token disabled={savingWeightToken} onclick={() => void createWeightToken()}>Save</button>
         </div>
       {:else if fontInfo.axes.length === 0}
         <div class="typo-empty">

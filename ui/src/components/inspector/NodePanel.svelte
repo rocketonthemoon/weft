@@ -150,13 +150,8 @@
 
 {#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
 
-{#if texty && !n.children.length && !isSvg}
-  <Section key="node-text" collapsible={false} title="Text" info="Double-click the layer on the canvas to edit it in place">
-    <textarea class="code text" data-field="text" value={n.text}></textarea>
-  </Section>
-{/if}
 {#if texty}
-  <TextSection node={n} inherited={fromClasses} {commitStyles} />
+  <TextSection node={n} inherited={fromClasses} rootVars={m.rootCss.vars} {commitStyles} />
 {/if}
 {#if n.tag === "img" || n.tag === "a"}
   <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>

@@ -1417,8 +1417,9 @@
 
   /* Rich Typography inspector & Paper-style floating popovers (TextSection.svelte) */
   .typo-triggers { display: flex; flex-direction: column; gap: 6px; }
+  .typo-trig-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .typo-pick {
-    display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 8px;
+    display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 30px; padding: 0 8px;
     border: 1px solid var(--line); border-radius: 8px; background: var(--fill); color: var(--text);
     font: inherit; font-size: 12.5px; cursor: pointer; text-align: left;
     transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
@@ -1426,12 +1427,15 @@
   .typo-pick:hover { background: var(--fill-2); border-color: var(--line-2); }
   .typo-pick.on { background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
   .typo-pick.inherited .typo-val { color: var(--muted); }
+  .typo-pick.has-token { gap: 5px; }
+  .typo-tok-pill { max-width: 112px; flex-shrink: 0; }
+  .typo-val-sub { color: var(--muted); font-size: 11.5px; font-weight: 400; }
   .typo-ico { width: 14px; text-align: center; color: var(--muted); flex-shrink: 0; font-size: 12px; font-weight: 600; }
   .typo-ico.serif { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
   .typo-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .typo-badge {
-    font-family: var(--font-mono); font-size: 9.5px; line-height: 15px; padding: 0 5px;
-    border-radius: 4px; background: var(--fill-2); border: 1px solid var(--line-2); color: var(--muted); flex-shrink: 0;
+    font-family: var(--font-mono); font-size: 9px; line-height: 15px; padding: 0 4px;
+    border-radius: 4px; background: var(--fill-2); color: var(--muted); flex-shrink: 0; opacity: 0.85;
   }
   .typo-caret { color: var(--muted); flex-shrink: 0; }
   .typo-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -1442,10 +1446,16 @@
   .typo-seg-3 { border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
   .typo-seg-3 button { height: 24px; border-radius: 6px; padding: 0; }
   .typo-color { min-width: 0; }
+  .typo-content-wrap { position: relative; display: flex; flex-direction: column; gap: 4px; }
+  .typo-content-wrap:not(.is-open) { height: 0; margin: 0; overflow: hidden; }
+  .typo-sr-textarea {
+    position: absolute; left: 0; top: 0; width: 1px; height: 1px; min-height: 0;
+    opacity: 0; pointer-events: none; border: 0; padding: 0; margin: 0; resize: none; overflow: hidden;
+  }
   #right .sec-acts .icon-btn.on { background: var(--accent-fill); color: var(--accent); }
 
   .typo-pop {
-    position: fixed; z-index: 65; width: 276px; max-height: 440px; display: flex; flex-direction: column;
+    position: fixed; z-index: 65; width: 292px; max-height: 440px; display: flex; flex-direction: column;
     background: var(--pop); border: 1px solid var(--line-2); border-radius: 12px;
     box-shadow: var(--shadow-float); overflow: hidden;
   }
@@ -1455,16 +1465,16 @@
   }
   .typo-tabs { display: flex; align-items: flex-end; gap: 2px; flex: 1; min-width: 0; }
   .typo-tabs button {
-    height: 28px; padding: 0 11px; border: 1px solid transparent; border-bottom: 0;
+    height: 28px; padding: 0 9px; border: 1px solid transparent; border-bottom: 0;
     border-radius: 8px 8px 0 0; background: transparent; color: var(--muted);
-    font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
-    margin-bottom: -1px;
+    font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    margin-bottom: -1px; white-space: nowrap;
   }
   .typo-tabs button:hover:not(.on) { color: var(--text-2); }
   .typo-tabs button.on, .typo-tab-title {
-    height: 28px; padding: 0 11px; border: 1px solid var(--line); border-bottom-color: var(--pop);
+    height: 28px; padding: 0 9px; border: 1px solid var(--line); border-bottom-color: var(--pop);
     border-radius: 8px 8px 0 0; background: var(--pop); color: var(--text);
-    font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; margin-bottom: -1px;
+    font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; margin-bottom: -1px; white-space: nowrap;
   }
   .typo-tab-n {
     font-family: var(--font-mono); font-size: 10px; line-height: 15px; padding: 0 5px;
@@ -1502,26 +1512,47 @@
   .typo-font-row:hover { background: var(--fill); }
   .typo-font-row.on { background: var(--accent-fill); }
   .typo-font-pick {
-    flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    padding: 0 8px; border: 0; background: none; color: var(--text); cursor: pointer; text-align: left;
+    flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 0 10px; border: 0; background: none; color: var(--text); cursor: pointer; text-align: left;
   }
-  .typo-font-sample { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.25; }
+  .typo-font-sample { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.3; }
   .typo-font-row.on .typo-font-sample { color: var(--accent-text); }
-  .typo-font-src {
-    font-family: var(--font-mono); font-size: 9.5px; line-height: 15px; padding: 0 5px;
-    border-radius: 4px; background: var(--fill-2); color: var(--muted); flex-shrink: 0;
-  }
   .typo-star {
-    width: 22px; height: 22px; border: 0; background: none; color: var(--muted); border-radius: 6px;
+    width: 24px; height: 24px; border: 0; background: none; color: var(--muted); border-radius: 6px;
     cursor: pointer; display: grid; place-items: center; font-size: 13px; flex-shrink: 0; opacity: 0;
   }
   .typo-font-row:hover .typo-star, .typo-star.on, .typo-star:focus-visible { opacity: 1; }
   .typo-star.on { color: var(--warn-text); }
   .typo-star:hover { background: var(--fill-2); color: var(--text); }
 
+  .typo-tok-list { max-height: 248px; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
+  .typo-tok-row {
+    display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px;
+    border: 0; border-radius: 7px; background: none; color: var(--text); cursor: pointer; text-align: left;
+  }
+  .typo-tok-row:hover { background: var(--fill); }
+  .typo-tok-row.on { background: var(--accent-fill); color: var(--accent-text); }
+  .typo-tok-name { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); flex-shrink: 0; }
+  .typo-tok-row.on .typo-tok-name { color: var(--accent-text); }
+  .typo-tok-preview {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 13px; color: var(--muted); text-align: right;
+  }
+  .typo-tok-row.on .typo-tok-preview { color: var(--accent-text); opacity: 0.9; }
+  .typo-tok-new {
+    display: flex; gap: 5px; padding: 8px 10px; border-top: 1px solid var(--line);
+    background: var(--surface-2); flex-shrink: 0;
+  }
+  .typo-tok-new input {
+    flex: 1; min-width: 0; height: 28px; background: var(--fill); border: 1px solid var(--line);
+    border-radius: 7px; padding: 0 8px; color: var(--text); font-family: var(--font-mono); font-size: 11.5px; outline: none;
+  }
+  .typo-tok-new input:focus { background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .typo-tok-new .btn { height: 28px; padding: 0 10px; font-size: 11.5px; border-radius: 7px; }
+
   .typo-style-list { max-height: 310px; overflow-y: auto; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 1px; }
   .typo-style-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px;
     padding: 4px 10px; border: 0; border-radius: 7px; background: none; color: var(--text);
     font-size: 14px; cursor: pointer; text-align: left;
   }

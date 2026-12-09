@@ -728,3 +728,25 @@ test("ui layoutfx: resizeFlexOverrides clears flex growth/shrink and class style
     "non-flex parent needs no flex overrides",
   );
 });
+
+test("ui typography: classifies font-family and font-weight CSS tokens cleanly", async () => {
+  const ty = await import("../ui/src/lib/typography.ts");
+  const id = (v: string) => v;
+  assert.equal(ty.isFontFamilyToken("--font-display", "'Fraunces', serif", id), true);
+  assert.equal(ty.isFontFamilyToken("--heading", "'Inter', system-ui, sans-serif", id), true);
+  assert.equal(ty.isFontFamilyToken("--void", "#090a0f", id), false);
+  assert.equal(ty.isFontFamilyToken("--space-4", "16px", id), false);
+  assert.equal(ty.isFontFamilyToken("--weight-bold", "700", id), false);
+  assert.equal(ty.isFontFamilyToken("--border-style", "solid", id), false);
+
+  assert.equal(ty.isFontWeightToken("--weight-bold", "700", id), true);
+  assert.equal(ty.isFontWeightToken("--font-weight-medium", "500", id), true);
+  assert.equal(ty.isFontWeightToken("--heavy", "800", id), true);
+  assert.equal(ty.isFontWeightToken("--space-200", "200", id), false);
+  assert.equal(ty.isFontWeightToken("--font-display", "'Fraunces', serif", id), false);
+  assert.equal(ty.isFontWeightToken("--void", "#090a0f", id), false);
+
+  assert.equal(ty.parseWeightNumber("600"), 600);
+  assert.equal(ty.parseWeightNumber("bold"), 700);
+  assert.equal(ty.parseWeightNumber("normal"), 400);
+});

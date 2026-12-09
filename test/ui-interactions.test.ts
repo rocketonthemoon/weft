@@ -1209,12 +1209,15 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
   await t.test("text inspector: font size, weight, alignment and text area", async () => {
     await ui.evalJs(`select(${JSON.stringify(textId)})`);
     const st = async () => (await nodeBy((n) => n.id === textId));
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-text"]'))`), false, "duplicate node-text section removed");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="fontSize"]'); el.value = "28"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontSize === "28px", "font size");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector select[data-style="fontWeight"]'); el.value = "700"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontWeight === "700", "weight");
     await ui.evalJs(`document.querySelector('#inspector [data-action="textAlign"][data-v="center"]').click()`);
     await waitFor(async () => (await st()).styles.textAlign === "center", "align");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-content-toggle]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector .typo-content-wrap')?.classList.contains('is-open')`), "Content editor expands");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector textarea[data-field="text"]'); el.value = "Edited in inspector"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).text === "Edited in inspector", "text area");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="fontFamily"]'); el.value = "Geist Mono"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
@@ -1229,9 +1232,10 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="letterSpacing"]'); el.value = "5%"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.letterSpacing === "0.05em", "letterSpacing 5% -> 0.05em");
 
-    // 1. Fonts popover: catalog loads, search filters, favorite toggles, clicking Google font selects & adds it.
+    // 1. Fonts popover: catalog loads without noisy source badges, search filters, favorite toggles, clicking Google font selects & adds it.
     await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"]').click()`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-font-row').length > 0`), "Fonts popover rows");
+    assert.equal(await ui.evalJs(`document.querySelectorAll('.typo-pop .typo-font-src').length`), 0, "Fonts rows omit noisy source badges");
     await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop .typo-search-fld input'); inp.value = "Inter"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await waitFor(() => ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-sample')].some((e) => e.textContent === "Inter")`), "search Inter");
     await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-row')].find((r) => r.querySelector('.typo-font-sample')?.textContent === "Inter").querySelector('.typo-star').click()`);
@@ -1239,15 +1243,41 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-row')].find((r) => r.querySelector('.typo-font-sample')?.textContent === "Inter").querySelector('.typo-font-pick').click()`);
     await waitFor(async () => (await st()).styles.fontFamily?.startsWith("'Inter'"), "picked Inter font family");
 
-    // 2. Styles | Variable popover: Styles selection + Variable axis slider + Auto optical sizing.
+    // 1b. Fonts -> Tokens tab: create token from Inter, resolve axes/styles through var(--font-display), then unlink and re-bind.
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Tokens")).click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop [data-typo-new-font-token]'))`), "Fonts Tokens tab opened");
+    await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop input[aria-label="New font token name"]'); inp.value = "font-display"; inp.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('.typo-pop [data-typo-new-font-token]').click(); })()`);
+    await waitFor(async () => (await st()).styles.fontFamily === "var(--font-display)", "font token created and bound");
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"] .typo-tok-pill')?.textContent?.trim() === "font-display"`), "font token pill displayed");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-unlink="fontFamily"]').click()`);
+    await waitFor(async () => String((await st()).styles.fontFamily || "").startsWith("'Inter'"), "font token unlinked to Inter stack");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`!document.querySelector('.typo-pop')`), "Escape closes Fonts popover");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop'))`), "Fonts popover reopens");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Tokens")).click()`);
+    await waitFor(() => ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tok-name')].some((e) => e.textContent === "font-display")`), "font-display token listed");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tok-row')].find((r) => r.querySelector('.typo-tok-name')?.textContent === "font-display").click()`);
+    await waitFor(async () => (await st()).styles.fontFamily === "var(--font-display)", "re-bound font-display token");
+
+    // 2. Styles | Variable | Tokens popover: Variable resolves Inter axes through var(--font-display), plus Styles & Weight tokens.
     await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="styles"]').click()`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-style-row').length > 2`), "Styles list");
     await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Variable")).click()`);
-    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-var-samples span').length >= 2 && Boolean(document.querySelector('#typo-ax-wght'))`), "Variable R R R preview & axes");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-var-samples span').length >= 2 && Boolean(document.querySelector('#typo-ax-wght'))`), "Variable R R R preview & axes resolved through var(--font-display)");
     await ui.evalJs(`(() => { const r = document.querySelector('.typo-pop .typo-axis-ctrl input[type="range"]'); r.value = "550"; r.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontWeight === "550" && String((await st()).styles.fontVariationSettings || "").includes("'wght' 550"), "variable weight slider updated");
     await ui.evalJs(`(() => { const cb = document.querySelector('.typo-pop .typo-opsz-check input'); cb.checked = false; cb.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontOpticalSizing === "none" && String((await st()).styles.fontVariationSettings || "").includes("'opsz'"), "manual optical size");
+
+    // 2b. Styles -> Tokens tab: create weight token, verify pill + unlink.
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Tokens")).click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop [data-typo-new-weight-token]'))`), "Styles Tokens tab opened");
+    await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop input[aria-label="New weight token name"]'); inp.value = "weight-heavy"; inp.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('.typo-pop [data-typo-new-weight-token]').click(); })()`);
+    await waitFor(async () => (await st()).styles.fontWeight === "var(--weight-heavy)", "weight token created and bound");
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector [data-typo-pop="styles"] .typo-tok-pill')?.textContent?.trim() === "weight-heavy"`), "weight token pill displayed");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-unlink="fontWeight"]').click()`);
+    await waitFor(async () => (await st()).styles.fontWeight === "550", "weight token unlinked to 550");
 
     // 3. Formatting popover: justify, case, wrap, keep-all, truncation max lines.
     await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="formatting"]').click()`);
@@ -1308,7 +1338,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.key("Escape");
     await waitFor(() => ui.evalJs(`!document.querySelector('.typo-pop')`), "Escape closes typography popover");
 
-    // Clean up test fonts and reset text styles so downstream tests start clean.
+    // Clean up test fonts, CSS vars, and reset text styles so downstream tests start clean.
+    await fetch(`${B}/api/root-css`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ vars: { "--font-display": null, "--weight-heavy": null } }),
+    });
     const lib = await (await fetch(`${B}/api/fonts`)).json();
     for (const f of lib) {
       if (f.family === "Inter" || f.family === "FeatureTest") {
@@ -2667,8 +2702,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const txt = await mcp(B, "write_html", { parentId: board, html: `<p data-name="Copy Note">Original text</p>` });
     const tid = txt.created[0].id;
     await pick(tid);
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector textarea[data-field="text"]'))`), "text textarea visible");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector textarea[data-field="text"]'))`), "text textarea present");
     await ui.evalJs(`(() => { const ta = document.querySelector('#inspector textarea[data-field="text"]'); ta.focus(); ta.value = "Edited draft"; return true; })()`);
+    assert.equal(await ui.evalJs(`document.activeElement === document.querySelector('#inspector textarea[data-field="text"]')`), true, "text textarea receives focus even when collapsed");
     await ui.key("Escape");
     await sleep(80);
     assert.equal(await ui.evalJs(`document.getElementById("dash-modal").hidden`), true, "Escape in text layer textarea does not ask CSS discard question");
