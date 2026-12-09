@@ -1,61 +1,43 @@
 <script lang="ts">
-  // A colour row: swatch + native picker, CSS colour text (or a linked var() token pill), opacity in %,
-  // and (when rootVars are passed) a Paper-style token picker / unlink control.
+  // A colour row: swatch + anchored custom SV picker, CSS colour text (or a linked var() token pill),
+  // opacity in %, and (when rootVars are passed) a token picker / unlink control.
   import { tick } from "svelte";
   import { weft } from "../../lib/bridge.svelte.ts";
-  import { colorParts, cssVarRef, isColorValue, withAlpha } from "../../lib/cssfx.ts";
+  import { colorParts, cssVarRef, withAlpha } from "../../lib/cssfx.ts";
+  import ColorPopover from "./ColorPopover.svelte";
 
   let {
     color,
     label = "Color",
     onchange,
     rootVars,
+    fillMode,
+    onSwitchFillMode,
   }: {
     color: string,
     label?: string,
     onchange: (c: string) => void,
     rootVars?: Record<string, string>,
+    fillMode?: "solid" | "gradient" | "image",
+    onSwitchFillMode?: (mode: "solid" | "linear" | "image") => void,
   } = $props();
 
-  const parts = $derived(colorParts(color)); // hex + alpha for hex/rgb(); null for var() and named colours
+  const parts = $derived(colorParts(color)); // hex + alpha for hex/rgb()/hsl(); null for var() and named colours
   const alpha = $derived(parts ? String(Math.round(parts.alpha * 100)) : "");
   const swatch = $derived(weft.h.resolveVars(color));
   const shown = $derived(parts ? parts.hex : color);
   const varRef = $derived(rootVars !== undefined ? cssVarRef(color) : null);
   const tokenLabel = $derived(varRef ? varRef.name.replace(/^--/, "") : "");
 
-  const colorTokens = $derived.by(() => {
-    if (!rootVars) return [];
-    const out: { name: string, short: string, resolved: string }[] = [];
-    for (const [name, raw] of Object.entries(rootVars)) {
-      if (!isColorValue(raw, weft.h.resolveVars)) continue;
-      out.push({ name, short: name.replace(/^--/, ""), resolved: weft.h.resolveVars(raw) });
-    }
-    return out;
-  });
-
   let editingRaw = $state(false);
-  let pickerOpen = $state(false);
-  let newTokenName = $state("");
-  let savingToken = $state(false);
+  let popTab = $state<"solid" | "tokens" | null>(null);
   let textEl = $state<HTMLInputElement | null>(null);
-  let hostEl = $state<HTMLDivElement | null>(null);
+  let swatchEl = $state<HTMLSpanElement | null>(null);
+  let tokensBtnEl = $state<HTMLButtonElement | null>(null);
 
-  $effect(() => {
-    if (!pickerOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (hostEl && !hostEl.contains(e.target as Node)) pickerOpen = false;
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") pickerOpen = false;
-    };
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("keydown", onKey);
-    };
-  });
+  function togglePop(tab: "solid" | "tokens") {
+    popTab = popTab === tab ? null : tab;
+  }
 
   function setText(el: HTMLInputElement) {
     const v = el.value.trim();
@@ -92,36 +74,16 @@
     const p = colorParts(resolved);
     onchange(p ? withAlpha(p.hex, p.alpha) : resolved);
   }
-
-  async function createToken() {
-    const clean = newTokenName.trim().replace(/^--+/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-    if (!clean) {
-      weft.toast("Enter a token name (e.g. brand)", { ms: 2500 });
-      return;
-    }
-    const cssName = `--${clean}`;
-    const value = swatch || color || "#ffffff";
-    savingToken = true;
-    try {
-      const res = await weft.api("PATCH", "/api/root-css", { vars: { [cssName]: value } });
-      if (res) {
-        newTokenName = "";
-        pickerOpen = false;
-        onchange(`var(${cssName})`);
-      }
-    } finally {
-      savingToken = false;
-    }
-  }
 </script>
 
-<div class="fx-color" bind:this={hostEl}>
+<div class="fx-color">
   <label class="fld fx-color-fld" class:has-token={Boolean(varRef && !editingRaw)} title={label}>
-    <span class="swatch" class:empty={!swatch} style={swatch ? `background:${swatch}` : ""}>
+    <span class="swatch" class:empty={!swatch} style={swatch ? `background:${swatch}` : ""} bind:this={swatchEl}>
       <input
         type="color"
         aria-label={`${label} picker`}
         value={parts?.hex || weft.h.hex6(swatch)}
+        onclick={(e) => { e.preventDefault(); e.stopPropagation(); togglePop("solid"); }}
         onchange={(e) => onchange(withAlpha((e.currentTarget as HTMLInputElement).value, parts?.alpha ?? 1))}
       >
     </span>
@@ -167,13 +129,14 @@
     {:else}
       <button
         type="button"
+        bind:this={tokensBtnEl}
         class="icon-btn fx-token-btn"
-        class:on={pickerOpen}
+        class:on={popTab === "tokens"}
         data-fx-tokens
         title="Color variables"
         aria-label="Color tokens"
-        aria-expanded={pickerOpen}
-        onclick={() => { pickerOpen = !pickerOpen; }}
+        aria-expanded={popTab === "tokens"}
+        onclick={() => togglePop("tokens")}
       >
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="5.2" cy="5.2" r="2.1" stroke="currentColor" stroke-width="1.3" />
@@ -183,36 +146,19 @@
         </svg>
       </button>
     {/if}
-    {#if pickerOpen}
-      <div class="fx-pop fx-tok-pop" role="dialog" aria-label="Color tokens">
-        <div class="fx-pop-h">Color variables</div>
-        {#if colorTokens.length}
-          <div class="fx-tok-list">
-            {#each colorTokens as tok (tok.name)}
-              <button
-                type="button"
-                class="fx-tok-row"
-                onclick={() => { pickerOpen = false; onchange(`var(${tok.name})`); }}
-              >
-                <span class="fx-tok-sw" style={`background:${tok.resolved}`}></span>
-                <span class="fx-tok-name">{tok.short}</span>
-                <span class="fx-tok-val">{tok.resolved}</span>
-              </button>
-            {/each}
-          </div>
-        {:else}
-          <div class="fx-pop-empty">No color variables in Page Styles yet.</div>
-        {/if}
-        <div class="fx-tok-new">
-          <input
-            aria-label="New token name"
-            placeholder="New token (e.g. void)"
-            bind:value={newTokenName}
-            onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void createToken(); } }}
-          >
-          <button type="button" class="btn subtle" disabled={savingToken} onclick={() => void createToken()}>Save</button>
-        </div>
-      </div>
-    {/if}
+  {/if}
+
+  {#if popTab}
+    <ColorPopover
+      anchorEl={popTab === "tokens" && tokensBtnEl ? tokensBtnEl : swatchEl}
+      {color}
+      {label}
+      {rootVars}
+      initialTab={popTab}
+      {fillMode}
+      {onSwitchFillMode}
+      {onchange}
+      onclose={() => { popTab = null; }}
+    />
   {/if}
 </div>

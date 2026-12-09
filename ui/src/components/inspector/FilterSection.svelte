@@ -7,6 +7,7 @@
   import Section from "./Section.svelte";
   import Fld from "./Fld.svelte";
   import EyeBtn from "./EyeBtn.svelte";
+  import FxColor from "./FxColor.svelte";
   import {
     FILTER_KINDS,
     FILTER_SPECS,
@@ -19,6 +20,16 @@
     type FilterEntry,
     type FilterKind,
   } from "../../lib/cssfx.ts";
+  import {
+    SHADER_BY_ID,
+    SHADER_PRESETS,
+    defaultShaderSpec,
+    formatShaderAttr,
+    parseShaderAttr,
+    type ShaderParams,
+    type ShaderPresetId,
+    type ShaderSpec,
+  } from "../../lib/shaders/presets.ts";
 
   type Styles = Record<string, unknown>;
   let {
@@ -43,15 +54,42 @@
   const merged = $derived(mergeVisibleAndHidden(visibleEntries, hiddenEntries));
   const anyOwn = $derived(own("filter") || own("backdropFilter"));
   const anyInh = $derived(hasVal(inherited.filter) || hasVal(inherited.backdropFilter));
-  const isEmpty = $derived(merged.length === 0 && parsedFilter !== null && parsedBackdrop !== null);
+  const shaderSpec = $derived(parseShaderAttr(attrs["data-weft-shader"]));
+  const isEmpty = $derived(!shaderSpec && merged.length === 0 && parsedFilter !== null && parsedBackdrop !== null);
 
   let patchEl = $state<HTMLInputElement | null>(null);
   let sliderDraft = $state<{ idx: number; val: number } | null>(null);
+  let shaderDraft = $state<ShaderSpec | null>(null);
 
   $effect(() => {
     void styles;
+    void attrs["data-weft-shader"];
     sliderDraft = null;
+    shaderDraft = null;
   });
+
+  function commitShader(next: ShaderSpec | null) {
+    if (!patchEl) return;
+    patchEl.value = JSON.stringify({ attrs: { "data-weft-shader": formatShaderAttr(next) } });
+    patchEl.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  type ShaderNumKey = "intensity" | "scale" | "grain" | "refraction" | "speed";
+  const BASE_SHADER_SLIDERS: readonly (readonly [ShaderNumKey, string, number, number, number, string])[] = [
+    ["intensity", "Intensity", 0, 100, 1, "%"],
+    ["scale", "Scale", 0.25, 4, 0.05, "×"],
+    ["grain", "Grain", 0, 100, 1, "%"],
+    ["refraction", "Refract", 0, 100, 1, "%"],
+  ];
+  const SPEED_SLIDER: readonly [ShaderNumKey, string, number, number, number, string] = ["speed", "Speed", 0, 2, 0.05, "×"];
+
+  function updateShaderParam<K extends keyof ShaderParams>(key: K, val: ShaderParams[K], commitNow = true) {
+    const cur = shaderDraft ?? shaderSpec;
+    if (!cur) return;
+    const next: ShaderSpec = { ...cur, params: { ...cur.params, [key]: val } };
+    shaderDraft = next;
+    if (commitNow) commitShader(next);
+  }
 
   function commitMerged(nextMerged: { item: FilterEntry; hidden: boolean }[]) {
     if (!patchEl) return;
@@ -155,6 +193,20 @@
     <button
       type="button"
       class="icon-btn"
+      class:on={Boolean(shaderSpec)}
+      data-fx-add="shader"
+      title="Shader effect…"
+      aria-label="Open WebGL shaders gallery"
+      onclick={() => weft.openShaders()}
+    >
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 2l1.35 3.1L12.5 6.3 9.35 7.5 8 10.6 6.65 7.5 3.5 6.3l3.15-1.2L8 2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+        <circle cx="12.5" cy="12" r="1.1" fill="currentColor" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="icon-btn"
       data-fx-add="filter"
       disabled={parsedFilter === null && parsedBackdrop === null}
       title="Add a filter"
@@ -213,4 +265,73 @@
       </div>
     </div>
   {/each}
+
+  {#if shaderSpec}
+    {@const activeShader = shaderDraft ?? shaderSpec}
+    {@const shaderDef = SHADER_BY_ID[activeShader.preset]}
+    <div class="fx-item fx-shader-item" class:is-hidden={Boolean(activeShader.hidden)} data-fx-shader={activeShader.preset}>
+      <div class="fx-line">
+        <label class="fld fx-filter-kind" title="WebGL shader preset">
+          <select
+            data-fx="shader-preset"
+            aria-label="Shader preset"
+            value={activeShader.preset}
+            onchange={(e) => {
+              const id = (e.currentTarget as HTMLSelectElement).value as ShaderPresetId;
+              const next = defaultShaderSpec(id);
+              next.hidden = activeShader.hidden;
+              commitShader(next);
+            }}
+          >
+            {#each SHADER_PRESETS as p (p.id)}
+              <option value={p.id}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
+        <button type="button" class="btn subtle fx-shader-browse" onclick={() => weft.openShaders()} title="Open visual shader gallery">Gallery</button>
+        <EyeBtn hidden={Boolean(activeShader.hidden)} label={shaderDef.name} onclick={() => commitShader({ ...activeShader, hidden: !activeShader.hidden })} />
+        <button type="button" class="icon-btn" data-fx-shader-remove title="Remove shader" aria-label="Remove shader" onclick={() => commitShader(null)}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+        </button>
+      </div>
+
+      <div class="fx-shader-params">
+        {#each (shaderDef.animated ? [...BASE_SHADER_SLIDERS, SPEED_SLIDER] : BASE_SHADER_SLIDERS) as [pKey, lbl, min, max, stp, unit] (pKey)}
+          {@const val = activeShader.params[pKey]}
+          <div class="fx-shader-row">
+            <span class="fx-shader-lbl">{lbl}</span>
+            <input
+              type="range"
+              class="fx-filter-slider"
+              aria-label={`${lbl} slider`}
+              min={min}
+              max={max}
+              step={stp}
+              value={val}
+              oninput={(e) => updateShaderParam(pKey, Number((e.currentTarget as HTMLInputElement).value), false)}
+              onchange={(e) => updateShaderParam(pKey, Number((e.currentTarget as HTMLInputElement).value), true)}
+            >
+            <label class="fld fx-shader-num">
+              <input
+                aria-label={lbl}
+                data-fx-shader-param={pKey}
+                value={String(Math.round(val * 100) / 100)}
+                onchange={(e) => {
+                  const n = Number((e.currentTarget as HTMLInputElement).value);
+                  if (!Number.isFinite(n)) { (e.currentTarget as HTMLInputElement).value = String(val); return; }
+                  updateShaderParam(pKey, Math.max(min, Math.min(max, n)), true);
+                }}
+              >
+              <span class="unit">{unit}</span>
+            </label>
+          </div>
+        {/each}
+      </div>
+
+      <div class="fx-shader-colors">
+        <FxColor color={activeShader.params.colorA} label="Primary color" onchange={(c) => updateShaderParam("colorA", c, true)} />
+        <FxColor color={activeShader.params.colorB} label="Secondary color" onchange={(c) => updateShaderParam("colorB", c, true)} />
+      </div>
+    </div>
+  {/if}
 </Section>

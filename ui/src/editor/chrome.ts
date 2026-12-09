@@ -59,14 +59,14 @@ export function exportMenuModel() {
     slug: ed.S.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project",
   };
 }
-export function exportAction(act: string, zipFmt?: string, scale?: number, scope = "page") {
+export function exportAction(act: string, zipFmt?: string, scale?: number, scope = "page", includeShaders = false) {
   if (act === "download-png") return downloadPng(frameTargets(scope).ids, scale || 1, scope);
   if (act === "download-pdf") return downloadPdf(frameTargets(scope).ids, scope);
-  if (act === "copy-sel-html") return copyExport("html", ed.sel);
-  if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel);
-  if (act === "copy-page-html") return copyExport("html", null);
-  if (act === "copy-page-jsx") return copyExport("jsx", null);
-  if (act === "download-zip") return downloadZip(ed.S?.id, zipFmt);
+  if (act === "copy-sel-html") return copyExport("html", ed.sel, includeShaders);
+  if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel, includeShaders);
+  if (act === "copy-page-html") return copyExport("html", null, includeShaders);
+  if (act === "copy-page-jsx") return copyExport("jsx", null, includeShaders);
+  if (act === "download-zip") return downloadZip(ed.S?.id, zipFmt, includeShaders);
 }
 export function openExportMenu(open = exportMenu.hidden) {
   if (open) openProjectMenu(false);
@@ -161,6 +161,7 @@ export function setup() {
     if (!b) return;
     if (b.dataset.cmd === "undo") return historyStep("undo");
     if (b.dataset.cmd === "redo") return historyStep("redo");
+    if (b.dataset.cmd === "shaders") return window.weft.openShaders();
     if (b.dataset.cmd === "fit") return zoomCmd("fit");
     if (b.dataset.cmd === "cmdk") return openCmdk(true);
     if (b.dataset.tool) setTool(b.dataset.tool);

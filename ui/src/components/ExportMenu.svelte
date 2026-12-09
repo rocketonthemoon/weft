@@ -10,6 +10,7 @@
   let zipFmt = $state("html");
   let pngScale = $state(2);
   let scope = $state("page");
+  let includeShaders = $state(false);
   const project = $derived(Boolean(m?.frames.scopes) && scope === "project");
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 
@@ -38,7 +39,7 @@
 
   function run(act: string) {
     weft.closeExportMenu();
-    weft.exportAction(act, zipFmt, pngScale, project ? "project" : "page");
+    weft.exportAction(act, zipFmt, pngScale, project ? "project" : "page", includeShaders);
   }
 </script>
 
@@ -80,6 +81,9 @@
     <div class="seg">
       {#each ["html", "jsx", "both"] as f (f)}<button type="button" data-exp-fmt={f} class={zipFmt === f ? "on" : ""} onclick={() => (zipFmt = f)}>{f === "both" ? "Both" : f.toUpperCase()}</button>{/each}
     </div>
+    <label class="check exp-shader-opt" title="Include standalone WebGL shader runtime in HTML exports">
+      <input type="checkbox" data-exp-shaders bind:checked={includeShaders}> Include WebGL shaders
+    </label>
     <button type="button" class="btn" data-exp="download-zip" onclick={() => run("download-zip")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>Download {m.slug}.zip</button>
   </section>
 {/if}

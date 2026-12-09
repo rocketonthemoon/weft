@@ -1104,9 +1104,14 @@ func (a *Project) LastHistoryID() *string {
 
 // ExportCode renders a node/page as standalone "jsx" or "html" under docMu.
 func (a *Project) ExportCode(format, nodeID string) (string, error) {
+	return a.ExportCodeWithOptions(format, nodeID, false)
+}
+
+// ExportCodeWithOptions renders "jsx" or "html" under docMu, optionally embedding the standalone WebGL shader runtime.
+func (a *Project) ExportCodeWithOptions(format, nodeID string, includeShaders bool) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	return a.Export.ExportCode(format, nodeID)
+	return a.Export.ExportCodeWithOptions(format, nodeID, includeShaders)
 }
 
 // OpenCommentCount returns the number of agent-visible unresolved comments.
@@ -1343,12 +1348,16 @@ func (a *Project) RenderPageHTML(id string, width *int) (string, error) {
 // from disk) without holding docMu: an export of a large project with many assets no longer stalls every
 // edit and MCP call while it zips.
 func (a *Project) ExportProjectZIP(ctx context.Context, projectID, format string) (export.ZipResult, error) {
+	return a.ExportProjectZIPWithOptions(ctx, projectID, format, false)
+}
+
+func (a *Project) ExportProjectZIPWithOptions(ctx context.Context, projectID, format string, includeShaders bool) (export.ZipResult, error) {
 	if projectID == "" {
 		if doc := a.PublishedState(); doc != nil {
 			projectID = doc.ID
 		}
 	}
-	return a.Export.ExportProjectZIP(ctx, projectID, format)
+	return a.Export.ExportProjectZIPWithOptions(ctx, projectID, format, includeShaders)
 }
 
 // AddAssetUpload stores a decoded binary asset upload and bumps AssetsRev.

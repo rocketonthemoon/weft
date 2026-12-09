@@ -15,6 +15,7 @@
   import SelectionColors from "./SelectionColors.svelte";
   import ScreenSection from "./ScreenSection.svelte";
   import TextSection from "./TextSection.svelte";
+  import ImageCard from "./ImageCard.svelte";
   import { isTextClipped } from "../../lib/cssfx.ts";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
@@ -169,14 +170,46 @@
 {#if n.tag === "img" || n.tag === "a"}
   <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>
     {#if n.tag === "img"}
-      <div class="grid2"><label class="fld wide"><span>src</span><input data-attr="src" value={n.attrs?.src || ""} placeholder="https://…"></label></div>
-      <div class="img-actions">
-        <input type="file" id="img-file" accept="image/*" hidden>
-        <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
-        <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
-      </div>
-      <div class="hint">External image URLs load on preview only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
-      <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
+      <input type="file" id="img-file" accept="image/*" hidden>
+      <input
+        class="fx-sr-input"
+        data-attr="src"
+        aria-label="Image src"
+        value={n.attrs?.src || ""}
+      >
+      <button type="button" class="fx-sr-input" data-action="fetch-image-url" tabindex="-1" aria-hidden="true">Fetch URL</button>
+      <ImageCard
+        mode="img"
+        url={String(n.attrs?.src || "")}
+        fit={String(st.objectFit || "")}
+        position={String(st.objectPosition || "center center")}
+        aspectRatio={String(st.aspectRatio || "")}
+        opacityLabel={`${opacity}%`}
+        onUrlChange={(nextUrl) => {
+          const inp = document.querySelector('#inspector [data-attr="src"]') as HTMLInputElement | null;
+          if (inp) {
+            inp.value = nextUrl;
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }}
+        onUploadFile={(file) => {
+          const fileEl = document.getElementById("img-file") as HTMLInputElement | null;
+          if (fileEl && file) {
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            fileEl.files = dt.files;
+            fileEl.dispatchEvent(new Event("change", { bubbles: true }));
+          } else {
+            fileEl?.click();
+          }
+        }}
+        onFetchUrl={() => {
+          const btn = document.querySelector('#inspector [data-action="fetch-image-url"]') as HTMLElement | null;
+          btn?.click();
+        }}
+        onChangeStyle={commitStyles}
+      />
+      <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""} placeholder="Describe image…"></label></div>
     {:else}
       <div class="grid2"><label class="fld wide"><span>href</span><input data-attr="href" value={n.attrs?.href || ""} placeholder="https://…"></label></div>
     {/if}

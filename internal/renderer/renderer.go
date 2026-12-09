@@ -1101,7 +1101,7 @@ func (r *Renderer) load(ctx context.Context, artboardID string, width, height fl
 		return err
 	}
 
-	if err := r.evaluate(ctx, `document.fonts.ready.then(() => true)`, nil); err != nil {
+	if err := r.evaluate(ctx, `document.fonts.ready.then(() => window.__weftShadersReady || true)`, nil); err != nil {
 		return err
 	}
 

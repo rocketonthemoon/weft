@@ -3469,6 +3469,80 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === grid.id)), "ergonomics artboard cleaned up");
   });
+
+  await t.test("PR C: Custom SV color picker, Image edit popover, and WebGL Shaders gallery", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const attrs = async () => (await nodeBy((n) => n.id === rectId)).attrs;
+    const patchNode = (st: Record<string, unknown>) => fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: st }) });
+
+    // 1. Custom SV Color Popover opens on swatch click and edits Hex / RGB formats.
+    await ui.evalJs(`document.querySelector('#inspector [data-section="node-fill"] .swatch input[type="color"]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop .cp-sv'))`), "custom SV color popover opens");
+    await ui.evalJs(`(() => {
+      const sel = document.querySelector('.cp-pop select[data-cp-format]');
+      sel.value = 'rgb';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop input[data-cp-rgb="r"]'))`), "RGB inputs appear");
+    await ui.evalJs(`(() => {
+      const r = document.querySelector('.cp-pop input[data-cp-rgb="r"]');
+      r.value = '255';
+      r.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(async () => /^#(ff|fe)/i.test(String((await styles()).backgroundColor || "")), "RGB edit updates layer fill");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`!document.querySelector('.cp-pop')`), "Escape closes color popover");
+
+    // 2. Visual Image card & ImageEditPopover Fit / Focal grid / Aspect preset.
+    await ui.evalJs(`document.querySelector('#inspector [data-section="node-fill"] [data-fx-mode="image"]').click(); true`);
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('#inspector .fx-img-row input[data-mono]');
+      inp.value = '/favicon.svg';
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-img-card]'))`), "visual image card visible");
+    await ui.evalJs(`document.querySelector('#inspector [data-img-card]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.img-edit-pop'))`), "ImageEditPopover opens");
+    await ui.evalJs(`document.querySelector('.img-edit-pop [data-img-fit="contain"]').click(); true`);
+    await waitFor(async () => (await styles()).backgroundSize === "contain", "Image fit set to contain");
+    await ui.evalJs(`document.querySelector('.img-edit-pop [data-img-pos="right bottom"]').click(); true`);
+    await waitFor(async () => (await styles()).backgroundPosition === "right bottom", "Focal grid updates backgroundPosition");
+    await ui.evalJs(`document.querySelector('.img-edit-pop [data-img-aspect="16 / 9"]').click(); true`);
+    await waitFor(async () => (await styles()).aspectRatio === "16 / 9", "Aspect preset sets aspectRatio");
+    await ui.key("Escape");
+
+    // Reset fill back to blue solid & clear extra image props cleanly.
+    await patchNode({ background: null, backgroundImage: null, backgroundSize: null, backgroundPosition: null, backgroundRepeat: null, aspectRatio: null, backgroundColor: "#0000ff" });
+    await waitFor(async () => (await styles()).backgroundColor === "#0000ff", "restored blue solid fill");
+
+    // 3. WebGL Shaders gallery from #rail -> apply preset -> canvas overlay -> params -> eye toggle -> export -> remove.
+    await ui.evalJs(`document.querySelector('#rail-shaders-btn').click(); true`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.shader-pop [data-shader-preset]').length === 10`), "all 10 shader presets rendered");
+    await ui.evalJs(`document.querySelector('.shader-pop [data-shader-preset="fluted-glass"]').click(); true`);
+    await waitFor(async () => String((await attrs())?.["data-weft-shader"] || "").includes("fluted-glass"), "shader persisted to attrs");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#shader-stage canvas.weft-shader-canvas'))`), "WebGL shader canvas overlay rendered on stage");
+
+    // Eye toggle hides overlay without deleting shader metadata.
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-shader="fluted-glass"] [data-fx-toggle]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.querySelector('#shader-stage canvas.weft-shader-canvas')`), "eye toggle hides shader overlay");
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-shader="fluted-glass"] [data-fx-toggle]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#shader-stage canvas.weft-shader-canvas'))`), "eye toggle restores shader overlay");
+
+    // Export parity: default HTML strips data-weft-shader; shaders=1 includes runtime script.
+    const cleanHtml = await (await fetch(`${B}/api/export?format=html&nodeId=${encodeURIComponent(rectId)}`)).text();
+    assert.ok(!cleanHtml.includes("data-weft-shader"), "default export strips internal shader attr");
+    const shaderHtml = await (await fetch(`${B}/api/export?format=html&shaders=1&nodeId=${encodeURIComponent(rectId)}`)).text();
+    assert.ok(shaderHtml.includes("__weftShadersReady"), "opt-in shader HTML export includes standalone WebGL runner");
+
+    // Remove shader from Filters section.
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-shader-remove]').click(); true`);
+    await waitFor(async () => !(await attrs())?.["data-weft-shader"], "shader removed from layer");
+    await waitFor(() => ui.evalJs(`!document.querySelector('#shader-stage canvas.weft-shader-canvas')`), "shader canvas overlay cleaned up");
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

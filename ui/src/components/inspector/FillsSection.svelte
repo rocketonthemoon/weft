@@ -8,6 +8,7 @@
   import Fld from "./Fld.svelte";
   import FxColor from "./FxColor.svelte";
   import EyeBtn from "./EyeBtn.svelte";
+  import ImageCard from "./ImageCard.svelte";
   import {
     NEW_FILL,
     convertFill,
@@ -35,7 +36,9 @@
     backgroundImage?: unknown,
     backgroundColor?: unknown,
     backgroundSize?: unknown,
+    backgroundRepeat?: unknown,
     backgroundPosition?: unknown,
+    aspectRatio?: unknown,
     backgroundClip?: unknown,
     WebkitBackgroundClip?: unknown,
     color?: unknown,
@@ -234,6 +237,12 @@
     if (!css) return;
     imageDraftIdx = null;
     set(i, { kind: "image", css });
+  }
+
+  function commitStylePatch(stylesPatch: Record<string, string | null>) {
+    if (!hiddenEl) return;
+    hiddenEl.value = JSON.stringify({ styles: stylesPatch });
+    hiddenEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   async function pickImageFile(i: number, file: File | undefined) {
@@ -476,58 +485,35 @@
         {#if isImage}
           {@const imgCss = f.kind === "image" ? f.css : ""}
           {@const imgUrl = f.kind === "image" ? extractImageUrl(f.css) : imageUrlDraft}
+          {@const fitVal = String(styles.backgroundRepeat || "") === "repeat" ? "repeat" : String(styles.backgroundSize || "cover")}
           <div class="fx-line fx-img-row">
-            <label class="fld fx-color-fld" title={imgCss || "Image URL"}>
-              <span class="swatch fx-img-swatch" class:empty={!imgCss} style={imgCss ? `background:${imgCss} center/cover` : ""}></span>
-              <input
-                aria-label="Image URL"
-                value={imgUrl}
-                placeholder="/assets/… or https://…"
-                data-mono=""
-                onchange={(e) => {
-                  e.stopPropagation();
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  if (f.kind !== "image") imageUrlDraft = val;
-                  applyImageUrl(i, val);
-                }}
-              >
-            </label>
-            <label class="btn subtle fx-img-upload" title="Upload an image file">
-              <input
-                type="file"
-                accept="image/*"
-                hidden
-                onchange={(e) => {
-                  e.stopPropagation();
-                  const el = e.currentTarget as HTMLInputElement;
-                  const file = el.files?.[0];
-                  el.value = "";
-                  void pickImageFile(i, file);
-                }}
-              >
-              {uploadingIdx === i ? "…" : "Upload"}
-            </label>
+            <ImageCard
+              mode="bg"
+              url={imgUrl}
+              fit={fitVal}
+              position={String(styles.backgroundPosition || "center center")}
+              aspectRatio={String(styles.aspectRatio || "")}
+              uploading={uploadingIdx === i}
+              onUrlChange={(val) => {
+                if (f.kind !== "image") imageUrlDraft = val;
+                applyImageUrl(i, val);
+              }}
+              onUploadFile={(file) => void pickImageFile(i, file)}
+              onChangeStyle={commitStylePatch}
+            />
+            <input
+              class="fx-sr-input"
+              aria-label="Image URL"
+              value={imgUrl}
+              data-mono=""
+              onchange={(e) => {
+                e.stopPropagation();
+                const val = (e.currentTarget as HTMLInputElement).value;
+                if (f.kind !== "image") imageUrlDraft = val;
+                applyImageUrl(i, val);
+              }}
+            >
           </div>
-          {#if f.kind === "image"}
-            <div class="grid2">
-              <label class="fld" title="Background size">
-                <span>Fit</span>
-                <select data-style="backgroundSize" aria-label="Image fit">
-                  {#each [["", "auto"], ["cover", "cover"], ["contain", "contain"], ["100% 100%", "stretch"]] as [v, lbl] (v)}
-                    <option value={v} selected={String(styles.backgroundSize || "") === v}>{lbl}</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="fld" title="Background position">
-                <span>Pos</span>
-                <select data-style="backgroundPosition" aria-label="Image position">
-                  {#each [["", "default"], ["center", "center"], ["top", "top"], ["bottom", "bottom"], ["left", "left"], ["right", "right"]] as [v, lbl] (v)}
-                    <option value={v} selected={String(styles.backgroundPosition || "") === v}>{lbl}</option>
-                  {/each}
-                </select>
-              </label>
-            </div>
-          {/if}
         {:else if f.kind === "solid"}
           <select
             class="fx-sr-select"
@@ -539,7 +525,14 @@
             {#each kinds as [k, label] (k)}<option value={k}>{label}</option>{/each}
           </select>
           <div class="fx-line">
-            <FxColor color={f.color} label="Fill color" {rootVars} onchange={(c) => set(i, { kind: "solid", color: c })} />
+            <FxColor
+              color={f.color}
+              label="Fill color"
+              {rootVars}
+              fillMode="solid"
+              onSwitchFillMode={(m) => switchMode(i, f, m === "image" ? "image" : "gradient")}
+              onchange={(c) => set(i, { kind: "solid", color: c })}
+            />
           </div>
         {:else}
           {@const stops = displayedStops(i, f)}

@@ -787,3 +787,34 @@ test("ui cssfx: hidden layer merge/split, filters, text shadows, and text fills"
     WebkitBackgroundClip: null,
   });
 });
+
+test("ui cssfx & shaders: HSV/HSL color math, page palette, and WebGL shader codec", async () => {
+  const fx = await import("../ui/src/lib/cssfx.ts");
+  const sh = await import("../ui/src/lib/shaders/presets.ts");
+
+  assert.deepEqual(fx.parseColorRgba("#3b82f6"), { r: 59, g: 130, b: 246, a: 1 });
+  assert.deepEqual(fx.parseColorRgba("hsla(217, 91%, 60%, 0.5)"), { r: 60, g: 131, b: 246, a: 0.5 });
+  const hsv = fx.rgbToHsv(59, 130, 246);
+  const backRgb = fx.hsvToRgb(hsv.h, hsv.s, hsv.v);
+  assert.ok(Math.abs(backRgb.r - 59) <= 2 && Math.abs(backRgb.g - 130) <= 2 && Math.abs(backRgb.b - 246) <= 2);
+  const hsl = fx.rgbToHsl(59, 130, 246);
+  const hslBack = fx.hslToRgb(hsl.h, hsl.s, hsl.l);
+  assert.ok(Math.abs(hslBack.r - 59) <= 3 && Math.abs(hslBack.g - 130) <= 3 && Math.abs(hslBack.b - 246) <= 3);
+  assert.equal(fx.formatRgbCss(59, 130, 246, 0.5), "rgba(59, 130, 246, 0.5)");
+  assert.equal(fx.formatHslCss(217, 91, 60, 1), "hsl(217, 91%, 60%)");
+
+  const pal = fx.collectPageColors([
+    { styles: { backgroundColor: "#112233" } },
+    { styles: { color: "#112233", borderColor: "var(--accent)" } },
+    { attrs: { fill: "#445566" } },
+  ], (v) => (v === "var(--accent)" ? "#ff0055" : v));
+  assert.deepEqual(pal, ["#112233", "#ff0055", "#445566"]);
+
+  assert.equal(sh.SHADER_PRESETS.length, 10);
+  const spec = sh.defaultShaderSpec("fluted-glass");
+  spec.params.intensity = 90;
+  const serialized = sh.formatShaderAttr(spec);
+  assert.ok(serialized);
+  assert.deepEqual(sh.parseShaderAttr(serialized), spec);
+  assert.equal(sh.parseShaderAttr('{"preset":"unknown"}'), null);
+});

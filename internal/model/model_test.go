@@ -162,6 +162,10 @@ func TestMergeAttrs(t *testing.T) {
 	if err != nil || hid["data-weft-hidden-border"] == "" {
 		t.Fatalf("expected data-weft-hidden-border to be accepted: %+v %v", hid, err)
 	}
+	sh, err := MergeAttrs(nil, map[string]any{"data-weft-shader": `{"preset":"fluted-glass"}`}, "div")
+	if err != nil || sh["data-weft-shader"] == "" {
+		t.Fatalf("expected data-weft-shader to be accepted: %+v %v", sh, err)
+	}
 }
 
 func TestLenientMergeAndNormalizeProject(t *testing.T) {

@@ -115,6 +115,7 @@ var htmlAttrs = map[string]attrRule{
 	"data-weft-hidden-shadows": {text: true, maxLen: 8192},
 	"data-weft-hidden-filters": {text: true, maxLen: 8192},
 	"data-weft-hidden-textfx":  {text: true, maxLen: 8192},
+	"data-weft-shader":         {text: true, maxLen: 8192},
 }
 
 var ariaRule = attrRule{text: true}

@@ -102,27 +102,129 @@ export function formatBorder(b: Border): string {
   return [width, b.style || "solid", b.color.trim() || "currentcolor"].join(" ");
 }
 
-/** A color as hex plus opacity for a swatch and a % field; null for var(), named colors and other forms. */
-export function colorParts(c: string): { hex: string, alpha: number } | null {
+/** Converts RGBA channels (0-255, alpha 0-1) to 6-digit lowercase hex. */
+export function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${[clamp(r), clamp(g), clamp(b)].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Converts RGB (0-255) to HSV (H: 0-360, S: 0-100, V: 0-100). */
+export function rgbToHsv(r: number, g: number, b: number): { h: number, s: number, v: number } {
+  const rn = r / 255, gn = g / 255, bn = b / 255;
+  const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+  const d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+    else h = ((rn - gn) / d + 4) * 60;
+  }
+  const s = max === 0 ? 0 : (d / max) * 100;
+  const v = max * 100;
+  return { h: Math.round(h) % 360, s: Math.round(s * 10) / 10, v: Math.round(v * 10) / 10 };
+}
+
+/** Converts HSV (H: 0-360, S: 0-100, V: 0-100) to RGB (0-255). */
+export function hsvToRgb(h: number, s: number, v: number): { r: number, g: number, b: number } {
+  const hn = ((h % 360) + 360) % 360;
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const vn = Math.max(0, Math.min(100, v)) / 100;
+  const c = vn * sn;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = vn - c;
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hn < 60) { r1 = c; g1 = x; }
+  else if (hn < 120) { r1 = x; g1 = c; }
+  else if (hn < 180) { g1 = c; b1 = x; }
+  else if (hn < 240) { g1 = x; b1 = c; }
+  else if (hn < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  return {
+    r: Math.round((r1 + m) * 255),
+    g: Math.round((g1 + m) * 255),
+    b: Math.round((b1 + m) * 255),
+  };
+}
+
+/** Converts RGB (0-255) to HSL (H: 0-360, S: 0-100, L: 0-100). */
+export function rgbToHsl(r: number, g: number, b: number): { h: number, s: number, l: number } {
+  const rn = r / 255, gn = g / 255, bn = b / 255;
+  const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+  const d = max - min;
+  const l = (max + min) / 2;
+  let h = 0, s = 0;
+  if (d > 0) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+    else h = ((rn - gn) / d + 4) * 60;
+  }
+  return { h: Math.round(h) % 360, s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+/** Converts HSL (H: 0-360, S: 0-100, L: 0-100) to RGB (0-255). */
+export function hslToRgb(h: number, s: number, l: number): { r: number, g: number, b: number } {
+  const hn = ((h % 360) + 360) % 360;
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const ln = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = ln - c / 2;
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hn < 60) { r1 = c; g1 = x; }
+  else if (hn < 120) { r1 = x; g1 = c; }
+  else if (hn < 180) { g1 = c; b1 = x; }
+  else if (hn < 240) { g1 = x; b1 = c; }
+  else if (hn < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  return {
+    r: Math.round((r1 + m) * 255),
+    g: Math.round((g1 + m) * 255),
+    b: Math.round((b1 + m) * 255),
+  };
+}
+
+/** Parses hex, rgb()/rgba(), hsl()/hsla(), or transparent into RGBA channels; null for var()/unsupported tokens. */
+export function parseColorRgba(c: string): { r: number, g: number, b: number, a: number } | null {
   const t = c.trim().toLowerCase();
+  if (!t) return null;
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
   let m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(t);
   if (m) {
     let h = m[1];
     if (h.length <= 4) h = [...h].map((x) => x + x).join("");
-    const alpha = h.length === 8 ? Math.round((parseInt(h.slice(6), 16) / 255) * 100) / 100 : 1;
-    return { hex: `#${h.slice(0, 6)}`, alpha };
+    const a = h.length === 8 ? Math.round((parseInt(h.slice(6), 16) / 255) * 100) / 100 : 1;
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a,
+    };
   }
   m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(t);
   if (m) {
-    const ch = [m[1], m[2], m[3]].map((x) => Math.max(0, Math.min(255, Math.round(Number(x)))));
-    let alpha = m[4] == null ? 1 : m[4].endsWith("%") ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
-    alpha = Math.max(0, Math.min(1, alpha));
-    return { hex: `#${ch.map((x) => x.toString(16).padStart(2, "0")).join("")}`, alpha: Math.round(alpha * 100) / 100 };
+    const clamp = (v: string) => Math.max(0, Math.min(255, Math.round(Number(v))));
+    let a = m[4] == null ? 1 : m[4].endsWith("%") ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
+    a = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+    return { r: clamp(m[1]), g: clamp(m[2]), b: clamp(m[3]), a };
+  }
+  m = /^hsla?\(\s*(-?[\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(t);
+  if (m) {
+    const rgb = hslToRgb(Number(m[1]), Number(m[2]), Number(m[3]));
+    let a = m[4] == null ? 1 : m[4].endsWith("%") ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
+    a = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+    return { ...rgb, a };
   }
   return null;
 }
 
-/** A hex color with an opacity (0–1) as CSS: the plain hex when opaque, rgba() otherwise. */
+/** A color as hex plus opacity for a swatch and a % field; null for var(), named colors and other forms. */
+export function colorParts(c: string): { hex: string, alpha: number } | null {
+  const rgba = parseColorRgba(c);
+  return rgba ? { hex: rgbToHex(rgba.r, rgba.g, rgba.b), alpha: rgba.a } : null;
+}
+
+/** Formats RGBA channels as CSS `#rrggbb` when opaque or `rgba(r, g, b, a)` when translucent. */
 export function withAlpha(hex: string, alpha: number): string {
   const h = hex.replace("#", "");
   if (!/^[0-9a-f]{6}$/i.test(h)) return hex;
@@ -130,6 +232,22 @@ export function withAlpha(hex: string, alpha: number): string {
   if (a >= 1) return `#${h.toLowerCase()}`;
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export function formatRgbCss(r: number, g: number, b: number, a = 1): string {
+  const cr = Math.max(0, Math.min(255, Math.round(r)));
+  const cg = Math.max(0, Math.min(255, Math.round(g)));
+  const cb = Math.max(0, Math.min(255, Math.round(b)));
+  const ca = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+  return ca >= 1 ? `rgb(${cr}, ${cg}, ${cb})` : `rgba(${cr}, ${cg}, ${cb}, ${ca})`;
+}
+
+export function formatHslCss(h: number, s: number, l: number, a = 1): string {
+  const ch = Math.round(((h % 360) + 360) % 360);
+  const cs = Math.max(0, Math.min(100, Math.round(s)));
+  const cl = Math.max(0, Math.min(100, Math.round(l)));
+  const ca = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+  return ca >= 1 ? `hsl(${ch}, ${cs}%, ${cl}%)` : `hsla(${ch}, ${cs}%, ${cl}%, ${ca})`;
 }
 
 // ---------------------------------------------------------------- fills
@@ -620,4 +738,42 @@ export function textFillStyles(
     WebkitBackgroundClip: "text",
     color: "transparent",
   };
+}
+
+/** Collects the most frequent resolved colors used on a page's nodes for quick color-picker swatches. */
+export function collectPageColors(
+  nodes: { styles?: Record<string, string>, attrs?: Record<string, string> }[],
+  resolveVars: (v: string) => string = (v) => v,
+  limit = 16,
+): string[] {
+  const counts = new Map<string, { value: string, count: number }>();
+  const add = (raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const t = raw.trim();
+    if (!t || t === "none" || t === "transparent" || t === "inherit" || t === "currentcolor") return;
+    const resolved = t.startsWith("var(") ? resolveVars(t) : t;
+    const rgba = parseColorRgba(resolved);
+    if (!rgba || rgba.a <= 0) return;
+    const norm = withAlpha(rgbToHex(rgba.r, rgba.g, rgba.b), rgba.a);
+    const key = norm.toLowerCase();
+    const prev = counts.get(key);
+    if (prev) prev.count += 1;
+    else counts.set(key, { value: norm, count: 1 });
+  };
+  const keys = ["color", "backgroundColor", "borderColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "textDecorationColor", "WebkitTextStrokeColor"];
+  for (const n of nodes) {
+    const st = n.styles || {};
+    for (const k of keys) add(st[k]);
+    if (st.border) {
+      const b = parseBorder(st.border);
+      if (b && b !== "none") add(b.color);
+    }
+    const at = n.attrs || {};
+    add(at.fill);
+    add(at.stroke);
+  }
+  return [...counts.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+    .map((x) => x.value);
 }

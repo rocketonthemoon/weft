@@ -14,6 +14,7 @@ import { createCanvasCssCache } from "./css-cache.ts";
 import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
 import { clearVectorOverlay } from "./vector/canvas-utils.ts";
 import { syncVectorEditFromDoc } from "./vector/edit.ts";
+import { shaderCompositor } from "../lib/shaders/runtime.ts";
 import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../lib/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
@@ -764,6 +765,13 @@ export function updateOverlay() {
   if (ed.vectorEdit) syncVectorEditFromDoc();
   else if (ed.tool === "pen" && isPenActive()) renderPenOverlay();
   else if (!ed.busy) clearVectorOverlay();
+  shaderCompositor.setHost(document.getElementById("shader-stage"));
+  shaderCompositor.sync(S.nodes, (id) => {
+    const el = elOf(id);
+    if (!el) return null;
+    const r = rectOnStage(el, stageRect);
+    return { ...r, el };
+  });
 }
 
 export const ICONS = {

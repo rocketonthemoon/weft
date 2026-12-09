@@ -23,9 +23,10 @@ func New(exp *export.Service) *Service {
 func (sv *Service) PreviewFrameHTML(ab, name, projectName string, fill bool) (string, error) {
 	empty := ""
 	body, err := sv.exp.ToHTML(export.ToHTMLOptions{
-		NodeID:   ab,
-		FontBase: &empty,
-		MarkIds:  true,
+		NodeID:         ab,
+		FontBase:       &empty,
+		MarkIds:        true,
+		IncludeShaders: true,
 	})
 	if err != nil {
 		return "", err
