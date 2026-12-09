@@ -728,3 +728,93 @@ test("ui layoutfx: resizeFlexOverrides clears flex growth/shrink and class style
     "non-flex parent needs no flex overrides",
   );
 });
+
+test("ui typography: classifies font-family and font-weight CSS tokens cleanly", async () => {
+  const ty = await import("../ui/src/lib/typography.ts");
+  const id = (v: string) => v;
+  assert.equal(ty.isFontFamilyToken("--font-display", "'Fraunces', serif", id), true);
+  assert.equal(ty.isFontFamilyToken("--heading", "'Inter', system-ui, sans-serif", id), true);
+  assert.equal(ty.isFontFamilyToken("--void", "#090a0f", id), false);
+  assert.equal(ty.isFontFamilyToken("--space-4", "16px", id), false);
+  assert.equal(ty.isFontFamilyToken("--weight-bold", "700", id), false);
+  assert.equal(ty.isFontFamilyToken("--border-style", "solid", id), false);
+
+  assert.equal(ty.isFontWeightToken("--weight-bold", "700", id), true);
+  assert.equal(ty.isFontWeightToken("--font-weight-medium", "500", id), true);
+  assert.equal(ty.isFontWeightToken("--heavy", "800", id), true);
+  assert.equal(ty.isFontWeightToken("--space-200", "200", id), false);
+  assert.equal(ty.isFontWeightToken("--font-display", "'Fraunces', serif", id), false);
+  assert.equal(ty.isFontWeightToken("--void", "#090a0f", id), false);
+
+  assert.equal(ty.parseWeightNumber("600"), 600);
+  assert.equal(ty.parseWeightNumber("bold"), 700);
+  assert.equal(ty.parseWeightNumber("normal"), 400);
+});
+
+test("ui cssfx: hidden layer merge/split, filters, text shadows, and text fills", async () => {
+  const fx = await import("../ui/src/lib/cssfx.ts");
+  const merged = fx.mergeVisibleAndHidden(["a", "c"], [{ index: 1, item: "b" }]);
+  assert.deepEqual(merged.map((m) => [m.item, m.hidden]), [["a", false], ["b", true], ["c", false]]);
+  const split = fx.splitVisibleAndHidden(merged);
+  assert.deepEqual(split.visible, ["a", "c"]);
+  assert.deepEqual(split.hidden, [{ index: 1, item: "b" }]);
+
+  const pf = fx.parseFilterProp("blur(6px) saturate(2) sepia(50%) drop-shadow(0 2px 4px #000)", "filter");
+  assert.deepEqual(pf, { entries: [{ kind: "blur", value: 6 }, { kind: "saturate", value: 200 }, { kind: "sepia", value: 50 }], extras: ["drop-shadow(0 2px 4px #000)"] });
+  assert.equal(fx.formatFilterProp(pf!.entries, pf!.extras, "filter"), "blur(6px) saturate(200%) sepia(50%) drop-shadow(0 2px 4px #000)");
+  assert.equal(fx.parseFilterProp("url(#x)", "filter"), null);
+
+  const ts = fx.parseTextShadows("0 2px 4px rgba(0, 0, 0, 0.25)");
+  assert.deepEqual(ts, [{ x: "0", y: "2px", blur: "4px", color: "rgba(0, 0, 0, 0.25)" }]);
+  assert.equal(fx.formatTextShadows(ts!), "0 2px 4px rgba(0, 0, 0, 0.25)");
+
+  assert.deepEqual(fx.parseTextFills({ color: "#111111" }), [{ kind: "solid", color: "#111111" }]);
+  const grad: import("../ui/src/lib/cssfx.ts").Fill = {
+    kind: "linear",
+    angle: 90,
+    stops: [{ color: "#ff0000", pos: 0 }, { color: "#0000ff", pos: 100 }],
+  };
+  assert.deepEqual(fx.textFillStyles([grad], {}), {
+    backgroundImage: "linear-gradient(90deg, #ff0000 0%, #0000ff 100%)",
+    backgroundClip: "text",
+    WebkitBackgroundClip: "text",
+    color: "transparent",
+  });
+  assert.deepEqual(fx.textFillStyles([{ kind: "solid", color: "#222222" }], {}, true), {
+    color: "#222222",
+    backgroundImage: null,
+    backgroundClip: null,
+    WebkitBackgroundClip: null,
+  });
+});
+
+test("ui cssfx & shaders: HSV/HSL color math, page palette, and WebGL shader codec", async () => {
+  const fx = await import("../ui/src/lib/cssfx.ts");
+  const sh = await import("../ui/src/lib/shaders/presets.ts");
+
+  assert.deepEqual(fx.parseColorRgba("#3b82f6"), { r: 59, g: 130, b: 246, a: 1 });
+  assert.deepEqual(fx.parseColorRgba("hsla(217, 91%, 60%, 0.5)"), { r: 60, g: 131, b: 246, a: 0.5 });
+  const hsv = fx.rgbToHsv(59, 130, 246);
+  const backRgb = fx.hsvToRgb(hsv.h, hsv.s, hsv.v);
+  assert.ok(Math.abs(backRgb.r - 59) <= 2 && Math.abs(backRgb.g - 130) <= 2 && Math.abs(backRgb.b - 246) <= 2);
+  const hsl = fx.rgbToHsl(59, 130, 246);
+  const hslBack = fx.hslToRgb(hsl.h, hsl.s, hsl.l);
+  assert.ok(Math.abs(hslBack.r - 59) <= 3 && Math.abs(hslBack.g - 130) <= 3 && Math.abs(hslBack.b - 246) <= 3);
+  assert.equal(fx.formatRgbCss(59, 130, 246, 0.5), "rgba(59, 130, 246, 0.5)");
+  assert.equal(fx.formatHslCss(217, 91, 60, 1), "hsl(217, 91%, 60%)");
+
+  const pal = fx.collectPageColors([
+    { styles: { backgroundColor: "#112233" } },
+    { styles: { color: "#112233", borderColor: "var(--accent)" } },
+    { attrs: { fill: "#445566" } },
+  ], (v) => (v === "var(--accent)" ? "#ff0055" : v));
+  assert.deepEqual(pal, ["#112233", "#ff0055", "#445566"]);
+
+  assert.equal(sh.SHADER_PRESETS.length, 10);
+  const spec = sh.defaultShaderSpec("fluted-glass");
+  spec.params.intensity = 90;
+  const serialized = sh.formatShaderAttr(spec);
+  assert.ok(serialized);
+  assert.deepEqual(sh.parseShaderAttr(serialized), spec);
+  assert.equal(sh.parseShaderAttr('{"preset":"unknown"}'), null);
+});

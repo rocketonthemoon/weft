@@ -1,6 +1,8 @@
 // Inspector (right panel, Design tab): the models its Svelte components render (../components/inspector)
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
+import { collectPageColors } from "../lib/cssfx.ts";
+import { SHADER_BY_ID, defaultShaderSpec, formatShaderAttr, type ShaderPresetId } from "../lib/shaders/presets.ts";
 import { store } from "../lib/storage.ts";
 import { flipScale, grows, parseScale, rotateCss, sizeMode, type ParentLayout } from "../lib/layoutfx.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
@@ -9,8 +11,8 @@ import { ed } from "./state.ts";
 import { $, SVG_TAGS, VOID_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, isArtboard, num, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
-import { classUsage, definedClassList, effectiveClassStyles, layoutSize, rootOf, setViewportOverride } from "./render.ts";
-import { duplicateSelected, removeSelected } from "./selection.ts";
+import { classUsage, definedClassList, effectiveClassStyles, layoutSize, resolveVars, rootOf, setViewportOverride } from "./render.ts";
+import { createNode, duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
@@ -166,7 +168,10 @@ export function swapVectorFillStroke(targetId = ed.sel): boolean {
   return true;
 }
 
+let rootCssAttempt = 0;
+
 async function applyRootCssText(css: string) {
+  const attempt = ++rootCssAttempt;
   // Classes missing from the new text are removed from their layers too; say so before doing it.
   let kept;
   try { kept = new Set(WeftRootCss.definedClasses(WeftRootCss.parse(css))); } catch (err) { return toast(errMsg(err), { ms: 6000 }); }
@@ -180,7 +185,7 @@ async function applyRootCssText(css: string) {
     if (owner) owner.initial = css;
   }
   renderInspector(true);
-  toast(res.changed.length ? `Root CSS updated · ${res.changed.length} change${res.changed.length === 1 ? "" : "s"}` : "Root CSS unchanged");
+  if (attempt === rootCssAttempt) toast(res.changed.length ? `Root CSS updated · ${res.changed.length} change${res.changed.length === 1 ? "" : "s"}` : "Root CSS unchanged");
 }
 
 async function makeClassFrom(id: string) {
@@ -200,10 +205,45 @@ async function makeClassFrom(id: string) {
   if (await patch(id, { classes: [...(n.classes || []), name], styles: cleared })) toast(`Created .${name}; add it to other layers to share these styles`);
 }
 
+const isInspectorPopover = (el: EventTarget | null) => el instanceof Element && Boolean(el.closest(".typo-pop, .weft-pop, .fx-pop, .shader-pop, .layout-pop"));
+
+export function projectColorContext(): { rootVars: Record<string, string>, pageColors: string[] } {
+  const S = ed.S;
+  const rootVars = rootOf().vars;
+  if (!S) return { rootVars, pageColors: [] };
+  const page = S.nodes[S.rootId];
+  const nodes = page ? subtreeOf(page.children || []) : Object.values(S.nodes);
+  return { rootVars, pageColors: collectPageColors(nodes, resolveVars) };
+}
+
+export async function applyShaderPreset(preset: ShaderPresetId) {
+  const S = ed.S;
+  if (!S) return;
+  const spec = formatShaderAttr(defaultShaderSpec(preset));
+  if (ed.sel && S.nodes[ed.sel]) {
+    await patch(ed.sel, { attrs: { "data-weft-shader": spec } });
+    toast(`Applied ${SHADER_BY_ID[preset].name} shader`);
+    return;
+  }
+  const abId = S.nodes[S.rootId]?.children[0];
+  if (abId && S.nodes[abId]) {
+    await createNode({
+      parentId: abId,
+      tag: "div",
+      name: SHADER_BY_ID[preset].name,
+      styles: { width: "240px", height: "160px", borderRadius: "12px", backgroundColor: "#1e1b4b" },
+      attrs: { "data-weft-shader": spec },
+    });
+    toast(`Added ${SHADER_BY_ID[preset].name} layer`);
+    return;
+  }
+  toast("Create an artboard first to apply a shader");
+}
+
 export function renderInspector(force = false) {
   if (!ed.S) return;
   const a = document.activeElement;
-  if (!force && a && inspector.contains(a) && !a.closest(".typo-pop") && a.matches("input:not([type=checkbox]):not([type=color]):not([type=range]), textarea, select")) { ed.inspectorDirty = true; return; }
+  if (!force && a && inspector.contains(a) && !isInspectorPopover(a) && a.matches("input:not([type=checkbox]):not([type=color]):not([type=range]), textarea, select")) { ed.inspectorDirty = true; return; }
   ed.inspectorDirty = false;
   renderRightHead();
   // Copy actions live in the context bar and the Export menu; the footer stays empty.
@@ -339,7 +379,7 @@ type FieldOwner = { id: string | null, root: string | undefined, project: string
 const fieldOwner = new WeakMap<EventTarget, FieldOwner>();
 export function inspectorFocusin(e: FocusEvent) {
   const t = e.target as HTMLInputElement | null;
-  if (!t || t.closest?.(".typo-pop")) return;
+  if (!t || isInspectorPopover(t)) return;
   fieldOwner.set(t, { id: ed.sel, root: ed.S?.rootId, project: ed.S?.id, initial: t.value ?? "" });
 }
 
@@ -398,9 +438,10 @@ export async function copyText(text: string, msg: string) {
   toast(msg);
 }
 
-export async function copyExport(format: string, nodeId: string | null) {
+export async function copyExport(format: string, nodeId: string | null, includeShaders = false) {
   const q = new URLSearchParams({ format });
   if (nodeId) q.set("nodeId", nodeId);
+  if (includeShaders) q.set("shaders", "1");
   const code = await api("GET", `/api/export?${q}`);
   if (typeof code === "string") copyText(code, format === "jsx" ? "Copied JSX" : "Copied HTML + CSS");
 }
@@ -412,7 +453,7 @@ function savedToast(savedPath: string, fallbackName: string) {
 }
 
 export const downloadZip = once(downloadZipNow);
-async function downloadZipNow(projectId = ed.S?.id, format = "html") {
+async function downloadZipNow(projectId = ed.S?.id, format = "html", includeShaders = false) {
   if (!projectId) return;
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport) {
     try {
@@ -423,7 +464,9 @@ async function downloadZipNow(projectId = ed.S?.id, format = "html") {
       return toast(errMsg(err));
     }
   }
-  await downloadFrom(`/api/export/zip?${new URLSearchParams({ projectId, format })}`, "project.zip");
+  const q = new URLSearchParams({ projectId, format });
+  if (includeShaders) q.set("shaders", "1");
+  await downloadFrom(`/api/export/zip?${q}`, "project.zip");
 }
 
 // Long exports report progress as "export" server events; only the export this tab started (its token) is shown.
@@ -518,7 +561,7 @@ async function downloadFrom(url: string, fallbackName: string) {
 // Typing in a color picker previews the color on its swatch and in the text field next to it.
 export function inspectorInput(e: Event) {
   const t = (e.target as HTMLInputElement);
-  if (t.closest?.(".typo-pop")) return;
+  if (isInspectorPopover(t)) return;
   if (t.matches('.swatch input[type="color"]')) {
     const sw = (t.closest(".swatch") as HTMLElement | null);
     const txt = ((t.closest(".fld")?.querySelector('input:not([type="color"])') ?? null) as HTMLInputElement | null);
@@ -530,7 +573,7 @@ export function inspectorInput(e: Event) {
 // A field was committed (Enter, blur, a select or checkbox change): save it to the selected layer or the page.
 export function inspectorChange(e: Event) {
   const t = (e.target as HTMLInputElement);
-  if (t === cancellingField || t.closest?.(".typo-pop")) return;
+  if (t === cancellingField || isInspectorPopover(t)) return;
   if (t.id === "font-file") return uploadFonts([...(t.files || [])]);
   if (t.id === "img-file") {
     const owner = fieldOwner.get(t);
@@ -560,6 +603,24 @@ export function inspectorChange(e: Event) {
     const add = [...new Set(t.value.split(/\s+/).map((c) => c.replace(/^\./, "")).filter((c) => c && !have.includes(c)))];
     t.value = "";
     if (add.length) patch(sel, { classes: [...have, ...add] });
+    return;
+  }
+  if (t.dataset.patch !== undefined) {
+    let body: { styles?: Record<string, unknown>, attrs?: Record<string, unknown> };
+    try { body = JSON.parse(t.value); } catch { return; }
+    if (!body || typeof body !== "object") return;
+    if (body.styles && typeof body.styles === "object") {
+      for (const [key, value] of Object.entries(body.styles)) {
+        if (!validStyleValue(key, value)) {
+          toast(`“${String(value)}” isn't a valid ${key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)} value`, { ms: 3000 });
+          return;
+        }
+      }
+    }
+    const payload: Record<string, unknown> = {};
+    if (body.styles && Object.keys(body.styles).length) payload.styles = body.styles;
+    if (body.attrs && Object.keys(body.attrs).length) payload.attrs = body.attrs;
+    if (Object.keys(payload).length) patch(sel, payload);
     return;
   }
   // An editor that sets several properties together (Fills: background-image and background-color, clearing the
@@ -718,7 +779,7 @@ export function toggleAbsolutePosition(id: string) {
 // Field keys: Ctrl/Cmd+Enter applies CSS, arrows step numbers (Shift = 10), Enter commits, Escape cancels.
 export function inspectorKeydown(e: KeyboardEvent) {
   const t = (e.target as HTMLInputElement);
-  if (t.closest?.(".typo-pop")) return;
+  if (isInspectorPopover(t)) return;
   if (e.key === "Enter" && t.id === "css-json" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
     (inspector.querySelector('[data-action="apply-css"]') as HTMLElement | null)?.click();
@@ -776,7 +837,7 @@ export function inspectorKeydown(e: KeyboardEvent) {
 // Updates held back while a field had focus are shown once focus leaves the inspector.
 export function inspectorFocusout() {
   setTimeout(() => {
-    if (ed.inspectorDirty && !inspector.contains(document.activeElement)) renderInspector(!document.querySelector(".typo-pop"));
+    if (ed.inspectorDirty && !inspector.contains(document.activeElement)) renderInspector(!document.querySelector(".typo-pop, .weft-pop, .fx-pop, .shader-pop, .layout-pop"));
   });
 }
 

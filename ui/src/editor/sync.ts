@@ -8,7 +8,7 @@ import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, cancelAppLoading, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
-import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
+import { applyShaderPreset, classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, projectColorContext, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
 import { insertPresetVectorOntoCanvas, promptTraceImageToCanvas, saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
@@ -356,6 +356,7 @@ export function setRightTab(tab: string) {
   if (design) renderInspector(true);
   if (tab === "history") renderHistory();
   ed.renderRightPanels?.();
+  updateCommentsBadge();
 }
 
 function applyDesktopSnapshot(snapshot: import("../lib/desktop.ts").DesktopSyncSnapshot, gen: number) {
@@ -542,6 +543,9 @@ export function weftBridge() {
     closeCmdk: () => openCmdk(false),
     // Inspector (inspector/*.svelte): its data and the helpers its templates use
     inspectorModel: () => inspectorModel(),
+    projectColors: () => projectColorContext(),
+    openShaders: () => window.weft.events.dispatchEvent(new Event("open-shaders")),
+    applyShaderPreset: (preset: import("../lib/shaders/presets.ts").ShaderPresetId) => applyShaderPreset(preset),
     // Selection colors (SelectionColors.svelte): change a colour across layers as one undo step; select its layers
     batchEdit: (ops: Record<string, unknown>[]) => batchEdit(ops),
     selectMany: (ids: string[]) => selectMany(ids),
@@ -555,7 +559,7 @@ export function weftBridge() {
     projectMenu: () => projectMenuModel(),
     closeProjectMenu: () => openProjectMenu(false),
     openDashboard: () => openDashboard(true),
-    downloadZip: (id: string | undefined) => downloadZip(id),
+    downloadZip: (id: string | undefined, fmt?: string, includeShaders?: boolean) => downloadZip(id, fmt, includeShaders),
     // Workspace & settings (WorkspacePicker.svelte, SettingsModal.svelte)
     isDesktop: () => isDesktop(),
     desktopState: () => desktopStateModel(),
@@ -616,7 +620,7 @@ export function weftBridge() {
     deleteComponent: (id: string) => deleteComponent(id),
     selectInstances: (id: string) => selectInstances(id),
     // Comments tab (CommentsPanel.svelte)
-    commentRows: () => commentRows(),
+    commentRows: (allPages?: boolean) => commentRows(allPages),
     openCommentThread: (id: string) => openCommentThread(id),
     get showResolvedPins() { return ed.showResolvedPins; },
     set showResolvedPins(on) { ed.showResolvedPins = Boolean(on); renderCommentPins(); },
@@ -630,7 +634,7 @@ export function weftBridge() {
     // Export menu (ExportMenu.svelte) and font suggestions (FontList.svelte)
     exportMenu: () => exportMenuModel(),
     closeExportMenu: () => openExportMenu(false),
-    exportAction: (act: string, zipFmt: string | undefined, scale?: number, scope?: string) => exportAction(act, zipFmt, scale, scope),
+    exportAction: (act: string, zipFmt: string | undefined, scale?: number, scope?: string, includeShaders?: boolean) => exportAction(act, zipFmt, scale, scope, includeShaders),
     fontFamilies: () => [...new Set([...ed.fontLib.map((f) => f.family), ...GENERIC_FONTS])],
     fontsModel: () => ({ lib: ed.fontLib, catalog: ed.fontCatalog, loading: ed.fontCatalogLoading, favs: ed.favFonts }),
     ensureFontCatalog: () => ensureFontCatalog(),

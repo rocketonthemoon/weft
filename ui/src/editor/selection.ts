@@ -7,6 +7,7 @@ import { renderInspector } from "./inspector.ts";
 import { nodePath, pickTargetNode } from "../lib/selnav.ts";
 import { cancelPenSession, finishPenSession, isPenActive } from "./vector/pen.ts";
 import { clearVectorOverlay } from "./vector/canvas-utils.ts";
+import { updateCommentsBadge } from "./comments.ts";
 
 export function setHighlights(ids: string[]) {
   const S = ed.S;
@@ -237,5 +238,6 @@ export function setTool(t: string) {
   ed.toolEpoch += 1;
   (document.querySelectorAll(".tool") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
   stage.className = `tool-${t}`;
+  updateCommentsBadge();
   updateOverlay();
 }

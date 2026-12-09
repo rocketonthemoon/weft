@@ -28,7 +28,7 @@
   const widths = previewWidths();
 </script>
 
-<Section key="node-screen" title="Screen" collapsible={false} meta={match ? match.device.name : ""} info="Device and format sizes (Chrome DevTools' devices among them). Pick one to resize this artboard, or preview it at a device's width to check its @media rules.">
+<Section key="node-screen" title="Screen" open={false} meta={match ? match.device.name : ""} info="Device and format sizes (Chrome DevTools' devices among them). Pick one to resize this artboard, or preview it at a device's width to check its @media rules.">
   <div class="screen-tools">
     <label class="fld screen-search"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" /><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg><input type="search" placeholder="Search devices" aria-label="Search devices" bind:value={query} data-screen-search></label>
     <button type="button" class="icon-btn" data-action="preset-size" data-w={h ?? ""} data-h={w ?? ""} disabled={fitH || w == null || h == null} class:on={landscape} title={landscape ? "Portrait" : "Landscape"} aria-label="Rotate screen"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="2" width="6" height="10" rx="1.2" stroke="currentColor" stroke-width="1.4" /><path d="M2.5 9.5a5.5 5.5 0 0 0 5 4.5l-1-1.2M13.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg></button>

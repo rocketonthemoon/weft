@@ -102,27 +102,129 @@ export function formatBorder(b: Border): string {
   return [width, b.style || "solid", b.color.trim() || "currentcolor"].join(" ");
 }
 
-/** A color as hex plus opacity for a swatch and a % field; null for var(), named colors and other forms. */
-export function colorParts(c: string): { hex: string, alpha: number } | null {
+/** Converts RGBA channels (0-255, alpha 0-1) to 6-digit lowercase hex. */
+export function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${[clamp(r), clamp(g), clamp(b)].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Converts RGB (0-255) to HSV (H: 0-360, S: 0-100, V: 0-100). */
+export function rgbToHsv(r: number, g: number, b: number): { h: number, s: number, v: number } {
+  const rn = r / 255, gn = g / 255, bn = b / 255;
+  const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+  const d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+    else h = ((rn - gn) / d + 4) * 60;
+  }
+  const s = max === 0 ? 0 : (d / max) * 100;
+  const v = max * 100;
+  return { h: Math.round(h) % 360, s: Math.round(s * 10) / 10, v: Math.round(v * 10) / 10 };
+}
+
+/** Converts HSV (H: 0-360, S: 0-100, V: 0-100) to RGB (0-255). */
+export function hsvToRgb(h: number, s: number, v: number): { r: number, g: number, b: number } {
+  const hn = ((h % 360) + 360) % 360;
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const vn = Math.max(0, Math.min(100, v)) / 100;
+  const c = vn * sn;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = vn - c;
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hn < 60) { r1 = c; g1 = x; }
+  else if (hn < 120) { r1 = x; g1 = c; }
+  else if (hn < 180) { g1 = c; b1 = x; }
+  else if (hn < 240) { g1 = x; b1 = c; }
+  else if (hn < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  return {
+    r: Math.round((r1 + m) * 255),
+    g: Math.round((g1 + m) * 255),
+    b: Math.round((b1 + m) * 255),
+  };
+}
+
+/** Converts RGB (0-255) to HSL (H: 0-360, S: 0-100, L: 0-100). */
+export function rgbToHsl(r: number, g: number, b: number): { h: number, s: number, l: number } {
+  const rn = r / 255, gn = g / 255, bn = b / 255;
+  const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+  const d = max - min;
+  const l = (max + min) / 2;
+  let h = 0, s = 0;
+  if (d > 0) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+    else h = ((rn - gn) / d + 4) * 60;
+  }
+  return { h: Math.round(h) % 360, s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+/** Converts HSL (H: 0-360, S: 0-100, L: 0-100) to RGB (0-255). */
+export function hslToRgb(h: number, s: number, l: number): { r: number, g: number, b: number } {
+  const hn = ((h % 360) + 360) % 360;
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const ln = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = ln - c / 2;
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hn < 60) { r1 = c; g1 = x; }
+  else if (hn < 120) { r1 = x; g1 = c; }
+  else if (hn < 180) { g1 = c; b1 = x; }
+  else if (hn < 240) { g1 = x; b1 = c; }
+  else if (hn < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  return {
+    r: Math.round((r1 + m) * 255),
+    g: Math.round((g1 + m) * 255),
+    b: Math.round((b1 + m) * 255),
+  };
+}
+
+/** Parses hex, rgb()/rgba(), hsl()/hsla(), or transparent into RGBA channels; null for var()/unsupported tokens. */
+export function parseColorRgba(c: string): { r: number, g: number, b: number, a: number } | null {
   const t = c.trim().toLowerCase();
+  if (!t) return null;
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
   let m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(t);
   if (m) {
     let h = m[1];
     if (h.length <= 4) h = [...h].map((x) => x + x).join("");
-    const alpha = h.length === 8 ? Math.round((parseInt(h.slice(6), 16) / 255) * 100) / 100 : 1;
-    return { hex: `#${h.slice(0, 6)}`, alpha };
+    const a = h.length === 8 ? Math.round((parseInt(h.slice(6), 16) / 255) * 100) / 100 : 1;
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a,
+    };
   }
   m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(t);
   if (m) {
-    const ch = [m[1], m[2], m[3]].map((x) => Math.max(0, Math.min(255, Math.round(Number(x)))));
-    let alpha = m[4] == null ? 1 : m[4].endsWith("%") ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
-    alpha = Math.max(0, Math.min(1, alpha));
-    return { hex: `#${ch.map((x) => x.toString(16).padStart(2, "0")).join("")}`, alpha: Math.round(alpha * 100) / 100 };
+    const clamp = (v: string) => Math.max(0, Math.min(255, Math.round(Number(v))));
+    let a = m[4] == null ? 1 : m[4].endsWith("%") ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
+    a = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+    return { r: clamp(m[1]), g: clamp(m[2]), b: clamp(m[3]), a };
+  }
+  m = /^hsla?\(\s*(-?[\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(t);
+  if (m) {
+    const rgb = hslToRgb(Number(m[1]), Number(m[2]), Number(m[3]));
+    let a = m[4] == null ? 1 : m[4].endsWith("%") ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
+    a = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+    return { ...rgb, a };
   }
   return null;
 }
 
-/** A hex color with an opacity (0–1) as CSS: the plain hex when opaque, rgba() otherwise. */
+/** A color as hex plus opacity for a swatch and a % field; null for var(), named colors and other forms. */
+export function colorParts(c: string): { hex: string, alpha: number } | null {
+  const rgba = parseColorRgba(c);
+  return rgba ? { hex: rgbToHex(rgba.r, rgba.g, rgba.b), alpha: rgba.a } : null;
+}
+
+/** Formats RGBA channels as CSS `#rrggbb` when opaque or `rgba(r, g, b, a)` when translucent. */
 export function withAlpha(hex: string, alpha: number): string {
   const h = hex.replace("#", "");
   if (!/^[0-9a-f]{6}$/i.test(h)) return hex;
@@ -130,6 +232,22 @@ export function withAlpha(hex: string, alpha: number): string {
   if (a >= 1) return `#${h.toLowerCase()}`;
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export function formatRgbCss(r: number, g: number, b: number, a = 1): string {
+  const cr = Math.max(0, Math.min(255, Math.round(r)));
+  const cg = Math.max(0, Math.min(255, Math.round(g)));
+  const cb = Math.max(0, Math.min(255, Math.round(b)));
+  const ca = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+  return ca >= 1 ? `rgb(${cr}, ${cg}, ${cb})` : `rgba(${cr}, ${cg}, ${cb}, ${ca})`;
+}
+
+export function formatHslCss(h: number, s: number, l: number, a = 1): string {
+  const ch = Math.round(((h % 360) + 360) % 360);
+  const cs = Math.max(0, Math.min(100, Math.round(s)));
+  const cl = Math.max(0, Math.min(100, Math.round(l)));
+  const ca = Math.round(Math.max(0, Math.min(1, a)) * 100) / 100;
+  return ca >= 1 ? `hsl(${ch}, ${cs}%, ${cl}%)` : `hsla(${ch}, ${cs}%, ${cl}%, ${ca})`;
 }
 
 // ---------------------------------------------------------------- fills
@@ -359,4 +477,307 @@ export function isColorValue(raw: string, resolve: (v: string) => string): boole
   const cssApi = (globalThis as { CSS?: { supports?: (p: string, v: string) => boolean } }).CSS;
   if (cssApi?.supports) return cssApi.supports("color", resolved);
   return /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(rgba?|hsla?|oklch|oklab|lch|lab|color)\(|transparent$|currentcolor$)/i.test(resolved);
+}
+
+// ---------------------------------------------------------------- non-destructive hidden layer helpers
+
+export type HiddenEntry<T> = { index: number, item: T };
+export type MergedItem<T> = { item: T, hidden: boolean, visIdx: number, hidIdx: number };
+
+export function parseHiddenAttr<T>(raw: unknown): HiddenEntry<T>[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((x): x is HiddenEntry<T> => Boolean(x && typeof x === "object" && typeof x.index === "number" && "item" in x));
+  } catch {
+    return [];
+  }
+}
+
+export function formatHiddenAttr<T>(list: HiddenEntry<T>[]): string | null {
+  return list.length ? JSON.stringify(list) : null;
+}
+
+/** Interleaves active (visible) items and hidden items back into their preserved visual indices. */
+export function mergeVisibleAndHidden<T>(visible: T[], hidden: HiddenEntry<T>[]): MergedItem<T>[] {
+  const bySlot = new Map<number, { item: T, hidIdx: number }[]>();
+  hidden.forEach((h, hidIdx) => {
+    const slot = Math.max(0, Math.round(h.index));
+    const bucket = bySlot.get(slot);
+    if (bucket) bucket.push({ item: h.item, hidIdx });
+    else bySlot.set(slot, [{ item: h.item, hidIdx }]);
+  });
+  const total = visible.length + hidden.length;
+  const out: MergedItem<T>[] = [];
+  let vi = 0;
+  for (let slot = 0; slot < total; slot++) {
+    const hList = bySlot.get(slot);
+    if (hList) {
+      for (const h of hList) out.push({ item: h.item, hidden: true, visIdx: -1, hidIdx: h.hidIdx });
+      bySlot.delete(slot);
+    } else if (vi < visible.length) {
+      out.push({ item: visible[vi], hidden: false, visIdx: vi, hidIdx: -1 });
+      vi++;
+    }
+  }
+  while (vi < visible.length) {
+    out.push({ item: visible[vi], hidden: false, visIdx: vi, hidIdx: -1 });
+    vi++;
+  }
+  for (const hList of [...bySlot.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])) {
+    for (const h of hList) out.push({ item: h.item, hidden: true, visIdx: -1, hidIdx: h.hidIdx });
+  }
+  return out;
+}
+
+/** Splits a merged list back into active visible items and indexed hidden entries. */
+export function splitVisibleAndHidden<T>(merged: { item: T, hidden: boolean }[]): { visible: T[], hidden: HiddenEntry<T>[] } {
+  const visible: T[] = [];
+  const hidden: HiddenEntry<T>[] = [];
+  merged.forEach((entry, index) => {
+    if (entry.hidden) hidden.push({ index, item: entry.item });
+    else visible.push(entry.item);
+  });
+  return { visible, hidden };
+}
+
+// ---------------------------------------------------------------- per-side borders
+
+export type BorderSide = "all" | "top" | "right" | "bottom" | "left";
+export const BORDER_SIDE_KEYS: Record<BorderSide, string> = {
+  all: "border",
+  top: "borderTop",
+  right: "borderRight",
+  bottom: "borderBottom",
+  left: "borderLeft",
+};
+export const BORDER_SIDES: readonly BorderSide[] = ["all", "top", "right", "bottom", "left"];
+
+// ---------------------------------------------------------------- filters (filter + backdrop-filter)
+
+export type FilterKind = "blur" | "backdrop-blur" | "brightness" | "contrast" | "saturate" | "hue-rotate" | "grayscale" | "invert" | "sepia";
+export type FilterEntry = { kind: FilterKind, value: number };
+export type FilterSpec = {
+  label: string;
+  fn: string;
+  target: "filter" | "backdropFilter";
+  unit: string;
+  min: number;
+  max: number;
+  step: number;
+  def: number;
+};
+
+export const FILTER_SPECS: Record<FilterKind, FilterSpec> = {
+  blur: { label: "Blur", fn: "blur", target: "filter", unit: "px", min: 0, max: 64, step: 1, def: 4 },
+  "backdrop-blur": { label: "Backdrop blur", fn: "blur", target: "backdropFilter", unit: "px", min: 0, max: 64, step: 1, def: 8 },
+  brightness: { label: "Brightness", fn: "brightness", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 120 },
+  contrast: { label: "Contrast", fn: "contrast", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 120 },
+  saturate: { label: "Saturate", fn: "saturate", target: "filter", unit: "%", min: 0, max: 200, step: 5, def: 150 },
+  "hue-rotate": { label: "Hue rotate", fn: "hue-rotate", target: "filter", unit: "deg", min: -180, max: 180, step: 5, def: 45 },
+  grayscale: { label: "Grayscale", fn: "grayscale", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
+  invert: { label: "Invert", fn: "invert", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
+  sepia: { label: "Sepia", fn: "sepia", target: "filter", unit: "%", min: 0, max: 100, step: 5, def: 100 },
+};
+
+export const FILTER_KINDS: readonly FilterKind[] = [
+  "blur",
+  "backdrop-blur",
+  "brightness",
+  "contrast",
+  "saturate",
+  "hue-rotate",
+  "grayscale",
+  "invert",
+  "sepia",
+];
+
+/** Parses one CSS filter/backdrop-filter string into structured FilterEntry[] + preserved extra filter functions, or null if unparseable. */
+export function parseFilterProp(
+  value: unknown,
+  target: "filter" | "backdropFilter",
+): { entries: FilterEntry[], extras: string[] } | null {
+  const v = String(value ?? "").trim();
+  if (v === "" || v === "none") return { entries: [], extras: [] };
+  const fns = splitTopLevel(v, " ");
+  if (fns.some((f) => !/^[a-z-]+\(.*\)$/i.test(f) || /^url\(/i.test(f))) return null;
+  const entries: FilterEntry[] = [];
+  const extras: string[] = [];
+  for (const fnStr of fns) {
+    const m = /^([a-z-]+)\((.*)\)$/i.exec(fnStr);
+    if (!m) return null;
+    const fnName = m[1].toLowerCase();
+    const arg = m[2].trim();
+    if (/var\(/i.test(arg)) return null;
+    if (fnName === "blur") {
+      if (arg !== "" && !LENGTH.test(arg)) return null;
+      const num = arg === "" ? 0 : Number.parseFloat(lengthCss(arg) ?? arg);
+      if (!Number.isFinite(num)) return null;
+      entries.push({ kind: target === "backdropFilter" ? "backdrop-blur" : "blur", value: Math.round(num * 100) / 100 });
+    } else if (target === "filter" && (fnName === "brightness" || fnName === "contrast" || fnName === "saturate" || fnName === "grayscale" || fnName === "invert" || fnName === "sepia")) {
+      const pct = /^(-?[\d.]+)%$/.exec(arg);
+      const dec = /^(-?[\d.]+)$/.exec(arg);
+      if (!pct && !dec) { extras.push(fnStr); continue; }
+      const val = pct ? Number(pct[1]) : Number(dec![1]) * 100;
+      if (!Number.isFinite(val)) return null;
+      entries.push({ kind: fnName, value: Math.round(val * 100) / 100 });
+    } else if (target === "filter" && fnName === "hue-rotate") {
+      const dm = /^(-?[\d.]+)(deg|turn|rad)?$/i.exec(arg);
+      if (!dm) { extras.push(fnStr); continue; }
+      const raw = Number(dm[1]);
+      if (!Number.isFinite(raw)) return null;
+      const unit = (dm[2] || "deg").toLowerCase();
+      const deg = unit === "turn" ? raw * 360 : unit === "rad" ? (raw * 180) / Math.PI : raw;
+      entries.push({ kind: "hue-rotate", value: Math.round(deg * 100) / 100 });
+    } else {
+      extras.push(fnStr);
+    }
+  }
+  return { entries, extras };
+}
+
+export function formatFilterEntry(e: FilterEntry): string {
+  const spec = FILTER_SPECS[e.kind];
+  const n = Math.round(e.value * 100) / 100;
+  return `${spec.fn}(${n}${spec.unit})`;
+}
+
+export function formatFilterProp(entries: FilterEntry[], extras: string[], target: "filter" | "backdropFilter"): string | null {
+  const parts = [
+    ...entries.filter((e) => FILTER_SPECS[e.kind].target === target).map(formatFilterEntry),
+    ...extras,
+  ];
+  return parts.length ? parts.join(" ") : null;
+}
+
+// ---------------------------------------------------------------- text shadows & text fills
+
+export type TextShadow = { x: string, y: string, blur: string, color: string };
+export const NEW_TEXT_SHADOW: TextShadow = { x: "0", y: "2px", blur: "4px", color: "rgba(0, 0, 0, 0.25)" };
+
+export function parseTextShadows(value: unknown): TextShadow[] | null {
+  const v = String(value ?? "").trim();
+  if (v === "" || v === "none") return [];
+  const list: TextShadow[] = [];
+  for (const part of splitTopLevel(v, ",")) {
+    const tokens = splitTopLevel(part, " ");
+    let splitAfterColor = false;
+    const lengths: string[] = [];
+    const rest: string[] = [];
+    for (const t of tokens) {
+      if (LENGTH.test(t)) {
+        if (rest.length && lengths.length && !splitAfterColor) return null;
+        if (rest.length) splitAfterColor = true;
+        lengths.push(t);
+      } else {
+        rest.push(t);
+      }
+    }
+    if (lengths.length < 2 || lengths.length > 3 || rest.length > 1) return null;
+    const [x, y, blur = "0"] = lengths;
+    list.push({ x, y, blur, color: rest[0] || "currentcolor" });
+  }
+  return list;
+}
+
+export function formatTextShadows(list: TextShadow[]): string {
+  return list.map((s) => [
+    lengthCss(s.x) ?? "0",
+    lengthCss(s.y) ?? "0",
+    lengthCss(s.blur) ?? "0",
+    s.color.trim() || "currentcolor",
+  ].join(" ")).join(", ");
+}
+
+export function isTextClipped(styles: { backgroundClip?: unknown, WebkitBackgroundClip?: unknown }): boolean {
+  return styles.backgroundClip === "text" || styles.WebkitBackgroundClip === "text";
+}
+
+/** Reads text paint as FillsSection fills: gradient/image when background-clip:text is active, else solid `color`. */
+export function parseTextFills(styles: {
+  color?: unknown;
+  backgroundImage?: unknown;
+  backgroundClip?: unknown;
+  WebkitBackgroundClip?: unknown;
+}): Fill[] | null {
+  if (isTextClipped(styles) && styles.backgroundImage != null && String(styles.backgroundImage).trim() !== "" && String(styles.backgroundImage).trim() !== "none") {
+    return parseFills({ backgroundImage: styles.backgroundImage });
+  }
+  const c = String(styles.color ?? "").trim();
+  if (!c || c === "inherit" || c === "transparent") return [];
+  return [{ kind: "solid", color: c }];
+}
+
+/** Compiles text fills into CSS `color` (solid) or `backgroundImage` + `backgroundClip: text` (gradient/image). */
+export function textFillStyles(
+  fills: Fill[],
+  inherited: { color?: unknown; backgroundImage?: unknown; backgroundClip?: unknown; WebkitBackgroundClip?: unknown },
+  hadClippedBg = false,
+): Record<string, string | null> {
+  const clearClip = hadClippedBg || isTextClipped(inherited);
+  if (fills.length === 0) {
+    return {
+      color: inherited.color ? "inherit" : null,
+      ...(clearClip ? {
+        backgroundImage: inherited.backgroundImage ? "none" : null,
+        backgroundClip: inherited.backgroundClip === "text" ? "border-box" : null,
+        WebkitBackgroundClip: inherited.WebkitBackgroundClip === "text" ? "border-box" : null,
+      } : {}),
+    };
+  }
+  if (fills.length === 1 && fills[0].kind === "solid") {
+    return {
+      color: fills[0].color,
+      ...(clearClip ? {
+        backgroundImage: inherited.backgroundImage ? "none" : null,
+        backgroundClip: inherited.backgroundClip === "text" ? "border-box" : null,
+        WebkitBackgroundClip: inherited.WebkitBackgroundClip === "text" ? "border-box" : null,
+      } : {}),
+    };
+  }
+  return {
+    backgroundImage: fills.map(fillLayerCss).join(", "),
+    backgroundClip: "text",
+    WebkitBackgroundClip: "text",
+    color: "transparent",
+  };
+}
+
+/** Collects the most frequent resolved colors used on a page's nodes for quick color-picker swatches. */
+export function collectPageColors(
+  nodes: { styles?: Record<string, string>, attrs?: Record<string, string> }[],
+  resolveVars: (v: string) => string = (v) => v,
+  limit = 16,
+): string[] {
+  const counts = new Map<string, { value: string, count: number }>();
+  const add = (raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const t = raw.trim();
+    if (!t || t === "none" || t === "transparent" || t === "inherit" || t === "currentcolor") return;
+    const resolved = t.startsWith("var(") ? resolveVars(t) : t;
+    const rgba = parseColorRgba(resolved);
+    if (!rgba || rgba.a <= 0) return;
+    const norm = withAlpha(rgbToHex(rgba.r, rgba.g, rgba.b), rgba.a);
+    const key = norm.toLowerCase();
+    const prev = counts.get(key);
+    if (prev) prev.count += 1;
+    else counts.set(key, { value: norm, count: 1 });
+  };
+  const keys = ["color", "backgroundColor", "borderColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "textDecorationColor", "WebkitTextStrokeColor"];
+  for (const n of nodes) {
+    const st = n.styles || {};
+    for (const k of keys) add(st[k]);
+    if (st.border) {
+      const b = parseBorder(st.border);
+      if (b && b !== "none") add(b.color);
+    }
+    const at = n.attrs || {};
+    add(at.fill);
+    add(at.stroke);
+  }
+  return [...counts.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+    .map((x) => x.value);
 }

@@ -41,32 +41,28 @@
   ];
   // Groups that fold into a menu when there isn't room; the arrange group splits into order and flip when there is.
   const FOLDS = new Set(["vector", "boolean", "arrange"]);
-  const INSERT = [
-    ["frame", "Frame", "F", "M2.5 5.5V2.5h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"],
-    ["rect", "Rectangle", "R", "M3.2 2.5h9.6a.7.7 0 01.7.7v9.6a.7.7 0 01-.7.7H3.2a.7.7 0 01-.7-.7V3.2a.7.7 0 01.7-.7z"],
-    ["ellipse", "Ellipse", "O", "M8 2.5a5.5 5.5 0 110 11 5.5 5.5 0 010-11z"],
-    ["line", "Line", "L", "M3 13L13 3"],
-    ["pen", "Pen", "P", "M3 3C6.8 3.5 9.8 5.2 11.5 8.8L8.8 11.5C5.2 9.8 3.5 6.8 3 3ZM3 3L6.8 6.8M9.2 11.9l2.7-2.7 1.2 1.2-2.7 2.7zM8.6 7.6a1 1 0 11-2 0 1 1 0 012 0z"],
-    ["pencil", "Pencil", "B", "M10.8 2.8a1.5 1.5 0 012.1 2.1L5.6 12.2l-3.1.8.8-3.1zM9.5 4.1l2.4 2.4"],
-    ["calligraphy", "Brush stroke", "Shift B", "M13 2.5L14.5 4l-6 6c-.6.6-1.4.8-2.2.7l-2.3.8.8-2.3c-.1-.8.1-1.6.7-2.2l6-6zM3.5 13c1.8 0 3-.7 3.5-1.5"],
-    ["text", "Text", "T", "M1.8 12.5L4.8 4h.4l3 8.5M2.7 10h4.6M10 8.2c.5-.6 1.2-.9 2-.9 1.2 0 1.9.7 1.9 1.9v3.3M13.9 9.9h-2.1c-1.1 0-1.9.5-1.9 1.3s.7 1.3 1.7 1.3c1 0 1.8-.5 2.3-1.2"],
-  ] as const;
+  const itemsActive = (items: Item[]) => items.some((it) => it.on(m));
+  const hasSelection = $derived(GROUPS.some((g) => itemsActive(g.items)));
 
-  // Fold when the row of every button is wider than the bar. The full width is measured while unfolded, so the bar
-  // unfolds again once it is that wide.
+  // Fold when the row of visible groups is wider than the bar.
   let row: HTMLDivElement | undefined = $state();
   let compact = $state(false);
   let fullW = 0;
   function measure() {
-    const host = row?.parentElement;
-    if (!row || !host) return;
+    const stageEl = row?.parentElement?.parentElement;
+    if (!row || !stageEl) return;
     if (!compact) fullW = row.scrollWidth;
-    const room = host.clientWidth - 24;
+    const room = stageEl.clientWidth - 48;
     if (compact !== room < fullW) { compact = room < fullW; flushSync(); }
   }
+  $effect(() => {
+    void m;
+    const id = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(id);
+  });
   onMount(() => {
     const ro = new ResizeObserver(measure);
-    if (row?.parentElement) ro.observe(row.parentElement);
+    if (row?.parentElement?.parentElement) ro.observe(row.parentElement.parentElement);
     measure();
     return () => ro.disconnect();
   });
@@ -91,7 +87,7 @@
   function closeMenu(refocus = false) {
     const id = menu?.id;
     menu = null;
-    if (refocus && id) row?.querySelector<HTMLButtonElement>(`[data-top-tool="${id === "insert" ? "insert" : `menu-${id}`}"]`)?.focus();
+    if (refocus && id) row?.querySelector<HTMLButtonElement>(`[data-top-tool="menu-${id}"]`)?.focus();
   }
   function menuKey(e: KeyboardEvent) {
     if (!menuEl) return;
@@ -159,50 +155,29 @@
   <button type="button" class="tt" data-top-tool={it.id} data-tip={it.label} data-key={it.key} aria-label={it.label} disabled={!it.on(m)} onclick={it.run}>{@render icon(it.id)}</button>
 {/snippet}
 
-<div class="tt-row" role="toolbar" aria-label="Edit tools" tabindex="-1" class:compact bind:this={row} onpointerover={tipOver} onpointerleave={hideTip} onfocusin={tipFocus} onfocusout={hideTip} onpointerdown={hideTip}>
-  <div class="tt-group">
-    <button type="button" class="tt" data-top-tool="insert" data-tip="Insert" aria-label="Insert" aria-haspopup="menu" aria-expanded={menu?.id === "insert"} onclick={(e) => openMenu("insert", e)}>{@render icon("insert")}{@render caret()}</button>
-  </div>
+<div class="tt-row" role="toolbar" aria-label="Selection tools" tabindex="-1" class:compact class:is-empty={!hasSelection} bind:this={row} onpointerover={tipOver} onpointerleave={hideTip} onfocusin={tipFocus} onfocusout={hideTip} onpointerdown={(e) => { e.stopPropagation(); hideTip(); }}>
   {#each GROUPS as g (g.id)}
     {#if compact && FOLDS.has(g.id)}
-      <div class="tt-group">
-        <button type="button" class="tt" data-top-tool="menu-{g.id}" data-tip={g.label} aria-label={g.label} aria-haspopup="menu" aria-expanded={menu?.id === g.id} disabled={!g.items.some((it) => it.on(m))} onclick={(e) => openMenu(g.id, e)}>{@render icon(g.id)}{@render caret()}</button>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items)}>
+        <button type="button" class="tt" data-top-tool="menu-{g.id}" data-tip={g.label} aria-label={g.label} aria-haspopup="menu" aria-expanded={menu?.id === g.id} disabled={!itemsActive(g.items)} onclick={(e) => openMenu(g.id, e)}>{@render icon(g.id)}{@render caret()}</button>
       </div>
     {:else if g.id === "arrange"}
-      <div class="tt-group">{#each g.items.slice(0, 2) as it (it.id)}{@render tool(it)}{/each}</div>
-      <div class="tt-group">{#each g.items.slice(2) as it (it.id)}{@render tool(it)}{/each}</div>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items.slice(0, 2))}>{#each g.items.slice(0, 2) as it (it.id)}{@render tool(it)}{/each}</div>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items.slice(2))}>{#each g.items.slice(2) as it (it.id)}{@render tool(it)}{/each}</div>
     {:else}
-      <div class="tt-group">{#each g.items as it (it.id)}{@render tool(it)}{/each}</div>
+      <div class="tt-group" class:is-inactive={!itemsActive(g.items)}>{#each g.items as it (it.id)}{@render tool(it)}{/each}</div>
     {/if}
   {/each}
 </div>
 
 {#if menu}
-  <div class="menu tt-menu" role="menu" tabindex="-1" aria-label={menu.id === "insert" ? "Insert" : GROUPS.find((g) => g.id === menu?.id)?.label} style="left:{menu.left}px;top:{menu.top}px" bind:this={menuEl} onkeydown={menuKey}>
-    {#if menu.id === "insert"}
-      {#each INSERT as [t, label, key, d] (t)}
-        <button type="button" role="menuitem" data-insert={t} class:on={weft.tool === t} onclick={() => pick(() => weft.setTool(t))}>
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          <span>{label}</span><kbd>{key}</kbd>
-        </button>
-      {/each}
-      <div class="sep"></div>
-      <button type="button" role="menuitem" data-insert="image" onclick={() => pick(() => void weft.insertImage())}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 3H3.5A1.5 1.5 0 002 4.5v7A1.5 1.5 0 003.5 13h8A1.5 1.5 0 0013 11.5V7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /><path d="M2.5 11.5l3.2-3 2.3 2.2 2-1.8 2.5 2.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /><path d="M12.5 1l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" /></svg>
-        <span>Image…</span>
+  <div class="menu tt-menu" role="menu" tabindex="-1" aria-label={GROUPS.find((g) => g.id === menu?.id)?.label} style="left:{menu.left}px;top:{menu.top}px" bind:this={menuEl} onkeydown={menuKey} onpointerdown={(e) => e.stopPropagation()}>
+    {#each GROUPS.find((g) => g.id === menu?.id)?.items || [] as it, i (it.id)}
+      {#if menu.id === "arrange" && i === 2}<div class="sep"></div>{/if}
+      <button type="button" role="menuitem" data-menu-tool={it.id} disabled={!it.on(m)} onclick={() => pick(it.run)}>
+        <span class="tt-mi">{@render icon(it.id)}</span><span>{it.label}</span>{#if it.key}<kbd>{it.key}</kbd>{/if}
       </button>
-      <button type="button" role="menuitem" data-insert="trace-svg" onclick={() => pick(() => weft.traceImageToSvg("color"))}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.7 3.5h4.3M12.5 7v4.3M4.7 12.5h6.6M3.5 4.7v6.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="3.5" cy="3.5" r="1.2" stroke="currentColor" stroke-width="1.2" /><circle cx="3.5" cy="12.5" r="1.2" stroke="currentColor" stroke-width="1.2" /><circle cx="12.5" cy="12.5" r="1.2" stroke="currentColor" stroke-width="1.2" /><path d="M12.5 1l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" /></svg>
-        <span>Trace image to SVG…</span>
-      </button>
-    {:else}
-      {#each GROUPS.find((g) => g.id === menu?.id)?.items || [] as it, i (it.id)}
-        {#if menu.id === "arrange" && i === 2}<div class="sep"></div>{/if}
-        <button type="button" role="menuitem" data-menu-tool={it.id} disabled={!it.on(m)} onclick={() => pick(it.run)}>
-          <span class="tt-mi">{@render icon(it.id)}</span><span>{it.label}</span>{#if it.key}<kbd>{it.key}</kbd>{/if}
-        </button>
-      {/each}
-    {/if}
+    {/each}
   </div>
 {/if}
 

@@ -11,10 +11,13 @@
   import FillsSection from "./FillsSection.svelte";
   import ShadowsSection from "./ShadowsSection.svelte";
   import SidesFields from "./SidesFields.svelte";
-  import BlurSection from "./BlurSection.svelte";
+  import FilterSection from "./FilterSection.svelte";
   import SelectionColors from "./SelectionColors.svelte";
   import ScreenSection from "./ScreenSection.svelte";
   import TextSection from "./TextSection.svelte";
+  import ImageCard from "./ImageCard.svelte";
+  import { isTextClipped } from "../../lib/cssfx.ts";
+  import { DEVICES, matchDevice } from "../../lib/devices.ts";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -91,7 +94,46 @@
   const lineCaps = [["butt", "Butt"], ["round", "Round"], ["square", "Square"]] as const;
   const lineJoins = [["miter", "Miter"], ["round", "Round"], ["bevel", "Bevel"]] as const;
   const fillRules = [["nonzero", "Nonzero"], ["evenodd", "Even-odd"]] as const;
+  // Paper-style Layout ▾ cascading device preset menu for artboards.
+  let presetOpen = $state(false);
+  let presetPos = $state<{ right: number; top: number }>({ right: 16, top: 88 });
+  let presetGroup = $state<string>("Phone");
+  let presetBtn = $state<HTMLButtonElement | null>(null);
+  let presetPop = $state<HTMLDivElement | null>(null);
+  const abW = $derived(ab ? Math.round(Number.parseFloat(String(st.width ?? "")) || 0) : 0);
+  const abH = $derived(ab ? Math.round(Number.parseFloat(String(st.height ?? "")) || 0) : 0);
+  const abFitH = $derived(String(st.height ?? "").trim() === "fit-content");
+  const matchedDev = $derived(abW > 0 && abH > 0 ? matchDevice(abW, abH) : null);
+  const activePresetDevices = $derived(DEVICES.find((g) => g.group === presetGroup)?.devices ?? []);
+
+  function togglePresetMenu() {
+    if (presetOpen) { presetOpen = false; return; }
+    const r = presetBtn?.getBoundingClientRect();
+    presetPos = {
+      right: Math.max(12, Math.round(window.innerWidth - (r?.right ?? window.innerWidth - 16))),
+      top: Math.round((r?.bottom ?? 84) + 6),
+    };
+    const autoGrp = DEVICES.find((g) => g.devices.some((d) => d.name === matchedDev?.device.name))?.group ?? "Phone";
+    presetGroup = autoGrp;
+    presetOpen = true;
+  }
+  function applyPreset(w: number | null, hVal: number | string) {
+    presetOpen = false;
+    const patch: Record<string, unknown> = { height: typeof hVal === "number" ? `${hVal}px` : hVal };
+    if (w != null) patch.width = `${w}px`;
+    commitStyles(patch);
+  }
+  function outsidePreset(e: PointerEvent) {
+    if (!presetOpen) return;
+    const t = e.target as Node | null;
+    if (t && !presetPop?.contains(t) && !presetBtn?.contains(t)) presetOpen = false;
+  }
+  function presetKey(e: KeyboardEvent) {
+    if (presetOpen && e.key === "Escape") { e.stopPropagation(); presetOpen = false; }
+  }
 </script>
+
+<svelte:window onpointerdown={outsidePreset} onkeydowncapture={presetKey} />
 
 {#if n.componentId}
   <Section key="node-component" collapsible={false} title={n.componentRootId ? "Part of instance" : "Instance"} info="Follows edits to its component. Detach it to edit it freely; the component and its other instances stay.">
@@ -103,20 +145,45 @@
   </Section>
 {/if}
 
-<Section key="node-layout" title={ab ? "Frame" : "Layout"} collapsible={false}>
-  <div class="grid2">
-    <Fld label="X" key="left" value={st.left} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />
-    <Fld label="Y" key="top" value={st.top} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />
-  </div>
-  <div class="grid2"><Fld label="W" key="width" value={st.width} placeholder={ph("width", "auto")} /><Fld label="H" key="height" value={st.height} placeholder={ph("height", "auto")} /></div>
+<Section key="node-layout" title={ab ? "Layout" : "Layout"} collapsible={false}>
+  {#snippet heading()}
+    {#if ab}
+      <button
+        type="button"
+        class="layout-menu-btn"
+        data-layout-presets
+        aria-haspopup="menu"
+        aria-expanded={presetOpen}
+        bind:this={presetBtn}
+        onclick={togglePresetMenu}
+        title={matchedDev ? `${matchedDev.device.name} — click for frame presets` : "Frame & device presets"}
+      >
+        <span class="sec-title">Layout</span>
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    {:else}
+      <span class="sec-title">Layout</span>
+    {/if}
+  {/snippet}
+  {#if abs || ab}
+    <div class="grid2">
+      <Fld label="X" key="left" value={st.left} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />
+      <Fld label="Y" key="top" value={st.top} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />
+    </div>
+  {/if}
   <input type="hidden" data-styles bind:this={multi}>
-  <div class="grid2 size-modes">
-    {#each ["width", "height"] as const as axis (axis)}
+  <div class="grid2 size-split">
+    {#each [["width", "W"], ["height", "H"]] as const as [axis, lbl] (axis)}
       {@const mode = modeOf(axis)}
-      <label class="fld" title={sizeTitle(axis)}><span class="size-ico" aria-hidden="true">{axis === "width" ? "↔" : "↕"}</span><select data-size={axis} aria-label={`${axis === "width" ? "Width" : "Height"} sizing`} value={mode} onchange={(e) => setMode(axis, (e.currentTarget as HTMLSelectElement).value as SizeMode)}>
-        {#if mode === "custom"}<option value="custom" disabled>Custom</option>{/if}
-        {#each sizeModes as [v, l] (v)}<option value={v}>{l}</option>{/each}
-      </select></label>
+      <div class="fld split-fld" class:inherited={st[axis] == null && fromClasses[axis] != null} title={sizeTitle(axis)}>
+        <span>{lbl}</span>
+        <input data-style={axis} aria-label={axis === "width" ? "Width" : "Height"} value={h.px(st[axis])} placeholder={ph(axis, "auto")}>
+        <span class="split-sep" aria-hidden="true"></span>
+        <select data-size={axis} aria-label={`${axis === "width" ? "Width" : "Height"} sizing`} value={mode} onchange={(e) => setMode(axis, (e.currentTarget as HTMLSelectElement).value as SizeMode)}>
+          {#if mode === "custom"}<option value="custom" disabled>Custom</option>{/if}
+          {#each sizeModes as [v, l] (v)}<option value={v}>{l}</option>{/each}
+        </select>
+      </div>
     {/each}
   </div>
   {#if !ab}
@@ -127,48 +194,118 @@
         <button type="button" data-flip="y" class:on={!!scale && scale.y < 0} aria-pressed={!!scale && scale.y < 0} disabled={!scale} title="Flip vertical · Shift+V" aria-label="Flip vertical" onclick={() => scale && commitStyles({ scale: flipScale(scale, "y") })}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 8h12" stroke="currentColor" stroke-width="1.2" stroke-dasharray="1.5 1.5" /><path d="M4 6l8-4v4zM4 10l8 4v-4z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg></button>
       </div>
     </div>
-  {/if}
-  {#if !ab}
-    <div class="grid2"><label class="fld"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select></label><button type="button" class="btn subtle" data-action="toggle-absolute" title="Toggle absolute position (Alt+P)">{abs ? "In flow" : "Absolute"} <kbd style="opacity:.6;font-size:10px;margin-left:3px">⌥P</kbd></button></div>
-    {#if !isSvg}
-      <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
-    {/if}
-    <div class="sub-h"><span>Align to parent</span></div>
-    <div class="align-bar" role="group" aria-label="Align to parent">
-      {#each alignOps as [op, title, bar, r1, r2] (op)}
-        <button type="button" class="align-btn" data-action="align-op" data-op={op} disabled={!m.canAlign} title={m.canAlign ? title : "Set Position to absolute to align"} aria-label={title}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d={bar} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-            <rect x={r1[0]} y={r1[1]} width={r1[2]} height={r1[3]} rx="0.8" fill="currentColor" />
-            <rect x={r2[0]} y={r2[1]} width={r2[2]} height={r2[3]} rx="0.8" fill="currentColor" opacity="0.65" />
-          </svg>
-        </button>
-      {/each}
+    <div class="grid2 pos-disp-row">
+      <div class="fld split-fld pos-split" title="Positioning mode (Alt+P toggles absolute)">
+        <span>Pos</span>
+        <select data-style="position" aria-label="Position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select>
+        <button type="button" class="pos-abs-btn" class:on={abs} data-action="toggle-absolute" title="Toggle absolute position (Alt+P)" aria-label="Toggle absolute position">⌥P</button>
+      </div>
+      {#if !isSvg}
+        <label class="fld" title="CSS display mode"><span>Disp</span><select data-style="display" aria-label="Display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label>
+      {/if}
     </div>
+    {#if m.canAlign || abs || m.parentLayout !== "other"}
+      <div class="sub-h"><span>Align to parent</span></div>
+      <div class="align-bar" role="group" aria-label="Align to parent">
+        {#each alignOps as [op, title, bar, r1, r2] (op)}
+          <button type="button" class="align-btn" data-action="align-op" data-op={op} disabled={!m.canAlign} title={m.canAlign ? title : "Set Position to absolute to align"} aria-label={title}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d={bar} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              <rect x={r1[0]} y={r1[1]} width={r1[2]} height={r1[3]} rx="0.8" fill="currentColor" />
+              <rect x={r2[0]} y={r2[1]} width={r2[2]} height={r2[3]} rx="0.8" fill="currentColor" opacity="0.65" />
+            </svg>
+          </button>
+        {/each}
+      </div>
+    {/if}
   {/if}
 </Section>
 
-{#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
-
-{#if texty && !n.children.length && !isSvg}
-  <Section key="node-text" collapsible={false} title="Text" info="Double-click the layer on the canvas to edit it in place">
-    <textarea class="code text" data-field="text" value={n.text}></textarea>
-  </Section>
+{#if presetOpen && ab}
+  <div class="layout-pop" bind:this={presetPop} role="menu" aria-label="Frame presets" style="right:{presetPos.right}px;top:{presetPos.top}px">
+    <button type="button" class="layout-item" onclick={() => applyPreset(null, abFitH ? (matchedDev?.device.h ?? 900) : "fit-content")}>
+      <span>{abFitH ? "Fixed height" : "Fit height"}</span>
+      <span class="layout-dim">{abFitH ? "Fixed" : "Hug"}</span>
+    </button>
+    {#if abW > 0 && abH > 0 && !abFitH}
+      <button type="button" class="layout-item" onclick={() => applyPreset(abH, abW)}>
+        <span>Rotate orientation</span>
+        <span class="layout-dim">{abH} × {abW}</span>
+      </button>
+    {/if}
+    <div class="zoom-sep"></div>
+    {#each DEVICES as g (g.group)}
+      <button
+        type="button"
+        class="layout-item"
+        class:on={presetGroup === g.group}
+        onmouseenter={() => { presetGroup = g.group; }}
+        onclick={() => { presetGroup = g.group; }}
+      >
+        <span>{g.group}</span>
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4.5 2.75L7.75 6 4.5 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    {/each}
+    <div class="layout-subpop" role="menu" aria-label={presetGroup}>
+      {#each activePresetDevices as d (d.name)}
+        {@const landscape = Boolean(matchedDev?.landscape && d.w < d.h)}
+        {@const w = landscape ? d.h : d.w}
+        {@const hVal = landscape ? d.w : d.h}
+        <button type="button" class="layout-item" class:on={matchedDev?.device.name === d.name} onclick={() => applyPreset(w, hVal)}>
+          <span>{d.name}</span>
+          <span class="layout-dim">{w} × {hVal}</span>
+        </button>
+      {/each}
+    </div>
+  </div>
 {/if}
+
 {#if texty}
-  <TextSection node={n} inherited={fromClasses} {commitStyles} />
+  <TextSection node={n} inherited={fromClasses} rootVars={m.rootCss.vars} {commitStyles} />
 {/if}
 {#if n.tag === "img" || n.tag === "a"}
   <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>
     {#if n.tag === "img"}
-      <div class="grid2"><label class="fld wide"><span>src</span><input data-attr="src" value={n.attrs?.src || ""} placeholder="https://…"></label></div>
-      <div class="img-actions">
-        <input type="file" id="img-file" accept="image/*" hidden>
-        <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
-        <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
-      </div>
-      <div class="hint">External image URLs load on preview only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
-      <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
+      <input type="file" id="img-file" accept="image/*" hidden>
+      <input
+        class="fx-sr-input"
+        data-attr="src"
+        aria-label="Image src"
+        value={n.attrs?.src || ""}
+      >
+      <button type="button" class="fx-sr-input" data-action="fetch-image-url" tabindex="-1" aria-hidden="true">Fetch URL</button>
+      <ImageCard
+        mode="img"
+        url={String(n.attrs?.src || "")}
+        fit={String(st.objectFit || "")}
+        position={String(st.objectPosition || "center center")}
+        aspectRatio={String(st.aspectRatio || "")}
+        opacityLabel={`${opacity}%`}
+        onUrlChange={(nextUrl) => {
+          const inp = document.querySelector('#inspector [data-attr="src"]') as HTMLInputElement | null;
+          if (inp) {
+            inp.value = nextUrl;
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }}
+        onUploadFile={(file) => {
+          const fileEl = document.getElementById("img-file") as HTMLInputElement | null;
+          if (fileEl && file) {
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            fileEl.files = dt.files;
+            fileEl.dispatchEvent(new Event("change", { bubbles: true }));
+          } else {
+            fileEl?.click();
+          }
+        }}
+        onFetchUrl={() => {
+          const btn = document.querySelector('#inspector [data-action="fetch-image-url"]') as HTMLElement | null;
+          btn?.click();
+        }}
+        onChangeStyle={commitStyles}
+      />
+      <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""} placeholder="Describe image…"></label></div>
     {:else}
       <div class="grid2"><label class="fld wide"><span>href</span><input data-attr="href" value={n.attrs?.href || ""} placeholder="https://…"></label></div>
     {/if}
@@ -300,7 +437,9 @@
     {/if}
   </Section>
 {:else if !isSvg}
-  <Section key="node-flex" title="Auto layout" collapsible={false}>
+  {@const boxStyles = texty && isTextClipped(eff) ? { ...st, background: undefined, backgroundImage: undefined } : st}
+  {@const boxInherited = texty && isTextClipped(eff) ? { ...fromClasses, background: undefined, backgroundImage: undefined } : fromClasses}
+  <Section key="node-flex" title="Auto layout" collapsible={false} empty={!flex}>
     {#snippet actions()}
       {#if flex}<button class="icon-btn" data-action="unflex" title="Remove auto layout (flex)" aria-label="Remove flex"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>{:else}<button class="icon-btn" data-action="flex" title="Add auto layout (flex) · Shift+A" aria-label="Add flex"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>{/if}
     {/snippet}
@@ -315,20 +454,31 @@
       <SidesFields kind="padding" styles={st} inherited={fromClasses} commit={commitStyles} />
       <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
     {/if}
-    <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
   </Section>
 
-  <FillsSection styles={st} inherited={fromClasses} rootVars={m.rootCss.vars} />
+  <FillsSection styles={boxStyles} inherited={boxInherited} attrs={n.attrs || {}} rootVars={m.rootCss.vars} title={texty ? "Background" : "Fill"} />
 
   <Section key="node-appearance" collapsible={false} title="Appearance">
     <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>
     <SidesFields kind="borderRadius" styles={st} inherited={fromClasses} commit={commitStyles} />
+    <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
   </Section>
 
-  <BorderSection value={st.border} inherited={fromClasses.border} />
-  <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} />
-  <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} inner />
-  <BlurSection styles={st} inherited={fromClasses} commit={commitStyles} />
+  <BorderSection styles={st} inherited={fromClasses} attrs={n.attrs || {}} rootVars={m.rootCss.vars} />
+  <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} attrs={n.attrs || {}} rootVars={m.rootCss.vars} />
+  <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} attrs={n.attrs || {}} rootVars={m.rootCss.vars} inner />
+  <FilterSection styles={st} inherited={fromClasses} attrs={n.attrs || {}} />
+
+  <Section key="node-other-styles" title="Other styles" open={false} info="Flex-shrink and min-size helpers (min-width: 0px lets flex items shrink below content width)">
+    <div class="grid2">
+      <Fld label="Min W" key="minWidth" value={st.minWidth} placeholder={ph("minWidth", "auto")} />
+      <Fld label="Min H" key="minHeight" value={st.minHeight} placeholder={ph("minHeight", "auto")} />
+    </div>
+    <div class="grid2">
+      <label class="check"><input type="checkbox" checked={st.minWidth === "0" || st.minWidth === "0px"} onchange={(e) => commitStyles({ minWidth: (e.currentTarget as HTMLInputElement).checked ? "0px" : null })}> min-w: 0px</label>
+      <label class="check"><input type="checkbox" checked={st.minHeight === "0" || st.minHeight === "0px"} onchange={(e) => commitStyles({ minHeight: (e.currentTarget as HTMLInputElement).checked ? "0px" : null })}> min-h: 0px</label>
+    </div>
+  </Section>
 {/if}
 
 <SelectionColors layers={m.subtree} />
@@ -346,6 +496,8 @@
     <div class="hint">None yet. Use + to make one from this layer's styles.</div>
   {/if}
 </Section>
+
+{#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
 
 <Section key="node-layer" title="Layer" open={false}>
   <div class="grid2"><label class="fld wide"><span>Name</span><input data-field="name" value={n.name}></label></div>

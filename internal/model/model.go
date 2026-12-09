@@ -93,22 +93,29 @@ var (
 type attrRule struct {
 	url    bool
 	text   bool
+	maxLen int
 	re     *regexp.Regexp
 	tags   []string
 	values []string
 }
 
 var htmlAttrs = map[string]attrRule{
-	"src":      {url: true},
-	"href":     {url: true},
-	"alt":      {},
-	"title":    {text: true},
-	"role":     {re: reTokenList},
-	"type":     {tags: []string{"button"}, values: []string{"button", "submit", "reset"}},
-	"target":     {tags: []string{"a"}, values: []string{"_blank", "_self"}},
-	"rel":        {tags: []string{"a"}, re: reTokenList},
-	"tabindex":   {re: reTabIndex},
-	"data-paint": {tags: []string{"img"}, values: []string{"1"}},
+	"src":                      {url: true},
+	"href":                     {url: true},
+	"alt":                      {},
+	"title":                    {text: true},
+	"role":                     {re: reTokenList},
+	"type":                     {tags: []string{"button"}, values: []string{"button", "submit", "reset"}},
+	"target":                   {tags: []string{"a"}, values: []string{"_blank", "_self"}},
+	"rel":                      {tags: []string{"a"}, re: reTokenList},
+	"tabindex":                 {re: reTabIndex},
+	"data-paint":               {tags: []string{"img"}, values: []string{"1"}},
+	"data-weft-hidden-fills":   {text: true, maxLen: 8192},
+	"data-weft-hidden-border":  {text: true, maxLen: 8192},
+	"data-weft-hidden-shadows": {text: true, maxLen: 8192},
+	"data-weft-hidden-filters": {text: true, maxLen: 8192},
+	"data-weft-hidden-textfx":  {text: true, maxLen: 8192},
+	"data-weft-shader":         {text: true, maxLen: 8192},
 }
 
 var ariaRule = attrRule{text: true}
@@ -346,8 +353,12 @@ func MergeAttrsOrdered(base types.StyleMap, baseOrder []string, patch map[string
 		if rule.text && reUnsafeText.MatchString(v) {
 			return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s (plain text only, no < > or control characters)", key))
 		}
-		if rule.text && len(v) > MaxTextAttr {
-			return nil, nil, NewHttpError(400, fmt.Sprintf("%s is too long (max %d characters)", key, MaxTextAttr))
+		maxLen := rule.maxLen
+		if maxLen == 0 {
+			maxLen = MaxTextAttr
+		}
+		if rule.text && len(v) > maxLen {
+			return nil, nil, NewHttpError(400, fmt.Sprintf("%s is too long (max %d characters)", key, maxLen))
 		}
 		out[key] = v
 	}

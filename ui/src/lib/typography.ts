@@ -1,4 +1,5 @@
 // Rich typography helpers for Paper-inspired Font, Styles/Variable, Formatting, and OpenType Features popovers.
+import { isColorValue } from "./cssfx.ts";
 import type { Font, FontAxis, FontFeature, GoogleCatalogEntry, SystemFontEntry } from "./types.ts";
 
 export const WEIGHT_NAMES: Record<number, string> = {
@@ -290,4 +291,53 @@ export function truncationStyles(lines: number | null, inherited: Record<string,
     overflow: "hidden",
     textOverflow: "ellipsis",
   };
+}
+
+export function parseWeightNumber(raw: unknown, fallback = 400): number {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (s === "normal") return 400;
+  if (s === "bold") return 700;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
+}
+
+const NON_FONT_TOKEN_NAME = /^--(?:(?:font-)?weight|font-size|font-style|line-height|letter-spacing|space|spacing|radius|radii|gap|padding|margin|size|width|height|border|shadow|z|opacity|duration|ease|transition)(?:[-_]|$)/i;
+const CSS_LENGTH_OR_NUM = /^-?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|pt|pc|deg|rad|turn|s|ms)?$/i;
+const CSS_KEYWORDS = new Set([
+  "none", "auto", "initial", "inherit", "unset", "normal", "bold", "bolder", "lighter", "italic", "oblique",
+  "solid", "dashed", "dotted", "double", "hidden", "visible", "scroll", "clip", "ellipsis", "nowrap", "wrap",
+  "balance", "pretty", "flex", "inline-flex", "grid", "block", "inline", "inline-block", "absolute", "relative",
+  "static", "fixed", "sticky", "center", "left", "right", "justify", "start", "end", "pointer", "default",
+  "cover", "contain", "repeat", "no-repeat", "ease", "ease-in", "ease-out", "ease-in-out", "linear",
+]);
+
+/** Whether a `:root` CSS variable looks like a font-family token for the Typography Fonts -> Tokens tab. */
+export function isFontFamilyToken(name: string, raw: string, resolve: (v: string) => string): boolean {
+  const resolved = resolve(raw).trim();
+  if (!resolved || /^var\(/i.test(resolved)) return false;
+  if (NON_FONT_TOKEN_NAME.test(name)) return false;
+  if (isColorValue(raw, resolve)) return false;
+  if (CSS_LENGTH_OR_NUM.test(resolved)) return false;
+  if (/^(?:calc|clamp|min|max|url|image-set|linear-gradient|radial-gradient|conic-gradient|cubic-bezier|steps)\(/i.test(resolved)) return false;
+  if (/^--.*font/i.test(name)) return true;
+  if (resolved.includes(",") || /['"]/.test(resolved)) return true;
+  if (/^(?:sans-serif|serif|monospace|system-ui|ui-sans-serif|ui-serif|ui-monospace|cursive|fantasy)$/i.test(resolved)) return true;
+  if (CSS_KEYWORDS.has(resolved.toLowerCase())) return false;
+  return /^[A-Za-z][A-Za-z0-9\s,'"-]*$/.test(resolved);
+}
+
+/** Whether a `:root` CSS variable looks like a font-weight / numeric typography token for Styles -> Tokens. */
+export function isFontWeightToken(name: string, raw: string, resolve: (v: string) => string): boolean {
+  const resolved = resolve(raw).trim();
+  if (!resolved || /^var\(/i.test(resolved)) return false;
+  if (/^--(?:font-)?weight(?:[-_]|$)/i.test(name)) {
+    const n = Number(resolved);
+    return (Number.isFinite(n) && n >= 1 && n <= 1000) || /^(?:normal|bold|lighter|bolder)$/i.test(resolved);
+  }
+  if (/^\d+(?:\.\d+)?$/.test(resolved)) {
+    if (/^--(?:z|delay|duration|ms|width|height|max|min|radius|space|opacity|size)(?:[-_]|$)/i.test(name)) return false;
+    const n = Number(resolved);
+    return n >= 100 && n <= 950;
+  }
+  return false;
 }

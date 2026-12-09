@@ -291,7 +291,8 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
       favicon: document.querySelector('link[rel="icon"]')?.getAttribute("href"),
       stage: cs.getPropertyValue("--stage").trim(),
       hasFavicon: Boolean(document.querySelector('link[rel="icon"]')),
-      hudVisible: getComputedStyle(document.getElementById("stage-hud")).display !== "none"
+      hudRetired: !document.getElementById("stage-hud"),
+      zoomVisible: getComputedStyle(document.getElementById("zoom-btn")).display !== "none"
     };
   })()`);
   assert.equal(theme.panel, "#1b1b1f");
@@ -301,7 +302,8 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.equal(theme.favicon, "/favicon.svg");
   assert.equal(theme.stage, "#141417");
   assert.equal(theme.hasFavicon, true);
-  assert.equal(theme.hudVisible, true);
+  assert.equal(theme.hudRetired, true);
+  assert.equal(theme.zoomVisible, true);
 
   // 2. Command Palette (⌘K): finds Deep Target Label beyond index 240 with breadcrumb & selects it
   await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", modifiers: 2 });
@@ -407,7 +409,6 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   await sleep(60);
   assert.deepEqual(await cdp.evalJs(`({
     hidden: document.getElementById("app").classList.contains("ui-hidden"),
-    hudDisplay: getComputedStyle(document.getElementById("stage-hud")).display,
     railShown: document.getElementById("rail").getBoundingClientRect().width > 30 && getComputedStyle(document.getElementById("rail")).flexDirection === "column",
     hasHudHideBtn: Boolean(document.getElementById("hud-hide-ui")),
     collapsedPillDisplay: getComputedStyle(document.getElementById("collapsed-ui")).display,
@@ -417,7 +418,6 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     showUiVisible: getComputedStyle(document.getElementById("show-ui")).display !== "none"
   })`), {
     hidden: true,
-    hudDisplay: "flex",
     railShown: true,
     hasHudHideBtn: false,
     collapsedPillDisplay: "flex",
@@ -448,17 +448,17 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     await sleep(120);
     const box = await cdp.evalJs(`(() => {
       const s = document.getElementById("stage").getBoundingClientRect();
-      const hud = document.getElementById("stage-hud").getBoundingClientRect();
+      const zoom = document.getElementById("zoom-btn").getBoundingClientRect();
       const bar = document.getElementById("topbar").getBoundingClientRect();
       const tools = document.getElementById("rail").getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        hudInside: hud.left >= s.left - 1 && hud.right <= s.right + 1,
+        zoomInside: zoom.left >= bar.left - 1 && zoom.right <= bar.right + 1 && s.height > 400,
         toolsInside: tools.left >= bar.left - 1 && tools.right <= bar.right + 1
       };
     })()`);
     assert.equal(box.overflow, false, `Horizontal overflow at ${w}x${h}`);
-    assert.equal(box.hudInside, true, `HUD clipped at ${w}x${h}`);
+    assert.equal(box.zoomInside, true, `Zoom button clipped at ${w}x${h}`);
     assert.equal(box.toolsInside, true, `Toolbar clipped at ${w}x${h}`);
   }
 

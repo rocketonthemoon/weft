@@ -7,6 +7,8 @@
   import Section from "./Section.svelte";
   import Fld from "./Fld.svelte";
   import FxColor from "./FxColor.svelte";
+  import EyeBtn from "./EyeBtn.svelte";
+  import ImageCard from "./ImageCard.svelte";
   import {
     NEW_FILL,
     convertFill,
@@ -14,10 +16,17 @@
     extractImageUrl,
     fillLayerCss,
     fillStyles,
+    formatHiddenAttr,
     formatImageCss,
     interpolateStopColor,
+    isTextClipped,
+    mergeVisibleAndHidden,
     parseFills,
+    parseHiddenAttr,
+    parseTextFills,
     reverseStops,
+    splitVisibleAndHidden,
+    textFillStyles,
     type Fill,
     type Stop,
   } from "../../lib/cssfx.ts";
@@ -27,22 +36,58 @@
     backgroundImage?: unknown,
     backgroundColor?: unknown,
     backgroundSize?: unknown,
+    backgroundRepeat?: unknown,
     backgroundPosition?: unknown,
+    aspectRatio?: unknown,
+    backgroundClip?: unknown,
+    WebkitBackgroundClip?: unknown,
+    color?: unknown,
   };
   let {
     styles,
     inherited,
+    attrs = {},
     rootVars = {},
+    mode = "box",
+    title = "Fill",
   }: {
     styles: Styles,
     inherited: Styles,
+    attrs?: Record<string, string>,
     rootVars?: Record<string, string>,
+    mode?: "box" | "text",
+    title?: string,
   } = $props();
 
-  const has = (s: Styles) => [s.background, s.backgroundImage, s.backgroundColor].some((v) => v != null && String(v).trim() !== "");
-  const own = $derived(has(styles));
-  const classHas = $derived(has(inherited));
-  const fills = $derived(parseFills(own ? styles : inherited));
+  const hasBox = (s: Styles) => [s.background, s.backgroundImage, s.backgroundColor].some((v) => v != null && String(v).trim() !== "");
+  const hasText = (s: Styles) =>
+    (s.color != null && String(s.color).trim() !== "") ||
+    (isTextClipped(s) && s.backgroundImage != null && String(s.backgroundImage).trim() !== "");
+  const own = $derived(mode === "text" ? hasText(styles) : hasBox(styles));
+  const classHas = $derived(mode === "text" ? hasText(inherited) : hasBox(inherited));
+  const fills = $derived(
+    mode === "text"
+      ? parseTextFills(own ? styles : inherited)
+      : parseFills(own ? styles : inherited),
+  );
+  const hiddenAttrKey = $derived(mode === "text" ? "data-weft-hidden-textfx" : "data-weft-hidden-fills");
+  const rawTextFxAttr = $derived.by(() => {
+    if (mode !== "text") return null;
+    try {
+      const obj = JSON.parse(attrs["data-weft-hidden-textfx"] || "{}");
+      return obj && typeof obj === "object" ? (obj as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const hiddenFills = $derived.by(() => {
+    if (mode === "text") {
+      const arr = rawTextFxAttr?.fills;
+      return Array.isArray(arr) ? parseHiddenAttr<Fill>(JSON.stringify(arr)) : [];
+    }
+    return parseHiddenAttr<Fill>(attrs["data-weft-hidden-fills"]);
+  });
+  const merged = $derived(fills !== null ? mergeVisibleAndHidden(fills, hiddenFills) : []);
   const kinds = [["linear", "Linear"], ["radial", "Radial"], ["solid", "Solid"]] as const;
   const quickAngles = [
     [0, "↑"],
@@ -55,7 +100,7 @@
     [315, "↖"],
   ] as const;
 
-  let hidden = $state<HTMLInputElement | null>(null);
+  let hiddenEl = $state<HTMLInputElement | null>(null);
   let imageDraftIdx = $state<number | null>(null);
   let imageUrlDraft = $state("");
   let uploadingIdx = $state<number | null>(null);
@@ -88,28 +133,53 @@
     };
   });
 
-  function commit(list: Fill[]) {
-    if (!hidden) return;
-    hidden.value = JSON.stringify(fillStyles(list, classHas));
-    hidden.dispatchEvent(new Event("change", { bubbles: true }));
+  function commitMerged(nextMerged: { item: Fill, hidden: boolean }[]) {
+    if (!hiddenEl) return;
+    const { visible, hidden } = splitVisibleAndHidden(nextMerged);
+    const nextStyles = mode === "text"
+      ? textFillStyles(visible, inherited, isTextClipped(styles))
+      : fillStyles(visible, classHas);
+    const attrsPatch: Record<string, unknown> = {};
+    if (mode === "text") {
+      const nextObj: Record<string, unknown> = { ...(rawTextFxAttr || {}) };
+      if (hidden.length) nextObj.fills = hidden;
+      else delete nextObj.fills;
+      const nextStr = Object.keys(nextObj).length ? JSON.stringify(nextObj) : null;
+      if ((nextStr ?? null) !== (attrs[hiddenAttrKey] ?? null)) {
+        attrsPatch[hiddenAttrKey] = nextStr;
+      }
+    } else {
+      const nextStr = formatHiddenAttr(hidden);
+      if ((nextStr ?? null) !== (attrs[hiddenAttrKey] ?? null)) {
+        attrsPatch[hiddenAttrKey] = nextStr;
+      }
+    }
+    hiddenEl.value = JSON.stringify({
+      styles: nextStyles,
+      ...(Object.keys(attrsPatch).length ? { attrs: attrsPatch } : {}),
+    });
+    hiddenEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  const all = () => fills || [];
-  const set = (i: number, f: Fill) => commit(all().map((x, j) => (j === i ? f : x)));
+  const set = (i: number, f: Fill) => commitMerged(merged.map((m, j) => (j === i ? { item: f, hidden: m.hidden } : { item: m.item, hidden: m.hidden })));
   const add = () => {
     imageDraftIdx = null;
-    commit([{ ...NEW_FILL }, ...all()]);
+    const baseFill: Fill = mode === "text" ? { kind: "solid", color: "#111111" } : { ...NEW_FILL };
+    commitMerged([{ item: baseFill, hidden: false }, ...merged.map(({ item, hidden }) => ({ item, hidden }))]);
   };
   const remove = (i: number) => {
     if (imageDraftIdx === i) imageDraftIdx = null;
-    commit(all().filter((_, j) => j !== i));
+    commitMerged(merged.filter((_, j) => j !== i).map(({ item, hidden }) => ({ item, hidden })));
+  };
+  const toggleVisibility = (i: number) => {
+    commitMerged(merged.map((m, j) => (j === i ? { item: m.item, hidden: !m.hidden } : { item: m.item, hidden: m.hidden })));
   };
   const move = (i: number, by: number) => {
-    const list = [...all()];
+    const list = merged.map(({ item, hidden }) => ({ item, hidden }));
     const j = i + by;
     if (j < 0 || j >= list.length) return;
     [list[i], list[j]] = [list[j], list[i]];
-    commit(list);
+    commitMerged(list);
   };
   const setStops = (i: number, f: Fill, stops: Stop[]) => {
     if (f.kind === "linear" || f.kind === "radial") set(i, { ...f, stops });
@@ -167,6 +237,12 @@
     if (!css) return;
     imageDraftIdx = null;
     set(i, { kind: "image", css });
+  }
+
+  function commitStylePatch(stylesPatch: Record<string, string | null>) {
+    if (!hiddenEl) return;
+    hiddenEl.value = JSON.stringify({ styles: stylesPatch });
+    hiddenEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   async function pickImageFile(i: number, file: File | undefined) {
@@ -288,30 +364,53 @@
 </script>
 
 {#if fills === null}
-  <Section key="node-fill" title="Fill" collapsible={false} info="This background uses CSS the fields can't show (sizes, positions or repeats), so it is edited as text">
-    <div class="grid2"><Fld label="CSS" key="background" value={styles.background ?? styles.backgroundImage} placeholder={String(inherited.background ?? inherited.backgroundImage ?? "none")} mono wide /></div>
-  </Section>
+  {#if mode === "text"}
+    <div class="typo-sub" data-typo-sub="fill">
+      <div class="sub-h"><span>Fill</span></div>
+      <div class="grid2"><Fld label="CSS" key="backgroundImage" value={styles.backgroundImage} placeholder={String(inherited.backgroundImage ?? "none")} mono wide /></div>
+    </div>
+  {:else}
+    <Section key="node-fill" {title} collapsible={false} info="This background uses CSS the fields can't show (sizes, positions or repeats), so it is edited as text">
+      <div class="grid2"><Fld label="CSS" key="background" value={styles.background ?? styles.backgroundImage} placeholder={String(inherited.background ?? inherited.backgroundImage ?? "none")} mono wide /></div>
+    </Section>
+  {/if}
+{:else if mode === "text"}
+  <div class="typo-sub" data-typo-sub="fill" data-fx-text-fill>
+    <div class="sub-h">
+      <span>Fill</span>
+      {#if merged.length === 0}
+        <button type="button" class="icon-btn" data-fx-add="text-fill" title="Add text fill" aria-label="Add text fill" onclick={add}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+        </button>
+      {/if}
+    </div>
+    {@render fillRows()}
+  </div>
 {:else}
-  <Section key="node-fill" title="Fill" collapsible={false} meta={!own && fills.length ? "from class" : ""}>
+  <Section key="node-fill" {title} collapsible={false} empty={merged.length === 0} meta={!own && merged.some((m) => !m.hidden) ? "from class" : ""}>
     {#snippet actions()}
       <button type="button" class="icon-btn" data-fx-add="fill" title="Add a fill" aria-label="Add fill" onclick={add}>
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
       </button>
     {/snippet}
-    <input type="hidden" data-styles bind:this={hidden}>
-    {#each fills as f, i (i)}
+    {@render fillRows()}
+  </Section>
+{/if}
+{#snippet fillRows()}
+    <input type="hidden" data-patch bind:this={hiddenEl}>
+    {#each merged as { item: f, hidden }, i (i)}
       {@const isImage = f.kind === "image" || imageDraftIdx === i}
-      {@const mode = isImage ? "image" : f.kind === "solid" ? "solid" : "gradient"}
-      <div class="fx-item" class:inherited={!own} data-fx-fill={i} data-kind={isImage ? "image" : f.kind}>
+      {@const fillMode = isImage ? "image" : f.kind === "solid" ? "solid" : "gradient"}
+      <div class="fx-item" class:inherited={!own && !hidden} class:is-hidden={hidden} data-fx-fill={i} data-kind={isImage ? "image" : f.kind}>
         <div class="fx-line fx-fill-head">
           <div class="fx-mode-seg" role="group" aria-label="Fill mode">
             <button
               type="button"
-              class:on={mode === "solid"}
+              class:on={fillMode === "solid"}
               data-fx-mode="solid"
               title="Solid fill"
               aria-label="Solid fill"
-              aria-pressed={mode === "solid"}
+              aria-pressed={fillMode === "solid"}
               onclick={() => switchMode(i, f, "solid")}
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -320,30 +419,30 @@
             </button>
             <button
               type="button"
-              class:on={mode === "gradient"}
+              class:on={fillMode === "gradient"}
               data-fx-mode="gradient"
               title="Gradient fill"
               aria-label="Gradient fill"
-              aria-pressed={mode === "gradient"}
+              aria-pressed={fillMode === "gradient"}
               onclick={() => switchMode(i, f, "gradient")}
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <defs>
-                  <linearGradient id={`fx-ico-grad-${i}`} x1="2.5" y1="2.5" x2="13.5" y2="13.5" gradientUnits="userSpaceOnUse">
+                  <linearGradient id={`fx-ico-grad-${mode}-${i}`} x1="2.5" y1="2.5" x2="13.5" y2="13.5" gradientUnits="userSpaceOnUse">
                     <stop offset="0%" stop-color="currentColor" stop-opacity="0.72" />
                     <stop offset="100%" stop-color="currentColor" stop-opacity="0.06" />
                   </linearGradient>
                 </defs>
-                <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" fill={`url(#fx-ico-grad-${i})`} stroke="currentColor" stroke-width="1.35" />
+                <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" fill={`url(#fx-ico-grad-${mode}-${i})`} stroke="currentColor" stroke-width="1.35" />
               </svg>
             </button>
             <button
               type="button"
-              class:on={mode === "image"}
+              class:on={fillMode === "image"}
               data-fx-mode="image"
               title="Image fill"
               aria-label="Image fill"
-              aria-pressed={mode === "image"}
+              aria-pressed={fillMode === "image"}
               onclick={() => switchMode(i, f, "image")}
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -370,12 +469,13 @@
                 </svg>
               </button>
             {/if}
-            {#if fills.length > 1}
+            {#if merged.length > 1}
               <span class="fx-order">
                 <button type="button" class="icon-btn" title="Move up" aria-label="Move fill up" disabled={i === 0} onclick={() => move(i, -1)}><svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 7.25L6 4.75l2.5 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
-                <button type="button" class="icon-btn" title="Move down" aria-label="Move fill down" disabled={i === fills.length - 1} onclick={() => move(i, 1)}><svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+                <button type="button" class="icon-btn" title="Move down" aria-label="Move fill down" disabled={i === merged.length - 1} onclick={() => move(i, 1)}><svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
               </span>
             {/if}
+            <EyeBtn {hidden} label="fill" onclick={() => toggleVisibility(i)} />
             <button type="button" class="icon-btn" data-fx-remove title="Remove" aria-label="Remove fill" onclick={() => remove(i)}>
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
             </button>
@@ -385,58 +485,35 @@
         {#if isImage}
           {@const imgCss = f.kind === "image" ? f.css : ""}
           {@const imgUrl = f.kind === "image" ? extractImageUrl(f.css) : imageUrlDraft}
+          {@const fitVal = String(styles.backgroundRepeat || "") === "repeat" ? "repeat" : String(styles.backgroundSize || "cover")}
           <div class="fx-line fx-img-row">
-            <label class="fld fx-color-fld" title={imgCss || "Image URL"}>
-              <span class="swatch fx-img-swatch" class:empty={!imgCss} style={imgCss ? `background:${imgCss} center/cover` : ""}></span>
-              <input
-                aria-label="Image URL"
-                value={imgUrl}
-                placeholder="/assets/… or https://…"
-                data-mono=""
-                onchange={(e) => {
-                  e.stopPropagation();
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  if (f.kind !== "image") imageUrlDraft = val;
-                  applyImageUrl(i, val);
-                }}
-              >
-            </label>
-            <label class="btn subtle fx-img-upload" title="Upload an image file">
-              <input
-                type="file"
-                accept="image/*"
-                hidden
-                onchange={(e) => {
-                  e.stopPropagation();
-                  const el = e.currentTarget as HTMLInputElement;
-                  const file = el.files?.[0];
-                  el.value = "";
-                  void pickImageFile(i, file);
-                }}
-              >
-              {uploadingIdx === i ? "…" : "Upload"}
-            </label>
+            <ImageCard
+              mode="bg"
+              url={imgUrl}
+              fit={fitVal}
+              position={String(styles.backgroundPosition || "center center")}
+              aspectRatio={String(styles.aspectRatio || "")}
+              uploading={uploadingIdx === i}
+              onUrlChange={(val) => {
+                if (f.kind !== "image") imageUrlDraft = val;
+                applyImageUrl(i, val);
+              }}
+              onUploadFile={(file) => void pickImageFile(i, file)}
+              onChangeStyle={commitStylePatch}
+            />
+            <input
+              class="fx-sr-input"
+              aria-label="Image URL"
+              value={imgUrl}
+              data-mono=""
+              onchange={(e) => {
+                e.stopPropagation();
+                const val = (e.currentTarget as HTMLInputElement).value;
+                if (f.kind !== "image") imageUrlDraft = val;
+                applyImageUrl(i, val);
+              }}
+            >
           </div>
-          {#if f.kind === "image"}
-            <div class="grid2">
-              <label class="fld" title="Background size">
-                <span>Fit</span>
-                <select data-style="backgroundSize" aria-label="Image fit">
-                  {#each [["", "auto"], ["cover", "cover"], ["contain", "contain"], ["100% 100%", "stretch"]] as [v, lbl] (v)}
-                    <option value={v} selected={String(styles.backgroundSize || "") === v}>{lbl}</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="fld" title="Background position">
-                <span>Pos</span>
-                <select data-style="backgroundPosition" aria-label="Image position">
-                  {#each [["", "default"], ["center", "center"], ["top", "top"], ["bottom", "bottom"], ["left", "left"], ["right", "right"]] as [v, lbl] (v)}
-                    <option value={v} selected={String(styles.backgroundPosition || "") === v}>{lbl}</option>
-                  {/each}
-                </select>
-              </label>
-            </div>
-          {/if}
         {:else if f.kind === "solid"}
           <select
             class="fx-sr-select"
@@ -448,7 +525,14 @@
             {#each kinds as [k, label] (k)}<option value={k}>{label}</option>{/each}
           </select>
           <div class="fx-line">
-            <FxColor color={f.color} label="Fill color" {rootVars} onchange={(c) => set(i, { kind: "solid", color: c })} />
+            <FxColor
+              color={f.color}
+              label="Fill color"
+              {rootVars}
+              fillMode="solid"
+              onSwitchFillMode={(m) => switchMode(i, f, m === "image" ? "image" : "gradient")}
+              onchange={(c) => set(i, { kind: "solid", color: c })}
+            />
           </div>
         {:else}
           {@const stops = displayedStops(i, f)}
@@ -606,5 +690,4 @@
         {/if}
       </div>
     {/each}
-  </Section>
-{/if}
+{/snippet}

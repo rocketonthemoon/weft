@@ -14,6 +14,7 @@ import { createCanvasCssCache } from "./css-cache.ts";
 import { isPenActive, renderPenOverlay } from "./vector/pen.ts";
 import { clearVectorOverlay } from "./vector/canvas-utils.ts";
 import { syncVectorEditFromDoc } from "./vector/edit.ts";
+import { shaderCompositor } from "../lib/shaders/runtime.ts";
 import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../lib/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
@@ -72,8 +73,8 @@ export function buildNodeEl(nodes: Record<string, Layer>, id: string): HTMLEleme
   const el = svg ? document.createElementNS(SVG_NS, n.tag) : document.createElement(n.tag);
   el.dataset.nodeId = id;
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
-  if (svg) { for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v); (n.children || []).forEach((c) => el.append(buildNodeEl(nodes, c))); return el; }
-  for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v);
+  if (svg) { for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v); (n.children || []).forEach((c) => el.append(buildNodeEl(nodes, c))); return el; }
+  for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v);
   if (n.tag === "button") (el as HTMLButtonElement).type = "button";
   if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) (el as HTMLElement).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
   if (n.tag === "img") (el as HTMLImageElement).draggable = false;
@@ -131,7 +132,7 @@ function nodeShell(n: Layer): Element {
   el.dataset.nodeId = n.id;
   el.classList.add(`${NODE_CLASS}${n.id}`);
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
-  for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v);
   if (svg) return el;
   if (n.tag === "button") (el as HTMLButtonElement).type = "button";
   if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) (el as HTMLElement).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
@@ -408,8 +409,9 @@ export function applyView(coalesce: boolean = false) {
   world.style.transform = `translate(${ed.view.x}px, ${ed.view.y}px) scale(${ed.view.z})`;
   updateGrid();
   const zoomBtn = $("#zoom-btn");
+  const zoomTarget = zoomBtn.querySelector("#zoom-pct") || zoomBtn;
   const pct = `${Math.round(ed.view.z * 100)}%`;
-  if (zoomBtn.textContent !== pct) zoomBtn.textContent = pct;
+  if (zoomTarget.textContent !== pct) zoomTarget.textContent = pct;
   const key = viewKey();
   if (key) {
     if (coalesce) scheduleViewSave(key);
@@ -764,6 +766,13 @@ export function updateOverlay() {
   if (ed.vectorEdit) syncVectorEditFromDoc();
   else if (ed.tool === "pen" && isPenActive()) renderPenOverlay();
   else if (!ed.busy) clearVectorOverlay();
+  shaderCompositor.setHost(document.getElementById("shader-stage"));
+  shaderCompositor.sync(S.nodes, (id) => {
+    const el = elOf(id);
+    if (!el) return null;
+    const r = rectOnStage(el, stageRect);
+    return { ...r, el };
+  });
 }
 
 export const ICONS = {

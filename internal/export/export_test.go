@@ -423,6 +423,21 @@ func TestExportSVGVectorAttrsAndBooleanCleanup(t *testing.T) {
 	if !strings.Contains(jsxOut, `vectorEffect="non-scaling-stroke"`) || !strings.Contains(jsxOut, `strokeDashoffset="3"`) {
 		t.Fatalf("JSX export missing camelCased SVG vector attrs:\n%s", jsxOut)
 	}
+
+	doc.Nodes["hid-box"] = &types.Layer{
+		ID: "hid-box", Name: "HiddenFx", Tag: "div", ParentID: &abID,
+		Attrs: types.StyleMap{"data-weft-hidden-shadows": `[{"index":0,"item":{"inset":false,"x":"0","y":"4px","blur":"12px","spread":"0","color":"#000"}}]`},
+	}
+	doc.Nodes[abID].Children = append(doc.Nodes[abID].Children, "hid-box")
+	sv.ClearCache()
+	hidHTML, err := sv.ExportCode("html", abID)
+	if err != nil || strings.Contains(hidHTML, "data-weft-hidden") {
+		t.Fatalf("HTML export leaked data-weft-hidden attr: %v\n%s", err, hidHTML)
+	}
+	hidJSX, err := sv.ExportCode("jsx", abID)
+	if err != nil || strings.Contains(hidJSX, "dataWeftHidden") || strings.Contains(hidJSX, "data-weft-hidden") {
+		t.Fatalf("JSX export leaked data-weft-hidden attr: %v\n%s", err, hidJSX)
+	}
 }
 
 // Text no layer gives a font uses the default sans stack in an exported page (the canvas and preview use the same).
@@ -554,5 +569,74 @@ func TestExportProjectZIPExcludesOtherProjectAssets(t *testing.T) {
 		if strings.HasPrefix(f.Name, "assets/") {
 			t.Fatalf("Project B with no referenced assets should not contain %q", f.Name)
 		}
+	}
+}
+
+func TestExportShaderParity(t *testing.T) {
+	ctx := context.Background()
+	pageID := "page-1"
+	abID := "ab-1"
+	boxID := "box-1"
+	doc := types.Doc{
+		ID:     "shader-doc",
+		Name:   "Shader Doc",
+		RootID: pageID,
+		Pages:  []string{pageID},
+		Nodes: map[string]*types.Layer{
+			pageID: {ID: pageID, Name: "Page 1", Tag: "div", ParentID: nil, Children: []string{abID}, Styles: types.StyleMap{}},
+			abID: {
+				ID: abID, Name: "Hero", Tag: "div", ParentID: &pageID, Children: []string{boxID},
+				Styles: types.StyleMap{"width": "600px", "height": "400px"},
+			},
+			boxID: {
+				ID: boxID, Name: "Glass Card", Tag: "div", ParentID: &abID, Children: []string{},
+				Styles: types.StyleMap{"width": "240px", "height": "160px", "backgroundColor": "#1e1b4b"},
+				Attrs:  types.StyleMap{"data-weft-shader": `{"preset":"fluted-glass","params":{"intensity":80,"scale":1.2,"grain":12,"refraction":68,"speed":0,"seed":4,"colorA":"#ffffff","colorB":"#60a5fa"}}`},
+			},
+		},
+	}
+	sv := New(Deps{GetState: func() *types.Doc { return &doc }})
+
+	cleanHTML, err := sv.ExportCode("html", abID)
+	if err != nil {
+		t.Fatalf("ExportCode(html): %v", err)
+	}
+	if strings.Contains(cleanHTML, "data-weft-shader") || strings.Contains(cleanHTML, "__weftShadersReady") {
+		t.Fatalf("default clean HTML export must strip data-weft-shader and shader script, got:\n%s", cleanHTML)
+	}
+
+	cleanJSX, err := sv.ExportCode("jsx", abID)
+	if err != nil {
+		t.Fatalf("ExportCode(jsx): %v", err)
+	}
+	if strings.Contains(cleanJSX, "data-weft-shader") {
+		t.Fatalf("default JSX export must strip data-weft-shader, got:\n%s", cleanJSX)
+	}
+
+	withShaders, err := sv.ExportCodeWithOptions("html", abID, true)
+	if err != nil {
+		t.Fatalf("ExportCodeWithOptions(html, shaders=true): %v", err)
+	}
+	if !strings.Contains(withShaders, `data-weft-shader="`) || !strings.Contains(withShaders, `__weftShadersReady`) {
+		t.Fatalf("opt-in shader HTML export missing data-weft-shader or runtime script")
+	}
+
+	renderHTML, err := sv.CachedRenderPage(abID, nil, func(bodyHTML, widthCSS string) string {
+		return "<html><body>" + bodyHTML + "</body></html>"
+	})
+	if err != nil {
+		t.Fatalf("CachedRenderPage: %v", err)
+	}
+	if !strings.Contains(renderHTML, `__weftShadersReady`) {
+		t.Fatalf("render page for native screenshot/PDF must include shader runtime script")
+	}
+
+	zipRes, err := sv.ExportProjectZIPWithOptions(ctx, doc.ID, "html", true)
+	if err != nil {
+		t.Fatalf("ExportProjectZIPWithOptions: %v", err)
+	}
+	files := unzipToMap(t, zipRes.Buffer)
+	if files["shaders.js"] == "" {
+		t.Fatalf("ZIP export with shaders enabled missing shaders.js")
 	}
 }

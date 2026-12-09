@@ -59,14 +59,14 @@ export function exportMenuModel() {
     slug: ed.S.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project",
   };
 }
-export function exportAction(act: string, zipFmt?: string, scale?: number, scope = "page") {
+export function exportAction(act: string, zipFmt?: string, scale?: number, scope = "page", includeShaders = false) {
   if (act === "download-png") return downloadPng(frameTargets(scope).ids, scale || 1, scope);
   if (act === "download-pdf") return downloadPdf(frameTargets(scope).ids, scope);
-  if (act === "copy-sel-html") return copyExport("html", ed.sel);
-  if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel);
-  if (act === "copy-page-html") return copyExport("html", null);
-  if (act === "copy-page-jsx") return copyExport("jsx", null);
-  if (act === "download-zip") return downloadZip(ed.S?.id, zipFmt);
+  if (act === "copy-sel-html") return copyExport("html", ed.sel, includeShaders);
+  if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel, includeShaders);
+  if (act === "copy-page-html") return copyExport("html", null, includeShaders);
+  if (act === "copy-page-jsx") return copyExport("jsx", null, includeShaders);
+  if (act === "download-zip") return downloadZip(ed.S?.id, zipFmt, includeShaders);
 }
 export function openExportMenu(open = exportMenu.hidden) {
   if (open) openProjectMenu(false);
@@ -149,6 +149,18 @@ export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
   }
   setTimeout(scheduleOverlay);
 }
+export function setLeftMode(mode: "design" | "theme") {
+  const designPane = $("#left-design-pane");
+  const themePane = $("#left-theme-pane");
+  designPane.hidden = mode !== "design";
+  themePane.hidden = mode !== "theme";
+  for (const b of document.querySelectorAll<HTMLElement>("#left-mode-tabs [data-left-mode]")) {
+    const on = b.dataset.leftMode === mode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  }
+}
+
 export function setZoomMenuOpen(open: boolean) {
   $("#zoom-menu").hidden = !open;
   $("#zoom-btn").setAttribute("aria-expanded", String(open));
@@ -161,6 +173,7 @@ export function setup() {
     if (!b) return;
     if (b.dataset.cmd === "undo") return historyStep("undo");
     if (b.dataset.cmd === "redo") return historyStep("redo");
+    if (b.dataset.cmd === "shaders") return window.weft.openShaders();
     if (b.dataset.cmd === "fit") return zoomCmd("fit");
     if (b.dataset.cmd === "cmdk") return openCmdk(true);
     if (b.dataset.tool) setTool(b.dataset.tool);
@@ -205,6 +218,7 @@ export function setup() {
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
   $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
+  $("#hud-cmdk").addEventListener("click", () => openCmdk(true));
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));
@@ -214,6 +228,12 @@ export function setup() {
     const b = worldBounds([...world.children]);
     createNode({ parentId: S.rootId, tag: "section", name: `Frame ${S.nodes[S.rootId].children.length + 1}`,
       styles: { left: b ? Math.round(b.x + b.w + 80) : 0, top: b ? Math.round(b.y) : 0 } });
+  });
+  $("#left-mode-tabs").addEventListener("click", (e) => {
+    const b = closestTo(e, "[data-left-mode]");
+    if (b?.dataset.leftMode === "theme" || b?.dataset.leftMode === "design") {
+      setLeftMode(b.dataset.leftMode);
+    }
   });
   window.addEventListener("resize", scheduleOverlay);
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(scheduleOverlay).observe(stage);

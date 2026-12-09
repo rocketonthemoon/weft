@@ -175,7 +175,14 @@ func exportStyles(node Styled, doc *types.Doc) (types.StyleMap, []string) {
 }
 
 func isInternalBoolAttr(k string) bool {
-	return k == "data-bool" || k == "data-bool-role"
+	return k == "data-bool" || k == "data-bool-role" || strings.HasPrefix(k, "data-weft-hidden-") || k == "data-weft-shader"
+}
+
+func isInternalAttrForExport(k string, includeShaders bool) bool {
+	if includeShaders && k == "data-weft-shader" {
+		return false
+	}
+	return isInternalBoolAttr(k)
 }
 
 func isBoolSourceLayer(n *types.Layer) bool {
@@ -627,12 +634,13 @@ func svgHasLocalIDs(doc *types.Doc, id string) bool {
 
 // ToHTMLOptions configures Service.ToHTML.
 type ToHTMLOptions struct {
-	NodeID    string
-	FontBase  *string
-	FilesBase *string
-	Doc       *types.Doc
-	Sheet     *SharedSheet
-	MarkIds   bool
+	NodeID         string
+	FontBase       *string
+	FilesBase      *string
+	Doc            *types.Doc
+	Sheet          *SharedSheet
+	MarkIds        bool
+	IncludeShaders bool
 }
 
 // ToHTML renders nodeID (or the active page's artboards when empty) to HTML (+ inline <style> unless Sheet is provided).
@@ -655,6 +663,9 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 		kind := "html"
 		if opts.MarkIds {
 			kind = "html-marked"
+		}
+		if opts.IncludeShaders {
+			kind += "-sh"
 		}
 		cacheKey = sv.cacheKey(doc, kind, opts.NodeID, fontBase+"|"+filesBase)
 		if hit, ok := sv.cache.Get(cacheKey); ok {
@@ -733,7 +744,7 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 
 		var attrBuf strings.Builder
 		for _, k := range types.OrderedKeys(n.Attrs, n.AttrOrder) {
-			if isInternalBoolAttr(k) {
+			if isInternalAttrForExport(k, opts.IncludeShaders) {
 				continue
 			}
 			fmt.Fprintf(&attrBuf, ` %s="%s"`, k, EscHtml(n.Attrs[k]))
@@ -826,6 +837,9 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 		}
 	}
 	out := fmt.Sprintf("<style>\n%s%s\n</style>\n\n%s\n", fontCSS, strings.Join(stParts, "\n\n"), body)
+	if opts.IncludeShaders && HasShaderAttr(body) {
+		out += ShaderRuntimeScriptTag() + "\n"
+	}
 	if cacheKey != "" {
 		sv.cache.Set(cacheKey, out)
 	}
@@ -1725,9 +1739,10 @@ func (sv *Service) CachedRenderPage(ab string, width *int, build func(bodyHTML, 
 	}
 	empty := ""
 	bodyHTML, err := sv.ToHTML(ToHTMLOptions{
-		NodeID:   ab,
-		FontBase: &empty,
-		MarkIds:  true,
+		NodeID:         ab,
+		FontBase:       &empty,
+		MarkIds:        true,
+		IncludeShaders: true,
 	})
 	if err != nil {
 		return "", err
@@ -1739,6 +1754,11 @@ func (sv *Service) CachedRenderPage(ab string, width *int, build func(bodyHTML, 
 
 // ExportCode exports either "html" or "jsx" for nodeID.
 func (sv *Service) ExportCode(format, nodeID string) (string, error) {
+	return sv.ExportCodeWithOptions(format, nodeID, false)
+}
+
+// ExportCodeWithOptions exports "html" or "jsx" for nodeID, optionally including the standalone WebGL shader runtime for HTML.
+func (sv *Service) ExportCodeWithOptions(format, nodeID string, includeShaders bool) (string, error) {
 	if format == "" {
 		format = "html"
 	}
@@ -1746,7 +1766,7 @@ func (sv *Service) ExportCode(format, nodeID string) (string, error) {
 	case "jsx":
 		return sv.ToJSX(ToJSXOptions{NodeID: nodeID})
 	case "html":
-		return sv.ToHTML(ToHTMLOptions{NodeID: nodeID})
+		return sv.ToHTML(ToHTMLOptions{NodeID: nodeID, IncludeShaders: includeShaders})
 	default:
 		return "", model.NewHttpError(400, fmt.Sprintf(`Unknown format "%s" (use html or jsx)`, format))
 	}
@@ -1838,7 +1858,7 @@ type manifestPage struct {
 // projectEntries builds the files of a project export: per page a folder with one HTML and/or JSX file per
 // artboard, shared stylesheets, design tokens, the icon sprite, and the uploaded fonts and assets those files use,
 // plus a manifest of the pages for an index.
-func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]ZipEntry, []manifestPage, error) {
+func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, includeShaders bool) ([]ZipEntry, []manifestPage, error) {
 	var entries []ZipEntry
 	// "nodes" is the old checkpoint layout's layer folder: checkpoints leave out files under it, so no page takes it.
 	usedPageDirs := map[string]bool{"fonts": true, "components": true, "assets": true, "nodes": true}
@@ -1846,6 +1866,7 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]Zip
 	allFamilies := map[string]bool{}
 	var allFamilyOrder []string
 	var manifest []manifestPage
+	anyZipShaders := false
 	docKey := ""
 	if wantHTML {
 		docKey = screenDocKey(doc)
@@ -1881,7 +1902,12 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]Zip
 			var screenFonts []string
 			if wantHTML {
 				var err error
-				body, screenFonts, err = sv.screens.render(sv, doc, abID, sheet, docKey)
+				if includeShaders {
+					body, err = sv.ToHTML(ToHTMLOptions{NodeID: abID, Doc: doc, Sheet: sheet, IncludeShaders: true})
+					screenFonts = sv.usedFonts([]string{abID}, doc)
+				} else {
+					body, screenFonts, err = sv.screens.render(sv, doc, abID, sheet, docKey)
+				}
 				if err != nil {
 					return nil, nil, err
 				}
@@ -1896,9 +1922,14 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]Zip
 			}
 			slug := uniqueSlug(usedFiles, ab.Name, fmt.Sprintf("screen-%d", ai+1))
 			if wantHTML {
+				shaderScript := ""
+				if includeShaders && HasShaderAttr(body) {
+					anyZipShaders = true
+					shaderScript = "<script src=\"../shaders.js\"></script>\n"
+				}
 				htmlDoc := fmt.Sprintf(
-					"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s · %s</title>\n<link rel=\"stylesheet\" href=\"../tokens.css\">\n<link rel=\"stylesheet\" href=\"../components.css\">\n</head>\n<body>\n%s</body>\n</html>\n",
-					EscHtml(ab.Name), EscHtml(doc.Name), body,
+					"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s · %s</title>\n<link rel=\"stylesheet\" href=\"../tokens.css\">\n<link rel=\"stylesheet\" href=\"../components.css\">\n</head>\n<body>\n%s%s</body>\n</html>\n",
+					EscHtml(ab.Name), EscHtml(doc.Name), body, shaderScript,
 				)
 				entries = append(entries, ZipEntry{Name: fmt.Sprintf("%s/%s.html", pageDir, slug), Text: htmlDoc, IsText: true})
 			}
@@ -1968,6 +1999,9 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]Zip
 	if sprite := iconSprite(doc); sprite != "" {
 		entries = append(entries, ZipEntry{Name: "icons.svg", Text: sprite, IsText: true})
 	}
+	if anyZipShaders {
+		entries = append(entries, ZipEntry{Name: "shaders.js", Text: ShaderRuntimeScript + "\n", IsText: true})
+	}
 
 	if len(allFamilyOrder) > 0 && sv.deps.GetFonts != nil {
 		fontFiles := sv.deps.GetFonts().UploadedFor(allFamilyOrder)
@@ -2027,6 +2061,11 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX bool) ([]Zip
 
 // ExportProjectZIP exports projectID ("html", "jsx", or "both") as a complete ZIP bundle.
 func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format string) (ZipResult, error) {
+	return sv.ExportProjectZIPWithOptions(ctx, projectID, format, false)
+}
+
+// ExportProjectZIPWithOptions exports projectID as a ZIP bundle, optionally including the WebGL shader runtime for HTML screens.
+func (sv *Service) ExportProjectZIPWithOptions(ctx context.Context, projectID, format string, includeShaders bool) (ZipResult, error) {
 	if format == "" {
 		format = "html"
 	}
@@ -2051,7 +2090,7 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 
 	wantHTML := format == "html" || format == "both"
 	wantJSX := format == "jsx" || format == "both"
-	entries, manifest, err := sv.projectEntries(doc, wantHTML, wantJSX)
+	entries, manifest, err := sv.projectEntries(doc, wantHTML, wantJSX, includeShaders)
 	if err != nil {
 		return ZipResult{}, err
 	}
@@ -2111,7 +2150,7 @@ func isSetMember(m map[string]struct{}, k string) bool {
 // components.css, tokens.json, icons.svg, and the fonts and assets those files use. The README names no
 // checkpoint or time (the commit carries both), so it only changes when the screens do.
 func (sv *Service) RepoFiles(doc *types.Doc) ([]ZipEntry, error) {
-	entries, manifest, err := sv.projectEntries(doc, true, false)
+	entries, manifest, err := sv.projectEntries(doc, true, false, false)
 	if err != nil {
 		return nil, err
 	}

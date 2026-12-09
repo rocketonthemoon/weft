@@ -306,6 +306,27 @@ export function setSmartGuides(on: boolean) {
   if (ed.S) window.weft?.events.dispatchEvent(new CustomEvent("inspector", { detail: { force: false } }));
 }
 
+export const pixelGridBtn = $("#pixel-grid-btn"), zoomCenterBtn = $("#zoom-center-btn"), wheelZoomsBtn = $("#wheel-zooms-btn");
+export function setPixelGrid(on: boolean) {
+  ed.pixelGrid = Boolean(on);
+  app.classList.toggle("pixel-grid-on", ed.pixelGrid);
+  pixelGridBtn.classList.toggle("snap-on", ed.pixelGrid);
+  pixelGridBtn.setAttribute("aria-pressed", String(ed.pixelGrid));
+  store.set("weft:pixel-grid", ed.pixelGrid ? "1" : "0");
+}
+export function setZoomCentersSelection(on: boolean) {
+  ed.zoomCentersSelection = Boolean(on);
+  zoomCenterBtn.classList.toggle("snap-on", ed.zoomCentersSelection);
+  zoomCenterBtn.setAttribute("aria-pressed", String(ed.zoomCentersSelection));
+  store.set("weft:zoom-center-sel", ed.zoomCentersSelection ? "1" : "0");
+}
+export function setWheelZooms(on: boolean) {
+  ed.wheelZooms = Boolean(on);
+  wheelZoomsBtn.classList.toggle("snap-on", ed.wheelZooms);
+  wheelZoomsBtn.setAttribute("aria-pressed", String(ed.wheelZooms));
+  store.set("weft:wheel-zooms", ed.wheelZooms ? "1" : "0");
+}
+
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
   window.addEventListener("offline", () => setOnline(false));
@@ -314,4 +335,10 @@ export function setup() {
   snapBtn.addEventListener("click", () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); });
   setSmartGuides(store.get("weft:smart-guides") !== "0");
   guidesBtn.addEventListener("click", () => { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); });
+  setPixelGrid(ed.pixelGrid);
+  pixelGridBtn.addEventListener("click", () => { setPixelGrid(!ed.pixelGrid); toast(ed.pixelGrid ? "Pixel grid on" : "Pixel grid off"); });
+  setZoomCentersSelection(ed.zoomCentersSelection);
+  zoomCenterBtn.addEventListener("click", () => { setZoomCentersSelection(!ed.zoomCentersSelection); toast(ed.zoomCentersSelection ? "Zoom centers selection" : "Zoom centers canvas"); });
+  setWheelZooms(ed.wheelZooms);
+  wheelZoomsBtn.addEventListener("click", () => { setWheelZooms(!ed.wheelZooms); toast(ed.wheelZooms ? "Scroll wheel zooms" : "Scroll wheel pans"); });
 }

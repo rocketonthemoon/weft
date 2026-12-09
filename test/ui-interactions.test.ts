@@ -569,7 +569,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => !(await styles()).boxShadow, "last shadow removed clears box-shadow");
     assert.equal(await ui.evalJs(`getComputedStyle(document.querySelector('#world [data-node-id="${rectId}"]')).boxShadow`), "none");
 
-    // Border: add, width, style, colour, remove, and undo brings it back.
+    // Border: add, width, style, colour, eye toggle (non-destructive), per-side, remove, and undo brings it back.
     await click(`${border} [data-fx-add]`);
     await waitFor(async () => (await styles()).border === "1px solid #d4d8e0", "border added");
     await setField(`${border} input[data-fx="width"]`, "3");
@@ -581,6 +581,19 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(await ui.evalJs(`document.querySelector(${JSON.stringify(q(`${border} .fx-alpha input`))}).disabled`), true, "no opacity field for a var() colour");
     await setField(`${border} .fx-color-fld input[data-mono]`, "notacolor");
     assert.equal((await styles()).border, "3px dashed var(--brand, #2f5fe0)", "an invalid colour is refused");
+
+    // Eye toggle hides border non-destructively and restores it on click.
+    await click(`${border} [data-fx-toggle]`);
+    await waitFor(async () => !(await styles()).border && Boolean((await nodeBy((n) => n.id === rectId)).attrs?.["data-weft-hidden-border"]), "border hidden non-destructively");
+    await click(`${border} [data-fx-toggle]`);
+    await waitFor(async () => (await styles()).border === "3px dashed var(--brand, #2f5fe0)", "border restored on eye toggle");
+
+    // Per-side border selector promotes to borderTop and back.
+    await click(`${border} [data-border-side="top"]`);
+    await waitFor(async () => !(await styles()).border && (await styles()).borderTop === "3px dashed var(--brand, #2f5fe0)", "per-side top border");
+    await click(`${border} [data-border-side="all"]`);
+    await waitFor(async () => (await styles()).border === "3px dashed var(--brand, #2f5fe0)" && !(await styles()).borderTop, "back to all-side border");
+
     await click(`${border} [data-fx-remove]`);
     await waitFor(async () => !(await styles()).border, "border removed");
     await ui.key("z", 2);
@@ -797,6 +810,14 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await setField('[data-side="borderRadius:top"]', "4");
     await waitFor(async () => { const st = await styles(); return st.borderRadius === "4px 20px 2px" && st.borderBottomRightRadius === undefined; }, "folded");
     await patchNode({ borderRadius: null });
+    await waitFor(async () => !(await styles()).borderRadius, "radius reset");
+    await click('[data-sides-toggle="borderRadius"]');
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-radius-slider]'))`), "corner radius slider visible after collapsing corners");
+
+    // Corner radius slider updates borderRadius cleanly.
+    await ui.evalJs(`(() => { const sl = document.querySelector('#inspector [data-radius-slider]'); sl.value = "16"; sl.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await waitFor(async () => (await styles()).borderRadius === "16px", "corner radius slider sets 16px");
+    await patchNode({ borderRadius: null });
 
     // Blend mode is a plain select; normal removes it.
     await setField('select[data-style="mixBlendMode"]', "multiply");
@@ -804,20 +825,32 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await setField('select[data-style="mixBlendMode"]', "");
     await waitFor(async () => (await styles()).mixBlendMode === undefined, "normal clears it");
 
-    // Blur: the layer's own (filter) and what is behind it (backdrop-filter); other filters stay.
-    await setField('[data-blur="filter"]', "6");
-    await waitFor(async () => (await styles()).filter === "blur(6px)", "layer blur");
-    await setField('[data-blur="backdropFilter"]', "12");
-    await waitFor(async () => (await styles()).backdropFilter === "blur(12px)", "background blur");
-    assert.equal(await cs("backdropFilter"), "blur(12px)", "drawn on the canvas");
-    await patchNode({ filter: "blur(6px) saturate(2)" });
-    await waitFor(async () => (await val('[data-blur="filter"]')) === "6", "with another filter");
-    await setField('[data-blur="filter"]', "0");
-    await waitFor(async () => (await styles()).filter === "saturate(2)", "0 removes only the blur");
-    await setField('[data-blur="backdropFilter"]', "-3");
-    await waitFor(() => ui.evalJs(`/Blur can't be negative/.test(document.querySelector("#toast .toast-msg")?.textContent || "")`), "negative refused");
+    // Filters +: additive Blur, Backdrop blur, Saturate, eye toggle, negative refusal, and raw fallback for url(#x).
+    const filtersSec = '[data-section="node-filters"]';
+    assert.equal(await ui.evalJs(`document.querySelector(${JSON.stringify(q(filtersSec))}).classList.contains("empty")`), true, "Filters collapses to empty header when unset");
+    await click(`${filtersSec} [data-fx-add="filter"]`);
+    await waitFor(async () => (await styles()).filter === "blur(4px)", "added default Blur filter");
+    await setField(`${filtersSec} [data-fx-filter="0"] input[data-fx="filter-value"]`, "6");
+    await waitFor(async () => (await styles()).filter === "blur(6px)", "blur edited to 6px");
+    await click(`${filtersSec} [data-fx-add="filter"]`);
+    await waitFor(async () => (await styles()).backdropFilter === "blur(8px)", "added Backdrop blur filter");
+    assert.equal(await cs("backdropFilter"), "blur(8px)", "backdrop filter drawn on canvas");
+    await setField(`${filtersSec} [data-fx-filter="0"] input[data-fx="filter-value"]`, "-3");
+    await waitFor(() => ui.evalJs(`/Blur can't be negative/.test(document.querySelector("#toast .toast-msg")?.textContent || "")`), "negative filter refused");
+
+    // Eye toggle hides filter non-destructively and preserves other filter functions.
+    await click(`${filtersSec} [data-fx-filter="0"] [data-fx-toggle]`);
+    await waitFor(async () => !(await styles()).filter && Boolean((await nodeBy((n) => n.id === rectId)).attrs?.["data-weft-hidden-filters"]), "blur hidden via eye toggle");
+    await click(`${filtersSec} [data-fx-filter="0"] [data-fx-toggle]`);
+    await waitFor(async () => (await styles()).filter === "blur(6px)", "blur restored via eye toggle");
+
+    await patchNode({ filter: "blur(6px) drop-shadow(0 2px 4px #000)" });
+    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(`${filtersSec} [data-fx-filter]`))}).length === 2`), "unrecognized drop-shadow() preserved alongside structured filters");
+    await click(`${filtersSec} [data-fx-filter="0"] [data-fx-remove]`);
+    await waitFor(async () => (await styles()).filter === "drop-shadow(0 2px 4px #000)", "removing blur preserves unrecognized drop-shadow()");
+
     await patchNode({ filter: "url(#x)", backdropFilter: null });
-    await waitFor(async () => (await val('input[data-style="filter"]')) === "url(#x)", "raw field for a filter the field can't show");
+    await waitFor(async () => (await val('input[data-style="filter"]')) === "url(#x)", "raw field for a filter the fields can't show");
     await patchNode({ filter: null });
   });
 
@@ -892,10 +925,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await enabled("backward")) && !(await enabled("forward")), "now on top");
     await click(tool("flip-h"));
     await waitFor(async () => (await nodeBy((n) => n.id === a.id)).styles.scale === "-1 1", "flipped horizontally");
-    await click(tool("insert"));
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.tt-menu [data-insert="rect"]'))`), "insert menu open");
-    await click('.tt-menu [data-insert="rect"]');
-    await waitFor(() => ui.evalJs(`window.weft.tool === "rect" && !document.querySelector(".tt-menu")`), "rectangle tool picked, menu closed");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool="insert"]'))`), false, "Insert tool removed from selection pill (single home in #rail)");
+    await click('#rail [data-tool="rect"]');
+    await waitFor(() => ui.evalJs(`window.weft.tool === "rect"`), "rectangle tool picked from left rail");
     await ui.evalJs(`(window.weft.setTool("select"), true)`);
     await fetch(`${B}/api/nodes/${a.id}`, { method: "DELETE" });
     await fetch(`${B}/api/nodes/${b.id}`, { method: "DELETE" });
@@ -1209,16 +1241,52 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
   await t.test("text inspector: font size, weight, alignment and text area", async () => {
     await ui.evalJs(`select(${JSON.stringify(textId)})`);
     const st = async () => (await nodeBy((n) => n.id === textId));
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-text"]'))`), false, "duplicate node-text section removed");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="fontSize"]'); el.value = "28"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontSize === "28px", "font size");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector select[data-style="fontWeight"]'); el.value = "700"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontWeight === "700", "weight");
     await ui.evalJs(`document.querySelector('#inspector [data-action="textAlign"][data-v="center"]').click()`);
     await waitFor(async () => (await st()).styles.textAlign === "center", "align");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-content-toggle]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector .typo-content-wrap')?.classList.contains('is-open')`), "Content editor expands");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector textarea[data-field="text"]'); el.value = "Edited in inspector"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).text === "Edited in inspector", "text area");
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="fontFamily"]'); el.value = "Geist Mono"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontFamily === "'Geist Mono', ui-monospace, monospace", "font family stack");
+
+    // Text Fill (Solid -> color; Gradient -> backgroundClip: text) & collapsible + Underline / Stroke / Text Shadow.
+    await ui.evalJs(`(() => {
+      const add = document.querySelector('#inspector [data-fx-text-fill] [data-fx-add="text-fill"]');
+      if (add) add.click();
+      const inp = document.querySelector('#inspector [data-fx-text-fill] .fx-color-fld input[data-mono]');
+      if (inp) { inp.value = "#111111"; inp.dispatchEvent(new Event("change", { bubbles: true })); }
+    })()`);
+    await waitFor(async () => (await st()).styles.color === "#111111", "text solid fill writes color");
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-text-fill] [data-fx-mode="gradient"]').click()`);
+    await waitFor(async () => (await st()).styles.backgroundClip === "text" && (await st()).styles.color === "transparent", "text gradient fill sets backgroundClip: text");
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-text-fill] [data-fx-mode="solid"]').click()`);
+    await waitFor(async () => (await st()).styles.color === "#111111" && !(await st()).styles.backgroundClip, "converting back to solid restores color and clears backgroundClip");
+
+    // Underline + Stroke + Text shadow subsections + eye toggles + remove.
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-add="underline"]').click()`);
+    await waitFor(async () => (await st()).styles.textDecorationLine === "underline", "underline added");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-sub="underline"] [data-fx-toggle]').click()`);
+    await waitFor(async () => !(await st()).styles.textDecorationLine && Boolean((await st()).attrs?.["data-weft-hidden-textfx"]), "underline hidden via eye toggle");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-sub="underline"] [data-fx-toggle]').click()`);
+    await waitFor(async () => (await st()).styles.textDecorationLine === "underline", "underline restored");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-remove="underline"]').click()`);
+    await waitFor(async () => !(await st()).styles.textDecorationLine, "underline removed");
+
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-add="stroke"]').click()`);
+    await waitFor(async () => (await st()).styles.WebkitTextStrokeWidth === "1px" && (await st()).styles.paintOrder === "stroke fill", "stroke added with paintOrder: stroke fill");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-remove="stroke"]').click()`);
+    await waitFor(async () => !(await st()).styles.WebkitTextStrokeWidth, "stroke removed");
+
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-add="text-shadow"]').click()`);
+    await waitFor(async () => String((await st()).styles.textShadow || "").includes("2px 4px"), "text shadow added");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-remove="text-shadow"]').click()`);
+    await waitFor(async () => !(await st()).styles.textShadow, "text shadow removed");
   });
 
   await t.test("rich typography popovers: Fonts, Styles|Variable, Formatting, and OpenType Features", async () => {
@@ -1229,9 +1297,10 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="letterSpacing"]'); el.value = "5%"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.letterSpacing === "0.05em", "letterSpacing 5% -> 0.05em");
 
-    // 1. Fonts popover: catalog loads, search filters, favorite toggles, clicking Google font selects & adds it.
+    // 1. Fonts popover: catalog loads without noisy source badges, search filters, favorite toggles, clicking Google font selects & adds it.
     await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"]').click()`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-font-row').length > 0`), "Fonts popover rows");
+    assert.equal(await ui.evalJs(`document.querySelectorAll('.typo-pop .typo-font-src').length`), 0, "Fonts rows omit noisy source badges");
     await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop .typo-search-fld input'); inp.value = "Inter"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await waitFor(() => ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-sample')].some((e) => e.textContent === "Inter")`), "search Inter");
     await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-row')].find((r) => r.querySelector('.typo-font-sample')?.textContent === "Inter").querySelector('.typo-star').click()`);
@@ -1239,15 +1308,41 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-row')].find((r) => r.querySelector('.typo-font-sample')?.textContent === "Inter").querySelector('.typo-font-pick').click()`);
     await waitFor(async () => (await st()).styles.fontFamily?.startsWith("'Inter'"), "picked Inter font family");
 
-    // 2. Styles | Variable popover: Styles selection + Variable axis slider + Auto optical sizing.
+    // 1b. Fonts -> Tokens tab: create token from Inter, resolve axes/styles through var(--font-display), then unlink and re-bind.
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Tokens")).click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop [data-typo-new-font-token]'))`), "Fonts Tokens tab opened");
+    await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop input[aria-label="New font token name"]'); inp.value = "font-display"; inp.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('.typo-pop [data-typo-new-font-token]').click(); })()`);
+    await waitFor(async () => (await st()).styles.fontFamily === "var(--font-display)", "font token created and bound");
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"] .typo-tok-pill')?.textContent?.trim() === "font-display"`), "font token pill displayed");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-unlink="fontFamily"]').click()`);
+    await waitFor(async () => String((await st()).styles.fontFamily || "").startsWith("'Inter'"), "font token unlinked to Inter stack");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`!document.querySelector('.typo-pop')`), "Escape closes Fonts popover");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop'))`), "Fonts popover reopens");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Tokens")).click()`);
+    await waitFor(() => ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tok-name')].some((e) => e.textContent === "font-display")`), "font-display token listed");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tok-row')].find((r) => r.querySelector('.typo-tok-name')?.textContent === "font-display").click()`);
+    await waitFor(async () => (await st()).styles.fontFamily === "var(--font-display)", "re-bound font-display token");
+
+    // 2. Styles | Variable | Tokens popover: Variable resolves Inter axes through var(--font-display), plus Styles & Weight tokens.
     await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="styles"]').click()`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-style-row').length > 2`), "Styles list");
     await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Variable")).click()`);
-    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-var-samples span').length >= 2 && Boolean(document.querySelector('#typo-ax-wght'))`), "Variable R R R preview & axes");
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-var-samples span').length >= 2 && Boolean(document.querySelector('#typo-ax-wght'))`), "Variable R R R preview & axes resolved through var(--font-display)");
     await ui.evalJs(`(() => { const r = document.querySelector('.typo-pop .typo-axis-ctrl input[type="range"]'); r.value = "550"; r.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontWeight === "550" && String((await st()).styles.fontVariationSettings || "").includes("'wght' 550"), "variable weight slider updated");
     await ui.evalJs(`(() => { const cb = document.querySelector('.typo-pop .typo-opsz-check input'); cb.checked = false; cb.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await waitFor(async () => (await st()).styles.fontOpticalSizing === "none" && String((await st()).styles.fontVariationSettings || "").includes("'opsz'"), "manual optical size");
+
+    // 2b. Styles -> Tokens tab: create weight token, verify pill + unlink.
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Tokens")).click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop [data-typo-new-weight-token]'))`), "Styles Tokens tab opened");
+    await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop input[aria-label="New weight token name"]'); inp.value = "weight-heavy"; inp.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('.typo-pop [data-typo-new-weight-token]').click(); })()`);
+    await waitFor(async () => (await st()).styles.fontWeight === "var(--weight-heavy)", "weight token created and bound");
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector [data-typo-pop="styles"] .typo-tok-pill')?.textContent?.trim() === "weight-heavy"`), "weight token pill displayed");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-unlink="fontWeight"]').click()`);
+    await waitFor(async () => (await st()).styles.fontWeight === "550", "weight token unlinked to 550");
 
     // 3. Formatting popover: justify, case, wrap, keep-all, truncation max lines.
     await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="formatting"]').click()`);
@@ -1308,7 +1403,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.key("Escape");
     await waitFor(() => ui.evalJs(`!document.querySelector('.typo-pop')`), "Escape closes typography popover");
 
-    // Clean up test fonts and reset text styles so downstream tests start clean.
+    // Clean up test fonts, CSS vars, and reset text styles so downstream tests start clean.
+    await fetch(`${B}/api/root-css`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ vars: { "--font-display": null, "--weight-heavy": null } }),
+    });
     const lib = await (await fetch(`${B}/api/fonts`)).json();
     for (const f of lib) {
       if (f.family === "Inter" || f.family === "FeatureTest") {
@@ -1431,9 +1531,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`select(${JSON.stringify(rectId)})`);
     await ui.key("2", 8);
     assert.ok((await z()) > fitZ, "Shift+2 zooms to the selection");
+    await ui.click(zb.cx, zb.cy);
+    await waitFor(() => ui.evalJs(`!document.getElementById("zoom-menu").hidden`), "zoom menu opens for Fit");
     const hud = await rect("#hud-fit");
     await ui.click(hud.cx, hud.cy);
-    assert.equal(await z(), fitZ);
+    const zAfterFit = await z();
+    assert.ok(Math.abs(zAfterFit - fitZ) < 1e-6, `Zoom to fit returns to fit zoom (${zAfterFit} vs ${fitZ})`);
 
     const v0 = await ui.evalJs("({ x: view.x, y: view.y })");
     await ui.key("h");
@@ -2667,8 +2770,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const txt = await mcp(B, "write_html", { parentId: board, html: `<p data-name="Copy Note">Original text</p>` });
     const tid = txt.created[0].id;
     await pick(tid);
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector textarea[data-field="text"]'))`), "text textarea visible");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector textarea[data-field="text"]'))`), "text textarea present");
     await ui.evalJs(`(() => { const ta = document.querySelector('#inspector textarea[data-field="text"]'); ta.focus(); ta.value = "Edited draft"; return true; })()`);
+    assert.equal(await ui.evalJs(`document.activeElement === document.querySelector('#inspector textarea[data-field="text"]')`), true, "text textarea receives focus even when collapsed");
     await ui.key("Escape");
     await sleep(80);
     assert.equal(await ui.evalJs(`document.getElementById("dash-modal").hidden`), true, "Escape in text layer textarea does not ask CSS discard question");
@@ -3366,6 +3470,133 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
     await waitFor(async () => !(await nodeBy((n) => n.id === grid.id)), "ergonomics artboard cleaned up");
+  });
+
+  await t.test("PR C: Custom SV color picker, Image edit popover, and WebGL Shaders gallery", async () => {
+    await pick(rectId);
+    const styles = async () => (await nodeBy((n) => n.id === rectId)).styles;
+    const attrs = async () => (await nodeBy((n) => n.id === rectId)).attrs;
+    const patchNode = (st: Record<string, unknown>) => fetch(`${B}/api/nodes/${rectId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ styles: st }) });
+
+    // 1. Custom SV Color Popover opens on swatch click and edits Hex / RGB formats.
+    await ui.evalJs(`document.querySelector('#inspector [data-section="node-fill"] .swatch input[type="color"]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop .cp-sv'))`), "custom SV color popover opens");
+    await ui.evalJs(`(() => {
+      const sel = document.querySelector('.cp-pop select[data-cp-format]');
+      sel.value = 'rgb';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop input[data-cp-rgb="r"]'))`), "RGB inputs appear");
+    await ui.evalJs(`(() => {
+      const r = document.querySelector('.cp-pop input[data-cp-rgb="r"]');
+      r.value = '255';
+      r.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(async () => /^#(ff|fe)/i.test(String((await styles()).backgroundColor || "")), "RGB edit updates layer fill");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`!document.querySelector('.cp-pop')`), "Escape closes color popover");
+
+    // 2. Visual Image card & ImageEditPopover Fit / Focal grid / Aspect preset.
+    await ui.evalJs(`document.querySelector('#inspector [data-section="node-fill"] [data-fx-mode="image"]').click(); true`);
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('#inspector .fx-img-row input[data-mono]');
+      inp.value = '/favicon.svg';
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-img-card]'))`), "visual image card visible");
+    await ui.evalJs(`document.querySelector('#inspector [data-img-card]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.img-edit-pop'))`), "ImageEditPopover opens");
+    await ui.evalJs(`document.querySelector('.img-edit-pop [data-img-fit="contain"]').click(); true`);
+    await waitFor(async () => (await styles()).backgroundSize === "contain", "Image fit set to contain");
+    await ui.evalJs(`document.querySelector('.img-edit-pop [data-img-pos="right bottom"]').click(); true`);
+    await waitFor(async () => (await styles()).backgroundPosition === "right bottom", "Focal grid updates backgroundPosition");
+    await ui.evalJs(`document.querySelector('.img-edit-pop [data-img-aspect="16 / 9"]').click(); true`);
+    await waitFor(async () => (await styles()).aspectRatio === "16 / 9", "Aspect preset sets aspectRatio");
+    await ui.key("Escape");
+
+    // Reset fill back to blue solid & clear extra image props cleanly.
+    await patchNode({ background: null, backgroundImage: null, backgroundSize: null, backgroundPosition: null, backgroundRepeat: null, aspectRatio: null, backgroundColor: "#0000ff" });
+    await waitFor(async () => (await styles()).backgroundColor === "#0000ff", "restored blue solid fill");
+
+    // 3. WebGL Shaders gallery from #rail -> apply preset -> canvas overlay -> params -> eye toggle -> export -> remove.
+    await ui.evalJs(`document.querySelector('#rail-shaders-btn').click(); true`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.shader-pop [data-shader-preset]').length === 10`), "all 10 shader presets rendered");
+    await ui.evalJs(`document.querySelector('.shader-pop [data-shader-preset="fluted-glass"]').click(); true`);
+    await waitFor(async () => String((await attrs())?.["data-weft-shader"] || "").includes("fluted-glass"), "shader persisted to attrs");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#shader-stage canvas.weft-shader-canvas'))`), "WebGL shader canvas overlay rendered on stage");
+
+    // Eye toggle hides overlay without deleting shader metadata.
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-shader="fluted-glass"] [data-fx-toggle]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.querySelector('#shader-stage canvas.weft-shader-canvas')`), "eye toggle hides shader overlay");
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-shader="fluted-glass"] [data-fx-toggle]').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#shader-stage canvas.weft-shader-canvas'))`), "eye toggle restores shader overlay");
+
+    // Export parity: default HTML strips data-weft-shader; shaders=1 includes runtime script.
+    const cleanHtml = await (await fetch(`${B}/api/export?format=html&nodeId=${encodeURIComponent(rectId)}`)).text();
+    assert.ok(!cleanHtml.includes("data-weft-shader"), "default export strips internal shader attr");
+    const shaderHtml = await (await fetch(`${B}/api/export?format=html&shaders=1&nodeId=${encodeURIComponent(rectId)}`)).text();
+    assert.ok(shaderHtml.includes("__weftShadersReady"), "opt-in shader HTML export includes standalone WebGL runner");
+
+    // Remove shader from Filters section.
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-shader-remove]').click(); true`);
+    await waitFor(async () => !(await attrs())?.["data-weft-shader"], "shader removed from layer");
+    await waitFor(() => ui.evalJs(`!document.querySelector('#shader-stage canvas.weft-shader-canvas')`), "shader canvas overlay cleaned up");
+  });
+
+  await t.test("PR D: Consolidated topbar/zoom menu, Design|Theme token manager, and contextual Comments drawer", async () => {
+    // 1. #stage-hud retired; #top-tools has no repeating Insert tool and lives inside #stage as floating .selection-pill.
+    assert.equal(await ui.evalJs(`Boolean(document.getElementById("stage-hud"))`), false, "#stage-hud permanently retired");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#stage #top-tools.selection-pill'))`), true, "#top-tools floats inside #stage");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool="insert"]'))`), false, "no redundant Insert tool menu in selection pill");
+
+    // 2. Unified Zoom & View menu in #topbar includes pixel grid, zoom-center, wheel-zoom, snap, and guides.
+    await ui.evalJs(`document.getElementById("zoom-btn").click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("zoom-menu").hidden`), "Zoom & View popover opens");
+    await ui.evalJs(`document.getElementById("pixel-grid-btn").click(); true`);
+    assert.equal(await ui.evalJs(`document.getElementById("app").classList.contains("pixel-grid-on")`), true, "Pixel grid toggled on");
+    await ui.evalJs(`document.getElementById("pixel-grid-btn").click(); true`);
+    await ui.evalJs(`document.getElementById("zoom-center-btn").click(); true`);
+    assert.equal(await ui.evalJs(`document.getElementById("zoom-center-btn").classList.contains("snap-on")`), true, "Zoom centers selection toggled on");
+    await ui.evalJs(`document.getElementById("zoom-center-btn").click(); true`);
+    await ui.key("Escape");
+
+    // 3. Left Sidebar Design | Theme switcher manages tokens by category cleanly.
+    await ui.evalJs(`document.querySelector('#left-mode-tabs [data-left-mode="theme"]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("left-theme-pane").hidden`), "Theme panel visible");
+    await ui.evalJs(`document.querySelector('#left-theme-pane [data-theme-add="colors"]').click(); true`);
+    await ui.evalJs(`(() => {
+      const n = document.querySelector('#left-theme-pane [data-theme-new-name]');
+      const v = document.querySelector('#left-theme-pane [data-theme-new-val]');
+      n.value = '--brand-gold';
+      n.dispatchEvent(new Event('input', { bubbles: true }));
+      v.value = '#f59e0b';
+      v.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#left-theme-pane [data-theme-save]').click();
+      return true;
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane [data-theme-var="--brand-gold"]'))`), "new color token added in Theme panel");
+    await ui.evalJs(`document.querySelector('#left-theme-pane [data-theme-var="--brand-gold"] .theme-sw').click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop'))`), "Theme color swatch opens ColorPopover");
+    await ui.key("Escape");
+    await fetch(`${B}/api/root-css`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ vars: { "--brand-gold": null } }) });
+    await ui.evalJs(`document.querySelector('#left-mode-tabs [data-left-mode="design"]').click(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("left-design-pane").hidden`), "switched back to Design panel");
+
+    // 4. Contextual Comments tab reveals on Comment tool ('c') and hides on a clean page with 0 comments.
+    const curPage = await ui.evalJs(`S.rootId`);
+    const tmpPage = await (await fetch(`${B}/api/pages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Empty Comments Check" }) })).json();
+    await fetch(`${B}/api/pages/${encodeURIComponent(tmpPage.id)}/open`, { method: "POST" });
+    await waitFor(async () => (await ui.evalJs(`S.rootId`)) === tmpPage.id, "switched to empty comments page");
+    await waitFor(() => ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab starts hidden with 0 page comments");
+    await ui.key("c");
+    await waitFor(() => ui.evalJs(`!document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab reveals on Comment tool");
+    await ui.key("v");
+    await waitFor(() => ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab hides again when no threads exist");
+    await fetch(`${B}/api/pages/${encodeURIComponent(curPage)}/open`, { method: "POST" });
+    await fetch(`${B}/api/pages/${encodeURIComponent(tmpPage.id)}`, { method: "DELETE" });
   });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);

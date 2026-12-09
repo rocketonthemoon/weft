@@ -450,7 +450,8 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		q := r.URL.Query()
 		format := firstNonEmpty(q.Get("format"), "html")
 		nodeID := q.Get("nodeId")
-		code, err := a.ExportCode(format, nodeID)
+		includeShaders := q.Get("shaders") == "1" || q.Get("shaders") == "true"
+		code, err := a.ExportCodeWithOptions(format, nodeID, includeShaders)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -511,7 +512,8 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		q := r.URL.Query()
 		projectID := q.Get("projectId")
 		format := firstNonEmpty(q.Get("format"), "html")
-		zipRes, err := a.ExportProjectZIP(r.Context(), projectID, format)
+		includeShaders := q.Get("shaders") == "1" || q.Get("shaders") == "true"
+		zipRes, err := a.ExportProjectZIPWithOptions(r.Context(), projectID, format, includeShaders)
 		if err != nil {
 			writeError(w, err)
 			return
