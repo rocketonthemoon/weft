@@ -669,9 +669,11 @@ test("browser: History panel (Svelte) shows steps, saves and restores checkpoint
 
   // Restore it after a change.
   await rest("PATCH", `/api/nodes/${board.id}`, { name: "Changed" });
+  await waitFor(`document.querySelector(".hist-count").textContent === "4 / 60"`, "patch history arrived");
   await click(`[data-hist="cp-restore"][data-id="${cp.id}"]`);
   for (let i = 0; i < 100 && (await rest("GET", "/api/state")).nodes[board.id].name !== "Agent board"; i++) await sleep(50);
   assert.equal((await rest("GET", "/api/state")).nodes[board.id].name, "Agent board");
+  await waitFor(`document.querySelector(".hist-count").textContent === "5 / 60" && document.querySelectorAll("#history-panel .hist-step").length === 5`, "restore history arrived");
 
   // Filter chips: one per author; the agent's chip shows only its steps, All shows everything again.
   const steps = await count("#history-panel .hist-step");
