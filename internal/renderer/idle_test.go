@@ -6,13 +6,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 type hintPage struct {
-	mu    sync.Mutex
-	hints []bool
+	mu     sync.Mutex
+	hints  []bool
+	closed atomic.Bool
 }
 
 func (p *hintPage) SetViewport(context.Context, int, int) error { return nil }
@@ -23,7 +25,7 @@ func (p *hintPage) Eval(context.Context, string) (json.RawMessage, error) {
 func (p *hintPage) Capture(context.Context, Clip, float64) ([]byte, error) {
 	return []byte("png"), nil
 }
-func (p *hintPage) Close() {}
+func (p *hintPage) Close() { p.closed.Store(true) }
 func (p *hintPage) SetLowMemory(low bool) {
 	p.mu.Lock()
 	p.hints = append(p.hints, low)
@@ -73,5 +75,47 @@ func TestNativePageDefaultsToShortIdleAndMemoryHint(t *testing.T) {
 	pg.mu.Unlock()
 	if len(hints) < 2 || !hints[0] || hints[1] {
 		t.Fatalf("expected [true false ...] memory hint cycle across idle -> active job, got %v", hints)
+	}
+}
+
+func TestStopDuringConcurrentNewPageClosesPage(t *testing.T) {
+	pg := &hintPage{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var ctxCancelled atomic.Bool
+
+	r := New("http://127.0.0.1", Opts{
+		NewPage: func(ctx context.Context) (Page, error) {
+			close(started)
+			<-ctx.Done()
+			ctxCancelled.Store(true)
+			<-release
+			// Return a page anyway (simulating a NewPage that finished just as Stop fired)
+			// to verify Start closes it rather than leaking it onto r.page.
+			return pg, nil
+		},
+	})
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- r.Start(context.Background())
+	}()
+
+	<-started
+	r.Stop()
+	close(release)
+
+	err := <-errCh
+	if err == nil {
+		t.Fatal("expected Start to fail when Stop interrupted NewPage")
+	}
+	if !ctxCancelled.Load() {
+		t.Fatal("expected Stop to cancel in-flight NewPage context")
+	}
+	if !pg.closed.Load() {
+		t.Fatal("expected Start to close late-returned page after concurrent Stop")
+	}
+	if r.Connected() {
+		t.Fatal("expected Connected=false after Stop during NewPage")
 	}
 }

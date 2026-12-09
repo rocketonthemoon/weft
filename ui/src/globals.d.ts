@@ -7,7 +7,15 @@ interface Window {
     BrowserOpenURL?: (url: string) => void;
     ClipboardSetText?: (text: string) => Promise<boolean>;
     EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
+    WindowMinimise?: () => void;
     WindowToggleMaximise?: () => void;
+    WindowIsMaximised?: () => Promise<boolean>;
+    Quit?: () => void;
+  };
+  wails?: {
+    flags?: {
+      enableResize?: boolean;
+    };
   };
   go?: {
     main?: {
@@ -19,6 +27,8 @@ interface Window {
         SaveFramesPDF?: (ids: string[], scope: string, progress: string) => Promise<string>;
         OpenDataFolder?: () => Promise<void>;
         OpenFolderInOS?: (dir: string) => Promise<void>;
+        CopyMCPCommand?: () => Promise<string>;
+        RendererStatus?: () => Promise<string>;
         GetDesktopSettings?: () => Promise<import("./lib/desktop.ts").DesktopSettings>;
         UpdateDesktopSettings?: (settings: import("./lib/desktop.ts").DesktopSettings) => Promise<import("./lib/desktop.ts").DesktopSettings>;
         RemoveRecentWorkspace?: (dir: string) => Promise<import("./lib/desktop.ts").DesktopSettings>;

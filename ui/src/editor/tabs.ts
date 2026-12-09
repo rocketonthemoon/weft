@@ -9,10 +9,10 @@
 import { store } from "../lib/storage.ts";
 import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { api, toast } from "./core.ts";
+import { api, beginProjectLoading, cancelAppLoading, finishTabSwitch, toast } from "./core.ts";
 import { dashEl, openDashboard, promptNewProject } from "./dashboard.ts";
 import { openSettings } from "./workspace.ts";
-import { connect } from "./sync.ts";
+import { connect, syncDesktopProject } from "./sync.ts";
 
 export const MAX_TABS = 10;
 
@@ -53,7 +53,7 @@ export const notifyTabs = () => window.weft?.events.dispatchEvent(new Event("tab
 
 /** The project this window shows (or is switching to). */
 export function shownId(): string {
-  if (!isDesktop() && ed.shownProject) return ed.shownProject;
+  if (ed.shownProject) return ed.shownProject;
   return ed.S?.id || "";
 }
 
@@ -164,8 +164,18 @@ export function pruneTabs() {
  */
 export async function showProject(id: string): Promise<boolean> {
   if (isDesktop()) {
-    if (id === ed.S?.id) return true;
-    return Boolean(await api("POST", `/api/projects/${encodeURIComponent(id)}/open`));
+    if (id === ed.S?.id && ed.shownProject === id) return true;
+    const prevShown = ed.shownProject;
+    ed.shownProject = id;
+    const ok = Boolean(await api("POST", `/api/projects/${encodeURIComponent(id)}/open`));
+    if (!ok) {
+      ed.shownProject = prevShown || ed.S?.id || "";
+      return false;
+    }
+    if (ed.S?.id !== id) {
+      await syncDesktopProject(id);
+    }
+    return true;
   }
   if (id !== ed.shownProject || !ed.S || ed.S.id !== id) {
     setShown(id);
@@ -191,16 +201,22 @@ let switching = false;
 export async function activateTab(id: string, opts?: { temp?: boolean }) {
   if (switching) return;
   switching = true;
+  const showLoading = id !== ed.S?.id;
+  if (showLoading) beginProjectLoading(id);
   try {
     if (ed.settingsOpen) openSettings(false);
     if (opts?.temp) tempTabs.add(id);
     touch(id);
     if (addTab(id)) notifyTabs();
-    if (!(await showProject(id))) return;
+    if (!(await showProject(id))) {
+      if (showLoading) cancelAppLoading();
+      return;
+    }
     openDashboard(false);
     notifyTabs();
   } finally {
     switching = false;
+    if (showLoading) finishTabSwitch(ed.S?.id);
   }
 }
 

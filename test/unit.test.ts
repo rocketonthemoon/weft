@@ -611,8 +611,8 @@ test("ui cssfx: fills read from background layers and written back", async () =>
 });
 
 
-test("ui desktop: detects Wails desktop and macOS unified-titlebar mode", async () => {
-  const { isDesktop, isMacDesktop } = await import("../ui/src/lib/desktop.ts");
+test("ui desktop: detects Wails desktop, macOS, and Windows unified-titlebar modes", async () => {
+  const { isDesktop, isMacDesktop, isWindowsDesktop } = await import("../ui/src/lib/desktop.ts");
   assert.equal(isDesktop({ location: { hostname: "localhost" } }), false);
   assert.equal(isDesktop({ location: { hostname: "wails" } }), true);
   assert.equal(isDesktop({ runtime: {} }), true);
@@ -627,6 +627,19 @@ test("ui desktop: detects Wails desktop and macOS unified-titlebar mode", async 
   );
   assert.equal(
     isMacDesktop({ location: { hostname: "wails.localhost" } }, { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" }),
+    false,
+  );
+  assert.equal(
+    isWindowsDesktop({ location: { hostname: "localhost" } }, { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" }),
+    false,
+    "standard Windows browsers should not render desktop window controls",
+  );
+  assert.equal(
+    isWindowsDesktop({ location: { hostname: "wails.localhost" } }, { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" }),
+    true,
+  );
+  assert.equal(
+    isWindowsDesktop({ location: { hostname: "wails" } }, { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" }),
     false,
   );
 });

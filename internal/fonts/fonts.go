@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,7 +44,7 @@ const (
 var (
 	reFamily         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$`)
 	reGoogleFamily   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$`)
-	reGoogleAxes     = regexp.MustCompile(`^(ital,)?wght@[\d.,;]+$`)
+	reGoogleAxes     = regexp.MustCompile(`^[A-Za-z]{4}(?:,[A-Za-z]{4})*@[0-9.,;-]+$`)
 	reBracketPart    = regexp.MustCompile(`\[[^\]]*\]`)
 	reExtSuffix      = regexp.MustCompile(`\.[^.]+$`)
 	reSplitPart      = regexp.MustCompile(`[-_ ]+`)
@@ -69,8 +68,8 @@ var formats = map[string]string{
 
 // Builtin lists the pre-bundled Google Fonts included in every library.
 var Builtin = []types.Font{
-	{ID: "builtin-geist", Family: "Geist", Source: "google", Axes: "wght@300..800", Builtin: true},
-	{ID: "builtin-geist-mono", Family: "Geist Mono", Source: "google", Axes: "wght@400..700", Builtin: true},
+	{ID: "builtin-geist", Family: "Geist", Source: "google", Axes: "ital,wght@0,100..900;1,100..900", Builtin: true},
+	{ID: "builtin-geist-mono", Family: "Geist Mono", Source: "google", Axes: "ital,wght@0,100..900;1,100..900", Builtin: true},
 }
 
 var weightWords = []struct {
@@ -94,6 +93,8 @@ var wantedTables = map[string]bool{
 	"name": true,
 	"OS/2": true,
 	"fvar": true,
+	"GSUB": true,
+	"GPOS": true,
 }
 
 // RenameWithRetry renames `from` to `to`, retrying briefly on transient Windows lock errors
@@ -425,15 +426,17 @@ func nameString(name []byte, ids []int) string {
 	return ""
 }
 
-// FontMeta describes metadata extracted from a font binary's name, OS/2, and fvar tables.
+// FontMeta describes metadata extracted from a font binary's name, OS/2, fvar, and GSUB/GPOS tables.
 type FontMeta struct {
 	Family      string
 	Weight      *int
 	Style       string
 	WeightRange []int
+	Axes        []types.FontAxis
+	Features    []types.FontFeature
 }
 
-// ReadFontMeta parses family, weight, style, and variable weight range from TTF/OTF/WOFF/WOFF2 bytes.
+// ReadFontMeta parses family, weight, style, variable axes, and OpenType features from TTF/OTF/WOFF/WOFF2 bytes.
 // Returns nil when the font file cannot be parsed.
 func ReadFontMeta(buf []byte, format string) *FontMeta {
 	var (
@@ -451,6 +454,10 @@ func ReadFontMeta(buf []byte, format string) *FontMeta {
 	if err != nil {
 		return nil
 	}
+	return metaFromTables(t)
+}
+
+func metaFromTables(t map[string][]byte) *FontMeta {
 	nameTbl, ok := t["name"]
 	if !ok || len(nameTbl) < 6 {
 		return nil
@@ -468,26 +475,8 @@ func ReadFontMeta(buf []byte, format string) *FontMeta {
 	}
 	italic := (len(os2) >= 64 && (binary.BigEndian.Uint16(os2[62:64])&0x0201) != 0) || reItalicWord.MatchString(sub)
 
-	var weightRange []int
-	fvar := t["fvar"]
-	if len(fvar) >= 16 {
-		axesOff := int(binary.BigEndian.Uint16(fvar[4:6]))
-		axes := int(binary.BigEndian.Uint16(fvar[8:10]))
-		size := int(binary.BigEndian.Uint16(fvar[10:12]))
-		for i := 0; i < axes && size >= 16; i++ {
-			a := axesOff + i*size
-			if a+16 > len(fvar) {
-				break
-			}
-			if string(fvar[a:a+4]) == "wght" {
-				minW := int(math.Round(float64(int32(binary.BigEndian.Uint32(fvar[a+4:a+8]))) / 65536.0))
-				maxW := int(math.Round(float64(int32(binary.BigEndian.Uint32(fvar[a+12:a+16]))) / 65536.0))
-				if minW > 0 && maxW >= minW {
-					weightRange = []int{minW, maxW}
-				}
-			}
-		}
-	}
+	axes, weightRange := parseFvarAxes(t["fvar"], nameTbl)
+	features := extractFeaturesFromTables(t)
 
 	cleanFam := ""
 	if family != "" {
@@ -511,6 +500,8 @@ func ReadFontMeta(buf []byte, format string) *FontMeta {
 		Weight:      weight,
 		Style:       style,
 		WeightRange: weightRange,
+		Axes:        axes,
+		Features:    features,
 	}
 }
 
@@ -669,10 +660,115 @@ func (l *FontLibrary) List() []types.Font {
 	return l.listLocked()
 }
 
+func googleCatalogLookup(family string) *GoogleCatalogEntry {
+	for _, c := range GoogleCatalog() {
+		if strings.EqualFold(c.Family, family) {
+			copyEntry := c
+			return &copyEntry
+		}
+	}
+	return nil
+}
+
+func googleAxesFromCatalog(c *GoogleCatalogEntry) string {
+	if c == nil {
+		return ""
+	}
+	hasItalic := false
+	var weights []string
+	for _, st := range c.Styles {
+		if strings.HasSuffix(st, "i") {
+			hasItalic = true
+			w := strings.TrimSuffix(st, "i")
+			if w != "" && !containsString(weights, w) {
+				weights = append(weights, w)
+			}
+		} else if st != "" && !containsString(weights, st) {
+			weights = append(weights, st)
+		}
+	}
+	if len(c.Axes) > 0 {
+		if w, ok := c.Axes["wght"]; ok {
+			wRange := fmt.Sprintf("%d..%d", int(w.Min), int(w.Max))
+			if w.Min == w.Max {
+				wRange = fmt.Sprintf("%d", int(w.Min))
+			}
+			if opsz, okO := c.Axes["opsz"]; okO && opsz.Max > opsz.Min {
+				oRange := fmt.Sprintf("%g..%g", opsz.Min, opsz.Max)
+				if hasItalic {
+					return fmt.Sprintf("ital,opsz,wght@0,%s,%s;1,%s,%s", oRange, wRange, oRange, wRange)
+				}
+				return fmt.Sprintf("opsz,wght@%s,%s", oRange, wRange)
+			}
+			if hasItalic {
+				return fmt.Sprintf("ital,wght@0,%s;1,%s", wRange, wRange)
+			}
+			return "wght@" + wRange
+		}
+	}
+	if hasItalic {
+		var tuples []string
+		for _, st := range c.Styles {
+			if strings.HasSuffix(st, "i") {
+				tuples = append(tuples, "1,"+strings.TrimSuffix(st, "i"))
+			} else {
+				tuples = append(tuples, "0,"+st)
+			}
+		}
+		if len(tuples) > 0 {
+			return "ital,wght@" + strings.Join(tuples, ";")
+		}
+	}
+	if len(weights) > 0 {
+		return "wght@" + strings.Join(weights, ";")
+	}
+	return ""
+}
+
+func containsString(list []string, target string) bool {
+	for _, x := range list {
+		if x == target {
+			return true
+		}
+	}
+	return false
+}
+
+func enrichFontEntry(f types.Font, filesDir string) types.Font {
+	if f.Source == "google" && len(f.VarAxes) == 0 {
+		if cat := googleCatalogLookup(f.Family); cat != nil && len(cat.Axes) > 0 {
+			var axes []types.FontAxis
+			for tag, ax := range cat.Axes {
+				axes = append(axes, types.FontAxis{
+					Tag:     tag,
+					Name:    AxisDisplayName(tag),
+					Min:     ax.Min,
+					Max:     ax.Max,
+					Default: ax.DefaultValue,
+				})
+			}
+			f.VarAxes = axes
+		}
+	}
+	if f.Source == "upload" && f.File != "" && len(f.VarAxes) == 0 && len(f.Features) == 0 {
+		if buf, err := os.ReadFile(filepath.Join(filesDir, f.File)); err == nil {
+			if meta := ReadFontMeta(buf, f.Format); meta != nil {
+				f.VarAxes = meta.Axes
+				f.Features = meta.Features
+			}
+		}
+	}
+	return f
+}
+
 func (l *FontLibrary) listLocked() []types.Font {
 	out := make([]types.Font, 0, len(Builtin)+len(l.fonts))
-	out = append(out, Builtin...)
-	out = append(out, l.fonts...)
+	for _, f := range Builtin {
+		out = append(out, enrichFontEntry(f, l.filesDir))
+	}
+	for _, f := range l.fonts {
+		out = append(out, enrichFontEntry(f, l.filesDir))
+	}
 	return out
 }
 
@@ -772,8 +868,14 @@ func (l *FontLibrary) AddUpload(opts AddUploadOptions) (types.Font, error) {
 	}
 
 	var weightRange []int
-	if (opts.Weight == nil || *opts.Weight == 0) && meta != nil && len(meta.WeightRange) == 2 && meta.WeightRange[0] != meta.WeightRange[1] {
-		weightRange = meta.WeightRange
+	var varAxes []types.FontAxis
+	var features []types.FontFeature
+	if meta != nil {
+		if (opts.Weight == nil || *opts.Weight == 0) && len(meta.WeightRange) == 2 && meta.WeightRange[0] != meta.WeightRange[1] {
+			weightRange = meta.WeightRange
+		}
+		varAxes = meta.Axes
+		features = meta.Features
 	}
 
 	l.mu.Lock()
@@ -825,6 +927,8 @@ func (l *FontLibrary) AddUpload(opts AddUploadOptions) (types.Font, error) {
 		Format:       format,
 		OriginalName: origName,
 		Bytes:        &bytesLen,
+		VarAxes:      varAxes,
+		Features:     features,
 	}
 	if existingIdx >= 0 {
 		l.fonts[existingIdx] = entry
@@ -883,8 +987,14 @@ func (l *FontLibrary) AddGoogle(ctx context.Context, opts AddGoogleOptions) (Add
 		return AddGoogleResult{}, model.NewHttpError(400, fmt.Sprintf(`Invalid Google Fonts family "%s"`, fam))
 	}
 	ax := strings.TrimSpace(opts.Axes)
-	if ax != "" && !reGoogleAxes.MatchString(ax) {
+	explicitAxes := ax != ""
+	if explicitAxes && !reGoogleAxes.MatchString(ax) {
 		return AddGoogleResult{}, model.NewHttpError(400, `axes must look like "wght@400;700" or "wght@100..900"`)
+	}
+	if !explicitAxes {
+		if cat := googleCatalogLookup(fam); cat != nil {
+			ax = googleAxesFromCatalog(cat)
+		}
 	}
 
 	hasGoogle := func() bool {
@@ -925,6 +1035,17 @@ func (l *FontLibrary) AddGoogle(ctx context.Context, opts AddGoogleOptions) (Add
 		} else {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()
+			if (resp.StatusCode == 400 || resp.StatusCode == 404) && !explicitAxes && ax != "" {
+				ax = ""
+				if req2, err2 := http.NewRequestWithContext(reqCtx, http.MethodGet, googleCSSURL(fam, ""), nil); err2 == nil {
+					req2.Header.Set("User-Agent", "weft-font-checker/1.0")
+					if resp2, err3 := doFn(req2); err3 == nil {
+						_, _ = io.Copy(io.Discard, io.LimitReader(resp2.Body, 4096))
+						_ = resp2.Body.Close()
+						resp.StatusCode = resp2.StatusCode
+					}
+				}
+			}
 			if resp.StatusCode == 400 || resp.StatusCode == 404 {
 				if ax != "" {
 					return AddGoogleResult{}, model.NewHttpError(400, fmt.Sprintf(`Google Fonts family "%s" (axes "%s") was not found`, fam, ax))

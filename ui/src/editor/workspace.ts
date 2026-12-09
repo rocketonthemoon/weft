@@ -9,7 +9,7 @@ import {
   type DesktopSettings,
 } from "../lib/desktop.ts";
 import { ed, type SettingsSection } from "./state.ts";
-import { $, errMsg, toast } from "./core.ts";
+import { $, cancelAppLoading, errMsg, setAppLoading, toast } from "./core.ts";
 import { clearDashPreviews, dashEl, renderDashboard } from "./dashboard.ts";
 import { closeDashModal } from "./modals.ts";
 import { openProjectMenu } from "./projects.ts";
@@ -19,6 +19,9 @@ import { connect, resetSyncState } from "./sync.ts";
 
 let activeWorkspaceDir = "";
 let hasConnectedSSE = false;
+let workspaceEpoch = 0;
+
+export const currentWorkspaceEpoch = () => workspaceEpoch;
 
 export const workspacePickerEl = $("#workspace-picker");
 export const settingsEl = $("#settings-modal");
@@ -43,6 +46,7 @@ let pickerError = "";
 export function syncWorkspaceUI() {
   workspacePickerEl.hidden = !ed.workspacePickerOpen;
   settingsEl.hidden = !ed.settingsOpen;
+  if (ed.workspacePickerOpen || ed.settingsOpen) cancelAppLoading();
 
   window.weft?.events.dispatchEvent(new Event("desktop-state"));
 }
@@ -94,6 +98,7 @@ export function handleWorkspaceChanged(
   settings?: Partial<DesktopSettings> | null,
 ) {
   if (!server) return;
+  workspaceEpoch += 1;
   if (server.publicUrl) setRuntimePublicUrl(server.publicUrl);
   const nextDir = String(server.dataDir || "");
   const needsWorkspace = server.needsWorkspace !== undefined ? Boolean(server.needsWorkspace) : !nextDir;
@@ -110,15 +115,19 @@ export function handleWorkspaceChanged(
     void refreshDesktopSettings();
   }
 
-  if (!needsWorkspace && nextDir && (nextDir !== activeWorkspaceDir || !hasConnectedSSE)) {
-    const wasOpen = Boolean(activeWorkspaceDir) && hasConnectedSSE;
+  const stateUninitialized = !ed.S;
+  if (!needsWorkspace && nextDir && (nextDir !== activeWorkspaceDir || !hasConnectedSSE || stateUninitialized)) {
+    const wasOpen = Boolean(activeWorkspaceDir) && hasConnectedSSE && activeWorkspaceDir !== nextDir;
     activeWorkspaceDir = nextDir;
     hasConnectedSSE = true;
     ed.workspacePickerOpen = false;
     ed.settingsOpen = false;
 
     if (wasOpen) {
+      cancelAppLoading();
+      setAppLoading(true);
       ed.S = null;
+      ed.shownProject = "";
       ed.sel = null;
       ed.multi = [];
       ed.hoverId = null;
@@ -152,6 +161,8 @@ export function handleWorkspaceChanged(
   if (needsWorkspace) {
     activeWorkspaceDir = "";
     ed.workspacePickerOpen = true;
+  } else {
+    ed.workspacePickerOpen = false;
   }
   syncWorkspaceUI();
 }
@@ -256,6 +267,7 @@ export async function openFolderInOS(dir?: string): Promise<void> {
 }
 
 export function markInitialWorkspaceConnected(dir: string) {
+  workspaceEpoch += 1;
   activeWorkspaceDir = dir;
   hasConnectedSSE = true;
 }

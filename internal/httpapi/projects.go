@@ -137,6 +137,15 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 		return map[string]string{"deleted": deleted}, nil
 	}))
 
+	mux.HandleFunc("GET /api/fonts/catalog", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+		return fonts.Catalog(), nil
+	}))
+
+	mux.HandleFunc("POST /api/fonts/catalog/refresh", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+		fonts.RefreshSystemFonts()
+		return fonts.Catalog(), nil
+	}))
+
 	mux.HandleFunc("GET /api/fonts", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
 		list := a.Fonts.List()
 		if list == nil {

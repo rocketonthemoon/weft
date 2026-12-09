@@ -9,10 +9,16 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
 func main() {
 	desktopApp := NewDesktopApp(desktopStaticFS())
+	// Mount the default/last workspace before opening the window so WebView2 never reads a transient
+	// needsWorkspace=true state or shows the workspace picker prompt on startup.
+	if err := desktopApp.Init(); err != nil {
+		log.Printf("[weft-desktop] init: %v", err)
+	}
 
 	var appMenu *menu.Menu
 	if goRuntime.GOOS == "darwin" {
@@ -26,6 +32,7 @@ func main() {
 		Height:    900,
 		MinWidth:  1200,
 		MinHeight: 700,
+		Frameless: goRuntime.GOOS == "windows",
 		Menu:      appMenu,
 		AssetServer: &assetserver.Options{
 			Assets:  desktopApp.AssetsFS(),
@@ -46,6 +53,9 @@ func main() {
 				Title:   "Weft",
 				Message: "Self-hosted HTML/CSS design canvas with a live MCP server",
 			},
+		},
+		Windows: &windows.Options{
+			Theme: windows.Dark,
 		},
 	})
 	if err != nil {

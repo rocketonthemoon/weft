@@ -109,6 +109,29 @@
   html.is-desktop #tabbar input { --wails-draggable: no-drag; }
   .tb-strip { display: flex; align-items: center; height: 100%; padding: 0 8px; gap: 4px; }
   html.is-mac-desktop .tb-strip { padding-left: 86px; }
+  html.is-win-desktop .tb-strip { padding-right: 0; }
+  .tb-menu {
+    display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; padding: 0;
+    background: transparent; color: var(--text-3); flex-shrink: 0; cursor: default;
+  }
+  .tb-menu:hover, .tb-menu.on { background: rgba(255, 255, 255, 0.07); color: var(--ink); }
+  .tb-menu:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tb-win-ctrls { display: flex; align-items: stretch; height: 100%; flex-shrink: 0; margin-left: 2px; }
+  .tb-win-btn {
+    display: grid; place-items: center; width: 46px; height: 100%; border: 0; border-radius: 0; padding: 0;
+    background: transparent; color: var(--text-3); flex-shrink: 0; cursor: default;
+    transition: background 0.1s ease, color 0.1s ease;
+  }
+  .tb-win-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+  .tb-win-btn:active { background: rgba(255, 255, 255, 0.12); }
+  .tb-win-btn.tb-win-close:hover { background: #c42b1c; color: #ffffff; }
+  .tb-win-btn.tb-win-close:active { background: rgba(196, 43, 28, 0.85); color: #ffffff; }
+  .tb-win-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .menu.tb-win-menu { position: fixed; left: 8px; top: calc(var(--tabbar-h) + 4px); z-index: 60; min-width: 248px; max-height: calc(100vh - var(--tabbar-h) - 12px); overflow-y: auto; outline: none; }
+  .tb-win-menu button { display: flex; align-items: center; gap: 16px; }
+  .tb-win-menu button span { flex: 1; text-align: left; }
+  .tb-win-menu kbd { font: 11px var(--font-mono); color: var(--muted); }
+  .tb-win-menu button:focus-visible { background: var(--fill); outline: none; }
   .tb-home, .tb-tab {
     display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px;
     border: 1px solid transparent; border-radius: 7px; background: transparent;
@@ -151,6 +174,27 @@
   .tb-gear { margin-left: auto; }
   .tb-new:hover, .tb-gear:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink); }
   @media (max-width: 640px) { .tb-home span { display: none; } .tb-tab { min-width: 44px; } }
+
+  /* Loading surface (app startup & opening/switching projects, Paper-style) */
+  #loading-screen {
+    position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 45;
+    background: #26262a; display: grid; place-items: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.16s ease;
+  }
+  #loading-screen.on {
+    opacity: 1; pointer-events: auto; transition: none;
+  }
+  #loading-screen svg {
+    animation: weft-load-pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes weft-load-pulse {
+    0%, 100% { opacity: 0.72; transform: scale(0.985); }
+    50% { opacity: 1; transform: scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #loading-screen { transition: none; }
+    #loading-screen svg { animation: none; opacity: 0.9; }
+  }
 
   /* ---------------------------------------------------------------- layout (docked to the window edges, like Figma) */
   #app {
@@ -709,6 +753,7 @@
     background-color: var(--stage);
     background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
     background-size: 20px 20px;
+    background-position: var(--stage-dot-x, 0px) var(--stage-dot-y, 0px);
     touch-action: none; min-width: 0; container-type: inline-size; container-name: stage;
   }
   #stage:not(.stage-dark) {
@@ -1369,6 +1414,193 @@
   .typo-color-row .color-wrap { flex: 1; min-width: 0; }
   .seg.seg-align { flex: 0 0 96px; width: 96px; border-radius: 8px; padding: 3px; }
   .seg.seg-align button { height: 26px; border-radius: 6px; padding: 0; }
+
+  /* Rich Typography inspector & Paper-style floating popovers (TextSection.svelte) */
+  .typo-triggers { display: flex; flex-direction: column; gap: 6px; }
+  .typo-pick {
+    display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 8px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--fill); color: var(--text);
+    font: inherit; font-size: 12.5px; cursor: pointer; text-align: left;
+    transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
+  }
+  .typo-pick:hover { background: var(--fill-2); border-color: var(--line-2); }
+  .typo-pick.on { background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .typo-pick.inherited .typo-val { color: var(--muted); }
+  .typo-ico { width: 14px; text-align: center; color: var(--muted); flex-shrink: 0; font-size: 12px; font-weight: 600; }
+  .typo-ico.serif { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+  .typo-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .typo-badge {
+    font-family: var(--font-mono); font-size: 9.5px; line-height: 15px; padding: 0 5px;
+    border-radius: 4px; background: var(--fill-2); border: 1px solid var(--line-2); color: var(--muted); flex-shrink: 0;
+  }
+  .typo-caret { color: var(--muted); flex-shrink: 0; }
+  .typo-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  #right .typo-metrics .fld { gap: 4px; padding: 0 7px; }
+  .typo-m-ico { color: var(--muted); font-size: 10.5px; font-weight: 500; letter-spacing: -0.02em; user-select: none; flex-shrink: 0; }
+  .typo-metrics input { font-size: 12px; font-variant-numeric: tabular-nums; }
+  .typo-align-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .typo-seg-3 { border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .typo-seg-3 button { height: 24px; border-radius: 6px; padding: 0; }
+  .typo-color { min-width: 0; }
+  #right .sec-acts .icon-btn.on { background: var(--accent-fill); color: var(--accent); }
+
+  .typo-pop {
+    position: fixed; z-index: 65; width: 276px; max-height: 440px; display: flex; flex-direction: column;
+    background: var(--pop); border: 1px solid var(--line-2); border-radius: 12px;
+    box-shadow: var(--shadow-float); overflow: hidden;
+  }
+  .typo-pop-head {
+    display: flex; align-items: center; gap: 4px; padding: 6px 8px 0;
+    background: var(--surface-2); border-bottom: 1px solid var(--line); flex-shrink: 0;
+  }
+  .typo-tabs { display: flex; align-items: flex-end; gap: 2px; flex: 1; min-width: 0; }
+  .typo-tabs button {
+    height: 28px; padding: 0 11px; border: 1px solid transparent; border-bottom: 0;
+    border-radius: 8px 8px 0 0; background: transparent; color: var(--muted);
+    font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    margin-bottom: -1px;
+  }
+  .typo-tabs button:hover:not(.on) { color: var(--text-2); }
+  .typo-tabs button.on, .typo-tab-title {
+    height: 28px; padding: 0 11px; border: 1px solid var(--line); border-bottom-color: var(--pop);
+    border-radius: 8px 8px 0 0; background: var(--pop); color: var(--text);
+    font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; margin-bottom: -1px;
+  }
+  .typo-tab-n {
+    font-family: var(--font-mono); font-size: 10px; line-height: 15px; padding: 0 5px;
+    border-radius: 999px; background: var(--fill-2); color: var(--text-2);
+  }
+  .typo-pop-head > .icon-btn { margin-bottom: 4px; width: 24px; height: 24px; color: var(--text-3); }
+  .typo-pop-head > .icon-btn:hover { color: var(--text); }
+  .typo-search-box { padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+  .typo-search-fld {
+    display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
+    border-radius: 8px; background: var(--fill); border: 1px solid var(--line);
+    transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
+  }
+  .typo-search-fld:focus-within { background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .typo-search-fld svg { color: var(--muted); flex-shrink: 0; }
+  .typo-search-fld input {
+    flex: 1; min-width: 0; background: none; border: 0; color: var(--text);
+    font: inherit; font-size: 12.5px; outline: none; padding: 0;
+  }
+  .typo-search-fld input::placeholder { color: var(--muted); }
+  .typo-search-fld .icon-btn { width: 18px; height: 18px; font-size: 13px; }
+  .typo-filter-pills { display: flex; gap: 4px; }
+  .typo-filter-pills button {
+    flex: 1; height: 22px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; padding: 0 4px;
+  }
+  .typo-filter-pills button:hover { color: var(--text-2); border-color: var(--line-2); }
+  .typo-filter-pills button.on { background: var(--accent-fill); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+
+  .typo-font-list { overflow-y: auto; overflow-x: hidden; padding: 0 6px 6px; position: relative; }
+  .typo-font-row {
+    position: absolute; left: 6px; right: 6px; display: flex; align-items: center; gap: 2px;
+    border-radius: 7px; padding-right: 4px;
+  }
+  .typo-font-row:hover { background: var(--fill); }
+  .typo-font-row.on { background: var(--accent-fill); }
+  .typo-font-pick {
+    flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 0 8px; border: 0; background: none; color: var(--text); cursor: pointer; text-align: left;
+  }
+  .typo-font-sample { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.25; }
+  .typo-font-row.on .typo-font-sample { color: var(--accent-text); }
+  .typo-font-src {
+    font-family: var(--font-mono); font-size: 9.5px; line-height: 15px; padding: 0 5px;
+    border-radius: 4px; background: var(--fill-2); color: var(--muted); flex-shrink: 0;
+  }
+  .typo-star {
+    width: 22px; height: 22px; border: 0; background: none; color: var(--muted); border-radius: 6px;
+    cursor: pointer; display: grid; place-items: center; font-size: 13px; flex-shrink: 0; opacity: 0;
+  }
+  .typo-font-row:hover .typo-star, .typo-star.on, .typo-star:focus-visible { opacity: 1; }
+  .typo-star.on { color: var(--warn-text); }
+  .typo-star:hover { background: var(--fill-2); color: var(--text); }
+
+  .typo-style-list { max-height: 310px; overflow-y: auto; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 1px; }
+  .typo-style-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px;
+    padding: 4px 10px; border: 0; border-radius: 7px; background: none; color: var(--text);
+    font-size: 14px; cursor: pointer; text-align: left;
+  }
+  .typo-style-row:hover { background: var(--fill); }
+  .typo-style-row.on { background: var(--accent-fill); color: var(--accent-text); }
+  .typo-check { font-size: 12px; color: var(--accent-text); flex-shrink: 0; }
+  .typo-sep { height: 1px; background: var(--line); margin: 5px 8px; flex-shrink: 0; }
+
+  .typo-preview-card {
+    margin: 10px 10px 6px; height: 112px; border-radius: 9px; background: var(--fill);
+    border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 4px; padding: 10px; position: relative; overflow: hidden; flex-shrink: 0;
+  }
+  .typo-preview-idle { margin: 0; font-size: 20px; color: var(--muted); font-weight: 400; }
+  .typo-preview-cap { font-size: 11px; color: var(--muted); line-height: 1.2; text-align: center; }
+  .typo-var-samples { display: flex; align-items: baseline; justify-content: center; gap: 18px; color: var(--ink); line-height: 1; }
+  .typo-axes-list { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  .typo-axis-row { display: flex; flex-direction: column; gap: 5px; }
+  .typo-axis-top { font-size: 12px; font-weight: 500; color: var(--text); }
+  .typo-axis-ctrl { display: flex; align-items: center; gap: 8px; }
+  .typo-slider { position: relative; flex: 1; min-width: 0; height: 22px; display: flex; align-items: center; }
+  .typo-slider::before {
+    content: ""; position: absolute; left: 0; right: 0; height: 10px; border-radius: 999px;
+    background: var(--fill-2); border: 1px solid var(--line); pointer-events: none;
+  }
+  .typo-slider-ticks { position: absolute; left: 7px; right: 7px; top: 50%; height: 0; pointer-events: none; z-index: 1; }
+  .typo-slider-ticks span {
+    position: absolute; width: 3px; height: 3px; border-radius: 50%; background: var(--muted); opacity: 0.45;
+    transform: translate(-50%, -50%);
+  }
+  .typo-axis-ctrl input[type="range"] {
+    position: relative; z-index: 2; width: 100%; margin: 0; background: transparent;
+    -webkit-appearance: none; appearance: none; height: 22px; cursor: pointer;
+  }
+  .typo-axis-ctrl input[type="range"]::-webkit-slider-runnable-track { height: 10px; background: transparent; }
+  .typo-axis-ctrl input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 1px solid rgba(0, 0, 0, 0.25); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    margin-top: -2px;
+  }
+  .typo-axis-ctrl input[type="range"]::-moz-range-thumb {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 1px solid rgba(0, 0, 0, 0.25); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  }
+  .typo-axis-num {
+    width: 56px; height: 26px; padding: 0 7px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--fill); color: var(--text); font-family: var(--font-mono); font-size: 12px; outline: none;
+  }
+  .typo-axis-num:focus { background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .typo-opsz-check { margin-top: 2px; font-size: 12px; }
+
+  .typo-fmt-rows { padding: 6px 12px 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .typo-fmt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; font-size: 12.5px; color: var(--text); }
+  .typo-fmt-row > span, .typo-fmt-row > label { color: var(--text); font-weight: 500; }
+  .typo-fmt-row .seg { width: 128px; border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .typo-fmt-row .seg button { height: 24px; border-radius: 6px; font-size: 11.5px; padding: 0; }
+  .typo-fmt-row .seg.typo-seg-2 { width: 96px; }
+  .typo-fmt-sel {
+    width: 128px; height: 28px; padding: 0 24px 0 9px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3.5 4.75L6 7.25l2.5-2.5' stroke='%23848a96' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+    color: var(--text); font: inherit; font-size: 12px; font-weight: 500; appearance: none; -webkit-appearance: none; cursor: pointer; outline: none;
+  }
+  .typo-fmt-sel:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+  .typo-fmt-sel option { background: var(--panel); color: var(--text); }
+  .typo-fmt-sample { margin: 0; font-size: 14px; line-height: 1.35; color: var(--ink); }
+
+  .typo-feat-list { padding: 4px 12px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .typo-feat-grp { display: flex; flex-direction: column; gap: 6px; }
+  .typo-feat-hdr { font-size: 12px; font-weight: 600; color: var(--text); }
+  .typo-feat-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .typo-feat-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-2); }
+  .typo-feat-row .typo-seg-2 { width: 84px; flex-shrink: 0; border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .typo-feat-row .typo-seg-2 button { height: 22px; border-radius: 6px; font-size: 11.5px; padding: 0; }
+  .typo-feat-sample { margin: 0; font-size: 18px; line-height: 1.3; color: var(--ink); text-align: center; }
+  .typo-empty {
+    padding: 20px 16px; display: flex; flex-direction: column; gap: 6px; text-align: center;
+    color: var(--muted); font-size: 12px; line-height: 1.45;
+  }
+  .typo-empty strong { color: var(--text); font-size: 13px; font-weight: 600; }
   /* Layout: sizing modes, rotation and flips, padding */
   .size-modes .size-ico { width: 12px; text-align: center; }
   .rotate-row .unit { color: var(--muted); }
@@ -1821,33 +2053,7 @@
   .cmt-check input:checked + .cmt-check-box { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
   .cmt-check input:focus-visible + .cmt-check-box { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* Empty canvas onboarding card & empty layers state */
-  #empty-onboarding {
-    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 7;
-    width: min(580px, calc(100% - 40px)); display: flex; flex-direction: column; gap: 16px;
-    padding: 24px; border-radius: 16px; background: var(--pop);
-    border: 1px solid var(--line-2); box-shadow: var(--shadow-float);
-  }
-  .onb-head { display: flex; align-items: flex-start; gap: 12px; }
-  .onb-ic { width: 36px; height: 36px; border-radius: 10px; background: var(--fill); color: var(--text); display: grid; place-items: center; flex-shrink: 0; }
-  .onb-copy { display: flex; flex-direction: column; gap: 4px; }
-  .onb-copy strong { font-size: 15px; font-weight: 600; color: var(--ink); }
-  .onb-copy span { font-size: 13px; color: var(--text-3); line-height: 1.5; }
-  .onb-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-  .onb-presets .btn { flex: 1 1 180px; min-width: 0; height: 34px; border-radius: 10px; font-size: 13px; }
-  @container stage (max-width: 440px) {
-    #empty-onboarding { width: calc(100% - 24px); padding: 18px; gap: 12px; }
-  }
-  .onb-mcp {
-    display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px;
-    background: var(--surface-2); border: 1px solid var(--line);
-  }
-  .onb-mcp i {
-    width: 7px; height: 7px; border-radius: 99px; background: var(--live);
-    box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.25); flex-shrink: 0; display: inline-block;
-  }
-  .onb-mcp code { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .onb-mcp .link-toggle { font-size: 11px; font-weight: 600; flex-shrink: 0; }
+  /* Empty layers state */
   .layers-empty-card {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
     padding: 28px 16px; margin-top: 8px; border-radius: 10px; border: 1px dashed var(--line-3); text-align: center;
@@ -2023,6 +2229,13 @@
 <datalist id="font-families"></datalist>
 <datalist id="root-vars"></datalist>
 <nav id="tabbar" aria-label="Tabs"></nav>
+<div id="loading-screen" class="on" data-loading="1" role="status" aria-label="Loading" aria-live="polite" aria-busy="true">
+  <svg width="34" height="34" viewBox="4.5 4.5 23 23" fill="none" aria-hidden="true">
+    <rect x="5.5" y="5.5" width="13.5" height="13.5" rx="3.2" fill="#3a3a40"/>
+    <rect x="9.25" y="9.25" width="13.5" height="13.5" rx="3.2" fill="#4c4d55"/>
+    <rect x="13" y="13" width="13.5" height="13.5" rx="3.2" fill="#63646f"/>
+  </svg>
+</div>
 <div id="context-menu"></div>
 <div id="app">
   <aside id="left" class="panel">
@@ -2112,17 +2325,6 @@
       <div id="comment-pins"></div>
       <div id="comment-placing"><span class="placing-hint" id="placing-hint"></span></div>
       <div id="comment-thread" hidden></div>
-    </div>
-    <div id="empty-onboarding" hidden>
-      <div class="onb-head">
-        <span class="onb-ic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.5 2"/><path d="M8 6v4M6 8h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-        <div class="onb-copy"><strong>Start with an artboard or an agent</strong><span id="onb-desc">Create a screen preset below, press F to draw a frame, or let Claude Code write HTML directly to Page 1.</span></div>
-      </div>
-      <div class="onb-presets">
-        <button type="button" class="btn primary" data-onb-preset="desktop"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Desktop · 1440×900</span></button>
-        <button type="button" class="btn" data-onb-preset="mobile"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Mobile · 390×844</span></button>
-      </div>
-      <div class="onb-mcp"><i></i><code id="onb-mcp-cmd"></code><button type="button" class="link-toggle" id="onb-copy-mcp">Copy</button></div>
     </div>
   </main>
   <div id="stage-hud" class="stage-hud-bar" role="toolbar" aria-label="Canvas controls">

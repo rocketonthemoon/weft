@@ -197,6 +197,38 @@ export type HistoryState = {
   remote?: RemoteStatus;
 };
 
+export type FontAxis = {
+  tag: string;
+  name?: string;
+  min: number;
+  max: number;
+  default: number;
+};
+
+export type FontFeature = {
+  tag: string;
+  name?: string;
+};
+
+export type GoogleCatalogEntry = {
+  family: string;
+  styles: string[];
+  axes?: Record<string, { min: number; max: number; defaultValue: number }>;
+  hasFeatures?: boolean;
+};
+
+export type SystemFontEntry = {
+  family: string;
+  styles: string[];
+  axes?: FontAxis[];
+  features?: FontFeature[];
+};
+
+export type FontCatalog = {
+  google: GoogleCatalogEntry[];
+  system: SystemFontEntry[];
+};
+
 /** A font in the library: a Google Fonts family, or an uploaded file. */
 export type Font = {
   id: string;
@@ -211,6 +243,8 @@ export type Font = {
   format?: string;
   originalName?: string;
   bytes?: number;
+  varAxes?: FontAxis[];
+  features?: FontFeature[];
 };
 
 /** An uploaded asset (image, PDF, anything): stored under DATA_DIR/assets/files/<id>.<ext>, served at /api/assets/:file. */

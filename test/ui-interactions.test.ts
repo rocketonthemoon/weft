@@ -1221,6 +1221,124 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await st()).styles.fontFamily === "'Geist Mono', ui-monospace, monospace", "font family stack");
   });
 
+  await t.test("rich typography popovers: Fonts, Styles|Variable, Formatting, and OpenType Features", async () => {
+    await ui.evalJs(`select(${JSON.stringify(textId)})`);
+    const st = async () => (await nodeBy((n) => n.id === textId));
+
+    // Letter spacing percentage converts cleanly to em CSS.
+    await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="letterSpacing"]'); el.value = "5%"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await waitFor(async () => (await st()).styles.letterSpacing === "0.05em", "letterSpacing 5% -> 0.05em");
+
+    // 1. Fonts popover: catalog loads, search filters, favorite toggles, clicking Google font selects & adds it.
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="fonts"]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-font-row').length > 0`), "Fonts popover rows");
+    await ui.evalJs(`(() => { const inp = document.querySelector('.typo-pop .typo-search-fld input'); inp.value = "Inter"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await waitFor(() => ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-sample')].some((e) => e.textContent === "Inter")`), "search Inter");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-row')].find((r) => r.querySelector('.typo-font-sample')?.textContent === "Inter").querySelector('.typo-star').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelector('.typo-pop .typo-tab-n')?.textContent === "1"`), "favorite count = 1");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-font-row')].find((r) => r.querySelector('.typo-font-sample')?.textContent === "Inter").querySelector('.typo-font-pick').click()`);
+    await waitFor(async () => (await st()).styles.fontFamily?.startsWith("'Inter'"), "picked Inter font family");
+
+    // 2. Styles | Variable popover: Styles selection + Variable axis slider + Auto optical sizing.
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="styles"]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-style-row').length > 2`), "Styles list");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-tabs button')].find((b) => b.textContent.includes("Variable")).click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('.typo-pop .typo-var-samples span').length >= 2 && Boolean(document.querySelector('#typo-ax-wght'))`), "Variable R R R preview & axes");
+    await ui.evalJs(`(() => { const r = document.querySelector('.typo-pop .typo-axis-ctrl input[type="range"]'); r.value = "550"; r.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await waitFor(async () => (await st()).styles.fontWeight === "550" && String((await st()).styles.fontVariationSettings || "").includes("'wght' 550"), "variable weight slider updated");
+    await ui.evalJs(`(() => { const cb = document.querySelector('.typo-pop .typo-opsz-check input'); cb.checked = false; cb.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await waitFor(async () => (await st()).styles.fontOpticalSizing === "none" && String((await st()).styles.fontVariationSettings || "").includes("'opsz'"), "manual optical size");
+
+    // 3. Formatting popover: justify, case, wrap, keep-all, truncation max lines.
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="formatting"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.typo-pop .typo-fmt-rows'))`), "Formatting popover");
+    await ui.evalJs(`document.querySelector('.typo-pop button[title="Align justify"]').click()`);
+    await waitFor(async () => (await st()).styles.textAlign === "justify", "justify align");
+    await ui.evalJs(`document.querySelector('.typo-pop button[title="Uppercase"]').click()`);
+    await waitFor(async () => (await st()).styles.textTransform === "uppercase", "uppercase");
+    await ui.evalJs(`(() => { const s = document.querySelector('.typo-pop .typo-fmt-sel'); s.value = "balance"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await waitFor(async () => (await st()).styles.textWrap === "balance", "wrap balance");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop [aria-label="Keep words"] button')].find((b) => b.textContent === "On").click()`);
+    await waitFor(async () => (await st()).styles.wordBreak === "keep-all", "keep words");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop [aria-label="Truncation"] button')].find((b) => b.textContent === "On").click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("typo-max-lines"))`), "Max lines input shown");
+    await ui.evalJs(`(() => { const el = document.getElementById("typo-max-lines"); el.value = "3"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await waitFor(async () => (await st()).styles.WebkitLineClamp === "3" && (await st()).styles.textOverflow === "ellipsis", "truncation clamp 3 lines");
+
+    // 4. OpenType Features popover: upload a TTF with GSUB tnum/ss01 ("Open digits"), select it, toggle features.
+    const makeRichTTF = () => {
+      const enc = (s) => { const b = Buffer.alloc(s.length * 2); for (let i = 0; i < s.length; i++) b.writeUInt16BE(s.charCodeAt(i), i * 2); return b; };
+      const fB = enc("FeatureTest"), sB = enc("Regular"), uB = enc("Open digits");
+      const str = Buffer.concat([fB, sB, uB]);
+      const name = Buffer.alloc(6 + 3 * 12 + str.length);
+      name.writeUInt16BE(3, 2); name.writeUInt16BE(6 + 36, 4);
+      const rec = (i, id, off, ln) => { const o = 6 + i * 12; name.writeUInt16BE(3, o); name.writeUInt16BE(1, o + 2); name.writeUInt16BE(0x0409, o + 4); name.writeUInt16BE(id, o + 6); name.writeUInt16BE(ln, o + 8); name.writeUInt16BE(off, o + 10); };
+      rec(0, 1, 0, fB.length); rec(1, 2, fB.length, sB.length); rec(2, 256, fB.length + sB.length, uB.length);
+      str.copy(name, 6 + 36);
+      const os2 = Buffer.alloc(64); os2.writeUInt16BE(400, 4);
+      const gsub = Buffer.alloc(36);
+      gsub.writeUInt16BE(1, 0); gsub.writeUInt16BE(10, 6);
+      gsub.writeUInt16BE(2, 10);
+      gsub.write("ss01", 12); gsub.writeUInt16BE(14, 16);
+      gsub.write("tnum", 18); gsub.writeUInt16BE(22, 22);
+      gsub.writeUInt16BE(4, 24); gsub.writeUInt16BE(0, 28); gsub.writeUInt16BE(256, 30);
+      const tbls: [string, Buffer][] = [["GSUB", gsub], ["OS/2", os2], ["name", name]];
+      const hdr = 12 + tbls.length * 16;
+      const out = Buffer.alloc(hdr + tbls.reduce((a, [, d]) => a + d.length, 0));
+      out.writeUInt32BE(0x00010000, 0); out.writeUInt16BE(tbls.length, 4);
+      let off = hdr;
+      tbls.forEach(([tag, d], i) => {
+        const dir = 12 + i * 16; out.write(tag, dir); out.writeUInt32BE(off, dir + 8); out.writeUInt32BE(d.length, dir + 12); d.copy(out, off); off += d.length;
+      });
+      return out;
+    };
+    const upRes = await fetch(`${B}/api/fonts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fileName: "FeatureTest.ttf", data: makeRichTTF().toString("base64") }),
+    });
+    assert.equal(upRes.status, 200);
+    await waitFor(async () => (await (await fetch(`${B}/api/fonts`)).json()).some((f) => f.family === "FeatureTest"), "FeatureTest uploaded");
+    await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="fontFamily"]'); el.value = "FeatureTest"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await waitFor(async () => (await st()).styles.fontFamily?.includes("FeatureTest"), "FeatureTest selected");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-pop="features"]').click()`);
+    await waitFor(() => ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-feat-nm')].some((e) => e.textContent === "Open digits")`), "Features shows Open digits from FeatureParams");
+    await ui.evalJs(`[...document.querySelectorAll('.typo-pop .typo-feat-row')].find((r) => r.querySelector('.typo-feat-nm')?.textContent === "Open digits").querySelectorAll('.typo-seg-2 button')[1].click()`);
+    await waitFor(async () => String((await st()).styles.fontFeatureSettings || "").includes("'ss01' 1"), "ss01 toggled on");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`!document.querySelector('.typo-pop')`), "Escape closes typography popover");
+
+    // Clean up test fonts and reset text styles so downstream tests start clean.
+    const lib = await (await fetch(`${B}/api/fonts`)).json();
+    for (const f of lib) {
+      if (f.family === "Inter" || f.family === "FeatureTest") {
+        await fetch(`${B}/api/fonts/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+      }
+    }
+    await mcp(B, "update_styles", {
+      updates: [{
+        nodeIds: [textId],
+        styles: {
+          fontFamily: "'Geist Mono', ui-monospace, monospace",
+          fontWeight: "700",
+          letterSpacing: null,
+          fontVariationSettings: null,
+          fontOpticalSizing: null,
+          fontFeatureSettings: null,
+          textAlign: "center",
+          textTransform: null,
+          textWrap: null,
+          wordBreak: null,
+          display: null,
+          WebkitBoxOrient: null,
+          WebkitLineClamp: null,
+          overflow: null,
+          textOverflow: null,
+        },
+      }],
+    });
+  });
+
   await t.test("toolbar & context menu: Auto layout, Duplicate and Copy HTML", async () => {
     await ui.evalJs(`select(${JSON.stringify(rectId)})`);
     await waitFor(() => ui.evalJs(`!document.querySelector('#top-tools [data-top-tool="auto-layout"]').disabled`), "Auto layout tool enabled");
@@ -1333,8 +1451,24 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
   await t.test("Ctrl+\\ hides and shows the studio UI, with top-left pill and selection-driven inspector", async () => {
     await ui.evalJs("select(null)");
+    const snap = () => ui.evalJs(`(() => {
+      const ab = document.querySelector("#world > [data-node-id]");
+      const ar = ab.getBoundingClientRect();
+      const sr = stage.getBoundingClientRect();
+      return {
+        x: ar.left, y: ar.top, w: ar.width, h: ar.height,
+        stageLeft: sr.left, stageTop: sr.top,
+        dotPos: getComputedStyle(stage).backgroundPosition,
+        viewX: view.x, viewY: view.y,
+      };
+    })()`);
+    const beforeCanvas = await snap();
     await ui.key("\\", 2);
     assert.equal(await ui.evalJs(`app.classList.contains("ui-hidden")`), true);
+    const collapsedCanvas = await snap();
+    assert.ok(collapsedCanvas.stageLeft < beforeCanvas.stageLeft && collapsedCanvas.stageTop < beforeCanvas.stageTop, "stage expands into collapsed chrome space");
+    assert.ok(Math.abs(collapsedCanvas.x - beforeCanvas.x) < 0.5 && Math.abs(collapsedCanvas.y - beforeCanvas.y) < 0.5, "canvas X/Y does not shift when collapsing UI");
+    assert.notEqual(collapsedCanvas.dotPos, beforeCanvas.dotPos, "stage dot grid compensates for stage origin shift");
     assert.equal(await ui.evalJs(`document.getElementById("hud-hide-ui")`), null);
     assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("collapsed-ui")).display`), "flex");
     assert.equal(await ui.evalJs(`document.getElementById("collapsed-project-name").textContent`), await ui.evalJs(`document.getElementById("project-name").textContent`));
@@ -1351,6 +1485,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(await ui.evalJs(`app.classList.contains("has-sel")`), true);
     assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("right")).visibility`), "visible");
     assert.ok((await rect("#right")).w > 200);
+    const collapsedSelCanvas = await snap();
+    assert.ok(Math.abs(collapsedSelCanvas.x - beforeCanvas.x) < 0.5 && Math.abs(collapsedSelCanvas.y - beforeCanvas.y) < 0.5, "canvas X/Y stays fixed when inspector appears while UI collapsed");
 
     await ui.evalJs("select(null)");
     assert.equal(await ui.evalJs(`app.classList.contains("has-sel")`), false);
@@ -1366,6 +1502,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const show = await rect("#show-ui");
     await ui.click(show.cx, show.cy);
     assert.equal(await ui.evalJs(`app.classList.contains("ui-hidden")`), false);
+    const restoredCanvas = await snap();
+    assert.ok(Math.abs(restoredCanvas.x - beforeCanvas.x) < 0.5 && Math.abs(restoredCanvas.y - beforeCanvas.y) < 0.5, "canvas X/Y does not shift when uncollapsing UI");
+    assert.ok(Math.abs(restoredCanvas.viewX - beforeCanvas.viewX) < 0.5 && Math.abs(restoredCanvas.viewY - beforeCanvas.viewY) < 0.5, "view coordinates round-trip when uncollapsing UI");
   });
 
   // ---------------------------------------------------------------- command palette
@@ -2008,7 +2147,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const emptyPg = await mcp(B, "pages", { action: "create", name: "Loading Empty Page" });
     await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(emptyPg.id)}`), "switched to empty page");
     await mcp(B, "agent_session", { action: "finish" });
-    await waitFor(() => ui.evalJs("!document.getElementById(\"empty-onboarding\").hidden"), "onboarding shown on blank page");
+    await waitFor(() => ui.evalJs("S?.nodes?.[S.rootId]?.children.length === 0 && Boolean(document.querySelector(\"#layers .layers-empty-card\"))"), "blank page settled");
 
     const callNamed = async (tool, args = {}) => {
       const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", "x-weft-client": "loading-agent" };
@@ -2026,8 +2165,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const ghost = document.querySelector("#agents .agent-ghost");
-      const onb = document.getElementById("empty-onboarding");
-      return Boolean(chip && !chip.hidden && !ghost && onb?.hidden);
+      return Boolean(chip && !chip.hidden && !ghost);
     })()`), "top chip shown without canvas ghost card on node-less MCP call");
     const preState = await ui.evalJs(`({
       status: document.getElementById("agent-status")?.textContent,

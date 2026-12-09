@@ -3,7 +3,7 @@ import { openSettings } from "./workspace.ts";
 import { ed } from "./state.ts";
 import { $, SVG_NS, api, closestTo, $input, app, plural, stage, world } from "./core.ts";
 import { historyStep } from "./keyboard.ts";
-import { renderLayers, scheduleOverlay } from "./render.ts";
+import { applyView, renderLayers, scheduleOverlay } from "./render.ts";
 import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
@@ -13,6 +13,7 @@ import { pagesModel } from "./pages.ts";
 
 export const exportMenu = $("#export-menu");
 export const collapsedPageMenu = $("#collapsed-page-menu");
+let stageDotShift = { x: 0, y: 0 };
 function countProjectLayers() {
   const S = ed.S;
   if (!S) return 0;
@@ -121,11 +122,31 @@ export function setCollapsedPageMenuOpen(open: boolean) {
   $("#collapsed-page-btn").setAttribute("aria-expanded", String(open));
 }
 // Hide UI collapses the top bar and sidebars (showing only the top-left pill, tool rail, and inspector when a layer is selected).
+// Compensate ed.view by the stage's viewport shift so the canvas and dot grid stay stationary on screen.
 export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
+  const wasHidden = app.classList.contains("ui-hidden");
+  const before = wasHidden !== on ? stage.getBoundingClientRect() : null;
   app.classList.toggle("ui-hidden", on);
   setCollapsedPageMenuOpen(false);
   openProjectMenu(false);
   openExportMenu(false);
+  if (before && before.width > 0 && before.height > 0) {
+    const after = stage.getBoundingClientRect();
+    const dx = before.left - after.left;
+    const dy = before.top - after.top;
+    ed.uiHiddenShift = on ? { x: dx, y: dy } : { x: 0, y: 0 };
+    stageDotShift = { x: stageDotShift.x + dx, y: stageDotShift.y + dy };
+    app.style.setProperty("--stage-dot-x", `${stageDotShift.x}px`);
+    app.style.setProperty("--stage-dot-y", `${stageDotShift.y}px`);
+    if (dx || dy) {
+      ed.view.x += dx;
+      ed.view.y += dy;
+      applyView();
+      return;
+    }
+  } else if (!on) {
+    ed.uiHiddenShift = { x: 0, y: 0 };
+  }
   setTimeout(scheduleOverlay);
 }
 export function setZoomMenuOpen(open: boolean) {

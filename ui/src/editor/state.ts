@@ -1,7 +1,7 @@
 // Editor state shared by the modules in this folder: one object, so any module can update it (an imported `let`
 // can't be assigned). State only one module uses stays in that module.
 import { store } from "../lib/storage.ts";
-import type { Doc, Comment, Font as FontEntry } from "../lib/types.ts";
+import type { Doc, Comment, Font as FontEntry, FontCatalog } from "../lib/types.ts";
 import type { DesktopServerInfo, DesktopSettings } from "../lib/desktop.ts";
 import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
 import type { SegmentHit, VectorSubpath } from "./vector/types.ts";
@@ -50,9 +50,13 @@ export const ed = {
   tool: "select",
   toolEpoch: 0, // toolEpoch counts tool picks, so a late reply can tell it was overtaken
   view: { x: 120, y: 120, z: 1 },
+  uiHiddenShift: { x: 0, y: 0 }, // #stage origin delta while #app.ui-hidden is active, so saved views stay normalized
   projects: ([]) as ProjectRow[], // [{ id, name, updatedAt, active }]
   fontLib: ([]) as FontEntry[], // font library entries from the server
   fontsRev: 0, // the server's font library revision (get_computed_styles only trusts this tab when it matches)
+  fontCatalog: (null) as FontCatalog | null, // embedded Google Fonts catalog + scanned OS system fonts
+  fontCatalogLoading: false,
+  favFonts: (() => { try { const a = JSON.parse(store.get("weft:fav-fonts") || "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; } catch { return []; } })() as string[],
   editingId: (null) as string | null,
   editOriginal: "",
   editListeners: (null) as AbortController | null,

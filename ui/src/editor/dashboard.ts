@@ -3,7 +3,7 @@
 import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { ed } from "./state.ts";
-import { $, closestTo, $input, api, once, plural, toast, migrateLSKey } from "./core.ts";
+import { $, cancelAppLoading, closestTo, $input, api, once, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { downloadZip } from "./inspector.ts";
 import { activateTab } from "./tabs.ts";
@@ -57,6 +57,7 @@ export function openDashboard(open = dashEl.hidden, tab: DashTab = "projects") {
   closeDashMenu();
   window.weft?.events.dispatchEvent(new Event("tabs"));
   if (open) {
+    cancelAppLoading();
     dashTab = tab;
     if (location.hash !== "#dashboard") history.replaceState(null, "", "#dashboard");
     renderDashboard();

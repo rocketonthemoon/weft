@@ -1682,3 +1682,327 @@ test("browser: without headless Chrome, audit_artboard runs in the open editor t
   // The tab lays the artboard out at its own width only: an audit at another width can't run there.
   assert.match(await mcpCallError(srv.baseUrl, "audit_artboard", { nodeIds: [ab.id], width: 1440 }) ?? "", /no open editor tab could audit/);
 });
+
+test("browser: Windows desktop frameless tabbar, menu, and maximize state", { timeout: 90_000 }, async (t) => {
+  const browserBin = findBrowser();
+  if (!browserBin) {
+    t.skip("No headless Chromium/Chrome binary found");
+    return;
+  }
+
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+  const cdp = await startBrowser(browserBin);
+  t.after(() => cdp.stop());
+
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      Object.defineProperty(navigator, "platform", { get: () => "Win32" });
+      let maximised = false;
+      window.__winCalls = [];
+      window.wails = { flags: { enableResize: true } };
+      window.runtime = {
+        WindowMinimise: () => window.__winCalls.push("min"),
+        WindowToggleMaximise: () => { maximised = !maximised; window.__winCalls.push("max:" + maximised); },
+        WindowIsMaximised: async () => maximised,
+        Quit: () => window.__winCalls.push("quit"),
+        BrowserOpenURL: (u) => window.__winCalls.push("url:" + u),
+        EventsOn: () => () => {},
+      };
+    })()`,
+  });
+
+  const waitFor1 = async (expr: string, label: string) => {
+    for (let i = 0; i < 250; i++) {
+      if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; }
+      await sleep(60);
+    }
+    assert.fail(`timed out waiting for ${label}`);
+  };
+  await cdp.send("Page.navigate", { url: srv.baseUrl });
+  await waitFor1(
+    `document.readyState === "complete" && document.documentElement.classList.contains("is-win-desktop") && Boolean(document.querySelector("#live.live")) && Boolean(document.getElementById("tab-win-menu"))`,
+    "Windows desktop tabbar ready",
+  );
+
+  const initial = await cdp.evalJs(`(() => {
+    const html = document.documentElement.classList;
+    const menu = document.getElementById("tab-win-menu")?.getBoundingClientRect();
+    const min = document.getElementById("win-minimize")?.getBoundingClientRect();
+    const max = document.getElementById("win-maximize")?.getBoundingClientRect();
+    const close = document.getElementById("win-close")?.getBoundingClientRect();
+    return {
+      isDesktop: html.contains("is-desktop"),
+      isWinDesktop: html.contains("is-win-desktop"),
+      isMacDesktop: html.contains("is-mac-desktop"),
+      menuVisible: Boolean(menu && menu.width > 0 && menu.height > 0),
+      ctrlsVisible: Boolean(min && min.width >= 40 && max && max.width >= 40 && close && close.width >= 40),
+      menuLeftOfHome: Boolean(menu && document.getElementById("tab-home") && menu.right <= document.getElementById("tab-home").getBoundingClientRect().left),
+      closeFlushRight: Boolean(close && Math.abs(close.right - window.innerWidth) <= 1),
+    };
+  })()`);
+  assert.equal(initial.isDesktop, true);
+  assert.equal(initial.isWinDesktop, true);
+  assert.equal(initial.isMacDesktop, false);
+  assert.equal(initial.menuVisible, true);
+  assert.equal(initial.ctrlsVisible, true);
+  assert.equal(initial.menuLeftOfHome, true);
+  assert.equal(initial.closeFlushRight, true);
+
+  await cdp.evalJs(`document.getElementById("tab-win-menu").click()`);
+  await cdp.evalJs(PAINTED);
+  assert.equal(await cdp.evalJs(`Boolean(document.querySelector(".tb-win-menu"))`), true, "clicking menu button opens app menu");
+
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await cdp.evalJs(PAINTED);
+  assert.equal(await cdp.evalJs(`Boolean(document.querySelector(".tb-win-menu"))`), false, "Escape closes app menu");
+  assert.equal(await cdp.evalJs(`document.activeElement?.id`), "tab-win-menu", "Escape returns focus to menu button");
+
+  await cdp.evalJs(`document.getElementById("win-maximize").click()`);
+  await sleep(120);
+  const maxState = await cdp.evalJs(`({
+    isMax: document.documentElement.classList.contains("is-win-maximised"),
+    enableResize: window.wails.flags.enableResize,
+    title: document.getElementById("win-maximize")?.getAttribute("title"),
+  })`);
+  assert.equal(maxState.isMax, true);
+  assert.equal(maxState.enableResize, false);
+  assert.equal(maxState.title, "Restore");
+
+  await cdp.evalJs(`document.getElementById("win-maximize").click()`);
+  await sleep(120);
+  const restoredState = await cdp.evalJs(`({
+    isMax: document.documentElement.classList.contains("is-win-maximised"),
+    enableResize: window.wails.flags.enableResize,
+    title: document.getElementById("win-maximize")?.getAttribute("title"),
+  })`);
+  assert.equal(restoredState.isMax, false);
+  assert.equal(restoredState.enableResize, true);
+  assert.equal(restoredState.title, "Maximize");
+
+  await cdp.evalJs(`document.getElementById("win-minimize").click(); document.getElementById("win-close").click(); window.__winCalls`);
+  const calls = await cdp.evalJs(`window.__winCalls`);
+  assert.deepEqual(calls, ["max:true", "max:false", "min", "quit"]);
+  assert.deepEqual(cdp.runtimeErrors, []);
+});
+
+test("browser: desktop startup skips workspace picker under stale runtime race and moves active tab cleanly", { timeout: 90_000 }, async (t) => {
+  const browserBin = findBrowser();
+  if (!browserBin) {
+    t.skip("No headless Chromium/Chrome binary found");
+    return;
+  }
+
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  // Seed two real projects so Beta Design is active initially.
+  const createProject = async (name: string) => {
+    const res = await fetch(`${srv.baseUrl}/api/projects`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    assert.equal(res.status, 200);
+    return (await res.json()) as { id: string; name: string };
+  };
+  const alpha = await createProject("Alpha Design");
+  const beta = await createProject("Beta Design");
+
+  const cdp = await startBrowser(browserBin);
+  t.after(() => cdp.stop());
+
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      Object.defineProperty(navigator, "platform", { get: () => "Win32" });
+      window.__loadingLog = [];
+      window.addEventListener("DOMContentLoaded", () => {
+        const el = document.getElementById("loading-screen");
+        if (!el) return;
+        const record = () => {
+          const on = el.classList.contains("on");
+          const state = on ? "on" : "off";
+          if (on && !window.__loadingRect) {
+            const r = el.getBoundingClientRect();
+            const tb = document.getElementById("tabbar")?.getBoundingClientRect();
+            window.__loadingRect = {
+              topMatchesTabbar: Boolean(tb && Math.abs(r.top - tb.bottom) <= 1),
+              widthMatches: Math.abs(r.width - window.innerWidth) <= 1,
+              heightMatches: Boolean(tb && Math.abs(r.height - (window.innerHeight - tb.bottom)) <= 1),
+              hasSvg: Boolean(el.querySelector("svg")),
+            };
+          }
+          if (window.__loadingLog[window.__loadingLog.length - 1] !== state) {
+            window.__loadingLog.push(state);
+          }
+        };
+        record();
+        new MutationObserver(record).observe(el, { attributes: true, attributeFilter: ["class"] });
+      });
+      const wsDir = "C:\\Users\\Test\\Documents\\Weft";
+      const settings = { defaultWorkspaceDir: wsDir, lastWorkspaceDir: wsDir, recentWorkspaces: [wsDir], autoOpenDefault: true };
+      const listeners = new Map();
+      const emit = (name, payload) => {
+        for (const fn of listeners.get(name) || []) fn(payload);
+      };
+      const origFetch = window.fetch.bind(window);
+      // Simulate a transient stale /api/runtime resolving AFTER desktop:workspace-changed has already mounted.
+      window.fetch = (input, init) => {
+        const u = typeof input === "string" ? input : (input && input.url) || "";
+        if (u === "/api/runtime") {
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              emit("desktop:workspace-changed", {
+                server: { publicUrl: location.origin, mcpUrl: location.origin + "/mcp", dataDir: wsDir, needsWorkspace: false },
+                settings,
+              });
+            }, 20);
+            setTimeout(() => {
+              resolve(new Response(JSON.stringify({
+                publicUrl: location.origin,
+                mcpUrl: location.origin + "/mcp",
+                desktop: true,
+                needsWorkspace: true,
+                dataDir: "",
+                settings,
+              }), { status: 200, headers: { "content-type": "application/json" } }));
+            }, 70);
+          });
+        }
+        return origFetch(input, init);
+      };
+      window.wails = { flags: { enableResize: true } };
+      window.runtime = {
+        WindowMinimise: () => {},
+        WindowToggleMaximise: () => {},
+        WindowIsMaximised: async () => false,
+        Quit: () => {},
+        BrowserOpenURL: () => {},
+        EventsOn: (name, cb) => {
+          if (!listeners.has(name)) listeners.set(name, new Set());
+          listeners.get(name).add(cb);
+          return () => listeners.get(name)?.delete(cb);
+        },
+      };
+      window.go = {
+        main: {
+          DesktopApp: {
+            GetServerInfo: async () => ({ publicUrl: location.origin, mcpUrl: location.origin + "/mcp", port: Number(location.port || 3000), dataDir: wsDir, needsWorkspace: false }),
+            GetDesktopSettings: async () => settings,
+            GetSyncSnapshot: async () => {
+              const [doc, projects, fonts] = await Promise.all([
+                origFetch("/api/state").then((r) => r.json()),
+                origFetch("/api/projects").then((r) => r.json()),
+                origFetch("/api/fonts").then((r) => r.json()),
+              ]);
+              return {
+                state: { source: "init", state: doc },
+                projects: { projects },
+                fonts: { fonts, v: 0, rev: 0 },
+                presence: { nodes: [], agents: [], active: [], pending: [] },
+                history: { entries: [], cursor: -1, limit: 60, checkpoints: [] },
+                comments: { comments: doc.comments || [] },
+                activity: { sessions: [] },
+              };
+            },
+          },
+        },
+      };
+    })()`,
+  });
+
+  const waitFor2 = async (expr: string, label: string) => {
+    for (let i = 0; i < 250; i++) {
+      if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; }
+      await sleep(60);
+    }
+    assert.fail(`timed out waiting for ${label}`);
+  };
+  await cdp.send("Page.navigate", { url: srv.baseUrl });
+  await waitFor2(
+    `document.readyState === "complete" && Boolean(document.querySelector("#live.live")) && document.getElementById("project-name")?.textContent === "Beta Design" && !document.getElementById("loading-screen")?.classList.contains("on")`,
+    "desktop initial render with Beta Design",
+  );
+  // Allow the delayed stale /api/runtime response (70ms) to settle too.
+  await sleep(140);
+  await cdp.evalJs(PAINTED);
+
+  const initial = await cdp.evalJs(`({
+    loadingOn: document.getElementById("loading-screen")?.classList.contains("on"),
+    loadingPointerEvents: getComputedStyle(document.getElementById("loading-screen")).pointerEvents,
+    loadingRect: window.__loadingRect,
+    pickerHidden: document.getElementById("workspace-picker")?.hidden,
+    dashHidden: document.getElementById("dashboard")?.hidden,
+    hasOnboarding: Boolean(document.getElementById("empty-onboarding")),
+    projectName: document.getElementById("project-name")?.textContent,
+    homeOn: document.getElementById("tab-home")?.classList.contains("on"),
+    betaTabOn: document.querySelector('.tb-tab[data-tab-id="${beta.id}"]')?.classList.contains("on"),
+    gearVisible: Boolean(document.getElementById("tab-settings-btn")),
+  })`);
+  assert.equal(initial.pickerHidden, true, "workspace picker must remain hidden on startup even under stale /api/runtime");
+  assert.equal(initial.dashHidden, true, "dashboard starts hidden when workspace has user projects");
+  assert.equal(initial.hasOnboarding, false, "empty canvas stays free of onboarding overlay card");
+  assert.equal(initial.projectName, "Beta Design", "active project name populates immediately");
+  assert.equal(initial.homeOn, false, "Home tab is NOT active when project is open");
+  assert.equal(initial.betaTabOn, true, "Beta Design tab IS active");
+  assert.equal(initial.loadingOn, false, "loading screen dismisses once project renders");
+  assert.equal(initial.loadingPointerEvents, "none", "dismissed loading screen never blocks pointer input");
+  assert.deepEqual(initial.loadingRect, { topMatchesTabbar: true, widthMatches: true, heightMatches: true, hasSvg: true });
+  assert.equal(initial.gearVisible, true, "settings gear shows beside active project tab");
+
+  // Switch to Home, open Alpha Design from the dashboard card, and verify active tab moves off Home cleanly
+  // even when Wails desktop:sse EventsEmit does not push state asynchronously.
+  await cdp.evalJs(`document.getElementById("tab-home").click()`);
+  await cdp.evalJs(PAINTED);
+  assert.equal(await cdp.evalJs(`document.getElementById("tab-home").classList.contains("on")`), true);
+  assert.equal(await cdp.evalJs(`document.getElementById("dashboard").hidden`), false);
+
+  await cdp.evalJs(`document.querySelector('[data-open-project="${alpha.id}"]').click()`);
+  await waitFor2(
+    `document.getElementById("project-name")?.textContent === "Alpha Design" && Boolean(document.querySelector('.tb-tab[data-tab-id="${alpha.id}"]')?.classList.contains("on"))`,
+    "Alpha Design open",
+  );
+  await cdp.evalJs(PAINTED);
+
+  const afterOpenAlpha = await cdp.evalJs(`({
+    dashHidden: document.getElementById("dashboard")?.hidden,
+    projectName: document.getElementById("project-name")?.textContent,
+    homeOn: document.getElementById("tab-home")?.classList.contains("on"),
+    alphaTabOn: document.querySelector('.tb-tab[data-tab-id="${alpha.id}"]')?.classList.contains("on"),
+    betaTabOn: document.querySelector('.tb-tab[data-tab-id="${beta.id}"]')?.classList.contains("on"),
+    gearVisible: Boolean(document.getElementById("tab-settings-btn")),
+  })`);
+  assert.equal(afterOpenAlpha.dashHidden, true);
+  assert.equal(afterOpenAlpha.projectName, "Alpha Design");
+  assert.equal(afterOpenAlpha.homeOn, false, "Home must lose .on when Alpha Design opens");
+  assert.equal(afterOpenAlpha.alphaTabOn, true, "Alpha Design tab must become .on");
+  assert.equal(afterOpenAlpha.betaTabOn, false);
+  assert.equal(afterOpenAlpha.gearVisible, true);
+
+  // Switch back to Beta Design via tab bar click.
+  await cdp.evalJs(`document.querySelector('.tb-tab[data-tab-id="${beta.id}"]').click()`);
+  await waitFor2(
+    `document.getElementById("project-name")?.textContent === "Beta Design" && Boolean(document.querySelector('.tb-tab[data-tab-id="${beta.id}"]')?.classList.contains("on"))`,
+    "Beta Design tab switch",
+  );
+  await cdp.evalJs(PAINTED);
+
+  const afterSwitchBeta = await cdp.evalJs(`({
+    projectName: document.getElementById("project-name")?.textContent,
+    homeOn: document.getElementById("tab-home")?.classList.contains("on"),
+    alphaTabOn: document.querySelector('.tb-tab[data-tab-id="${alpha.id}"]')?.classList.contains("on"),
+    betaTabOn: document.querySelector('.tb-tab[data-tab-id="${beta.id}"]')?.classList.contains("on"),
+  })`);
+  assert.equal(afterSwitchBeta.projectName, "Beta Design");
+  assert.equal(afterSwitchBeta.homeOn, false);
+  assert.equal(afterSwitchBeta.alphaTabOn, false);
+  assert.equal(afterSwitchBeta.betaTabOn, true);
+  await sleep(220);
+  assert.equal(await cdp.evalJs(`document.getElementById("loading-screen")?.hidden`), true, "loading screen hides cleanly after fade-out");
+  assert.deepEqual(
+    await cdp.evalJs(`window.__loadingLog`),
+    ["on", "off", "on", "off", "on", "off"],
+    "loading screen shows on app startup and when opening/switching projects",
+  );
+  assert.deepEqual(cdp.runtimeErrors, []);
+});

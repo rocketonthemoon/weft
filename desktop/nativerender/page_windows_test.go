@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/rocketonthemoon/weft/internal/renderer"
 )
 
@@ -21,6 +23,10 @@ func TestWindowsPageMemoryHintAndDataDirCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(dataDir); err != nil {
 		t.Fatalf("expected dataDir %q to exist while page is open: %v", dataDir, err)
+	}
+	browserPID := winPg.browserPID
+	if browserPID == 0 {
+		t.Fatal("expected non-zero WebView2 browserPID")
 	}
 
 	mh, ok := pg.(renderer.MemoryHintPage)
@@ -43,6 +49,15 @@ func TestWindowsPageMemoryHintAndDataDirCleanup(t *testing.T) {
 	}
 
 	pg.Close()
+
+	// Verify the WebView2 browser process has exited after Close().
+	if proc, err := windows.OpenProcess(windows.SYNCHRONIZE, false, browserPID); err == nil {
+		defer windows.CloseHandle(proc)
+		if ev, wErr := windows.WaitForSingleObject(proc, 2000); wErr != nil || ev != windows.WAIT_OBJECT_0 {
+			t.Fatalf("expected WebView2 browser process pid=%d to exit after Close(), wait=%v err=%v", browserPID, ev, wErr)
+		}
+	}
+
 	deadline := time.Now().Add(5 * time.Second)
 	var statErr error
 	for {

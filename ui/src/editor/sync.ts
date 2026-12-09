@@ -6,19 +6,19 @@ import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
+import { $, cancelAppLoading, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
 import { insertPresetVectorOntoCanvas, promptTraceImageToCanvas, saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
 import { layerContextMenu, showMenu, type Menu } from "./contextmenu.ts";
-import { batchEdit, createNode, select, selectMany, setHighlights, setTool, shareSelection, toggleSelected } from "./selection.ts";
+import { batchEdit, select, selectMany, setHighlights, setTool, shareSelection, toggleSelected } from "./selection.ts";
 import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
 import { canNestIn, dropLayer, hoverLayer, renameLayer, renameRow, toggleExpanded } from "./layers.ts";
-import { fontStack, renderFontList } from "./fonts.ts";
+import { ensureFontCatalog, fontStack, queueFontPreview, refreshFontCatalog, renderFontList, selectGoogleFont, toggleFavoriteFont, uploadFonts } from "./fonts.ts";
 import { pagesModel } from "./pages.ts";
 import { openProjectMenu, projectMenuModel } from "./projects.ts";
 import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
@@ -49,6 +49,7 @@ let firstProjects = true;
 let fontsCssLoaded = false;
 let desktopEventsRegistered = false;
 let desktopSnapshotPending = false;
+let pendingDesktopSSE: Array<{ event: string, data: unknown }> = [];
 // Events that change S are applied one at a time, so a resync (below) can't interleave with a patch.
 let syncChain: Promise<unknown> = Promise.resolve();
 let lastResync = -Infinity;
@@ -72,13 +73,14 @@ function applyState(source: string, state: import("./state.ts").Doc) {
     if (freshIds.length) markMcpFreshNodes(freshIds);
   }
   ed.S = state;
+  if (isDesktop()) ed.shownProject = state.id;
   if (prevProject !== state.id) { ensureTab(state.id); markShown(); }
   if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
   ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
   const saved = parseStored(store.get(viewKey() ?? ""), isSavedView);
-  if (saved) ed.view = saved;
+  if (saved) ed.view = { x: saved.x + ed.uiHiddenShift.x, y: saved.y + ed.uiHiddenShift.y, z: saved.z };
   applyView();
   render();
   if (!saved) requestAnimationFrame(() => { const b = worldBounds([...world.children]); if (b) fitTo(b, 1); });
@@ -327,6 +329,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
 export function resetSyncState() {
   syncGen += 1;
   desktopSnapshotPending = false;
+  pendingDesktopSSE = [];
   fontsCssLoaded = false;
   firstProjects = true;
   if (activeES) {
@@ -355,6 +358,48 @@ export function setRightTab(tab: string) {
   ed.renderRightPanels?.();
 }
 
+function applyDesktopSnapshot(snapshot: import("../lib/desktop.ts").DesktopSyncSnapshot, gen: number) {
+  handleServerEvent("state", snapshot.state, gen);
+  serially(() => {
+    if (gen !== syncGen) return;
+    handleServerEvent("projects", snapshot.projects, gen);
+    handleServerEvent("fonts", snapshot.fonts, gen);
+    handleServerEvent("presence", snapshot.presence, gen);
+    handleServerEvent("history", snapshot.history, gen);
+    handleServerEvent("comments", snapshot.comments, gen);
+    handleServerEvent("activity", snapshot.activity, gen);
+  });
+}
+
+// Ensures ed.S matches expectedId after switching/creating a project on desktop without relying on async EventsEmit.
+export async function syncDesktopProject(expectedId: string): Promise<void> {
+  if (!isDesktop() || ed.S?.id === expectedId) {
+    await syncChain;
+    return;
+  }
+  const myGen = syncGen;
+  const bindings = desktopAppBindings();
+  if (bindings?.GetSyncSnapshot) {
+    try {
+      const snap = await bindings.GetSyncSnapshot();
+      if (myGen === syncGen && !ed.desktopInfo.needsWorkspace && snap && typeof snap === "object") {
+        if (ed.S?.id !== expectedId) {
+          applyDesktopSnapshot(snap, myGen);
+        }
+        await syncChain;
+        return;
+      }
+    } catch {
+      // Fall through to /api/state fallback.
+    }
+  }
+  const full = await api("GET", "/api/state");
+  if (myGen === syncGen && full && ed.S?.id !== expectedId) {
+    handleServerEvent("state", { source: "open", state: full }, myGen);
+    await syncChain;
+  }
+}
+
 export function connect() {
   if (activeES) {
     activeES.close();
@@ -369,38 +414,52 @@ export function connect() {
     if (!desktopEventsRegistered) {
       desktopEventsRegistered = true;
       window.runtime?.EventsOn?.("desktop:sse", (payload) => {
-        if (ed.desktopInfo.needsWorkspace || desktopSnapshotPending) return;
+        if (ed.desktopInfo.needsWorkspace) return;
         if (!payload || typeof payload !== "object") return;
         const { event, data } = payload as { event?: string, data?: unknown };
-        if (typeof event === "string" && event) handleServerEvent(event, data, syncGen);
+        if (typeof event !== "string" || !event) return;
+        if (desktopSnapshotPending) {
+          pendingDesktopSSE.push({ event, data });
+          if (pendingDesktopSSE.length > 200) pendingDesktopSSE.shift();
+          return;
+        }
+        handleServerEvent(event, data, syncGen);
       });
     }
     desktopSnapshotPending = true;
+    pendingDesktopSSE = [];
     live.classList.remove("live");
     $("#live-text").textContent = "Syncing…";
     void bindings.GetSyncSnapshot().then((snapshot) => {
-      if (myGen !== syncGen || ed.desktopInfo.needsWorkspace) return;
-      desktopSnapshotPending = false;
-      if (!snapshot || typeof snapshot !== "object") {
-        live.classList.remove("live");
-        $("#live-text").textContent = "Offline";
+      if (myGen !== syncGen || ed.desktopInfo.needsWorkspace) {
+        if (myGen === syncGen) {
+          desktopSnapshotPending = false;
+          pendingDesktopSSE = [];
+        }
         return;
       }
-      handleServerEvent("state", snapshot.state, myGen);
-      handleServerEvent("projects", snapshot.projects, myGen);
-      handleServerEvent("fonts", snapshot.fonts, myGen);
-      handleServerEvent("presence", snapshot.presence, myGen);
-      handleServerEvent("history", snapshot.history, myGen);
-      handleServerEvent("comments", snapshot.comments, myGen);
-      handleServerEvent("activity", snapshot.activity, myGen);
+      desktopSnapshotPending = false;
+      if (!snapshot || typeof snapshot !== "object") {
+        pendingDesktopSSE = [];
+        live.classList.remove("live");
+        $("#live-text").textContent = "Offline";
+        cancelAppLoading();
+        return;
+      }
+      const queued = pendingDesktopSSE;
+      pendingDesktopSSE = [];
+      applyDesktopSnapshot(snapshot, myGen);
+      for (const ev of queued) handleServerEvent(ev.event, ev.data, myGen);
       live.classList.add("live");
       $("#live-text").textContent = "Live · synced";
       serially(() => { if (myGen === syncGen && ed.S) shareSelection(); });
     }).catch((err) => {
       if (myGen !== syncGen) return;
       desktopSnapshotPending = false;
+      pendingDesktopSSE = [];
       live.classList.remove("live");
       $("#live-text").textContent = "Offline";
+      cancelAppLoading();
       toast(errMsg(err), { ms: 4000 });
     });
     return;
@@ -453,6 +512,7 @@ export function connect() {
     const wait = reconnectDelay;
     reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
     $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
+    cancelAppLoading();
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
   for (const name of ["export", "git-push", "state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus", "agent-project", "illustrations"]) {
@@ -572,6 +632,13 @@ export function weftBridge() {
     closeExportMenu: () => openExportMenu(false),
     exportAction: (act: string, zipFmt: string | undefined, scale?: number, scope?: string) => exportAction(act, zipFmt, scale, scope),
     fontFamilies: () => [...new Set([...ed.fontLib.map((f) => f.family), ...GENERIC_FONTS])],
+    fontsModel: () => ({ lib: ed.fontLib, catalog: ed.fontCatalog, loading: ed.fontCatalogLoading, favs: ed.favFonts }),
+    ensureFontCatalog: () => ensureFontCatalog(),
+    refreshFontCatalog: () => refreshFontCatalog(),
+    toggleFavoriteFont: (family: string) => toggleFavoriteFont(family),
+    queueFontPreview: (family: string) => queueFontPreview(family),
+    selectGoogleFont: (family: string) => selectGoogleFont(family),
+    uploadFonts: (files: FileList | File[]) => uploadFonts([...files]),
     // Toast (Toast.svelte), CSS variable suggestions (RootVars.svelte)
     toastModel: () => ed.toastNow,
     toastAction: () => { $("#toast").classList.remove("show"); ed.toastNow?.onAction?.(); },
@@ -617,18 +684,4 @@ export function setup() {
   window.dispatchEvent(new Event("weft:ready"));
   $("#right-tabs").addEventListener("click", (e) => { const b = closestTo(e, "[data-tab]"); if (b?.dataset.tab) setRightTab(b.dataset.tab); });
 
-  $("#empty-onboarding")?.addEventListener("click", (e) => {
-    const S = ed.S;
-    if (!S) return;
-    const preset = closestTo(e, "[data-onb-preset]")?.dataset.onbPreset;
-    if (preset === "desktop") {
-      return createNode({ parentId: S.rootId, tag: "section", name: "Desktop · 1440×900", styles: { left: 0, top: 0, width: 1440, height: 900, backgroundColor: "#ffffff" } });
-    }
-    if (preset === "mobile") {
-      return createNode({ parentId: S.rootId, tag: "section", name: "Mobile · 390×844", styles: { left: 0, top: 0, width: 390, height: 844, backgroundColor: "#ffffff" } });
-    }
-    if (closestTo(e, "#onb-copy-mcp")) {
-      return copyText(`claude mcp add --transport http weft ${publicOrigin()}/mcp`, "Copied MCP command");
-    }
-  });
 }

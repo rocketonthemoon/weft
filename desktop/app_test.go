@@ -487,3 +487,76 @@ func TestDesktopAppRejectsInvalidPortEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopAppOpenWorkspaceOnStartFallsBackFromLockedLastWorkspace(t *testing.T) {
+	t.Setenv("WEFT_DATA_DIR", "")
+	t.Setenv("DATA_DIR", "")
+
+	staticFS := fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><title>weft</title>")},
+	}
+	settingsPath := filepath.Join(t.TempDir(), "desktop-settings.json")
+	lockedLast := filepath.Join(t.TempDir(), "locked-last")
+	defDir := filepath.Join(t.TempDir(), "default-weft")
+	if err := os.MkdirAll(lockedLast, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := wslock.Acquire(lockedLast)
+	if err != nil {
+		t.Fatalf("Acquire lockedLast: %v", err)
+	}
+	defer lock.Release()
+
+	if err := saveDesktopSettings(settingsPath, DesktopSettings{
+		DefaultWorkspaceDir: defDir,
+		LastWorkspaceDir:    lockedLast,
+		RecentWorkspaces:    []string{lockedLast},
+		AutoOpenDefault:     false,
+	}); err != nil {
+		t.Fatalf("saveDesktopSettings: %v", err)
+	}
+
+	d := NewDesktopApp(staticFS)
+	portZero := 0
+	if err := d.InitWithOptions(BackendOptions{
+		SettingsPath:         settingsPath,
+		PreferredPort:        &portZero,
+		OpenWorkspaceOnStart: true,
+	}); err != nil {
+		t.Fatalf("InitWithOptions: %v", err)
+	}
+	defer d.Shutdown(t.Context())
+
+	info := d.GetServerInfo()
+	if info.NeedsWorkspace {
+		t.Fatalf("expected OpenWorkspaceOnStart fallback to mount default folder without prompt, got NeedsWorkspace=true (%+v)", info)
+	}
+	if info.DataDir != defDir {
+		t.Fatalf("DataDir=%q, want fallback DefaultWorkspaceDir=%q", info.DataDir, defDir)
+	}
+
+	// Handler must never report needsWorkspace=true after InitWithOptions completes.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/runtime", nil)
+	req.Host = "wails.localhost"
+	d.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtime status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var rt map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &rt); err != nil {
+		t.Fatalf("unmarshal /api/runtime: %v", err)
+	}
+	if rt["needsWorkspace"] != false || rt["dataDir"] != defDir {
+		t.Fatalf("unexpected /api/runtime payload: %v", rt)
+	}
+
+	// Toasts emitted before DomReady are queued and cleared cleanly on Shutdown.
+	d.emitToast("Queued before DomReady")
+	d.mu.Lock()
+	queued := len(d.pendingToasts)
+	d.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("expected 1 queued pre-DomReady toast, got %d", queued)
+	}
+}

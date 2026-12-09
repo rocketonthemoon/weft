@@ -14,6 +14,7 @@
   import BlurSection from "./BlurSection.svelte";
   import SelectionColors from "./SelectionColors.svelte";
   import ScreenSection from "./ScreenSection.svelte";
+  import TextSection from "./TextSection.svelte";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -36,7 +37,6 @@
   const texty = $derived(!isSvg && !h.VOID_TAGS.has(n.tag) && (n.text !== "" || h.TEXT_TAGS.has(n.tag)));
   const displays = [["", "default"], ["block", "block"], ["flex", "flex"], ["inline-flex", "inline-flex"], ["grid", "grid"], ["inline-block", "inline-block"], ["none", "none"]];
   const displayLabel = (v: string, l: string) => (v === "" && fromClasses.display ? `default (${fromClasses.display})` : l);
-  const weights = ["", "100", "200", "300", "400", "500", "600", "700", "800", "900"];
   const opacity = $derived(st.opacity == null ? "100" : String(Math.round(h.num(st.opacity, 1) * 100)));
   const ph = (key: string, fallback: string) => (fromClasses[key] != null ? h.px(fromClasses[key]) : fallback);
   const avail = $derived(m.definedClasses.filter((c: string) => !mine.includes(c)));
@@ -74,11 +74,6 @@
     }
     return cells;
   });
-  const textAligns = [
-    ["left", "M2.5 4h11M2.5 8h7M2.5 12h9.5"],
-    ["center", "M2.5 4h11M4.5 8h7M3.5 12h9"],
-    ["right", "M2.5 4h11M6.5 8h7M4 12h9.5"],
-  ];
   const alignOps = [
     ["left", "Align left to parent", "M2.5 2.5v11", [4.5, 4, 8, 3], [4.5, 9, 5, 3]],
     ["center", "Center horizontally in parent", "M8 2.5v11", [3.5, 4, 9, 3], [5, 9, 6, 3]],
@@ -161,15 +156,7 @@
   </Section>
 {/if}
 {#if texty}
-  <Section key="node-type" collapsible={false} title="Text style">
-    <div class="grid2"><Fld label="Font" key="fontFamily" value={st.fontFamily} placeholder={ph("fontFamily", "inherit")} list="font-families" kind="font" wide /></div>
-    <div class="grid2"><Fld label="Size" key="fontSize" value={st.fontSize} placeholder={ph("fontSize", "16")} /><label class="fld"><span>Weight</span><select data-style="fontWeight">{#each weights as w (w)}<option value={w} selected={String(st.fontWeight || "") === w}>{w || "—"}</option>{/each}</select></label></div>
-    <div class="grid2"><Fld label="Line" key="lineHeight" value={st.lineHeight} placeholder={ph("lineHeight", "normal")} /><Fld label="Letter" key="letterSpacing" value={st.letterSpacing} placeholder={ph("letterSpacing", "0")} title="Letter spacing" /></div>
-    <div class="typo-color-row">
-      <div class="color-wrap"><ColorFld key="color" value={st.color} placeholder={ph("color", "inherit")} fallback={fromClasses.color || ""} /></div>
-      <div class="seg seg-align">{#each textAligns as [a, d] (a)}<button type="button" data-action="textAlign" data-v={a} class={(st.textAlign ?? fromClasses.textAlign ?? "left") === a ? "on" : ""} title="Align {a}" aria-label="Align {a}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg></button>{/each}</div>
-    </div>
-  </Section>
+  <TextSection node={n} inherited={fromClasses} {commitStyles} />
 {/if}
 {#if n.tag === "img" || n.tag === "a"}
   <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>
