@@ -591,19 +591,21 @@
 
   /* Contextual Comments search & filters */
   .cmts-tools { display: flex; align-items: center; gap: 6px; padding: 6px 12px 0; }
-  .cmts-search { flex: 1; min-width: 0; height: 28px; padding: 0 8px; gap: 6px; }
+  .cmts-search { flex: 1; min-width: 0; height: 26px; padding: 0 8px; gap: 6px; }
   .cmts-search input { font-size: 12px; }
   .cmts-scope-btn {
-    height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--fill);
+    height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent; background: var(--fill);
     color: var(--text-2); font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; flex-shrink: 0;
   }
-  .cmts-scope-btn.on { background: var(--accent-fill); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .cmts-scope-btn:hover { background: var(--fill-2); color: var(--text); }
+  .cmts-scope-btn.on { background: var(--fill-2); border-color: var(--line-2); color: var(--ink); font-weight: 500; }
   .cmts-authors { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px 0; }
   .cmts-authors button {
-    height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2);
+    height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: var(--fill);
     color: var(--muted); font-size: 11px; cursor: pointer;
   }
-  .cmts-authors button.on { background: var(--accent-fill); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .cmts-authors button:hover { color: var(--text); background: var(--fill-2); }
+  .cmts-authors button.on { background: var(--fill-2); border-color: transparent; color: var(--ink); font-weight: 500; }
   .btn-top.primary:disabled { background: var(--line-2); border-color: transparent; color: var(--faint); cursor: default; }
 
   /* ---------------------------------------------------------------- left panel */
@@ -2326,9 +2328,10 @@
   .ct-comp-row .ct-av.me { width: 26px; height: 26px; font-size: 12px; margin-top: 6px; }
   .ct-comp textarea {
     width: 100%; min-height: 38px; max-height: 96px; padding: 8px 10px; border-radius: 8px;
-    border: 1px solid var(--accent); outline: 3px solid var(--accent-fill); background: var(--panel);
+    border: 1px solid transparent; outline: none; background: var(--fill);
     font: 13px/1.4 var(--font-sans); color: var(--text); resize: none;
   }
+  .ct-comp textarea:focus { border-color: var(--line-3); background: var(--fill-2); }
   .ct-comp-acts { display: flex; align-items: center; gap: 8px; }
   .ct-vis {
     display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;

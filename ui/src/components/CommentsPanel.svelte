@@ -114,7 +114,7 @@
       {/if}
     </div>
   {:else}
-    <p class="cmts-empty">{#if filter === "resolved"}No resolved comments{:else}No comments. Press <kbd>C</kbd> to add one.{/if}</p>
+    <p class="cmts-empty">{#if filter === "resolved"}No resolved comments{:else}Click anywhere on the canvas to place a new comment.{/if}</p>
   {/each}
 </div>
 <div class="cmts-foot">
