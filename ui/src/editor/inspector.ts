@@ -205,7 +205,7 @@ async function makeClassFrom(id: string) {
   if (await patch(id, { classes: [...(n.classes || []), name], styles: cleared })) toast(`Created .${name}; add it to other layers to share these styles`);
 }
 
-const isInspectorPopover = (el: EventTarget | null) => el instanceof Element && Boolean(el.closest(".typo-pop, .weft-pop, .fx-pop, .shader-pop"));
+const isInspectorPopover = (el: EventTarget | null) => el instanceof Element && Boolean(el.closest(".typo-pop, .weft-pop, .fx-pop, .shader-pop, .layout-pop"));
 
 export function projectColorContext(): { rootVars: Record<string, string>, pageColors: string[] } {
   const S = ed.S;
@@ -837,7 +837,7 @@ export function inspectorKeydown(e: KeyboardEvent) {
 // Updates held back while a field had focus are shown once focus leaves the inspector.
 export function inspectorFocusout() {
   setTimeout(() => {
-    if (ed.inspectorDirty && !inspector.contains(document.activeElement)) renderInspector(!document.querySelector(".typo-pop, .weft-pop, .fx-pop, .shader-pop"));
+    if (ed.inspectorDirty && !inspector.contains(document.activeElement)) renderInspector(!document.querySelector(".typo-pop, .weft-pop, .fx-pop, .shader-pop, .layout-pop"));
   });
 }
 

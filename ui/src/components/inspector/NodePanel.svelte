@@ -17,6 +17,7 @@
   import TextSection from "./TextSection.svelte";
   import ImageCard from "./ImageCard.svelte";
   import { isTextClipped } from "../../lib/cssfx.ts";
+  import { DEVICES, matchDevice } from "../../lib/devices.ts";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -93,7 +94,46 @@
   const lineCaps = [["butt", "Butt"], ["round", "Round"], ["square", "Square"]] as const;
   const lineJoins = [["miter", "Miter"], ["round", "Round"], ["bevel", "Bevel"]] as const;
   const fillRules = [["nonzero", "Nonzero"], ["evenodd", "Even-odd"]] as const;
+  // Paper-style Layout ▾ cascading device preset menu for artboards.
+  let presetOpen = $state(false);
+  let presetPos = $state<{ right: number; top: number }>({ right: 16, top: 88 });
+  let presetGroup = $state<string>("Phone");
+  let presetBtn = $state<HTMLButtonElement | null>(null);
+  let presetPop = $state<HTMLDivElement | null>(null);
+  const abW = $derived(ab ? Math.round(Number.parseFloat(String(st.width ?? "")) || 0) : 0);
+  const abH = $derived(ab ? Math.round(Number.parseFloat(String(st.height ?? "")) || 0) : 0);
+  const abFitH = $derived(String(st.height ?? "").trim() === "fit-content");
+  const matchedDev = $derived(abW > 0 && abH > 0 ? matchDevice(abW, abH) : null);
+  const activePresetDevices = $derived(DEVICES.find((g) => g.group === presetGroup)?.devices ?? []);
+
+  function togglePresetMenu() {
+    if (presetOpen) { presetOpen = false; return; }
+    const r = presetBtn?.getBoundingClientRect();
+    presetPos = {
+      right: Math.max(12, Math.round(window.innerWidth - (r?.right ?? window.innerWidth - 16))),
+      top: Math.round((r?.bottom ?? 84) + 6),
+    };
+    const autoGrp = DEVICES.find((g) => g.devices.some((d) => d.name === matchedDev?.device.name))?.group ?? "Phone";
+    presetGroup = autoGrp;
+    presetOpen = true;
+  }
+  function applyPreset(w: number | null, hVal: number | string) {
+    presetOpen = false;
+    const patch: Record<string, unknown> = { height: typeof hVal === "number" ? `${hVal}px` : hVal };
+    if (w != null) patch.width = `${w}px`;
+    commitStyles(patch);
+  }
+  function outsidePreset(e: PointerEvent) {
+    if (!presetOpen) return;
+    const t = e.target as Node | null;
+    if (t && !presetPop?.contains(t) && !presetBtn?.contains(t)) presetOpen = false;
+  }
+  function presetKey(e: KeyboardEvent) {
+    if (presetOpen && e.key === "Escape") { e.stopPropagation(); presetOpen = false; }
+  }
 </script>
+
+<svelte:window onpointerdown={outsidePreset} onkeydowncapture={presetKey} />
 
 {#if n.componentId}
   <Section key="node-component" collapsible={false} title={n.componentRootId ? "Part of instance" : "Instance"} info="Follows edits to its component. Detach it to edit it freely; the component and its other instances stay.">
@@ -105,7 +145,26 @@
   </Section>
 {/if}
 
-<Section key="node-layout" title={ab ? "Frame" : "Layout"} collapsible={false}>
+<Section key="node-layout" title={ab ? "Layout" : "Layout"} collapsible={false}>
+  {#snippet heading()}
+    {#if ab}
+      <button
+        type="button"
+        class="layout-menu-btn"
+        data-layout-presets
+        aria-haspopup="menu"
+        aria-expanded={presetOpen}
+        bind:this={presetBtn}
+        onclick={togglePresetMenu}
+        title={matchedDev ? `${matchedDev.device.name} — click for frame presets` : "Frame & device presets"}
+      >
+        <span class="sec-title">Layout</span>
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    {:else}
+      <span class="sec-title">Layout</span>
+    {/if}
+  {/snippet}
   {#if abs || ab}
     <div class="grid2">
       <Fld label="X" key="left" value={st.left} disabled={!abs} placeholder={abs ? undefined : "—"} title={abs ? undefined : "Set Position to absolute to move freely"} />
@@ -162,7 +221,44 @@
   {/if}
 </Section>
 
-{#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
+{#if presetOpen && ab}
+  <div class="layout-pop" bind:this={presetPop} role="menu" aria-label="Frame presets" style="right:{presetPos.right}px;top:{presetPos.top}px">
+    <button type="button" class="layout-item" onclick={() => applyPreset(null, abFitH ? (matchedDev?.device.h ?? 900) : "fit-content")}>
+      <span>{abFitH ? "Fixed height" : "Fit height"}</span>
+      <span class="layout-dim">{abFitH ? "Fixed" : "Hug"}</span>
+    </button>
+    {#if abW > 0 && abH > 0 && !abFitH}
+      <button type="button" class="layout-item" onclick={() => applyPreset(abH, abW)}>
+        <span>Rotate orientation</span>
+        <span class="layout-dim">{abH} × {abW}</span>
+      </button>
+    {/if}
+    <div class="zoom-sep"></div>
+    {#each DEVICES as g (g.group)}
+      <button
+        type="button"
+        class="layout-item"
+        class:on={presetGroup === g.group}
+        onmouseenter={() => { presetGroup = g.group; }}
+        onclick={() => { presetGroup = g.group; }}
+      >
+        <span>{g.group}</span>
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4.5 2.75L7.75 6 4.5 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    {/each}
+    <div class="layout-subpop" role="menu" aria-label={presetGroup}>
+      {#each activePresetDevices as d (d.name)}
+        {@const landscape = Boolean(matchedDev?.landscape && d.w < d.h)}
+        {@const w = landscape ? d.h : d.w}
+        {@const hVal = landscape ? d.w : d.h}
+        <button type="button" class="layout-item" class:on={matchedDev?.device.name === d.name} onclick={() => applyPreset(w, hVal)}>
+          <span>{d.name}</span>
+          <span class="layout-dim">{w} × {hVal}</span>
+        </button>
+      {/each}
+    </div>
+  </div>
+{/if}
 
 {#if texty}
   <TextSection node={n} inherited={fromClasses} rootVars={m.rootCss.vars} {commitStyles} />
@@ -400,6 +496,8 @@
     <div class="hint">None yet. Use + to make one from this layer's styles.</div>
   {/if}
 </Section>
+
+{#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
 
 <Section key="node-layer" title="Layer" open={false}>
   <div class="grid2"><label class="fld wide"><span>Name</span><input data-field="name" value={n.name}></label></div>
