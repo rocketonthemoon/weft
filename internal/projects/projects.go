@@ -83,6 +83,8 @@ type Deps struct {
 	Activated func(id, source string)
 	// RenameOpen renames the document of open project id and persists it; false if it isn't open.
 	RenameOpen func(id, name, source string) bool
+	// SetDesignDocOpen updates LinkedDesignDocID on open project id and persists it; false if not open.
+	SetDesignDocOpen func(id, designDocID, source string) bool
 	// Drop closes open project id without saving it: it is being deleted.
 	Drop func(id string)
 
@@ -1178,16 +1180,17 @@ func (s *Store) ReadProject(id string) (*types.Doc, error) {
 	if st := s.openDoc(id); st != nil {
 		doc := history.CloneSnapshot(st)
 		out := &types.Doc{
-			Version:    st.Version,
-			ID:         doc.ID,
-			Name:       doc.Name,
-			Pages:      doc.Pages,
-			RootID:     doc.RootID,
-			Nodes:      doc.Nodes,
-			RootCss:    doc.RootCss,
-			Icons:      doc.Icons,
-			Components: doc.Components,
-			Comments:   slices.Clone(st.Comments),
+			Version:           st.Version,
+			ID:                doc.ID,
+			Name:              doc.Name,
+			LinkedDesignDocID: st.LinkedDesignDocID,
+			Pages:             doc.Pages,
+			RootID:            doc.RootID,
+			Nodes:             doc.Nodes,
+			RootCss:           doc.RootCss,
+			Icons:             doc.Icons,
+			Components:        doc.Components,
+			Comments:          slices.Clone(st.Comments),
 		}
 		if out.Comments == nil {
 			out.Comments = []types.Comment{}
@@ -1402,6 +1405,32 @@ func (s *Store) RenameProject(id, name, source string) (ProjectRef, error) {
 		s.deps.SendActivity(true)
 	}
 	return ProjectRef{ID: id, Name: newName}, nil
+}
+
+// SetDesignDoc links (or unlinks if designDocID == "") a workspace Design.md ID to project id.
+func (s *Store) SetDesignDoc(id, designDocID, source string) error {
+	if source == "" {
+		source = "api"
+	}
+	if _, err := s.MetaOf(id); err != nil {
+		return err
+	}
+	if s.deps.SetDesignDocOpen == nil || !s.deps.SetDesignDocOpen(id, designDocID, source) {
+		doc, err := s.ReadProject(id)
+		if err != nil {
+			return err
+		}
+		doc.LinkedDesignDocID = designDocID
+		pfile, _ := s.ProjectFile(id)
+		data, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		if err := s.QueueDisk(func() error { return WriteAtomic(pfile, data) }); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) uniqueProjectName(base string) string {

@@ -106,6 +106,7 @@ export type Doc = {
   version: number;
   id: string;
   name: string;
+  linkedDesignDocId?: string;
   pages: string[];
   rootId: string;
   nodes: Record<string, Layer>;

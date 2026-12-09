@@ -882,26 +882,30 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/nodes/${card.id}`, { method: "DELETE" });
   });
 
-  await t.test("inspector: Screen resizes an artboard to a device, by group or search, and rotates it", async () => {
+  await t.test("inspector: Layout preset menu resizes an artboard to a device, rotates it, and fits height", async () => {
     const post = async (body) => (await fetch(`${B}/api/nodes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
     const ab = await post({ parentId: (await state()).rootId, name: "Screen test", tag: "section", styles: { left: 9000, top: 0, width: 390, height: 844 } });
     const st = async () => (await nodeBy((n) => n.id === ab.id)).styles;
-    const q = (sel) => `#inspector [data-section="node-screen"] ${sel}`;
-    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(q(sel))}).click(), true)`);
+    const openMenu = () => ui.evalJs(`(document.querySelector('#inspector [data-layout-presets]').click(), true)`);
+    const click = (sel) => ui.evalJs(`(document.querySelector(${JSON.stringify(sel)}).click(), true)`);
     await pick(ab.id);
-    await waitFor(() => ui.evalJs(`document.querySelector(${JSON.stringify(q(".screen-row.on"))})?.dataset.device === "iPhone 16e / 14 / 12 Pro"`), "the matching device is marked");
-    await click('[data-screen-group="Watch"]');
-    await click('[data-device="Apple Watch Ultra 2"]');
+    assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-section="node-screen"]')`), null, "redundant Screen section removed");
+    await openMenu();
+    await waitFor(() => ui.evalJs(`document.querySelector('[data-layout-device].on')?.dataset.layoutDevice === "iPhone 16e / 14 / 12 Pro"`), "the matching device is marked");
+    await click('[data-layout-group="Watch"]');
+    await click('[data-layout-device="Apple Watch Ultra 2"]');
     await waitFor(async () => { const s = await st(); return s.width === "205px" && s.height === "251px"; }, "watch size");
-    await ui.evalJs(`(() => { const el = document.querySelector(${JSON.stringify(q("[data-screen-search]"))}); el.value = "ipad air"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
-    await waitFor(() => ui.evalJs(`document.querySelectorAll(${JSON.stringify(q(".screen-row"))}).length === 1`), "search filters across groups");
-    await click('[data-device^="iPad Air"]');
+    await openMenu();
+    await click('[data-layout-group="Tablet"]');
+    await click('[data-layout-device^="iPad Air"]');
     await waitFor(async () => { const s = await st(); return s.width === "820px" && s.height === "1180px"; }, "tablet size");
-    await click('[aria-label="Rotate screen"]');
+    await openMenu();
+    await click('[data-layout-rotate]');
     await waitFor(async () => { const s = await st(); return s.width === "1180px" && s.height === "820px"; }, "landscape");
     await ui.key("z", 2);
     await waitFor(async () => (await st()).width === "820px", "one undo");
-    await click(".screen-fit");
+    await openMenu();
+    await click('[data-layout-fit]');
     await waitFor(async () => (await st()).height === "fit-content", "fit height");
     await fetch(`${B}/api/nodes/${ab.id}`, { method: "DELETE" });
   });

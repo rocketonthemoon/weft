@@ -119,6 +119,20 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 		return a.RenameProject(r.Context(), r.PathValue("id"), anyToString(body.Name), who(r))
 	}))
 
+	mux.HandleFunc("PUT /api/projects/{id}/design-doc", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var body struct {
+			DesignDocID any `json:"designDocId"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		return a.SetProjectDesignDoc(r.Context(), r.PathValue("id"), anyToString(body.DesignDocID), who(r))
+	}))
+
+	mux.HandleFunc("DELETE /api/projects/{id}/design-doc", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		return a.SetProjectDesignDoc(r.Context(), r.PathValue("id"), "", who(r))
+	}))
+
 	mux.HandleFunc("POST /api/projects/{id}/duplicate", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var body struct {
 			Name any `json:"name"`

@@ -2,7 +2,8 @@
   // Left Sidebar -> Theme tab: Paper-inspired minimal flat token manager promoted out of PagePanel.
   // Supports searchable flat collapsible accordions (Colors, Typography, Radii, Spacing, Classes),
   // inline editing, SV ColorPopover editing, + token creation, W3C tokens import/export, and raw CSS.
-  import { weft } from "../lib/bridge.svelte.ts";
+  import { onMount } from "svelte";
+  import { api, weft } from "../lib/bridge.svelte.ts";
   import { isColorValue } from "../lib/cssfx.ts";
   import { isFontFamilyToken, isFontWeightToken } from "../lib/typography.ts";
   import { WeftRootCss } from "../lib/root-css.ts";
@@ -10,9 +11,13 @@
   import type { RootCss } from "../lib/types.ts";
 
   type TokenGroup = "colors" | "typography" | "radii" | "spacing";
+  type DesignDocRef = { id: string; name: string };
 
   let rootCss = $state<RootCss>({ vars: {}, rules: [] });
   let definedClasses = $state<string[]>([]);
+  let designDocs = $state<DesignDocRef[]>([]);
+  let linkedDocId = $state(weft.linkedDesignDocId?.() || "");
+  let linkingBusy = $state(false);
   let search = $state("");
   let toolsOpen = $state(false);
   let rawCssOpen = $state(false);
@@ -38,12 +43,38 @@
       rootCss = { vars: ctx.rootVars || {}, rules: [] };
       definedClasses = [];
     }
+    linkedDocId = weft.linkedDesignDocId?.() || "";
+  }
+
+  async function refreshDesignDocs() {
+    const list = (await api("GET", "/api/design-docs")) as DesignDocRef[] | null;
+    if (Array.isArray(list)) designDocs = list;
+  }
+
+  async function onLinkDesignDocChange(e: Event) {
+    const nextId = (e.currentTarget as HTMLSelectElement).value;
+    if (linkingBusy) return;
+    linkingBusy = true;
+    try {
+      await weft.linkProjectDesignDoc(nextId);
+      linkedDocId = weft.linkedDesignDocId?.() || "";
+    } finally {
+      linkingBusy = false;
+    }
   }
 
   refresh();
   weft.events.addEventListener("root-vars", refresh);
   weft.events.addEventListener("inspector", refresh);
   weft.events.addEventListener("projects", refresh);
+  weft.events.addEventListener("linked-design-doc", refresh);
+
+  onMount(() => {
+    void refreshDesignDocs();
+    const onDocs = () => void refreshDesignDocs();
+    weft.events.addEventListener("design-docs", onDocs);
+    return () => weft.events.removeEventListener("design-docs", onDocs);
+  });
 
   const classifyToken = (k: string, v: string): TokenGroup => {
     if (isColorValue(v, weft.h.resolveVars)) return "colors";
@@ -155,6 +186,24 @@
 </script>
 
 <div class="theme-panel">
+  <div class="theme-dd-box" id="theme-design-doc">
+    <div class="theme-dd-top">
+      <span class="theme-dd-label">Design.md</span>
+      {#if linkedDocId}
+        <button type="button" class="theme-dd-link" title="Open linked Design.md" onclick={() => weft.openDesignSystemTab(linkedDocId)}>Open</button>
+      {:else}
+        <button type="button" class="theme-dd-link" title="Open Design System tab" onclick={() => weft.openDesignSystemTab()}>Manage</button>
+      {/if}
+    </div>
+    <label class="fld theme-dd-select">
+      <select id="theme-linked-dd" aria-label="Linked Design.md" value={linkedDocId} disabled={linkingBusy} onchange={(e) => void onLinkDesignDocChange(e)}>
+        <option value="">None (unlinked)</option>
+        {#each designDocs as dd (dd.id)}
+          <option value={dd.id}>{dd.name}</option>
+        {/each}
+      </select>
+    </label>
+  </div>
   <div class="theme-top">
     <span class="theme-total">{totalCount} token{totalCount === 1 ? "" : "s"}</span>
     <label class="fld theme-search">
@@ -295,18 +344,66 @@
   </section>
 </div>
 
-{#if activeColor}
-  <ColorPopover
-    anchorEl={activeColor.el}
-    color={activeColor.val}
-    label={activeColor.key}
-    onchange={(next) => {
-      if (activeColor) {
-        const key = activeColor.key;
-        activeColor = { ...activeColor, val: next };
-        void saveVar(key, next);
-      }
-    }}
-    onclose={() => { activeColor = null; }}
-  />
-{/if}
+  {#if activeColor}
+    <ColorPopover
+      anchorEl={activeColor.el}
+      color={activeColor.val}
+      label={activeColor.key}
+      onchange={(next) => {
+        if (activeColor) {
+          const key = activeColor.key;
+          activeColor = { ...activeColor, val: next };
+          void saveVar(key, next);
+        }
+      }}
+      onclose={() => { activeColor = null; }}
+    />
+  {/if}
+
+<style>
+  .theme-dd-box {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px;
+    margin-bottom: 6px;
+    border-radius: 8px;
+    background: var(--fill);
+    border: 1px solid var(--line);
+  }
+  .theme-dd-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .theme-dd-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .theme-dd-link {
+    border: 0;
+    background: transparent;
+    padding: 0 2px;
+    font: inherit;
+    font-size: 11px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .theme-dd-link:hover {
+    color: var(--ink);
+  }
+  .theme-dd-select {
+    height: 26px;
+    border-radius: 6px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 0 6px;
+  }
+  .theme-dd-select select {
+    width: 100%;
+    font-size: 11.5px;
+    color: var(--text);
+  }
+</style>

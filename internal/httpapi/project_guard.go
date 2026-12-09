@@ -15,7 +15,7 @@ const ProjectHeader = "X-Project-Id"
 
 // Routes that don't act on a project's document: projects, the font and asset libraries, MCP and its
 // settings, workspace activity. /events picks its project itself.
-var workspaceRoutes = []string{"/api/projects", "/api/fonts", "/api/assets", "/api/illustrations", "/api/mcp", "/mcp", "/api/activity", "/api/runtime", "/events", "/fonts", "/fonts.css"}
+var workspaceRoutes = []string{"/api/projects", "/api/fonts", "/api/assets", "/api/illustrations", "/api/design-docs", "/api/mcp", "/mcp", "/api/activity", "/api/runtime", "/events", "/fonts", "/fonts.css"}
 
 // Paths that act on a project.
 var projectPrefixes = []string{"/api/", "/preview/", "/render/", "/print"}

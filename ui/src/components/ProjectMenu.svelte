@@ -6,17 +6,33 @@
   import { weft, api, toast } from "../lib/bridge.svelte.ts";
 
   type MenuForm = { label: string, value?: string, okText: string, danger?: boolean, input?: boolean, onOk: (value: string) => unknown };
+  type DesignDocRef = { id: string; name: string };
 
   let m: ReturnType<typeof import("../lib/bridge.svelte.ts").weft["projectMenu"]> = $state.raw({ projects: [], current: null });
   let desktopMode = $state(weft.isDesktop());
   let form: MenuForm | null = $state(null);
+  let pickingDesignDoc = $state(false);
+  let designDocs = $state<DesignDocRef[]>([]);
+  let linkedDocId = $state(weft.linkedDesignDocId?.() || "");
+  async function loadDesignDocs() {
+    const list = (await api("GET", "/api/design-docs")) as DesignDocRef[] | null;
+    if (Array.isArray(list)) designDocs = list;
+  }
   const refresh = () => {
     m = weft.projectMenu();
     desktopMode = weft.isDesktop();
+    linkedDocId = weft.linkedDesignDocId?.() || "";
     flushSync();
   };
-  weft.events.addEventListener("project-menu", () => { form = null; refresh(); });
+  weft.events.addEventListener("project-menu", () => {
+    form = null;
+    pickingDesignDoc = false;
+    void loadDesignDocs();
+    refresh();
+  });
   weft.events.addEventListener("projects", refresh);
+  weft.events.addEventListener("linked-design-doc", refresh);
+  weft.events.addEventListener("design-docs", () => void loadDesignDocs());
   weft.events.addEventListener("desktop-state", () => { desktopMode = weft.isDesktop(); });
 
   const close = () => weft.closeProjectMenu();
@@ -49,6 +65,13 @@
   const focusSelect = (el: HTMLInputElement) => { el.focus(); el.select(); };
 
   const cur = $derived(m.current);
+  const linkedDocName = $derived(designDocs.find((d) => d.id === linkedDocId)?.name || "");
+  async function pickLinkedDoc(id: string) {
+    if (!cur) return;
+    await weft.linkProjectDesignDoc(id, cur.id);
+    pickingDesignDoc = false;
+    close();
+  }
   function newProject() {
     ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: async (name: string) => {
       const res = await api("POST", "/api/projects", { name });
@@ -78,6 +101,21 @@
   <div class="form"><div class="label" style="padding:0">{form.label}</div>
     {#if form.input}<label class="fld"><input id="menu-input" bind:value={form.value} onkeydown={formKeys} use:focusSelect></label>{/if}
     <div class="btnrow"><button class="btn {form.danger ? 'danger-solid' : 'primary'}" data-ok onclick={submit}>{form.okText}</button><button class="btn" data-cancel onclick={() => (form = null)}>Cancel</button></div></div>
+{:else if pickingDesignDoc && cur}
+  <div class="label" style="padding:4px 8px 2px">Link Design.md to {cur.name}</div>
+  <button data-dd-pick="" class={!linkedDocId ? "cur" : undefined} onclick={() => void pickLinkedDoc("")}>
+    <span class="pn">None (unlinked)</span>
+    {#if !linkedDocId}<span class="check-slot"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></span>{/if}
+  </button>
+  {#each designDocs as dd (dd.id)}
+    <button data-dd-pick={dd.id} class={linkedDocId === dd.id ? "cur" : undefined} onclick={() => void pickLinkedDoc(dd.id)}>
+      <span class="pn">{dd.name}</span>
+      {#if linkedDocId === dd.id}<span class="check-slot"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></span>{/if}
+    </button>
+  {/each}
+  <div class="sep"></div>
+  <button onclick={() => { pickingDesignDoc = false; close(); weft.openDesignSystemTab(linkedDocId || undefined); }}><span class="pn">Open Design System tab…</span></button>
+  <button onclick={() => { pickingDesignDoc = false; }}><span class="pn">Back</span></button>
 {:else if cur}
   {#each m.projects as p (p.id)}
     <button data-open={p.id} class={p.active ? "cur" : undefined} onclick={() => openProject(p.id)}><span class="dot" style="background:{p.accentColor || '#9ad6a4'}"></span><span class="pn">{p.name}</span>{#if p.active}<span class="check-slot"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></span>{:else}<span class="meta">{p.artboards ?? 0}</span>{/if}</button>
@@ -88,6 +126,7 @@
   <div class="sep"></div>
   <button data-act="rename" onclick={rename}>Rename…</button>
   <button data-act="duplicate" onclick={duplicate}>Duplicate</button>
+  <button data-act="link-design-doc" onclick={() => { pickingDesignDoc = true; void loadDesignDocs(); }}><span class="pn">Design.md</span><span class="meta">{linkedDocName || "Link…"}</span></button>
   <button data-act="export-zip" onclick={() => { close(); weft.downloadZip(cur.id); }}>Export .zip</button>
   <button data-act="delete" class="danger" onclick={remove}>Delete…</button>
   {#if desktopMode}

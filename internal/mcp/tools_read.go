@@ -58,14 +58,15 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 	)
 
 	// 2. get_basic_info
-	basicIncludeFields := []string{"canvas", "project", "pages", "page", "artboards", "artboardsById", "layers", "fonts", "rootCss", "selection", "openComments", "agentWorkingOn", "screenshots"}
+	basicIncludeFields := []string{"canvas", "project", "pages", "page", "artboards", "artboardsById", "layers", "fonts", "rootCss", "selection", "openComments", "agentWorkingOn", "screenshots", "designDocs", "linkedDesignDoc"}
 	registerTool(srv, "get_basic_info",
-		"Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count) — also exposed as `artboardsById: Record<id, artboard>` for cheap lookup, layer count, font library, root CSS variable and class names, the user's selection, openComments count, and nodes agents are working on. Pass `include: [...]` to fetch just the fields you need (e.g. `[\"project\", \"artboards\"]`) and skip the rest.",
+		"Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count) — also exposed as `artboardsById: Record<id, artboard>` for cheap lookup, layer count, font library, root CSS variable and class names, the user's selection, openComments count, any linked project `Design.md` (`linkedDesignDoc`, follow its rules strictly before designing!), saved workspace Design.md names (`designDocs`), and nodes agents are working on. Pass `include: [...]` to fetch just the fields you need (e.g. `[\"project\", \"artboards\"]`) and skip the rest.",
 		objSchema(map[string]any{
 			"include": arrProp(enumProp(basicIncludeFields, ""), intPtr(1), nil, "Subset of fields to return (default: all). Each field costs one lookup; artboardsById is redundant when artboards is included."),
 		}),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			designDocsStore := a.DesignDocs
 			a := a.ProjectFrom(ctx)
 			var in struct {
 				Include []string `json:"include"`
@@ -264,6 +265,41 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 					out["screenshots"] = "available"
 				} else {
 					out["screenshots"] = "unavailable (no Chrome/Chromium found; set CHROME_PATH)"
+				}
+			}
+			if designDocsStore != nil && want("designDocs") {
+				docs := designDocsStore.List("")
+				if len(docs) > 0 || slices.Contains(in.Include, "designDocs") {
+					list := make([]map[string]any, len(docs))
+					for i, d := range docs {
+						list[i] = map[string]any{
+							"id":        d.ID,
+							"name":      d.Name,
+							"slug":      d.Slug,
+							"updatedAt": d.UpdatedAt,
+						}
+					}
+					out["designDocs"] = list
+				}
+			}
+			if designDocsStore != nil && want("linkedDesignDoc") {
+				if s.LinkedDesignDocID != "" {
+					if dd, err := designDocsStore.Get(s.LinkedDesignDocID); err == nil {
+						out["linkedDesignDoc"] = map[string]any{
+							"id":        dd.ID,
+							"name":      dd.Name,
+							"slug":      dd.Slug,
+							"updatedAt": dd.UpdatedAt,
+							"content":   dd.Content,
+						}
+					} else {
+						out["linkedDesignDoc"] = map[string]any{
+							"id":      s.LinkedDesignDocID,
+							"missing": true,
+						}
+					}
+				} else if slices.Contains(in.Include, "linkedDesignDoc") {
+					out["linkedDesignDoc"] = nil
 				}
 			}
 			return textResult(out)

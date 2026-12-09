@@ -356,6 +356,24 @@ func (a *App) renameOpen(id, name, source string) bool {
 	return true
 }
 
+// setDesignDocOpen sets LinkedDesignDocID on open project id and broadcasts it; false if not open.
+func (a *App) setDesignDocOpen(id, designDocID, source string) bool {
+	p := a.Get(id)
+	if p == nil {
+		return false
+	}
+	p.docMu.Lock()
+	defer p.docMu.Unlock()
+	if p.state == nil {
+		return false
+	}
+	p.state.LinkedDesignDocID = designDocID
+	p.publishSnapshotLocked()
+	a.SSE.BroadcastPatch(source, p.state, nil, p.state.Version)
+	a.Projects.Persist(id, p.PublishedState, true)
+	return true
+}
+
 // drop closes open project id without saving it: it is being deleted.
 func (a *App) drop(id string) {
 	a.projMu.Lock()

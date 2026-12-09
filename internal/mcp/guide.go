@@ -8,8 +8,8 @@ import (
 
 // ServerInstructions keeps session startup fast and low-token.
 const ServerInstructions = `weft is a live HTML/CSS design canvas where layers are real DOM nodes styled by shared root CSS plus camelCase inline overrides.
-Orient fast with get_basic_info (project, pages, artboards, fonts, rootCss, selection, openComments). Use inspect_nodes() for current selection or inspect_nodes({ nodeId|nodeIds }) for layers and computed boxes; use comments to read/reply to feedback.
-Style via tokens: call root_css to inspect or update shared :root variables, classes, states, and @media rules, or search_design_system({ query }) to find existing tokens, components, and icons.
+Orient fast with get_basic_info (project, pages, artboards, fonts, rootCss, selection, openComments, linkedDesignDoc, designDocs). If linkedDesignDoc is present on the project, read and strictly follow that Design.md before designing anything. Use inspect_nodes() for current selection or inspect_nodes({ nodeId|nodeIds }) for layers and computed boxes; use comments to read/reply to feedback.
+Style via tokens & Design.md: when linkedDesignDoc is set or when asked to design from a named Design.md, follow its palette, typography, spacing, and taste rules strictly (or call design_docs({ action: "list" | "get" | "link", name }) first). Call root_css to inspect or update shared :root variables, classes, states, and @media rules, or search_design_system({ query }) to find existing tokens, components, and icons.
 Build fast: call create_artboard({ name, width, pageName?, html? }) to scaffold a page, artboard, and initial HTML in one call, or follow up with write_html one section (~10–40 layers) at a time. Call illustration_create({ ..., insert: true, parentId }) to generate and place vector SVG artwork in one step. Check visuals with get_screenshot (first section + finished screen) and audit_artboard. Batch edits via update_styles, update_node({ updates }), or manage_nodes. Finish with agent_session({ action: "finish" }); all edits support history({ action: "undo" }). See get_guide for detailed HTML/CSS rules.`
 
 // Guide is the full weft MCP reference returned by get_guide.
@@ -22,6 +22,7 @@ const Guide = `# weft MCP guide
 ## Workspace
 - Projects hold pages; pages hold artboards; artboards hold layers. Tools act on your current project and its current page (pass projectId to target another project for one call).
 - projects({ action: "list" | "create" | "open" | "rename" | "duplicate" | "delete" }) manages project files.
+- design_docs({ action: "list" | "get" | "create" | "update" | "delete" | "link" | "unlink", name? }) reads, stores, and project-links workspace Design.md files. Always check linkedDesignDoc returned by get_basic_info before designing inside a project!
 - pages({ action: "list" | "create" | "switch" | "update" | "delete" }) manages pages. To scaffold a page + artboard + HTML in one call, pass pageName and html directly to create_artboard.
 - fonts({ action: "list" | "add" | "remove" }) manages the shared font library (Geist + Geist Mono built in, uploaded font files, or Google Fonts). Use the returned cssFamily as fontFamily.
 - assets({ action: "list" | "upload" | "remove" }): NEVER base64-encode local/generated images > 4 KB into upload. Pass url, server-readable filePath, or upload directly over HTTP: curl -sS -F "file=@/path/to/image.jpg" <canvas>/api/assets (returns { url } for <img src="…">).
@@ -51,7 +52,7 @@ Write screens in focused sections (~10–40 layers: nav, hero, card grid, footer
 - history({ action: "undo" | "redo" }) takes back only your latest step without overwriting user/other-agent edits. checkpoints({ action: "restore" }) rolls back the whole project.
 
 ## Workflow
-1. Orient: get_basic_info({ include? }), search_design_system({ query }), inspect_nodes() (selection), comments({ action: "list" }).
+1. Orient: get_basic_info({ include? }), design_docs({ action: "list" | "get", name }) (if workspace has Design.md specs), search_design_system({ query }), inspect_nodes() (selection), comments({ action: "list" }).
 2. Style: inspect or update shared tokens via root_css; upload/list media via assets.
 3. Scaffold & build:
    - create_artboard({ name, width, height?, pageName?, html? }) creates an artboard (default 390×844; supports height: "fit-content") and optionally writes initial HTML immediately.

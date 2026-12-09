@@ -13,11 +13,10 @@
   import SidesFields from "./SidesFields.svelte";
   import FilterSection from "./FilterSection.svelte";
   import SelectionColors from "./SelectionColors.svelte";
-  import ScreenSection from "./ScreenSection.svelte";
   import TextSection from "./TextSection.svelte";
   import ImageCard from "./ImageCard.svelte";
   import { isTextClipped } from "../../lib/cssfx.ts";
-  import { DEVICES, matchDevice } from "../../lib/devices.ts";
+  import { DEVICES, matchDevice, previewWidths } from "../../lib/devices.ts";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
 
   import type { SingleModel } from "../../editor/inspector.ts";
@@ -105,6 +104,7 @@
   const abFitH = $derived(String(st.height ?? "").trim() === "fit-content");
   const matchedDev = $derived(abW > 0 && abH > 0 ? matchDevice(abW, abH) : null);
   const activePresetDevices = $derived(DEVICES.find((g) => g.group === presetGroup)?.devices ?? []);
+  const widths = previewWidths();
 
   function togglePresetMenu() {
     if (presetOpen) { presetOpen = false; return; }
@@ -186,7 +186,22 @@
       </div>
     {/each}
   </div>
-  {#if !ab}
+  {#if ab}
+    <div class="grid2">
+      <label class="fld wide" title="Render the artboard at another width to check its @media rules; its saved size doesn't change">
+        <span>Preview</span>
+        <select
+          data-preview-width
+          aria-label="Preview at width"
+          value={m.viewportOverride == null ? "" : String(m.viewportOverride)}
+          onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; weft.setViewportOverride(n.id, v ? Number(v) : null); }}
+        >
+          <option value="">Actual</option>
+          {#each widths as pw (pw.w)}<option value={String(pw.w)} title={pw.names.join(", ")}>{pw.w} · {pw.names[0]}{pw.names.length > 1 ? ` +${pw.names.length - 1}` : ""}</option>{/each}
+        </select>
+      </label>
+    </div>
+  {:else}
     <div class="grid2 rotate-row">
       <label class="fld" title="Rotation (degrees)"><span>∠</span><input data-style="rotate" data-kind="deg" aria-label="Rotation" value={rot === null ? String(st.rotate) : rot ? String(Math.round(rot * 100) / 100) : ""} placeholder="0"><span class="unit">°</span></label>
       <div class="seg flips" role="group" aria-label="Flip">
@@ -223,12 +238,12 @@
 
 {#if presetOpen && ab}
   <div class="layout-pop" bind:this={presetPop} role="menu" aria-label="Frame presets" style="right:{presetPos.right}px;top:{presetPos.top}px">
-    <button type="button" class="layout-item" onclick={() => applyPreset(null, abFitH ? (matchedDev?.device.h ?? 900) : "fit-content")}>
+      <button type="button" class="layout-item" data-layout-fit onclick={() => applyPreset(null, abFitH ? (matchedDev?.device.h ?? 900) : "fit-content")}>
       <span>{abFitH ? "Fixed height" : "Fit height"}</span>
       <span class="layout-dim">{abFitH ? "Fixed" : "Hug"}</span>
     </button>
     {#if abW > 0 && abH > 0 && !abFitH}
-      <button type="button" class="layout-item" onclick={() => applyPreset(abH, abW)}>
+      <button type="button" class="layout-item" data-layout-rotate onclick={() => applyPreset(abH, abW)}>
         <span>Rotate orientation</span>
         <span class="layout-dim">{abH} × {abW}</span>
       </button>
@@ -239,6 +254,7 @@
         type="button"
         class="layout-item"
         class:on={presetGroup === g.group}
+        data-layout-group={g.group}
         onmouseenter={() => { presetGroup = g.group; }}
         onclick={() => { presetGroup = g.group; }}
       >
@@ -251,7 +267,7 @@
         {@const landscape = Boolean(matchedDev?.landscape && d.w < d.h)}
         {@const w = landscape ? d.h : d.w}
         {@const hVal = landscape ? d.w : d.h}
-        <button type="button" class="layout-item" class:on={matchedDev?.device.name === d.name} onclick={() => applyPreset(w, hVal)}>
+        <button type="button" class="layout-item" class:on={matchedDev?.device.name === d.name} data-layout-device={d.name} onclick={() => applyPreset(w, hVal)}>
           <span>{d.name}</span>
           <span class="layout-dim">{w} × {hVal}</span>
         </button>
@@ -496,8 +512,6 @@
     <div class="hint">None yet. Use + to make one from this layer's styles.</div>
   {/if}
 </Section>
-
-{#if ab}<ScreenSection id={n.id} width={st.width} height={st.height} previewWidth={m.viewportOverride} />{/if}
 
 <Section key="node-layer" title="Layer" open={false}>
   <div class="grid2"><label class="fld wide"><span>Name</span><input data-field="name" value={n.name}></label></div>

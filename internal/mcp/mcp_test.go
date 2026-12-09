@@ -23,7 +23,7 @@ import (
 
 var expectedTools = []string{
 	"agent_session", "assets", "audit_artboard", "boolean_nodes", "checkpoints", "comments", "components", "create_artboard",
-	"edit_path", "export", "find_nodes", "fonts", "get_basic_info", "get_guide", "get_screenshot", "get_tree_summary",
+	"design_docs", "edit_path", "export", "find_nodes", "fonts", "get_basic_info", "get_guide", "get_screenshot", "get_tree_summary",
 	"history", "icons", "illustration_create", "illustrations", "inspect_nodes", "manage_nodes", "pages", "projects",
 	"root_css", "search_design_system", "update_node", "update_styles", "write_html",
 }

@@ -6,7 +6,7 @@ import { ed } from "./state.ts";
 import { $, cancelAppLoading, closestTo, $input, api, once, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { downloadZip } from "./inspector.ts";
-import { activateTab } from "./tabs.ts";
+import { activateTab, openDesignSystemTab } from "./tabs.ts";
 import { dashModal, closeDashModal, openDashModal } from "./modals.ts";
 import type { Layer, RootCss } from "../lib/types.ts";
 
@@ -57,6 +57,12 @@ export function openDashboard(open = dashEl.hidden, tab: DashTab = "projects") {
   closeDashMenu();
   window.weft?.events.dispatchEvent(new Event("tabs"));
   if (open) {
+    ed.settingsActive = false;
+    ed.designSystemActive = false;
+    const smEl = document.getElementById("settings-modal");
+    if (smEl) smEl.hidden = true;
+    const dsEl = document.getElementById("design-system-view");
+    if (dsEl) dsEl.hidden = true;
     cancelAppLoading();
     dashTab = tab;
     if (location.hash !== "#dashboard") history.replaceState(null, "", "#dashboard");
@@ -64,6 +70,7 @@ export function openDashboard(open = dashEl.hidden, tab: DashTab = "projects") {
     api("GET", "/api/activity").then((d) => {
       if (d?.sessions) { ed.activitySessions = d.sessions; if (!dashEl.hidden) renderDashActivity(); }
     });
+    refreshDesignDocsCount();
   } else {
     if (location.hash === "#dashboard") history.replaceState(null, "", location.pathname + location.search);
     closeDashModal();
@@ -158,6 +165,14 @@ export function dashModel() {
     sessions: ed.activitySessions,
   };
 }
+export function refreshDesignDocsCount() {
+  void api("GET", "/api/design-docs").then((list) => {
+    if (!Array.isArray(list)) return;
+    const el = document.getElementById("dash-dd-count");
+    if (el) el.textContent = String(list.length);
+  });
+}
+
 function updateActivityNav() {
   const sessions = ed.activitySessions;
   const liveCount = sessions.filter((s) => s.live).length;
@@ -315,6 +330,9 @@ export function setup() {
     const tab = b.dataset.dashTab;
     if (tab === "projects" || tab === "activity" || tab === "illustrations") setDashTab(tab);
   }));
+  document.getElementById("dash-nav-design-system")?.addEventListener("click", () => {
+    openDesignSystemTab();
+  });
   $("#dash-search").addEventListener("input", (e) => {
     dashQuery = (e.target as HTMLInputElement).value;
     $("#dash-search-clear").hidden = !dashQuery;
