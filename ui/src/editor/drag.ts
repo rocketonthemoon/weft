@@ -19,6 +19,7 @@ import {
   type SnapLock,
 } from "./align.ts";
 import { clearGuides, measureSnapContext, measureWorldSnapContext, type MeasuredContext } from "./guides.ts";
+import { tryCapturePointer } from "./vector/canvas-utils.ts";
 
 export type ReNestTarget = {
   parentId: string,
@@ -898,13 +899,15 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
   const hasH = Boolean(edges.left || edges.right);
   const hasV = Boolean(edges.top || edges.bottom);
   if (hasH) {
+    const anchorRight = op.rawX + op.rawW;
     op.rawW = Math.max(1, op.rawW + d.width / z);
-    if (op.abs && edges.left) op.rawX += d.left / z;
+    if (op.abs && edges.left) op.rawX = anchorRight - op.rawW;
     op.touchW = true;
   }
   if (hasV) {
+    const anchorBottom = op.rawY + op.rawH;
     op.rawH = Math.max(1, op.rawH + d.height / z);
-    if (op.abs && edges.top) op.rawY += d.top / z;
+    if (op.abs && edges.top) op.rawY = anchorBottom - op.rawH;
     op.touchH = true;
   }
   op.moved = true;
@@ -951,12 +954,16 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
     op.x = res.rect.x;
     op.y = res.rect.y;
   }
+  let finalRect = res.rect;
+  let finalLines = res.lines;
   if (mods.shift && op.aspect > 0 && res.rect.w > 0 && res.rect.h > 0) {
     const bottomEdge = res.rect.y + res.rect.h;
     const lockedH = Math.max(1, Math.round(op.w / op.aspect));
     if (lockedH !== op.h) {
       op.h = lockedH;
       if (op.abs && edges.top) op.y = bottomEdge - op.h;
+      finalRect = { x: op.abs ? op.x : res.rect.x, y: op.abs ? op.y : res.rect.y, w: op.w, h: op.h };
+      finalLines = finalLines.filter((l) => l.axis === "x");
     }
   }
 
@@ -970,17 +977,17 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
   }
   if (op.abs) Object.assign(op.el.style, { left: `${op.x}px`, top: `${op.y}px` });
 
-  const distances = mods.alt && op.measured ? computeDistanceGuides(res.rect, ctx) : [];
-  const hasGuides = res.lines.length > 0;
+  const distances = mods.alt && op.measured ? computeDistanceGuides(finalRect, ctx) : [];
+  const hasGuides = finalLines.length > 0;
   ed.guides = op.measured && (hasGuides || distances.length) ? {
     originEl: op.measured.originEl,
     isWorld: op.measured.isWorld,
-    lines: res.lines,
+    lines: finalLines,
     gaps: [],
     distances,
     hud: hasGuides ? {
-      x: (op.abs ? op.x : res.rect.x) + op.w / 2,
-      y: op.measured.isWorld ? (op.abs ? op.y : res.rect.y) + op.h + 28 : (op.abs ? op.y : res.rect.y) - 10,
+      x: (op.abs ? op.x : finalRect.x) + op.w / 2,
+      y: op.measured.isWorld ? (op.abs ? op.y : finalRect.y) + op.h + 28 : (op.abs ? op.y : finalRect.y) - 10,
       text: `${op.w} × ${op.h}`,
     } : null,
   } : null;
@@ -993,11 +1000,14 @@ function resizeMove(e: InteractEvent) {
 
 // The corner squares and edge pills on the selection box are resize grips (they sit half outside the layer, so its
 // own edges can't catch them). Dragging one resizes along those edges, with the same preview and single save.
+let gripAc: AbortController | null = null;
 function handleDown(e: PointerEvent) {
   const grip = (e.currentTarget as HTMLElement);
   if (e.button !== 0 || !ed.sel || !beginResize(ed.sel, elOf(ed.sel))) return;
   e.preventDefault();
   e.stopPropagation(); // not a click on whatever is behind the handle
+  gripAc?.abort();
+  const ac = (gripAc = new AbortController());
   const cl = grip.classList;
   const edges: ResizeEdges = {
     left: cl.contains("w") || cl.contains("nw") || cl.contains("sw"),
@@ -1005,9 +1015,15 @@ function handleDown(e: PointerEvent) {
     top: cl.contains("n") || cl.contains("nw") || cl.contains("ne"),
     bottom: cl.contains("s") || cl.contains("sw") || cl.contains("se"),
   };
-  grip.setPointerCapture?.(e.pointerId);
+  tryCapturePointer(grip, e.pointerId);
   let lx = e.clientX, ly = e.clientY;
+  const finish = () => {
+    if (gripAc === ac) gripAc = null;
+    ac.abort();
+    resizeEnd();
+  };
   const move = (ev: PointerEvent) => {
+    if (ev.buttons === 0) return finish();
     const dx = ev.clientX - lx, dy = ev.clientY - ly;
     lx = ev.clientX; ly = ev.clientY;
     applyResize({
@@ -1015,15 +1031,9 @@ function handleDown(e: PointerEvent) {
       width: edges.right ? dx : edges.left ? -dx : 0, height: edges.bottom ? dy : edges.top ? -dy : 0,
     }, edges, readModifiers(ev));
   };
-  const up = () => {
-    grip.removeEventListener("pointermove", move);
-    grip.removeEventListener("pointerup", up);
-    grip.removeEventListener("pointercancel", up);
-    resizeEnd();
-  };
-  grip.addEventListener("pointermove", move);
-  grip.addEventListener("pointerup", up);
-  grip.addEventListener("pointercancel", up);
+  grip.addEventListener("pointermove", move, { signal: ac.signal });
+  grip.addEventListener("pointerup", finish, { signal: ac.signal });
+  grip.addEventListener("pointercancel", finish, { signal: ac.signal });
 }
 function resizeEnd() {
   if (!op || !("abs" in op)) return;
@@ -1056,6 +1066,8 @@ function notSaved(result: unknown, what: string) {
 // A gesture cut short by alt-tab or a system dialog may never get its end event, which would leave the editor
 // busy (renders deferred, keys blocked) until the next click. Cancel it: the layer goes back.
 function cancelGesture() {
+  gripAc?.abort();
+  gripAc = null;
   if (!op) return;
   if ("kind" in op && op.kind === "flow") clearFlowPreview(op);
   else if ("id" in op) { clearDetachGhost(op.id, "detach" in op ? op.detach : null); op.el.style.opacity = ""; }

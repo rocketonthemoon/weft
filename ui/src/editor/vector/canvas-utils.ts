@@ -14,6 +14,32 @@ export function clearVectorOverlay() {
   if (svg) svg.replaceChildren();
 }
 
+/** Captures a pointer without crashing on synthetic or already-released pointer events. */
+export function tryCapturePointer(el: Element | null | undefined, pointerId: number) {
+  try {
+    el?.setPointerCapture?.(pointerId);
+  } catch {
+    // Ignore InvalidStateError from synthetic pointer events.
+  }
+}
+
+/** Restores DOM state and marks elements stale after leaving interactive vector edit mode. */
+export function restoreVectorEditDom(
+  ve: { svgId: string; shapeId: string },
+  mark: (el: Element | null | undefined) => void,
+) {
+  const shapeEl = elOf(ve.shapeId);
+  if (shapeEl) {
+    shapeEl.style.visibility = "";
+    mark(shapeEl);
+  }
+  const svgElDom = elOf(ve.svgId) as SVGSVGElement | null;
+  if (svgElDom) {
+    svgElDom.style.overflow = "";
+    mark(svgElDom);
+  }
+}
+
 /** Finds the artboard ID under screen point `(clientX, clientY)`, else the current page rootId. */
 export function findDrawParent(clientX: number, clientY: number): string {
   const S = ed.S;

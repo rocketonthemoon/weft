@@ -6,7 +6,7 @@ import { markStale, render, renderLayers, updateOverlay } from "./render.ts";
 import { renderInspector } from "./inspector.ts";
 import { nodePath, pickTargetNode } from "../lib/selnav.ts";
 import { cancelPenSession, finishPenSession, isPenActive } from "./vector/pen.ts";
-import { clearVectorOverlay } from "./vector/canvas-utils.ts";
+import { clearVectorOverlay, restoreVectorEditDom } from "./vector/canvas-utils.ts";
 import { updateCommentsBadge } from "./comments.ts";
 
 export function setHighlights(ids: string[]) {
@@ -22,9 +22,8 @@ export function select(id: string | null) {
   ed.pendingMulti = null;
   ed.highlightIds = [];
   ed.selEpoch += 1;
-  if (ed.vectorEdit && id !== ed.vectorEdit.svgId && id !== ed.vectorEdit.shapeId) {
-    const veEl = elOf(ed.vectorEdit.shapeId);
-    if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
+  if (ed.vectorEdit && id !== ed.vectorEdit.svgId) {
+    restoreVectorEditDom(ed.vectorEdit, markStale);
     ed.vectorEdit = null;
     clearVectorOverlay();
   }
@@ -53,8 +52,7 @@ export function selectMany(ids: string[], primary: string | null = null) {
   ed.highlightIds = [];
   ed.selEpoch += 1;
   if (ed.vectorEdit) {
-    const veEl = elOf(ed.vectorEdit.shapeId);
-    if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
+    restoreVectorEditDom(ed.vectorEdit, markStale);
     ed.vectorEdit = null;
     clearVectorOverlay();
   }
@@ -111,10 +109,11 @@ export function pickTarget(deepest: string) {
 }
 
 export function startEdit(id: string) {
-  const el = elOf(id);
-  if (!el) { ed.pendingEdit = id; return; }
+  if (!elOf(id)) { ed.pendingEdit = id; return; }
   if (!isTextNode(id)) return;
   select(id);
+  const el = elOf(id);
+  if (!el) return;
   ed.editingId = id;
   ed.editOriginal = ed.S?.nodes[id]?.text ?? "";
   el.contentEditable = "plaintext-only";
@@ -167,7 +166,9 @@ export function finishEdit(commit: boolean) {
     });
     return;
   }
-  patch(id, { text });
+  patch(id, { text }).then((r) => {
+    if (!r) render();
+  });
 }
 
 // One delete / duplicate at a time: a second press while the first request runs would act on the same (or a

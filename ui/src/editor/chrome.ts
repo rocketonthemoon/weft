@@ -208,6 +208,7 @@ export function setup() {
   });
   $("#show-ui").addEventListener("click", () => setUiHidden(false));
   $("#collapsed-page-btn").addEventListener("click", () => setCollapsedPageMenuOpen(collapsedPageMenu.hidden));
+  collapsedPageMenu.addEventListener("wheel", (e) => e.stopPropagation());
   collapsedPageMenu.addEventListener("click", (e) => {
     const b = closestTo(e, "[data-page-id]");
     const id = b?.dataset.pageId;

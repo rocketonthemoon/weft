@@ -15,6 +15,7 @@ import {
   parentToStage,
   snapCanvasCoord,
   svgEl,
+  tryCapturePointer,
   vectorOverlaySvg,
 } from "./vector/canvas-utils.ts";
 
@@ -61,12 +62,14 @@ export function startCreate(e: PointerEvent) {
   const a = { x: e.clientX - s.left, y: e.clientY - s.top, cx: e.clientX, cy: e.clientY };
   const gestureTool = ed.tool; // fixed for the whole gesture, even if the tool changes before pointerup
   const marquee = $("#marquee");
-  stage.setPointerCapture(e.pointerId);
+  tryCapturePointer(stage, e.pointerId);
 
   if (gestureTool === "ellipse" || gestureTool === "line") {
     const vecParentId = findDrawParent(e.clientX, e.clientY);
     const p0 = clientToParent(e.clientX, e.clientY, vecParentId);
+    const ac = new AbortController();
     const moveVec = (m: PointerEvent) => {
+      if (m.buttons === 0) return cancelVec();
       const overlay = vectorOverlaySvg();
       if (!overlay) return;
       const p1 = clientToParent(m.clientX, m.clientY, vecParentId);
@@ -97,9 +100,7 @@ export function startCreate(e: PointerEvent) {
       }
     };
     const cleanupVec = () => {
-      stage.removeEventListener("pointermove", moveVec);
-      stage.removeEventListener("pointerup", upVec);
-      stage.removeEventListener("pointercancel", cancelVec);
+      ac.abort();
       clearVectorOverlay();
     };
     const cancelVec = () => cleanupVec();
@@ -188,24 +189,25 @@ export function startCreate(e: PointerEvent) {
         if (ed.toolEpoch === created.toolEpoch) setTool("select");
       }
     };
-    stage.addEventListener("pointermove", moveVec);
-    stage.addEventListener("pointerup", upVec);
-    stage.addEventListener("pointercancel", cancelVec);
+    stage.addEventListener("pointermove", moveVec, { signal: ac.signal });
+    stage.addEventListener("pointerup", upVec, { signal: ac.signal });
+    stage.addEventListener("pointercancel", cancelVec, { signal: ac.signal });
+    window.addEventListener("blur", cancelVec, { signal: ac.signal });
     return;
   }
 
   // Remember the artboard by id: a live update (e.g. an agent editing over MCP) can re-render the canvas before
   // pointerup, and a detached element measures as 0,0, which would drop the new layer at raw screen coordinates.
   const boardId = (document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]).find((el) => el.parentElement === world && el.dataset.nodeId)?.dataset.nodeId;
+  const ac = new AbortController();
   const move = (m: PointerEvent) => {
+    if (m.buttons === 0) return cancel();
     if (gestureTool === "text") return;
     const bx = m.clientX - s.left, by = m.clientY - s.top;
     placeBox(marquee, { x: Math.min(a.x, bx), y: Math.min(a.y, by), w: Math.abs(bx - a.x), h: Math.abs(by - a.y) });
   };
   const cleanup = () => {
-    stage.removeEventListener("pointermove", move);
-    stage.removeEventListener("pointerup", up);
-    stage.removeEventListener("pointercancel", cancel);
+    ac.abort();
     placeBox(marquee, null);
   };
   const cancel = () => cleanup();
@@ -235,12 +237,14 @@ export function startCreate(e: PointerEvent) {
       if (top) Object.assign(styles, { width: null, height: null, backgroundColor: null, overflow: null });
       return createNode({ parentId, tag: "p", name: "Text", text: "Text", styles }, { edit: true });
     }
-    const size = dragged ? { width: snap(w), height: snap(h) } : top && gestureTool === "frame" ? { width: 390, height: 844 } : { width: 100, height: 100 };
+    const minSize = snapInput.checked ? GRID : 1;
+    const size = dragged ? { width: Math.max(minSize, snap(w)), height: Math.max(minSize, snap(h)) } : top && gestureTool === "frame" ? { width: 390, height: 844 } : { width: 100, height: 100 };
     const fill = gestureTool === "rect" ? "#dde3e9" : "#ffffff";
     const name = gestureTool === "rect" ? "Rectangle" : top ? `Frame ${count}` : "Frame";
     createNode({ parentId, tag: "div", name, styles: { ...pos, ...size, backgroundColor: fill } });
   };
-  stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerup", up);
-  stage.addEventListener("pointercancel", cancel);
+  stage.addEventListener("pointermove", move, { signal: ac.signal });
+  stage.addEventListener("pointerup", up, { signal: ac.signal });
+  stage.addEventListener("pointercancel", cancel, { signal: ac.signal });
+  window.addEventListener("blur", cancel, { signal: ac.signal });
 }

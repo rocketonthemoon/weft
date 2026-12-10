@@ -25,7 +25,23 @@ export type MeasuredContext = {
   isWorld: boolean;
   parentBounds: Rect | null;
   items: AlignItem[];
+  mixedParents?: boolean;
 };
+
+function containingBlockOf(el: Element | null | undefined, fallback: HTMLElement | null): HTMLElement | null {
+  if (el && "offsetParent" in el) {
+    const op = (el as HTMLElement).offsetParent;
+    if (op instanceof HTMLElement) return op;
+  }
+  let cur: Element | null | undefined = el?.parentElement;
+  while (cur && cur.id !== "world") {
+    if (cur instanceof HTMLElement) {
+      if (cur === fallback || getComputedStyle(cur).position !== "static") return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return fallback;
+}
 
 export type GuidesPlan = {
   g: NonNullable<typeof ed.guides>;
@@ -101,7 +117,7 @@ export function measureSnapContext(targetIds: string[], stageRect?: DOMRect): Me
   // Child layers inside a parent container / artboard
   const firstEl = elOf(targetIds[0]);
   const pEl = elOf(parentId);
-  const refEl = (firstEl?.offsetParent as HTMLElement | null) || pEl;
+  const refEl = containingBlockOf(firstEl, pEl);
   if (!refEl) return null;
 
   const refRect = refEl.getBoundingClientRect();
@@ -143,19 +159,21 @@ export function measureSnapContext(targetIds: string[], stageRect?: DOMRect): Me
     }
   }
 
-  // Include selected nodes whose parent differs from firstNode's parent (for align/distribute checks)
+  // Include selected nodes whose parent differs from firstNode's parent (always measured in originEl space).
+  let mixedParents = false;
   for (const sid of targetIds) {
     if (items.some((it) => it.id === sid)) continue;
     const sel = elOf(sid), sn = S.nodes[sid];
     if (!sel || !sn) continue;
+    if (sn.parentId !== parentId) mixedParents = true;
     const cr = sel.getBoundingClientRect();
     const sz = layoutSize(sel);
     const movable = sn.styles.position === "absolute" || isArtboard(sid);
     items.push({
       id: sid,
       rect: {
-        x: movable ? num(sn.styles.left, sel.offsetLeft) : (cr.left - originX) / z,
-        y: movable ? num(sn.styles.top, sel.offsetTop) : (cr.top - originY) / z,
+        x: (cr.left - originX) / z,
+        y: (cr.top - originY) / z,
         w: sz.w,
         h: sz.h,
       },
@@ -169,6 +187,7 @@ export function measureSnapContext(targetIds: string[], stageRect?: DOMRect): Me
     isWorld: false,
     parentBounds: parentRect,
     items,
+    mixedParents,
   };
 }
 
@@ -202,7 +221,7 @@ export function measureGuidesOverlay(stageRect?: DOMRect): GuidesPlan {
   let g = ed.guides;
 
   // When Alt is held idle on a selected node, show distance measurements to parent/siblings.
-  if (!g && ed.altDown && !ed.busy && !ed.editingId && ed.tool === "select" && ed.sel && !ed.multi.length) {
+  if (!g && ed.altDown && !ed.busy && !ed.editingId && !ed.vectorEdit && ed.tool === "select" && ed.sel && !ed.multi.length) {
     const measured = measureSnapContext([ed.sel], stageRect);
     if (measured && measured.items.length === 1) {
       const distances = computeDistanceGuides(measured.items[0].rect, measured.context);
@@ -397,7 +416,7 @@ export function alignContextModel() {
       canDistribute: movableNodes.length >= 3,
       canTidy: movableNodes.length >= 2,
       canWrapFlex: singleNonRootParent && nodes.length >= 2,
-      scope: alignScopeEffective(),
+      scope: parents.size > 1 ? ("selection" as const) : alignScopeEffective(),
     };
   }
   const n = ed.sel ? S.nodes[ed.sel] : null;
@@ -427,7 +446,7 @@ export async function runAlignAction(action: AlignAction, scopeOverride?: "paren
     return;
   }
 
-  const scope = ids.length === 1 ? "parent" : (scopeOverride ?? alignScopeEffective());
+  const scope = ids.length === 1 ? "parent" : measured.mixedParents ? "selection" : (scopeOverride ?? alignScopeEffective());
   let refBounds: Rect | null = null;
   if (scope === "parent") {
     if (measured.parentBounds) {
@@ -444,20 +463,27 @@ export async function runAlignAction(action: AlignAction, scopeOverride?: "paren
 
   const updates = computeAlignUpdates(movable, action, refBounds);
   if (!updates.length) return;
-
-  if (updates.length === 1) {
-    const u = updates[0];
+  const itemById = new Map(movable.map((it) => [it.id, it]));
+  const stylesForUpdate = (u: { id: string; left?: number; top?: number }): Record<string, number> => {
     const styles: Record<string, number> = {};
+    const it = itemById.get(u.id);
+    const sn = S.nodes[u.id];
+    if (measured.mixedParents && it && sn) {
+      if (u.left !== undefined) styles.left = Math.round(num(sn.styles.left, 0) + (u.left - it.rect.x));
+      if (u.top !== undefined) styles.top = Math.round(num(sn.styles.top, 0) + (u.top - it.rect.y));
+      return styles;
+    }
     if (u.left !== undefined) styles.left = u.left;
     if (u.top !== undefined) styles.top = u.top;
-    await patchStyles(u.id, styles);
+    return styles;
+  };
+
+  ed.moveEpoch += 1;
+  if (updates.length === 1) {
+    const u = updates[0];
+    await patchStyles(u.id, stylesForUpdate(u));
   } else {
-    await batchEdit(updates.map((u) => {
-      const styles: Record<string, number> = {};
-      if (u.left !== undefined) styles.left = u.left;
-      if (u.top !== undefined) styles.top = u.top;
-      return { op: "update", id: u.id, patch: { styles } };
-    }));
+    await batchEdit(updates.map((u) => ({ op: "update", id: u.id, patch: { styles: stylesForUpdate(u) } })));
   }
 }
 

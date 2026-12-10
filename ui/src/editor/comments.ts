@@ -550,6 +550,7 @@ export function setup() {
   });
 
   commentThreadEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+  commentThreadEl.addEventListener("wheel", (e) => e.stopPropagation());
 
   ed.renderRightPanels = () => {
     commentsPanelEl.hidden = ed.rightTab !== "comments";
