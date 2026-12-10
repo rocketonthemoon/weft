@@ -173,8 +173,7 @@
 
   async function applyRawCss(textarea: HTMLTextAreaElement | null) {
     if (!textarea) return;
-    const res = await weft.api("PATCH", "/api/root-css", { css: textarea.value, replace: true });
-    if (res) weft.toast("Updated Theme CSS");
+    await weft.applyRootCss(textarea.value);
   }
 
   function pickTokensFile(e: Event) {
@@ -342,9 +341,9 @@
       <div class="btnrow ds-row">
         <label class="btn subtle" title="Import W3C design tokens JSON">
           Import tokens…
-          <input type="file" accept=".json,application/json" hidden onchange={pickTokensFile}>
+          <input type="file" id="tokens-file" accept=".json,application/json" hidden onchange={pickTokensFile}>
         </label>
-        <button type="button" class="btn subtle" onclick={() => weft.exportTokens()}>Export tokens</button>
+        <button type="button" class="btn subtle" data-ds="export-tokens" onclick={() => weft.exportTokens()}>Export tokens</button>
         <button type="button" class="btn subtle" data-ds="import-project" onclick={importFromProject}>Import from project…</button>
       </div>
       <button type="button" class="link-toggle" onclick={() => { rawCssOpen = !rawCssOpen; }}>
@@ -352,8 +351,21 @@
       </button>
       {#if rawCssOpen}
         {@const txt = WeftRootCss.toText(rootCss)}
-        <textarea id="theme-root-css" class="code root-css" spellcheck="false" wrap="off" aria-label="Theme raw CSS" value={txt}></textarea>
-        <button type="button" class="btn subtle" style="width:100%" onclick={() => void applyRawCss(document.getElementById("theme-root-css") as HTMLTextAreaElement | null)}>Apply theme CSS</button>
+        <textarea
+          id="theme-root-css"
+          class="code root-css"
+          spellcheck="false"
+          wrap="off"
+          aria-label="Theme raw CSS"
+          value={txt}
+          onkeydown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void applyRawCss(e.currentTarget as HTMLTextAreaElement);
+            }
+          }}
+        ></textarea>
+        <button type="button" class="btn subtle" data-action="apply-theme-css" style="width:100%" onclick={() => void applyRawCss(document.getElementById("theme-root-css") as HTMLTextAreaElement | null)}>Apply theme CSS <kbd>Ctrl+Enter</kbd></button>
       {/if}
     {/if}
   </section>

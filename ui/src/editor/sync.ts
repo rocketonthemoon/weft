@@ -8,7 +8,7 @@ import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, cancelAppLoading, closestTo, GENERIC_FONTS, hideToast, nodeOnPage, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, definedClassList, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, markStale, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
-import { applyShaderPreset, classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, isCancelling, projectColorContext, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
+import { applyRootCssText, applyShaderPreset, classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, isCancelling, projectColorContext, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
 import { clearVectorOverlay, restoreVectorEditDom } from "./vector/canvas-utils.ts";
 import { cancelPenSession, isPenActive } from "./vector/pen.ts";
@@ -668,6 +668,7 @@ export function weftBridge() {
     importTokensFile: (file: File) => importTokensFile(file),
     otherProjects: () => otherProjects(),
     importStylesFrom: (id: string, varsOnly?: boolean) => importStylesFrom(id, varsOnly),
+    applyRootCss: (css: string) => applyRootCssText(css),
     // Components tab (ComponentsPanel.svelte) and the instance section of the inspector
     components: () => componentsModel(),
     createComponent: () => createComponentFromSelection(),
