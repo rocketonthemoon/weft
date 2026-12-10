@@ -987,9 +987,15 @@ test("browser: Inspector (Svelte): updates held while typing, Escape cancels, En
   assert.equal(await cdp.evalJs(`document.querySelector('#inspector select[data-class-add]').value`), "", "picker reset");
   assert.deepEqual(await cdp.evalJs(`[...document.querySelectorAll('#inspector select[data-class-add] option')].map((o) => o.value)`), ["", "muted"]);
 
-  // Nothing selected: the page settings, with the root CSS text.
+  // Nothing selected: right panel shows Page settings (without duplicate Styles) and left Theme panel holds root CSS.
   await cdp.evalJs("select(null)");
-  await waitFor(`document.getElementById("root-css")?.value.includes(".card")`, "page panel with root CSS");
+  await waitFor(`Boolean(document.querySelector('#inspector [data-section="page-icons"]')) && !document.querySelector('#inspector [data-section="page-styles"]')`, "clean right page panel");
+  await cdp.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+  await waitFor(`Boolean(document.querySelector('#left-theme-pane .theme-io-toggle'))`, "Theme panel");
+  await cdp.evalJs(`document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
+  await waitFor(`Boolean(document.querySelector('#left-theme-pane .link-toggle'))`, "Theme IO expanded");
+  await cdp.evalJs(`document.querySelector('#left-theme-pane .link-toggle').click()`);
+  await waitFor(`document.getElementById("theme-root-css")?.value.includes(".card")`, "Theme panel with root CSS");
 });
 
 test("browser: pages list (Svelte): rename survives live updates, Escape cancels, click switches page", { timeout: 120_000 }, async (t) => {
