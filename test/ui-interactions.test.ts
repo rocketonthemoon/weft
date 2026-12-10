@@ -3757,6 +3757,100 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
   });
+
+  await t.test("PR 2: page-switch clears multi/vector/text-edit, tab-back loading recovery, modal keys & DesignSystemView save race", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "PR2 Page1 Board", x: 3600, y: 260, width: 320, height: 240 });
+    const created = await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: `<div data-name="BoxA" style="width:100px;height:60px;background:#3b82f6"></div><p data-name="Copy" style="color:#fff">Hello Page 1</p><svg width="60" height="60" viewBox="0 0 60 60"><rect x="6" y="6" width="48" height="48" fill="#22c55e"/></svg>`,
+    });
+    const [boxId, copyId, svgId] = [created.created[0].id, created.created[1].id, created.created[2].id];
+    const p2 = await mcp(B, "pages", { action: "create", name: "PR2 Page 2" });
+    const pagesBefore = (await state()).pages as string[];
+    const p1Id = pagesBefore[0];
+    await mcp(B, "pages", { action: "switch", pageId: p1Id });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${svgId}"]'))`), "PR 2 Page 1 rendered");
+
+    // 1. Page switch cleans up multi-select and vector edit cleanly without cross-page leak.
+    await ui.evalJs(`(() => { weft.select(${JSON.stringify(svgId)}); })()`);
+    await waitFor(() => ui.evalJs(`sel === ${JSON.stringify(svgId)}`), "svg selected");
+    await ui.key("Enter");
+    await waitFor(() => ui.evalJs(`document.getElementById("vector-overlay").children.length > 0`), "entered vector edit on Page 1");
+    await mcp(B, "pages", { action: "switch", pageId: p2.id });
+    await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(p2.id)}`), "switched to Page 2");
+    assert.equal(await ui.evalJs(`sel`), null, "page switch clears sel");
+    assert.equal(await ui.evalJs(`weft.selectedIds().length`), 0, "page switch clears multi selection");
+    assert.equal(await ui.evalJs(`document.getElementById("vector-overlay").children.length`), 0, "page switch clears vector overlay");
+
+    // Switch back to Page 1, test active text-edit + multi cleanup on page switch.
+    await mcp(B, "pages", { action: "switch", pageId: p1Id });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${copyId}"]'))`), "back on Page 1");
+    const copyRect = await nodeRect(copyId);
+    await ui.click(copyRect.cx, copyRect.cy, 2);
+    await waitFor(() => ui.evalJs(`editingId === ${JSON.stringify(copyId)}`), "text edit active on Page 1");
+    await ui.evalJs(`document.querySelector('#world [data-node-id="${copyId}"]').innerText = "Edited On Page 1"`);
+    await mcp(B, "pages", { action: "switch", pageId: p2.id });
+    await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(p2.id)}`), "switched to Page 2 during edit");
+    assert.equal(await ui.evalJs(`editingId`), null, "page switch ends active text edit cleanly");
+    assert.equal(await ui.evalJs(`Boolean(pendingRender)`), false, "render() is not stuck on pendingRender");
+
+    // Clean up Page 2
+    await mcp(B, "pages", { action: "switch", pageId: p1Id });
+    await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(p1Id)}`), "back to Page 1");
+    await mcp(B, "pages", { action: "delete", pageId: p2.id });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
+
+    // 2. Ctrl+K toggles CommandPalette closed, and !dashModal.hidden gates global shortcuts.
+    await ui.key("k", 2);
+    await waitFor(() => ui.evalJs(`!document.getElementById("cmdk").hidden`), "Ctrl+K opens cmdk");
+    await ui.key("k", 2);
+    await waitFor(() => ui.evalJs(`document.getElementById("cmdk").hidden`), "second Ctrl+K closes cmdk");
+    await ui.evalJs(`weft.newProjectTab()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("dash-modal").hidden`), "dashModal visible");
+    await ui.key("k", 2);
+    assert.equal(await ui.evalJs(`document.getElementById("cmdk").hidden`), true, "Ctrl+K blocked while dashModal is open");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.getElementById("dash-modal").hidden`), "Escape closes dashModal");
+
+    // 3. Closing Design System tab behind Settings returns to Home (when opened from Home), and Ctrl+, closes Settings.
+    await ui.evalJs(`weft.goHome()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("dashboard").hidden`), "on Home");
+    await ui.evalJs(`weft.openDesignSystemTab()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("design-system-view").hidden`), "Design System opened from Home");
+    await ui.key(",", 2);
+    await waitFor(() => ui.evalJs(`!document.getElementById("settings-modal").hidden`), "Ctrl+, opens Settings");
+    await ui.evalJs(`weft.closeDesignSystemTab()`);
+    await ui.key(",", 2);
+    await waitFor(() => ui.evalJs(`document.getElementById("settings-modal").hidden`), "second Ctrl+, closes Settings");
+    assert.equal(await ui.evalJs(`document.getElementById("dashboard").hidden`), false, "closing Settings after closing background Design System tab returns to Home");
+
+    // 4. Switching back to already-loaded tab clears #loading-screen cleanly instead of hanging.
+    const curId = await ui.evalJs(`S.id`);
+    await ui.evalJs(`(() => { weft.activateTab("nonexistent-slow-tab-id"); weft.activateTab(${JSON.stringify(curId)}); })()`);
+    assert.equal(await ui.evalJs(`document.getElementById("loading-screen").dataset.loading`), "0", "switching back to current tab cancels loading overlay immediately");
+
+    // 5. DesignSystemView concurrent save + rapid doc switch does not overwrite Doc B with Doc A's PUT result.
+    await ui.evalJs(`weft.openDesignSystemTab()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("design-system-view").hidden`), "Design System view visible");
+    const docA = await mcp(B, "design_docs", { action: "create", name: "Race Doc A", content: "# Doc A v1" });
+    const docB = await mcp(B, "design_docs", { action: "create", name: "Race Doc B", content: "# Doc B Fixed" });
+    await ui.evalJs(`weft.openDesignSystemTab("Race Doc A")`);
+    await waitFor(() => ui.evalJs(`document.getElementById("dd-name-input")?.value === "Race Doc A"`), "Doc A loaded");
+    await ui.evalJs(`(() => {
+      const ta = document.querySelector('#design-system-view textarea');
+      ta.value = "# Doc A Updated";
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      const bItem = [...document.querySelectorAll('#design-system-view .dd-item')].find(el => el.textContent.includes("Race Doc B"));
+      bItem?.click();
+    })()`);
+    await waitFor(() => ui.evalJs(`document.getElementById("dd-name-input")?.value === "Race Doc B"`), "Doc B stays loaded cleanly");
+    assert.equal(await ui.evalJs(`document.querySelector('#design-system-view textarea')?.value`), "# Doc B Fixed", "Doc B content was not overwritten by Doc A's in-flight save");
+    await ui.evalJs(`weft.closeDesignSystemTab()`);
+    await ui.evalJs(`weft.activateTab(${JSON.stringify(curId)})`);
+    await mcp(B, "design_docs", { action: "delete", id: docA.id });
+    await mcp(B, "design_docs", { action: "delete", id: docB.id });
+    void boxId;
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

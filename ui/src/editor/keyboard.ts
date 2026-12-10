@@ -123,13 +123,14 @@ export function setup() {
       }
     }
     if (!settingsEl.hidden) {
-      if (e.key === "Escape") { e.preventDefault(); openSettings(false); }
+      if (e.key === "Escape" || (mod && k === ",")) { e.preventDefault(); openSettings(false); }
       return;
     }
     if (!workspacePickerEl.hidden) {
       if (e.key === "Escape" && !ed.desktopInfo.needsWorkspace) { e.preventDefault(); openWorkspacePicker(false); }
       return;
     }
+    if (!dashModal.hidden) { if (e.key === "Escape") closeDashModal(); return; }
     if (mod && k === ",") {
       e.preventDefault();
       return openSettings(true);
@@ -153,7 +154,6 @@ export function setup() {
       const parent = ed.sel ? ed.S.nodes[ed.sel]?.parentId : ed.S.rootId;
       return selectMany(nodeOf(parent)?.children || [], ed.sel);
     }
-    if (!dashModal.hidden) { if (e.key === "Escape") closeDashModal(); return; }
     if (!dashEl.hidden) { if (e.key === "Escape") openDashboard(false); return; }
     if (e.code === "Space" || e.key === " ") { e.preventDefault(); if (!ed.spaceDown) { ed.spaceDown = true; stage.classList.add("pan-ready"); } return; }
     // Mid-gesture (dragging, resizing, drawing) the gesture's release writes its own result, so an undo, delete,

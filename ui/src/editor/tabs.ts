@@ -11,7 +11,7 @@ import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { api, beginProjectLoading, cancelAppLoading, finishTabSwitch, toast } from "./core.ts";
 import { dashEl, openDashboard, promptNewProject } from "./dashboard.ts";
-import { openSettings, syncWorkspaceUI } from "./workspace.ts";
+import { onDesignSystemClosed, openSettings, syncWorkspaceUI } from "./workspace.ts";
 import { openExportMenu } from "./chrome.ts";
 import { connect, syncDesktopProject } from "./sync.ts";
 
@@ -244,6 +244,7 @@ export function closeDesignSystemTab() {
   ed.designSystemActive = false;
   const dsEl = designSystemEl();
   if (dsEl) dsEl.hidden = true;
+  onDesignSystemClosed(designSystemReturnTo);
   notifyTabs();
   if (!wasActive) return;
   const openIds = openIdsList();
@@ -256,29 +257,66 @@ export function closeDesignSystemTab() {
 }
 
 let switching = false;
-export async function activateTab(id: string, opts?: { temp?: boolean }) {
-  if (switching) return;
+let queuedActivate: { id: string; opts?: { temp?: boolean }; resolves: Array<() => void> } | null = null;
+export function activateTab(id: string, opts?: { temp?: boolean }): Promise<void> {
+  if (id === ed.S?.id) cancelAppLoading();
+  if (switching) {
+    return new Promise<void>((resolve) => {
+      if (queuedActivate) {
+        queuedActivate.id = id;
+        queuedActivate.opts = opts;
+        queuedActivate.resolves.push(resolve);
+      } else {
+        queuedActivate = { id, opts, resolves: [resolve] };
+      }
+    });
+  }
+  return runActivateTab(id, opts);
+}
+
+async function runActivateTab(initialId: string, initialOpts?: { temp?: boolean }) {
   switching = true;
-  const showLoading = id !== ed.S?.id;
-  if (showLoading) beginProjectLoading(id);
+  let cur: { id: string; opts?: { temp?: boolean }; resolves: Array<() => void> } | null = {
+    id: initialId,
+    opts: initialOpts,
+    resolves: [],
+  };
   try {
-    openExportMenu(false);
-    if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
-    ed.designSystemActive = false;
-    const dsEl = designSystemEl();
-    if (dsEl) dsEl.hidden = true;
-    if (opts?.temp) tempTabs.add(id);
-    touch(id);
-    if (addTab(id)) notifyTabs();
-    if (!(await showProject(id))) {
-      if (showLoading) cancelAppLoading();
-      return;
+    while (cur) {
+      const { id, opts, resolves } = cur;
+      cur = null;
+      const showLoading = id !== ed.S?.id;
+      if (showLoading) beginProjectLoading(id);
+      else cancelAppLoading();
+      try {
+        openExportMenu(false);
+        if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
+        ed.designSystemActive = false;
+        const dsEl = designSystemEl();
+        if (dsEl) dsEl.hidden = true;
+        if (opts?.temp) tempTabs.add(id);
+        touch(id);
+        if (addTab(id)) notifyTabs();
+        if (!(await showProject(id))) {
+          if (showLoading) cancelAppLoading();
+        } else {
+          openDashboard(false);
+          notifyTabs();
+        }
+      } finally {
+        if (queuedActivate) {
+          cur = queuedActivate;
+          queuedActivate = null;
+          for (const r of resolves) r();
+        } else {
+          if (showLoading) finishTabSwitch(ed.S?.id);
+          else cancelAppLoading();
+          for (const r of resolves) r();
+        }
+      }
     }
-    openDashboard(false);
-    notifyTabs();
   } finally {
     switching = false;
-    if (showLoading) finishTabSwitch(ed.S?.id);
   }
 }
 
