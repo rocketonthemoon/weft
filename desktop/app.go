@@ -32,7 +32,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/wslock"
 )
 
-const weftDesktopVersion = "0.3.0"
+const weftDesktopVersion = "0.4.0"
 
 // ServerInfo describes the embedded weft backend exposed to the desktop UI and user.
 type ServerInfo struct {
