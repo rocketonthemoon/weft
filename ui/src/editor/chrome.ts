@@ -10,6 +10,14 @@ import { worldBounds, zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
 import { openCmdk } from "./cmdk.ts";
 import { pagesModel } from "./pages.ts";
+import { userInitials, youLabel } from "../lib/profile.ts";
+
+function syncCollapsedUserAvatar() {
+  const btn = document.getElementById("collapsed-agent-btn");
+  const init = document.getElementById("collapsed-user-initials");
+  if (init) init.textContent = userInitials();
+  if (btn) btn.title = `${youLabel()} · MCP settings (Settings → MCP)`;
+}
 
 export const exportMenu = $("#export-menu");
 export const collapsedPageMenu = $("#collapsed-page-menu");
@@ -124,12 +132,14 @@ export function setCollapsedPageMenuOpen(open: boolean) {
 // Hide UI collapses the top bar and sidebars (showing only the top-left pill, tool rail, and inspector when a layer is selected).
 // Compensate ed.view by the stage's viewport shift so the canvas and dot grid stay stationary on screen.
 export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
+  syncCollapsedUserAvatar();
   const wasHidden = app.classList.contains("ui-hidden");
   const before = wasHidden !== on ? stage.getBoundingClientRect() : null;
   app.classList.toggle("ui-hidden", on);
   setCollapsedPageMenuOpen(false);
   openProjectMenu(false);
   openExportMenu(false);
+  setZoomMenuOpen(false);
   if (before && before.width > 0 && before.height > 0) {
     const after = stage.getBoundingClientRect();
     const dx = before.left - after.left;
@@ -219,9 +229,11 @@ export function setup() {
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
   $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
-  $("#hud-cmdk").addEventListener("click", () => openCmdk(true));
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));
+  $("#collapsed-agent-btn").addEventListener("click", () => openSettings(true, "mcp"));
+  syncCollapsedUserAvatar();
+  queueMicrotask(() => window.weft?.events.addEventListener("profile", syncCollapsedUserAvatar));
   $("#add-artboard").addEventListener("click", () => {
     const S = ed.S;
     if (!S) return;
