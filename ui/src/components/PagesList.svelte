@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Left panel → Pages: collapsible section with active-page summary when collapsed, search when 6+ pages,
+  // Left panel → Pages: collapsible section, search when 6+ pages,
   // clean row density, resizable divider, click to switch, double-click to rename, × to delete (undoable).
   import { flushSync, tick } from "svelte";
   import { weft, api } from "../lib/bridge.svelte.ts";
@@ -43,7 +43,6 @@
     }
   });
 
-  const currentPage = $derived(pages.find((p) => p.current) ?? pages[0] ?? null);
   const showFilter = $derived(!collapsed && pages.length >= FILTER_THRESHOLD);
   const query = $derived(filter.trim().toLowerCase());
   const visiblePages = $derived(query ? pages.filter((p) => p.name.toLowerCase().includes(query)) : pages);
@@ -176,20 +175,6 @@
       </svg>
     </button>
   </div>
-
-  {#if collapsed && currentPage}
-    <button
-      type="button"
-      class="page-active-bar"
-      title="Expand pages"
-      onclick={toggleCollapsed}
-      oncontextmenu={(e) => menu(e, currentPage)}
-    >
-      <span class="dot" aria-hidden="true"></span>
-      <span class="nm">{currentPage.name}</span>
-      <span class="pg-cnt">{currentPage.artboards}</span>
-    </button>
-  {/if}
 
   {#if showFilter}
     <div class="page-search">
