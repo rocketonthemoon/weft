@@ -219,7 +219,6 @@ export function setup() {
   $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
   $("#hud-cmdk").addEventListener("click", () => openCmdk(true));
-  $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));
   $("#add-artboard").addEventListener("click", () => {

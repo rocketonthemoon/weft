@@ -438,10 +438,14 @@
   #topbar .file-head { grid-column: 1; padding: 0 10px; min-width: 0; overflow: hidden; background: var(--panel); border-right: 1px solid var(--line); }
   #topbar .top-actions { grid-column: 2 / -1; padding: 0 12px; min-width: 0; overflow: visible; background: var(--panel); }
   .top-tools.selection-pill {
-    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 16;
-    max-width: calc(100% - 24px); padding: 0; overflow: hidden; pointer-events: none;
+    position: absolute; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: center; padding: 0; overflow: visible; pointer-events: none;
   }
-  .top-tools.selection-pill .tt-row { pointer-events: auto; transition: opacity 0.14s ease, transform 0.14s ease; }
+  #app.ui-hidden .top-tools.selection-pill { left: 304px; }
+  @media (max-width: 720px) {
+    #app.ui-hidden .top-tools.selection-pill { left: 12px; top: 68px; }
+  }
+  .top-tools.selection-pill .tt-row { position: relative; z-index: 16; pointer-events: auto; transition: opacity 0.14s ease, transform 0.14s ease; }
   .top-tools.selection-pill .tt-row.is-empty { opacity: 0; pointer-events: none; transform: translateY(-6px); }
   #topbar .project-btn { flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; height: 40px; min-width: 0; overflow: hidden; }
   .project-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -485,6 +489,7 @@
     position: fixed; z-index: 70; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
     background: #27272e; color: #f4f4f6; border: 1px solid var(--line-3); font-size: 12px; font-weight: 500; line-height: 16px; padding: 5px 8px; border-radius: 7px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48); display: flex; align-items: center; gap: 8px;
+    max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis;
   }
   .tt-tip kbd { font: 11px var(--font-mono); color: rgba(255, 255, 255, 0.78); background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.16); padding: 0 5px; line-height: 16px; }
 
@@ -1198,25 +1203,19 @@
   .hud-btn.follow-on { background: var(--ai-chip); color: var(--ai-text); box-shadow: inset 0 0 0 1px var(--ai-line); font-weight: 600; }
   .hud-btn .kbd { font-size: 10.5px; }
 
-  /* On narrow canvases the bar's labels give way, then Snap, Guides and Fit (they stay on their shortcuts). */
-  @container hud (max-width: 620px) {
-    #stage-hud .kbd, #stage-hud .hud-long { display: none; }
-  }
-  @container hud (max-width: 440px) {
-    /* Snap: Shift+G. Guides: Alt+Shift+G. Fit: Shift+1. Actions: Ctrl+K. */
-    #stage-hud #snap-btn, #stage-hud #guides-btn, #stage-hud .stage-hud-pill:first-child .hud-sep,
-    #stage-hud #hud-fit, #stage-hud #hud-fit + .hud-sep, #stage-hud #hud-cmdk, #stage-hud #hud-cmdk + .hud-sep { display: none; }
-  }
+  /* dead @container hud rules removed with #stage-hud */
 
   #toast {
     position: fixed; left: 50%; bottom: 18px; z-index: 60; display: flex; align-items: center; gap: 10px;
+    max-width: calc(100vw - 32px);
     background: #242426; color: #f0f0f2; border: 1px solid var(--line-2); padding: 9px 14px; border-radius: 10px;
     box-shadow: var(--shadow-float); font-size: 12.5px; font-weight: 500;
     opacity: 0; transform: translate(-50%, 6px); transition: opacity 0.18s, transform 0.18s; pointer-events: none; white-space: nowrap;
   }
   #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
   #toast .toast-dot { width: 8px; height: 8px; border-radius: 99px; background: var(--agent); flex-shrink: 0; }
-  #toast .toast-act { background: none; border: 0; color: var(--ink); text-decoration: underline; font-weight: 600; cursor: pointer; padding: 0; font-size: 12px; }
+  #toast .toast-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #toast .toast-act { background: none; border: 0; color: var(--ink); text-decoration: underline; font-weight: 600; cursor: pointer; padding: 0; font-size: 12px; flex-shrink: 0; }
   #app.ui-hidden ~ #toast, #app.ui-hidden.has-sel ~ #toast { left: 50%; right: auto; }
 
   /* ---------------------------------------------------------------- right panel */
@@ -1224,10 +1223,11 @@
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
     height: 40px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); flex-shrink: 0;
   }
-  .right-id { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .right-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
   .type-pill {
     font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
-    padding: 1px 6px; border-radius: 6px; background: var(--fill-2); color: var(--text-3); flex-shrink: 0;
+    padding: 1px 6px; border-radius: 6px; background: var(--fill-2); color: var(--text-3);
+    flex-shrink: 1; min-width: 0; max-width: 78px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .type-pill.ab { background: var(--accent-fill); color: var(--accent-text); }
   .right-title { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2212,9 +2212,9 @@
 
   /* ---------------------------------------------------------------- export menu */
   #export-menu {
-    position: fixed; right: 312px; top: 68px; width: 380px; max-width: calc(100vw - 24px); z-index: 56;
+    position: fixed; right: 312px; top: 68px; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 80px); z-index: 56;
     background: var(--pop); border: 1px solid var(--line-2); border-radius: 12px;
-    box-shadow: var(--shadow-float); overflow: hidden; display: flex; flex-direction: column;
+    box-shadow: var(--shadow-float); overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column;
   }
   .exp-scope { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); }
   .exp-scope:first-child { border-top: 0; padding-top: 14px; }
@@ -2248,10 +2248,10 @@
   .agent-cursor-tag {
     position: absolute; left: 14px; top: 17px; display: inline-flex; align-items: baseline; gap: 6px;
     padding: 3px 8px; border-radius: 3px 8px 8px 8px; background: var(--cursor-color); color: #fff;
-    white-space: nowrap; line-height: 1.25; max-width: 260px;
+    white-space: nowrap; line-height: 1.25; max-width: 260px; overflow: hidden;
     box-shadow: 0 3px 10px color-mix(in srgb, var(--cursor-color) 30%, rgba(15, 23, 42, 0.18));
   }
-  .agent-cursor-tag strong { font-size: 11px; font-weight: 600; flex-shrink: 0; }
+  .agent-cursor-tag strong { font-size: 11px; font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .agent-cursor-tag span { font-size: 10.5px; font-weight: 500; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; }
   /* Only looking (screenshots, reads): an outlined tag, the arrow hollow. */
   .agent-cursor.look svg path { fill: var(--panel); stroke: var(--cursor-color); stroke-width: 1.8; }
@@ -2264,9 +2264,9 @@
   #stage.tool-comment { cursor: crosshair; }
   .row-cmt { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-2); flex-shrink: 0; }
   .row-cmt.replied { color: var(--agent-text); font-weight: 600; }
-  #comment-pins { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+  #comment-pins { position: absolute; inset: 0; pointer-events: none; z-index: 16; }
   #comment-placing {
-    position: absolute; pointer-events: none; z-index: 7; display: none;
+    position: absolute; pointer-events: none; z-index: 17; display: none;
   }
   .placing-hint {
     position: absolute; left: 12px; top: 12px;
@@ -2275,7 +2275,7 @@
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   }
   .cmt-dot {
-    position: absolute; pointer-events: none; z-index: 8;
+    position: absolute; pointer-events: none; z-index: 17;
     width: 10px; height: 10px; border-radius: 999px;
     background: #fff; border: 1.5px solid rgba(15, 23, 42, 0.35);
     box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
@@ -2311,7 +2311,7 @@
   .cmt-pin.orphaned { background: var(--fill-2); border: 1px dashed var(--muted); color: var(--text-3); outline: none; box-shadow: none; }
 
   #comment-thread {
-    position: absolute; width: 360px; max-width: calc(100% - 32px); max-height: min(460px, calc(100% - 32px)); pointer-events: auto; z-index: 16;
+    position: absolute; width: 360px; max-width: calc(100% - 32px); max-height: min(460px, calc(100% - 32px)); pointer-events: auto; z-index: 18;
     display: flex; flex-direction: column; background: var(--pop); border: 1px solid var(--line-2);
     border-radius: 12px; box-shadow: var(--shadow-float);
   }
@@ -2796,7 +2796,7 @@
 <div id="dash-modal" role="dialog" aria-modal="true" hidden></div>
 <div id="workspace-picker" role="dialog" aria-modal="true" aria-label="Choose workspace folder" hidden></div>
 <div id="settings-modal" role="tabpanel" aria-label="Settings" hidden></div>
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="toast" role="status" aria-live="polite" inert></div>
 
 <script type="module" src="/src/main.ts"></script>
 </body>

@@ -12,6 +12,7 @@ import { ed } from "./state.ts";
 import { api, beginProjectLoading, cancelAppLoading, finishTabSwitch, toast } from "./core.ts";
 import { dashEl, openDashboard, promptNewProject } from "./dashboard.ts";
 import { openSettings, syncWorkspaceUI } from "./workspace.ts";
+import { openExportMenu } from "./chrome.ts";
 import { connect, syncDesktopProject } from "./sync.ts";
 
 export const MAX_TABS = 10;
@@ -210,6 +211,7 @@ export function initShown(id: string) {
 }
 
 export function goHome() {
+  openExportMenu(false);
   if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
   ed.designSystemActive = false;
   const dsEl = designSystemEl();
@@ -220,6 +222,7 @@ export function goHome() {
 }
 
 export function openDesignSystemTab(docKey?: string) {
+  openExportMenu(false);
   if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
   if (!ed.designSystemActive) {
     designSystemReturnTo = dashEl.hidden && shownId() ? "project" : "home";
@@ -259,6 +262,7 @@ export async function activateTab(id: string, opts?: { temp?: boolean }) {
   const showLoading = id !== ed.S?.id;
   if (showLoading) beginProjectLoading(id);
   try {
+    openExportMenu(false);
     if (ed.settingsActive) { ed.settingsActive = false; syncWorkspaceUI(); }
     ed.designSystemActive = false;
     const dsEl = designSystemEl();

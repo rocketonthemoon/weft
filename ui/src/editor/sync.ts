@@ -6,7 +6,7 @@ import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
-import { $, cancelAppLoading, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
+import { $, cancelAppLoading, closestTo, GENERIC_FONTS, hideToast, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { applyShaderPreset, classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, projectColorContext, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
@@ -679,7 +679,7 @@ export function weftBridge() {
     uploadFonts: (files: FileList | File[]) => uploadFonts([...files]),
     // Toast (Toast.svelte), CSS variable suggestions (RootVars.svelte)
     toastModel: () => ed.toastNow,
-    toastAction: () => { $("#toast").classList.remove("show"); ed.toastNow?.onAction?.(); },
+    toastAction: () => { hideToast(); ed.toastNow?.onAction?.(); },
     rootVarNames: () => (ed.S ? Object.keys(rootOf().vars) : []),
     // Dashboard dialog and card menu (dashboard/DashDialog.svelte, DashMenu.svelte)
     dashModal: () => ed.dashModalOpts,

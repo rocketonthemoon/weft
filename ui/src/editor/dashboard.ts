@@ -7,6 +7,7 @@ import { $, cancelAppLoading, closestTo, $input, api, once, plural, toast, migra
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { downloadZip } from "./inspector.ts";
 import { activateTab, openDesignSystemTab } from "./tabs.ts";
+import { openExportMenu } from "./chrome.ts";
 import { dashModal, closeDashModal, openDashModal } from "./modals.ts";
 import type { Layer, RootCss } from "../lib/types.ts";
 
@@ -55,6 +56,7 @@ function closeDashMenu() {
 export function openDashboard(open = dashEl.hidden, tab: DashTab = "projects") {
   dashEl.hidden = !open;
   closeDashMenu();
+  if (open) openExportMenu(false);
   window.weft?.events.dispatchEvent(new Event("tabs"));
   if (open) {
     ed.settingsActive = false;

@@ -7,8 +7,8 @@ import { $ } from "./core.ts";
 export function renderPages() {
   const S = ed.S;
   if (!S) return;
-  $("#project-name").textContent = S.name;
-  $("#collapsed-project-name").textContent = S.name;
+  const pn = $("#project-name"); pn.textContent = S.name; pn.title = S.name;
+  const cpn = $("#collapsed-project-name"); cpn.textContent = S.name; cpn.title = S.name;
   document.title = `${S.name} · weft`;
   window.weft.events.dispatchEvent(new Event("pages"));
 }
