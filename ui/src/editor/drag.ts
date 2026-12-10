@@ -4,7 +4,7 @@
 // their container (or move into a sibling container) with a live drop indicator.
 import interact from "interactjs";
 import { ed } from "./state.ts";
-import { GRID, elOf, isArtboard, lastApiError, num, patch, patchStyles, snapInput, toast, topmostSelected } from "./core.ts";
+import { GRID, SVG_TAGS, VOID_TAGS, elOf, isArtboard, isTextNode, lastApiError, num, patch, patchStyles, snapInput, stage, toast, topmostSelected, world } from "./core.ts";
 import { effectiveClassStyles, layoutSize, markStale, rectOnStage, render, scheduleOverlay, setDropIndicator, updateOverlay } from "./render.ts";
 import { canNestIn } from "./layers.ts";
 import { batchEdit, pathTo, select } from "./selection.ts";
@@ -18,7 +18,31 @@ import {
   type ResizeEdges,
   type SnapLock,
 } from "./align.ts";
-import { clearGuides, measureSnapContext, type MeasuredContext } from "./guides.ts";
+import { clearGuides, measureSnapContext, measureWorldSnapContext, type MeasuredContext } from "./guides.ts";
+
+export type ReNestTarget = {
+  parentId: string,
+  index?: number,
+  isFlow: boolean,
+  clearFlexWidth?: boolean,
+  relX?: number,
+  relY?: number,
+};
+
+export type DetachPreview = {
+  originArtboardId: string | null,
+  grabWorldX: number,
+  grabWorldY: number,
+  w: number,
+  h: number,
+  inheritedFont: string | null,
+  inheritedColor: string | null,
+  ghostEl: HTMLElement | null,
+  worldMeasured: MeasuredContext | null,
+  detachPos: { x: number, y: number } | null,
+  targetAbId: string | null,
+  targetAbRelPos: { x: number, y: number } | null,
+};
 
 export type DragItem = { id: string, el: HTMLElement, x0: number, y0: number, w: number, h: number, x?: number, y?: number };
 export type MultiDragOp = {
@@ -38,10 +62,14 @@ export type SingleDragOp = {
   h: number,
   dx: number,
   dy: number,
+  startClientX: number,
+  startClientY: number,
   x?: number,
   y?: number,
   measured: MeasuredContext | null,
   lock: SnapLock,
+  detach: DetachPreview | null,
+  reNest: ReNestTarget | null,
 };
 export type FlowDragOp = {
   kind: "flow",
@@ -57,6 +85,8 @@ export type FlowDragOp = {
   moved: boolean,
   targetParentId: string,
   targetIndex: number,
+  lock: SnapLock,
+  detach: DetachPreview | null,
 };
 export type ResizeOp = {
   id: string,
@@ -125,7 +155,309 @@ function applyFlexPreview(el: HTMLElement, ov: Record<string, unknown>) {
   if ("alignSelf" in ov) el.style.alignSelf = ov.alignSelf === null ? "auto" : String(ov.alignSelf);
 }
 
+function artboardOfNode(id: string | null | undefined): string | null {
+  const S = ed.S;
+  if (!S || !id) return null;
+  let cur = S.nodes[id];
+  while (cur) {
+    if (cur.parentId === S.rootId) return cur.id;
+    if (!cur.parentId) return null;
+    cur = S.nodes[cur.parentId];
+  }
+  return null;
+}
+
+function artboardAtPoint(px: number, py: number, excludeEl: HTMLElement): string | null {
+  const els = document.elementsFromPoint(px, py);
+  for (const cand of els) {
+    if (cand.closest(".weft-detach-ghost")) continue;
+    const nodeEl = cand.closest<HTMLElement>("#world [data-node-id]");
+    if (!nodeEl || excludeEl.contains(nodeEl)) continue;
+    const ab = artboardOfNode(nodeEl.dataset.nodeId);
+    if (ab) return ab;
+  }
+  return null;
+}
+
+function pointerOutsideRect(px: number, py: number, el: HTMLElement | null, margin = 8): boolean {
+  if (!el) return true;
+  const r = el.getBoundingClientRect();
+  return px < r.left - margin || px > r.right + margin || py < r.top - margin || py > r.bottom + margin;
+}
+
+function canHostChild(dragId: string, targetId: string): boolean {
+  const S = ed.S;
+  if (!S || dragId === targetId) return false;
+  const target = S.nodes[targetId], drag = S.nodes[dragId];
+  if (!target || !drag || targetId === S.rootId) return false;
+  if (VOID_TAGS.has(target.tag) || isTextNode(targetId)) return false;
+  const targetSvg = SVG_TAGS.has(target.tag), dragSvg = SVG_TAGS.has(drag.tag);
+  if (targetSvg) return dragSvg && (target.tag === "svg" || target.tag === "g") && drag.tag !== "svg";
+  return !dragSvg || drag.tag === "svg";
+}
+
+function computeFlowDropForContainer(
+  dragId: string,
+  parentId: string,
+  parentEl: HTMLElement,
+  px: number,
+  py: number,
+  sr: DOMRect,
+  showBox: boolean,
+): { index: number, direction: "row" | "column", parentInnerW: number } {
+  const S = ed.S!;
+  const parentNode = S.nodes[parentId];
+  const parentRect = rectOnStage(parentEl, sr);
+  const pcs = getComputedStyle(parentEl);
+  let direction: "row" | "column" = "column";
+  let wrap = false;
+  if (/flex/.test(pcs.display)) {
+    direction = pcs.flexDirection.startsWith("row") ? "row" : "column";
+    wrap = pcs.flexWrap !== "nowrap";
+  } else if (/grid/.test(pcs.display)) {
+    direction = pcs.gridAutoFlow.includes("column") ? "column" : "row";
+    wrap = true;
+  }
+  const flowSiblings: { id: string, rect: { x: number, y: number, w: number, h: number } }[] = [];
+  for (const cid of parentNode.children) {
+    if (cid === dragId) continue;
+    const cn = S.nodes[cid];
+    if (!cn || cn.styles.position === "absolute") continue;
+    const cel = elOf(cid);
+    if (!cel) continue;
+    flowSiblings.push({ id: cid, rect: rectOnStage(cel, sr) });
+  }
+  const drop = computeFlowDropTarget({
+    dragId,
+    parentChildren: parentNode.children,
+    flowSiblings,
+    pointer: { x: px - sr.left, y: py - sr.top },
+    direction,
+    wrap,
+    parentRect,
+  });
+  setDropIndicator(showBox ? parentRect : null, drop.line);
+  const padX = (parseFloat(pcs.paddingLeft) || 0) + (parseFloat(pcs.paddingRight) || 0);
+  const z = ed.view.z || 1;
+  const parentInnerW = Math.max(0, parentRect.w / z - parentEl.clientLeft * 2 - padX);
+  return { index: drop.index, direction, parentInnerW };
+}
+
+function findReNestContainer(o: SingleDragOp, px: number, py: number, sr: DOMRect): { parentId: string, el: HTMLElement } | null {
+  const S = ed.S;
+  if (!S || !isArtboard(o.id)) return null;
+  const z = ed.view.z || 1;
+  const opW = o.w * z;
+  const opH = o.h * z;
+  const els = document.elementsFromPoint(px, py);
+  for (const cand of els) {
+    if (cand.closest(".weft-detach-ghost")) continue;
+    const nodeEl = cand.closest<HTMLElement>("#world [data-node-id]");
+    const cid = nodeEl?.dataset.nodeId;
+    if (!cid || cid === o.id || !nodeEl || o.el.contains(nodeEl)) continue;
+    const cn = S.nodes[cid];
+    if (!cn || !canHostChild(o.id, cid)) continue;
+    const hostAbId = artboardOfNode(cid);
+    if (!hostAbId || hostAbId === o.id) continue;
+    const hostAbEl = elOf(hostAbId);
+    const hostAbNode = S.nodes[hostAbId];
+    if (!hostAbEl || !hostAbNode) continue;
+    const hostR = rectOnStage(hostAbEl, sr);
+    const hugAb = hostAbNode.styles.height === "fit-content" || hostAbNode.styles.height === "auto" || !hostAbNode.styles.height;
+    if (hostR.w * hostR.h <= opW * opH * 1.15 && !(hugAb && hostR.w >= opW * 0.8)) continue;
+    const cr = rectOnStage(nodeEl, sr);
+    const cs = getComputedStyle(nodeEl);
+    const disp = cs.display;
+    const isLayoutContainer = /flex|grid/.test(disp);
+    const empty = cn.children.length === 0;
+    if (isArtboard(cid)) {
+      const fitsRow = /flex/.test(disp) && cs.flexDirection.startsWith("row") && cr.h >= opH * 0.8 && (cr.w >= opW * 1.08 || empty);
+      const fitsCol = cr.w >= opW * 0.8 && (cr.h >= opH * 1.08 || empty || hugAb);
+      if (fitsRow || fitsCol) return { parentId: cid, el: nodeEl };
+      continue;
+    }
+    if (isLayoutContainer) {
+      if (/flex/.test(disp) && cs.flexDirection.startsWith("row")) {
+        if (cr.h >= opH * 0.8 && (cr.w >= opW * 1.08 || empty)) return { parentId: cid, el: nodeEl };
+      } else if (/grid/.test(disp)) {
+        if (cr.w >= opW * 0.8 && cr.h >= opH * 0.8 && (cr.w * cr.h > opW * opH * 1.15 || empty)) return { parentId: cid, el: nodeEl };
+      } else if (cr.w >= opW * 0.8 && (cr.h >= opH * 1.08 || empty)) {
+        return { parentId: cid, el: nodeEl };
+      }
+    }
+  }
+  return null;
+}
+
+function buildReNestStyles(id: string, o: SingleDragOp, target: ReNestTarget): Record<string, unknown> {
+  if (!target.isFlow) {
+    return { position: "absolute", left: target.relX ?? 0, top: target.relY ?? 0 };
+  }
+  const st: Record<string, unknown> = { position: null, left: null, top: null };
+  if (target.clearFlexWidth) {
+    const n = ed.S?.nodes[id];
+    const wStr = String(n?.styles.width ?? "").trim();
+    const wNum = parseFloat(wStr);
+    if (wStr.endsWith("px") && Number.isFinite(wNum) && Math.abs(wNum - Math.round(o.w)) <= 4) {
+      st.width = null;
+    }
+  }
+  return st;
+}
+
+function createDetachState(id: string, el: HTMLElement, startClientX: number, startClientY: number): DetachPreview | null {
+  const S = ed.S;
+  if (!S || isArtboard(id) || !canNestIn(id, S.rootId)) return null;
+  const z = ed.view.z || 1;
+  const sr = stage.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const sz = layoutSize(el);
+  const elWorldX = (r.left - sr.left - ed.view.x) / z;
+  const elWorldY = (r.top - sr.top - ed.view.y) / z;
+  const ptrWorldX = (startClientX - sr.left - ed.view.x) / z;
+  const ptrWorldY = (startClientY - sr.top - ed.view.y) / z;
+  const n = S.nodes[id];
+  const cls = n ? effectiveClassStyles(n) : {};
+  const cs = getComputedStyle(el);
+  const worldCs = getComputedStyle(world);
+  return {
+    originArtboardId: artboardOfNode(id),
+    grabWorldX: ptrWorldX - elWorldX,
+    grabWorldY: ptrWorldY - elWorldY,
+    w: sz.w,
+    h: sz.h,
+    inheritedFont: !n?.styles.fontFamily && !cls.fontFamily && cs.fontFamily && cs.fontFamily !== worldCs.fontFamily ? cs.fontFamily : null,
+    inheritedColor: !n?.styles.color && !cls.color && cs.color && cs.color !== worldCs.color ? cs.color : null,
+    ghostEl: null,
+    worldMeasured: null,
+    detachPos: null,
+    targetAbId: null,
+    targetAbRelPos: null,
+  };
+}
+
+function ensureDetachGhost(id: string, srcEl: HTMLElement, d: DetachPreview): HTMLElement {
+  if (d.ghostEl?.isConnected) return d.ghostEl;
+  const clone = srcEl.cloneNode(true) as HTMLElement;
+  clone.removeAttribute("data-node-id");
+  for (const desc of clone.querySelectorAll("[data-node-id]")) desc.removeAttribute("data-node-id");
+  clone.classList.remove("is-selected");
+  clone.classList.add("weft-detach-ghost");
+  const n = ed.S?.nodes[id];
+  const cls = n ? effectiveClassStyles(n) : {};
+  const rawW = String(n?.styles.width ?? cls.width ?? "").trim();
+  const flexW = Boolean(n?.styles.flex || cls.flex || n?.styles.flexGrow || cls.flexGrow || n?.styles.flexBasis || cls.flexBasis);
+  Object.assign(clone.style, {
+    position: "absolute",
+    margin: "0",
+    translate: "",
+    opacity: "0.9",
+    pointerEvents: "none",
+    zIndex: "9999",
+    outline: "1.5px solid var(--accent)",
+  });
+  if (!rawW || rawW === "auto" || rawW === "fit-content" || rawW === "max-content" || rawW === "min-content" || rawW.endsWith("%") || flexW) {
+    clone.style.width = `${Math.max(1, Math.round(d.w))}px`;
+  }
+  const rawH = String(n?.styles.height ?? cls.height ?? "").trim();
+  if (rawH.endsWith("%")) clone.style.height = `${Math.max(1, Math.round(d.h))}px`;
+  if (d.inheritedFont) clone.style.fontFamily = d.inheritedFont;
+  if (d.inheritedColor) clone.style.color = d.inheritedColor;
+  world.append(clone);
+  d.ghostEl = clone;
+  ed.dragPreviewEl = { id, el: clone };
+  return clone;
+}
+
+function clearDetachGhost(id: string, d: DetachPreview | null) {
+  if (!d) return;
+  if (d.ghostEl) { d.ghostEl.remove(); d.ghostEl = null; }
+  if (ed.dragPreviewEl?.id === id) ed.dragPreviewEl = null;
+  d.detachPos = null;
+  d.targetAbId = null;
+  d.targetAbRelPos = null;
+}
+
+function positionDetachGhost(
+  id: string,
+  srcEl: HTMLElement,
+  d: DetachPreview,
+  px: number,
+  py: number,
+  mods: { shift: boolean, mod: boolean, alt: boolean },
+  lock: SnapLock,
+  snapToWorld: boolean,
+): { x: number, y: number, nextLock: SnapLock } {
+  const z = ed.view.z || 1;
+  const sr = stage.getBoundingClientRect();
+  const ptrWorldX = (px - sr.left - ed.view.x) / z;
+  const ptrWorldY = (py - sr.top - ed.view.y) / z;
+  const rawX = Math.round(ptrWorldX - d.grabWorldX);
+  const rawY = Math.round(ptrWorldY - d.grabWorldY);
+  const ghost = ensureDetachGhost(id, srcEl, d);
+
+  if (snapToWorld) {
+    if (!d.worldMeasured) d.worldMeasured = measureWorldSnapContext(sr);
+    const ctx = d.worldMeasured?.context ?? EMPTY_CTX;
+    const res = computeSnapGuides({ x: rawX, y: rawY, w: d.w, h: d.h }, ctx, {
+      zoom: z,
+      smartGuides: ed.smartGuides,
+      snapGrid: snapInput.checked,
+      gridSize: GRID,
+      bypass: mods.mod,
+      prevLock: lock,
+    });
+    ghost.style.left = `${res.rect.x}px`;
+    ghost.style.top = `${res.rect.y}px`;
+    const distances = mods.alt && d.worldMeasured ? computeDistanceGuides(res.rect, ctx) : [];
+    const hasGuides = res.lines.length > 0 || res.gaps.length > 0;
+    ed.guides = d.worldMeasured && (hasGuides || distances.length) ? {
+      originEl: null,
+      isWorld: true,
+      lines: res.lines,
+      gaps: res.gaps,
+      distances,
+      hud: hasGuides ? {
+        x: res.rect.x + res.rect.w / 2,
+        y: res.rect.y + res.rect.h + 28,
+        text: `X ${res.rect.x} · Y ${res.rect.y}`,
+        centered: res.centeredX || res.centeredY,
+      } : null,
+    } : null;
+    return { x: res.rect.x, y: res.rect.y, nextLock: res.lock };
+  }
+
+  ghost.style.left = `${rawX}px`;
+  ghost.style.top = `${rawY}px`;
+  ed.guides = null;
+  return { x: rawX, y: rawY, nextLock: lock };
+}
+
+function buildDetachStyles(id: string, d: DetachPreview, pos: { x: number, y: number }): Record<string, unknown> {
+  const n = ed.S?.nodes[id];
+  const cls = n ? effectiveClassStyles(n) : {};
+  const styles: Record<string, unknown> = {
+    position: "absolute",
+    left: Math.round(pos.x),
+    top: Math.round(pos.y),
+  };
+  const rawW = String(n?.styles.width ?? cls.width ?? "").trim();
+  const flexW = Boolean(n?.styles.flex || cls.flex || n?.styles.flexGrow || cls.flexGrow || n?.styles.flexBasis || cls.flexBasis);
+  if (!rawW || rawW === "auto" || rawW === "fit-content" || rawW === "max-content" || rawW === "min-content" || rawW.endsWith("%") || flexW) {
+    styles.width = Math.max(1, Math.round(d.w));
+  }
+  const rawH = String(n?.styles.height ?? cls.height ?? "").trim();
+  if (rawH.endsWith("%")) styles.height = Math.max(1, Math.round(d.h));
+  for (const k of ["flex", "flexGrow", "flexShrink", "flexBasis", "alignSelf"] as const) {
+    if (n?.styles[k] !== undefined) styles[k] = null;
+  }
+  if (d.inheritedFont) styles.fontFamily = d.inheritedFont;
+  if (d.inheritedColor) styles.color = d.inheritedColor;
+  return styles;
+}
+
 function clearFlowPreview(o: FlowDragOp) {
+  clearDetachGhost(o.id, o.detach);
   o.el.style.translate = "";
   o.el.style.opacity = "";
   o.el.style.zIndex = "";
@@ -146,6 +478,7 @@ function findDropContainer(o: FlowDragOp, px: number, py: number): string {
   }
   const els = document.elementsFromPoint(px, py);
   for (const cand of els) {
+    if (cand.closest(".weft-detach-ghost")) continue;
     const nodeEl = cand.closest<HTMLElement>("#world [data-node-id]");
     const cid = nodeEl?.dataset.nodeId;
     if (!cid || cid === o.id || !nodeEl || o.el.contains(nodeEl)) continue;
@@ -153,10 +486,11 @@ function findDropContainer(o: FlowDragOp, px: number, py: number): string {
     if (!cn || cid === S.rootId) continue;
     if (!canNestIn(o.id, cid)) continue;
     if (cid === o.originParentId) return cid;
+    const sameAb = artboardOfNode(cid) === o.detach?.originArtboardId;
     const depth = pathTo(cid).length;
     const disp = getComputedStyle(nodeEl).display;
     const isLayoutContainer = /flex|grid/.test(disp);
-    if (depth <= o.originParentDepth || (cn.children.length === 0 && isLayoutContainer)) {
+    if (!sameAb ? (isLayoutContainer || isArtboard(cid)) : (depth <= o.originParentDepth || (cn.children.length === 0 && isLayoutContainer))) {
       return cid;
     }
   }
@@ -194,6 +528,8 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
     const originIndex = parent ? parent.children.indexOf(id) : -1;
     if (!parentId || !parent || originIndex < 0) { e.interaction.stop(); return; }
     const r0 = el.getBoundingClientRect();
+    const startClientX = Number.isFinite(e.clientX) ? e.clientX! : r0.left + r0.width / 2;
+    const startClientY = Number.isFinite(e.clientY) ? e.clientY! : r0.top + r0.height / 2;
     op = {
       kind: "flow",
       id,
@@ -203,11 +539,13 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
       originIndex,
       screenDx: 0,
       screenDy: 0,
-      startClientX: Number.isFinite(e.clientX) ? e.clientX! : r0.left + r0.width / 2,
-      startClientY: Number.isFinite(e.clientY) ? e.clientY! : r0.top + r0.height / 2,
+      startClientX,
+      startClientY,
       moved: false,
       targetParentId: parentId,
       targetIndex: originIndex,
+      lock: {},
+      detach: createDetachState(id, el, startClientX, startClientY),
     };
     markStale(el);
     ed.busy = true;
@@ -217,7 +555,18 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
   }
   const sz = layoutSize(el);
   const measured = measureSnapContext([id]);
-  op = { id, el, x0: num(n.styles.left, el.offsetLeft), y0: num(n.styles.top, el.offsetTop), w: sz.w, h: sz.h, dx: 0, dy: 0, measured, lock: {} };
+  const r0 = el.getBoundingClientRect();
+  const startClientX = Number.isFinite(e.clientX) ? e.clientX! : r0.left + r0.width / 2;
+  const startClientY = Number.isFinite(e.clientY) ? e.clientY! : r0.top + r0.height / 2;
+  op = {
+    id, el,
+    x0: num(n.styles.left, el.offsetLeft), y0: num(n.styles.top, el.offsetTop),
+    w: sz.w, h: sz.h, dx: 0, dy: 0,
+    startClientX, startClientY,
+    measured, lock: {},
+    detach: createDetachState(id, el, startClientX, startClientY),
+    reNest: null,
+  };
   markStale(el); // the drag preview sets inline left/top
   ed.busy = true;
   ed.moveEpoch++;
@@ -236,47 +585,45 @@ function dragMove(e: InteractEvent) {
       op.el.style.zIndex = "9999";
     }
     const z = ed.view.z || 1;
-    op.el.style.translate = `${op.screenDx / z}px ${op.screenDy / z}px`;
+    const mods = readModifiers(e);
     const px = Number.isFinite(e.clientX) ? e.clientX! : op.startClientX + op.screenDx;
     const py = Number.isFinite(e.clientY) ? e.clientY! : op.startClientY + op.screenDy;
     const S = ed.S;
+    const originAbEl = op.detach?.originArtboardId ? elOf(op.detach.originArtboardId) : null;
+    const hitAb = artboardAtPoint(px, py, op.el);
+    const shouldDetach = Boolean(op.detach && !hitAb && pointerOutsideRect(px, py, originAbEl, 8));
+    if (shouldDetach && op.detach) {
+      op.el.style.translate = "";
+      op.el.style.opacity = "0.22";
+      setDropIndicator(null, null);
+      const pos = positionDetachGhost(op.id, op.el, op.detach, px, py, mods, op.lock, true);
+      op.lock = pos.nextLock;
+      op.detach.detachPos = { x: pos.x, y: pos.y };
+      scheduleOverlay();
+      return;
+    }
+
     const targetParentId = findDropContainer(op, px, py);
+    const crossingContainers = Boolean(op.detach && targetParentId !== op.originParentId);
+    if (crossingContainers && op.detach) {
+      op.el.style.translate = "";
+      op.el.style.opacity = "0.22";
+      const pos = positionDetachGhost(op.id, op.el, op.detach, px, py, mods, op.lock, false);
+      op.lock = pos.nextLock;
+      op.detach.detachPos = null;
+    } else {
+      clearDetachGhost(op.id, op.detach);
+      ed.guides = null;
+      op.el.style.opacity = "0.72";
+      op.el.style.translate = `${op.screenDx / z}px ${op.screenDy / z}px`;
+    }
     const parentEl = elOf(targetParentId);
     const parentNode = S?.nodes[targetParentId];
     if (S && parentEl && parentNode) {
       const sr = document.getElementById("stage")!.getBoundingClientRect();
-      const parentRect = rectOnStage(parentEl, sr);
-      const pcs = getComputedStyle(parentEl);
-      let direction: "row" | "column" = "column";
-      let wrap = false;
-      if (/flex/.test(pcs.display)) {
-        direction = pcs.flexDirection.startsWith("row") ? "row" : "column";
-        wrap = pcs.flexWrap !== "nowrap";
-      } else if (/grid/.test(pcs.display)) {
-        direction = pcs.gridAutoFlow.includes("column") ? "column" : "row";
-        wrap = true;
-      }
-      const flowSiblings: { id: string, rect: { x: number, y: number, w: number, h: number } }[] = [];
-      for (const cid of parentNode.children) {
-        if (cid === op.id) continue;
-        const cn = S.nodes[cid];
-        if (!cn || cn.styles.position === "absolute") continue;
-        const cel = elOf(cid);
-        if (!cel) continue;
-        flowSiblings.push({ id: cid, rect: rectOnStage(cel, sr) });
-      }
-      const drop = computeFlowDropTarget({
-        dragId: op.id,
-        parentChildren: parentNode.children,
-        flowSiblings,
-        pointer: { x: px - sr.left, y: py - sr.top },
-        direction,
-        wrap,
-        parentRect,
-      });
+      const { index } = computeFlowDropForContainer(op.id, targetParentId, parentEl, px, py, sr, targetParentId !== op.originParentId);
       op.targetParentId = targetParentId;
-      op.targetIndex = drop.index;
-      setDropIndicator(targetParentId !== op.originParentId ? parentRect : null, drop.line);
+      op.targetIndex = index;
     }
     scheduleOverlay();
     return;
@@ -327,11 +674,57 @@ function dragMove(e: InteractEvent) {
     return;
   }
   if (!("dx" in op)) return;
-  op.dx += e.dx / ed.view.z; op.dy += e.dy / ed.view.z;
+  const z = ed.view.z || 1;
+  op.dx += e.dx / z; op.dy += e.dy / z;
   let dx = op.dx, dy = op.dy;
   if (mods.shift) {
     if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
     else dx = 0;
+  }
+  if (op.detach) {
+    const px = Number.isFinite(e.clientX) ? e.clientX! : op.startClientX + op.dx * z;
+    const py = Number.isFinite(e.clientY) ? e.clientY! : op.startClientY + op.dy * z;
+    const originAbEl = op.detach.originArtboardId ? elOf(op.detach.originArtboardId) : null;
+    const hitAb = artboardAtPoint(px, py, op.el);
+    if (!hitAb && pointerOutsideRect(px, py, originAbEl, 8)) {
+      op.el.style.left = `${op.x0}px`;
+      op.el.style.top = `${op.y0}px`;
+      op.el.style.opacity = "0.22";
+      setDropIndicator(null, null);
+      const pos = positionDetachGhost(op.id, op.el, op.detach, px, py, mods, op.lock, true);
+      op.lock = pos.nextLock;
+      op.detach.detachPos = { x: pos.x, y: pos.y };
+      op.detach.targetAbId = null;
+      op.detach.targetAbRelPos = null;
+      scheduleOverlay();
+      return;
+    }
+    if (hitAb && hitAb !== op.detach.originArtboardId && canNestIn(op.id, hitAb)) {
+      const targetAbEl = elOf(hitAb);
+      if (targetAbEl) {
+        op.el.style.left = `${op.x0}px`;
+        op.el.style.top = `${op.y0}px`;
+        op.el.style.opacity = "0.22";
+        const sr = stage.getBoundingClientRect();
+        setDropIndicator(rectOnStage(targetAbEl, sr), null);
+        const pos = positionDetachGhost(op.id, op.el, op.detach, px, py, mods, op.lock, false);
+        op.lock = pos.nextLock;
+        op.detach.detachPos = null;
+        op.detach.targetAbId = hitAb;
+        const tr = targetAbEl.getBoundingClientRect();
+        const ghostXStage = sr.left + ed.view.x + pos.x * z;
+        const ghostYStage = sr.top + ed.view.y + pos.y * z;
+        op.detach.targetAbRelPos = {
+          x: Math.round((ghostXStage - tr.left) / z - targetAbEl.clientLeft),
+          y: Math.round((ghostYStage - tr.top) / z - targetAbEl.clientTop),
+        };
+        scheduleOverlay();
+        return;
+      }
+    }
+    clearDetachGhost(op.id, op.detach);
+    op.el.style.opacity = "";
+    setDropIndicator(null, null);
   }
   const rawRect: Rect = { x: op.x0 + dx, y: op.y0 + dy, w: op.w, h: op.h };
   const ctx = op.measured?.context ?? EMPTY_CTX;
@@ -348,6 +741,43 @@ function dragMove(e: InteractEvent) {
   op.lock = res.lock;
   op.el.style.left = `${op.x}px`;
   op.el.style.top = `${op.y}px`;
+
+  if (isArtboard(op.id) && Math.hypot(dx * z, dy * z) >= 4) {
+    const px = Number.isFinite(e.clientX) ? e.clientX! : op.startClientX + dx * z;
+    const py = Number.isFinite(e.clientY) ? e.clientY! : op.startClientY + dy * z;
+    const sr = stage.getBoundingClientRect();
+    const nestHit = findReNestContainer(op, px, py, sr);
+    if (nestHit) {
+      op.el.style.opacity = "0.72";
+      ed.guides = null;
+      const pcs = getComputedStyle(nestHit.el);
+      const isLayout = /flex|grid/.test(pcs.display);
+      if (isLayout) {
+        const { index, direction, parentInnerW } = computeFlowDropForContainer(op.id, nestHit.parentId, nestHit.el, px, py, sr, true);
+        op.reNest = {
+          parentId: nestHit.parentId,
+          index,
+          isFlow: true,
+          clearFlexWidth: direction === "column" && op.w >= parentInnerW - 24,
+        };
+      } else {
+        const pr = nestHit.el.getBoundingClientRect();
+        const elRect = op.el.getBoundingClientRect();
+        setDropIndicator(rectOnStage(nestHit.el, sr), null);
+        op.reNest = {
+          parentId: nestHit.parentId,
+          isFlow: false,
+          relX: Math.round((elRect.left - pr.left) / z - nestHit.el.clientLeft),
+          relY: Math.round((elRect.top - pr.top) / z - nestHit.el.clientTop),
+        };
+      }
+      scheduleOverlay();
+      return;
+    }
+    op.reNest = null;
+    op.el.style.opacity = "";
+    setDropIndicator(null, null);
+  }
 
   const distances = mods.alt && op.measured ? computeDistanceGuides(res.rect, ctx) : [];
   const hasGuides = res.lines.length > 0 || res.gaps.length > 0;
@@ -372,8 +802,14 @@ function dragEnd() {
   clearGuides();
   if ("kind" in op && op.kind === "flow") {
     const o = op;
+    const detachPos = o.moved ? o.detach?.detachPos : null;
+    const detachStyles = detachPos && o.detach ? buildDetachStyles(o.id, o.detach, detachPos) : null;
     clearFlowPreview(o);
     op = null; ed.busy = false;
+    if (detachStyles && ed.S) {
+      void patch(o.id, { parentId: ed.S.rootId, styles: detachStyles }).then((r) => notSaved(r, "Detach"));
+      return;
+    }
     const changed = o.moved && (o.targetParentId !== o.originParentId || o.targetIndex !== o.originIndex);
     if (changed) {
       void patch(o.id, { parentId: o.targetParentId, index: o.targetIndex }).then((r) => notSaved(r, "Move"));
@@ -390,9 +826,26 @@ function dragEnd() {
     return;
   }
   if (!("dx" in op)) return;
-  const { id, x, y, x0, y0 } = op;
+  const o = op;
+  const { id, x, y, x0, y0, detach, reNest } = o;
+  const detachPos = detach?.detachPos ?? null;
+  const targetAbId = detach?.targetAbId ?? null;
+  const targetAbRelPos = detach?.targetAbRelPos ?? null;
+  const detachStyles = detachPos && detach ? buildDetachStyles(id, detach, detachPos) : null;
+  clearDetachGhost(id, detach);
+  o.el.style.opacity = "";
+  setDropIndicator(null, null);
   op = null; ed.busy = false;
-  if (x !== undefined && (x !== x0 || y !== y0)) void patchStyles(id, { left: x, top: y }).then((r) => notSaved(r, "Move"));
+  if (reNest && ed.S) {
+    const styles = buildReNestStyles(id, o, reNest);
+    const body: Record<string, unknown> = { parentId: reNest.parentId, styles };
+    if (reNest.index !== undefined) body.index = reNest.index;
+    void patch(id, body).then((r) => notSaved(r, "Move"));
+  } else if (detachStyles && ed.S) {
+    void patch(id, { parentId: ed.S.rootId, styles: detachStyles }).then((r) => notSaved(r, "Detach"));
+  } else if (targetAbId && targetAbRelPos) {
+    void patch(id, { parentId: targetAbId, styles: { position: "absolute", left: targetAbRelPos.x, top: targetAbRelPos.y } }).then((r) => notSaved(r, "Move"));
+  } else if (x !== undefined && (x !== x0 || y !== y0)) void patchStyles(id, { left: x, top: y }).then((r) => notSaved(r, "Move"));
   else if (ed.pendingRender) render();
   else updateOverlay();
 }
@@ -605,6 +1058,7 @@ function notSaved(result: unknown, what: string) {
 function cancelGesture() {
   if (!op) return;
   if ("kind" in op && op.kind === "flow") clearFlowPreview(op);
+  else if ("id" in op) { clearDetachGhost(op.id, "detach" in op ? op.detach : null); op.el.style.opacity = ""; }
   op = null; ed.busy = false;
   clearGuides();
   setDropIndicator(null, null);

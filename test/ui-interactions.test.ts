@@ -3602,6 +3602,116 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/pages/${encodeURIComponent(curPage)}/open`, { method: "POST" });
     await fetch(`${B}/api/pages/${encodeURIComponent(tmpPage.id)}`, { method: "DELETE" });
   });
+
+  await t.test("canvas detach: drag flow section or absolute layer out of artboard onto canvas, cross-artboard drop & Layers top-level detach", async () => {
+    const ab = await mcp(B, "create_artboard", {
+      name: "Source Frame",
+      x: 3200,
+      y: 260,
+      width: 320,
+      height: 240,
+      styles: { backgroundColor: "#121212", color: "#ffffff", display: "flex", flexDirection: "column", padding: "16px", gap: "12px", overflow: "hidden" },
+    });
+    const made = await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: [
+        `<section data-name="Detached Section" style="display:flex;flex-direction:column;gap:8px">`,
+        `<span style="font-size:16px;font-weight:700">Made For You</span>`,
+        `<div style="display:flex;gap:8px"><div style="flex:1;height:40px;background:#1f1f1f;border-radius:6px">Card A</div><div style="flex:1;height:40px;background:#1f1f1f;border-radius:6px">Card B</div></div>`,
+        `</section>`,
+        `<div data-name="Floating Badge" style="position:absolute;left:20px;top:160px;width:96px;height:36px;background:#1ed760;color:#000000;border-radius:999px">LIVE</div>`,
+      ].join(""),
+    });
+    const sec = made.created[0];
+    const badge = made.created[1];
+    const targetAb = await mcp(B, "create_artboard", {
+      name: "Target Frame",
+      x: 3560,
+      y: 260,
+      width: 220,
+      height: 240,
+      styles: { backgroundColor: "#181818" },
+    });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${targetAb.id}"]'))`), "detach test artboards rendered");
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+    await ui.key("0", 8);
+    await settle();
+    await ui.key("Escape");
+
+    // 1. Drag flow section OUT above the top edge of Source Frame onto empty canvas -> unclipped ghost mid-drag & detaches to rootId cleanly.
+    await pick(sec.id);
+    const abRect = await nodeRect(ab.id);
+    const secRect = await nodeRect(sec.id);
+    const rootId = await ui.evalJs(`S.rootId`);
+    await ui.move(secRect.cx, secRect.cy);
+    await ui.mouse("mousePressed", secRect.cx, secRect.cy);
+    await ui.move(secRect.cx, abRect.y - 90, 6);
+    await settle();
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#world .weft-detach-ghost'))`), true, "unclipped detach ghost renders on #world");
+    await ui.mouse("mouseReleased", secRect.cx, abRect.y - 90);
+    await waitFor(async () => (await nodeBy((n) => n.id === sec.id))?.parentId === rootId, "Detached Section moved to rootId");
+
+    const secAfter = await nodeBy((n) => n.id === sec.id);
+    assert.equal(secAfter.styles.position, "absolute", "detached section becomes top-level absolute frame");
+    assert.ok(parseFloat(secAfter.styles.width) >= 280, `preserves flex-stretched width (${secAfter.styles.width})`);
+    assert.equal(secAfter.styles.backgroundColor, undefined, "does not inject #ffffff background over dark transparent section");
+    assert.ok(secAfter.styles.color, "preserves inherited text color");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#labels .ab-label[data-id="${sec.id}"]'))`), "detached section gets top-level # artboard label");
+
+    // Drag Detached Section BACK into Source Frame via its # artboard label -> reparents inside Source Frame, clears absolute positioning, removes # label.
+    await pick(sec.id);
+    const secLabelRect = await waitFor(() => rect(`#labels .ab-label[data-id="${sec.id}"]`), "detached section # label rect");
+    await ui.drag(secLabelRect.cx, secLabelRect.cy, abRect.cx, abRect.cy);
+    await waitFor(async () => (await nodeBy((n) => n.id === sec.id))?.parentId === ab.id, "Detached Section re-nested back into Source Frame");
+    const secBack = await nodeBy((n) => n.id === sec.id);
+    assert.equal(secBack.styles.position, undefined, "re-nested section clears position: absolute");
+    assert.equal(secBack.styles.left, undefined, "re-nested section clears left");
+    assert.equal(secBack.styles.top, undefined, "re-nested section clears top");
+    assert.equal(secBack.styles.width, undefined, "re-nested column section restores stretch width");
+    await waitFor(() => ui.evalJs(`!document.querySelector('#labels .ab-label[data-id="${sec.id}"]')`), "re-nested section no longer has # artboard label");
+
+    // Ctrl+Z undoes back out -> Ctrl+Shift+Z or Ctrl+Z: drag out again & Ctrl+Z restores.
+    await ui.key("z", 2);
+    await waitFor(async () => (await nodeBy((n) => n.id === sec.id))?.parentId === rootId, "Ctrl+Z undoes re-nest back to detached canvas frame");
+    await ui.key("z", 2);
+    await waitFor(async () => (await nodeBy((n) => n.id === sec.id))?.parentId === ab.id, "second Ctrl+Z restores section into Source Frame");
+
+    // 2. Drag absolute Floating Badge out onto empty canvas (above Source Frame), then into Target Frame (cross-artboard).
+    await pick(badge.id);
+    const badgeRect0 = await nodeRect(badge.id);
+    const abRectNow = await nodeRect(ab.id);
+    await ui.drag(badgeRect0.cx, badgeRect0.cy, abRectNow.x + abRectNow.w * 0.25, abRectNow.y - 45);
+    await waitFor(async () => (await nodeBy((n) => n.id === badge.id))?.parentId === rootId, "absolute Floating Badge detached to canvas");
+    await ui.key("z", 2);
+    await waitFor(async () => (await nodeBy((n) => n.id === badge.id))?.parentId === ab.id, "Ctrl+Z restores Floating Badge into Source Frame");
+    await pick(badge.id);
+    const badgeRect1 = await nodeRect(badge.id);
+    const targetRect = await nodeRect(targetAb.id);
+    await ui.drag(badgeRect1.cx, badgeRect1.cy, targetRect.cx, targetRect.cy);
+    await waitFor(async () => (await nodeBy((n) => n.id === badge.id))?.parentId === targetAb.id, "Floating Badge moved from Source Frame into Target Frame");
+
+    // 3. Layers panel: drag Detached Section above Target Frame row ("before" edge) pulls it to top-level.
+    await pick(ab.id);
+    await ui.evalJs(`(() => {
+      const tw = document.querySelector('#layers .row[data-id="${ab.id}"] [data-twist]');
+      if (tw && !tw.classList.contains("open")) tw.click();
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#layers .row[data-id="${sec.id}"]'))`), "sec row visible in Layers");
+    await ui.evalJs(`(() => {
+      const from = document.querySelector('#layers .row[data-id="${sec.id}"]');
+      const to = document.querySelector('#layers .row[data-id="${targetAb.id}"]');
+      const r = to.getBoundingClientRect(), dt = new DataTransfer(), y = r.top + r.height * 0.1;
+      from.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+      to.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
+      to.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
+      from.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
+    })()`);
+    await waitFor(async () => (await nodeBy((n) => n.id === sec.id))?.parentId === rootId, "Layers panel before-artboard drop pulls section to root");
+
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id, sec.id, badge.id, targetAb.id] });
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

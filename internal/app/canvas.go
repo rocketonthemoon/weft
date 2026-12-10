@@ -225,7 +225,7 @@ func (a *Project) isAncestorLocked(ancestorID, id string) bool {
 	return false
 }
 
-func (a *Project) nestErrorLocked(parent *types.Layer, childTag string, artboard bool) string {
+func (a *Project) nestErrorLocked(parent *types.Layer, childTag string, _ bool) string {
 	if parent == nil {
 		return "its parent layer no longer exists"
 	}
@@ -235,9 +235,6 @@ func (a *Project) nestErrorLocked(parent *types.Layer, childTag string, artboard
 			return fmt.Sprintf("<%s> must be inside an <svg> or <g>", childTag)
 		}
 		return ""
-	}
-	if artboard {
-		return "Artboards stay at the top level of a page; move it to a page or move its layers instead"
 	}
 	if _, isVoid := model.VoidTags[parent.Tag]; isVoid {
 		return fmt.Sprintf("<%s> can't contain child layers", parent.Tag)
@@ -1339,7 +1336,7 @@ func (a *Project) updateNodeLocked(ctx context.Context, id string, patch map[str
 				n.Styles["top"] = fmt.Sprintf("%dpx", py)
 				extraOrder = append(extraOrder, "position", "left", "top")
 			}
-			if isNowArtboard && !wasArtboard {
+			if isNowArtboard && !wasArtboard && !placed && len(n.Children) == 0 && len(n.Classes) == 0 {
 				if n.Styles == nil {
 					n.Styles = types.StyleMap{}
 				}

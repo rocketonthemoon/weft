@@ -42,6 +42,25 @@ function readPadding(el: HTMLElement | null): PaddingBox | null {
   return top || right || bottom || left ? { top, right, bottom, left } : null;
 }
 
+export function measureWorldSnapContext(stageRect?: DOMRect): MeasuredContext | null {
+  const S = ed.S;
+  if (!S) return null;
+  const z = ed.view.z || 1;
+  const sr = stageRect ?? stage.getBoundingClientRect();
+  const ox = sr.left + ed.view.x;
+  const oy = sr.top + ed.view.y;
+  const siblings: GuideCandidate[] = [];
+  for (const cid of S.nodes[S.rootId]?.children || []) {
+    const cel = elOf(cid);
+    if (!cel) continue;
+    const cr = cel.getBoundingClientRect();
+    const sz = layoutSize(cel);
+    const rect: Rect = { x: (cr.left - ox) / z, y: (cr.top - oy) / z, w: sz.w, h: sz.h };
+    if (rect.w > 0 || rect.h > 0) siblings.push({ id: cid, rect });
+  }
+  return { context: { parentRect: null, parentPadding: null, siblings }, originEl: null, isWorld: true, parentBounds: null, items: [] };
+}
+
 export function measureSnapContext(targetIds: string[], stageRect?: DOMRect): MeasuredContext | null {
   const S = ed.S;
   if (!S || !targetIds.length) return null;

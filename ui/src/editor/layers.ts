@@ -32,8 +32,10 @@ export function canNestIn(dragId: string | null, targetId: string) {
   if (!dragId || !S) return false;
   const target = S.nodes[targetId], drag = S.nodes[dragId];
   if (!target || !drag || drag.parentId === S.rootId) return false;
+  const dragSvg = SVG_TAGS.has(drag.tag);
+  if (targetId === S.rootId) return !dragSvg || drag.tag === "svg";
   if (VOID_TAGS.has(target.tag) || isTextNode(targetId)) return false;
-  const targetSvg = SVG_TAGS.has(target.tag), dragSvg = SVG_TAGS.has(drag.tag);
+  const targetSvg = SVG_TAGS.has(target.tag);
   if (targetSvg) return dragSvg && (target.tag === "svg" || target.tag === "g") && drag.tag !== "svg";
   return !dragSvg || drag.tag === "svg";
 }
@@ -44,12 +46,12 @@ export function dropLayer(id: string, targetId: string, zone: string | null) {
   const target = S.nodes[targetId];
   const dragIsArtboard = S.nodes[id].parentId === S.rootId;
   if (dragIsArtboard && target.parentId !== S.rootId) return toast("Artboards stay at the top level");
-  // A layer dropped on an artboard row goes into that artboard (there's no "between artboards" for layers).
-  if (!dragIsArtboard && target.parentId === S.rootId) zone = "inside";
+  if (!dragIsArtboard && target.parentId === S.rootId && zone !== "before" && zone !== "after") zone = "inside";
   if (zone === "inside" && !canNestIn(id, target.id)) return toast(`Can't put ${S.nodes[id].tag} inside ${target.tag}`);
   if (zone === "inside") return patch(id, { parentId: target.id });
   const parent = nodeOf(target.parentId);
   if (!parent) return;
+  if (!dragIsArtboard && parent.id === S.rootId && !canNestIn(id, S.rootId)) return toast(`Can't place <${S.nodes[id].tag}> at top level`);
   let index = parent.children.indexOf(target.id) + (zone === "after" ? 1 : 0);
   const cur = parent.children.indexOf(id);
   if (cur >= 0 && cur < index) index -= 1;

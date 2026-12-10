@@ -64,6 +64,7 @@ export const ed = {
   pendingSel: (null) as string | null,
   selEpoch: 0, // bumps on every explicit select(); async results only auto-select if it hasn't moved
   busy: false,
+  dragPreviewEl: (null) as { id: string, el: HTMLElement } | null,
   pendingRender: false, // a drag/resize is in progress; a render is waiting for it to end
   // True while the mouse button is held on the canvas. Re-rendering then would swap out the element a gesture is acting
   // on (interact.js grabs it on pointerdown, before busy is set), so live updates wait until release.

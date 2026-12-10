@@ -611,7 +611,7 @@ export function updateOverlay() {
     const occluded = abItems.some((o) => o.id !== id && o.r.x < r.x + labelW && o.r.x + o.r.w > r.x && o.r.y < r.y && o.r.y + o.r.h > r.y - 26);
     return { id, name: S.nodes[id].name, dim, vp, sel: isSel, occluded, x: r.x, y: r.y - 24, maxW };
   });
-  const selEl = ed.sel && elOf(ed.sel);
+  const selEl = ed.sel ? (ed.dragPreviewEl?.id === ed.sel ? ed.dragPreviewEl.el : elOf(ed.sel)) : null;
   const measureOutline = (id: string) => {
     const el = elOf(id);
     if (!el) return null;
