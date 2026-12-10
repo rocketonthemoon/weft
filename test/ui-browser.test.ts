@@ -1039,7 +1039,7 @@ test("browser: pages list (Svelte): rename survives live updates, Escape cancels
   await cdp.evalJs(`${row(p2.id)}.click()`);
   await waitFor(`${row(p2.id)}.classList.contains("cur")`, "switched page");
 
-  // Page count pill, collapse/expand toggle + active-page bar, auto-search at 6+ pages, and splitter resize.
+  // Page count pill, collapse/expand toggle, auto-search at 6+ pages, and splitter resize.
   assert.equal(await cdp.evalJs(`document.querySelector(".pages-count")?.textContent`), "3");
   assert.equal(await cdp.evalJs(`Boolean(document.getElementById("page-filter"))`), false);
 
@@ -1053,12 +1053,14 @@ test("browser: pages list (Svelte): rename survives live updates, Escape cancels
   await cdp.evalJs(`document.getElementById("page-filter").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
   await waitFor(`document.querySelectorAll("#pages .page-row").length === 6`, "filter cleared on Escape");
 
-  // Collapse folds into the active-page bar; clicking the bar expands it back.
+  // Collapse hides the pages list cleanly (no active page bar outside); clicking the toggle expands it back.
   await cdp.evalJs(`document.getElementById("pages-toggle").click()`);
-  await waitFor(`document.getElementById("pages").hidden && Boolean(document.querySelector(".page-active-bar"))`, "collapsed");
-  assert.equal(await cdp.evalJs(`document.querySelector(".page-active-bar .nm").textContent`), "Sixth");
-  await cdp.evalJs(`document.querySelector(".page-active-bar").click()`);
-  await waitFor(`!document.getElementById("pages").hidden && !document.querySelector(".page-active-bar")`, "expanded");
+  await waitFor(`document.getElementById("pages").hidden && !document.querySelector(".page-active-bar")`, "collapsed");
+  assert.equal(await cdp.evalJs(`document.getElementById("pages-toggle").getAttribute("aria-expanded")`), "false");
+  assert.equal(await cdp.evalJs(`[...document.querySelectorAll(".pages-wrap .page-row")].every((el) => el.getBoundingClientRect().height === 0)`), true);
+  assert.equal(await cdp.evalJs(`document.getElementById("pages").getBoundingClientRect().height`), 0);
+  await cdp.evalJs(`document.getElementById("pages-toggle").click()`);
+  await waitFor(`!document.getElementById("pages").hidden && document.getElementById("pages-toggle").getAttribute("aria-expanded") === "true"`, "expanded");
 });
 
 test("browser: project menu (Svelte): forms, Cancel / Escape back to the list, live list, outside click closes", { timeout: 120_000 }, async (t) => {
