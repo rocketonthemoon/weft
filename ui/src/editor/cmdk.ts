@@ -212,6 +212,5 @@ export function buildCmdkEntries() {
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
   cmdkEl.addEventListener("pointerdown", (e) => { if (e.target === cmdkEl) openCmdk(false); });
-  $("#hud-cmdk").addEventListener("click", () => openCmdk(true));
   $("#stage-pill").addEventListener("click", () => openCmdk(true));
 }
