@@ -321,6 +321,12 @@ func (m *Manager) ClearAgentActivity(agentID string) {
 	}
 }
 
+// InferAgentName extracts a known client name (e.g. "Antigravity", "Claude", "Cursor") from a
+// User-Agent string, _meta key, or identifier if recognized, otherwise "".
+func InferAgentName(raw string) string {
+	return inferAgentNameFromUA(raw)
+}
+
 func inferAgentNameFromUA(ua string) string {
 	s := strings.TrimSpace(ua)
 	if s == "" {
