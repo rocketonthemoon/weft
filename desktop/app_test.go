@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
+
 	"github.com/rocketonthemoon/weft/internal/wslock"
 )
 
@@ -559,4 +561,29 @@ func TestDesktopAppOpenWorkspaceOnStartFallsBackFromLockedLastWorkspace(t *testi
 	if queued != 1 {
 		t.Fatalf("expected 1 queued pre-DomReady toast, got %d", queued)
 	}
+}
+
+func TestDesktopSingleInstanceLock(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "desktop-instance")
+	lock1, sec1 := acquireDesktopInstanceLock(dir)
+	if sec1 || lock1 == nil {
+		t.Fatalf("first acquire = (%v, %v), want (non-nil, false)", lock1, sec1)
+	}
+	lock2, sec2 := acquireDesktopInstanceLock(dir)
+	if !sec2 || lock2 != nil {
+		if lock2 != nil {
+			lock2.Release()
+		}
+		t.Fatalf("second acquire = (%v, %v), want (nil, true)", lock2, sec2)
+	}
+	lock1.Release()
+
+	lock3, sec3 := acquireDesktopInstanceLock(dir)
+	if sec3 || lock3 == nil {
+		t.Fatalf("re-acquire after release = (%v, %v), want (non-nil, false)", lock3, sec3)
+	}
+	lock3.Release()
+
+	// SecondInstance must safely handle nil Wails runtime context before Startup.
+	NewDesktopApp(nil).SecondInstance(options.SecondInstanceData{})
 }

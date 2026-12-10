@@ -14,10 +14,16 @@ import (
 
 func main() {
 	desktopApp := NewDesktopApp(desktopStaticFS())
-	// Mount the default/last workspace before opening the window so WebView2 never reads a transient
-	// needsWorkspace=true state or shows the workspace picker prompt on startup.
-	if err := desktopApp.Init(); err != nil {
-		log.Printf("[weft-desktop] init: %v", err)
+	instanceLock, isSecondary := acquireDesktopInstanceLock(desktopInstanceLockDir())
+	if instanceLock != nil {
+		defer instanceLock.Release()
+	}
+	if !isSecondary {
+		// Mount the default/last workspace before opening the window so WebView2 never reads a transient
+		// needsWorkspace=true state or shows the workspace picker prompt on startup.
+		if err := desktopApp.Init(); err != nil {
+			log.Printf("[weft-desktop] init: %v", err)
+		}
 	}
 
 	var appMenu *menu.Menu
@@ -34,6 +40,10 @@ func main() {
 		MinHeight: 700,
 		Frameless: goRuntime.GOOS == "windows",
 		Menu:      appMenu,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               desktopSingleInstanceID,
+			OnSecondInstanceLaunch: desktopApp.SecondInstance,
+		},
 		AssetServer: &assetserver.Options{
 			Assets:  desktopApp.AssetsFS(),
 			Handler: desktopApp.Handler(),
