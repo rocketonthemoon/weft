@@ -2934,6 +2934,14 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await show(home);
     for (const id of [...many, bot.id]) await fetch(`${B}/api/projects/${id}`, { method: "DELETE" });
     await waitFor(async () => (await tabIds()).every((x) => x === home || ![...many, bot.id].includes(x)), "deleted projects lose their tabs");
+
+    // Closing the last non-deleted project tab closes the tab bar to 0 project tabs and opens Home.
+    await ui.evalJs(`document.querySelector('#tabbar .tb-tab[data-tab-id="${home}"] .tb-x').click()`);
+    await waitFor(async () => (await tabIds()).length === 0 && await ui.evalJs(`!document.getElementById("dashboard").hidden`), "closing last non-deleted project tab clears tabbar and goes Home");
+    await ui.evalJs(`window.weft && window.weft.events.dispatchEvent(new Event("projects"))`);
+    await settle();
+    assert.deepEqual(await tabIds(), [], "closed last tab stays closed without resurrecting");
+    await show(home);
   });
 
   await t.test("vector drawing tools: Ellipse (O), Line (L), Pen (P), Pencil (B) create atomic SVG layers", async () => {
@@ -3943,7 +3951,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const txtId = (await nodes()).find((n) => n.parentId === boxId)?.id;
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${txtId}"]'))`), "PR 4 nodes rendered");
 
-    // 1. Escape in composite Border width & Text invalid opacity do not commit bogus values.
+    // 1. Escape in composite Border, Shadow & Text inputs + invalid resets do not commit bogus values.
     await pick(boxId);
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-fx-add="border"]'))`), "Border section rendered");
     await ui.evalJs(`document.querySelector('#inspector [data-fx-add="border"]').click()`);
@@ -3957,6 +3965,19 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     })()`);
     await settle();
     assert.equal((await nodeBy((n) => n.id === boxId)).styles.border, "1px solid #d4d8e0", "Escape cancelled Border width edit without committing 9px");
+
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-add="shadow"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-fx-shadow="0"] [data-fx="y"]'))`), "Shadow Y input rendered");
+    await waitFor(async () => Boolean((await nodeBy((n) => n.id === boxId)).styles.boxShadow), "default boxShadow saved");
+    const initShadow = (await nodeBy((n) => n.id === boxId)).styles.boxShadow;
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('#inspector [data-fx-shadow="0"] [data-fx="y"]');
+      inp.focus();
+      inp.value = "99";
+      inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    })()`);
+    await settle();
+    assert.equal((await nodeBy((n) => n.id === boxId)).styles.boxShadow, initShadow, "Escape cancelled Shadow Y edit without committing 99px");
 
     await ui.evalJs(`(() => {
       const op = document.querySelector('#inspector [data-style="opacity"][data-kind="percent"]');
@@ -4005,6 +4026,41 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     })()`);
     await waitFor(async () => String((await nodeBy((n) => n.id === boxId)).styles.backgroundImage || "").includes("#0000ff 20%, #ff0000 85%"), "stops normalized in ascending order");
     assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector .fx-grad-pop'))`), true, "gradient popover stayed open after stop edit");
+
+    // FillsSection: switching to Image draft stays open across unrelated style patches, and TextSection Escape/invalid resets work cleanly.
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-fill="0"] [data-fx-mode="image"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-fx-fill="0"] .fx-img-row'))`), "Image fill draft row opened");
+    await ui.evalJs(`(() => {
+      const op = document.querySelector('#inspector [data-style="opacity"][data-kind="percent"]');
+      op.value = "90";
+      op.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(async () => Number((await nodeBy((n) => n.id === boxId)).styles.opacity) === 0.9, "opacity updated to 0.9");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector [data-fx-fill="0"] .fx-img-row'))`), true, "Image fill draft row stayed open across style patch");
+
+    await pick(txtId);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-typo-add="text-shadow"]'))`), "Text shadow button rendered");
+    await ui.evalJs(`document.querySelector('#inspector [data-typo-add="text-shadow"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-typo-shadow="0"] [data-typo-ts="blur"]'))`), "Text shadow blur input rendered");
+    await waitFor(async () => Boolean((await nodeBy((n) => n.id === txtId)).styles.textShadow), "default textShadow saved");
+    const initTs = (await nodeBy((n) => n.id === txtId)).styles.textShadow;
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('#inspector [data-typo-shadow="0"] [data-typo-ts="blur"]');
+      inp.focus();
+      inp.value = "55";
+      inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    })()`);
+    await settle();
+    assert.equal((await nodeBy((n) => n.id === txtId)).styles.textShadow, initTs, "Escape cancelled Text shadow blur edit");
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('#inspector [data-typo-shadow="0"] [data-typo-ts="blur"]');
+      inp.focus();
+      inp.value = "bad";
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await settle();
+    assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-typo-shadow="0"] [data-typo-ts="blur"]')?.value`), "4", "invalid Text shadow blur resets DOM value");
+    await pick(boxId);
 
     // 4. ThemePanel: keeps tokens & classes under multi-selection, deletes omitted rules with replace:true, and closes activeColor when token vanishes.
     await ui.evalJs(`weft.select(${JSON.stringify(boxId)}, true); weft.select(${JSON.stringify(txtId)}, true);`);
