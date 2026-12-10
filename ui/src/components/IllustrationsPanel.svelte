@@ -8,7 +8,6 @@
     canSaveIllustrationSelection,
     fetchIllustrationsCatalog,
     invalidateIllustrationsCatalog,
-    insertPresetVectorOntoCanvas,
     promptTraceImageToCanvas,
     saveSelectionToIllustrationStore,
     type IllustrationMeta,
@@ -82,10 +81,6 @@
   <div class="ilp-quick-row">
     <button type="button" class="ilp-mini" onclick={() => promptTraceImageToCanvas("color")}>Trace Color SVG</button>
     <button type="button" class="ilp-mini" onclick={() => promptTraceImageToCanvas("mono")}>Trace Ink SVG</button>
-  </div>
-  <div class="ilp-quick-row">
-    <button type="button" class="ilp-mini" onclick={() => void insertPresetVectorOntoCanvas("editorial-color")}>+ Color Vector</button>
-    <button type="button" class="ilp-mini" onclick={() => void insertPresetVectorOntoCanvas("editorial-ink")}>+ Ink Vector</button>
   </div>
 </div>
 
