@@ -237,7 +237,8 @@ export function setTool(t: string) {
   ed.tool = t;
   ed.toolEpoch += 1;
   (document.querySelectorAll(".tool") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
-  stage.className = `tool-${t}`;
+  for (const cls of [...stage.classList]) if (cls.startsWith("tool-")) stage.classList.remove(cls);
+  stage.classList.add(`tool-${t}`);
   updateCommentsBadge();
   updateOverlay();
 }

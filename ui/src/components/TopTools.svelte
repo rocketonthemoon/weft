@@ -49,11 +49,19 @@
   let compact = $state(false);
   let fullW = 0;
   function measure() {
-    const stageEl = row?.parentElement?.parentElement;
-    if (!row || !stageEl) return;
-    if (!compact) fullW = row.scrollWidth;
-    const room = stageEl.clientWidth - 48;
-    if (compact !== room < fullW) { compact = room < fullW; flushSync(); }
+    const barEl = row?.parentElement;
+    if (!row || !barEl) return;
+    const room = Math.max(0, barEl.clientWidth - 8);
+    if (compact) {
+      compact = false;
+      flushSync();
+    }
+    fullW = row.scrollWidth;
+    const nextCompact = room > 0 && room < fullW;
+    if (compact !== nextCompact) {
+      compact = nextCompact;
+      flushSync();
+    }
   }
   $effect(() => {
     void m;
@@ -62,6 +70,7 @@
   });
   onMount(() => {
     const ro = new ResizeObserver(measure);
+    if (row?.parentElement) ro.observe(row.parentElement);
     if (row?.parentElement?.parentElement) ro.observe(row.parentElement.parentElement);
     measure();
     return () => ro.disconnect();

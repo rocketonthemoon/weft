@@ -3712,6 +3712,51 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id, sec.id, badge.id, targetAb.id] });
   });
+
+  await t.test("PR 1: TopTools menus/tooltips unclipped, setTool preserves stage-dark, Export closes on navigation & toast inert", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Very Long Screen Title For Tooltip Verification", x: 3200, y: 260, width: 320, height: 240 });
+    const inner = await mcp(B, "write_html", { parentId: ab.id, html: `<svg width="80" height="80" viewBox="0 0 80 80"><rect x="10" y="10" width="60" height="60" fill="#3b82f6"/></svg>` });
+    const shapeId = inner.created[0].id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${shapeId}"]'))`), "PR 1 test artboard rendered");
+
+    // 1. setTool preserves stage-dark and header title tooltips track project/page/artboard names.
+    await pick(shapeId);
+    assert.equal(await ui.evalJs(`document.getElementById("stage").classList.contains("stage-dark")`), true, "stage-dark present before setTool");
+    await ui.key("r");
+    await ui.key("v");
+    assert.equal(await ui.evalJs(`document.getElementById("stage").classList.contains("stage-dark")`), true, "stage-dark survives setTool switches");
+    assert.equal(await ui.evalJs(`document.getElementById("crumb-ab").title`), "Very Long Screen Title For Tooltip Verification", "artboard crumb sets full title");
+    assert.match(await ui.evalJs(`document.querySelector('#right-head [data-action="preview"]').title`), /Shift\+P/, "Preview tooltip shows Shift+P");
+
+    // 2. TopTools tooltip & compact dropdown menu render unclipped inside viewport (not trapped in #top-tools transform/overflow).
+    await ui.evalJs(`(() => {
+      document.getElementById("stage").style.maxWidth = "180px";
+      window.dispatchEvent(new Event("resize"));
+    })()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#top-tools [data-top-tool="menu-vector"]'))`), "compact mode folds Vector menu");
+    await ui.evalJs(`document.querySelector('#top-tools [data-top-tool="menu-vector"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#top-tools .tt-menu'))`), "TopTools compact menu opens");
+    const menuRect = await rect("#top-tools .tt-menu");
+    assert.ok(menuRect.w >= 180 && menuRect.h >= 60 && menuRect.y >= 40, `TopTools dropdown menu unclipped (${menuRect.w}x${menuRect.h} at y=${menuRect.y})`);
+    await ui.key("Escape");
+    await ui.evalJs(`(() => { document.getElementById("stage").style.maxWidth = ""; window.dispatchEvent(new Event("resize")); })()`);
+
+    // 3. Comment pins sit above selection/hover/vector overlays, Export closes on Design System switch, and toast is inert after hiding.
+    assert.ok(Number(await ui.evalJs(`getComputedStyle(document.getElementById("comment-pins")).zIndex`)) > Number(await ui.evalJs(`getComputedStyle(document.getElementById("sel-box")).zIndex`)), "#comment-pins stacks above #sel-box");
+    await ui.evalJs(`document.getElementById("export-btn").click()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("export-menu").hidden`), "export menu opens");
+    await ui.evalJs(`weft.openDesignSystemTab()`);
+    await waitFor(() => ui.evalJs(`document.getElementById("export-menu").hidden`), "export menu closes when switching to Design System tab");
+    await ui.evalJs(`weft.closeDesignSystemTab()`);
+    await waitFor(() => ui.evalJs(`document.getElementById("design-system-view").hidden`), "Design System closed");
+
+    await ui.evalJs(`toast("Undoable action", { action: "Undo", ms: 80 })`);
+    assert.equal(await ui.evalJs(`document.getElementById("toast").hasAttribute("inert")`), false, "visible toast is interactive");
+    await ui.evalJs(`document.querySelector("#toast .toast-act").click()`);
+    assert.equal(await ui.evalJs(`document.getElementById("toast").hasAttribute("inert")`), true, "dismissed toast becomes inert");
+
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

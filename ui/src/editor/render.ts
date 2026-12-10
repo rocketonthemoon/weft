@@ -297,7 +297,7 @@ export function render() {
   updateGrid();
   const pageName = S.nodes[S.rootId].name || "Page 1";
   $("#stage-page-name").textContent = pageName;
-  $("#collapsed-page-name").textContent = pageName;
+  const collapsedPg = $("#collapsed-page-name"); collapsedPg.textContent = pageName; collapsedPg.title = pageName;
   renderPages();
   renderCanvasCss();
   window.weft.events.dispatchEvent(new Event("root-vars")); // RootVars.svelte

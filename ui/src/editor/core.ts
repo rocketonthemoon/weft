@@ -114,13 +114,20 @@ export const isDarkColor = (c: string | null | undefined) => {
 };
 export const isDarkStageBg = (c: string | null | undefined) => !c || c.trim().toLowerCase() === "#eef2f6" || isDarkColor(c);
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function hideToast() {
+  clearTimeout(toastTimer);
+  const t = $("#toast");
+  t.classList.remove("show");
+  t.setAttribute("inert", "");
+}
 export function toast(msg: unknown, { agent = false, action = null, onAction = null, ms = 1600 }: { agent?: boolean, action?: string | null, onAction?: (() => unknown) | null, ms?: number } = {}) {
   const t = $("#toast");
   ed.toastNow = { msg: String(msg), agent, action, onAction };
   window.weft?.events.dispatchEvent(new Event("toast")); // before window.weft exists, main.ts replays it
+  t.removeAttribute("inert");
   t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), action ? Math.max(ms, 5000) : ms);
+  toastTimer = setTimeout(hideToast, action ? Math.max(ms, 5000) : ms);
 }
 
 // Runs fn at most once at a time: calls made while the previous one is still pending are ignored, so a

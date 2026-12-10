@@ -7,4 +7,4 @@
   weft.events.addEventListener("overlay", () => { c = weft.overlay.crumbs; flushSync(); });
 </script>
 
-<span class="pg" id="crumb-page">{c.page}</span>{#if c.artboard}<span class="sep">·</span>{/if}<span class="cur" id="crumb-ab">{c.artboard}</span>
+<span class="pg" id="crumb-page" title={c.page}>{c.page}</span>{#if c.artboard}<span class="sep">·</span>{/if}<span class="cur" id="crumb-ab" title={c.artboard}>{c.artboard}</span>
