@@ -170,7 +170,7 @@ export function swapVectorFillStroke(targetId = ed.sel): boolean {
 
 let rootCssAttempt = 0;
 
-async function applyRootCssText(css: string) {
+export async function applyRootCssText(css: string) {
   const attempt = ++rootCssAttempt;
   // Classes missing from the new text are removed from their layers too; say so before doing it.
   let kept;
@@ -179,7 +179,7 @@ async function applyRootCssText(css: string) {
   if (dropped.length && !(await confirmAction(`${dropped.map((c) => `.${c} (${classUsage(c)} layer${classUsage(c) === 1 ? "" : "s"})`).join(", ")} will be removed from the layers using ${dropped.length === 1 ? "it" : "them"}. Continue?`, { title: "Update root CSS?", okText: "Continue", danger: true }))) return;
   const res = await api("PATCH", "/api/root-css", { css, replace: true });
   if (!res) return;
-  const rootCssEl = document.querySelector("#root-css") as HTMLTextAreaElement | null;
+  const rootCssEl = document.querySelector("#theme-root-css") as HTMLTextAreaElement | null;
   if (rootCssEl) {
     const owner = fieldOwner.get(rootCssEl);
     if (owner) owner.initial = css;
@@ -309,7 +309,6 @@ export function inspectorModel() {
     vector: vectorModel(n || null),
     page: S.nodes[S.rootId],
     cssJsonOpen: ed.cssJsonOpen,
-    rootCssOpen: ed.rootCssOpen,
     fontLib: ed.fontLib,
     rootCss: rootOf(),
     definedClasses: definedClassList(),
@@ -792,11 +791,6 @@ export function inspectorKeydown(e: KeyboardEvent) {
     (inspector.querySelector('[data-action="apply-css"]') as HTMLElement | null)?.click();
     return;
   }
-  if (e.key === "Enter" && t.id === "root-css" && (e.ctrlKey || e.metaKey)) {
-    e.preventDefault();
-    (inspector.querySelector('[data-action="apply-root-css"]') as HTMLElement | null)?.click();
-    return;
-  }
   if ((e.key === "ArrowUp" || e.key === "ArrowDown") && ((t.matches("input[data-style]") && t.dataset.style && STEP_KEYS.has(t.dataset.style)) || t.matches('input[data-attr="stroke-width"]'))) {
     const raw = t.value.trim();
     const numMatch = /^(-?\d+(?:\.\d+)?)(%?)$/.exec(raw);
@@ -856,15 +850,10 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "copy") return copyExport(b.dataset.format || "html", ed.sel);
   if (act === "page-bg") return ed.S ? patchStyles(ed.S.rootId, { backgroundColor: b.dataset.bg }) : undefined;
   if (act === "toggle-css-json") { ed.cssJsonOpen = !ed.cssJsonOpen; return renderInspector(true); }
-  if (act === "toggle-root-css") { ed.rootCssOpen = !ed.rootCssOpen; return renderInspector(true); }
   if (act === "remove-font") {
     const f = ed.fontLib.find((x) => x.id === b.dataset.id);
     if (f && (await confirmAction(`Remove ${f.family} from the font library? Layers using it fall back to their fallback fonts.`, { title: `Remove ${f.family}?`, okText: "Remove", danger: true }))) await api("DELETE", `/api/fonts/${encodeURIComponent(f.id)}`);
     return;
-  }
-  if (act === "apply-root-css") {
-    const rootCssEl = (document.querySelector("#root-css") as HTMLTextAreaElement | null);
-    return applyRootCssText(rootCssEl?.value ?? "");
   }
   if (act === "add-google") {
     const family = (document.querySelector("#google-family") as HTMLInputElement | null)?.value.trim() ?? "";

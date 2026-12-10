@@ -85,7 +85,6 @@ export const ed = {
   vectorEdit: (null) as VectorEditState,
   inspectorDirty: false,
   cssJsonOpen: false, // UX #03: collapsed raw CSS JSON by default
-  rootCssOpen: false,
   comments: ([]) as Comment[], // thread comments synced via SSE
   agentNodes: ([]) as AgentNode[], // [{ id, label, color }] nodes an MCP agent is working on, in that agent's color
   agentCursors: ([]) as AgentCursor[], // live MCP agent cursors

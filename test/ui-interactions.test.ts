@@ -1046,17 +1046,23 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     }, "icon placed in the artboard and selected");
     await ui.evalJs(`(window.weft.select(null), true)`);
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="page-icons"]'))`), "page panel again");
-    // Design tokens: export downloads a .tokens.json; import adds the tokens as variables.
-    await ui.evalJs(`(document.querySelector('[data-ds="export-tokens"]').click(), true)`);
+    assert.equal(await ui.evalJs(`document.querySelector('#inspector [data-section="page-styles"]')`), null, "duplicate Styles section removed from right page panel");
+    // Design tokens & import from project live in left Theme tab.
+    await ui.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .theme-io-toggle'))`), "Theme panel Import/Export toggle");
+    await ui.evalJs(`document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane [data-ds="export-tokens"]'))`), "export tokens button visible");
+    await ui.evalJs(`(document.querySelector('#left-theme-pane [data-ds="export-tokens"]').click(), true)`);
     await waitFor(() => ui.downloads.some((f) => f.endsWith(".tokens.json")), "tokens file downloaded");
     const tokPath = path.join(srv.dataDir, "brand.tokens.json");
     await fs.writeFile(tokPath, JSON.stringify({ color: { brand: { $value: "#123456", $type: "color" } } }));
     await setFile("#tokens-file", tokPath);
     await waitFor(async () => Object.values((await state()).rootCss.vars).includes("#123456"), "token imported as a variable");
     // From project…: a menu of the other projects (importing itself is covered by the server's tests).
-    await ui.evalJs(`(document.querySelector('[data-ds="import-project"]').click(), true)`);
+    await ui.evalJs(`(document.querySelector('#left-theme-pane [data-ds="import-project"]').click(), true)`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll(".ctx-menu [data-menu]").length > 0`), "project menu");
     await ui.evalJs(`(document.querySelector(".ctx-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+    await ui.evalJs(`document.querySelector('[data-left-mode="design"]').click()`);
     // History search: words narrow the steps; no match says so.
     await ui.evalJs(`(document.querySelector('[data-tab="history"]').click(), true)`);
     await waitFor(() => ui.evalJs(`Boolean(document.getElementById("hist-search"))`), "history search box");
@@ -1083,7 +1089,15 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const root = async () => (await state()).rootCss;
     const rule = async (selector: string, media?: string) => (await root()).rules.find((r) => r.selector === selector && (r.media || "") === (media || ""));
     const cs = (id, prop) => ui.evalJs(`(() => { const el = document.querySelector('#world [data-node-id="${id}"]'); return el ? getComputedStyle(el).${prop} : null; })()`);
-    const applyRoot = (css) => ui.evalJs(`(() => { const ta = document.getElementById("root-css"); ta.value = ${JSON.stringify(css)}; document.querySelector('[data-action="apply-root-css"]').click(); return true; })()`);
+    const ensureThemeRawOpen = async () => {
+      await ui.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+      await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .theme-io-toggle'))`), "Theme tab open");
+      await ui.evalJs(`if (!document.querySelector('#left-theme-pane .link-toggle')) document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
+      await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .link-toggle'))`), "Theme Import/Export expanded");
+      await ui.evalJs(`if (!document.getElementById("theme-root-css")) document.querySelector('#left-theme-pane .link-toggle').click()`);
+      await waitFor(() => ui.evalJs(`Boolean(document.getElementById("theme-root-css"))`), "Theme raw CSS editor open");
+    };
+    const applyRoot = (css) => ui.evalJs(`(() => { const ta = document.getElementById("theme-root-css"); ta.value = ${JSON.stringify(css)}; document.querySelector('#left-theme-pane [data-action="apply-theme-css"]').click(); return true; })()`);
     const css1 = `:root {
   --brand: #0000ff;
   --pad: 10px;
@@ -1107,13 +1121,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
   font-size: 13px;
 }`;
 
-    await ui.evalJs("select(null)");
-    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("root-css"))`), "root CSS editor on the page panel");
+    await ensureThemeRawOpen();
     await applyRoot(css1);
     await waitFor(async () => (await root()).vars["--brand"] === "#0000ff" && (await rule(".tile:hover"))?.styles.backgroundColor === "#000000", "root CSS saved");
-    await waitFor(() => ui.evalJs(`document.querySelector("#root-css-sec .sec-h").textContent.includes("2 variables · 2 classes · 5 rules")`), "counts shown");
-    assert.equal(await ui.evalJs(`document.getElementById("root-css").value`), css1, "the editor shows the nested text exactly as written");
-    assert.equal(await ui.evalJs(`document.querySelector("#root-css-sec .var-row .sw").style.background`), "rgb(0, 0, 255)", "colour variables get a swatch");
+    await waitFor(() => ui.evalJs(`document.querySelector("#left-theme-pane .theme-total")?.textContent.includes("4 tokens")`), "ThemePanel counts shown");
+    assert.equal(await ui.evalJs(`document.getElementById("theme-root-css").value`), css1, "the editor shows the nested text exactly as written");
+    assert.equal(await ui.evalJs(`document.querySelector('#left-theme-pane .theme-row[data-theme-var="--brand"] .theme-sw').style.background`), "rgb(0, 0, 255)", "colour variables get a swatch");
 
     // Add the shared classes to layers from their inspector.
     const addClass = async (id, name) => {
@@ -1161,7 +1174,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs("select(null)");
 
     // Editing one variable restyles the layers.
-    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("root-css"))`), "editor");
+    await ensureThemeRawOpen();
     await applyRoot(css1.replace("--pad: 10px", "--pad: 14px").replace("#0000ff", "#00aa00"));
     await waitFor(async () => (await cs(tile.id, "paddingTop")) === "14px" && (await cs(tile.id, "backgroundColor")) === "rgb(0, 170, 0)", "variable change restyles the layer");
 
@@ -1187,8 +1200,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => JSON.stringify((await node()).classes) === '["tile-base"]', "class removed from layer");
 
     // Deleting a class that layers use asks first, then takes it off them.
-    await ui.evalJs("select(null)");
-    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("root-css"))`), "editor");
+    await ensureThemeRawOpen();
     await ui.evalJs(`window.__asked = ""; window.confirm = (m) => { window.__asked = m; return false; }`);
     await applyRoot(":root { --brand: #00aa00; } .tile { color: red; }");
     await waitFor(() => ui.evalJs("window.__asked"), "confirm shown");
@@ -1197,6 +1209,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`window.confirm = () => true`);
     await applyRoot("");
     await waitFor(async () => !Object.keys((await root()).vars).length && !(await root()).rules.length && !(await node()).classes, "root CSS cleared and classes taken off the layers");
+    await ui.evalJs(`document.querySelector('[data-left-mode="design"]').click()`);
     for (const id of [tile.id, phone.id]) await fetch(`${B}/api/nodes/${id}`, { method: "DELETE" });
     await synced();
   });
@@ -2761,15 +2774,17 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await sleep(160);
     assert.equal((await nodeBy((n) => n.id === bid))?.styles.left, "100px", "queued nudge did not land after rail undo");
 
-    // PR 4: Root CSS apply keeps editor open; Escape in text layer textarea doesn't show CSS discard modal
-    await ui.evalJs(`select(null); true`);
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#root-css-sec [data-action="toggle-root-css"]'))`), "page panel ready");
-    await ui.evalJs(`document.querySelector('#root-css-sec [data-action="toggle-root-css"]').click(); true`);
-    await waitFor(() => ui.evalJs(`!document.querySelector("#root-css-sec .css-edit")?.hidden`), "root CSS expanded");
-    await ui.evalJs(`(() => { const ta = document.getElementById("root-css"); ta.value = ":root { --keep-open: 1px; }"; document.querySelector('[data-action="apply-root-css"]').click(); return true; })()`);
+    // PR 4: Theme raw CSS apply keeps editor open; Escape in text layer textarea doesn't show CSS discard modal
+    await ui.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .theme-io-toggle'))`), "Theme panel ready");
+    await ui.evalJs(`if (!document.querySelector('#left-theme-pane .link-toggle')) document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .link-toggle'))`), "Theme Import/Export expanded");
+    await ui.evalJs(`if (!document.getElementById("theme-root-css")) document.querySelector('#left-theme-pane .link-toggle').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("theme-root-css"))`), "Theme raw CSS expanded");
+    await ui.evalJs(`(() => { const ta = document.getElementById("theme-root-css"); ta.value = ":root { --keep-open: 1px; }"; document.querySelector('#left-theme-pane [data-action="apply-theme-css"]').click(); return true; })()`);
     await waitFor(async () => (await state()).rootCss?.vars?.["--keep-open"] === "1px", "root CSS applied");
-    assert.equal(await ui.evalJs(`document.querySelector("#root-css-sec .css-edit")?.hidden`), false, "root CSS editor stays open after Apply");
-    await ui.evalJs(`document.querySelector('#root-css-sec [data-action="toggle-root-css"]').click(); true`);
+    assert.equal(await ui.evalJs(`Boolean(document.getElementById("theme-root-css"))`), true, "Theme raw CSS editor stays open after Apply");
+    await ui.evalJs(`document.querySelector('[data-left-mode="design"]').click(); true`);
 
     const txt = await mcp(B, "write_html", { parentId: board, html: `<p data-name="Copy Note">Original text</p>` });
     const tid = txt.created[0].id;
@@ -4066,9 +4081,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`weft.select(${JSON.stringify(boxId)}, true); weft.select(${JSON.stringify(txtId)}, true);`);
     await ui.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
     await waitFor(() => ui.evalJs(`document.querySelectorAll('#left-theme-pane .theme-row[data-theme-var]').length >= 1`), "ThemePanel shows tokens during multi-selection");
-    await ui.evalJs(`document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
+    await ui.evalJs(`if (!document.querySelector('#left-theme-pane .link-toggle')) document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .link-toggle'))`), "Import/Export & CSS expanded");
-    await ui.evalJs(`document.querySelector('#left-theme-pane .link-toggle').click()`);
+    await ui.evalJs(`if (!document.getElementById("theme-root-css")) document.querySelector('#left-theme-pane .link-toggle').click()`);
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#theme-root-css'))`), "ThemePanel raw CSS opened");
     await ui.evalJs(`(() => {
       const ta = document.querySelector('#theme-root-css');
