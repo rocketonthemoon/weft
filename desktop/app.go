@@ -838,7 +838,7 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 
 // SaveZipExport builds a project ZIP archive and opens the native OS Save dialog.
 // Returns the chosen file path, or "" if the user canceled.
-func (d *DesktopApp) SaveZipExport(projectID, format string) (string, error) {
+func (d *DesktopApp) SaveZipExport(projectID, format string, includeShaders bool) (string, error) {
 	d.mu.Lock()
 	a := d.app
 	ctx := d.ctx
@@ -855,7 +855,7 @@ func (d *DesktopApp) SaveZipExport(projectID, format string) (string, error) {
 		return "", err
 	}
 	defer release()
-	res, err := p.ExportProjectZIP(context.Background(), projectID, format)
+	res, err := p.ExportProjectZIPWithOptions(context.Background(), projectID, format, includeShaders)
 	if err != nil {
 		return "", err
 	}

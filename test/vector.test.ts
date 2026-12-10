@@ -362,3 +362,10 @@ test("variable-stroke: stylus pressure and mouse velocity build closed cubic rib
   const bb = getPathBounds([ribbon]);
   assert.ok(bb.width > 180 && bb.height > 8);
 });
+
+test("gradient-math: angleFromLinearAttrs handles SVG defaults and unitless 0..1 coords", async () => {
+  const { angleFromLinearAttrs } = await import("../ui/src/editor/vector/gradient-math.ts");
+  assert.equal(angleFromLinearAttrs({}), 90, "default SVG linearGradient y2=0 is 90deg horizontal");
+  assert.equal(angleFromLinearAttrs({ x1: "0", y1: "0", x2: "0", y2: "1" }), 180, "unitless top-to-bottom is 180deg");
+  assert.equal(angleFromLinearAttrs({ x1: "0%", y1: "100%", x2: "100%", y2: "0%" }), 45);
+});

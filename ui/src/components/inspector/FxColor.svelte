@@ -40,6 +40,7 @@
   }
 
   function setText(el: HTMLInputElement) {
+    if (weft.h.isCancelling(el)) return;
     const v = el.value.trim();
     if (!v) { el.value = shown; return; }
     if (typeof CSS !== "undefined" && CSS.supports && !CSS.supports("color", v)) {
@@ -54,7 +55,7 @@
   }
 
   function setAlpha(el: HTMLInputElement) {
-    if (!parts) return;
+    if (weft.h.isCancelling(el) || !parts) return;
     const n = Number(el.value.replace("%", "").trim());
     if (!Number.isFinite(n)) { el.value = alpha; return; }
     const next = withAlpha(parts.hex, Math.max(0, Math.min(100, n)) / 100);

@@ -3928,6 +3928,140 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
   });
+
+  await t.test("PR 4: Inspector Escape cancel, class overrides, Fills popover/order, ThemePanel raw CSS replace, CommentsPanel filter reset", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "PR4 Frame", x: 4300, y: 260, width: 420, height: 320 });
+    await mcp(B, "root_css", {
+      action: "update",
+      css: `:root { --pr4accent: #3b82f6; }\n.pr4card { overflow: hidden; flex-wrap: wrap; width: 200px; }\n.pr4stale { color: #123456; }`,
+    });
+    const created = await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: `<div data-name="ClsBox" class="pr4card" style="height:80px;display:flex;background-image:linear-gradient(90deg, #ff0000 80%, #0000ff 20%)"><p data-name="ClsTxt" style="color:#111111">Hello</p></div>`,
+    });
+    const boxId = created.created[0].id;
+    const txtId = (await nodes()).find((n) => n.parentId === boxId)?.id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${txtId}"]'))`), "PR 4 nodes rendered");
+
+    // 1. Escape in composite Border width & Text invalid opacity do not commit bogus values.
+    await pick(boxId);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-fx-add="border"]'))`), "Border section rendered");
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-add="border"]').click()`);
+    const borderW = `#inspector [data-fx-border] [data-fx="width"]`;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('${borderW}'))`), "Border width input rendered");
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('${borderW}');
+      inp.focus();
+      inp.value = "9px";
+      inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    })()`);
+    await settle();
+    assert.equal((await nodeBy((n) => n.id === boxId)).styles.border, "1px solid #d4d8e0", "Escape cancelled Border width edit without committing 9px");
+
+    await ui.evalJs(`(() => {
+      const op = document.querySelector('#inspector [data-style="opacity"][data-kind="percent"]');
+      op.focus();
+      op.value = "abc";
+      op.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await settle();
+    assert.equal((await nodeBy((n) => n.id === boxId)).styles.opacity ?? "", "", "invalid percent input does not save 100%");
+
+    // 2. Shared-class overrides: unchecking Clip content writes "visible"; selecting Wrap nowrap writes "nowrap"; Width Auto writes "auto".
+    await ui.evalJs(`document.querySelector('#inspector input[type="checkbox"][data-style="overflow"]').click()`);
+    await waitFor(async () => (await nodeBy((n) => n.id === boxId)).styles.overflow === "visible", "Clip unchecked wrote explicit visible over class hidden");
+
+    await ui.evalJs(`(() => {
+      const wrap = Array.from(document.querySelectorAll('#inspector [data-style="flexWrap"]')).find(Boolean);
+      if (wrap) {
+        const opt = Array.from(wrap.options).find((o) => o.textContent === "nowrap");
+        wrap.value = opt.value;
+        wrap.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    })()`);
+    await waitFor(async () => (await nodeBy((n) => n.id === boxId)).styles.flexWrap === "nowrap", "Flex wrap wrote explicit nowrap over class wrap");
+
+    await ui.evalJs(`(() => {
+      const sel = document.querySelector('#inspector [data-size="width"]');
+      sel.value = "auto";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(async () => (await nodeBy((n) => n.id === boxId)).styles.width === "auto", "Width Auto wrote explicit auto over class width");
+
+    // 3. FillsSection: keeps gradient settings popover open across angle/stop edits and sorts stops ascending.
+    await ui.evalJs(`document.querySelector('#inspector [data-fx-fill="0"] button[aria-label="Gradient options"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector .fx-grad-pop'))`), "gradient popover opened");
+    await ui.evalJs(`(() => {
+      const angle = document.querySelector('#inspector [data-fx-fill="0"] [data-fx="angle"]');
+      angle.value = "45";
+      angle.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(async () => String((await nodeBy((n) => n.id === boxId)).styles.backgroundImage || "").includes("45deg"), "gradient angle updated");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector .fx-grad-pop'))`), true, "gradient popover stayed open after angle edit");
+    await ui.evalJs(`(() => {
+      const pos0 = document.querySelector('#inspector [data-fx-fill="0"] [data-fx-stop="0"] [data-fx="pos"]');
+      pos0.value = "85";
+      pos0.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(async () => String((await nodeBy((n) => n.id === boxId)).styles.backgroundImage || "").includes("#0000ff 20%, #ff0000 85%"), "stops normalized in ascending order");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#inspector .fx-grad-pop'))`), true, "gradient popover stayed open after stop edit");
+
+    // 4. ThemePanel: keeps tokens & classes under multi-selection, deletes omitted rules with replace:true, and closes activeColor when token vanishes.
+    await ui.evalJs(`weft.select(${JSON.stringify(boxId)}, true); weft.select(${JSON.stringify(txtId)}, true);`);
+    await ui.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#left-theme-pane .theme-row[data-theme-var]').length >= 1`), "ThemePanel shows tokens during multi-selection");
+    await ui.evalJs(`document.querySelector('#left-theme-pane .theme-io-toggle').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .link-toggle'))`), "Import/Export & CSS expanded");
+    await ui.evalJs(`document.querySelector('#left-theme-pane .link-toggle').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#theme-root-css'))`), "ThemePanel raw CSS opened");
+    await ui.evalJs(`(() => {
+      const ta = document.querySelector('#theme-root-css');
+      ta.value = ".pr4card { overflow: hidden; }";
+      Array.from(document.querySelectorAll('#left-theme-pane button')).find((b) => /Apply theme CSS/i.test(b.textContent || ""))?.click();
+    })()`);
+    await waitFor(async () => {
+      const css = await mcp(B, "root_css", { action: "get", format: "full" });
+      return !css.vars?.["--pr4accent"] && !css.definedClasses?.includes("pr4stale");
+    }, "ThemePanel Apply CSS replace:true deleted omitted var and class");
+    await mcp(B, "root_css", { action: "update", css: ":root { --pr4temp: #ff0055; }" });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane .theme-row[data-theme-var="--pr4temp"] .theme-sw'))`), "temp swatch rendered");
+    await ui.evalJs(`document.querySelector('#left-theme-pane .theme-row[data-theme-var="--pr4temp"] .theme-sw').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('.cp-pop'))`), "ThemePanel color popover opened");
+    await mcp(B, "root_css", { action: "update", replace: true, css: ".pr4card { overflow: hidden; }" });
+    await waitFor(() => ui.evalJs(`!document.querySelector('.cp-pop')`), "ThemePanel closed activeColor popover when token was deleted");
+
+    // Switch left rail back to Design
+    await ui.evalJs(`document.querySelector('[data-left-mode="design"]').click()`);
+
+    // 5. CommentsPanel: authorFilter resets to "all" when filtered author disappears or only 1 author remains.
+    // Isolate on a clean page so prior test comments don't inflate author count.
+    const pr4Page = await mcp(B, "pages", { action: "create", name: "PR4 Comments Page" });
+    await mcp(B, "pages", { action: "switch", pageId: pr4Page.id });
+    const abC = await mcp(B, "create_artboard", { name: "PR4 Cmt Board", x: 100, y: 100, width: 320, height: 240 });
+    const c1Res = await fetch(`${B}/api/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ nodeId: abC.id, text: "User comment" }),
+    });
+    const c1 = await c1Res.json();
+    const c2 = await mcp(B, "comments", { action: "create", nodeId: abC.id, text: "Agent comment" });
+    await waitFor(() => ui.evalJs(`!document.querySelector('#right-tabs [data-tab="comments"]').hidden`), "Comments tab revealed");
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#comments-panel .cmts-authors button').length >= 3`), "authorFilter shows All + 2 authors");
+    await ui.evalJs(`Array.from(document.querySelectorAll('#comments-panel .cmts-authors button')).find((b) => b.textContent?.trim() !== "All" && b.textContent?.trim() !== "you")?.click()`);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll('#comments-panel .cmt-row').length === 1`), "authorFilter shows only agent thread");
+    await fetch(`${B}/api/comments/${c2.id}`, { method: "DELETE" });
+    await waitFor(() => ui.evalJs(`document.querySelector('#comments-panel .cmts-authors') === null && document.querySelectorAll('#comments-panel .cmt-row').length === 1`), "authorFilter reset & revealed remaining user thread");
+    await fetch(`${B}/api/comments/${c1.id}`, { method: "DELETE" });
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="design"]').click()`);
+
+    const allPages = await mcp(B, "pages", { action: "list" });
+    const firstPageId = allPages.pages.find((p) => p.id !== pr4Page.id)?.id;
+    if (firstPageId) await mcp(B, "pages", { action: "switch", pageId: firstPageId });
+    await mcp(B, "pages", { action: "delete", pageId: pr4Page.id });
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
+    await mcp(B, "root_css", { action: "update", replace: true, css: "" });
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

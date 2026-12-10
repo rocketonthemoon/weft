@@ -420,7 +420,7 @@ export class ShaderCompositor {
     for (const item of this.overlays.values()) {
       const pw = Math.round(item.rect.w * dpr);
       const ph = Math.round(item.rect.h * dpr);
-      const srcSigCheck = `${item.node.tag}:${item.node.attrs?.src || ""}:${item.node.styles?.backgroundColor || ""}:${item.node.styles?.backgroundImage || ""}:${item.node.text || ""}:${pw}x${ph}`;
+      const srcSigCheck = `${item.node.tag}:${item.node.attrs?.src || ""}:${item.node.styles?.color || ""}:${item.node.styles?.backgroundColor || ""}:${item.node.styles?.backgroundImage || ""}:${item.node.text || ""}:${pw}x${ph}`;
       let cached = this.sourceCache.get(item.id);
       if (!cached || cached.sig !== srcSigCheck) {
         const res = resolveLayerSource(item.node, item.rect.w, item.rect.h, () => this.drawAll());

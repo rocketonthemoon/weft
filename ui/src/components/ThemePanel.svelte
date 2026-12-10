@@ -31,20 +31,35 @@
   let addingGroup = $state<TokenGroup | null>(null);
   let newName = $state("");
   let newVal = $state("");
+  let projectId = "";
   let activeColor = $state<{ key: string; val: string; el: HTMLElement } | null>(null);
 
   function refresh() {
-    const m = weft.inspectorModel();
-    if (m && "rootCss" in m && m.rootCss) {
-      rootCss = m.rootCss;
-      definedClasses = m.definedClasses || [];
+    const theme = weft.rootTheme?.();
+    if (theme) {
+      if (projectId && projectId !== theme.projectId) activeColor = null;
+      projectId = theme.projectId || "";
+      rootCss = theme.rootCss || { vars: {}, rules: [] };
+      definedClasses = theme.definedClasses || [];
     } else {
-      const ctx = weft.projectColors();
-      rootCss = { vars: ctx.rootVars || {}, rules: [] };
-      definedClasses = [];
+      const m = weft.inspectorModel();
+      if (m && "rootCss" in m && m.rootCss) {
+        rootCss = m.rootCss;
+        definedClasses = m.definedClasses || [];
+      } else {
+        const ctx = weft.projectColors();
+        rootCss = { vars: ctx.rootVars || {}, rules: [] };
+        definedClasses = [];
+      }
     }
     linkedDocId = weft.linkedDesignDocId?.() || "";
   }
+
+  $effect(() => {
+    if (activeColor && !grouped.colors.some(([k]) => k === activeColor!.key)) {
+      activeColor = null;
+    }
+  });
 
   async function refreshDesignDocs() {
     const list = (await api("GET", "/api/design-docs")) as DesignDocRef[] | null;
@@ -158,7 +173,7 @@
 
   async function applyRawCss(textarea: HTMLTextAreaElement | null) {
     if (!textarea) return;
-    const res = await weft.api("PATCH", "/api/root-css", { css: textarea.value });
+    const res = await weft.api("PATCH", "/api/root-css", { css: textarea.value, replace: true });
     if (res) weft.toast("Updated Theme CSS");
   }
 

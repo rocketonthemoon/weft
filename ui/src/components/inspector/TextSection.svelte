@@ -1075,20 +1075,32 @@
           <label class="fld" title="Thickness">
             <span>Thk</span>
             <input data-typo-u="thickness" value={uThick === "auto" || uThick === "from-font" ? uThick : lengthField(uThick)} onchange={(e) => {
-              const raw = (e.currentTarget as HTMLInputElement).value.trim();
+              const el = e.currentTarget as HTMLInputElement;
+              if (weft.h.isCancelling(el)) return;
+              const raw = el.value.trim();
               if (!raw || raw === "auto" || raw === "from-font") { setUnderline({ thickness: raw || "auto" }); return; }
               const v = lengthCss(raw);
-              if (v == null || v.startsWith("-")) { weft.toast(`“${raw}” isn't a valid thickness`, { ms: 2500 }); return; }
+              if (v == null || v.startsWith("-")) {
+                weft.toast(`“${raw}” isn't a valid thickness`, { ms: 2500 });
+                el.value = uThick === "auto" || uThick === "from-font" ? uThick : lengthField(uThick);
+                return;
+              }
               setUnderline({ thickness: v });
             }} />
           </label>
           <label class="fld" title="Offset (Auto or px)">
             <span>Off</span>
             <input data-typo-u="offset" value={uOffset === "auto" ? "auto" : lengthField(uOffset)} onchange={(e) => {
-              const raw = (e.currentTarget as HTMLInputElement).value.trim();
+              const el = e.currentTarget as HTMLInputElement;
+              if (weft.h.isCancelling(el)) return;
+              const raw = el.value.trim();
               if (!raw || raw === "auto") { setUnderline({ offset: "auto" }); return; }
               const v = lengthCss(raw);
-              if (v == null) { weft.toast(`“${raw}” isn't a valid offset`, { ms: 2500 }); return; }
+              if (v == null) {
+                weft.toast(`“${raw}” isn't a valid offset`, { ms: 2500 });
+                el.value = uOffset === "auto" ? "auto" : lengthField(uOffset);
+                return;
+              }
               setUnderline({ offset: v });
             }} />
           </label>
@@ -1125,9 +1137,15 @@
           <label class="fld" title="Stroke width">
             <span>Width</span>
             <input data-typo-s="width" value={lengthField(strokeWidth)} onchange={(e) => {
-              const raw = (e.currentTarget as HTMLInputElement).value.trim();
+              const el = e.currentTarget as HTMLInputElement;
+              if (weft.h.isCancelling(el)) return;
+              const raw = el.value.trim();
               const v = lengthCss(raw);
-              if (v == null || v.startsWith("-")) { weft.toast(`“${raw}” isn't a valid stroke width`, { ms: 2500 }); return; }
+              if (v == null || v.startsWith("-")) {
+                weft.toast(`“${raw}” isn't a valid stroke width`, { ms: 2500 });
+                el.value = lengthField(strokeWidth);
+                return;
+              }
               setStroke({ width: v });
             }} />
           </label>
@@ -1171,10 +1189,13 @@
               <label class="fld">
                 <span>{lbl}</span>
                 <input data-typo-ts={k} value={lengthField(ts[k])} onchange={(e) => {
-                  const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                  const el = e.currentTarget as HTMLInputElement;
+                  if (weft.h.isCancelling(el)) return;
+                  const raw = el.value.trim();
                   const v = lengthCss(raw);
                   if (v == null || (k === "blur" && v.startsWith("-"))) {
                     weft.toast(`“${raw}” isn't a valid ${lbl.toLowerCase()}`, { ms: 2500 });
+                    el.value = lengthField(ts[k]);
                     return;
                   }
                   setTextShadow(ti, { [k]: v });

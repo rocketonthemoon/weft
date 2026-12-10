@@ -58,7 +58,7 @@
   const eff = $derived({ ...fromClasses, ...st }); // what the layer gets: its own styles over its classes'
   const sizeModes = $derived(([["auto", "Auto"], ["fixed", "Fixed"], ["hug", "Hug"], ["fill", "Fill"]] as const).filter(([v]) => !(ab && v === "fill")));
   const modeOf = (axis: Axis) => sizeMode(axis, eff, m.parentLayout);
-  const setMode = (axis: Axis, mode: SizeMode) => commitStyles(sizeStyles(axis, mode, eff, m.parentLayout, m.size ? m.size[axis] : null));
+  const setMode = (axis: Axis, mode: SizeMode) => commitStyles(sizeStyles(axis, mode, eff, m.parentLayout, m.size ? m.size[axis] : null, fromClasses));
   const sizeTitle = (axis: Axis) => `${axis === "width" ? "Width" : "Height"}: Fixed keeps the size, Hug fits the contents, Fill ${m.parentLayout === "other" ? "takes the parent's full size" : "grows to fill the auto layout"}`;
   const BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
   const blends = $derived(st.mixBlendMode && !BLENDS.includes(String(st.mixBlendMode)) ? [...BLENDS, String(st.mixBlendMode)] : BLENDS);
@@ -468,7 +468,7 @@
         </div>
       </div>
       <SidesFields kind="padding" styles={st} inherited={fromClasses} commit={commitStyles} />
-      <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
+      <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value={fromClasses.flexWrap === "wrap" ? "nowrap" : ""} selected={(st.flexWrap ?? fromClasses.flexWrap ?? "nowrap") !== "wrap"}>nowrap</option><option value="wrap" selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
     {/if}
   </Section>
 
@@ -477,7 +477,12 @@
   <Section key="node-appearance" collapsible={false} title="Appearance">
     <div class="grid2"><label class="fld"><span>Opacity</span><input data-style="opacity" data-kind="percent" value={st.opacity == null && fromClasses.opacity != null ? "" : opacity} placeholder={fromClasses.opacity != null ? String(Math.round(h.num(fromClasses.opacity, 1) * 100)) : "100"}></label><label class="fld" title="Blend mode: how the layer mixes with what is behind it"><span>Blend</span><select data-style="mixBlendMode" aria-label="Blend mode">{#each blends as b (b)}<option value={b === "normal" ? "" : b} selected={(st.mixBlendMode || "") === (b === "normal" ? "" : b)}>{b === "normal" && fromClasses.mixBlendMode ? `normal (${fromClasses.mixBlendMode})` : b}</option>{/each}</select></label></div>
     <SidesFields kind="borderRadius" styles={st} inherited={fromClasses} commit={commitStyles} />
-    <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
+    <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"} onchange={(e) => {
+      e.stopPropagation();
+      const on = (e.currentTarget as HTMLInputElement).checked;
+      const clsClip = fromClasses.overflow === "hidden" || fromClasses.overflow === "clip";
+      commitStyles({ overflow: on ? "hidden" : (clsClip ? "visible" : null) });
+    }}> Clip content</label>
   </Section>
 
   <BorderSection styles={st} inherited={fromClasses} attrs={n.attrs || {}} rootVars={m.rootCss.vars} />

@@ -153,10 +153,11 @@
 
   function onNumChange(idx: number, e: Event) {
     const el = e.currentTarget as HTMLInputElement;
+    if (weft.h.isCancelling(el)) return;
     const item = merged[idx]?.item;
     if (!item) return;
     const spec = FILTER_SPECS[item.kind];
-    const clean = el.value.trim().replace(/(px|%|deg)$/i, "").trim();
+    const clean = el.value.trim().replace(/(px|r?em|%|deg)$/i, "").trim();
     const n = Number(clean);
     if (!clean || !Number.isFinite(n)) {
       weft.toast(`“${el.value.trim()}” isn't a valid ${spec.label.toLowerCase()}`, { ms: 3000 });
@@ -177,7 +178,7 @@
     const item = merged[idx]?.item;
     if (!item) return;
     const spec = FILTER_SPECS[item.kind];
-    const raw = el.value.trim().replace(/(px|%|deg)$/i, "").trim();
+    const raw = el.value.trim().replace(/(px|r?em|%|deg)$/i, "").trim();
     if (!/^-?\d*\.?\d+$/.test(raw)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -254,10 +255,10 @@
           type="range"
           class="fx-filter-slider"
           min={spec.min}
-          max={spec.max}
-          step={spec.step}
+          max={item.unit === "rem" || item.unit === "em" ? 8 : spec.max}
+          step={item.unit === "rem" || item.unit === "em" ? 0.1 : spec.step}
           aria-label={`${spec.label} slider`}
-          value={Math.max(spec.min, Math.min(spec.max, shownVal))}
+          value={Math.max(spec.min, Math.min(item.unit === "rem" || item.unit === "em" ? 8 : spec.max, shownVal))}
           oninput={(e) => { sliderDraft = { idx, val: Number((e.currentTarget as HTMLInputElement).value) }; }}
           onchange={(e) => {
             const v = Number((e.currentTarget as HTMLInputElement).value);
@@ -267,7 +268,7 @@
         />
         <label class="fld fx-filter-num">
           <input data-fx="filter-value" aria-label={spec.label} value={String(shownVal)} onchange={(e) => onNumChange(idx, e)} onkeydown={(e) => onNumKey(idx, e)} />
-          <span class="unit">{spec.unit}</span>
+          <span class="unit">{item.unit || spec.unit}</span>
         </label>
       </div>
     </div>

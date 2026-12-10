@@ -134,6 +134,12 @@ function nodeShell(n: Layer): Element {
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
   for (const [k, v] of Object.entries(n.attrs || {})) if (!k.startsWith("data-weft-hidden-")) el.setAttribute(k, v);
   if (svg) return el;
+  if (ed.S && n.parentId === ed.S.rootId) {
+    const w = (n.styles?.width || effectiveClassStyles(n).width || "").trim();
+    if (!w || w === "auto" || w === "fit-content" || w === "max-content" || w === "min-content") {
+      el.setAttribute("data-intrinsic-width", "1");
+    }
+  }
   if (n.tag === "button") (el as HTMLButtonElement).type = "button";
   if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) (el as HTMLElement).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
   if (n.tag === "img") (el as HTMLImageElement).draggable = false;
@@ -239,6 +245,13 @@ function renderCanvasCss() {
   const activeIds = S.nodes[S.rootId].children;
   const activeAbIds = new Set<string>(activeIds);
   for (const ab of activeIds) {
+    const abNode = S.nodes[ab];
+    const abEl = elOf(ab);
+    if (abNode && abEl && !SVG_TAGS.has(abNode.tag)) {
+      const w = (abNode.styles?.width || effectiveClassStyles(abNode).width || "").trim();
+      const intrinsic = !w || w === "auto" || w === "fit-content" || w === "max-content" || w === "min-content";
+      abEl.toggleAttribute("data-intrinsic-width", intrinsic);
+    }
     let el = artboardSheets.get(ab);
     const created = !el?.isConnected;
     if (!el || created) {
