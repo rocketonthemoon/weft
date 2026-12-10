@@ -25,6 +25,11 @@
     }
     return [...set];
   });
+  $effect(() => {
+    if (authorFilter !== "all" && (authors.length <= 1 || !authors.includes(authorFilter))) {
+      authorFilter = "all";
+    }
+  });
   const baseShown = $derived(filter === "resolved" ? resolvedRows : openRows);
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();

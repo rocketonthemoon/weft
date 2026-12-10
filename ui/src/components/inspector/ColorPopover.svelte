@@ -218,13 +218,14 @@
     window.addEventListener("pointercancel", up);
   }
 
-  function commitHexInput(raw: string) {
-    const t = raw.trim();
+  function commitHexInput(el: HTMLInputElement) {
+    const t = el.value.trim();
     const normalized = /^[0-9a-f]{3,8}$/i.test(t) ? `#${t}` : t;
     const rgba = parseColorRgba(normalized);
     if (!rgba) {
       weft.toast(`"${t || "empty"}" isn't a valid hex color`, { ms: 2600 });
       hexDraft = currentHex;
+      el.value = currentHex;
       return;
     }
     const nextAlpha = /^#[0-9a-f]{4}$/i.test(normalized) || /^#[0-9a-f]{8}$/i.test(normalized) ? rgba.a : alpha;
@@ -459,8 +460,8 @@
               data-cp-hex
               data-mono=""
               value={hexDraft}
-              onchange={(e) => commitHexInput((e.currentTarget as HTMLInputElement).value)}
-              onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitHexInput((e.currentTarget as HTMLInputElement).value); } }}
+              onchange={(e) => commitHexInput(e.currentTarget as HTMLInputElement)}
+              onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitHexInput(e.currentTarget as HTMLInputElement); } }}
             >
           </label>
         {:else if format === "rgb"}

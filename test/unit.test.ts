@@ -23,7 +23,19 @@ test("ui root-css: parse, serialize, definedClasses, and baseStyles round-trip",
   assert.deepEqual(WeftRootCss.definedClasses(parsed), ["card"]);
   const parts = WeftRootCss.canvasCssParts(parsed, "#world");
   assert.match(parts.head, /--brand: #0000ff/);
+  assert.match(parts.head, /\[data-node-id\]:not\(\[data-intrinsic-width\]\)/);
   assert.match(parts.tail, /@container weft-artboard \(max-width: 640px\)/);
+
+  const edgeCss = WeftRootCss.parse(`
+    @media (max-width: 640px) { :root { --brand: #111111; } }
+    .btn, .cta { background-image: url("data:image/svg+xml;utf8,<svg/>"); color: white; }
+  `);
+  assert.equal(edgeCss.rules.length, 2);
+  assert.equal(WeftRootCss.isBase(edgeCss.rules[1]), true, "comma-grouped classes are base rules");
+  assert.match(edgeCss.rules[1].styles.backgroundImage, /svg\+xml;utf8/);
+  const edgeParts = WeftRootCss.canvasCssParts(edgeCss, "#world");
+  assert.match(edgeParts.tail, /@media \(max-width: 640px\)\s*\{\s*#world\s*\{/);
+  assert.doesNotMatch(edgeParts.tail, /@container weft-artboard \(max-width: 640px\)\s*\{\s*#world/);
 });
 
 test("ui time: stamp shows the date for steps that aren't from today", async () => {
@@ -499,6 +511,8 @@ test("ui layoutfx: sizing modes, padding sides, rotation and flips", async () =>
   assert.deepEqual(lx.sizeStyles("width", "fixed", { flex: "1 1 0px" }, "flex-row", 212.4), { width: "212px", flex: null, flexGrow: null, flexBasis: null });
   assert.deepEqual(lx.sizeStyles("height", "hug", { height: "40px", flexShrink: 0 }, "flex-row", 40), { height: "fit-content" }, "flex settings Fill didn't set stay");
   assert.deepEqual(lx.sizeStyles("width", "auto", { alignSelf: "stretch" }, "flex-column", 80), { width: null, alignSelf: null });
+  assert.deepEqual(lx.sizeStyles("width", "auto", {}, "flex-row", 80, { flex: "1 1 0px" }), { width: null, flex: "0 1 auto", flexGrow: null, flexBasis: null });
+  assert.deepEqual(lx.sizeStyles("width", "hug", {}, "flex-column", 80, { alignSelf: "stretch", width: "120px" }), { width: "fit-content", alignSelf: "auto" });
   // Padding: 1–4 lengths to four sides and back to the shortest shorthand; var() and calc() stay raw.
   assert.deepEqual(lx.parsePadding("8px 16px"), { top: "8px", right: "16px", bottom: "8px", left: "16px" });
   assert.deepEqual(lx.parsePadding(12), { top: "12px", right: "12px", bottom: "12px", left: "12px" });
@@ -762,6 +776,9 @@ test("ui cssfx: hidden layer merge/split, filters, text shadows, and text fills"
   const pf = fx.parseFilterProp("blur(6px) saturate(2) sepia(50%) drop-shadow(0 2px 4px #000)", "filter");
   assert.deepEqual(pf, { entries: [{ kind: "blur", value: 6 }, { kind: "saturate", value: 200 }, { kind: "sepia", value: 50 }], extras: ["drop-shadow(0 2px 4px #000)"] });
   assert.equal(fx.formatFilterProp(pf!.entries, pf!.extras, "filter"), "blur(6px) saturate(200%) sepia(50%) drop-shadow(0 2px 4px #000)");
+  const pfRem = fx.parseFilterProp("blur(0.5rem)", "filter");
+  assert.deepEqual(pfRem, { entries: [{ kind: "blur", value: 0.5, unit: "rem" }], extras: [] });
+  assert.equal(fx.formatFilterProp(pfRem!.entries, pfRem!.extras, "filter"), "blur(0.5rem)");
   assert.equal(fx.parseFilterProp("url(#x)", "filter"), null);
 
   const ts = fx.parseTextShadows("0 2px 4px rgba(0, 0, 0, 0.25)");

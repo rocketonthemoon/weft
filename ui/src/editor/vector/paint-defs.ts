@@ -1,6 +1,7 @@
 // Helpers for reading & editing SVG <defs> gradients and <feGaussianBlur> filters atomically.
 import { api } from "../core.ts";
 import { ed } from "../state.ts";
+import { linearCoordsFromAngle, angleFromLinearAttrs } from "./gradient-math.ts";
 import type { Doc, Layer } from "../../lib/types.ts";
 
 export type VectorGradStop = {
@@ -64,26 +65,7 @@ function findSvgDefNode(S: Doc, svgId: string, refId: string): Layer | null {
   return null;
 }
 
-function linearCoordsFromAngle(deg: number): { x1: string; y1: string; x2: string; y2: string } {
-  const rad = ((deg - 90) * Math.PI) / 180;
-  const dx = Math.cos(rad) * 50;
-  const dy = Math.sin(rad) * 50;
-  const fmt = (n: number) => `${Math.round((50 + n) * 10) / 10}%`;
-  return { x1: fmt(-dx), y1: fmt(-dy), x2: fmt(dx), y2: fmt(dy) };
-}
-
-function angleFromLinearAttrs(attrs: Record<string, string> | undefined): number {
-  if (!attrs) return 135;
-  const numPct = (v: string | undefined, fallback: number) => {
-    if (!v) return fallback;
-    const n = parseFloat(v);
-    return Number.isFinite(n) ? n : fallback;
-  };
-  const x1 = numPct(attrs.x1, 0), y1 = numPct(attrs.y1, 0);
-  const x2 = numPct(attrs.x2, 100), y2 = numPct(attrs.y2, 100);
-  const deg = Math.round((Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI + 90);
-  return ((deg % 360) + 360) % 360;
-}
+// linearCoordsFromAngle & angleFromLinearAttrs imported from ./gradient-math.ts
 
 export function inspectVectorPaint(S: Doc, svgId: string, shapeId: string): VectorPaintInfo {
   const shape = S.nodes[shapeId];

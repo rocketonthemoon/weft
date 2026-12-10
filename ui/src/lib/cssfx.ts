@@ -557,7 +557,7 @@ export const BORDER_SIDES: readonly BorderSide[] = ["all", "top", "right", "bott
 // ---------------------------------------------------------------- filters (filter + backdrop-filter)
 
 export type FilterKind = "blur" | "backdrop-blur" | "brightness" | "contrast" | "saturate" | "hue-rotate" | "grayscale" | "invert" | "sepia";
-export type FilterEntry = { kind: FilterKind, value: number };
+export type FilterEntry = { kind: FilterKind, value: number, unit?: string };
 export type FilterSpec = {
   label: string;
   fn: string;
@@ -614,7 +614,13 @@ export function parseFilterProp(
       if (arg !== "" && !LENGTH.test(arg)) return null;
       const num = arg === "" ? 0 : Number.parseFloat(lengthCss(arg) ?? arg);
       if (!Number.isFinite(num)) return null;
-      entries.push({ kind: target === "backdropFilter" ? "backdrop-blur" : "blur", value: Math.round(num * 100) / 100 });
+      const um = /^-?(?:\d+\.?\d*|\.\d+)(px|rem|em|%)?$/i.exec(arg);
+      const unit = um?.[1]?.toLowerCase() || "px";
+      entries.push({
+        kind: target === "backdropFilter" ? "backdrop-blur" : "blur",
+        value: Math.round(num * 100) / 100,
+        ...(unit !== "px" ? { unit } : {}),
+      });
     } else if (target === "filter" && (fnName === "brightness" || fnName === "contrast" || fnName === "saturate" || fnName === "grayscale" || fnName === "invert" || fnName === "sepia")) {
       const pct = /^(-?[\d.]+)%$/.exec(arg);
       const dec = /^(-?[\d.]+)$/.exec(arg);
@@ -640,7 +646,7 @@ export function parseFilterProp(
 export function formatFilterEntry(e: FilterEntry): string {
   const spec = FILTER_SPECS[e.kind];
   const n = Math.round(e.value * 100) / 100;
-  return `${spec.fn}(${n}${spec.unit})`;
+  return `${spec.fn}(${n}${e.unit || spec.unit})`;
 }
 
 export function formatFilterProp(entries: FilterEntry[], extras: string[], target: "filter" | "backdropFilter"): string | null {

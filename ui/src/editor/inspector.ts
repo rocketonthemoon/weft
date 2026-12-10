@@ -8,7 +8,7 @@ import { flipScale, grows, parseScale, rotateCss, sizeMode, type ParentLayout } 
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, SVG_TAGS, VOID_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, isArtboard, num, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
+import { $, SVG_TAGS, VOID_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, isArtboard, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
 import { classUsage, definedClassList, effectiveClassStyles, layoutSize, resolveVars, rootOf, setViewportOverride } from "./render.ts";
@@ -320,7 +320,11 @@ export function inspectorModel() {
 function parseVal(raw: string, kind?: string | undefined) {
   const t = raw.trim();
   if (t === "") return null;
-  if (kind === "percent") return Math.max(0, Math.min(100, num(t, 100))) / 100;
+  if (kind === "percent") {
+    const stripped = t.replace(/%$/, "").trim();
+    if (!/^-?\d*\.?\d+$/.test(stripped)) return t;
+    return Math.max(0, Math.min(100, Number(stripped))) / 100;
+  }
   if (kind === "font") return fontStack(t);
   // Rotation in degrees: a bare number is deg, 0 removes it, and whole turns are folded into -180…180.
   if (kind === "deg") { const n = arithmetic(t) ?? (/^-?\d*\.?\d+$/.test(t) ? Number(t) : null); return n == null ? t : rotateCss(n); }
@@ -366,6 +370,7 @@ function validStyleValue(key: string, value: unknown) {
 }
 // Escape leaves a field without saving: blurring it would fire "change", so that one change is ignored.
 let cancellingField: Element | null = null;
+export const isCancelling = (el: EventTarget | null | undefined) => Boolean(el && el === cancellingField);
 const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "lineHeight", "letterSpacing", "borderRadius", "gap", "padding", "opacity", "rotate"]);
 // Properties that can't be negative: arrow-stepping stops at 0, and a typed negative number is refused.
 const NON_NEGATIVE = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "fontSize", "borderRadius",
@@ -457,7 +462,7 @@ async function downloadZipNow(projectId = ed.S?.id, format = "html", includeShad
   if (!projectId) return;
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport) {
     try {
-      const savedPath = await window.go.main.DesktopApp.SaveZipExport(projectId, format);
+      const savedPath = await window.go.main.DesktopApp.SaveZipExport(projectId, format, includeShaders);
       savedToast(savedPath, "export.zip");
       return;
     } catch (err) {
@@ -830,6 +835,8 @@ export function inspectorKeydown(e: KeyboardEvent) {
   }
   if (e.key === "Escape" && t.matches("input, textarea")) {
     cancellingField = t;
+    const saved = fieldOwner.get(t)?.initial;
+    if (saved !== undefined && t.type !== "checkbox" && t.type !== "radio") t.value = saved;
     t.blur();
     cancellingField = null;
     renderInspector(true); // fresh fields show the saved values again

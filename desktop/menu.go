@@ -89,7 +89,7 @@ func (d *DesktopApp) triggerZipExport(format string) {
 			d.emitToast("Open a project before exporting")
 			return
 		}
-		saved, err := d.SaveZipExport(pid, format)
+		saved, err := d.SaveZipExport(pid, format, false)
 		if err != nil {
 			d.emitToast(fmt.Sprintf("Export failed: %v", err))
 			return

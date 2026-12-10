@@ -40,11 +40,20 @@ export function sizeMode(axis: Axis, st: Styles, parent: ParentLayout): SizeMode
  * grows along a flex parent's main axis (`flex: 1 1 0px`), stretches across its cross axis, and is 100% elsewhere.
  * Leaving Fill takes off only what Fill had set, so other flex settings an agent wrote stay.
  */
-export function sizeStyles(axis: Axis, mode: SizeMode, st: Styles, parent: ParentLayout, measured: number | null): Styles {
+export function sizeStyles(axis: Axis, mode: SizeMode, st: Styles, parent: ParentLayout, measured: number | null, cls: Styles = {}): Styles {
   const main = isMain(axis, parent), cross = isCross(axis, parent);
-  const out: Styles = { [axis]: null };
-  if (main && grows(st)) Object.assign(out, { flex: null, flexGrow: null, flexBasis: null });
-  if (cross && str(st.alignSelf) === "stretch") out.alignSelf = null;
+  const out: Styles = { [axis]: str(cls[axis]) ? "auto" : null };
+  const clsGrows = grows(cls) || (str(cls.flex) !== "" && str(cls.flex) !== "none" && str(cls.flex) !== "0 1 auto");
+  if (main && (grows(st) || clsGrows)) {
+    Object.assign(out, {
+      flex: clsGrows ? "0 1 auto" : null,
+      flexGrow: cls.flexGrow != null ? 0 : null,
+      flexBasis: cls.flexBasis != null ? "auto" : null,
+    });
+  }
+  if (cross && (str(st.alignSelf) === "stretch" || str(cls.alignSelf) === "stretch")) {
+    out.alignSelf = str(cls.alignSelf) === "stretch" ? "auto" : null;
+  }
   if (mode === "fixed") out[axis] = measured != null ? `${Math.max(0, Math.round(measured))}px` : (str(st[axis]) || null);
   else if (mode === "hug") out[axis] = "fit-content";
   else if (mode === "fill") {

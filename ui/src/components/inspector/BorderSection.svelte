@@ -238,6 +238,7 @@
   }
 
   function setWidth(el: HTMLInputElement) {
+    if (weft.h.isCancelling(el)) return;
     const v = lengthCss(el.value);
     if (v == null || v.startsWith("-")) {
       weft.toast(`“${el.value.trim()}” isn't a valid border width`, { ms: 3000 });

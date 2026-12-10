@@ -110,11 +110,11 @@
   let suppressBarClick = false;
   let settingsPopEl = $state<HTMLDivElement | null>(null);
 
-  // Close transient popovers/drafts when selection changes under us.
+  // Clamp popovers only when fill rows are removed; Inspector.svelte remounts across selection changes via {#key}.
   $effect(() => {
-    void styles;
-    openSettingsIdx = null;
-    imageDraftIdx = null;
+    const n = merged.length;
+    if (openSettingsIdx !== null && openSettingsIdx >= n) openSettingsIdx = null;
+    if (imageDraftIdx !== null && imageDraftIdx >= n) imageDraftIdx = null;
   });
 
   $effect(() => {
@@ -181,8 +181,16 @@
     [list[i], list[j]] = [list[j], list[i]];
     commitMerged(list);
   };
-  const setStops = (i: number, f: Fill, stops: Stop[]) => {
-    if (f.kind === "linear" || f.kind === "radial") set(i, { ...f, stops });
+  const setStops = (i: number, f: Fill, stops: Stop[], followIdx?: number) => {
+    if (f.kind !== "linear" && f.kind !== "radial") return;
+    const tagged = stops.map((s, idx) => ({ s, idx }));
+    tagged.sort((a, b) => a.s.pos - b.s.pos);
+    const sorted = tagged.map((t) => t.s);
+    if (followIdx != null) {
+      const nextIdx = tagged.findIndex((t) => t.idx === followIdx);
+      if (nextIdx >= 0) selectedStops = { ...selectedStops, [i]: nextIdx };
+    }
+    set(i, { ...f, stops: sorted });
   };
 
   function addStop(i: number, f: Fill) {
@@ -333,7 +341,7 @@
       if (cur && cur.moved && cur.pos !== origPos) {
         suppressBarClick = true;
         requestAnimationFrame(() => { suppressBarClick = false; });
-        setStops(i, f, f.stops.map((s, idx) => (idx === k ? { ...s, pos: cur.pos } : s)));
+        setStops(i, f, f.stops.map((s, idx) => (idx === k ? { ...s, pos: cur.pos } : s)), k);
       }
     };
     window.addEventListener("pointermove", onMove);
@@ -347,7 +355,7 @@
       e.stopPropagation();
       const delta = (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1);
       const nextPos = Math.max(0, Math.min(100, (f.stops[k]?.pos ?? 0) + delta));
-      setStops(i, f, f.stops.map((s, idx) => (idx === k ? { ...s, pos: nextPos } : s)));
+      setStops(i, f, f.stops.map((s, idx) => (idx === k ? { ...s, pos: nextPos } : s)), k);
     } else if ((e.key === "Delete" || e.key === "Backspace") && f.stops.length > 2) {
       e.preventDefault();
       e.stopPropagation();
@@ -596,7 +604,9 @@
                   data-fx="angle"
                   value={String(Math.round(f.angle))}
                   onchange={(e) => {
-                    const n = number(e.currentTarget as HTMLInputElement, -3600, 3600, f.angle);
+                    const el = e.currentTarget as HTMLInputElement;
+                    if (weft.h.isCancelling(el)) return;
+                    const n = number(el, -3600, 3600, f.angle);
                     if (n != null) set(i, { ...f, angle: ((n % 360) + 360) % 360 });
                   }}
                   onkeydown={(e) => step(e, (n) => set(i, { ...f, angle: ((n % 360) + 360) % 360 }))}
@@ -663,8 +673,10 @@
                   data-fx="pos"
                   value={String(Math.round(s.pos * 10) / 10)}
                   onchange={(e) => {
-                    const n = number(e.currentTarget as HTMLInputElement, 0, 100, s.pos);
-                    if (n != null) setStops(i, f, f.stops.map((x, j) => (j === k ? { ...x, pos: n } : x)));
+                    const el = e.currentTarget as HTMLInputElement;
+                    if (weft.h.isCancelling(el)) return;
+                    const n = number(el, 0, 100, s.pos);
+                    if (n != null) setStops(i, f, f.stops.map((x, j) => (j === k ? { ...x, pos: n } : x)), k);
                   }}
                   onkeydown={(e) => step(e, (n) => setStops(i, f, f.stops.map((x, j) => (j === k ? { ...x, pos: Math.max(0, Math.min(100, n)) } : x))))}
                 ><span>%</span>

@@ -66,7 +66,7 @@
   }
   const onChange = (which: readonly Side[]) => (e: Event) => {
     const el = e.currentTarget as HTMLInputElement;
-    if (!vals) return;
+    if (weft.h.isCancelling(el) || !vals) return;
     const v = lengthCss(el.value);
     if (v == null || v.startsWith("-")) {
       weft.toast(v == null ? `“${el.value.trim()}” isn't a valid ${spec.noun}` : `${spec.title} can't be negative`, { ms: 3000 });

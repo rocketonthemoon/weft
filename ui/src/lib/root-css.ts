@@ -183,7 +183,21 @@ export const WeftRootCss = (function () {
       while (i < text.length && /[\s;]/.test(text[i])) i++;
       if (i >= text.length) break;
       let j = i;
-      while (j < text.length && text[j] !== "{" && text[j] !== ";" && text[j] !== "}") j++;
+      let quote = "";
+      let paren = 0;
+      while (j < text.length) {
+        const ch = text[j];
+        if (quote) {
+          if (ch === "\\" && j + 1 < text.length) { j += 2; continue; }
+          if (ch === quote) quote = "";
+        } else {
+          if (ch === "\"" || ch === "'") quote = ch;
+          else if (ch === "(") paren++;
+          else if (ch === ")") paren = Math.max(0, paren - 1);
+          else if (paren === 0 && (ch === "{" || ch === ";" || ch === "}")) break;
+        }
+        j++;
+      }
       if (text[j] === "}") fail(`Unexpected "}" after "${text.slice(i, j).trim().slice(0, 40) || text.slice(Math.max(0, j - 40), j).trim()}"`);
       if (text[j] === "{") {
         const prelude = text.slice(i, j).trim();
@@ -258,7 +272,7 @@ export const WeftRootCss = (function () {
     return [...set];
   }
   /** A base rule is a plain `.class { … }` outside @media; states, media and nested rules apply on top of layer styles. */
-  const isBase = (r: Rule) => !r.media && /^\.[a-zA-Z][\w-]*$/.test(r.selector);
+  const isBase = (r: Rule) => !r.media && splitTop(r.selector, ",").every((p) => /^\.[a-zA-Z][\w-]*$/.test(p.trim()));
 
   // The class a rule can be nested under when writing text: ".card:hover .x" → ".card"; a list nests when every
   // part starts with the same class (".card .a, .card .b" → "& .a, & .b"). Tag selectors stay at the top level.
@@ -409,14 +423,19 @@ export const WeftRootCss = (function () {
     const vars = Object.entries(root?.vars || {});
     const contextual = rules.filter((r) => !isBase(r));
     const sel = (s: string) => scopeSelector(s, scope);
-    const containerRules = contextual.some((r) => r.media && widthOnly(r.media));
+    const isRootOnly = (s: string) => splitTop(s, ",").every((p) => p.trim() === ":root");
+    const containerContextual = contextual.filter((r) => !isRootOnly(r.selector) && r.media && widthOnly(r.media));
+    const mediaContextual = contextual.filter((r) => isRootOnly(r.selector) || !r.media || !widthOnly(r.media));
+    const containerRules = containerContextual.length > 0;
+    const containerTail = flatCss(containerContextual, { selector: sel, media: (q: string) => `@container weft-artboard ${widthOnly(q)}` });
+    const mediaTail = flatCss(mediaContextual, { selector: sel, media: (q: string) => `@media ${q}` });
     return {
       head: [
         vars.length ? `${scope} {\n${vars.map(([k, v]) => `  ${k}: ${v};`).join("\n")}\n}` : "",
-        containerRules ? `${scope} > [data-node-id] { container: weft-artboard / inline-size; }` : "",
+        containerRules ? `${scope} > [data-node-id]:not([data-intrinsic-width]) { container: weft-artboard / inline-size; }` : "",
         flatCss(rules.filter(isBase), { selector: sel }),
       ].filter(Boolean).join("\n\n"),
-      tail: flatCss(contextual, { selector: sel, media: (q: string) => (widthOnly(q) ? `@container weft-artboard ${widthOnly(q)}` : `@media ${q}`) }),
+      tail: [containerTail, mediaTail].filter(Boolean).join("\n\n"),
     };
   }
 

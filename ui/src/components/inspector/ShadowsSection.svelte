@@ -77,6 +77,7 @@
     commitMerged(merged.map((m, j) => (j === mergedIdx ? { item: m.item, hidden: !m.hidden } : { item: m.item, hidden: m.hidden })));
 
   function setLength(mergedIdx: number, k: "x" | "y" | "blur" | "spread", el: HTMLInputElement) {
+    if (weft.h.isCancelling(el)) return;
     const v = lengthCss(el.value);
     if (v == null || (NON_NEGATIVE.has(k) && v.startsWith("-"))) {
       weft.toast(`“${el.value.trim()}” isn't a valid ${k === "x" || k === "y" ? k.toUpperCase() : k}`, { ms: 3000 });

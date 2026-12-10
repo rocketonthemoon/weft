@@ -3,7 +3,7 @@
   // save selected canvas vectors to the Illustration Store, or insert stored artworks.
   import { onMount } from "svelte";
   import { ed } from "../editor/state.ts";
-  import { api, toast } from "../editor/core.ts";
+  import { api, SVG_TAGS, toast, VOID_TAGS } from "../editor/core.ts";
   import {
     canSaveIllustrationSelection,
     fetchIllustrationsCatalog,
@@ -52,8 +52,13 @@
     if (!S) return;
     let parentId = "";
     if (ed.sel && S.nodes[ed.sel]) {
-      const n = S.nodes[ed.sel];
-      parentId = n.tag === "img" || n.tag === "svg" ? (n.parentId || S.rootId) : n.id;
+      let cur = S.nodes[ed.sel];
+      while (cur && (SVG_TAGS.has(cur.tag) || VOID_TAGS.has(cur.tag)) && cur.parentId) {
+        const parent = S.nodes[cur.parentId];
+        if (!parent) break;
+        cur = parent;
+      }
+      parentId = cur ? (SVG_TAGS.has(cur.tag) || VOID_TAGS.has(cur.tag) ? S.rootId : cur.id) : S.rootId;
     } else {
       parentId = S.nodes[S.rootId]?.children?.[0] || S.rootId;
     }
