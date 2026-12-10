@@ -291,6 +291,81 @@ func TestAgentIdentityPersistsAcrossProjectSwitch(t *testing.T) {
 	}
 }
 
+// A stateless client (e.g. Antigravity calling tools/call directly without initialize or Mcp-Session-Id)
+// carries its identity in params._meta["io.modelcontextprotocol/clientInfo"] or vendor _meta keys.
+func TestStatelessMetaClientIdentity(t *testing.T) {
+	a, ts := setupTestServer(t)
+
+	postMCP := func(payload map[string]any, headers map[string]string) string {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("POST /mcp -> %d: %s", res.StatusCode, body)
+		}
+		return string(body)
+	}
+
+	// 1) Direct tools/call with generic UA, no Mcp-Session-Id, no prior initialize, using io.modelcontextprotocol/clientInfo in _meta.
+	postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      71,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"_meta": map[string]any{
+				"io.modelcontextprotocol/clientInfo": map[string]any{"name": "antigravity-client", "version": "v1.0.0"},
+				"antigravity.google/conversation_id": "conv-1",
+			},
+			"name":      "create_artboard",
+			"arguments": map[string]any{"name": "Meta Home", "width": 390, "height": 844},
+		},
+	}, map[string]string{"User-Agent": "Go-http-client/1.1"})
+
+	sess := a.Active().Presence.AgentByKey("Go-http-client/1.1")
+	if sess == nil || sess.Name != "Antigravity" {
+		t.Fatalf("expected Antigravity from _meta clientInfo, got %+v", sess)
+	}
+	code, actOut, _ := doJSONReq(t, "GET", ts.URL+"/api/activity", nil)
+	if code != 200 {
+		t.Fatalf("GET /api/activity -> %d", code)
+	}
+	sessionsRaw, _ := actOut["sessions"].([]any)
+	if len(sessionsRaw) == 0 || sessionsRaw[0].(map[string]any)["agentName"] != "Antigravity" {
+		t.Fatalf("expected activity session agentName Antigravity, got %v", sessionsRaw)
+	}
+
+	// 2) Fallback to vendor _meta key prefix when clientInfo is generic "Agent" (second concurrent Antigravity session).
+	postMCP(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      72,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"_meta": map[string]any{
+				"io.modelcontextprotocol/clientInfo": map[string]any{"name": "Agent"},
+				"antigravity.google/conversation_id": "conv-2",
+			},
+			"name":      "get_basic_info",
+			"arguments": map[string]any{},
+		},
+	}, map[string]string{"User-Agent": "Go-http-client/1.1", "Mcp-Session-Id": "sess-vendor-meta"})
+
+	sessVendor := a.Active().Presence.AgentByKey("sess-vendor-meta")
+	if sessVendor == nil || sessVendor.Name != "Antigravity 2" {
+		t.Fatalf("expected Antigravity 2 from vendor _meta key fallback, got %+v", sessVendor)
+	}
+}
+
 // A project a window shows stays open however idle, and however many others are opened.
 func TestShownProjectsStayOpen(t *testing.T) {
 	a, ts := setupTestServer(t)

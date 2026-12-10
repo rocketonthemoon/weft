@@ -1271,10 +1271,10 @@
   .type-pill {
     font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
     padding: 1px 6px; border-radius: 6px; background: var(--fill-2); color: var(--text-3);
-    flex-shrink: 1; min-width: 0; max-width: 78px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex-shrink: 0; white-space: nowrap;
   }
   .type-pill.ab { background: var(--accent-fill); color: var(--accent-text); }
-  .right-title { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .right-title { min-width: 0; flex: 0 1 auto; font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .right-acts { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
   .right-acts .icon-btn { width: 26px; height: 26px; color: var(--text-3); }
   .right-acts .del-act { color: var(--danger); }

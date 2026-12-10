@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,16 +22,62 @@ import (
 	"github.com/rocketonthemoon/weft/internal/types"
 )
 
+type rpcClientInfo struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+}
+
 type rpcEnvelope struct {
 	Method string `json:"method"`
 	Params struct {
 		Name       string         `json:"name"`
 		Arguments  map[string]any `json:"arguments"`
-		ClientInfo struct {
-			Name  string `json:"name"`
-			Title string `json:"title"`
-		} `json:"clientInfo"`
+		ClientInfo rpcClientInfo  `json:"clientInfo"`
+		Meta       map[string]any `json:"_meta"`
 	} `json:"params"`
+}
+
+func firstSpecificClientName(candidates ...string) string {
+	for _, c := range candidates {
+		trimmed := strings.TrimSpace(c)
+		if trimmed != "" && !strings.EqualFold(trimmed, "agent") {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func clientNameFromMeta(meta map[string]any) string {
+	if len(meta) == 0 {
+		return ""
+	}
+	for _, k := range []string{"io.modelcontextprotocol/clientInfo", "clientInfo"} {
+		if raw, ok := meta[k].(map[string]any); ok {
+			name, _ := raw["name"].(string)
+			title, _ := raw["title"].(string)
+			if specific := firstSpecificClientName(name, title); specific != "" {
+				return specific
+			}
+		}
+	}
+	for _, k := range []string{"clientName", "agentName", "clientTitle"} {
+		if s, ok := meta[k].(string); ok {
+			if specific := firstSpecificClientName(s); specific != "" {
+				return specific
+			}
+		}
+	}
+	keys := make([]string, 0, len(meta))
+	for k := range meta {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if inferred := presence.InferAgentName(k); inferred != "" {
+			return inferred
+		}
+	}
+	return ""
 }
 
 func randomUUID() string {
@@ -353,6 +400,7 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		var (
 			initClientName  string
 			initClientTitle string
+			metaClientName  string
 			hasInit         bool
 			tool            string
 			toolArgs        map[string]any
@@ -363,6 +411,12 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 				hasInit = true
 				initClientName = m.Params.ClientInfo.Name
 				initClientTitle = m.Params.ClientInfo.Title
+			} else if initClientName == "" && initClientTitle == "" {
+				initClientName = m.Params.ClientInfo.Name
+				initClientTitle = m.Params.ClientInfo.Title
+			}
+			if metaClientName == "" {
+				metaClientName = clientNameFromMeta(m.Params.Meta)
 			}
 			if m.Method == "tools/call" && tool == "" {
 				tool = m.Params.Name
@@ -385,7 +439,7 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 			UserAgent:      r.Header.Get("User-Agent"),
 		}
 
-		explicitName := firstNonEmpty(initClientName, initClientTitle, headers.WeftClientName)
+		explicitName := firstSpecificClientName(initClientName, initClientTitle, metaClientName, headers.WeftClientName)
 		sessionKeyArg := issuedKey
 		if weftClient == "" {
 			if mcpSessionID != "" {

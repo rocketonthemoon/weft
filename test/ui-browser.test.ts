@@ -1447,11 +1447,13 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   const botAb = await call("create_artboard", { name: "Bottom Screen Directly Below", width: 800, height: 500, x: 0, y: 560 });
   await call("write_html", {
     parentId: topAb.id,
-    html: `<div data-name="Class Flex" class="flex-card"><span style="letter-spacing:-0.03em">Hello</span></div>`,
+    html: `<div data-name="Class Flex" class="flex-card"><span style="letter-spacing:-0.03em">Hello</span></div><aside data-name="Very Long Sidebar Navigation Aside Title That Should Ellipsize" style="width:200px">Side</aside><footer data-name="Very Long Global Footer Bar Title That Should Ellipsize" style="width:200px">Foot</footer>`,
   });
   const s = await (await fetch(`${srv.baseUrl}/api/state`)).json();
   const cardId = Object.values<any>(s.nodes).find((n) => n.name === "Class Flex")?.id;
-  assert.ok(cardId, "Class Flex layer exists");
+  const asideId = Object.values<any>(s.nodes).find((n) => n.tag === "aside")?.id;
+  const footerId = Object.values<any>(s.nodes).find((n) => n.tag === "footer")?.id;
+  assert.ok(cardId && asideId && footerId, "Class Flex, aside, and footer layers exist");
 
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await cdp.send("Page.navigate", { url: srv.baseUrl });
@@ -1510,7 +1512,19 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   assert.equal(sheetCheck.sameBotSheet, true, "untouched sibling artboard stylesheet element stays intact");
   assert.equal(sheetCheck.topHasBlock, true, "edited artboard stylesheet reflects display: block");
 
-  // 6. Narrow viewport 768x700: #top-tools folds cleanly with zero overflow, #layer-filter-kbd hidden, #live-text does not collide
+  // 6. Narrow viewport 768x700: #top-tools folds cleanly with zero overflow, #layer-filter-kbd hidden, #live-text does not collide, .type-pill never truncates
+  for (const [id, wantPill] of [[topAb.id, "AB"], [asideId, "ASIDE"], [footerId, "FOOTER"]]) {
+    await cdp.evalJs(`select(${JSON.stringify(id)})`);
+    await waitFor(`document.querySelector('#right-head .type-pill')?.textContent === ${JSON.stringify(wantPill)}`, `right-head pill ${wantPill}`);
+    const headPill = await cdp.evalJs(`(() => {
+      const p = document.querySelector("#right-head .type-pill");
+      const t = document.querySelector("#right-head .right-title");
+      return { text: p?.textContent, pillClipped: p ? p.scrollWidth > p.clientWidth : true, titleClipped: t ? t.scrollWidth > t.clientWidth : false };
+    })()`);
+    assert.equal(headPill.text, wantPill);
+    assert.equal(headPill.pillClipped, false, `.type-pill ${wantPill} never truncates when name is long`);
+    assert.equal(headPill.titleClipped, true, `.right-title ellipsizes instead of crushing .type-pill ${wantPill}`);
+  }
   await cdp.evalJs(`select(${JSON.stringify(topAb.id)})`);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 768, height: 700, deviceScaleFactor: 1, mobile: false });
   await sleep(150);
