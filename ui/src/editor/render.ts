@@ -674,17 +674,25 @@ export function updateOverlay() {
     }
   }
   const labelByAb = new Map(labels.map((l) => [l.id, l]));
-  // A dot strip above each artboard an agent is working in. No box over the artboard itself: the agent's cursor
-  // shows where it is, and new layers draw their own outline before they fade in.
+  // A dot strip above the top-right corner of each artboard an agent is working in. No box over the artboard
+  // itself: the agent's cursor shows where it is, and new layers draw their own outline before they fade in.
   const dots: OverlayDotStrip[] = [];
   for (const ab of abItems) {
     const color = activeAbColors.get(ab.id);
     if (!color || ab.r.w < 38) continue;
     const lbl = labelByAb.get(ab.id);
     const scale = Number(Math.max(0.32, Math.min(1, ed.view.z, (ab.r.w - 4) / 101)).toFixed(3));
-    const yOffset = lbl?.occluded ? 8 + 10 * scale : 27 + 10 * scale;
+    const dotW = 101 * scale;
+    const collidesWithLabel = !lbl?.occluded && ab.r.w - dotW < 220;
+    const yOffset = collidesWithLabel ? 27 + 10 * scale : 8 + 10 * scale;
     const rawY = Math.round(ab.r.y - yOffset);
-    dots.push({ id: ab.id, x: Math.round(ab.r.x), y: rawY < 4 && ab.r.y + ab.r.h > 20 ? 4 : rawY, scale, color });
+    dots.push({
+      id: ab.id,
+      x: Math.round(ab.r.x + ab.r.w - dotW),
+      y: rawY < 4 && ab.r.y + ab.r.h > 20 ? 4 : rawY,
+      scale,
+      color,
+    });
   }
   const boxes: OverlayBox[] = [];
   const shimmers: OverlayShimmer[] = [];
