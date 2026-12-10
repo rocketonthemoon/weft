@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/rocketonthemoon/weft/desktop/nativerender"
@@ -393,6 +394,47 @@ func startupWorkspace(s DesktopSettings) string {
 		return def
 	}
 	return defaultWorkspaceLocation()
+}
+
+const desktopSingleInstanceID = "com.rocketonthemoon.weft.desktop"
+
+// SecondInstance restores and focuses the running window when another desktop instance is launched.
+func (d *DesktopApp) SecondInstance(_ options.SecondInstanceData) {
+	d.mu.Lock()
+	ctx := d.ctx
+	d.mu.Unlock()
+	if ctx == nil {
+		return
+	}
+	runtime.WindowUnminimise(ctx)
+	runtime.Show(ctx)
+	runtime.WindowSetAlwaysOnTop(ctx, true)
+	runtime.WindowSetAlwaysOnTop(ctx, false)
+}
+
+func desktopInstanceLockDir() string {
+	return filepath.Join(filepath.Dir(defaultSettingsPath()), "desktop-instance")
+}
+
+// acquireDesktopInstanceLock takes an OS-level lock so a secondary desktop process can forward
+// focus to the existing window via Wails SingleInstanceLock without initializing a second backend.
+func acquireDesktopInstanceLock(dir string) (*wslock.Lock, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, false
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("[weft-desktop] instance lock dir: %v", err)
+		return nil, false
+	}
+	lock, err := wslock.Acquire(dir)
+	if errors.Is(err, wslock.ErrLocked) {
+		return nil, true
+	}
+	if err != nil {
+		log.Printf("[weft-desktop] instance lock: %v", err)
+		return nil, false
+	}
+	return lock, false
 }
 
 // Startup is called by Wails once the desktop runtime context is ready.
