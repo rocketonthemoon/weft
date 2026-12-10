@@ -25,7 +25,7 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 	}
 
 	registerTool(srv, "illustration_create",
-		`Create (or replace) a clean website-ready vector SVG illustration in the Illustration Store (supports monochrome 'editorial-ink' or colored 'editorial-color'/'spot-vector'/'hero-vector', raw svgMarkup, or pixel-tracing from traceImagePath/traceImageData with traceMode 'mono' | 'color'). Pass insert: true (with optional parentId / maxWidth) to create and insert onto an artboard in one call. Omits previewSvg by default (returns width, height, svgBytes); pass includeSvg: true if you need the full SVG XML.`,
+		`Create (or replace) a clean website-ready vector SVG artwork in the Vector Store (supports monochrome 'editorial-ink' or colored 'editorial-color'/'spot-vector'/'hero-vector', raw svgMarkup, or pixel-tracing from traceImagePath/traceImageData with traceMode 'mono' | 'color'). Pass insert: true (with optional parentId / maxWidth) to create and insert onto an artboard in one call. Omits previewSvg by default (returns width, height, svgBytes); pass includeSvg: true if you need the full SVG XML.`,
 		objSchema(map[string]any{
 			"preset":          enumProp([]string{"editorial-color", "editorial-ink", "spot-vector", "hero-vector"}, "Vector illustration preset when spec/svgMarkup/trace options are omitted (default editorial-color)"),
 			"name":            strProp("Illustration title"),
@@ -236,12 +236,12 @@ func registerIllustrationTools(srv *sdkmcp.Server, a *app.App) {
 	}
 
 	registerTool(srv, "illustrations",
-		`Manage, inspect, validate, patch, compile, and insert artworks in the workspace Illustration Store. action: "list" (default when no target args), "get" (default when illustrationId/mode given), "patch" (default when ops given — omits compiledSvg unless includeSvg: true), "validate" (default when spec given), "compile" (default when include given), or "insert" (default when parentId/maxWidth/insert given).`,
+		`Manage, inspect, validate, patch, compile, and insert artworks in the workspace Vector Store. action: "list" (default when no target args), "get" (default when illustrationId/mode given), "patch" (default when ops given — omits compiledSvg unless includeSvg: true), "validate" (default when spec given), "compile" (default when include given), or "insert" (default when parentId/maxWidth/insert given).`,
 		objSchema(map[string]any{
 			"action":         enumProp([]string{"list", "get", "patch", "validate", "compile", "insert"}, `Action: list | get | patch | validate | compile | insert`),
 			"query":          strProp("list: optional case-insensitive name/tag filter"),
 			"tag":            strProp("list: optional exact tag filter"),
-			"illustrationId": strProp("get/patch/compile/insert: illustration ID in the Illustration Store"),
+			"illustrationId": strProp("get/patch/compile/insert: vector ID in the Vector Store"),
 			"mode":           enumProp([]string{"artwork", "value", "structure"}, "get: optional preview SVG mode to return"),
 			"baseRev":        intProp(intPtr(1), nil, "patch: optional expected spec revision for optimistic concurrency"),
 			"strict":         boolProp("patch: roll back atomically if compositional invariants fail (default true)"),
