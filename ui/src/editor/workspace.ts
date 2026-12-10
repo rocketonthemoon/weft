@@ -128,7 +128,7 @@ export function openSettings(open = !(ed.settingsOpen && ed.settingsActive), sec
       ed.designSystemActive = true;
       const dsEl = document.getElementById("design-system-view");
       if (dsEl) dsEl.hidden = false;
-    } else if (settingsReturnTo === "home" || !ed.S) {
+    } else if (settingsReturnTo === "home" || !ed.S || !ed.shownProject) {
       dashEl.hidden = false;
       renderDashboard();
     }

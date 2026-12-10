@@ -165,8 +165,9 @@ export function pruneTabs() {
   const before = openIds.length;
   ids = openIds.filter((id) => live.has(id));
   if (ids.length !== before) save();
-  // The shown project may have arrived before the list said whether it's a placeholder.
-  if (shown && live.has(shown) && !ids.includes(shown)) { ids.push(shown); save(); }
+  // The shown project may have arrived before the list said whether it's a placeholder;
+  // only restore it automatically when a canvas is actually being shown (never after closing the last tab onto Home).
+  if (canvasVisible && shown && live.has(shown) && !ids.includes(shown)) { ids.push(shown); save(); }
   notifyTabs();
   // Deleted (in another window, or by an agent) while this window showed it.
   if (!isDesktop() && shown && !all.has(shown)) {
@@ -351,7 +352,11 @@ export async function closeTab(id: string) {
     if (deleteTemp) void api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
   } else {
     if (deleteTemp) await api("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined, { onError: () => true });
-    goHome();
+    setShown("");
+    if (designSystemReturnTo === "project") designSystemReturnTo = "home";
+    onDesignSystemClosed("home");
+    if (wasActive || onCanvas()) goHome();
+    else { pruneTabs(); notifyTabs(); }
   }
 }
 
