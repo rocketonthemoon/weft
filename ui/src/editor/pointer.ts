@@ -16,6 +16,7 @@ import {
   updateVectorEditHover,
 } from "./vector/edit.ts";
 import { closeCommentThread, openNewComment } from "./comments.ts";
+import { tryCapturePointer } from "./vector/canvas-utils.ts";
 
 let lastPtr: { x: number, y: number } | null = null;
 
@@ -51,7 +52,8 @@ function startMarquee(e: PointerEvent, scopeId: string | null, clickTarget: stri
   const box = $("#marquee");
   let rect: { x: number, y: number, w: number, h: number } | null = null;
   let frame = 0;
-  stage.setPointerCapture(e.pointerId);
+  const ac = new AbortController();
+  tryCapturePointer(stage, e.pointerId);
   const covered = () => {
     const S = ed.S;
     if (!rect || !S) return [];
@@ -65,7 +67,14 @@ function startMarquee(e: PointerEvent, scopeId: string | null, clickTarget: stri
       return b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y;
     });
   };
+  const cancel = () => {
+    ac.abort();
+    cancelAnimationFrame(frame);
+    placeBox(box, null);
+    if (rect) render();
+  };
   const move = (m: PointerEvent) => {
+    if (m.buttons === 0) return up();
     const bx = m.clientX - s.left, by = m.clientY - s.top;
     if (!rect && Math.abs(bx - a.x) < 4 && Math.abs(by - a.y) < 4) return; // still a click
     rect = { x: Math.min(a.x, bx), y: Math.min(a.y, by), w: Math.abs(bx - a.x), h: Math.abs(by - a.y) };
@@ -73,17 +82,20 @@ function startMarquee(e: PointerEvent, scopeId: string | null, clickTarget: stri
     frame = requestAnimationFrame(() => { frame = 0; placeBox(box, rect); previewSelection([...base, ...covered()]); });
   };
   const up = () => {
-    stage.removeEventListener("pointermove", move);
-    stage.removeEventListener("pointerup", up);
-    stage.removeEventListener("pointercancel", up);
+    ac.abort();
     cancelAnimationFrame(frame);
     placeBox(box, null);
-    if (!rect) { if (!additive) select(clickTarget); return; }
+    if (!rect) {
+      if (additive && clickTarget) toggleSelected(clickTarget);
+      else if (!additive) select(clickTarget);
+      return;
+    }
     selectMany([...base, ...covered()]);
   };
-  stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerup", up);
-  stage.addEventListener("pointercancel", up);
+  stage.addEventListener("pointermove", move, { signal: ac.signal });
+  stage.addEventListener("pointerup", up, { signal: ac.signal });
+  stage.addEventListener("pointercancel", cancel, { signal: ac.signal });
+  window.addEventListener("blur", cancel, { signal: ac.signal });
 }
 
 // Pressing an artboard label (../components/canvas/ArtboardLabels.svelte) selects the artboard, or pans with the
@@ -144,17 +156,17 @@ export function setup() {
     const deepest = hit?.dataset.nodeId ?? null;
     const mod = e.ctrlKey || e.metaKey;
     const target = deepest ? (mod ? deepest : pickTarget(deepest)) : null;
+    const artboardBackground = hit && e.target === hit && isArtboard(hit.dataset.nodeId) && !hit.classList.contains("is-selected");
+    if (!hit || artboardBackground) { e.preventDefault(); return startMarquee(e, hit ? hit.dataset.nodeId ?? null : null, target); }
     if (target && e.shiftKey) { e.preventDefault(); return toggleSelected(target); }
     if (target && mod) { select(target); return; }
     // Pressing a layer that's part of a multi-selection keeps it, so dragging moves all of them.
     if (target && ed.multi.includes(target)) return;
-    const artboardBackground = hit && e.target === hit && isArtboard(hit.dataset.nodeId) && !hit.classList.contains("is-selected");
-    if (!hit || artboardBackground) { e.preventDefault(); return startMarquee(e, hit ? hit.dataset.nodeId ?? null : null, target); }
     select(target);
   });
 
   stage.addEventListener("dblclick", (e) => {
-    if (closestTo(e, "#stage-hud, #stage-pill, #collapsed-ui, #collapsed-page-menu")) return;
+    if (closestTo(e, "#stage-hud, #stage-pill, #collapsed-ui, #collapsed-page-menu, #show-ui, .ab-label, #comment-thread, #comment-pins")) return;
     if (ed.tool === "pen") { e.preventDefault(); void handlePenDblClick(render); return; }
     if (ed.vectorEdit) {
       if (handleVectorEditDblClick(e)) { e.preventDefault(); }

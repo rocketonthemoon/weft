@@ -1,8 +1,9 @@
 // View: pan and zoom (wheel, zoom menu, fit to selection or page), and the Hand tool / Space panning.
 import { ed } from "./state.ts";
-import { elOf, selectedIds, stage, toast, world } from "./core.ts";
+import { closestTo, elOf, selectedIds, stage, toast, world } from "./core.ts";
 import { applyView } from "./render.ts";
 import { setFollowAgent } from "./comments.ts";
+import { tryCapturePointer } from "./vector/canvas-utils.ts";
 
 export type Bounds = { x: number, y: number, w: number, h: number };
 
@@ -69,24 +70,32 @@ export function zoomCmd(mode: string) {
 
 export function startPan(e: PointerEvent) {
   if (ed.followAgent) setFollowAgent(false, true);
-  stage.setPointerCapture(e.pointerId);
+  const ac = new AbortController();
+  tryCapturePointer(stage, e.pointerId);
   stage.classList.add("panning");
   let lx = e.clientX, ly = e.clientY;
-  const move = (m: PointerEvent) => { ed.view.x += m.clientX - lx; ed.view.y += m.clientY - ly; lx = m.clientX; ly = m.clientY; applyView(true); };
   const up = () => {
+    ac.abort();
     stage.classList.remove("panning");
-    stage.removeEventListener("pointermove", move);
-    stage.removeEventListener("pointerup", up);
-    stage.removeEventListener("pointercancel", up);
   };
-  stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerup", up);
-  stage.addEventListener("pointercancel", up);
+  const move = (m: PointerEvent) => {
+    if (m.buttons === 0) return up();
+    ed.view.x += m.clientX - lx;
+    ed.view.y += m.clientY - ly;
+    lx = m.clientX;
+    ly = m.clientY;
+    applyView(true);
+  };
+  stage.addEventListener("pointermove", move, { signal: ac.signal });
+  stage.addEventListener("pointerup", up, { signal: ac.signal });
+  stage.addEventListener("pointercancel", up, { signal: ac.signal });
+  window.addEventListener("blur", up, { signal: ac.signal });
 }
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
   stage.addEventListener("wheel", (e) => {
+    if (closestTo(e, "#comment-thread, #collapsed-page-menu")) return;
     e.preventDefault();
     const r = stage.getBoundingClientRect();
     if (ed.followAgent) setFollowAgent(false, true);

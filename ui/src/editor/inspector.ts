@@ -635,6 +635,7 @@ export function inspectorChange(e: Event) {
         return;
       }
     }
+    ed.moveEpoch += 1;
     patchStyles(sel, styles);
     return;
   }
@@ -671,6 +672,7 @@ export function inspectorChange(e: Event) {
     const styles: Record<string, unknown> = { [key]: value };
     if (key === "position" && value === "absolute") Object.assign(styles, positionInParent(sel));
     if (key === "position" && value !== "absolute") Object.assign(styles, { left: null, top: null });
+    ed.moveEpoch += 1;
     patchStyles(sel, styles);
   } else if (t.dataset.field) {
     patch(sel, { [t.dataset.field]: t.value });

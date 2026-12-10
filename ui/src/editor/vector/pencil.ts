@@ -13,6 +13,7 @@ import {
   findDrawParent,
   parentToStage,
   svgEl,
+  tryCapturePointer,
   vectorOverlaySvg,
 } from "./canvas-utils.ts";
 import type { Vec2 } from "./types.ts";
@@ -82,8 +83,9 @@ export function startPencilDraw(
 
   const samples: StrokeSample[] = [toSample(e)];
   let raf = 0;
+  const ac = new AbortController();
 
-  stage.setPointerCapture(e.pointerId);
+  tryCapturePointer(stage, e.pointerId);
 
   const pushSample = (ev: { clientX: number; clientY: number; pressure?: number; timeStamp?: number; pointerType?: string }) => {
     const pt = toSample(ev);
@@ -94,6 +96,7 @@ export function startPencilDraw(
   };
 
   const move = (m: PointerEvent) => {
+    if (m.buttons === 0) return cancel();
     const coalesced = typeof m.getCoalescedEvents === "function" ? m.getCoalescedEvents() : [];
     if (coalesced.length) {
       for (const ce of coalesced) pushSample(ce);
@@ -110,9 +113,7 @@ export function startPencilDraw(
 
   const cleanup = () => {
     cancelAnimationFrame(raf);
-    stage.removeEventListener("pointermove", move);
-    stage.removeEventListener("pointerup", up);
-    stage.removeEventListener("pointercancel", cancel);
+    ac.abort();
     try {
       if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
     } catch {}
@@ -176,7 +177,8 @@ export function startPencilDraw(
     }
   };
 
-  stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerup", up);
-  stage.addEventListener("pointercancel", cancel);
+  stage.addEventListener("pointermove", move, { signal: ac.signal });
+  stage.addEventListener("pointerup", up, { signal: ac.signal });
+  stage.addEventListener("pointercancel", cancel, { signal: ac.signal });
+  window.addEventListener("blur", cancel, { signal: ac.signal });
 }

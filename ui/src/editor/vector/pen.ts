@@ -14,6 +14,7 @@ import {
   parentToStage,
   snapCanvasCoord,
   svgEl,
+  tryCapturePointer,
   vectorOverlaySvg,
 } from "./canvas-utils.ts";
 import type { AnchorPoint, Vec2 } from "./types.ts";
@@ -281,12 +282,14 @@ export function handlePenPointerDown(e: PointerEvent, renderCanvas: () => void) 
   }
   renderPenOverlay();
 
-  stage.setPointerCapture(e.pointerId);
+  const ac = new AbortController();
+  tryCapturePointer(stage, e.pointerId);
   const origP0In = { dx: s.points[0].inDx, dy: s.points[0].inDy };
   const origP0Out = { dx: s.points[0].outDx, dy: s.points[0].outDy };
 
   const move = (m: PointerEvent) => {
     if (!session || session !== s) return;
+    if (m.buttons === 0) return cancel();
     const draggedEnough = Math.hypot(m.clientX - s.dragStartStage.x, m.clientY - s.dragStartStage.y) >= 3.5;
     if (!draggedEnough) return;
     const cur = clientToParent(m.clientX, m.clientY, s.parentId);
@@ -325,9 +328,7 @@ export function handlePenPointerDown(e: PointerEvent, renderCanvas: () => void) 
   };
 
   const cleanup = () => {
-    stage.removeEventListener("pointermove", move);
-    stage.removeEventListener("pointerup", up);
-    stage.removeEventListener("pointercancel", cancel);
+    ac.abort();
     try {
       if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
     } catch {}
@@ -360,8 +361,9 @@ export function handlePenPointerDown(e: PointerEvent, renderCanvas: () => void) 
     renderPenOverlay();
   };
 
-  stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerup", up);
-  stage.addEventListener("pointercancel", cancel);
+  stage.addEventListener("pointermove", move, { signal: ac.signal });
+  stage.addEventListener("pointerup", up, { signal: ac.signal });
+  stage.addEventListener("pointercancel", cancel, { signal: ac.signal });
+  window.addEventListener("blur", cancel, { signal: ac.signal });
 }
 

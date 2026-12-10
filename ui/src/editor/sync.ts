@@ -10,7 +10,7 @@ import { $, cancelAppLoading, closestTo, GENERIC_FONTS, hideToast, nodeOnPage, p
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, markStale, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { applyShaderPreset, classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, projectColorContext, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
-import { clearVectorOverlay } from "./vector/canvas-utils.ts";
+import { clearVectorOverlay, restoreVectorEditDom } from "./vector/canvas-utils.ts";
 import { cancelPenSession, isPenActive } from "./vector/pen.ts";
 import { insertPresetVectorOntoCanvas, promptTraceImageToCanvas, saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
@@ -72,15 +72,13 @@ function applyState(source: string, state: import("./state.ts").Doc) {
     // End active text/vector/pen sessions before swapping ed.S so old-page edits don't freeze render() or patch the wrong project.
     if (ed.editingId) finishEdit(prevProject === state.id);
     if (ed.vectorEdit) {
-      const veEl = elOf(ed.vectorEdit.shapeId);
-      const svgEl = elOf(ed.vectorEdit.svgId);
-      if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
-      if (svgEl) { svgEl.style.overflow = ""; markStale(svgEl); }
+      restoreVectorEditDom(ed.vectorEdit, markStale);
       ed.vectorEdit = null;
       clearVectorOverlay();
     }
     if (isPenActive()) cancelPenSession();
   }
+  if (source !== "editor") ed.moveEpoch += 1;
   if (source === "mcp" && prevS && prevS.id === state.id && prevS.rootId === state.rootId) {
     const pageSet = new Set(state.pages || []);
     const freshIds: string[] = [];
@@ -326,21 +324,22 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       }
       break;
     }
-    case "focus": {
-      const { ids, zoom }: { ids?: string[], zoom?: boolean } = data || {};
-      if (!ed.S) return;
-      if (!ids || !ids.length) { ed.pendingSel = null; ed.sel = null; render(); return; }
-      const id = ids[0];
-      if (!id || !ed.S.nodes[id]) return;
-      ed.pendingSel = id;
-      render();
-      if (zoom) {
-        const els = ids.flatMap((nid) => { const el = elOf(nid); return el ? [el] : []; });
-        requestAnimationFrame(() => fitTo(worldBounds(els), 2));
-      }
-      toast("Agent selected a layer");
+    case "focus":
+      serially(() => {
+        if (gen !== syncGen || !ed.S) return;
+        const { ids, zoom }: { ids?: string[], zoom?: boolean } = data || {};
+        if (!ids || !ids.length) { ed.pendingSel = null; ed.sel = null; render(); return; }
+        const id = ids[0];
+        if (!id || !ed.S.nodes[id]) return;
+        ed.pendingSel = id;
+        render();
+        if (zoom) {
+          const els = ids.flatMap((nid) => { const el = elOf(nid); return el ? [el] : []; });
+          requestAnimationFrame(() => fitTo(worldBounds(els), 2));
+        }
+        toast("Agent selected a layer");
+      });
       break;
-    }
     case "illustrations": {
       if (data && typeof data === "object" && (data as { source?: string }).source === "agent") {
         const d = data as { id?: string; name?: string; agentName?: string };

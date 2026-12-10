@@ -3851,6 +3851,83 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "design_docs", { action: "delete", id: docB.id });
     void boxId;
   });
+
+  await t.test("PR 3: NW clamp past 1px, Shift+marquee in unselected artboard, wheel isolation, Snap 8px min clamp, moveEpoch nudge & vectorExit", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "PR3 Frame", x: 3800, y: 260, width: 420, height: 320 });
+    const created = await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: `<div data-name="Box1" style="position:absolute;left:100px;top:100px;width:60px;height:60px;background:#3b82f6"></div><div data-name="Box2" style="position:absolute;left:220px;top:100px;width:60px;height:60px;background:#22c55e"></div><svg width="64" height="64" viewBox="0 0 64 64"><rect x="8" y="8" width="48" height="48" fill="#f97316"/></svg>`,
+    });
+    const [box1Id, box2Id, svgId] = [created.created[0].id, created.created[1].id, created.created[2].id];
+    const shapeId = (await nodes()).find((n) => n.parentId === svgId)?.id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${svgId}"]'))`), "PR 3 layers rendered");
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+
+    // 1. Left/top (NW) resize clamped past 1px keeps right (160) & bottom (160) opposite edges anchored.
+    await pick(box1Id);
+    const b1r = await nodeRect(box1Id);
+    await ui.drag(b1r.x - 4, b1r.y - 4, b1r.x + b1r.w + 40, b1r.y + b1r.h + 40);
+    await waitFor(async () => (await nodeBy((n) => n.id === box1Id)).styles.width === "1px", "NW resize clamped to 1px");
+    const b1After = await nodeBy((n) => n.id === box1Id);
+    assert.equal(parseFloat(b1After.styles.left) + parseFloat(b1After.styles.width), 160, "right edge anchored at 160");
+    assert.equal(parseFloat(b1After.styles.top) + parseFloat(b1After.styles.height), 160, "bottom edge anchored at 160");
+    await mcp(B, "update_styles", { updates: [{ nodeIds: [box1Id], styles: { left: 100, top: 100, width: 60, height: 60 } }] });
+    await waitFor(async () => (await nodeBy((n) => n.id === box1Id)).styles.width === "60px", "Box1 restored");
+
+    // 2. Nudge -> Inspector X change -> immediate ArrowRight uses updated X (moveEpoch bump).
+    await pick(box1Id);
+    await ui.key("ArrowRight");
+    await waitFor(async () => (await nodeBy((n) => n.id === box1Id)).styles.left === "101px", "nudged to 101");
+    await ui.evalJs(`(() => {
+      const inp = document.querySelector('#inspector [data-style="left"]');
+      inp.value = "140";
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(async () => (await nodeBy((n) => n.id === box1Id)).styles.left === "140px", "inspector moved to 140");
+    await ui.key("ArrowRight");
+    await waitFor(async () => (await nodeBy((n) => n.id === box1Id)).styles.left === "141px", "nudge after inspector uses new moveEpoch (141px)");
+
+    // 3. Shift+marquee inside unselected artboard background keeps Box1 and adds Box2.
+    await pick(box1Id);
+    const abR = await nodeRect(ab.id);
+    const b2R = await nodeRect(box2Id);
+    await ui.move(abR.x + abR.w - 10, abR.y + abR.h - 10);
+    await ui.send("Input.dispatchMouseEvent", { type: "mousePressed", x: abR.x + abR.w - 10, y: abR.y + abR.h - 10, button: "left", clickCount: 1, modifiers: 8 });
+    await ui.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: b2R.cx, y: b2R.cy, buttons: 1, modifiers: 8 });
+    await ui.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: b2R.cx, y: b2R.cy, button: "left", clickCount: 1, modifiers: 8 });
+    await waitFor(() => ui.evalJs(`(() => { const ids = weft.selectedIds(); return ids.includes(${JSON.stringify(box1Id)}) && ids.includes(${JSON.stringify(box2Id)}); })()`), "Shift+marquee added Box2 to selection");
+
+    // 4. Snap 8px narrow draw clamps to >= 8px instead of 0px.
+    await ui.key("g", 8);
+    await ui.key("r");
+    const abR2 = await nodeRect(ab.id);
+    await ui.drag(abR2.x + 20, abR2.y + 20, abR2.x + 26, abR2.y + 26);
+    const drawn = await waitFor(() => nodeBy((n) => n.parentId === ab.id && n.name === "Rectangle"), "narrow snapped rect created");
+    assert.ok(parseFloat(drawn.styles.width) >= 8 && parseFloat(drawn.styles.height) >= 8, `clamped snapped rect >= 8px (got ${drawn.styles.width}x${drawn.styles.height})`);
+    await ui.key("g", 8);
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [drawn.id] });
+
+    // 5. Wheel inside #comment-thread does not zoom #world.
+    const cmt = await mcp(B, "comments", { action: "create", nodeId: ab.id, text: "Wheel guard test" });
+    await waitFor(() => ui.evalJs(`(() => { if (document.getElementById("comment-thread").hidden) weft.openCommentThread(${JSON.stringify(cmt.id)}); return !document.getElementById("comment-thread").hidden; })()`), "comment thread opened");
+    const txBefore = await ui.evalJs(`document.getElementById("world").style.transform`);
+    await ui.evalJs(`document.getElementById("comment-thread").dispatchEvent(new WheelEvent("wheel", { deltaY: -200, ctrlKey: true, bubbles: true, cancelable: true }))`);
+    assert.equal(await ui.evalJs(`document.getElementById("world").style.transform`), txBefore, "wheel inside comment thread did not zoom canvas");
+    await ui.evalJs(`weft.closeCommentThread()`);
+    await fetch(`${B}/api/comments/${cmt.id}`, { method: "DELETE" });
+
+    // 6. Selecting shapeId in Layers while vectorEdit active exits vectorEdit cleanly and restores <svg> overflow.
+    await pick(svgId);
+    await ui.key("Enter");
+    await waitFor(() => ui.evalJs(`document.getElementById("vector-overlay").children.length > 0`), "vector edit entered");
+    await ui.evalJs(`weft.select(${JSON.stringify(shapeId)})`);
+    assert.equal(await ui.evalJs(`document.getElementById("vector-overlay").children.length`), 0, "selecting shapeId exited vectorEdit cleanly");
+    assert.equal(await ui.evalJs(`document.querySelector('#world [data-node-id="${svgId}"]')?.style.overflow`), "", "<svg> overflow restored on exit");
+
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

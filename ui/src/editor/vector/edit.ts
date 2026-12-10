@@ -6,7 +6,7 @@ import { renderInspector } from "../inspector.ts";
 import { markStale, render, updateOverlay } from "../render.ts";
 import { batchEdit, finishEdit } from "../selection.ts";
 import { buildBooleanRecalcOps } from "./boolean-ops.ts";
-import { clearVectorOverlay } from "./canvas-utils.ts";
+import { clearVectorOverlay, restoreVectorEditDom, tryCapturePointer } from "./canvas-utils.ts";
 import { cancelPenSession, isPenActive } from "./pen.ts";
 import {
   applyPointModeConstraint,
@@ -158,11 +158,7 @@ export function enterVectorEdit(targetId: string): boolean {
 export async function finishVectorEdit() {
   const ve = ed.vectorEdit;
   if (!ve) return;
-  const shapeDom = elOf(ve.shapeId);
-  if (shapeDom) {
-    shapeDom.style.visibility = "";
-    markStale(shapeDom);
-  }
+  restoreVectorEditDom(ve, markStale);
   ed.vectorEdit = null;
   clearVectorOverlay();
   updateOverlay();
@@ -459,7 +455,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
     renderInspector(true);
 
     let moved = false;
-    stage.setPointerCapture(e.pointerId);
+    tryCapturePointer(stage, e.pointerId);
     const move = (m: PointerEvent) => {
       moved = true;
       const curSvg = clientToSvgPoint(m.clientX, m.clientY, ve.svgId, ve.shapeId);
@@ -518,7 +514,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
 
     let moved = false;
     ve.dragKind = "anchor";
-    stage.setPointerCapture(e.pointerId);
+    tryCapturePointer(stage, e.pointerId);
     const move = (m: PointerEvent) => {
       const curSvg = clientToSvgPoint(m.clientX, m.clientY, ve.svgId, ve.shapeId);
       let dx = curSvg.x - startSvg.x;
@@ -570,7 +566,7 @@ export function handleVectorEditPointerDown(e: PointerEvent): boolean {
       renderVectorEditOverlay();
       renderInspector(true);
       let moved = false;
-      stage.setPointerCapture(e.pointerId);
+      tryCapturePointer(stage, e.pointerId);
       const move = (m: PointerEvent) => {
         const curSvg = clientToSvgPoint(m.clientX, m.clientY, ve.svgId, ve.shapeId);
         const dx = curSvg.x - startSvg.x;
