@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Dashboard -> Illustration Store tab: reusable vector SVG illustrations ready to insert onto any Website Canvas.
+  // Dashboard -> Vector Store tab: reusable SVG vectors ready to insert onto any Website Canvas.
   import { onMount } from "svelte";
   import { api, toast } from "../../editor/core.ts";
   import { openDashboard } from "../../editor/dashboard.ts";
@@ -82,8 +82,8 @@
 
 {#if filtered.length === 0}
   <div class="is-empty">
-    <strong>No illustrations saved yet</strong>
-    <span>Create or trace an SVG on your Website Canvas and click <b>Save to Store</b>, or ask an agent with <code>illustration_create</code>.</span>
+    <strong>No vectors saved yet</strong>
+    <span>Create or trace an SVG on your Website Canvas and click <b>Save to Vector Store</b>, or ask an agent with <code>illustration_create</code>.</span>
   </div>
 {:else}
   <div class="dash-grid">

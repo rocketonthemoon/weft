@@ -75,7 +75,7 @@
 </script>
 
 <div class="comp-head ilp-tools">
-  <button type="button" class="comp-create" disabled={!canSaveSel} title={canSaveSel ? "Save selected <svg> to Illustration Store" : "Select an <svg> layer on canvas first"} onclick={() => void saveSelectionToIllustrationStore()}>
+  <button type="button" class="comp-create" disabled={!canSaveSel} title={canSaveSel ? "Save selected <svg> to Vector Store" : "Select an <svg> layer on canvas first"} onclick={() => void saveSelectionToIllustrationStore()}>
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h8l2.5 2.5V13a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5z" stroke="currentColor" stroke-width="1.35" /><path d="M5.5 13.5V9h5v4.5" stroke="currentColor" stroke-width="1.35" /></svg>
     <span>Save selected SVG</span>
   </button>
@@ -90,7 +90,7 @@
 </div>
 
 <div class="ilp-search-wrap">
-  <input class="ilp-search" placeholder="Search Illustration Store…" bind:value={query} />
+  <input class="ilp-search" placeholder="Search Vector Store…" bind:value={query} />
 </div>
 
 <div class="ilp-list" role="list">
@@ -116,7 +116,7 @@
     </div>
   {:else}
     <div class="layers-empty-card">
-      <strong>Illustration Store is empty</strong>
+      <strong>Vector Store is empty</strong>
       <span>Draw or trace a vector on the canvas, then click <b>Save selected SVG</b> to reuse it here.</span>
     </div>
   {/each}

@@ -96,7 +96,7 @@ export function selectionMenu(): MenuItem[] {
     tm.canFlatten && { act: "vec-flatten", label: "Flatten" },
     tm.canSplit && { act: "vec-split", label: "Split into shapes" },
     tm.isVector && { act: "vec-swap", label: "Swap fill and stroke", key: "Shift X" },
-    canSaveIllustrationSelection() && { act: "save-illustration", label: "Save to Illustration Store" },
+    canSaveIllustrationSelection() && { act: "save-illustration", label: "Save to Vector Store" },
     "sep",
     { act: "zoom-selection", label: "Zoom to selection", key: "Shift 2" },
     { act: "comment", label: "Add comment", key: "C" },

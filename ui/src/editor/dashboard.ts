@@ -207,8 +207,8 @@ export function renderDashboard() {
   if (dashTab === "activity") {
     $("#dash-heading").textContent = "Agent activity";
   } else if (dashTab === "illustrations") {
-    $("#dash-heading").textContent = "Illustration Store";
-    $("#dash-summary").textContent = "Reusable illustrations for your websites";
+    $("#dash-heading").textContent = "Vector Store";
+    $("#dash-summary").textContent = "Reusable vectors for your websites";
   } else {
     const totalLayers = projects.reduce((a, p) => a + (p.layers || 0), 0);
     const list = sortedProjects();

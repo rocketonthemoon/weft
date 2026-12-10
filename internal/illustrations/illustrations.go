@@ -344,7 +344,7 @@ func (s *Store) Save(in SaveInput) (*Item, error) {
 	isNew := id == ""
 	if isNew {
 		if len(s.items) >= MaxIllustrations {
-			return nil, model.NewHttpError(400, fmt.Sprintf("Illustration Store limit (%d) reached", MaxIllustrations))
+			return nil, model.NewHttpError(400, fmt.Sprintf("Vector Store limit (%d) reached", MaxIllustrations))
 		}
 		id = "il-" + model.NewID()
 	} else if !model.IDRe.MatchString(id) {
