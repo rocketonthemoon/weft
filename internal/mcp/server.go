@@ -22,7 +22,7 @@ var reLeadingFloat = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d
 func NewServer(a *app.App) *sdkmcp.Server {
 	version := a.Config().Version
 	if version == "" {
-		version = "0.3.0"
+		version = "0.4.0"
 	}
 	srv := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "weft",

@@ -211,7 +211,7 @@ func run() error {
 func readPackageVersion(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "0.3.0"
+		return "0.4.0"
 	}
 	var pkg struct {
 		Version string `json:"version"`
@@ -219,7 +219,7 @@ func readPackageVersion(path string) string {
 	if json.Unmarshal(data, &pkg) == nil && pkg.Version != "" {
 		return pkg.Version
 	}
-	return "0.3.0"
+	return "0.4.0"
 }
 
 // parsePort reads $PORT: empty means 3000, 0 means any free port. A typo used to fall back to 3000 silently,

@@ -159,7 +159,7 @@ func New(cfg Config) (*App, error) {
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	if cfg.Version == "" {
-		cfg.Version = "0.3.0"
+		cfg.Version = "0.4.0"
 	}
 	persistMs := cfg.PersistThrottleMs
 	if persistMs == 0 {
