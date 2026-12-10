@@ -838,7 +838,7 @@ function dragEnd() {
   op = null; ed.busy = false;
   if (reNest && ed.S) {
     const styles = buildReNestStyles(id, o, reNest);
-    const body: Record<string, unknown> = { parentId: reNest.parentId, styles };
+    const body: Record<string, unknown> = { parentId: reNest.parentId, allowArtboardNest: true, styles };
     if (reNest.index !== undefined) body.index = reNest.index;
     void patch(id, body).then((r) => notSaved(r, "Move"));
   } else if (detachStyles && ed.S) {
