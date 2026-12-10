@@ -56,6 +56,8 @@
   let viewMode = $state<"split" | "edit" | "preview">("split");
   let loadingList = $state(false);
   let saving = $state(false);
+  let inFlightSave: Promise<boolean> | null = null;
+  let openSeq = 0;
   let draggingFile = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
   let nameInput: HTMLInputElement | undefined = $state();
@@ -119,11 +121,13 @@
 
   async function openDoc(id: string, force = false) {
     if (!force && activeId === id && savedDoc) return;
-    if (!force && dirty && savedDoc) {
-      await saveCurrent(true);
+    if (!force && (dirty || inFlightSave) && savedDoc) {
+      const saved = await saveCurrent(true);
+      if (!saved) return;
     }
+    const seq = ++openSeq;
     const doc = (await api("GET", `/api/design-docs/${encodeURIComponent(id)}`)) as DesignDoc | null;
-    if (!doc) return;
+    if (!doc || seq !== openSeq) return;
     activeId = doc.id;
     savedDoc = doc;
     draftName = doc.name;
@@ -131,12 +135,16 @@
   }
 
   async function createNew(presetName?: string, presetContent?: string) {
-    if (dirty && savedDoc) await saveCurrent(true);
+    if ((dirty || inFlightSave) && savedDoc) {
+      const saved = await saveCurrent(true);
+      if (!saved) return;
+    }
     const created = (await api("POST", "/api/design-docs", {
       name: presetName || undefined,
       content: presetContent ?? STARTER_TEMPLATE,
     })) as DesignDoc | null;
     if (!created) return;
+    openSeq++;
     activeId = created.id;
     savedDoc = created;
     draftName = created.name;
@@ -150,30 +158,44 @@
     nameInput?.select();
   }
 
-  async function saveCurrent(quiet = false) {
-    if (!activeId || saving) return;
+  async function saveCurrent(quiet = false): Promise<boolean> {
+    if (inFlightSave) return inFlightSave;
+    if (!activeId) return true;
     const cleanName = draftName.trim();
     if (!cleanName) {
       toast("Design.md name cannot be empty");
-      return;
+      return false;
     }
+    const targetId = activeId;
+    const sentName = cleanName;
+    const sentContent = draftContent;
     saving = true;
-    try {
-      const updated = (await api("PUT", `/api/design-docs/${encodeURIComponent(activeId)}`, {
-        name: cleanName,
-        content: draftContent,
-      })) as DesignDoc | null;
-      if (!updated) return;
-      savedDoc = updated;
-      draftName = updated.name;
-      draftContent = updated.content;
-      const next = docs.map((d) => (d.id === updated.id ? { ...updated } : d));
-      docs = next;
-      updateSidebarCount(next);
-      if (!quiet) toast(`Saved "${updated.name}"`);
-    } finally {
-      saving = false;
-    }
+    const run = (async () => {
+      try {
+        const updated = (await api("PUT", `/api/design-docs/${encodeURIComponent(targetId)}`, {
+          name: sentName,
+          content: sentContent,
+        })) as DesignDoc | null;
+        if (!updated) return false;
+        const { content: _c, ...meta } = updated;
+        void _c;
+        const next = docs.map((d) => (d.id === updated.id ? meta : d));
+        docs = next;
+        updateSidebarCount(next);
+        if (activeId === targetId) {
+          savedDoc = updated;
+          if (draftName.trim() === sentName) draftName = updated.name;
+          if (draftContent === sentContent) draftContent = updated.content;
+        }
+        if (!quiet) toast(`Saved "${updated.name}"`);
+        return true;
+      } finally {
+        saving = false;
+        inFlightSave = null;
+      }
+    })();
+    inFlightSave = run;
+    return run;
   }
 
   async function deleteCurrent() {

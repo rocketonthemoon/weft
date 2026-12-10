@@ -35,6 +35,7 @@
 
   const sync = () => {
     ds = weft.desktopState();
+    origin = weft.publicOrigin();
     const isShowing = Boolean(ds.settingsOpen && ds.settingsActive);
     if (isShowing && !wasOpen) {
       name = userName();
@@ -55,6 +56,7 @@
   };
   weft.events.addEventListener("desktop-state", sync);
   weft.events.addEventListener("profile", () => { initials = userInitials(); });
+  weft.events.addEventListener("runtime-url", () => { origin = weft.publicOrigin(); });
 
   const close = () => weft.openSettings(false);
   const go = (s: Section) => weft.openSettings(true, s);
@@ -68,7 +70,8 @@
   }
 
   // ---- MCP ----
-  const mcpUrl = $derived(`${weft.publicOrigin()}/mcp`);
+  let origin = $state(weft.publicOrigin());
+  const mcpUrl = $derived(`${origin}/mcp`);
 
   async function loadMcp() {
     try {
@@ -140,6 +143,12 @@
   const dirChanged = $derived(defaultDir.trim() !== (ds.settings?.defaultWorkspaceDir || ""));
 
   function keys(e: KeyboardEvent) {
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    // Let app-level tab & settings shortcuts reach keyboard.ts instead of trapping them inside Settings.
+    if (mod && !e.altKey && (k === "w" || k === "," || e.key === "Tab" || e.key === "PageUp" || e.key === "PageDown" || /^[1-9]$/.test(e.key))) {
+      return;
+    }
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); close(); }
   }

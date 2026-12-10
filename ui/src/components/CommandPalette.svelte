@@ -69,6 +69,11 @@
 
   function onKeydown(e: KeyboardEvent) {
     e.stopPropagation();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      weft.closeCmdk();
+      return;
+    }
     if (e.key === "Escape") { e.preventDefault(); weft.closeCmdk(); return; }
     if (!items.length) { if (e.key === "Tab") e.preventDefault(); return; }
     if (e.key === "ArrowDown") { e.preventDefault(); idx = (active + 1) % items.length; return; }

@@ -67,6 +67,17 @@ export const closestTo = (e: Event, sel: string) => (tgt(e).closest(sel) as HTML
  * A layer by id; undefined before state loads, for no id (null parentId, nothing selected), or for a layer that no longer exists.
  */
 export const nodeOf = (id: string | null | undefined) => (!ed.S || id == null ? undefined : ed.S.nodes[id]);
+export function nodeOnPage(S: import("./state.ts").Doc | null | undefined, id: string | null | undefined): boolean {
+  if (!S || !id || id === S.rootId || !S.nodes[id]) return false;
+  let cur: import("./state.ts").Doc["nodes"][string] | undefined = S.nodes[id];
+  let steps = 0;
+  while (cur && steps++ < 512) {
+    if (cur.parentId === S.rootId) return true;
+    if (!cur.parentId) return false;
+    cur = S.nodes[cur.parentId];
+  }
+  return false;
+}
 export const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 export const app = $("#app"), stage = $("#stage"), world = $("#world"),
   inspector = $("#inspector"), rightHead = $("#right-head"), inspectorFoot = $("#inspector-foot"),

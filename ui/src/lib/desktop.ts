@@ -120,7 +120,11 @@ export function isWindowsDesktop(
 }
 
 export function setRuntimePublicUrl(url: string): void {
-  runtimePublicUrl = String(url || "").trim().replace(/\/+$/, "");
+  const next = String(url || "").trim().replace(/\/+$/, "");
+  if (next === runtimePublicUrl) return;
+  runtimePublicUrl = next;
+  const g = globalThis as unknown as { window?: { weft?: { events?: EventTarget } } };
+  g.window?.weft?.events?.dispatchEvent(new Event("runtime-url"));
 }
 
 export function publicOrigin(win?: DesktopWindowLike): string {

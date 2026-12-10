@@ -10,7 +10,8 @@ import {
 } from "../lib/desktop.ts";
 import { ed, type SettingsSection } from "./state.ts";
 import { $, cancelAppLoading, errMsg, setAppLoading, toast } from "./core.ts";
-import { clearDashPreviews, dashEl, renderDashboard } from "./dashboard.ts";
+import { clearDashPreviews, dashEl, refreshDesignDocsCount, renderDashboard } from "./dashboard.ts";
+import { invalidateIllustrationsCatalog } from "./illustrations.ts";
 import { closeDashModal } from "./modals.ts";
 import { openProjectMenu } from "./projects.ts";
 import { openExportMenu } from "./chrome.ts";
@@ -81,6 +82,11 @@ export function openWorkspacePicker(open = !ed.workspacePickerOpen) {
 }
 
 let settingsReturnTo: "home" | "project" | "design-system" = "home";
+let settingsReturnToPicker = false;
+
+export function onDesignSystemClosed(returnTo: "home" | "project") {
+  if (settingsReturnTo === "design-system") settingsReturnTo = returnTo;
+}
 
 // Settings (SettingsModal.svelte): opened as a closable full-page tab in #tabbar.
 export function openSettings(open = !(ed.settingsOpen && ed.settingsActive), section?: SettingsSection) {
@@ -88,8 +94,10 @@ export function openSettings(open = !(ed.settingsOpen && ed.settingsActive), sec
   if (ed.settingsSection === "workspace" && !isDesktop()) ed.settingsSection = "profile";
   if (open) {
     if (!ed.settingsActive) {
+      settingsReturnToPicker = ed.workspacePickerOpen;
       settingsReturnTo = !dashEl.hidden ? "home" : ed.designSystemActive ? "design-system" : "project";
     }
+    if (ed.workspacePickerOpen) ed.workspacePickerOpen = false;
     ed.settingsOpen = true;
     ed.settingsActive = true;
     ed.designSystemActive = false;
@@ -105,11 +113,18 @@ export function openSettings(open = !(ed.settingsOpen && ed.settingsActive), sec
     return;
   }
   const wasActive = ed.settingsActive;
+  const restorePicker = settingsReturnToPicker || ed.desktopInfo.needsWorkspace;
+  settingsReturnToPicker = false;
   ed.settingsOpen = false;
   ed.settingsActive = false;
+  if (wasActive && restorePicker && isDesktop()) {
+    ed.workspacePickerOpen = true;
+  }
   syncWorkspaceUI();
   if (wasActive) {
-    if (settingsReturnTo === "design-system" && ed.designSystemOpen) {
+    if (restorePicker && isDesktop()) {
+      void refreshDesktopSettings();
+    } else if (settingsReturnTo === "design-system" && ed.designSystemOpen) {
       ed.designSystemActive = true;
       const dsEl = document.getElementById("design-system-view");
       if (dsEl) dsEl.hidden = false;
@@ -148,10 +163,11 @@ export function handleWorkspaceChanged(
     const wasOpen = Boolean(activeWorkspaceDir) && hasConnectedSSE && activeWorkspaceDir !== nextDir;
     activeWorkspaceDir = nextDir;
     hasConnectedSSE = true;
-      ed.workspacePickerOpen = false;
-      ed.settingsOpen = false;
-      ed.settingsActive = false;
-      ed.designSystemOpen = false;
+    settingsReturnToPicker = false;
+    ed.workspacePickerOpen = false;
+    ed.settingsOpen = false;
+    ed.settingsActive = false;
+    ed.designSystemOpen = false;
     ed.designSystemActive = false;
     const dsEl = document.getElementById("design-system-view");
     if (dsEl) dsEl.hidden = true;
@@ -175,6 +191,7 @@ export function handleWorkspaceChanged(
       ed.agentActive = [];
       ed.agentPending = [];
       clearDashPreviews();
+      invalidateIllustrationsCatalog();
       resetSyncState();
       openProjectMenu(false);
       openExportMenu(false);
@@ -184,6 +201,11 @@ export function handleWorkspaceChanged(
 
     syncWorkspaceUI();
     connect();
+    if (wasOpen) {
+      void refreshDesignDocsCount();
+      window.weft?.events.dispatchEvent(new Event("illustrations"));
+      window.weft?.events.dispatchEvent(new Event("design-docs"));
+    }
     if (!dashEl.hidden) renderDashboard();
     if (wasOpen) {
       toast(`Workspace switched to “${folderDisplayName(nextDir)}”`, { ms: 2400 });

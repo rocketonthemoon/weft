@@ -4,7 +4,7 @@
 import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { ed, type AgentPending } from "./state.ts";
-import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, clearAppLoadingForProject, commentsPanelEl, elOf, expanded, isArtboard, isDarkStageBg, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
+import { $, nodeOf, nodeOnPage, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, clearAppLoadingForProject, commentsPanelEl, elOf, expanded, isArtboard, isDarkStageBg, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
@@ -277,21 +277,24 @@ export function render() {
   }
   if (ed.editingId || ed.busy || ed.pointerHeld) { ed.pendingRender = true; return; }
   ed.pendingRender = false;
-  if (ed.pendingSel && S.nodes[ed.pendingSel]) { ed.sel = ed.pendingSel; ed.pendingSel = null; ed.multi = []; shareSelection(); }
-  if (ed.pendingMulti && ed.pendingMulti.every((id) => S.nodes[id])) {
+  if (ed.pendingSel && nodeOnPage(S, ed.pendingSel)) { ed.sel = ed.pendingSel; ed.pendingSel = null; ed.multi = []; shareSelection(); }
+  else if (ed.pendingSel && S.nodes[ed.pendingSel]) { ed.pendingSel = null; }
+  if (ed.pendingMulti && ed.pendingMulti.every((id) => nodeOnPage(S, id))) {
     ed.multi = ed.pendingMulti.length > 1 ? ed.pendingMulti : [];
     ed.sel = ed.pendingMulti[ed.pendingMulti.length - 1] ?? null;
     ed.pendingMulti = null;
     shareSelection();
+  } else if (ed.pendingMulti && ed.pendingMulti.some((id) => S.nodes[id] && !nodeOnPage(S, id))) {
+    ed.pendingMulti = null;
   }
-  // Layers deleted (here or by an agent) leave the selection.
+  // Layers deleted (here or by an agent) or on another page leave the selection.
   if (ed.multi.length) {
-    ed.multi = ed.multi.filter((id) => S.nodes[id]);
+    ed.multi = ed.multi.filter((id) => nodeOnPage(S, id));
     if (ed.multi.length < 2) { ed.sel = ed.multi[0] ?? null; ed.multi = []; }
     else if (!(ed.sel && ed.multi.includes(ed.sel))) ed.sel = ed.multi[ed.multi.length - 1];
   }
-  if (ed.sel && !S.nodes[ed.sel]) ed.sel = null;
-  if (ed.hoverId && !S.nodes[ed.hoverId]) ed.hoverId = null;
+  if (ed.sel && !nodeOnPage(S, ed.sel)) ed.sel = null;
+  if (ed.hoverId && !nodeOnPage(S, ed.hoverId)) ed.hoverId = null;
   const bg = S.nodes[S.rootId].styles.backgroundColor;
   stage.style.background = !bg || bg.toLowerCase() === "#eef2f6" ? "" : bg;
   updateGrid();
@@ -320,7 +323,8 @@ export function render() {
   if (!commentsPanelEl.hidden) renderCommentsPanel();
   updateOverlay();
   if (ed.followAgent) followAgentTick();
-  if (ed.pendingEdit && elOf(ed.pendingEdit)) { const id = ed.pendingEdit; ed.pendingEdit = null; startEdit(id); }
+  if (ed.pendingEdit && nodeOnPage(S, ed.pendingEdit) && elOf(ed.pendingEdit)) { const id = ed.pendingEdit; ed.pendingEdit = null; startEdit(id); }
+  else if (ed.pendingEdit && S.nodes[ed.pendingEdit] && !nodeOnPage(S, ed.pendingEdit)) { ed.pendingEdit = null; }
   clearAppLoadingForProject(S.id);
 }
 

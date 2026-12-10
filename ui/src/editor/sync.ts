@@ -6,14 +6,16 @@ import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
-import { $, cancelAppLoading, closestTo, GENERIC_FONTS, hideToast, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
-import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
+import { $, cancelAppLoading, closestTo, GENERIC_FONTS, hideToast, nodeOnPage, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
+import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, markStale, render, renderLayers, resolveVars, rootOf, requestOverlay, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { applyShaderPreset, classableStyles, copyText, ctxAction, toolbarModel, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, projectColorContext, renderInspector, renderRightHead, rightHeadModel, exportProgress } from "./inspector.ts";
 import { applyVectorFeather, applyVectorGradientFill } from "./vector/paint-defs.ts";
+import { clearVectorOverlay } from "./vector/canvas-utils.ts";
+import { cancelPenSession, isPenActive } from "./vector/pen.ts";
 import { insertPresetVectorOntoCanvas, promptTraceImageToCanvas, saveSelectionToIllustrationStore } from "./illustrations.ts";
 import { pickAndAddImages } from "./imageAdd.ts";
 import { layerContextMenu, showMenu, type Menu } from "./contextmenu.ts";
-import { batchEdit, select, selectMany, setHighlights, setTool, shareSelection, toggleSelected } from "./selection.ts";
+import { batchEdit, finishEdit, select, selectMany, setHighlights, setTool, shareSelection, toggleSelected } from "./selection.ts";
 import { historyStep } from "./keyboard.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
@@ -64,6 +66,21 @@ function renderHistory() {
 function applyState(source: string, state: import("./state.ts").Doc) {
   const prevS = ed.S;
   const prevProject = prevS?.id, prevKey = viewKey();
+  const nextKey = `weft:view:${state.id}:${state.rootId}`;
+  const switchingView = prevKey !== null && prevKey !== nextKey;
+  if (switchingView) {
+    // End active text/vector/pen sessions before swapping ed.S so old-page edits don't freeze render() or patch the wrong project.
+    if (ed.editingId) finishEdit(prevProject === state.id);
+    if (ed.vectorEdit) {
+      const veEl = elOf(ed.vectorEdit.shapeId);
+      const svgEl = elOf(ed.vectorEdit.svgId);
+      if (veEl) { veEl.style.visibility = ""; markStale(veEl); }
+      if (svgEl) { svgEl.style.overflow = ""; markStale(svgEl); }
+      ed.vectorEdit = null;
+      clearVectorOverlay();
+    }
+    if (isPenActive()) cancelPenSession();
+  }
   if (source === "mcp" && prevS && prevS.id === state.id && prevS.rootId === state.rootId) {
     const pageSet = new Set(state.pages || []);
     const freshIds: string[] = [];
@@ -81,7 +98,13 @@ function applyState(source: string, state: import("./state.ts").Doc) {
   if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
-  ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
+  ed.moveEpoch += 1;
+  ed.sel = null;
+  ed.multi = [];
+  ed.hoverId = null;
+  ed.pendingSel = ed.pendingSel && nodeOnPage(ed.S, ed.pendingSel) ? ed.pendingSel : null;
+  ed.pendingMulti = ed.pendingMulti && ed.pendingMulti.every((id) => nodeOnPage(ed.S, id)) ? ed.pendingMulti : null;
+  ed.pendingEdit = ed.pendingEdit && nodeOnPage(ed.S, ed.pendingEdit) ? ed.pendingEdit : null;
   const saved = parseStored(store.get(viewKey() ?? ""), isSavedView);
   if (saved) ed.view = { x: saved.x + ed.uiHiddenShift.x, y: saved.y + ed.uiHiddenShift.y, z: saved.z };
   applyView();
