@@ -351,7 +351,7 @@
     <div class="sub-h">
       <span>Fill</span>
       <span class="sub-acts">
-        <button type="button" class="btn subtle" style="height:22px;padding:0 7px;font-size:11px" onclick={() => void weft.saveSelectionAsIllustration()} title="Save this vector SVG to Illustration Store">Save SVG</button>
+        <button type="button" class="btn subtle" style="height:22px;padding:0 7px;font-size:11px" onclick={() => void weft.saveSelectionAsIllustration()} title="Save this vector SVG to Vector Store">Save SVG</button>
         <button type="button" class="icon-btn" data-action="vec-swap" data-target={vec.shapeId} title="Swap fill & stroke (Shift+X)" aria-label="Swap fill and stroke">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 5.5h8.5L9.5 3.5M13 10.5H4.5l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>

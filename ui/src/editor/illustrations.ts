@@ -129,7 +129,7 @@ export function serializeNodeAsSVG(
 export async function saveSelectionToIllustrationStore(): Promise<boolean> {
   const art = serializeNodeAsSVG(ed.sel);
   if (!art) {
-    toast("Select a vector SVG layer to save to Illustration Store");
+    toast("Select a vector SVG layer to save to Vector Store");
     return false;
   }
   const saved = (await api("POST", "/api/illustrations", {
@@ -142,7 +142,7 @@ export async function saveSelectionToIllustrationStore(): Promise<boolean> {
   if (!saved?.id) return false;
   window.weft?.events.dispatchEvent(new CustomEvent("illustrations", { detail: { action: "save", id: saved.id, name: saved.name } }));
   invalidateIllustrationsCatalog();
-  toast(`Saved "${saved.name || art.name}" to Illustration Store`);
+  toast(`Saved "${saved.name || art.name}" to Vector Store`);
   return true;
 }
 

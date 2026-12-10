@@ -1583,6 +1583,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       };
     })()`);
     const beforeCanvas = await snap();
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("collapsed-agent-btn")).display`), "flex");
     await ui.key("\\", 2);
     assert.equal(await ui.evalJs(`app.classList.contains("ui-hidden")`), true);
     const collapsedCanvas = await snap();
@@ -1595,16 +1596,54 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(await ui.evalJs(`document.getElementById("collapsed-page-name").textContent`), "Page 1");
     assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("right")).visibility`), "hidden");
     assert.equal((await rect("#right")).w, 0);
+    await waitFor(async () => {
+      const p = await rect("#collapsed-ui");
+      const r = await rect("#rail");
+      const a = await rect("#top-actions");
+      return p && r && a && Math.round(r.x) === Math.round(p.x) && Math.abs(a.y - p.y) <= 2;
+    }, "collapsed UI flow transitions settle");
     const pillBox = await rect("#collapsed-ui");
     const railBox = await rect("#rail");
     assert.equal(Math.round(railBox.x), Math.round(pillBox.x));
     assert.ok(railBox.y > pillBox.y + pillBox.h);
 
-    // Selecting a layer while UI is collapsed brings back the right inspector; deselecting hides it again
+    // Floating top-right actions pill (user avatar, zoom options, preview, export)
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("top-actions")).visibility`), "visible");
+    assert.equal(await ui.evalJs(`document.getElementById("hud-cmdk")`), null);
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("collapsed-agent-btn")).display`), "flex");
+    const actionsBox = await rect("#top-actions");
+    const zoomBtnBox = await rect("#zoom-btn");
+    const previewBtnBox = await rect("#top-preview-btn");
+    const exportBtnBox = await rect("#export-btn");
+    assert.ok(actionsBox.x > pillBox.x + pillBox.w, "floating right pill sits to the right of top-left pill");
+    assert.ok(Math.abs(actionsBox.y - pillBox.y) <= 2, "floating right pill aligns vertically with top-left pill");
+    assert.ok(zoomBtnBox.w > 0 && previewBtnBox.w > 0 && exportBtnBox.w > 0, "zoom, preview, and export buttons are visible");
+
+    await ui.click(zoomBtnBox.cx, zoomBtnBox.cy);
+    assert.equal(await ui.evalJs(`document.getElementById("zoom-menu").hidden`), false);
+    const zoomMenuBox = await rect("#zoom-menu");
+    assert.ok(zoomMenuBox.w > 100 && zoomMenuBox.x + zoomMenuBox.w <= actionsBox.x + actionsBox.w + 4);
+    await ui.click(exportBtnBox.cx, exportBtnBox.cy);
+    assert.equal(await ui.evalJs(`document.getElementById("export-menu").hidden`), false);
+    const exportMenuBox = await rect("#export-menu");
+    assert.ok(exportMenuBox.y > actionsBox.y + actionsBox.h);
+    await ui.key("Escape");
+    assert.equal(await ui.evalJs(`document.getElementById("export-menu").hidden`), true);
+
+    // Selecting a layer while UI is collapsed brings back the right inspector and docks #top-actions into its top strip
     await ui.evalJs(`select(${JSON.stringify(textId)})`);
     assert.equal(await ui.evalJs(`app.classList.contains("has-sel")`), true);
     assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("right")).visibility`), "visible");
-    assert.ok((await rect("#right")).w > 200);
+    const rightBox = await rect("#right");
+    assert.ok(rightBox.w > 200);
+    await waitFor(async () => {
+      const a = await rect("#top-actions");
+      return a && Math.abs(a.x - rightBox.x) <= 2 && Math.abs(a.w - rightBox.w) <= 2;
+    }, "top-actions docks smoothly into #right header");
+    const actionsSelBox = await rect("#top-actions");
+    const tabsBox = await rect("#right-tabs");
+    assert.ok(Math.abs(actionsSelBox.x - rightBox.x) <= 2 && Math.abs(actionsSelBox.w - rightBox.w) <= 2, "top-actions docks flush across top of #right when selected");
+    assert.ok(tabsBox.y >= actionsSelBox.y + actionsSelBox.h - 1, "inspector tabs sit below docked header bar");
     const collapsedSelCanvas = await snap();
     assert.ok(Math.abs(collapsedSelCanvas.x - beforeCanvas.x) < 0.5 && Math.abs(collapsedSelCanvas.y - beforeCanvas.y) < 0.5, "canvas X/Y stays fixed when inspector appears while UI collapsed");
 

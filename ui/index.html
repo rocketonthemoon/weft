@@ -207,7 +207,11 @@
   /* One toolbar across the window, as in Sketch: its zones line up with the panels below it (subgrid). */
   #left { grid-column: 1; grid-row: 2; border-right: 1px solid var(--line); }
   #topbar { grid-column: 1 / -1; grid-row: 1; border-bottom: 1px solid var(--line); }
-  #rail { grid-column: 2; grid-row: 2; }
+  #rail {
+    position: absolute; left: var(--left-w); top: 44px; height: calc(100% - 44px); width: 44px; z-index: 18;
+    border: 1px solid transparent; border-right-color: var(--line); border-radius: 0; box-shadow: none;
+    transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1), top 0.2s cubic-bezier(0.22, 1, 0.36, 1), height 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, border-radius 0.2s ease, box-shadow 0.2s ease;
+  }
   #stage { grid-column: 3; grid-row: 2; }
   #right { grid-column: 4; grid-row: 2; border-left: 1px solid var(--line); }
   #app.ui-hidden {
@@ -219,18 +223,54 @@
     background-image: linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px);
     background-size: 8px 8px;
   }
-  #app.ui-hidden .panel, #app.ui-hidden #topbar { visibility: hidden; overflow: hidden; padding: 0; border-width: 0; }
-  #app.ui-hidden #rail {
-    position: absolute; left: 14px; top: 50%; transform: translateY(-50%); z-index: 18;
-    width: 44px; max-height: calc(100% - 152px); padding: 6px 0;
+  #app.ui-hidden .panel { visibility: hidden; overflow: hidden; padding: 0; border-width: 0; pointer-events: none; }
+  #app.ui-hidden #topbar { visibility: hidden; overflow: visible; padding: 0; border-width: 0; pointer-events: none; background: transparent; }
+  #topbar .file-head { transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+  #app.ui-hidden #topbar .file-head { opacity: 0; transform: translate(-8px, -4px); visibility: hidden; overflow: hidden; padding: 0; border-width: 0; pointer-events: none; }
+  #topbar .top-actions {
+    position: absolute; top: 0; right: 0; width: var(--right-w); height: 43px; padding: 0 12px; gap: 6px; z-index: 22;
+    background: var(--panel); border: 1px solid transparent; border-radius: 0; box-shadow: none;
+    transition: top 0.2s cubic-bezier(0.22, 1, 0.36, 1), right 0.2s cubic-bezier(0.22, 1, 0.36, 1), padding 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, border-radius 0.2s ease, box-shadow 0.2s ease;
+  }
+  #topbar .top-actions .top-zoom-wrap { margin-left: auto; }
+  #app.ui-hidden #topbar .top-actions {
+    top: 14px; right: 14px; width: auto; height: 42px; padding: 6px 8px;
+    visibility: visible; pointer-events: auto;
     background: rgba(32, 32, 37, 0.94); backdrop-filter: blur(16px);
-    border: 1px solid var(--line-2); border-radius: 14px; box-shadow: var(--shadow-float);
+    border-color: var(--line-2); border-radius: 14px; box-shadow: var(--shadow-float);
+  }
+  #app.ui-hidden:not(.has-sel) #topbar .top-actions .top-zoom-wrap { margin-left: 0; }
+  #app.ui-hidden.has-sel #topbar .top-actions {
+    top: 0; right: 0; width: var(--right-w); height: 44px; padding: 0 12px; gap: 6px;
+    background: var(--panel); border-color: transparent; border-bottom-color: var(--line); border-left-color: var(--line);
+    border-radius: 0; box-shadow: none; backdrop-filter: none;
+  }
+  #app.ui-hidden.has-sel #zoom-btn { background: var(--fill); }
+  #app.ui-hidden.has-sel #zoom-btn:hover, #app.ui-hidden.has-sel #zoom-btn[aria-expanded="true"] { background: var(--fill-2); }
+  #collapsed-agent-btn { display: inline-flex; width: 26px; height: 26px; padding: 0; border-radius: 999px; align-items: center; justify-content: center; flex-shrink: 0; position: relative; border: 1px solid var(--line-3); background: var(--fill-2); color: var(--ink); font-size: 10.5px; font-weight: 600; letter-spacing: 0.01em; box-shadow: 0 0 0 2px var(--panel), 0 1px 3px rgba(0, 0, 0, 0.35); }
+  #collapsed-agent-btn:hover { background: rgba(255, 255, 255, 0.14); border-color: var(--line-3); color: var(--ink); }
+  #collapsed-agent-btn + #top-agent-chip:not([hidden]) { margin-left: -11px; position: relative; z-index: 2; }
+  #app.ui-hidden:not(.has-sel) #collapsed-agent-btn, #app.ui-hidden:not(.has-sel) #top-agent-chip .agent-avatar { box-shadow: 0 0 0 2px #202025, 0 1px 3px rgba(0, 0, 0, 0.35); }
+  #app.ui-hidden:not(.has-sel) #top-agent-chip .agent-avatar.live::after { box-shadow: 0 0 0 1.5px #202025; }
+  #app.ui-hidden #zoom-btn { background: transparent; border-radius: 8px; }
+  #app.ui-hidden #zoom-btn:hover, #app.ui-hidden #zoom-btn[aria-expanded="true"] { background: var(--fill); }
+  #app.ui-hidden #top-preview-btn { border-radius: 8px; background: var(--fill); color: var(--text); }
+  #app.ui-hidden #top-preview-btn:hover:not(:disabled) { background: var(--fill-2); color: var(--ink); }
+  #app.ui-hidden #export-btn { border-radius: 8px; }
+  #app.ui-hidden #rail {
+    left: 14px; top: clamp(74px, calc(50% - 252px), 260px); height: min(504px, calc(100% - 92px));
+    padding: 6px 0; background: rgba(32, 32, 37, 0.94); backdrop-filter: blur(16px);
+    border-color: var(--line-2); border-radius: 14px; box-shadow: var(--shadow-float);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #rail, #topbar .file-head, #topbar .top-actions, #collapsed-ui { transition: none !important; }
+    #dashboard:not([hidden]), #design-system-view:not([hidden]) { animation: none !important; }
   }
   #app.ui-hidden.has-sel {
     grid-template-columns: 0 0 minmax(0, 1fr) var(--right-w);
   }
   #app.ui-hidden.has-sel #right {
-    grid-row: 1 / -1; visibility: visible; border-left-width: 1px;
+    grid-row: 1 / -1; visibility: visible; overflow: hidden; border-left-width: 1px; padding-top: 44px;
   }
   @media (max-width: 1180px) { :root { --left-w: 224px; --right-w: 268px; } }
   /* Dashboard profile row (DashProfile.svelte) */
@@ -398,14 +438,19 @@
   }
 
   #collapsed-ui {
-    position: absolute; left: 14px; top: 14px; z-index: 18; display: none;
+    position: absolute; left: 14px; top: 14px; z-index: 18; display: flex;
     align-items: center; gap: 10px; min-width: 196px; max-width: 280px;
     padding: 6px 8px 6px 11px;
     background: rgba(32, 32, 37, 0.94); backdrop-filter: blur(16px);
     color: var(--text); border: 1px solid var(--line-2);
     border-radius: 14px; box-shadow: var(--shadow-float);
+    opacity: 0; visibility: hidden; pointer-events: none; transform: translate(-8px, -4px) scale(0.98);
+    transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.2s;
   }
-  #app.ui-hidden #collapsed-ui { display: flex; }
+  #app.ui-hidden #collapsed-ui {
+    opacity: 1; visibility: visible; pointer-events: auto; transform: translate(0, 0) scale(1);
+    transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+  }
   .collapsed-ico { width: 20px; height: 20px; border-radius: 5px; flex-shrink: 0; display: block; }
   .collapsed-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
   .collapsed-project-btn {
@@ -432,18 +477,19 @@
      between; the tools float over the canvas in rounded groups. */
   #topbar {
     display: grid; grid-template-columns: var(--left-w) 44px minmax(0, 1fr) var(--right-w); align-items: stretch;
-    background: var(--stage); min-width: 0; z-index: 20; position: relative;
+    background: var(--panel); min-width: 0; z-index: 20; position: relative;
   }
   #app.ui-hidden #topbar { grid-template-columns: 0 0 minmax(0, 1fr) 0; }
   #topbar .file-head { grid-column: 1; padding: 0 10px; min-width: 0; overflow: hidden; background: var(--panel); border-right: 1px solid var(--line); }
-  #topbar .top-actions { grid-column: 2 / -1; padding: 0 12px; min-width: 0; overflow: visible; background: var(--panel); }
+  #topbar .top-actions { min-width: 0; overflow: visible; }
   .top-tools.selection-pill {
     position: absolute; top: 12px; left: 12px; right: 12px;
     display: flex; justify-content: center; padding: 0; overflow: visible; pointer-events: none;
   }
-  #app.ui-hidden .top-tools.selection-pill { left: 304px; }
-  @media (max-width: 720px) {
-    #app.ui-hidden .top-tools.selection-pill { left: 12px; top: 68px; }
+  #app.ui-hidden .top-tools.selection-pill { left: 304px; right: 270px; }
+  #app.ui-hidden.has-sel .top-tools.selection-pill { right: 12px; }
+  @media (max-width: 960px) {
+    #app.ui-hidden .top-tools.selection-pill { left: 12px; right: 12px; top: 68px; }
   }
   .top-tools.selection-pill .tt-row { position: relative; z-index: 16; pointer-events: auto; transition: opacity 0.14s ease, transform 0.14s ease; }
   .top-tools.selection-pill .tt-row.is-empty { opacity: 0; pointer-events: none; transform: translateY(-6px); }
@@ -2409,26 +2455,29 @@
   .layers-empty-card span { font-size: 11px; color: var(--muted); line-height: 1.45; }
 
   /* Projects Dashboard (weft) */
+  @keyframes weftSpaIn { from { opacity: 0; } to { opacity: 1; } }
   #dashboard { position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 30; background: var(--panel); display: flex; flex-direction: row; }
+  #dashboard:not([hidden]) { animation: weftSpaIn 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
   #dashboard[hidden] { display: none; }
   #design-system-view { position: fixed; inset: var(--tabbar-h) 0 0 0; z-index: 32; background: var(--panel); display: flex; }
+  #design-system-view:not([hidden]) { animation: weftSpaIn 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
   #design-system-view[hidden] { display: none; }
   .dash-side {
-    width: 256px; flex-shrink: 0; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line);
-    display: flex; flex-direction: column; padding: 12px 10px; gap: 18px;
+    width: var(--left-w); flex-shrink: 0; height: 100%; background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; padding: 10px 10px 12px; gap: 12px;
   }
-  .dash-search { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; height: 32px; color: var(--muted); }
+  .dash-search { width: 100%; background: var(--fill); border: 1px solid transparent; border-radius: 7px; height: 28px; color: var(--muted); }
   .dash-search svg { color: var(--muted); transition: color 0.12s; }
   .dash-search:focus-within svg.search-ic { color: var(--accent); }
   .dash-nav { display: flex; flex-direction: column; gap: 3px; }
   .dash-nav-item {
-    display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 8px;
+    display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px;
     font-size: 13px; font-weight: 500; background: none; border: 1px solid transparent; color: var(--text-2);
     cursor: pointer; width: 100%; text-align: left;
   }
   .dash-nav-item svg { color: var(--muted); flex-shrink: 0; }
-  .dash-nav-item:hover { background: var(--fill-2); color: var(--ink); }
-  .dash-nav-item.on { background: var(--panel); border-color: var(--line); color: var(--ink); font-weight: 600; }
+  .dash-nav-item:hover { background: var(--fill); color: var(--ink); }
+  .dash-nav-item.on { background: var(--fill-2); border-color: transparent; color: var(--ink); font-weight: 600; }
   .dash-nav-item.on svg { color: var(--ink); }
   .dash-nav-item span:not(.dash-nav-right) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dash-nav-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -2449,17 +2498,17 @@
   .dash-open-pill { font-size: 11px; font-weight: 600; color: var(--live-text); background: var(--live-fill); border-radius: 999px; padding: 1px 7px; flex-shrink: 0; }
   .dash-main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--panel); }
   .dash-head {
-    height: 56px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line);
-    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+    height: 44px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
   }
-  #dash-heading { font-size: 15px; font-weight: 600; color: var(--ink); }
-  #dash-summary { font-size: 13px; color: var(--muted); }
+  #dash-heading { font-size: 14px; font-weight: 600; color: var(--ink); }
+  #dash-summary { font-size: 12.5px; color: var(--muted); }
   .dash-controls { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-  .dash-sort { width: auto; min-width: 140px; height: 34px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line-2); }
-  .dash-sort select { font-weight: 500; font-family: var(--font-sans); font-size: 13px; }
-  .dash-seg { width: 72px; flex-shrink: 0; height: 34px; padding: 3px; }
-  .dash-seg button { display: grid; place-items: center; height: 28px; }
-  .dash-controls .btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; }
+  .dash-sort { width: auto; min-width: 132px; height: 28px; border-radius: 7px; background: var(--fill); border: 1px solid transparent; }
+  .dash-sort select { font-weight: 500; font-family: var(--font-sans); font-size: 12.5px; }
+  .dash-seg { width: 64px; flex-shrink: 0; height: 28px; padding: 3px; }
+  .dash-seg button { display: grid; place-items: center; height: 22px; }
+  .dash-controls .btn { height: 28px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; }
 
   .dash-body { flex: 1; min-height: 0; overflow: auto; padding: 28px 32px 48px; background: var(--surface-2); }
   .dash-wrap { max-width: 1344px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
@@ -2566,7 +2615,7 @@
     .layer-search .fld { padding: 0 8px; gap: 6px; }
     .left-tabs { gap: 0; margin-left: -2px; }
     .left-tabs button { font-size: 10.5px; padding: 0 3.5px; }
-    #layer-filter-kbd, #hud-cmdk .kbd { display: none; }
+    #layer-filter-kbd { display: none; }
     .left-foot { padding: 0 6px; gap: 4px; font-size: 11px; }
     .left-foot .agent { padding: 0 5px; font-size: 10px; }
     #right .right-head { padding: 0 8px 0 12px; }
@@ -2598,7 +2647,7 @@
     <div id="left-design-pane" class="left-design-pane">
       <div class="left-section pages-sec" id="pages-section"></div>
       <div class="left-section" style="flex:1">
-        <div class="section-title"><span class="left-tabs" role="tablist" aria-label="Layers, components, or store"><button type="button" role="tab" id="left-tab-layers" data-left-tab="layers" aria-selected="true" aria-controls="layers-pane" class="on">Layers</button><button type="button" role="tab" id="left-tab-components" data-left-tab="components" aria-selected="false" aria-controls="components" tabindex="-1">Components</button><button type="button" role="tab" id="left-tab-illustrations" data-left-tab="illustrations" aria-selected="false" aria-controls="illustrations-pane" aria-label="Illustration Store" tabindex="-1">Store</button></span> <button class="icon-btn" id="add-artboard" title="New artboard" aria-label="New artboard"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+        <div class="section-title"><span class="left-tabs" role="tablist" aria-label="Layers, components, or vector store"><button type="button" role="tab" id="left-tab-layers" data-left-tab="layers" aria-selected="true" aria-controls="layers-pane" class="on">Layers</button><button type="button" role="tab" id="left-tab-components" data-left-tab="components" aria-selected="false" aria-controls="components" tabindex="-1">Components</button><button type="button" role="tab" id="left-tab-illustrations" data-left-tab="illustrations" aria-selected="false" aria-controls="illustrations-pane" aria-label="Vector Store" tabindex="-1">Store</button></span> <button class="icon-btn" id="add-artboard" title="New artboard" aria-label="New artboard"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
         <div class="left-pane" id="layers-pane" role="tabpanel" aria-labelledby="left-tab-layers">
         <div class="layer-search">
           <label class="fld">
@@ -2631,8 +2680,8 @@
       <button class="icon-btn" id="hide-ui" title="Hide UI (Ctrl+\)" aria-label="Hide UI"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
     </div>
     <div class="top-actions" id="top-actions">
+      <button type="button" class="btn-top" id="collapsed-agent-btn" title="You · MCP settings (Settings → MCP)" aria-label="User and Agent status"><span id="collapsed-user-initials">Y</span></button>
       <div class="agent-avatars" id="top-agent-chip" hidden></div>
-      <button type="button" class="btn-top subtle-top" id="hud-cmdk" title="Command palette (Ctrl+K)"><span>Actions</span> <span class="kbd">Ctrl K</span></button>
       <div class="top-zoom-wrap">
         <button type="button" class="btn-top subtle-top zoom-pill" id="zoom-btn" aria-haspopup="menu" aria-expanded="false" title="Zoom &amp; View preferences"><span id="zoom-pct">100%</span> <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div id="zoom-menu" role="menu" hidden>
@@ -2750,7 +2799,7 @@
       </button>
       <button type="button" class="dash-nav-item" id="dash-nav-illustrations" data-dash-tab="illustrations">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.8" stroke="currentColor" stroke-width="1.4"/><circle cx="5.7" cy="6" r="1.1" fill="currentColor"/><path d="M2.8 11.4l3.1-2.8 2.4 2.1 2-1.7 3 2.4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-        <span>Illustration Store</span>
+        <span>Vector Store</span>
         <span class="dash-nav-right"><span class="dash-count" id="dash-illus-count">0</span></span>
       </button>
       <button type="button" class="dash-nav-item" id="dash-nav-design-system">

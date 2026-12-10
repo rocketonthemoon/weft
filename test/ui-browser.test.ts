@@ -406,7 +406,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   assert.equal(await cdp.evalJs(`document.getElementById("snap-btn").classList.contains("snap-on")`), true);
 
   await cdp.evalJs(`document.getElementById("hide-ui").click()`);
-  await sleep(60);
+  await sleep(240);
   assert.deepEqual(await cdp.evalJs(`({
     hidden: document.getElementById("app").classList.contains("ui-hidden"),
     railShown: document.getElementById("rail").getBoundingClientRect().width > 30 && getComputedStyle(document.getElementById("rail")).flexDirection === "column",
@@ -428,7 +428,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
   });
 
   await cdp.evalJs(`document.getElementById("show-ui").click()`);
-  await sleep(60);
+  await sleep(240);
   assert.equal(await cdp.evalJs(`document.getElementById("app").classList.contains("ui-hidden")`), false);
 
   // 5. Layer filter Escape clears filter smoothly
