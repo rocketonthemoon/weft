@@ -3911,12 +3911,12 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     // 5. Wheel inside #comment-thread does not zoom #world.
     const cmt = await mcp(B, "comments", { action: "create", nodeId: ab.id, text: "Wheel guard test" });
-    await ui.evalJs(`weft.openCommentThread(${JSON.stringify(cmt.id)})`);
-    await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden`), "comment thread opened");
+    await waitFor(() => ui.evalJs(`(() => { if (document.getElementById("comment-thread").hidden) weft.openCommentThread(${JSON.stringify(cmt.id)}); return !document.getElementById("comment-thread").hidden; })()`), "comment thread opened");
     const txBefore = await ui.evalJs(`document.getElementById("world").style.transform`);
     await ui.evalJs(`document.getElementById("comment-thread").dispatchEvent(new WheelEvent("wheel", { deltaY: -200, ctrlKey: true, bubbles: true, cancelable: true }))`);
     assert.equal(await ui.evalJs(`document.getElementById("world").style.transform`), txBefore, "wheel inside comment thread did not zoom canvas");
     await ui.evalJs(`weft.closeCommentThread()`);
+    await fetch(`${B}/api/comments/${cmt.id}`, { method: "DELETE" });
 
     // 6. Selecting shapeId in Layers while vectorEdit active exits vectorEdit cleanly and restores <svg> overflow.
     await pick(svgId);
