@@ -1301,6 +1301,22 @@ func (r *Renderer) swapArtboardShell(ctx context.Context, renderURL string) (boo
 			s.textContent = oldScript.textContent || "";
 			oldScript.replaceWith(s);
 		}
+		const imgs = Array.from(document.querySelectorAll("img"));
+		if (imgs.length) {
+			await Promise.all(imgs.map((img) => {
+				if (img.complete) return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
+				return new Promise((resolve) => {
+					const done = () => {
+						img.removeEventListener("load", done);
+						img.removeEventListener("error", done);
+						if (img.decode) img.decode().catch(() => {}).then(resolve);
+						else resolve();
+					};
+					img.addEventListener("load", done, { once: true });
+					img.addEventListener("error", done, { once: true });
+				});
+			}));
+		}
 		await document.fonts.ready;
 		if (window.__weftShadersReady) await window.__weftShadersReady;
 		return true;

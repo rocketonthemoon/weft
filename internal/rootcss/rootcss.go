@@ -70,7 +70,6 @@ var (
 	reStartingStyleAt   = regexp.MustCompile(`(?is)^@starting-style\s*$`)
 	reKeyframePct       = regexp.MustCompile(`^(\d+(?:\.\d+)?)%$`)
 	reKeyframeRangePct  = regexp.MustCompile(`^(entry|exit|entry-crossing|exit-crossing|contain|cover)\s+(\d+(?:\.\d+)?)%$`)
-	reIdentToken        = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_-]*`)
 	reNumberOrUnit      = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:s|ms|%)?$`)
 	reMediaSplit        = regexp.MustCompile(`[\s(]`)
 	reAtSplit           = regexp.MustCompile(`[\s(;]`)
