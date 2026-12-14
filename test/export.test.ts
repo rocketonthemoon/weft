@@ -333,3 +333,76 @@ test("whole-project export: every page's artboards, PNGs in a folder per page, p
     assert.deepEqual(sizes, [[480, 300], [292.5, 633], [292.5, 633]], "three pages in page order, cropped to each artboard");
   });
 });
+
+test("video export: validation, offline browser guard, and WebM / ZIP / reel rendering", { timeout: 90_000 }, async (t) => {
+  await t.test("refuses out-of-range parameters and missing renderer cleanly", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-vid-off-"));
+    const srv = await startServer(dir, { WEFT_RENDERER: "off" });
+    t.after(async () => { await srv.stop(); await fs.rm(dir, { recursive: true, force: true }); });
+    await mcpCall(srv.baseUrl, "create_artboard", { name: "Anim", width: 240, height: 160 });
+
+    for (const [q, msg] of [
+      ["fps=5", /fps must be between 15 and 60/],
+      ["duration=99", /duration must be 0/],
+      ["mode=avi", /mode must be/],
+      ["scale=9", /scale must be/],
+    ] as const) {
+      const r = await fetch(`${srv.baseUrl}/api/export/video?${q}`);
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, msg);
+    }
+    const noBrowser = await fetch(`${srv.baseUrl}/api/export/video`);
+    assert.equal(noBrowser.status, 503);
+    assert.match((await noBrowser.json()).error, /Video export needs Chrome or Chromium/);
+  });
+
+  await t.test("renders single .webm, separate .zip, and combined reel", { skip: !chromePath && "no CHROME_PATH" }, async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "weft-vid-"));
+    const srv = await startServer(dir, { CHROME_PATH: chromePath });
+    t.after(async () => { await srv.stop(); await fs.rm(dir, { recursive: true, force: true }); });
+    await mcpCall(srv.baseUrl, "root_css", {
+      css: "@keyframes pulse { 0%,100%{ opacity: 0.4; } 50%{ opacity: 1; } } .box { animation: pulse 1s linear infinite; }",
+    });
+    const a = await mcpCall(srv.baseUrl, "create_artboard", {
+      name: "Card A",
+      width: 240,
+      height: 160,
+      html: `<div class="box" style="width:80px;height:80px;background:#6366f1"></div>`,
+    });
+    await mcpCall(srv.baseUrl, "create_artboard", { name: "Card B", width: 240, height: 160, x: 320 });
+
+    const one = await fetch(`${srv.baseUrl}/api/export/video?ids=${a.id}&fps=15&duration=0.5`);
+    assert.equal(one.status, 200);
+    assert.equal(one.headers.get("content-type"), "video/webm");
+    const oneBuf = Buffer.from(await one.arrayBuffer());
+    assert.ok(oneBuf.subarray(0, 48).includes(Buffer.from("webm")));
+
+    const sep = await fetch(`${srv.baseUrl}/api/export/video?mode=separate&fps=15&duration=0.5`);
+    assert.equal(sep.status, 200);
+    assert.equal(sep.headers.get("content-type"), "application/zip");
+    const files = unzip(Buffer.from(await sep.arrayBuffer()));
+    assert.deepEqual(Object.keys(files), ["card-a.webm", "card-b.webm"]);
+
+    const warmRes = await fetch(`${srv.baseUrl}/api/export/warm`, { method: "POST" });
+    assert.equal(warmRes.status, 200);
+    assert.equal((await warmRes.json()).warming, true);
+
+    const comb = await fetch(`${srv.baseUrl}/api/export/video?mode=combined&fps=15&duration=0.5`);
+    assert.equal(comb.status, 200);
+    assert.equal(comb.headers.get("content-type"), "video/webm");
+    assert.equal(comb.headers.get("content-disposition"), `attachment; filename="untitled-reel.webm"`);
+
+    // Slow 60fps Video export canceled via /api/export/cancel frees the renderer for immediate PNG export
+    const vidCtrl = new AbortController();
+    const slowVid = fetch(`${srv.baseUrl}/api/export/video?fps=60&duration=10&progress=slow-tok`, { signal: vidCtrl.signal })
+      .catch(() => null);
+    await new Promise((r) => setTimeout(r, 250));
+    const cancelRes = await fetch(`${srv.baseUrl}/api/export/cancel?token=slow-tok`, { method: "POST" });
+    assert.equal(cancelRes.status, 200);
+    vidCtrl.abort();
+    await slowVid;
+    const pngAfter = await fetch(`${srv.baseUrl}/api/export/png?ids=${a.id}`);
+    assert.equal(pngAfter.status, 200);
+    assert.equal(pngAfter.headers.get("content-type"), "image/png");
+  });
+});

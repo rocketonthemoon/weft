@@ -13,13 +13,15 @@ import (
 )
 
 const (
-	MaxDepth     = 8
-	CanvasPrefix = "wc-"
+	MaxDepth             = 8
+	CanvasPrefix         = "wc-"
+	CanvasKeyframePrefix = "wk-"
 )
 
 var (
-	VarNameRe   = regexp.MustCompile(`^--[a-zA-Z][A-Za-z0-9_-]{0,127}$`)
-	ClassNameRe = regexp.MustCompile(`^[a-zA-Z][A-Za-z0-9_-]{0,127}$`)
+	VarNameRe      = regexp.MustCompile(`^--[a-zA-Z][A-Za-z0-9_-]{0,127}$`)
+	ClassNameRe    = regexp.MustCompile(`^[a-zA-Z][A-Za-z0-9_-]{0,127}$`)
+	KeyframeNameRe = regexp.MustCompile(`^[a-zA-Z_][A-Za-z0-9_-]{0,127}$`)
 
 	tags = map[string]struct{}{
 		"div": {}, "section": {}, "header": {}, "footer": {}, "nav": {}, "main": {}, "article": {}, "aside": {},
@@ -63,6 +65,12 @@ var (
 	reBlockComment      = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 	rePropName          = regexp.MustCompile(`^(--[a-zA-Z][A-Za-z0-9_-]*|-?[a-zA-Z][a-zA-Z-]*)$`)
 	reMediaAtPrefix     = regexp.MustCompile(`(?is)^@media\b([\s\S]*)$`)
+	reKeyframesAtPrefix = regexp.MustCompile(`(?is)^@(?:-(?:webkit|moz)-)?keyframes\b([\s\S]*)$`)
+	rePropertyAtPrefix  = regexp.MustCompile(`(?is)^@property\b([\s\S]*)$`)
+	reStartingStyleAt   = regexp.MustCompile(`(?is)^@starting-style\s*$`)
+	reKeyframePct       = regexp.MustCompile(`^(\d+(?:\.\d+)?)%$`)
+	reKeyframeRangePct  = regexp.MustCompile(`^(entry|exit|entry-crossing|exit-crossing|contain|cover)\s+(\d+(?:\.\d+)?)%$`)
+	reNumberOrUnit      = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:s|ms|%)?$`)
 	reMediaSplit        = regexp.MustCompile(`[\s(]`)
 	reAtSplit           = regexp.MustCompile(`[\s(;]`)
 	reClassInSel        = regexp.MustCompile(`\.([a-zA-Z][A-Za-z0-9_-]*)`)
@@ -465,7 +473,223 @@ func isSpaceOrSemi(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v' || b == ';'
 }
 
-func parseBlock(text string, parents []string, media string, out *types.RootCss, depth int) error {
+var animNonNames = toSet([]string{
+	"none", "infinite", "normal", "reverse", "alternate", "alternate-reverse",
+	"forwards", "backwards", "both", "running", "paused",
+	"ease", "ease-in", "ease-in-out", "ease-out", "linear", "step-start", "step-end",
+	"auto", "inherit", "initial", "unset", "revert", "revert-layer",
+	"scroll", "view",
+})
+
+// CheckKeyframeName validates and normalizes a @keyframes animation name.
+func CheckKeyframeName(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if s == "" {
+		return "", fail("@keyframes needs a name, e.g. @keyframes fade-in")
+	}
+	if strings.HasPrefix(s, "--") || !KeyframeNameRe.MatchString(s) {
+		return "", fail(fmt.Sprintf(`Invalid @keyframes name "%s" (start with a letter or _ and use letters, digits, - or _)`, s))
+	}
+	if _, reserved := animNonNames[strings.ToLower(s)]; reserved {
+		return "", fail(fmt.Sprintf(`@keyframes name "%s" is a reserved CSS keyword`, s))
+	}
+	return s, nil
+}
+
+// CheckKeyframeOffset validates and canonicalizes a @keyframes stop selector list (e.g. "from", "0%, 100%", "entry 0%").
+func CheckKeyframeOffset(raw string) (string, error) {
+	parts := SplitTop(raw, ',')
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		p := reWhitespace.ReplaceAllString(strings.ToLower(strings.TrimSpace(part)), " ")
+		if p == "" {
+			return "", fail(fmt.Sprintf(`Empty keyframe stop in "%s"`, strings.TrimSpace(raw)))
+		}
+		if p == "from" || p == "to" {
+			out = append(out, p)
+			continue
+		}
+		if m := reKeyframePct.FindStringSubmatch(p); m != nil {
+			v, err := strconv.ParseFloat(m[1], 64)
+			if err == nil && v >= 0 && v <= 100 {
+				out = append(out, p)
+				continue
+			}
+		}
+		if m := reKeyframeRangePct.FindStringSubmatch(p); m != nil {
+			v, err := strconv.ParseFloat(m[2], 64)
+			if err == nil && v >= 0 && v <= 100 {
+				out = append(out, m[1]+" "+m[2]+"%")
+				continue
+			}
+		}
+		return "", fail(fmt.Sprintf(`Bad keyframe stop "%s" (use from, to, or 0%%–100%%)`, strings.TrimSpace(part)))
+	}
+	return strings.Join(out, ", "), nil
+}
+
+func isAnimationProp(camelProp string) bool {
+	return camelProp == "animation" || camelProp == "animationName" ||
+		camelProp == "WebkitAnimation" || camelProp == "WebkitAnimationName"
+}
+
+// AnimationNamesIn extracts referenced @keyframes names from an animation or animationName CSS value.
+func AnimationNamesIn(prop, value string) []string {
+	if !isAnimationProp(prop) {
+		return nil
+	}
+	var names []string
+	seen := make(map[string]struct{})
+	add := func(tok string) {
+		if tok == "" {
+			return
+		}
+		if _, skip := animNonNames[strings.ToLower(tok)]; skip {
+			return
+		}
+		if reNumberOrUnit.MatchString(tok) || !KeyframeNameRe.MatchString(tok) {
+			return
+		}
+		if _, ok := seen[tok]; !ok {
+			seen[tok] = struct{}{}
+			names = append(names, tok)
+		}
+	}
+	for _, layer := range SplitTop(value, ',') {
+		s := strings.TrimSpace(layer)
+		if s == "" {
+			continue
+		}
+		if prop == "animationName" || prop == "WebkitAnimationName" {
+			if strings.HasPrefix(s, "var(") {
+				continue
+			}
+			if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+				s = s[1 : len(s)-1]
+			}
+			add(s)
+			continue
+		}
+		// Walk top-level tokens in an animation shorthand item, skipping (...) functions and numbers/keywords.
+		i := 0
+		for i < len(s) {
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+				i++
+			}
+			if i >= len(s) {
+				break
+			}
+			if s[i] == '"' || s[i] == '\'' {
+				q := s[i]
+				j := i + 1
+				for j < len(s) && s[j] != q {
+					if s[j] == '\\' && j+1 < len(s) {
+						j += 2
+						continue
+					}
+					j++
+				}
+				if j < len(s) {
+					add(s[i+1 : j])
+					i = j + 1
+					continue
+				}
+				break
+			}
+			j := i
+			paren := 0
+			for j < len(s) {
+				if s[j] == '(' {
+					paren++
+				} else if s[j] == ')' {
+					if paren > 0 {
+						paren--
+					}
+				} else if paren == 0 && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+					break
+				}
+				j++
+			}
+			tok := s[i:j]
+			if !strings.Contains(tok, "(") {
+				add(tok)
+			}
+			i = j
+		}
+	}
+	return names
+}
+
+// ScopeAnimationValue prefixes any token in an animation / animationName value that matches a keyframe name in defined.
+func ScopeAnimationValue(prop, value string, defined map[string]struct{}, prefix string) string {
+	if len(defined) == 0 || !isAnimationProp(prop) {
+		return value
+	}
+	var out strings.Builder
+	i := 0
+	for i < len(value) {
+		ch := value[i]
+		if ch == '"' || ch == '\'' {
+			q := ch
+			j := i + 1
+			for j < len(value) && value[j] != q {
+				if value[j] == '\\' && j+1 < len(value) {
+					j += 2
+					continue
+				}
+				j++
+			}
+			if j < len(value) {
+				inner := value[i+1 : j]
+				if _, ok := defined[inner]; ok {
+					out.WriteByte(q)
+					out.WriteString(prefix)
+					out.WriteString(inner)
+					out.WriteByte(q)
+				} else {
+					out.WriteString(value[i : j+1])
+				}
+				i = j + 1
+				continue
+			}
+		}
+		if ch == '(' {
+			// Copy function arguments (e.g. var(--x), cubic-bezier(...), steps(...)) verbatim.
+			end, err := closeParen(value, i)
+			if err == nil {
+				out.WriteString(value[i : end+1])
+				i = end + 1
+				continue
+			}
+		}
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '-' {
+			// Do not rewrite --custom-ident or second part of e.g. 200ms / ease-in-out unless full ident matches defined.
+			prevIsIdent := i > 0 && ((value[i-1] >= '0' && value[i-1] <= '9') || value[i-1] == '.')
+			j := i + 1
+			for j < len(value) && ((value[j] >= 'a' && value[j] <= 'z') || (value[j] >= 'A' && value[j] <= 'Z') || (value[j] >= '0' && value[j] <= '9') || value[j] == '_' || value[j] == '-') {
+				j++
+			}
+			tok := value[i:j]
+			isFunc := j < len(value) && value[j] == '('
+			if !prevIsIdent && !isFunc && !strings.HasPrefix(tok, "--") {
+				if _, ok := defined[tok]; ok {
+					out.WriteString(prefix)
+				}
+			}
+			out.WriteString(tok)
+			i = j
+			continue
+		}
+		out.WriteByte(ch)
+		i++
+	}
+	return out.String()
+}
+
+func parseBlock(text string, parents []string, media string, startingStyle bool, out *types.RootCss, depth int) error {
 	if depth > MaxDepth {
 		return fail(fmt.Sprintf("Nesting is limited to %d levels", MaxDepth))
 	}
@@ -488,10 +712,11 @@ func parseBlock(text string, parents []string, media string, out *types.RootCss,
 			styles[ck] = kv.val
 		}
 		out.Rules = append(out.Rules, types.RootCssRule{
-			Selector:   strings.Join(parents, ", "),
-			Media:      media,
-			Styles:     styles,
-			StyleOrder: order,
+			Selector:      strings.Join(parents, ", "),
+			Media:         media,
+			StartingStyle: startingStyle,
+			Styles:        styles,
+			StyleOrder:    order,
 		})
 		run = nil
 		return nil
@@ -505,7 +730,31 @@ func parseBlock(text string, parents []string, media string, out *types.RootCss,
 			break
 		}
 		j := i
-		for j < len(text) && text[j] != '{' && text[j] != ';' && text[j] != '}' {
+		var quote byte
+		paren := 0
+		for j < len(text) {
+			ch := text[j]
+			if quote != 0 {
+				if ch == '\\' && j+1 < len(text) {
+					j += 2
+					continue
+				}
+				if ch == quote {
+					quote = 0
+				}
+			} else {
+				if ch == '"' || ch == '\'' {
+					quote = ch
+				} else if ch == '(' {
+					paren++
+				} else if ch == ')' {
+					if paren > 0 {
+						paren--
+					}
+				} else if paren == 0 && (ch == '{' || ch == ';' || ch == '}') {
+					break
+				}
+			}
 			j++
 		}
 		if j < len(text) && text[j] == '}' {
@@ -531,7 +780,7 @@ func parseBlock(text string, parents []string, media string, out *types.RootCss,
 			if err := flush(); err != nil {
 				return err
 			}
-			if err := nested(prelude, text[j+1:end], parents, media, out, depth); err != nil {
+			if err := nested(prelude, text[j+1:end], parents, media, startingStyle, out, depth); err != nil {
 				return err
 			}
 			i = end + 1
@@ -542,7 +791,7 @@ func parseBlock(text string, parents []string, media string, out *types.RootCss,
 		if decl != "" && decl[0] == '@' {
 			parts := reAtSplit.Split(decl, 2)
 			rule := parts[0]
-			extra := " (only @media blocks are)"
+			extra := " (only @media, @keyframes, @property, and @starting-style blocks are)"
 			if strings.EqualFold(rule, "@import") {
 				extra = " (fonts come from add_font; paste the CSS itself)"
 			}
@@ -576,32 +825,207 @@ func parseBlock(text string, parents []string, media string, out *types.RootCss,
 	return flush()
 }
 
-func nested(prelude, inner string, parents []string, media string, out *types.RootCss, depth int) error {
+func parseKeyframeBody(name, media, body string) (types.RootCssKeyframe, error) {
+	kf := types.RootCssKeyframe{Name: name, Media: media}
+	i := 0
+	for i < len(body) {
+		for i < len(body) && isSpaceOrSemi(body[i]) {
+			i++
+		}
+		if i >= len(body) {
+			break
+		}
+		j := i
+		for j < len(body) && body[j] != '{' && body[j] != ';' && body[j] != '}' {
+			j++
+		}
+		if j < len(body) && body[j] == '}' {
+			return types.RootCssKeyframe{}, fail(fmt.Sprintf(`Unexpected "}" inside @keyframes %s`, name))
+		}
+		if j >= len(body) || body[j] != '{' {
+			decl := strings.TrimSpace(body[i:j])
+			if len(decl) > 40 {
+				decl = decl[:40]
+			}
+			return types.RootCssKeyframe{}, fail(fmt.Sprintf(`@keyframes %s needs stop blocks like from { ... } near "%s"`, name, decl))
+		}
+		rawOffset := strings.TrimSpace(body[i:j])
+		if strings.HasPrefix(rawOffset, "@") {
+			return types.RootCssKeyframe{}, fail(fmt.Sprintf("@keyframes %s can't contain @-rules", name))
+		}
+		offset, err := CheckKeyframeOffset(rawOffset)
+		if err != nil {
+			return types.RootCssKeyframe{}, err
+		}
+		end, err := matchBrace(body, j)
+		if err != nil {
+			return types.RootCssKeyframe{}, err
+		}
+		stepDoc := types.RootCss{Vars: map[string]string{}, Rules: []types.RootCssRule{}}
+		if err := parseBlock(body[j+1:end], []string{":keyframe"}, "", false, &stepDoc, 1); err != nil {
+			return types.RootCssKeyframe{}, err
+		}
+		for _, r := range stepDoc.Rules {
+			if r.Selector != ":keyframe" {
+				return types.RootCssKeyframe{}, fail(fmt.Sprintf("@keyframes %s stop %s can't contain nested rules", name, offset))
+			}
+			if len(r.Styles) > 0 {
+				kf.Steps = append(kf.Steps, types.RootCssKeyframeStep{
+					Offset:     offset,
+					Styles:     r.Styles,
+					StyleOrder: r.StyleOrder,
+				})
+			}
+		}
+		i = end + 1
+	}
+	return kf, nil
+}
+
+func parsePropertyBlock(name, body string) (types.RootCssProperty, error) {
+	if !VarNameRe.MatchString(name) {
+		return types.RootCssProperty{}, fail(fmt.Sprintf(`@property name must look like --angle: "%s"`, name))
+	}
+	propDoc := types.RootCss{Vars: map[string]string{}, Rules: []types.RootCssRule{}}
+	if err := parseBlock(body, []string{":property"}, "", false, &propDoc, 1); err != nil {
+		return types.RootCssProperty{}, err
+	}
+	var syntax, initial string
+	hasInherits := false
+	inherits := false
+	for _, r := range propDoc.Rules {
+		if r.Selector != ":property" {
+			return types.RootCssProperty{}, fail(fmt.Sprintf("@property %s can't contain nested rules", name))
+		}
+		for _, k := range types.OrderedKeys(r.Styles, r.StyleOrder) {
+			v := r.Styles[k]
+			switch k {
+			case "syntax":
+				if len(v) < 2 || !((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+					return types.RootCssProperty{}, fail(fmt.Sprintf(`@property %s syntax must be quoted, e.g. syntax: "<angle>"`, name))
+				}
+				inner := v[1 : len(v)-1]
+				if strings.Contains(inner, "</") {
+					return types.RootCssProperty{}, fail(fmt.Sprintf("Unsupported syntax in @property %s", name))
+				}
+				syntax = `"` + strings.ReplaceAll(inner, `"`, `\"`) + `"`
+			case "inherits":
+				switch strings.ToLower(strings.TrimSpace(v)) {
+				case "true":
+					inherits = true
+					hasInherits = true
+				case "false":
+					inherits = false
+					hasInherits = true
+				default:
+					return types.RootCssProperty{}, fail(fmt.Sprintf(`@property %s inherits must be true or false (got %q)`, name, v))
+				}
+			case "initialValue":
+				initial = v
+			default:
+				return types.RootCssProperty{}, fail(fmt.Sprintf(`Unknown descriptor "%s" in @property %s (use syntax, inherits, initial-value)`, Kebab(k), name))
+			}
+		}
+	}
+	if syntax == "" {
+		return types.RootCssProperty{}, fail(fmt.Sprintf("@property %s requires a syntax descriptor", name))
+	}
+	if !hasInherits {
+		return types.RootCssProperty{}, fail(fmt.Sprintf("@property %s requires an inherits descriptor (true or false)", name))
+	}
+	if initial == "" && syntax != `"*"` {
+		return types.RootCssProperty{}, fail(fmt.Sprintf("@property %s requires an initial-value descriptor", name))
+	}
+	return types.RootCssProperty{
+		Name:         name,
+		Syntax:       syntax,
+		Inherits:     inherits,
+		InitialValue: initial,
+	}, nil
+}
+
+func upsertKeyframe(list []types.RootCssKeyframe, kf types.RootCssKeyframe) []types.RootCssKeyframe {
+	for i := range list {
+		if list[i].Name == kf.Name && list[i].Media == kf.Media {
+			list[i] = kf
+			return list
+		}
+	}
+	return append(list, kf)
+}
+
+func upsertProperty(list []types.RootCssProperty, prop types.RootCssProperty) []types.RootCssProperty {
+	for i := range list {
+		if list[i].Name == prop.Name {
+			list[i] = prop
+			return list
+		}
+	}
+	return append(list, prop)
+}
+
+func nested(prelude, inner string, parents []string, media string, startingStyle bool, out *types.RootCss, depth int) error {
 	if prelude == "" {
 		return fail("A block needs a selector or @media in front of it")
 	}
 	if prelude[0] == '@' {
-		m := reMediaAtPrefix.FindStringSubmatch(prelude)
-		if m == nil {
-			rule := reMediaSplit.Split(prelude, 2)[0]
-			return fail(fmt.Sprintf("%s isn't supported in the root CSS (use @media)", rule))
+		if m := reMediaAtPrefix.FindStringSubmatch(prelude); m != nil {
+			checked, err := CheckMedia(m[1])
+			if err != nil {
+				return err
+			}
+			combined, err := combineMedia(media, checked)
+			if err != nil {
+				return err
+			}
+			return parseBlock(inner, parents, combined, startingStyle, out, depth+1)
 		}
-		checked, err := CheckMedia(m[1])
-		if err != nil {
-			return err
+		if m := reKeyframesAtPrefix.FindStringSubmatch(prelude); m != nil {
+			if parents != nil || startingStyle {
+				return fail("@keyframes can't be nested inside a rule")
+			}
+			name, err := CheckKeyframeName(m[1])
+			if err != nil {
+				return err
+			}
+			kf, err := parseKeyframeBody(name, media, inner)
+			if err != nil {
+				return err
+			}
+			if len(kf.Steps) > 0 {
+				out.Keyframes = upsertKeyframe(out.Keyframes, kf)
+			}
+			return nil
 		}
-		combined, err := combineMedia(media, checked)
-		if err != nil {
-			return err
+		if m := rePropertyAtPrefix.FindStringSubmatch(prelude); m != nil {
+			if parents != nil || media != "" || startingStyle {
+				return fail("@property must be at the top level of the stylesheet")
+			}
+			prop, err := parsePropertyBlock(strings.TrimSpace(m[1]), inner)
+			if err != nil {
+				return err
+			}
+			out.Properties = upsertProperty(out.Properties, prop)
+			return nil
 		}
-		return parseBlock(inner, parents, combined, out, depth+1)
+		if reStartingStyleAt.MatchString(prelude) {
+			if startingStyle {
+				return fail("Nested @starting-style isn't supported")
+			}
+			return parseBlock(inner, parents, media, true, out, depth+1)
+		}
+		rule := reMediaSplit.Split(prelude, 2)[0]
+		return fail(fmt.Sprintf("%s isn't supported in the root CSS (use @media, @keyframes, @property, or @starting-style)", rule))
 	}
 	if prelude == ":root" {
 		if parents != nil {
 			return fail(":root can't be nested inside a rule")
 		}
+		if startingStyle {
+			return fail(":root can't be inside @starting-style")
+		}
 		vars := types.RootCss{Vars: map[string]string{}, Rules: []types.RootCssRule{}}
-		if err := parseBlock(inner, []string{":root"}, "", &vars, depth+1); err != nil {
+		if err := parseBlock(inner, []string{":root"}, "", false, &vars, depth+1); err != nil {
 			return err
 		}
 		for _, r := range vars.Rules {
@@ -615,7 +1039,7 @@ func nested(prelude, inner string, parents []string, media string, out *types.Ro
 					return fail(fmt.Sprintf(`:root only holds variables (--name: value); "%s" belongs in a class`, Kebab(k)))
 				}
 				if media != "" {
-					if n := len(out.Rules); n > 0 && out.Rules[n-1].Selector == ":root" && out.Rules[n-1].Media == media {
+					if n := len(out.Rules); n > 0 && out.Rules[n-1].Selector == ":root" && out.Rules[n-1].Media == media && !out.Rules[n-1].StartingStyle {
 						if _, exists := out.Rules[n-1].Styles[k]; !exists {
 							out.Rules[n-1].StyleOrder = append(out.Rules[n-1].StyleOrder, k)
 						}
@@ -642,10 +1066,10 @@ func nested(prelude, inner string, parents []string, media string, out *types.Ro
 	if err != nil {
 		return err
 	}
-	return parseBlock(inner, resolved, media, out, depth+1)
+	return parseBlock(inner, resolved, media, startingStyle, out, depth+1)
 }
 
-// Parse parses root CSS text into {Vars, Rules}.
+// Parse parses root CSS text into {Vars, Rules, Keyframes, Properties}.
 func Parse(css string) (types.RootCss, error) {
 	src := reBlockComment.ReplaceAllString(css, " ")
 	if strings.Contains(src, "/*") {
@@ -655,7 +1079,7 @@ func Parse(css string) (types.RootCss, error) {
 		Vars:  map[string]string{},
 		Rules: []types.RootCssRule{},
 	}
-	if err := parseBlock(src, nil, "", &out, 0); err != nil {
+	if err := parseBlock(src, nil, "", false, &out, 0); err != nil {
 		return types.RootCss{}, err
 	}
 	return out, nil
@@ -692,9 +1116,25 @@ func DefinedClasses(root *types.RootCss) []string {
 	return out
 }
 
-// IsBase reports whether r is a plain `.class { ... }` rule outside @media.
+// DefinedKeyframes returns every unique @keyframes name defined in root.Keyframes in first-seen order.
+func DefinedKeyframes(root *types.RootCss) []string {
+	if root == nil || len(root.Keyframes) == 0 {
+		return []string{}
+	}
+	seen := make(map[string]struct{}, len(root.Keyframes))
+	out := make([]string, 0, len(root.Keyframes))
+	for _, kf := range root.Keyframes {
+		if _, ok := seen[kf.Name]; !ok {
+			seen[kf.Name] = struct{}{}
+			out = append(out, kf.Name)
+		}
+	}
+	return out
+}
+
+// IsBase reports whether r is a plain `.class { ... }` rule outside @media and @starting-style.
 func IsBase(r types.RootCssRule) bool {
-	return r.Media == "" && reBaseSelector.MatchString(r.Selector)
+	return r.Media == "" && !r.StartingStyle && reBaseSelector.MatchString(r.Selector)
 }
 
 func anchorOf(selector string) (string, bool) {
@@ -753,12 +1193,89 @@ func nestedRule(r types.RootCssRule, anchor, pad string) []string {
 	return lines
 }
 
+func formatPropertyBlock(p types.RootCssProperty) string {
+	inh := "false"
+	if p.Inherits {
+		inh = "true"
+	}
+	lines := []string{
+		fmt.Sprintf("  syntax: %s;", p.Syntax),
+		fmt.Sprintf("  inherits: %s;", inh),
+	}
+	if p.InitialValue != "" {
+		lines = append(lines, fmt.Sprintf("  initial-value: %s;", p.InitialValue))
+	}
+	return fmt.Sprintf("@property %s {\n%s\n}", p.Name, strings.Join(lines, "\n"))
+}
+
+func formatKeyframeBlock(kf types.RootCssKeyframe, prefix, pad string) string {
+	stepPad := pad + "  "
+	declPad := stepPad + "  "
+	steps := make([]string, 0, len(kf.Steps))
+	for _, st := range kf.Steps {
+		if len(st.Styles) == 0 {
+			continue
+		}
+		steps = append(steps, fmt.Sprintf("%s%s {\n%s\n%s}", stepPad, st.Offset, strings.Join(declLines(st.Styles, st.StyleOrder, declPad), "\n"), stepPad))
+	}
+	return fmt.Sprintf("%s@keyframes %s%s {\n%s\n%s}", pad, prefix, kf.Name, strings.Join(steps, "\n"), pad)
+}
+
+// FlatPropertiesCSS renders @property blocks as CSS.
+func FlatPropertiesCSS(props []types.RootCssProperty) string {
+	if len(props) == 0 {
+		return ""
+	}
+	out := make([]string, len(props))
+	for i, p := range props {
+		out[i] = formatPropertyBlock(p)
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// FlatKeyframesCSS renders @keyframes blocks as CSS, grouping consecutive keyframes sharing an @media.
+func FlatKeyframesCSS(keyframes []types.RootCssKeyframe, prefix string, mediaFn func(string) string) string {
+	if len(keyframes) == 0 {
+		return ""
+	}
+	if mediaFn == nil {
+		mediaFn = func(q string) string { return "@media " + q }
+	}
+	var out []string
+	for i := 0; i < len(keyframes); {
+		q := keyframes[i].Media
+		j := i + 1
+		for j < len(keyframes) && keyframes[j].Media == q {
+			j++
+		}
+		pad := ""
+		if q != "" {
+			pad = "  "
+		}
+		blocks := make([]string, 0, j-i)
+		for _, kf := range keyframes[i:j] {
+			blocks = append(blocks, formatKeyframeBlock(kf, prefix, pad))
+		}
+		joined := strings.Join(blocks, "\n\n")
+		if q != "" {
+			out = append(out, fmt.Sprintf("%s {\n%s\n}", mediaFn(q), joined))
+		} else {
+			out = append(out, joined)
+		}
+		i = j
+	}
+	return strings.Join(out, "\n\n")
+}
+
 // ToText serializes RootCss as readable nested CSS text that round-trips through Parse.
 func ToText(root *types.RootCss) string {
 	if root == nil {
 		return ""
 	}
 	var parts []string
+	if len(root.Properties) > 0 {
+		parts = append(parts, FlatPropertiesCSS(root.Properties))
+	}
 	if len(root.Vars) > 0 {
 		keys := types.OrderedKeys(root.Vars, root.VarOrder)
 		varLines := make([]string, len(keys))
@@ -766,6 +1283,9 @@ func ToText(root *types.RootCss) string {
 			varLines[i] = fmt.Sprintf("  %s: %s;", k, root.Vars[k])
 		}
 		parts = append(parts, fmt.Sprintf(":root {\n%s\n}", strings.Join(varLines, "\n")))
+	}
+	if len(root.Keyframes) > 0 {
+		parts = append(parts, FlatKeyframesCSS(root.Keyframes, "", nil))
 	}
 	rules := SortWidthMedia(root.Rules)
 	for i := 0; i < len(rules); {
@@ -783,9 +1303,22 @@ func ToText(root *types.RootCss) string {
 			var body []string
 			for k := 0; k < len(group); {
 				q := group[k].Media
+				ss := group[k].StartingStyle
 				l := k + 1
-				if q == "" {
+				if q == "" && !ss {
 					body = append(body, nestedRule(group[k], anchor, "  ")...)
+					k = l
+					continue
+				}
+				if q == "" && ss {
+					for l < len(group) && group[l].Media == "" && group[l].StartingStyle {
+						l++
+					}
+					body = append(body, "  @starting-style {")
+					for _, r := range group[k:l] {
+						body = append(body, nestedRule(r, anchor, "    ")...)
+					}
+					body = append(body, "  }")
 					k = l
 					continue
 				}
@@ -793,8 +1326,22 @@ func ToText(root *types.RootCss) string {
 					l++
 				}
 				body = append(body, fmt.Sprintf("  @media %s {", q))
-				for _, r := range group[k:l] {
-					body = append(body, nestedRule(r, anchor, "    ")...)
+				for m := k; m < l; {
+					if !group[m].StartingStyle {
+						body = append(body, nestedRule(group[m], anchor, "    ")...)
+						m++
+						continue
+					}
+					n := m + 1
+					for n < l && group[n].StartingStyle {
+						n++
+					}
+					body = append(body, "    @starting-style {")
+					for _, r := range group[m:n] {
+						body = append(body, nestedRule(r, anchor, "      ")...)
+					}
+					body = append(body, "    }")
+					m = n
 				}
 				body = append(body, "  }")
 				k = l
@@ -802,9 +1349,10 @@ func ToText(root *types.RootCss) string {
 			parts = append(parts, fmt.Sprintf("%s {\n%s\n}", anchor, strings.Join(body, "\n")))
 		} else {
 			media := rules[i].Media
+			ss := rules[i].StartingStyle
 			for j < len(rules) {
 				_, ok2 := anchorOf(rules[j].Selector)
-				if ok2 || rules[j].Media != media {
+				if ok2 || rules[j].Media != media || rules[j].StartingStyle != ss {
 					break
 				}
 				j++
@@ -812,14 +1360,25 @@ func ToText(root *types.RootCss) string {
 			pad := ""
 			declPad := "  "
 			if media != "" {
-				pad = "  "
-				declPad = "    "
+				pad += "  "
+				declPad += "  "
+			}
+			if ss {
+				pad += "  "
+				declPad += "  "
 			}
 			blocks := make([]string, 0, j-i)
 			for _, r := range rules[i:j] {
 				blocks = append(blocks, fmt.Sprintf("%s%s {\n%s\n%s}", pad, r.Selector, strings.Join(declLines(r.Styles, r.StyleOrder, declPad), "\n"), pad))
 			}
 			joined := strings.Join(blocks, "\n\n")
+			if ss {
+				ssPad := ""
+				if media != "" {
+					ssPad = "  "
+				}
+				joined = fmt.Sprintf("%s@starting-style {\n%s\n%s}", ssPad, joined, ssPad)
+			}
 			if media != "" {
 				parts = append(parts, fmt.Sprintf("@media %s {\n%s\n}", media, joined))
 			} else {
@@ -865,7 +1424,7 @@ func MinWidthOf(q string) (float64, bool) {
 	return v, true
 }
 
-// SortWidthMedia returns a new slice with base (no-@media) rules hoisted to the top
+// SortWidthMedia returns a new slice with base (no-@media, non-@starting-style) rules hoisted to the top
 // of consecutive same-anchor groups while preserving relative source order otherwise.
 func SortWidthMedia(rules []types.RootCssRule) []types.RootCssRule {
 	type anchorKey struct {
@@ -886,8 +1445,8 @@ func SortWidthMedia(rules []types.RootCssRule) []types.RootCssRule {
 			groups = append(groups, group{anchor: ak, rules: []types.RootCssRule{r}})
 		}
 	}
-	rank := func(media string) int {
-		if media == "" {
+	rank := func(r types.RootCssRule) int {
+		if r.Media == "" && !r.StartingStyle {
 			return -1
 		}
 		return 0
@@ -895,7 +1454,7 @@ func SortWidthMedia(rules []types.RootCssRule) []types.RootCssRule {
 	out := make([]types.RootCssRule, 0, len(rules))
 	for _, g := range groups {
 		slices.SortStableFunc(g.rules, func(a, b types.RootCssRule) int {
-			return rank(a.Media) - rank(b.Media)
+			return rank(a) - rank(b)
 		})
 		out = append(out, g.rules...)
 	}
@@ -908,7 +1467,7 @@ type FlatCSSOptions struct {
 	Media    func(string) string
 }
 
-// FlatCSS renders un-nested CSS for a list of rules, grouping consecutive rules sharing an @media.
+// FlatCSS renders un-nested CSS for a list of rules, grouping consecutive rules sharing (@media, @starting-style).
 func FlatCSS(rules []types.RootCssRule, opts FlatCSSOptions) string {
 	selFn := opts.Selector
 	if selFn == nil {
@@ -922,21 +1481,33 @@ func FlatCSS(rules []types.RootCssRule, opts FlatCSSOptions) string {
 	var out []string
 	for i := 0; i < len(sorted); {
 		q := sorted[i].Media
+		ss := sorted[i].StartingStyle
 		j := i + 1
-		for j < len(sorted) && sorted[j].Media == q {
+		for j < len(sorted) && sorted[j].Media == q && sorted[j].StartingStyle == ss {
 			j++
 		}
 		pad := ""
 		declPad := "  "
 		if q != "" {
-			pad = "  "
-			declPad = "    "
+			pad += "  "
+			declPad += "  "
+		}
+		if ss {
+			pad += "  "
+			declPad += "  "
 		}
 		blocks := make([]string, 0, j-i)
 		for _, r := range sorted[i:j] {
 			blocks = append(blocks, fmt.Sprintf("%s%s {\n%s\n%s}", pad, selFn(r.Selector), strings.Join(declLines(r.Styles, r.StyleOrder, declPad), "\n"), pad))
 		}
 		joined := strings.Join(blocks, "\n\n")
+		if ss {
+			ssPad := ""
+			if q != "" {
+				ssPad = "  "
+			}
+			joined = fmt.Sprintf("%s@starting-style {\n%s\n%s}", ssPad, joined, ssPad)
+		}
 		if q != "" {
 			out = append(out, fmt.Sprintf("%s {\n%s\n}", mediaFn(q), joined))
 		} else {
@@ -980,6 +1551,32 @@ func widthOnly(q string) string {
 	return t
 }
 
+func scopeRuleAnimations(rules []types.RootCssRule, defined map[string]struct{}) []types.RootCssRule {
+	if len(defined) == 0 || len(rules) == 0 {
+		return rules
+	}
+	out := make([]types.RootCssRule, len(rules))
+	for i, r := range rules {
+		cp := r
+		copied := false
+		for k, v := range r.Styles {
+			sv := ScopeAnimationValue(k, v, defined, CanvasKeyframePrefix)
+			if sv != v {
+				if !copied {
+					cp.Styles = make(map[string]string, len(r.Styles))
+					for sk, sv0 := range r.Styles {
+						cp.Styles[sk] = sv0
+					}
+					copied = true
+				}
+				cp.Styles[k] = sv
+			}
+		}
+		out[i] = cp
+	}
+	return out
+}
+
 // LayerStyleEntry pairs a layer ID with its inline style map for LayerCSS / CanvasCSS.
 type LayerStyleEntry struct {
 	ID         string
@@ -987,16 +1584,30 @@ type LayerStyleEntry struct {
 	StyleOrder []string
 }
 
-// CanvasCSSParts returns the head (variables + base classes) and tail (states, @media, nested)
+// CanvasCSSParts returns the head (properties, variables, top-level keyframes, base classes) and tail (states, @media, @starting-style, nested)
 // stylesheets scoped to `scope` for canvas rendering.
 func CanvasCSSParts(root *types.RootCss, scope string) (head, tail string) {
 	var rules []types.RootCssRule
 	var vars map[string]string
 	var varOrder []string
+	var keyframes []types.RootCssKeyframe
+	var props []types.RootCssProperty
 	if root != nil {
 		rules = root.Rules
 		vars = root.Vars
 		varOrder = root.VarOrder
+		keyframes = root.Keyframes
+		props = root.Properties
+	}
+	definedKfs := make(map[string]struct{}, len(keyframes))
+	var headKeyframes, tailKeyframes []types.RootCssKeyframe
+	for _, kf := range keyframes {
+		definedKfs[kf.Name] = struct{}{}
+		if kf.Media != "" {
+			tailKeyframes = append(tailKeyframes, kf)
+		} else {
+			headKeyframes = append(headKeyframes, kf)
+		}
 	}
 	var baseRules, contextual []types.RootCssRule
 	hasContainerRules := false
@@ -1010,9 +1621,14 @@ func CanvasCSSParts(root *types.RootCss, scope string) (head, tail string) {
 			}
 		}
 	}
+	baseRules = scopeRuleAnimations(baseRules, definedKfs)
+	contextual = scopeRuleAnimations(contextual, definedKfs)
 	sel := func(s string) string { return scopeSelector(s, scope) }
 
 	var headParts []string
+	if propCSS := FlatPropertiesCSS(props); propCSS != "" {
+		headParts = append(headParts, propCSS)
+	}
 	if len(vars) > 0 {
 		keys := types.OrderedKeys(vars, varOrder)
 		varLines := make([]string, len(keys))
@@ -1024,11 +1640,19 @@ func CanvasCSSParts(root *types.RootCss, scope string) (head, tail string) {
 	if hasContainerRules {
 		headParts = append(headParts, fmt.Sprintf("%s > [data-node-id] { container: weft-artboard / inline-size; }", scope))
 	}
+	if kfHeadCSS := FlatKeyframesCSS(headKeyframes, CanvasKeyframePrefix, nil); kfHeadCSS != "" {
+		headParts = append(headParts, kfHeadCSS)
+	}
 	if baseCSS := FlatCSS(baseRules, FlatCSSOptions{Selector: sel}); baseCSS != "" {
 		headParts = append(headParts, baseCSS)
 	}
 	head = strings.Join(headParts, "\n\n")
-	tail = FlatCSS(contextual, FlatCSSOptions{
+
+	var tailParts []string
+	if kfTailCSS := FlatKeyframesCSS(tailKeyframes, CanvasKeyframePrefix, nil); kfTailCSS != "" {
+		tailParts = append(tailParts, kfTailCSS)
+	}
+	if ctxCSS := FlatCSS(contextual, FlatCSSOptions{
 		Selector: sel,
 		Media: func(q string) string {
 			if w := widthOnly(q); w != "" {
@@ -1036,23 +1660,56 @@ func CanvasCSSParts(root *types.RootCss, scope string) (head, tail string) {
 			}
 			return "@media " + q
 		},
-	})
+	}); ctxCSS != "" {
+		tailParts = append(tailParts, ctxCSS)
+	}
+	tail = strings.Join(tailParts, "\n\n")
 	return head, tail
 }
 
 // LayerCSS formats layers' own inline styles as CSS rules scoped under `scope`.
 func LayerCSS(layers []LayerStyleEntry, scope string, selectorOf func(string) string) string {
+	return LayerCSSWithKeyframes(layers, scope, selectorOf, nil)
+}
+
+// LayerCSSWithKeyframes formats layers' own inline styles as CSS rules scoped under `scope`,
+// rewriting animation references in keyframeNames to the canvas-scoped wk- prefix.
+func LayerCSSWithKeyframes(layers []LayerStyleEntry, scope string, selectorOf func(string) string, keyframeNames []string) string {
 	if selectorOf == nil {
 		selectorOf = func(id string) string { return fmt.Sprintf(`[data-node-id="%s"]`, id) }
+	}
+	var defined map[string]struct{}
+	if len(keyframeNames) > 0 {
+		defined = make(map[string]struct{}, len(keyframeNames))
+		for _, k := range keyframeNames {
+			defined[k] = struct{}{}
+		}
 	}
 	var rules []types.RootCssRule
 	for _, l := range layers {
 		if len(l.Styles) == 0 {
 			continue
 		}
+		styles := l.Styles
+		if len(defined) > 0 {
+			copied := false
+			for k, v := range l.Styles {
+				sv := ScopeAnimationValue(k, v, defined, CanvasKeyframePrefix)
+				if sv != v {
+					if !copied {
+						styles = make(map[string]string, len(l.Styles))
+						for sk, sv0 := range l.Styles {
+							styles[sk] = sv0
+						}
+						copied = true
+					}
+					styles[k] = sv
+				}
+			}
+		}
 		rules = append(rules, types.RootCssRule{
 			Selector:   scope + " " + selectorOf(l.ID),
-			Styles:     l.Styles,
+			Styles:     styles,
 			StyleOrder: l.StyleOrder,
 		})
 	}
@@ -1062,7 +1719,7 @@ func LayerCSS(layers []LayerStyleEntry, scope string, selectorOf func(string) st
 // CanvasCSS returns the combined head + layers + tail CSS for a canvas.
 func CanvasCSS(root *types.RootCss, layers []LayerStyleEntry, scope string) string {
 	head, tail := CanvasCSSParts(root, scope)
-	mid := LayerCSS(layers, scope, nil)
+	mid := LayerCSSWithKeyframes(layers, scope, nil, DefinedKeyframes(root))
 	var parts []string
 	for _, p := range []string{head, mid, tail} {
 		if p != "" {

@@ -640,3 +640,50 @@ func TestExportShaderParity(t *testing.T) {
 		t.Fatalf("ZIP export with shaders enabled missing shaders.js")
 	}
 }
+
+func TestExportKeyframesTreeShaking(t *testing.T) {
+	doc := model.EmptyProject("pkf", "Keyframes Export")
+	parsed, err := model.MergeRootCss(nil, model.RootCssPatch{
+		CSS: strPtr(`
+			@property --spin { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+			:root { --kf-shift: 10px; --unused-var: 99px; }
+			@keyframes usedSlide { from { transform: translateX(var(--kf-shift)); } to { transform: translateX(0); } }
+			@keyframes unusedFade { from { opacity: 0; } to { opacity: 1; } }
+			.animated { animation: usedSlide 0.3s ease both; }
+		`),
+	}, false)
+	if err != nil {
+		t.Fatalf("MergeRootCss: %v", err)
+	}
+	doc.RootCss = parsed
+	pRoot := doc.RootID
+	abID := "ab_kf"
+	boxID := "box_kf"
+	doc.Nodes[pRoot].Children = append(doc.Nodes[pRoot].Children, abID)
+	doc.Nodes[abID] = &types.Layer{
+		ID: abID, Name: "Board", Tag: "div", ParentID: &pRoot,
+		Children: []string{boxID},
+		Styles:   types.StyleMap{"width": "400px", "height": "400px"},
+		Attrs:    types.StyleMap{},
+	}
+	doc.Nodes[boxID] = &types.Layer{
+		ID: boxID, Name: "Animated", Tag: "div", ParentID: &abID,
+		Classes: []string{"animated"},
+		Styles:  types.StyleMap{"width": "100px", "height": "40px"},
+		Attrs:   types.StyleMap{},
+	}
+
+	sv := New(Deps{GetState: func() *types.Doc { return &doc }})
+	htmlOut, err := sv.ExportCode("html", abID)
+	if err != nil {
+		t.Fatalf("ExportCode(html): %v", err)
+	}
+	if !strings.Contains(htmlOut, "@keyframes usedSlide") || !strings.Contains(htmlOut, "--kf-shift: 10px") {
+		t.Fatalf("expected usedSlide and --kf-shift in export:\n%s", htmlOut)
+	}
+	if strings.Contains(htmlOut, "unusedFade") || strings.Contains(htmlOut, "--unused-var") || strings.Contains(htmlOut, "@property --spin") {
+		t.Fatalf("expected unused keyframes/vars/properties pruned from export:\n%s", htmlOut)
+	}
+}
+
+func strPtr(s string) *string { return &s }

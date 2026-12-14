@@ -33,7 +33,7 @@ const (
 	defaultStartTimeout       = 15 * time.Second
 	defaultSendTimeout        = 30 * time.Second
 	defaultIdleDuration       = 15 * time.Minute
-	defaultNativeIdleDuration = 2 * time.Minute
+	defaultNativeIdleDuration = 10 * time.Minute
 	defaultLowMemoryDelay     = 5 * time.Second
 	pagePollAttempts          = 40
 	pagePollInterval          = 150 * time.Millisecond
@@ -159,6 +159,10 @@ type ScreenshotOpts struct {
 	// Image asks for ScreenshotResult.Image instead of a PNG where the engine can give one, to skip encoding a
 	// PNG that the caller would only decode again.
 	Image bool
+	// SettleAnimations fast-forwards finite entrance animations to their finished state before capture (defaults to true).
+	SettleAnimations *bool
+	// AnimationTimeMs, when non-nil, pauses all animations and scrubs them to this timestamp in milliseconds before capture.
+	AnimationTimeMs *float64
 }
 
 // ScreenshotResult contains the rendered PNG bytes, pixel dimensions, effective scale, and optional audit diagnostics.
@@ -216,9 +220,11 @@ type Renderer struct {
 	sendTimeout  time.Duration
 	logWarn      func(string)
 
-	jobMu sync.Mutex
+	jobSem chan struct{}
 
 	stateMu        sync.Mutex
+	activeCancel   context.CancelFunc
+	activeDone     chan struct{}
 	proc           *exec.Cmd
 	procGuard      *procGuard
 	procDone       chan struct{}
@@ -241,6 +247,8 @@ type Renderer struct {
 	disabled       bool
 	newPage        func(context.Context) (Page, error)
 	page           Page // open page from newPage
+	viewW          int
+	viewH          int
 }
 
 // errDisabled is returned by every job while headless rendering is turned off.
@@ -295,6 +303,7 @@ func New(baseURL string, opts Opts) *Renderer {
 		startTimeout:   startTimeout,
 		sendTimeout:    sendTimeout,
 		logWarn:        opts.LogWarn,
+		jobSem:         make(chan struct{}, 1),
 		pending:        map[int64]chan cdpResponse{},
 		cleanups:       map[chan struct{}]struct{}{},
 		disabled:       opts.Disabled || strings.EqualFold(strings.TrimSpace(os.Getenv("WEFT_RENDERER")), "off"),
@@ -459,11 +468,12 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 		return err
 	}
 
-	args := make([]string, 0, 12+len(r.chromeFlags))
+	args := make([]string, 0, 14+len(r.chromeFlags))
 	if !strings.Contains(filepath.Base(exe), "headless") {
 		args = append(args, "--headless=new")
 	}
 	args = append(args,
+		"--disable-gpu",
 		"--remote-debugging-port=0",
 		"--user-data-dir="+profile,
 		"--hide-scrollbars",
@@ -849,11 +859,63 @@ func EvaluateResult(raw json.RawMessage) (json.RawMessage, error) {
 	return res.Result.Value, nil
 }
 
-func (r *Renderer) run(ctx context.Context, job func() error) error {
-	r.jobMu.Lock()
-	defer r.jobMu.Unlock()
+func (r *Renderer) sem() chan struct{} {
+	r.stateMu.Lock()
+	if r.jobSem == nil {
+		r.jobSem = make(chan struct{}, 1)
+	}
+	sem := r.jobSem
+	r.stateMu.Unlock()
+	return sem
+}
+
+// CancelActive cancels any in-flight renderer job and waits up to resetAfter for it to unwind.
+// If resetAfter > 0 and the active job stays wedged (for example in a synchronous browser call), Stop
+// tears down the page so queued jobs can proceed cleanly.
+func (r *Renderer) CancelActive(resetAfter time.Duration) {
+	r.stateMu.Lock()
+	cancel := r.activeCancel
+	done := r.activeDone
+	r.stateMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done == nil || resetAfter <= 0 {
+		return
+	}
+	t := time.NewTimer(resetAfter)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		r.Stop()
+		t2 := time.NewTimer(500 * time.Millisecond)
+		defer t2.Stop()
+		select {
+		case <-done:
+		case <-t2.C:
+		}
+	}
+}
+
+func (r *Renderer) run(ctx context.Context, job func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sem := r.sem()
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	jobCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 
 	r.stateMu.Lock()
+	r.activeCancel = cancel
+	r.activeDone = done
 	if r.idleTimer != nil {
 		r.idleTimer.Stop()
 		r.idleTimer = nil
@@ -873,7 +935,12 @@ func (r *Renderer) run(ctx context.Context, job func() error) error {
 	}
 
 	defer func() {
+		cancel()
 		r.stateMu.Lock()
+		if r.activeDone == done {
+			r.activeCancel = nil
+			r.activeDone = nil
+		}
 		if r.idleTimer != nil {
 			r.idleTimer.Stop()
 		}
@@ -889,10 +956,12 @@ func (r *Renderer) run(ctx context.Context, job func() error) error {
 		if pgIdle != nil && delay > 0 && delay < r.idleDuration {
 			if _, ok := pgIdle.(MemoryHintPage); ok {
 				r.lowMemTimer = time.AfterFunc(delay, func() {
-					if !r.jobMu.TryLock() {
+					select {
+					case sem <- struct{}{}:
+					default:
 						return
 					}
-					defer r.jobMu.Unlock()
+					defer func() { <-sem }()
 					r.stateMu.Lock()
 					cur := r.page
 					alreadyLow := r.pageLowMemory
@@ -911,20 +980,22 @@ func (r *Renderer) run(ctx context.Context, job func() error) error {
 			}
 		}
 		r.stateMu.Unlock()
+		close(done)
+		<-sem
 	}()
 
 	for attempt := 0; ; attempt++ {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if jobCtx.Err() != nil {
+			return jobCtx.Err()
 		}
-		if err := r.Start(ctx); err != nil {
+		if err := r.Start(jobCtx); err != nil {
 			return err
 		}
-		err := job()
+		err := job(jobCtx)
 		if err == nil {
 			return nil
 		}
-		if !isConnectionLost(err) || attempt > 0 || ctx.Err() != nil {
+		if !isConnectionLost(err) || attempt > 0 || jobCtx.Err() != nil {
 			return err
 		}
 		r.Stop()
@@ -938,9 +1009,29 @@ func (r *Renderer) openPage() Page {
 	return r.page
 }
 
+// Warm pre-starts the background renderer when available so upcoming exports avoid cold launch latency.
+func (r *Renderer) Warm(ctx context.Context) {
+	if !r.Available() || r.Connected() {
+		return
+	}
+	_ = r.run(ctx, func(context.Context) error { return nil })
+}
+
 func (r *Renderer) setViewport(ctx context.Context, w, h int) error {
+	r.stateMu.Lock()
+	unchanged := r.viewW == w && r.viewH == h
+	r.stateMu.Unlock()
+	if unchanged {
+		return nil
+	}
 	if pg := r.openPage(); pg != nil {
-		return pg.SetViewport(ctx, w, h)
+		if err := pg.SetViewport(ctx, w, h); err != nil {
+			return err
+		}
+		r.stateMu.Lock()
+		r.viewW, r.viewH = w, h
+		r.stateMu.Unlock()
+		return nil
 	}
 	_, err := r.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width":             w,
@@ -948,6 +1039,11 @@ func (r *Renderer) setViewport(ctx context.Context, w, h int) error {
 		"deviceScaleFactor": 1,
 		"mobile":            false,
 	})
+	if err == nil {
+		r.stateMu.Lock()
+		r.viewW, r.viewH = w, h
+		r.stateMu.Unlock()
+	}
 	return err
 }
 
@@ -1009,9 +1105,10 @@ func (r *Renderer) capture(ctx context.Context, clip Clip, scale float64, fast b
 }
 
 type loadOpts struct {
-	widthOverride int
-	useWidthQuery bool
-	reuseDOM      bool
+	widthOverride  int
+	useWidthQuery  bool
+	reuseDOM       bool
+	beforeNavigate func() error
 }
 
 func (r *Renderer) load(ctx context.Context, artboardID string, width, height float64, opts loadOpts) error {
@@ -1090,19 +1187,38 @@ func (r *Renderer) load(ctx context.Context, artboardID string, width, height fl
 		return nil
 	}
 
+	if err := r.setViewport(ctx, w, h); err != nil {
+		return err
+	}
+
+	canSwap := prev != nil &&
+		strings.HasPrefix(prev.url, r.baseURL+"/render/") &&
+		strings.HasPrefix(renderURL, r.baseURL+"/render/")
+	swapped := false
+	if canSwap {
+		var swapErr error
+		swapped, swapErr = r.swapArtboardShell(ctx, renderURL)
+		if swapErr != nil && ctx.Err() != nil {
+			return swapErr
+		}
+	}
+
 	r.stateMu.Lock()
 	r.shown = nil
 	r.stateMu.Unlock()
 
-	if err := r.setViewport(ctx, w, h); err != nil {
-		return err
-	}
-	if err := r.navigate(ctx, renderURL); err != nil {
-		return err
-	}
-
-	if err := r.evaluate(ctx, `document.fonts.ready.then(() => window.__weftShadersReady || true)`, nil); err != nil {
-		return err
+	if !swapped {
+		if opts.beforeNavigate != nil {
+			if err := opts.beforeNavigate(); err != nil {
+				return err
+			}
+		}
+		if err := r.navigate(ctx, renderURL); err != nil {
+			return err
+		}
+		if err := r.evaluate(ctx, `document.fonts.ready.then(() => window.__weftShadersReady || true)`, nil); err != nil {
+			return err
+		}
 	}
 
 	r.stateMu.Lock()
@@ -1118,10 +1234,104 @@ func (r *Renderer) load(ctx context.Context, artboardID string, width, height fl
 	return nil
 }
 
+func (r *Renderer) applyAnimationState(ctx context.Context, animationTimeMs *float64, settle bool) error {
+	if animationTimeMs != nil {
+		r.stateMu.Lock()
+		r.shown = nil
+		r.stateMu.Unlock()
+		expr := fmt.Sprintf(`(() => {
+			const t = %g;
+			if (document.getAnimations) {
+				for (const a of document.getAnimations()) {
+					try { a.pause(); a.currentTime = t; } catch {}
+				}
+			}
+			if (typeof window.__weftSetShaderTime === "function") {
+				try { window.__weftSetShaderTime(t / 1000); } catch {}
+			}
+			return new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+		})()`, *animationTimeMs)
+		return r.evaluate(ctx, expr, nil)
+	}
+	if !settle {
+		return nil
+	}
+	const settleExpr = `(() => {
+		if (document.getAnimations) {
+			let settled = false;
+			for (const a of document.getAnimations()) {
+				try {
+					const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+					if (timing && timing.iterations !== Infinity && Number.isFinite(timing.endTime) && a.playState !== "finished") {
+						a.finish();
+						settled = true;
+					}
+				} catch {}
+			}
+			if (settled) return new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+		}
+		return true;
+	})()`
+	return r.evaluate(ctx, settleExpr, nil)
+}
+
+// swapArtboardShell replaces style#weft-render-style and document.body in-place from renderURL
+// so multi-artboard exports keep loaded fonts, images, and runtime state warm instead of doing full navigations.
+func (r *Renderer) swapArtboardShell(ctx context.Context, renderURL string) (bool, error) {
+	urlJSON, _ := json.Marshal(renderURL)
+	expr := fmt.Sprintf(`(async () => {
+		const curStyle = document.getElementById("weft-render-style");
+		if (!curStyle || !document.body) return false;
+		const res = await fetch(%s, { credentials: "same-origin", cache: "no-store" });
+		if (!res.ok) return false;
+		const html = await res.text();
+		const doc = new DOMParser().parseFromString(html, "text/html");
+		const nextStyle = doc.getElementById("weft-render-style");
+		if (!nextStyle || !doc.body) return false;
+		const extScript = doc.body.querySelector("script[src]");
+		if (extScript) return false;
+		delete window.__weftSetShaderTime;
+		delete window.__weftShadersReady;
+		curStyle.textContent = nextStyle.textContent;
+		const extraWidth = document.getElementById("weft-width-override");
+		if (extraWidth) extraWidth.remove();
+		document.body.innerHTML = doc.body.innerHTML;
+		for (const oldScript of document.body.querySelectorAll("script")) {
+			const s = document.createElement("script");
+			s.textContent = oldScript.textContent || "";
+			oldScript.replaceWith(s);
+		}
+		const imgs = Array.from(document.querySelectorAll("img"));
+		if (imgs.length) {
+			await Promise.all(imgs.map((img) => {
+				if (img.complete) return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
+				return new Promise((resolve) => {
+					const done = () => {
+						img.removeEventListener("load", done);
+						img.removeEventListener("error", done);
+						if (img.decode) img.decode().catch(() => {}).then(resolve);
+						else resolve();
+					};
+					img.addEventListener("load", done, { once: true });
+					img.addEventListener("error", done, { once: true });
+				});
+			}));
+		}
+		await document.fonts.ready;
+		if (window.__weftShadersReady) await window.__weftShadersReady;
+		return true;
+	})()`, string(urlJSON))
+	var ok bool
+	if err := r.evaluate(ctx, expr, &ok); err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
 // Screenshot renders an artboard or node inside headless Chrome and returns a PNG + metadata.
 func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (ScreenshotResult, error) {
 	var out ScreenshotResult
-	err := r.run(ctx, func() error {
+	err := r.run(ctx, func(ctx context.Context) error {
 		if err := r.load(ctx, opts.ArtboardID, opts.Width, opts.Height, loadOpts{
 			widthOverride: opts.WidthOverride,
 			useWidthQuery: opts.UseWidthQuery,
@@ -1129,6 +1339,7 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 		}); err != nil {
 			return err
 		}
+		settle := opts.SettleAnimations == nil || *opts.SettleAnimations
 
 		type clipRect struct {
 			X float64 `json:"x"`
@@ -1137,39 +1348,35 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 			H float64 `json:"h"`
 		}
 		var clip clipRect
-		if opts.Viewport != nil {
-			abJSON, _ := json.Marshal(opts.ArtboardID)
-			expr := fmt.Sprintf(`(() => {
-				const ab = %s;
-				const r = document.querySelector('[data-layer="' + ab + '"], .layer-' + ab).getBoundingClientRect();
-				return { x: r.left + scrollX, y: r.top + scrollY };
-			})()`, string(abJSON))
-			var offset struct {
-				X float64 `json:"x"`
-				Y float64 `json:"y"`
-			}
-			if err := r.evaluate(ctx, expr, &offset); err != nil {
-				return err
-			}
-			clip = clipRect{
-				X: offset.X + opts.Viewport.X,
-				Y: offset.Y + opts.Viewport.Y,
-				W: opts.Viewport.Width,
-				H: opts.Viewport.Height,
-			}
-		} else {
+		if opts.AnimationTimeMs == nil && opts.Viewport == nil {
 			nodeID := opts.NodeID
 			if nodeID == "" {
 				nodeID = opts.ArtboardID
 			}
 			idJSON, _ := json.Marshal(nodeID)
 			expr := fmt.Sprintf(`(() => {
-				const id = %s;
-				const el = document.querySelector('[data-layer="' + id + '"], .layer-' + id);
-				if (!el) return null;
-				const r = el.getBoundingClientRect();
-				return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
-			})()`, string(idJSON))
+				let settled = false;
+				if (%t && document.getAnimations) {
+					for (const a of document.getAnimations()) {
+						try {
+							const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+							if (t && t.iterations !== Infinity && Number.isFinite(t.endTime) && a.playState !== "finished") {
+								a.finish();
+								settled = true;
+							}
+						} catch {}
+					}
+				}
+				const measure = () => {
+					const id = %s;
+					const el = document.querySelector('[data-layer="' + id + '"], .layer-' + id);
+					if (!el) return null;
+					const r = el.getBoundingClientRect();
+					return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
+				};
+				if (settled) return new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(measure()))));
+				return measure();
+			})()`, settle, string(idJSON))
 			var got *clipRect
 			if err := r.evaluate(ctx, expr, &got); err != nil {
 				return err
@@ -1178,6 +1385,52 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 				return errors.New("Node has no visible box to capture")
 			}
 			clip = *got
+		} else {
+			if err := r.applyAnimationState(ctx, opts.AnimationTimeMs, settle); err != nil {
+				return err
+			}
+			if opts.Viewport != nil {
+				abJSON, _ := json.Marshal(opts.ArtboardID)
+				expr := fmt.Sprintf(`(() => {
+					const ab = %s;
+					const r = document.querySelector('[data-layer="' + ab + '"], .layer-' + ab).getBoundingClientRect();
+					return { x: r.left + scrollX, y: r.top + scrollY };
+				})()`, string(abJSON))
+				var offset struct {
+					X float64 `json:"x"`
+					Y float64 `json:"y"`
+				}
+				if err := r.evaluate(ctx, expr, &offset); err != nil {
+					return err
+				}
+				clip = clipRect{
+					X: offset.X + opts.Viewport.X,
+					Y: offset.Y + opts.Viewport.Y,
+					W: opts.Viewport.Width,
+					H: opts.Viewport.Height,
+				}
+			} else {
+				nodeID := opts.NodeID
+				if nodeID == "" {
+					nodeID = opts.ArtboardID
+				}
+				idJSON, _ := json.Marshal(nodeID)
+				expr := fmt.Sprintf(`(() => {
+					const id = %s;
+					const el = document.querySelector('[data-layer="' + id + '"], .layer-' + id);
+					if (!el) return null;
+					const r = el.getBoundingClientRect();
+					return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
+				})()`, string(idJSON))
+				var got *clipRect
+				if err := r.evaluate(ctx, expr, &got); err != nil {
+					return err
+				}
+				if got == nil || got.W < 1 || got.H < 1 {
+					return errors.New("Node has no visible box to capture")
+				}
+				clip = *got
+			}
 		}
 
 		scale := opts.Scale
@@ -1243,10 +1496,13 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 // Audit executes DOM and visual health checks on an artboard in headless Chrome.
 func (r *Renderer) Audit(ctx context.Context, opts AuditOpts) (map[string]any, error) {
 	var out map[string]any
-	err := r.run(ctx, func() error {
+	err := r.run(ctx, func(ctx context.Context) error {
 		if err := r.load(ctx, opts.ArtboardID, opts.Width, opts.Height, loadOpts{
 			widthOverride: opts.WidthOverride,
 		}); err != nil {
+			return err
+		}
+		if err := r.applyAnimationState(ctx, nil, true); err != nil {
 			return err
 		}
 		effectiveWidth := int(math.Round(opts.Width))
@@ -1267,7 +1523,7 @@ func (r *Renderer) Audit(ctx context.Context, opts AuditOpts) (map[string]any, e
 // Computed returns measured layout boxes (artboard-relative) and non-default CSS property values for nodeIDs.
 func (r *Renderer) Computed(ctx context.Context, opts ComputedOpts) (map[string]*ComputedNode, error) {
 	var out map[string]*ComputedNode
-	err := r.run(ctx, func() error {
+	err := r.run(ctx, func(ctx context.Context) error {
 		if err := r.load(ctx, opts.ArtboardID, opts.Width, opts.Height, loadOpts{}); err != nil {
 			return err
 		}
@@ -1302,7 +1558,7 @@ func (r *Renderer) Computed(ctx context.Context, opts ComputedOpts) (map[string]
 // and returns the rendered artboard root's bounding box dimensions in CSS pixels.
 func (r *Renderer) MeasureArtboard(ctx context.Context, artboardID string, fallbackWidth, fallbackHeight float64) (float64, float64, error) {
 	var w, h float64
-	err := r.run(ctx, func() error {
+	err := r.run(ctx, func(ctx context.Context) error {
 		if err := r.load(ctx, artboardID, fallbackWidth, fallbackHeight, loadOpts{}); err != nil {
 			return err
 		}
@@ -1348,6 +1604,7 @@ func (r *Renderer) stop(cancelStart bool) {
 	if pg := r.page; pg != nil {
 		r.page = nil
 		r.shown = nil
+		r.viewW, r.viewH = 0, 0
 		r.pageLowMemory = false
 		if r.idleTimer != nil {
 			r.idleTimer.Stop()
@@ -1386,6 +1643,7 @@ func (r *Renderer) stop(cancelStart bool) {
 	r.procAlive = false
 	r.profile = ""
 	r.shown = nil
+	r.viewW, r.viewH = 0, 0
 	if profile != "" {
 		stopCleanup = make(chan struct{})
 		r.cleanups[stopCleanup] = struct{}{}

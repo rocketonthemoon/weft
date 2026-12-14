@@ -125,3 +125,45 @@ func TestPushToHangingRemoteTimesOutAndReleasesLock(t *testing.T) {
 		t.Fatal("checkpoint commit still blocked after the push timed out")
 	}
 }
+
+func TestRepoCloseCancelsInFlightRemote(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(block)
+
+	prev := RemoteTimeout
+	RemoteTimeout = 30 * time.Second
+	defer func() { RemoteTimeout = prev }()
+
+	tmp := t.TempDir()
+	repo := NewRepo(filepath.Join(tmp, "p.git"), filepath.Join(tmp, "p.remote.json"))
+	doc := model.EmptyProject("p", "P")
+	if _, err := repo.Commit(types.Checkpoint{ID: "init", Name: "Project created", Auto: true, Kind: "init", At: "2026-02-01T00:00:00.000Z"}, DocToSnapshot(&doc)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetRemote(SetRemoteParams{URL: strPtr(srv.URL + "/x.git"), Token: strPtr("t")}); err != nil {
+		t.Fatal(err)
+	}
+
+	pullErr := make(chan error, 1)
+	go func() {
+		_, err := repo.Pull(context.Background())
+		pullErr <- err
+	}()
+	time.Sleep(80 * time.Millisecond)
+
+	start := time.Now()
+	repo.Close()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("repo.Close() took %v waiting on remote pull", elapsed)
+	}
+	if err := <-pullErr; err == nil {
+		t.Fatal("expected aborted pull to return an error")
+	}
+}

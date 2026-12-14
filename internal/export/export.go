@@ -251,6 +251,7 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 	}
 	used := map[string]bool{}
 	vars := map[string]bool{}
+	usedKeyframes := map[string]bool{}
 	var addVars func(v string)
 	addVars = func(v string) {
 		for _, ref := range model.VarsIn(v) {
@@ -286,6 +287,9 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 		}
 		for _, k := range types.OrderedKeys(n.Styles, n.StyleOrder) {
 			addVars(n.Styles[k])
+			for _, kfName := range rootcss.AnimationNamesIn(k, n.Styles[k]) {
+				usedKeyframes[kfName] = true
+			}
 		}
 		for _, cid := range n.Children {
 			walk(cid)
@@ -323,6 +327,35 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 					vars[k] = true
 				}
 				addVars(r.Styles[k])
+				for _, kfName := range rootcss.AnimationNamesIn(k, r.Styles[k]) {
+					usedKeyframes[kfName] = true
+				}
+			}
+		}
+	}
+
+	var outKeyframes []types.RootCssKeyframe
+	for _, kf := range root.Keyframes {
+		if !usedKeyframes[kf.Name] {
+			continue
+		}
+		outKeyframes = append(outKeyframes, kf)
+		for _, st := range kf.Steps {
+			for _, k := range types.OrderedKeys(st.Styles, st.StyleOrder) {
+				if strings.HasPrefix(k, "--") {
+					vars[k] = true
+				}
+				addVars(st.Styles[k])
+			}
+		}
+	}
+
+	var outProps []types.RootCssProperty
+	for _, p := range root.Properties {
+		if vars[p.Name] {
+			outProps = append(outProps, p)
+			if p.InitialValue != "" {
+				addVars(p.InitialValue)
 			}
 		}
 	}
@@ -354,7 +387,7 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 		}
 	}
 	varsOut, varOrder := keepVars(root.Vars, root.VarOrder)
-	return types.RootCss{Vars: varsOut, VarOrder: varOrder, Rules: outRules}
+	return types.RootCss{Vars: varsOut, VarOrder: varOrder, Rules: outRules, Keyframes: outKeyframes, Properties: outProps}
 }
 
 func (sv *Service) usedFonts(rootIDs []string, doc *types.Doc) []string {
@@ -393,6 +426,11 @@ func (sv *Service) usedFonts(rootIDs []string, doc *types.Doc) []string {
 	add(root.Vars, root.VarOrder)
 	for _, r := range root.Rules {
 		add(r.Styles, r.StyleOrder)
+	}
+	for _, kf := range root.Keyframes {
+		for _, st := range kf.Steps {
+			add(st.Styles, st.StyleOrder)
+		}
 	}
 
 	if sv.deps.GetFonts == nil {
@@ -433,14 +471,25 @@ type layeredCSS struct {
 }
 
 func cssLayers(root types.RootCss, ownCSS string) layeredCSS {
-	varsStr := ""
+	var varsParts []string
+	if propCSS := rootcss.FlatPropertiesCSS(root.Properties); propCSS != "" {
+		varsParts = append(varsParts, propCSS)
+	}
 	if len(root.Vars) > 0 {
 		keys := types.OrderedKeys(root.Vars, root.VarOrder)
 		lines := make([]string, len(keys))
 		for i, k := range keys {
 			lines[i] = fmt.Sprintf("  %s: %s;", k, root.Vars[k])
 		}
-		varsStr = fmt.Sprintf(":root {\n%s\n}", strings.Join(lines, "\n"))
+		varsParts = append(varsParts, fmt.Sprintf(":root {\n%s\n}", strings.Join(lines, "\n")))
+	}
+	var headKfs, tailKfs []types.RootCssKeyframe
+	for _, kf := range root.Keyframes {
+		if kf.Media != "" {
+			tailKfs = append(tailKfs, kf)
+		} else {
+			headKfs = append(headKfs, kf)
+		}
 	}
 	var baseRules, ctxRules []types.RootCssRule
 	for _, r := range root.Rules {
@@ -450,11 +499,25 @@ func cssLayers(root types.RootCss, ownCSS string) layeredCSS {
 			ctxRules = append(ctxRules, r)
 		}
 	}
+	var baseParts []string
+	if kfHeadCSS := rootcss.FlatKeyframesCSS(headKfs, "", nil); kfHeadCSS != "" {
+		baseParts = append(baseParts, kfHeadCSS)
+	}
+	if baseCSS := rootcss.FlatCSS(baseRules, rootcss.FlatCSSOptions{}); baseCSS != "" {
+		baseParts = append(baseParts, baseCSS)
+	}
+	var ctxParts []string
+	if kfTailCSS := rootcss.FlatKeyframesCSS(tailKfs, "", nil); kfTailCSS != "" {
+		ctxParts = append(ctxParts, kfTailCSS)
+	}
+	if ctxCSS := rootcss.FlatCSS(ctxRules, rootcss.FlatCSSOptions{}); ctxCSS != "" {
+		ctxParts = append(ctxParts, ctxCSS)
+	}
 	return layeredCSS{
-		vars:       varsStr,
-		base:       rootcss.FlatCSS(baseRules, rootcss.FlatCSSOptions{}),
+		vars:       strings.Join(varsParts, "\n\n"),
+		base:       strings.Join(baseParts, "\n\n"),
 		own:        ownCSS,
-		contextual: rootcss.FlatCSS(ctxRules, rootcss.FlatCSSOptions{}),
+		contextual: strings.Join(ctxParts, "\n\n"),
 	}
 }
 

@@ -152,10 +152,14 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 	scopedRules := root.Rules
 	scopedVars := root.Vars
 	scopedVarOrder := slices.Clone(root.VarOrder)
+	scopedKeyframes := root.Keyframes
+	scopedProperties := root.Properties
 	scopedDefined := rootcss.DefinedClasses(&root)
+	scopedDefinedKeyframes := rootcss.DefinedKeyframes(&root)
 	scopedUsage := analysis.Usage
 	unusedClasses := analysis.UnusedClasses
 	unusedVars := analysis.UnusedVars
+	unusedKeyframes := analysis.UnusedKeyframes
 
 	if wantedClasses != nil {
 		var classRules []types.RootCssRule
@@ -164,7 +168,36 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 				classRules = append(classRules, r)
 			}
 		}
-		neededVars := collectVarsFrom(classRules)
+		neededKeyframes := map[string]struct{}{}
+		for _, r := range classRules {
+			for k, v := range r.Styles {
+				for _, kfName := range rootcss.AnimationNamesIn(k, v) {
+					neededKeyframes[kfName] = struct{}{}
+				}
+			}
+		}
+		scopedKeyframes = nil
+		var kfAsRules []types.RootCssRule
+		for _, kf := range root.Keyframes {
+			if _, need := neededKeyframes[kf.Name]; need {
+				scopedKeyframes = append(scopedKeyframes, kf)
+				for _, st := range kf.Steps {
+					kfAsRules = append(kfAsRules, types.RootCssRule{Styles: st.Styles, StyleOrder: st.StyleOrder})
+				}
+			}
+		}
+		neededVars := collectVarsFrom(append(slices.Clone(classRules), kfAsRules...))
+		scopedProperties = nil
+		for _, p := range root.Properties {
+			if _, need := neededVars[p.Name]; need {
+				scopedProperties = append(scopedProperties, p)
+				if p.InitialValue != "" {
+					for _, ref := range model.VarsIn(p.InitialValue) {
+						neededVars[ref] = struct{}{}
+					}
+				}
+			}
+		}
 		scopedRules = []types.RootCssRule{}
 		for _, r := range root.Rules {
 			if r.Selector == ":root" {
@@ -229,9 +262,25 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 				unusedVars = append(unusedVars, k)
 			}
 		}
+		var nextDefKf []string
+		for _, kf := range scopedKeyframes {
+			if !slices.Contains(nextDefKf, kf.Name) {
+				nextDefKf = append(nextDefKf, kf.Name)
+			}
+		}
+		if nextDefKf == nil {
+			nextDefKf = []string{}
+		}
+		scopedDefinedKeyframes = nextDefKf
+		unusedKeyframes = []string{}
+		for _, kf := range analysis.UnusedKeyframes {
+			if _, ok := neededKeyframes[kf]; ok {
+				unusedKeyframes = append(unusedKeyframes, kf)
+			}
+		}
 	}
 
-	scopedRoot := types.RootCss{Vars: scopedVars, VarOrder: scopedVarOrder, Rules: scopedRules}
+	scopedRoot := types.RootCss{Vars: scopedVars, VarOrder: scopedVarOrder, Rules: scopedRules, Keyframes: scopedKeyframes, Properties: scopedProperties}
 	orderedBaseClasses := map[string]types.OrderedStringMap{}
 	for _, r := range scopedRules {
 		if rootcss.IsBase(r) {
@@ -264,6 +313,9 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 		if want["unused"] {
 			want["unusedClasses"] = true
 			want["unusedVars"] = true
+			if len(scopedKeyframes) > 0 {
+				want["unusedKeyframes"] = true
+			}
 		}
 		if format == "css" {
 			want["css"] = true
@@ -278,8 +330,25 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 		if want["rules"] {
 			out["rules"] = nonBaseRules
 		}
+		if want["keyframes"] {
+			if scopedKeyframes == nil {
+				out["keyframes"] = []types.RootCssKeyframe{}
+			} else {
+				out["keyframes"] = scopedKeyframes
+			}
+		}
+		if want["properties"] {
+			if scopedProperties == nil {
+				out["properties"] = []types.RootCssProperty{}
+			} else {
+				out["properties"] = scopedProperties
+			}
+		}
 		if want["definedClasses"] {
 			out["definedClasses"] = scopedDefined
+		}
+		if want["definedKeyframes"] {
+			out["definedKeyframes"] = scopedDefinedKeyframes
 		}
 		if want["css"] {
 			out["css"] = cssText
@@ -293,13 +362,16 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 		if want["unusedVars"] {
 			out["unusedVars"] = unusedVars
 		}
+		if want["unusedKeyframes"] {
+			out["unusedKeyframes"] = unusedKeyframes
+		}
 		return out, nil
 	}
 
 	varNames := types.OrderedKeys(scopedVars, scopedVarOrder)
 
 	if format == "summary" {
-		return map[string]any{
+		res := map[string]any{
 			"varsCount":      len(scopedVars),
 			"rulesCount":     len(scopedRules),
 			"varNames":       varNames,
@@ -307,11 +379,20 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 			"usage":          scopedUsage,
 			"unusedClasses":  unusedClasses,
 			"unusedVars":     unusedVars,
-		}, nil
+		}
+		if len(scopedKeyframes) > 0 {
+			res["keyframesCount"] = len(scopedKeyframes)
+			res["definedKeyframes"] = scopedDefinedKeyframes
+			res["unusedKeyframes"] = unusedKeyframes
+		}
+		if len(scopedProperties) > 0 {
+			res["propertiesCount"] = len(scopedProperties)
+		}
+		return res, nil
 	}
 
 	if format == "names" {
-		return map[string]any{
+		res := map[string]any{
 			"varsCount":          len(scopedVars),
 			"rulesCount":         len(scopedRules),
 			"varNames":           varNames,
@@ -319,19 +400,32 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 			"classesCount":       len(scopedUsage),
 			"unusedClassesCount": len(unusedClasses),
 			"unusedVarsCount":    len(unusedVars),
-		}, nil
+		}
+		if len(scopedKeyframes) > 0 {
+			res["keyframesCount"] = len(scopedKeyframes)
+			res["definedKeyframes"] = scopedDefinedKeyframes
+		}
+		if len(scopedProperties) > 0 {
+			res["propertiesCount"] = len(scopedProperties)
+		}
+		return res, nil
 	}
 
 	if format == "css" {
-		return map[string]any{
+		res := map[string]any{
 			"css":            cssText,
 			"definedClasses": scopedDefined,
 			"varsCount":      len(scopedVars),
 			"rulesCount":     len(scopedRules),
-		}, nil
+		}
+		if len(scopedKeyframes) > 0 {
+			res["definedKeyframes"] = scopedDefinedKeyframes
+			res["keyframesCount"] = len(scopedKeyframes)
+		}
+		return res, nil
 	}
 
-	return map[string]any{
+	res := map[string]any{
 		"vars":           varsOut,
 		"classes":        orderedBaseClasses,
 		"rules":          nonBaseRules,
@@ -340,7 +434,16 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 		"usage":          scopedUsage,
 		"unusedClasses":  unusedClasses,
 		"unusedVars":     unusedVars,
-	}, nil
+	}
+	if len(scopedKeyframes) > 0 {
+		res["keyframes"] = scopedKeyframes
+		res["definedKeyframes"] = scopedDefinedKeyframes
+		res["unusedKeyframes"] = unusedKeyframes
+	}
+	if len(scopedProperties) > 0 {
+		res["properties"] = scopedProperties
+	}
+	return res, nil
 }
 
 func widthMediaConflicts(rules []types.RootCssRule) []string {
@@ -444,18 +547,21 @@ func varCycles(vars map[string]string) [][]string {
 
 // UpdateRootCssOptions configures Service.UpdateRootCss.
 type UpdateRootCssOptions struct {
-	Vars        map[string]any
-	VarOrder    []string
-	Classes     map[string]any
-	ClassOrders map[string][]string
-	CSS         *string
-	Rules       []model.RawRuleInput
-	Replace     bool
-	PruneUnused bool
-	Verbose     bool
+	Vars         map[string]any
+	VarOrder     []string
+	Classes      map[string]any
+	ClassOrders  map[string][]string
+	Keyframes    map[string]any
+	CSS          *string
+	Rules        []model.RawRuleInput
+	RawKeyframes []types.RootCssKeyframe
+	Properties   []types.RootCssProperty
+	Replace      bool
+	PruneUnused  bool
+	Verbose      bool
 }
 
-// UpdateRootCss updates variables, rules, and classes, propagates dropped-class cleanup, flushes persistence, and emits lint warnings.
+// UpdateRootCss updates variables, rules, keyframes, properties, and classes, propagates dropped-class cleanup, flushes persistence, and emits lint warnings.
 func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions, source string) (map[string]any, error) {
 	if source == "" {
 		source = "api"
@@ -465,12 +571,15 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 		before = model.EmptyRootCss()
 	}
 	next, err := model.MergeRootCss(&before, model.RootCssPatch{
-		CSS:         opts.CSS,
-		Vars:        opts.Vars,
-		VarOrder:    opts.VarOrder,
-		Classes:     opts.Classes,
-		ClassOrders: opts.ClassOrders,
-		Rules:       opts.Rules,
+		CSS:          opts.CSS,
+		Vars:         opts.Vars,
+		VarOrder:     opts.VarOrder,
+		Classes:      opts.Classes,
+		ClassOrders:  opts.ClassOrders,
+		Keyframes:    opts.Keyframes,
+		Rules:        opts.Rules,
+		RawKeyframes: opts.RawKeyframes,
+		Properties:   opts.Properties,
 	}, opts.Replace)
 	if err != nil {
 		return nil, err
@@ -480,10 +589,34 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 	}
 
 	ruleKey := func(r types.RootCssRule) string {
-		if r.Media != "" {
-			return fmt.Sprintf("@media %s { %s }", r.Media, r.Selector)
+		k := r.Selector
+		if r.StartingStyle {
+			k = "@starting-style { " + k + " }"
 		}
-		return r.Selector
+		if r.Media != "" {
+			return fmt.Sprintf("@media %s { %s }", r.Media, k)
+		}
+		return k
+	}
+	kfMap := func(root types.RootCss) map[string]string {
+		m := map[string]string{}
+		for _, kf := range root.Keyframes {
+			k := "@keyframes " + kf.Name
+			if kf.Media != "" {
+				k = fmt.Sprintf("@media %s { %s }", kf.Media, k)
+			}
+			b, _ := json.Marshal(kf.Steps)
+			m[k] = string(b)
+		}
+		return m
+	}
+	kfByName := func(root types.RootCss) map[string]string {
+		m := map[string]string{}
+		for _, kf := range root.Keyframes {
+			b, _ := json.Marshal([]any{m[kf.Name], kf.Media, kf.Steps})
+			m[kf.Name] = string(b)
+		}
+		return m
 	}
 	ruleMap := func(root types.RootCss) map[string]string {
 		m := map[string]string{}
@@ -512,6 +645,8 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 
 	rb, rn := ruleMap(before), ruleMap(next)
 	cb, cn := buildClassSig(before), buildClassSig(next)
+	kb, kn := kfMap(before), kfMap(next)
+	kbn, knn := kfByName(before), kfByName(next)
 
 	var changed []string
 	allVars := map[string]struct{}{}
@@ -540,8 +675,36 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 			changed = append(changed, k)
 		}
 	}
+	allKfKeys := map[string]struct{}{}
+	for k := range kb {
+		allKfKeys[k] = struct{}{}
+	}
+	for k := range kn {
+		allKfKeys[k] = struct{}{}
+	}
+	for _, k := range sortedKeys(allKfKeys) {
+		if kb[k] != kn[k] {
+			changed = append(changed, k)
+		}
+	}
 	if changed == nil {
 		changed = []string{}
+	}
+
+	addedKeyframes := []string{}
+	updatedKeyframes := []string{}
+	removedKeyframes := []string{}
+	for _, k := range sortedKeys(knn) {
+		if _, ok := kbn[k]; !ok {
+			addedKeyframes = append(addedKeyframes, k)
+		} else if kbn[k] != knn[k] {
+			updatedKeyframes = append(updatedKeyframes, k)
+		}
+	}
+	for _, k := range sortedKeys(kbn) {
+		if _, ok := knn[k]; !ok {
+			removedKeyframes = append(removedKeyframes, k)
+		}
 	}
 
 	addedClasses := []string{}
@@ -691,29 +854,52 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 	}
 
 	missingVars := map[string]struct{}{}
-	for _, r := range next.Rules {
-		for _, v := range r.Styles {
-			for _, ref := range model.VarsIn(v) {
-				if _, ok := next.Vars[ref]; ok {
-					continue
-				}
-				inRootRule := false
-				for _, rr := range next.Rules {
-					if rr.Selector == ":root" {
-						if _, ok := rr.Styles[ref]; ok {
-							inRootRule = true
-							break
-						}
+	definedKfs := map[string]struct{}{}
+	for _, kf := range next.Keyframes {
+		definedKfs[kf.Name] = struct{}{}
+	}
+	missingKfs := map[string]struct{}{}
+	checkVarRefs := func(val string) {
+		for _, ref := range model.VarsIn(val) {
+			if _, ok := next.Vars[ref]; ok {
+				continue
+			}
+			inRootRule := false
+			for _, rr := range next.Rules {
+				if rr.Selector == ":root" {
+					if _, ok := rr.Styles[ref]; ok {
+						inRootRule = true
+						break
 					}
 				}
-				if !inRootRule {
-					missingVars[ref] = struct{}{}
+			}
+			if !inRootRule {
+				missingVars[ref] = struct{}{}
+			}
+		}
+	}
+	for _, r := range next.Rules {
+		for k, v := range r.Styles {
+			checkVarRefs(v)
+			for _, kfName := range rootcss.AnimationNamesIn(k, v) {
+				if _, ok := definedKfs[kfName]; !ok {
+					missingKfs[kfName] = struct{}{}
 				}
+			}
+		}
+	}
+	for _, kf := range next.Keyframes {
+		for _, st := range kf.Steps {
+			for _, v := range st.Styles {
+				checkVarRefs(v)
 			}
 		}
 	}
 	if len(missingVars) > 0 {
 		warnings = append(warnings, fmt.Sprintf("Undefined variables referenced in root CSS: %s", strings.Join(sortedKeys(missingVars), ", ")))
+	}
+	if len(missingKfs) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Undefined @keyframes referenced in root CSS: %s", strings.Join(sortedKeys(missingKfs), ", ")))
 	}
 
 	beforeMsgs := map[string]bool{}
@@ -734,17 +920,21 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 	}
 
 	out := map[string]any{
-		"addedClasses":   addedClasses,
-		"updatedClasses": updatedClasses,
-		"removedClasses": removedClasses,
-		"addedVars":      addedVars,
-		"updatedVars":    updatedVars,
-		"removedVars":    removedVars,
-		"changed":        changed,
-		"classCount":     len(stillDefinedList),
-		"varsCount":      len(next.Vars),
-		"rulesCount":     len(next.Rules),
-		"warnings":       warnings,
+		"addedClasses":     addedClasses,
+		"updatedClasses":   updatedClasses,
+		"removedClasses":   removedClasses,
+		"addedVars":        addedVars,
+		"updatedVars":      updatedVars,
+		"removedVars":      removedVars,
+		"addedKeyframes":   addedKeyframes,
+		"updatedKeyframes": updatedKeyframes,
+		"removedKeyframes": removedKeyframes,
+		"changed":          changed,
+		"classCount":       len(stillDefinedList),
+		"varsCount":        len(next.Vars),
+		"rulesCount":       len(next.Rules),
+		"keyframesCount":   len(next.Keyframes),
+		"warnings":         warnings,
 	}
 	if opts.Verbose {
 		out["definedClasses"] = stillDefinedList
@@ -834,6 +1024,8 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 	}
 
 	var rulesToImport []model.RawRuleInput
+	var keyframesToImport []types.RootCssKeyframe
+	var propsToImport []types.RootCssProperty
 	if !opts.VarsOnly {
 		for _, r := range srcRoot.Rules {
 			if classSet != nil {
@@ -853,11 +1045,29 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 				stylesAny[k] = v
 			}
 			rulesToImport = append(rulesToImport, model.RawRuleInput{
-				Selector:   r.Selector,
-				Media:      r.Media,
-				Styles:     stylesAny,
-				StyleOrder: slices.Clone(r.StyleOrder),
+				Selector:      r.Selector,
+				Media:         r.Media,
+				StartingStyle: r.StartingStyle,
+				Styles:        stylesAny,
+				StyleOrder:    slices.Clone(r.StyleOrder),
 			})
+		}
+		if classSet != nil {
+			neededKfs := map[string]struct{}{}
+			for _, r := range rulesToImport {
+				for k, v := range r.Styles {
+					for _, kfName := range rootcss.AnimationNamesIn(k, fmt.Sprint(v)) {
+						neededKfs[kfName] = struct{}{}
+					}
+				}
+			}
+			for _, kf := range srcRoot.Keyframes {
+				if _, ok := neededKfs[kf.Name]; ok {
+					keyframesToImport = append(keyframesToImport, kf)
+				}
+			}
+		} else {
+			keyframesToImport = slices.Clone(srcRoot.Keyframes)
 		}
 	}
 
@@ -865,12 +1075,30 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 	if classSet != nil && !opts.VarsOnly {
 		needed := map[string]struct{}{}
 		var queue []string
+		addRef := func(v string) {
+			if _, seen := needed[v]; !seen {
+				needed[v] = struct{}{}
+				queue = append(queue, v)
+			}
+		}
 		for _, r := range rulesToImport {
-			for _, val := range r.Styles {
+			for k, val := range r.Styles {
+				if strings.HasPrefix(k, "--") {
+					addRef(k)
+				}
 				for _, v := range model.VarsIn(fmt.Sprint(val)) {
-					if _, seen := needed[v]; !seen {
-						needed[v] = struct{}{}
-						queue = append(queue, v)
+					addRef(v)
+				}
+			}
+		}
+		for _, kf := range keyframesToImport {
+			for _, st := range kf.Steps {
+				for k, val := range st.Styles {
+					if strings.HasPrefix(k, "--") {
+						addRef(k)
+					}
+					for _, v := range model.VarsIn(val) {
+						addRef(v)
 					}
 				}
 			}
@@ -884,15 +1112,20 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 			}
 			varsToImport[v] = rawVal
 			for _, ref := range model.VarsIn(rawVal) {
-				if _, seen := needed[ref]; !seen {
-					needed[ref] = struct{}{}
-					queue = append(queue, ref)
-				}
+				addRef(ref)
+			}
+		}
+		for _, p := range srcRoot.Properties {
+			if _, ok := needed[p.Name]; ok {
+				propsToImport = append(propsToImport, p)
 			}
 		}
 	} else {
 		for k, v := range srcRoot.Vars {
 			varsToImport[k] = v
+		}
+		if !opts.VarsOnly {
+			propsToImport = slices.Clone(srcRoot.Properties)
 		}
 	}
 
@@ -906,11 +1139,13 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 		}
 	}
 	res, err := sv.UpdateRootCss(ctx, UpdateRootCssOptions{
-		Vars:     varsToImport,
-		VarOrder: importVarOrder,
-		Rules:    rulesToImport,
-		Replace:  mode == "replace",
-		Verbose:  opts.Verbose,
+		Vars:         varsToImport,
+		VarOrder:     importVarOrder,
+		Rules:        rulesToImport,
+		RawKeyframes: keyframesToImport,
+		Properties:   propsToImport,
+		Replace:      mode == "replace",
+		Verbose:      opts.Verbose,
 	}, source)
 	if err != nil {
 		return nil, err
@@ -920,6 +1155,9 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 	res["mode"] = mode
 	res["varsImported"] = len(varsToImport)
 	res["rulesImported"] = len(rulesToImport)
+	if len(keyframesToImport) > 0 {
+		res["keyframesImported"] = len(keyframesToImport)
+	}
 	if len(missingClasses) > 0 {
 		res["notInSource"] = missingClasses
 	}

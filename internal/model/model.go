@@ -23,6 +23,8 @@ const (
 	MaxTextAttr     = 200
 	MaxVars         = 400
 	MaxRules        = 800
+	MaxKeyframes    = 200
+	MaxProperties   = 200
 	MaxLayerClasses = 12
 )
 
@@ -396,11 +398,37 @@ func cloneRootCss(r *types.RootCss) types.RootCss {
 			styles[k] = v
 		}
 		out.Rules[i] = types.RootCssRule{
-			Selector:   rule.Selector,
-			Media:      rule.Media,
-			Styles:     styles,
-			StyleOrder: slices.Clone(rule.StyleOrder),
+			Selector:      rule.Selector,
+			Media:         rule.Media,
+			StartingStyle: rule.StartingStyle,
+			Styles:        styles,
+			StyleOrder:    slices.Clone(rule.StyleOrder),
 		}
+	}
+	if len(r.Keyframes) > 0 {
+		out.Keyframes = make([]types.RootCssKeyframe, len(r.Keyframes))
+		for i, kf := range r.Keyframes {
+			steps := make([]types.RootCssKeyframeStep, len(kf.Steps))
+			for j, st := range kf.Steps {
+				styles := make(map[string]string, len(st.Styles))
+				for k, v := range st.Styles {
+					styles[k] = v
+				}
+				steps[j] = types.RootCssKeyframeStep{
+					Offset:     st.Offset,
+					Styles:     styles,
+					StyleOrder: slices.Clone(st.StyleOrder),
+				}
+			}
+			out.Keyframes[i] = types.RootCssKeyframe{
+				Name:  kf.Name,
+				Media: kf.Media,
+				Steps: steps,
+			}
+		}
+	}
+	if len(r.Properties) > 0 {
+		out.Properties = slices.Clone(r.Properties)
 	}
 	return out
 }
@@ -455,7 +483,7 @@ func mergeRuleStylesOrdered(base map[string]string, baseOrder []string, patch ma
 	return out, order, nil
 }
 
-func cleanRuleOrdered(selector, media string, styles map[string]any, styleOrder []string) (types.RootCssRule, error) {
+func cleanRuleOrdered(selector, media string, startingStyle bool, styles map[string]any, styleOrder []string) (types.RootCssRule, error) {
 	var cleanMedia string
 	if media != "" {
 		cm, err := rootcss.CheckMedia(media)
@@ -475,6 +503,9 @@ func cleanRuleOrdered(selector, media string, styles map[string]any, styleOrder 
 	if cleanSel == ":root" && cleanMedia == "" {
 		return types.RootCssRule{}, NewHttpError(400, "Top-level :root variables go in vars")
 	}
+	if cleanSel == ":root" && startingStyle {
+		return types.RootCssRule{}, NewHttpError(400, ":root can't be inside @starting-style")
+	}
 	mergedStyles, mergedOrder, err := mergeRuleStylesOrdered(nil, nil, styles, styleOrder, cleanSel)
 	if err != nil {
 		return types.RootCssRule{}, err
@@ -486,11 +517,11 @@ func cleanRuleOrdered(selector, media string, styles map[string]any, styleOrder 
 			}
 		}
 	}
-	return types.RootCssRule{Selector: cleanSel, Media: cleanMedia, Styles: mergedStyles, StyleOrder: mergedOrder}, nil
+	return types.RootCssRule{Selector: cleanSel, Media: cleanMedia, StartingStyle: startingStyle, Styles: mergedStyles, StyleOrder: mergedOrder}, nil
 }
 
 func sameRule(a, b types.RootCssRule) bool {
-	return a.Selector == b.Selector && a.Media == b.Media
+	return a.Selector == b.Selector && a.Media == b.Media && a.StartingStyle == b.StartingStyle
 }
 
 func toAnyMap(m map[string]string) map[string]any {
@@ -541,15 +572,69 @@ type RootCssPatch struct {
 	VarOrder    []string
 	Classes     map[string]any
 	ClassOrders map[string][]string
+	Keyframes   map[string]any
 	Rules       []RawRuleInput
+	RawKeyframes []types.RootCssKeyframe
+	Properties   []types.RootCssProperty
 }
 
 // RawRuleInput represents an incoming structured rule in MergeRootCss.
 type RawRuleInput struct {
-	Selector   string
-	Media      string
-	Styles     map[string]any
-	StyleOrder []string
+	Selector      string
+	Media         string
+	StartingStyle bool
+	Styles        map[string]any
+	StyleOrder    []string
+}
+
+func cleanKeyframe(kf types.RootCssKeyframe) (types.RootCssKeyframe, error) {
+	name, err := rootcss.CheckKeyframeName(kf.Name)
+	if err != nil {
+		return types.RootCssKeyframe{}, AsHttpError(err)
+	}
+	var cleanMedia string
+	if kf.Media != "" {
+		cm, err := rootcss.CheckMedia(kf.Media)
+		if err != nil {
+			return types.RootCssKeyframe{}, AsHttpError(err)
+		}
+		cleanMedia = cm
+	}
+	steps := make([]types.RootCssKeyframeStep, 0, len(kf.Steps))
+	for _, st := range kf.Steps {
+		off, err := rootcss.CheckKeyframeOffset(st.Offset)
+		if err != nil {
+			return types.RootCssKeyframe{}, AsHttpError(err)
+		}
+		merged, order, err := mergeRuleStylesOrdered(nil, nil, toAnyMap(st.Styles), st.StyleOrder, "@keyframes "+name+" "+off)
+		if err != nil {
+			return types.RootCssKeyframe{}, err
+		}
+		if len(merged) > 0 {
+			steps = append(steps, types.RootCssKeyframeStep{Offset: off, Styles: merged, StyleOrder: order})
+		}
+	}
+	return types.RootCssKeyframe{Name: name, Media: cleanMedia, Steps: steps}, nil
+}
+
+func upsertKeyframeList(list []types.RootCssKeyframe, kf types.RootCssKeyframe) []types.RootCssKeyframe {
+	for i := range list {
+		if list[i].Name == kf.Name && list[i].Media == kf.Media {
+			list[i] = kf
+			return list
+		}
+	}
+	return append(list, kf)
+}
+
+func upsertPropertyList(list []types.RootCssProperty, p types.RootCssProperty) []types.RootCssProperty {
+	for i := range list {
+		if list[i].Name == p.Name {
+			list[i] = p
+			return list
+		}
+	}
+	return append(list, p)
 }
 
 // MergeRootCss applies a root-CSS patch on top of base (or replaces it when replace is true).
@@ -585,7 +670,7 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 		}
 		out.VarOrder = types.MergeKeyOrder(prevVarsOrder, cssVarOrder, out.Vars)
 		for _, raw := range parsed.Rules {
-			rule, err := cleanRuleOrdered(raw.Selector, raw.Media, toAnyMap(raw.Styles), raw.StyleOrder)
+			rule, err := cleanRuleOrdered(raw.Selector, raw.Media, raw.StartingStyle, toAnyMap(raw.Styles), raw.StyleOrder)
 			if err != nil {
 				return types.RootCss{}, err
 			}
@@ -598,10 +683,27 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 				out.Rules = append(out.Rules, rule)
 			}
 		}
+		for _, rawKf := range parsed.Keyframes {
+			kf, err := cleanKeyframe(rawKf)
+			if err != nil {
+				return types.RootCss{}, err
+			}
+			if len(kf.Steps) > 0 {
+				out.Keyframes = upsertKeyframeList(out.Keyframes, kf)
+			}
+		}
+		for _, prop := range parsed.Properties {
+			if prop.InitialValue != "" {
+				if _, err := cleanStyleValue(prop.Name, prop.InitialValue); err != nil {
+					return types.RootCss{}, err
+				}
+			}
+			out.Properties = upsertPropertyList(out.Properties, prop)
+		}
 	}
 
 	for _, raw := range patch.Rules {
-		rule, err := cleanRuleOrdered(raw.Selector, raw.Media, raw.Styles, raw.StyleOrder)
+		rule, err := cleanRuleOrdered(raw.Selector, raw.Media, raw.StartingStyle, raw.Styles, raw.StyleOrder)
 		if err != nil {
 			return types.RootCss{}, err
 		}
@@ -612,6 +714,69 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 			}
 		} else {
 			out.Rules = append(out.Rules, rule)
+		}
+	}
+
+	for _, rawKf := range patch.RawKeyframes {
+		kf, err := cleanKeyframe(rawKf)
+		if err != nil {
+			return types.RootCss{}, err
+		}
+		if len(kf.Steps) > 0 {
+			out.Keyframes = upsertKeyframeList(out.Keyframes, kf)
+		}
+	}
+
+	for _, prop := range patch.Properties {
+		if prop.InitialValue != "" {
+			if _, err := cleanStyleValue(prop.Name, prop.InitialValue); err != nil {
+				return types.RootCss{}, err
+			}
+		}
+		out.Properties = upsertPropertyList(out.Properties, prop)
+	}
+
+	for _, rawName := range sortedMapKeys(patch.Keyframes) {
+		val := patch.Keyframes[rawName]
+		name, err := rootcss.CheckKeyframeName(cleanCssMapKey(rawName))
+		if err != nil {
+			return types.RootCss{}, AsHttpError(err)
+		}
+		if val == nil || val == "" {
+			kept := out.Keyframes[:0]
+			for _, kf := range out.Keyframes {
+				if kf.Name != name {
+					kept = append(kept, kf)
+				}
+			}
+			out.Keyframes = kept
+			continue
+		}
+		stepsMap, ok := val.(map[string]any)
+		if !ok {
+			return types.RootCss{}, NewHttpError(400, fmt.Sprintf(`Keyframe "%s" must be an object mapping offsets ("0%%", "100%%", "from", "to") to styles`, name))
+		}
+		var steps []types.RootCssKeyframeStep
+		for _, rawOffset := range sortedMapKeys(stepsMap) {
+			off, err := rootcss.CheckKeyframeOffset(rawOffset)
+			if err != nil {
+				return types.RootCss{}, AsHttpError(err)
+			}
+			stVal := stepsMap[rawOffset]
+			stObj, ok := stVal.(map[string]any)
+			if !ok {
+				return types.RootCss{}, NewHttpError(400, fmt.Sprintf(`Keyframe "%s" stop %q must be an object of camelCase styles`, name, rawOffset))
+			}
+			merged, order, err := mergeRuleStylesOrdered(nil, nil, stObj, nil, "@keyframes "+name+" "+off)
+			if err != nil {
+				return types.RootCss{}, err
+			}
+			if len(merged) > 0 {
+				steps = append(steps, types.RootCssKeyframeStep{Offset: off, Styles: merged, StyleOrder: order})
+			}
+		}
+		if len(steps) > 0 {
+			out.Keyframes = upsertKeyframeList(out.Keyframes, types.RootCssKeyframe{Name: name, Steps: steps})
 		}
 	}
 
@@ -648,7 +813,7 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 		if stylesVal == nil || stylesVal == "" {
 			filtered := out.Rules[:0]
 			for _, r := range out.Rules {
-				if !(r.Selector == selector && r.Media == "") {
+				if !(r.Selector == selector && r.Media == "" && !r.StartingStyle) {
 					filtered = append(filtered, r)
 				}
 			}
@@ -669,7 +834,7 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 		}
 		hitIdx := -1
 		for idx, r := range out.Rules {
-			if r.Selector == selector && r.Media == "" {
+			if r.Selector == selector && r.Media == "" && !r.StartingStyle {
 				hitIdx = idx
 				break
 			}
@@ -702,6 +867,12 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 	}
 	if len(out.Rules) > MaxRules {
 		return types.RootCss{}, NewHttpError(400, fmt.Sprintf("At most %d root CSS rules", MaxRules))
+	}
+	if len(out.Keyframes) > MaxKeyframes {
+		return types.RootCss{}, NewHttpError(400, fmt.Sprintf("At most %d @keyframes rules", MaxKeyframes))
+	}
+	if len(out.Properties) > MaxProperties {
+		return types.RootCss{}, NewHttpError(400, fmt.Sprintf("At most %d @property rules", MaxProperties))
 	}
 	return out, nil
 }
@@ -799,15 +970,17 @@ func ruleUsedByNodes(rule types.RootCssRule, usage map[string]int) bool {
 	return false
 }
 
-// RootCssUsage summarizes active class counts, unused classes, unused vars, and used vars.
+// RootCssUsage summarizes active class counts, unused classes, unused vars, used vars, and keyframe usage.
 type RootCssUsage struct {
-	Usage         map[string]int
-	UnusedClasses []string
-	UnusedVars    []string
-	UsedVars      map[string]struct{}
+	Usage           map[string]int
+	UnusedClasses   []string
+	UnusedVars      []string
+	UsedVars        map[string]struct{}
+	UsedKeyframes   map[string]struct{}
+	UnusedKeyframes []string
 }
 
-// AnalyzeRootCssUsage computes class usage counts, unused classes, and unused :root variables (including transitive var() chains).
+// AnalyzeRootCssUsage computes class usage counts, unused classes, unused :root variables, and unused @keyframes.
 func AnalyzeRootCssUsage(root *types.RootCss, nodes map[string]*types.Layer) RootCssUsage {
 	var r types.RootCss
 	if root != nil {
@@ -833,6 +1006,7 @@ func AnalyzeRootCssUsage(root *types.RootCss, nodes map[string]*types.Layer) Roo
 	}
 
 	usedVars := map[string]struct{}{}
+	usedKeyframes := map[string]struct{}{}
 	var addVars func(val string)
 	addVars = func(val string) {
 		for _, ref := range VarsIn(val) {
@@ -856,16 +1030,37 @@ func AnalyzeRootCssUsage(root *types.RootCss, nodes map[string]*types.Layer) Roo
 		if n == nil {
 			continue
 		}
-		for _, val := range n.Styles {
+		for k, val := range n.Styles {
 			addVars(val)
+			for _, kfName := range rootcss.AnimationNamesIn(k, val) {
+				usedKeyframes[kfName] = struct{}{}
+			}
 		}
 	}
 	for _, rule := range r.Rules {
 		if rule.Selector == ":root" || !ruleUsedByNodes(rule, usage) {
 			continue
 		}
-		for _, val := range rule.Styles {
+		for k, val := range rule.Styles {
 			addVars(val)
+			for _, kfName := range rootcss.AnimationNamesIn(k, val) {
+				usedKeyframes[kfName] = struct{}{}
+			}
+		}
+	}
+	for _, kf := range r.Keyframes {
+		if _, ok := usedKeyframes[kf.Name]; !ok {
+			continue
+		}
+		for _, st := range kf.Steps {
+			for _, val := range st.Styles {
+				addVars(val)
+			}
+		}
+	}
+	for _, prop := range r.Properties {
+		if _, ok := usedVars[prop.Name]; ok && prop.InitialValue != "" {
+			addVars(prop.InitialValue)
 		}
 	}
 	unusedVars := []string{}
@@ -874,15 +1069,23 @@ func AnalyzeRootCssUsage(root *types.RootCss, nodes map[string]*types.Layer) Roo
 			unusedVars = append(unusedVars, k)
 		}
 	}
+	unusedKeyframes := []string{}
+	for _, kfName := range rootcss.DefinedKeyframes(&r) {
+		if _, ok := usedKeyframes[kfName]; !ok {
+			unusedKeyframes = append(unusedKeyframes, kfName)
+		}
+	}
 	return RootCssUsage{
-		Usage:         usage,
-		UnusedClasses: unusedClasses,
-		UnusedVars:    unusedVars,
-		UsedVars:      usedVars,
+		Usage:           usage,
+		UnusedClasses:   unusedClasses,
+		UnusedVars:      unusedVars,
+		UsedVars:        usedVars,
+		UsedKeyframes:   usedKeyframes,
+		UnusedKeyframes: unusedKeyframes,
 	}
 }
 
-// PruneUnusedRootCss returns a copy of root with unreferenced class rules and unreferenced :root variables removed.
+// PruneUnusedRootCss returns a copy of root with unreferenced class rules, @keyframes, @property, and :root variables removed.
 func PruneUnusedRootCss(root *types.RootCss, nodes map[string]*types.Layer) types.RootCss {
 	base := cloneRootCss(root)
 	usage := AnalyzeRootCssUsage(&base, nodes).Usage
@@ -894,7 +1097,26 @@ func PruneUnusedRootCss(root *types.RootCss, nodes map[string]*types.Layer) type
 	}
 	base.Rules = keptRules
 
-	usedVars := AnalyzeRootCssUsage(&base, nodes).UsedVars
+	analysis := AnalyzeRootCssUsage(&base, nodes)
+	if len(base.Keyframes) > 0 {
+		var keptKfs []types.RootCssKeyframe
+		for _, kf := range base.Keyframes {
+			if _, ok := analysis.UsedKeyframes[kf.Name]; ok {
+				keptKfs = append(keptKfs, kf)
+			}
+		}
+		base.Keyframes = keptKfs
+	}
+	usedVars := analysis.UsedVars
+	if len(base.Properties) > 0 {
+		var keptProps []types.RootCssProperty
+		for _, p := range base.Properties {
+			if _, ok := usedVars[p.Name]; ok {
+				keptProps = append(keptProps, p)
+			}
+		}
+		base.Properties = keptProps
+	}
 	for k := range base.Vars {
 		if _, ok := usedVars[k]; !ok {
 			delete(base.Vars, k)
@@ -1665,9 +1887,10 @@ func normalizeRootCss(raw any, warnings *[]string) (types.RootCss, error) {
 		return EmptyRootCss(), nil
 	}
 	type rawRule struct {
-		selector string
-		media    string
-		styles   map[string]any
+		selector      string
+		media         string
+		startingStyle bool
+		styles        map[string]any
 	}
 	var rules []rawRule
 	for _, item := range asSlice(m["rules"]) {
@@ -1677,7 +1900,8 @@ func normalizeRootCss(raw any, warnings *[]string) (types.RootCss, error) {
 		}
 		sel, _ := asString(rm["selector"])
 		med, _ := asString(rm["media"])
-		rules = append(rules, rawRule{selector: sel, media: med, styles: asMap(rm["styles"])})
+		ss, _ := rm["startingStyle"].(bool)
+		rules = append(rules, rawRule{selector: sel, media: med, startingStyle: ss, styles: asMap(rm["styles"])})
 	}
 	if legacyClasses := asMap(m["classes"]); legacyClasses != nil {
 		for _, name := range sortedMapKeys(legacyClasses) {
@@ -1706,7 +1930,7 @@ func normalizeRootCss(raw any, warnings *[]string) (types.RootCss, error) {
 		}
 	}
 	for _, r := range rules {
-		rule, err := cleanRuleOrdered(r.selector, r.media, r.styles, nil)
+		rule, err := cleanRuleOrdered(r.selector, r.media, r.startingStyle, r.styles, nil)
 		if err != nil {
 			where := r.selector
 			if where == "" {
@@ -1723,6 +1947,60 @@ func normalizeRootCss(raw any, warnings *[]string) (types.RootCss, error) {
 		if len(rule.Styles) > 0 {
 			out.Rules = append(out.Rules, rule)
 		}
+	}
+	for _, item := range asSlice(m["keyframes"]) {
+		km := asMap(item)
+		if km == nil {
+			continue
+		}
+		name, _ := asString(km["name"])
+		med, _ := asString(km["media"])
+		var steps []types.RootCssKeyframeStep
+		for _, sItem := range asSlice(km["steps"]) {
+			sm := asMap(sItem)
+			if sm == nil {
+				continue
+			}
+			off, _ := asString(sm["offset"])
+			rawSt := asMap(sm["styles"])
+			stMap := make(map[string]string, len(rawSt))
+			for k, v := range rawSt {
+				stMap[k] = fmt.Sprint(v)
+			}
+			steps = append(steps, types.RootCssKeyframeStep{Offset: off, Styles: stMap})
+		}
+		kf, err := cleanKeyframe(types.RootCssKeyframe{Name: name, Media: med, Steps: steps})
+		if err != nil {
+			if rErr := report("@keyframes "+name, err); rErr != nil {
+				return types.RootCss{}, rErr
+			}
+			continue
+		}
+		if len(kf.Steps) > 0 {
+			out.Keyframes = upsertKeyframeList(out.Keyframes, kf)
+		}
+	}
+	for _, item := range asSlice(m["properties"]) {
+		pm := asMap(item)
+		if pm == nil {
+			continue
+		}
+		name, _ := asString(pm["name"])
+		syntax, _ := asString(pm["syntax"])
+		inherits, _ := pm["inherits"].(bool)
+		initialValue, _ := asString(pm["initialValue"])
+		if !rootcss.VarNameRe.MatchString(name) || syntax == "" {
+			if rErr := report("@property "+name, NewHttpError(400, "Invalid @property entry")); rErr != nil {
+				return types.RootCss{}, rErr
+			}
+			continue
+		}
+		out.Properties = upsertPropertyList(out.Properties, types.RootCssProperty{
+			Name:         name,
+			Syntax:       syntax,
+			Inherits:     inherits,
+			InitialValue: initialValue,
+		})
 	}
 	return out, nil
 }

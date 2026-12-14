@@ -1,10 +1,10 @@
 // Editor chrome: the tool rail, export menu, layer filter, Hide UI, zoom menu and the add-artboard button.
 import { openSettings } from "./workspace.ts";
 import { ed } from "./state.ts";
-import { $, SVG_NS, api, closestTo, $input, app, plural, stage, world } from "./core.ts";
+import { $, SVG_NS, api, closestTo, $input, app, plural, stage, toast, world } from "./core.ts";
 import { historyStep } from "./keyboard.ts";
-import { applyView, renderLayers, scheduleOverlay } from "./render.ts";
-import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview } from "./inspector.ts";
+import { applyView, renderLayers, replayCanvasAnimations, scheduleOverlay, setAnimationsPaused } from "./render.ts";
+import { copyExport, downloadPdf, downloadPng, downloadVideo, downloadZip, openPreview, type VideoExportOpts } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
@@ -67,9 +67,17 @@ export function exportMenuModel() {
     slug: ed.S.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project",
   };
 }
-export function exportAction(act: string, zipFmt?: string, scale?: number, scope = "page", includeShaders = false) {
+export function exportAction(
+  act: string,
+  zipFmt?: string,
+  scale?: number,
+  scope = "page",
+  includeShaders = false,
+  videoOpts?: VideoExportOpts,
+) {
   if (act === "download-png") return downloadPng(frameTargets(scope).ids, scale || 1, scope);
   if (act === "download-pdf") return downloadPdf(frameTargets(scope).ids, scope);
+  if (act === "download-video") return downloadVideo(frameTargets(scope).ids, scope, videoOpts);
   if (act === "copy-sel-html") return copyExport("html", ed.sel, includeShaders);
   if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel, includeShaders);
   if (act === "copy-page-html") return copyExport("html", null, includeShaders);
@@ -86,6 +94,7 @@ export function openExportMenu(open = exportMenu.hidden) {
     exportMenu.style.top = `${Math.round(r.bottom + 8)}px`;
     exportMenu.style.right = `${Math.max(12, Math.round(window.innerWidth - r.right))}px`;
     window.weft.events.dispatchEvent(new Event("export-menu"));
+    void fetch("/api/export/warm", { method: "POST" }).catch(() => undefined);
   }
 }
 function renderCollapsedPageMenu() {
@@ -228,6 +237,16 @@ export function setup() {
   });
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
   $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
+  setAnimationsPaused(ed.animationsPaused);
+  $("#pause-anims-btn").addEventListener("click", () => {
+    setAnimationsPaused(!ed.animationsPaused);
+    toast(ed.animationsPaused ? "Canvas animations paused" : "Canvas animations playing");
+  });
+  $("#replay-anims-btn").addEventListener("click", () => {
+    setZoomMenuOpen(false);
+    replayCanvasAnimations();
+    toast("Replayed animations");
+  });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#agent-status").addEventListener("click", () => openSettings(true, "mcp"));

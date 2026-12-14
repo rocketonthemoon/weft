@@ -4,7 +4,7 @@ import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, api, app, isArtboard, setSmartGuides, setSnap, snapInput, toast } from "./core.ts";
 import { alignContextModel, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
-import { ICONS, commentPinMap, iconFor, pageCommentsList } from "./render.ts";
+import { ICONS, commentPinMap, iconFor, pageCommentsList, replayCanvasAnimations, setAnimationsPaused } from "./render.ts";
 import { copyExport, downloadPdf, downloadPng, downloadZip, openPreview, screenOf, toggleAbsolutePosition } from "./inspector.ts";
 import { select, setTool } from "./selection.ts";
 import {
@@ -83,6 +83,8 @@ export function buildCmdkEntries() {
   }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${snapInput.checked ? "Disable" : "Enable"} 8px snap grid`, kbd: "Shift G", isKbd: true, run: () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); } });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${ed.smartGuides ? "Disable" : "Enable"} smart guides`, kbd: "Alt Shift G", isKbd: true, search: "smart guides align snap magnetic toggle".toLowerCase(), run: () => { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); } });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: ed.animationsPaused ? "Play canvas animations" : "Pause canvas animations", kbd: "", search: "pause play animations motion keyframes".toLowerCase(), run: () => { setAnimationsPaused(!ed.animationsPaused); toast(ed.animationsPaused ? "Canvas animations paused" : "Canvas animations playing"); } });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Replay canvas animations", kbd: "", search: "replay restart animations keyframes motion".toLowerCase(), run: () => { replayCanvasAnimations(); toast("Replayed animations"); } });
   const am = alignContextModel();
   if (am.canAlign) {
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align left", kbd: "", search: "align left edge".toLowerCase(), run: () => runAlignAction("left") });

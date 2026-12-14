@@ -31,14 +31,18 @@ const Guide = `# weft MCP guide
 - Every project has one root CSS (:root variables + shared classes). root_css({ action: "get" }) reads vars, classes, css text, and usage counts.
 - Set up tokens before building screens with root_css({ css: ":root { --color-primary: #0000ff; --space-4: 16px; } .card { padding: var(--space-4); }" }) or structured vars / classes ({ card: { padding: "var(--space-4)" } }; null removes a property).
 - Layers share classes (<div class="card" style="gap: 8px">) and reference var(--name) rather than repeating raw values. write_html and update_styles warn when raw values duplicate a variable.
-- Nested CSS, states, and @media belong in root_css:
-    .card { padding: var(--space-4);
-      &:hover { box-shadow: var(--shadow-1); }
+- Nested CSS, states, animations, and @media belong in root_css:
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .card { padding: var(--space-4); transition: transform 0.2s ease, box-shadow 0.2s ease;
+      animation: fadeUp 0.4s ease both;
+      &:hover { box-shadow: var(--shadow-1); transform: translateY(-2px); }
       & .card-title { font-size: 20px; }
       &--featured { border-color: var(--color-primary); }
+      @starting-style { opacity: 0; }
       @media (max-width: 640px) { padding: var(--space-2); }
+      @media (prefers-reduced-motion: reduce) { animation: none; transition: none; }
     }
-  Only @media at-rules are supported (no ids or [attributes]).
+  @media, @keyframes, @property, and @starting-style at-rules are supported (no ids or [attributes]).
 - Cascade: :root variables -> plain .class rules -> layer inline styles -> states / @media / nested rules.
 - Design Mobile (390px) and Desktop (1280px+) from shared classes; linked artboards (linkedTo) or previewWidths reuse one tree across breakpoints.
 - Cross-project tokens: root_css({ action: "import", sourceProjectId }) imports rules/vars; root_css({ action: "export_tokens" | "import_tokens", tokens }) converts W3C Design Tokens.
@@ -70,7 +74,7 @@ Write screens in focused sections (~10–40 layers: nav, hero, card grid, footer
    - history({ action: "list" | "get_step" | "undo" | "redo" }) inspects per-node field diffs via the historyId returned by write tools.
    - comments({ action: "list" | "create" | "reply" }): reply when feedback is addressed (only the user resolves threads).
    - agent_session({ action: "set_title" | "select" | "finish" }): label runs, focus user viewport, and clear agent outlines when done.
-6. Code & files: export({ format: "jsx" | "html" | "png" | "pdf", nodeId?, nodeIds?, path? }).
+6. Code & files: export({ format: "jsx" | "html" | "png" | "pdf" | "video", nodeId?, nodeIds?, path?, fps?, duration?, mode? }).
 
 ## HTML rules (write_html)
 - class="card primary" applies root CSS classes (undefined classes warn); style="" holds overrides; <style> and scripts are stripped.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/rocketonthemoon/weft/desktop/nativerender"
 )
@@ -169,4 +171,99 @@ func TestScreenshotsRenderInBuiltInEngine(t *testing.T) {
 	if status := d.RendererStatus(); !strings.Contains(status, nativerender.Engine()) {
 		t.Fatalf("RendererStatus() = %q, want it to name %s", status, nativerender.Engine())
 	}
+}
+
+func BenchmarkNativeExports(b *testing.B) {
+	if !useNativeRenderer() {
+		b.Skip("no built-in native web engine here")
+	}
+	b.Setenv("CHROME_PATH", filepath.Join(b.TempDir(), "no-chrome"))
+	d := NewDesktopApp(fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>weft</title>")}})
+	portZero := 0
+	if err := d.InitWithOptions(BackendOptions{
+		DataDir:       b.TempDir(),
+		SettingsPath:  filepath.Join(b.TempDir(), "desktop-settings.json"),
+		PreferredPort: &portZero,
+	}); err != nil {
+		b.Fatalf("InitWithOptions: %v", err)
+	}
+	b.Cleanup(func() { d.Shutdown(b.Context()) })
+
+	info := d.GetServerInfo()
+	callMCP := func(name string, args map[string]any) json.RawMessage {
+		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		req, _ := http.NewRequest(http.MethodPost, info.MCPURL, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			b.Fatalf("%s: %v", name, err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(line, "data: ") {
+				raw = []byte(strings.TrimPrefix(line, "data: "))
+				break
+			}
+		}
+		var out struct {
+			Result struct {
+				Content []mcpContent `json:"content"`
+				IsError bool         `json:"isError"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil || out.Result.IsError || len(out.Result.Content) == 0 {
+			b.Fatalf("%s failed: %s", name, raw)
+		}
+		return json.RawMessage(out.Result.Content[0].Text)
+	}
+
+	callMCP("root_css", map[string]any{
+		"action": "update",
+		"css":    "@keyframes pulseCard { 0%,100% { transform: translateY(0px); opacity: 0.9; } 50% { transform: translateY(-6px); opacity: 1; } } .anim-card { animation: pulseCard 1s ease-in-out infinite; }",
+	})
+	ids := make([]string, 5)
+	for i := 0; i < 5; i++ {
+		var ab struct{ ID string }
+		_ = json.Unmarshal(callMCP("create_artboard", map[string]any{
+			"name": fmt.Sprintf("Screen %d", i+1), "width": 1440, "height": 900, "x": i * 1600,
+		}), &ab)
+		ids[i] = ab.ID
+		cls := ""
+		if i == 0 || i == 2 {
+			cls = `class="anim-card"`
+		}
+		callMCP("write_html", map[string]any{
+			"parentId": ab.ID,
+			"html": fmt.Sprintf(`<div %s style="width:1360px;height:820px;margin:40px;padding:32px;background:#141821;border-radius:16px;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;gap:16px"><h1 style="margin:0;font-size:32px">Screen %d Dashboard</h1><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px"><div style="height:160px;background:#1f2737;border-radius:12px;padding:16px">Card A</div><div style="height:160px;background:#263147;border-radius:12px;padding:16px">Card B</div><div style="height:160px;background:#2e3b56;border-radius:12px;padding:16px">Card C</div></div></div>`, cls, i+1),
+		})
+	}
+
+	measure := func(label, url string) {
+		b.Run(label, func(sb *testing.B) {
+			for i := 0; i < sb.N; i++ {
+				t0 := time.Now()
+				resp, err := http.Get(info.PublicURL + url)
+				if err != nil {
+					sb.Fatal(err)
+				}
+				body, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					sb.Fatalf("%s status=%d body=%s", label, resp.StatusCode, body)
+				}
+				sb.ReportMetric(float64(time.Since(t0).Milliseconds()), "ms/op")
+				sb.ReportMetric(float64(len(body))/1024.0, "KB")
+			}
+		})
+	}
+
+	measure("1_Cold_PNG_2x", "/api/export/png?ids="+ids[0]+"&scale=2")
+	measure("2_Warm_PNG_2x", "/api/export/png?ids="+ids[1]+"&scale=2")
+	measure("3_Warm_PNG_1x", "/api/export/png?ids="+ids[1]+"&scale=1")
+	measure("4_Five_Artboard_PNG_ZIP_2x", "/api/export/png?scale=2")
+	measure("5_Five_Artboard_Vector_PDF", "/api/export/pdf")
+	measure("6_Animated_WebM_60fps_3s_180f", "/api/export/video?ids="+ids[0]+"&fps=60&duration=3&loop=1")
+	measure("7_Five_Artboard_Reel_60fps", "/api/export/video?mode=combined&fps=60&loop=1")
 }

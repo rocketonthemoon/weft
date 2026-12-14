@@ -587,3 +587,33 @@ func TestDesktopSingleInstanceLock(t *testing.T) {
 	// SecondInstance must safely handle nil Wails runtime context before Startup.
 	NewDesktopApp(nil).SecondInstance(options.SecondInstanceData{})
 }
+
+func TestDesktopCancelExport(t *testing.T) {
+	staticFS := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
+	d := NewDesktopApp(staticFS)
+	if n := d.CancelExport("any"); n != 0 {
+		t.Fatalf("CancelExport before init = %d, want 0", n)
+	}
+
+	portZero := 0
+	if err := d.InitWithOptions(BackendOptions{
+		DataDir:       t.TempDir(),
+		PreferredPort: &portZero,
+	}); err != nil {
+		t.Fatalf("InitWithOptions: %v", err)
+	}
+	defer d.Shutdown(t.Context())
+
+	d.mu.Lock()
+	a := d.app
+	appCtx := d.appCtx
+	d.mu.Unlock()
+	expCtx, _, endExport := a.BeginExport(appCtx, "desk-tok")
+	defer endExport()
+	if n := d.CancelExport("desk-tok"); n != 1 {
+		t.Fatalf("CancelExport(desk-tok) = %d, want 1", n)
+	}
+	if expCtx.Err() == nil {
+		t.Fatal("expected desktop export context to be canceled")
+	}
+}

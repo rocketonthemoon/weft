@@ -1,6 +1,8 @@
 package export
 
-import "strings"
+import (
+	"strings"
+)
 
 // ShaderRuntimeScript returns the self-contained standalone WebGL runtime used in
 // /render/:id, /preview/:id/frame, and opt-in standalone HTML exports so shader layers
@@ -66,6 +68,8 @@ const ShaderRuntimeScript = `(function(){
     progs[id]=p; return p;
   }
 
+  var instances = [];
+
   function renderOne(el, spec) {
     var r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return Promise.resolve();
@@ -94,7 +98,10 @@ const ShaderRuntimeScript = `(function(){
       var m = /url\(\s*["']?([^"')]+)["']?\s*\)/i.exec(cs.backgroundImage || "");
       if (m) srcImg = m[1];
     }
-    function draw(texEl) {
+    var texReady = null;
+    function draw(texEl, timeSec) {
+      if (texEl !== undefined) texReady = texEl;
+      var tVal = (timeSec != null ? timeSec : 0) * (par.speed != null ? par.speed : 1);
       glC.width = w; glC.height = h;
       gl.viewport(0,0,w,h);
       gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -103,7 +110,7 @@ const ShaderRuntimeScript = `(function(){
       var loc = gl.getAttribLocation(prog,"a_pos");
       gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
       var hasTex = 0;
-      if (texEl) {
+      if (texReady) {
         var tx = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tx);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
@@ -111,13 +118,13 @@ const ShaderRuntimeScript = `(function(){
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        try { gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texEl); hasTex=1; } catch(e){}
+        try { gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texReady); hasTex=1; } catch(e){}
       }
       var cA = hexVec3(par.colorA || "#ffffff"), cB = hexVec3(par.colorB || "#000000");
       gl.uniform1i(gl.getUniformLocation(prog,"u_tex"), 0);
       gl.uniform1f(gl.getUniformLocation(prog,"u_hasTex"), hasTex);
       gl.uniform2f(gl.getUniformLocation(prog,"u_res"), w, h);
-      gl.uniform1f(gl.getUniformLocation(prog,"u_time"), 0.0);
+      gl.uniform1f(gl.getUniformLocation(prog,"u_time"), tVal);
       gl.uniform1f(gl.getUniformLocation(prog,"u_intensity"), (par.intensity!=null?par.intensity:80)/100);
       gl.uniform1f(gl.getUniformLocation(prog,"u_scale"), par.scale!=null?par.scale:1.2);
       gl.uniform1f(gl.getUniformLocation(prog,"u_grain"), (par.grain!=null?par.grain:20)/100);
@@ -126,18 +133,19 @@ const ShaderRuntimeScript = `(function(){
       gl.uniform3f(gl.getUniformLocation(prog,"u_colorA"), cA[0], cA[1], cA[2]);
       gl.uniform3f(gl.getUniformLocation(prog,"u_colorB"), cB[0], cB[1], cB[2]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      if (ctx) ctx.drawImage(glC, 0, 0, w, h);
+      if (ctx) { ctx.clearRect(0,0,w,h); ctx.drawImage(glC, 0, 0, w, h); }
     }
+    instances.push({ draw: draw });
     if (srcImg) {
       return new Promise(function(res){
         var im = new Image();
         if (/^https?:/i.test(srcImg)) im.crossOrigin = "anonymous";
-        im.onload = function(){ draw(im); res(); };
-        im.onerror = function(){ draw(null); res(); };
+        im.onload = function(){ draw(im, 0); res(); };
+        im.onerror = function(){ draw(null, 0); res(); };
         im.src = srcImg;
       });
     }
-    draw(null);
+    draw(null, 0);
     return Promise.resolve();
   }
 
@@ -148,6 +156,9 @@ const ShaderRuntimeScript = `(function(){
       if (spec && !spec.hidden && spec.preset) jobs.push(renderOne(el, spec));
     } catch(e){}
   });
+  window.__weftSetShaderTime = function(sec){
+    for (var i = 0; i < instances.length; i++) instances[i].draw(undefined, sec);
+  };
   window.__weftShadersReady = Promise.all(jobs).then(function(){ return true; });
 })();`
 

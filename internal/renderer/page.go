@@ -40,6 +40,11 @@ type ImageCapturer interface {
 	CaptureImage(ctx context.Context, clip Clip, scale float64) (image.Image, error)
 }
 
+// JPEGCapturer is an optional Page capability that returns JPEG-encoded captures for fast video encoding.
+type JPEGCapturer interface {
+	CaptureJPEG(ctx context.Context, clip Clip, scale float64, quality int) ([]byte, error)
+}
+
 // MemoryHintPage is an optional interface a Page can implement to trim its working set while idle
 // and restore normal allocation before active work resumes.
 type MemoryHintPage interface {

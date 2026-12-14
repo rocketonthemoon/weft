@@ -147,3 +147,102 @@ func TestMaxAndMinWidthOf(t *testing.T) {
 		t.Fatalf("expected false for non-width query")
 	}
 }
+
+func TestKeyframesPropertyAndStartingStyle(t *testing.T) {
+	css := `
+		@property --angle {
+			syntax: "<angle>";
+			inherits: false;
+			initial-value: 0deg;
+		}
+		:root { --dur: 320ms; }
+		@keyframes fadeUp {
+			from { opacity: 0; transform: translateY(8px); }
+			50%, 100% { opacity: 1; transform: translateY(0); }
+		}
+		@media (prefers-reduced-motion: reduce) {
+			@keyframes fadeUp {
+				from { opacity: 1; }
+				to { opacity: 1; }
+			}
+		}
+		.card {
+			animation: fadeUp var(--dur) ease both;
+			transition: opacity 200ms ease;
+			@starting-style { opacity: 0; }
+		}
+	`
+	parsed, err := Parse(css)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(parsed.Properties) != 1 || parsed.Properties[0].Name != "--angle" || parsed.Properties[0].Syntax != `"<angle>"` {
+		t.Fatalf("unexpected properties: %+v", parsed.Properties)
+	}
+	if len(parsed.Keyframes) != 2 || parsed.Keyframes[0].Name != "fadeUp" || parsed.Keyframes[1].Media != "(prefers-reduced-motion: reduce)" {
+		t.Fatalf("unexpected keyframes: %+v", parsed.Keyframes)
+	}
+	if len(parsed.Rules) != 2 || !parsed.Rules[1].StartingStyle || IsBase(parsed.Rules[1]) {
+		t.Fatalf("expected @starting-style non-base rule, got: %+v", parsed.Rules)
+	}
+
+	// Round-trip ToText -> Parse
+	text := ToText(&parsed)
+	reparsed, err := Parse(text)
+	if err != nil {
+		t.Fatalf("re-parse ToText failed: %v\ntext:\n%s", err, text)
+	}
+	if !reflect.DeepEqual(reparsed, parsed) {
+		t.Fatalf("round-trip mismatch:\ngot:  %+v\nwant: %+v", reparsed, parsed)
+	}
+
+	// Canvas scoping prefixes @keyframes and rewrites animation references in rules and layers.
+	head, tail := CanvasCSSParts(&parsed, "#world")
+	if !containsAll(head, "@property --angle", "@keyframes wk-fadeUp", "animation: wk-fadeUp var(--dur) ease both;") {
+		t.Fatalf("unexpected canvas head:\n%s", head)
+	}
+	if !containsAll(tail, "@media (prefers-reduced-motion: reduce)", "@keyframes wk-fadeUp", "@starting-style") {
+		t.Fatalf("unexpected canvas tail:\n%s", tail)
+	}
+	canvas := CanvasCSS(&parsed, []LayerStyleEntry{{
+		ID:     "n1",
+		Styles: map[string]string{"animation": "fadeUp 0.2s linear, unknown 1s"},
+	}}, "#world")
+	if !containsAll(canvas, "animation: wk-fadeUp 0.2s linear, unknown 1s;") {
+		t.Fatalf("expected LayerCSS animation scoping, got:\n%s", canvas)
+	}
+
+	// Validation errors
+	for _, bad := range []string{
+		`.a { @keyframes inner { from { opacity: 0; } } }`,
+		`@keyframes none { from { opacity: 0; } }`,
+		`@keyframes bad { 150% { opacity: 0; } }`,
+		`@property --bad { inherits: true; }`,
+	} {
+		if _, err := Parse(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if !containsStr(s, sub) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsStr(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexStr(s, sub) >= 0)
+}
+
+func indexStr(s, sub string) int {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

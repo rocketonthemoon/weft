@@ -37,10 +37,24 @@ export type Layer = {
   previewWidths?: number[];
 };
 
-/** One root CSS rule: a selector (".card", ".card:hover", ":root" inside @media, …), optional @media and its styles. */
-export type RootCssRule = { selector: string; media?: string; styles: Record<string, string> };
+/** One root CSS rule: a selector (".card", ".card:hover", ":root" inside @media, …), optional @media/@starting-style and its styles. */
+export type RootCssRule = { selector: string; media?: string; startingStyle?: boolean; styles: Record<string, string> };
 
-export type RootCss = { vars: Record<string, string>; rules: RootCssRule[] };
+/** One stop (e.g. "from", "50%", "to") inside a @keyframes animation. */
+export type RootCssKeyframeStep = { offset: string; styles: Record<string, string> };
+
+/** One @keyframes animation block in the root CSS. */
+export type RootCssKeyframe = { name: string; media?: string; steps: RootCssKeyframeStep[] };
+
+/** One @property typed CSS custom property registration in the root CSS. */
+export type RootCssProperty = { name: string; syntax: string; inherits: boolean; initialValue?: string };
+
+export type RootCss = {
+  vars: Record<string, string>;
+  rules: RootCssRule[];
+  keyframes?: RootCssKeyframe[];
+  properties?: RootCssProperty[];
+};
 
 /** A component's stored tree: like a layer, but nested and keyed instead of by id. */
 export type ComponentTree = {

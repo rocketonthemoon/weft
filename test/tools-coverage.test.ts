@@ -1092,6 +1092,50 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await ok(B, "projects", { action: "delete",  projectId: kit.id });
   });
 
+  await t.test("root CSS animations: @keyframes, @property, @starting-style, pruning and export", async () => {
+    const animProj = await ok(B, "projects", { action: "create", name: "Animations Test" });
+    await ok(B, "root_css", {
+      action: "update",
+      css: `
+        @property --spin-deg { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+        :root { --dur-fast: 240ms; --unused-anim-var: 1px; }
+        @keyframes fadeSlide { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes deadKf { from { opacity: 0; } to { opacity: 1; } }
+        .anim-card {
+          animation: fadeSlide var(--dur-fast) ease both;
+          transition: opacity var(--dur-fast) ease;
+          @starting-style { opacity: 0; }
+        }
+      `,
+    });
+    const ab = await ok(B, "create_artboard", {
+      name: "Anim Board",
+      width: 400,
+      height: 300,
+      html: `<div class="anim-card" style="width: 120px; height: 60px;">Hello</div>`,
+    });
+    const cardId = ab.created[0].id;
+    const summary = await ok(B, "root_css", { action: "get", format: "summary" });
+    assert.equal(summary.keyframesCount, 2);
+    assert.deepEqual(summary.definedKeyframes.sort(), ["deadKf", "fadeSlide"]);
+    assert.deepEqual(summary.unusedKeyframes, ["deadKf"]);
+
+    const html = await ok(B, "export", { nodeId: cardId, format: "html" });
+    assert.match(html, /@keyframes fadeSlide/);
+    assert.match(html, /@starting-style/);
+    assert.doesNotMatch(html, /deadKf/);
+
+    // Undo/redo + structured delete
+    const del = await ok(B, "root_css", { action: "update", keyframes: { deadKf: null } });
+    assert.deepEqual(del.removedKeyframes, ["deadKf"]);
+    await ok(B, "history", { action: "undo" });
+    const restored = await ok(B, "root_css", { action: "get", include: ["definedKeyframes"] });
+    assert.deepEqual(restored.definedKeyframes.sort(), ["deadKf", "fadeSlide"]);
+
+    await ok(B, "projects", { action: "open", projectId });
+    await ok(B, "projects", { action: "delete", projectId: animProj.id });
+  });
+
   await t.test("icon registry: register_icons, list_icons, delete_icon, and <icon /> expansion", async () => {
     const reg = await ok(B, "icons", { action: "register", 
       icons: [
@@ -1268,8 +1312,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   await t.test("export_frames checks its destination before rendering", async () => {
     await fails(B, "export", { path: "relative/out.png" }, /path must be absolute/);
     await fails(B, "export", { path: path.join(srv.dataDir, "nope", "out.png") }, /folder .*nope does not exist/);
-    await fails(B, "export", { path: path.join(srv.dataDir, "out.txt") }, /must end in \.png, \.zip or \.pdf/);
-    await fails(B, "export", { format: "pdf", scale: 2 }, /scale applies to PNG only/);
+    await fails(B, "export", { path: path.join(srv.dataDir, "out.txt") }, /must end in \.png, \.zip, \.pdf, or \.webm/);
+    await fails(B, "export", { format: "pdf", scale: 2 }, /scale applies to PNG\/video only/);
+    await fails(B, "export", { format: "png", fps: 30 }, /only valid for format "video"/);
+    await fails(B, "export", { format: "video", mode: "gif" }, /mode/);
     await fails(B, "export", { format: "svg" }, /format/);
     await fails(B, "export", { nodeIds: ["abc"], scope: "project" }, /scope "project" exports every artboard: leave out nodeId\/nodeIds/);
     await fails(B, "export", { scope: "site" }, /scope/);
@@ -1308,6 +1354,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const st = await (await fetch(`${B}/api/state`)).json();
     const artboards = st.pages.reduce((n, pid) => n + st.nodes[pid].children.length, 0);
     assert.equal((pdf2.match(/\/Type \/Page\b(?!s)/g) || []).length / 2, artboards, "a page per artboard on every page (printed, then cropped)");
+
+    // Video export saves a single .webm with WebM EBML header.
+    const vid = await ok(B, "export", { format: "video", nodeIds: [section], fps: 15, duration: 0.5, scale: 1, path: dir });
+    assert.equal(vid.type, "video/webm");
+    assert.ok(vid.path.endsWith("hero.webm"), vid.path);
+    const webmBytes = await fs.readFile(vid.path);
+    assert.ok(webmBytes.subarray(0, 48).includes(Buffer.from("webm")));
   });
 
   await t.test("rendering: get_screenshot and get_computed_styles", { skip: !browser && "no Chrome/Chromium available" }, async () => {

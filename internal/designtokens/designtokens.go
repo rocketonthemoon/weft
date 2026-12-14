@@ -23,6 +23,8 @@ const (
 	CategoryRadius     Category = "radius"
 	CategoryFontSize   Category = "fontSize"
 	CategoryFontFamily Category = "fontFamily"
+	CategoryDuration   Category = "duration"
+	CategoryEasing     Category = "easing"
 )
 
 var categoryLabel = map[Category]string{
@@ -31,6 +33,8 @@ var categoryLabel = map[Category]string{
 	CategoryRadius:     "radius",
 	CategoryFontSize:   "font-size",
 	CategoryFontFamily: "font-family",
+	CategoryDuration:   "duration",
+	CategoryEasing:     "easing",
 }
 
 var (
@@ -39,6 +43,8 @@ var (
 	reRadiusVar     = regexp.MustCompile(`(?i)^--(radius|radii|rounded|corner)(-|$)`)
 	reFontSizeVar   = regexp.MustCompile(`(?i)^--(font-size|fs|text-size|type-size)(-|$)|^--text-(xs|sm|base|md|lg|xl|\d+xl)(-|$)`)
 	reFontFamilyVar = regexp.MustCompile(`(?i)^--(font-family|font-sans|font-mono|font-serif|font-display|font-ui|ff)(-|$)`)
+	reDurationVar   = regexp.MustCompile(`(?i)^--(duration|dur|transition-duration|anim-duration|delay)(-|$)`)
+	reEasingVar     = regexp.MustCompile(`(?i)^--(ease|easing|timing|transition-timing)(-|$)`)
 	reDuration      = regexp.MustCompile(`(?i)^-?\d+(?:\.\d+)?(ms|s)$`)
 	reDimension     = regexp.MustCompile(`(?i)^-?\d+(?:\.\d+)?(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|pt)$`)
 	reColorVal      = regexp.MustCompile(`(?i)^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lch|lab|color)\([^)]+\))$`)
@@ -74,6 +80,8 @@ var (
 	})
 	fontSizeProps   = toSet([]string{"fontSize"})
 	fontFamilyProps = toSet([]string{"fontFamily"})
+	durationProps   = toSet([]string{"animationDuration", "animationDelay", "transitionDuration", "transitionDelay"})
+	easingProps     = toSet([]string{"animationTimingFunction", "transitionTimingFunction"})
 	colorProps      = toSet([]string{
 		"color", "backgroundColor", "background", "borderColor",
 		"borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor",
@@ -643,6 +651,12 @@ func classifyVar(varName, rawValue string) Category {
 	if reFontFamilyVar.MatchString(varName) {
 		return CategoryFontFamily
 	}
+	if reDurationVar.MatchString(varName) || reDuration.MatchString(v) {
+		return CategoryDuration
+	}
+	if reEasingVar.MatchString(varName) {
+		return CategoryEasing
+	}
 	return ""
 }
 
@@ -661,6 +675,12 @@ func propCategory(prop string) Category {
 	}
 	if _, ok := fontFamilyProps[prop]; ok {
 		return CategoryFontFamily
+	}
+	if _, ok := durationProps[prop]; ok {
+		return CategoryDuration
+	}
+	if _, ok := easingProps[prop]; ok {
+		return CategoryEasing
 	}
 	return ""
 }
@@ -689,6 +709,10 @@ func AnalyzeDesignLint(nodeIDs []string, doc *types.Doc, opts LintOptions) []str
 	vars := doc.RootCss.Vars
 	if vars == nil {
 		vars = map[string]string{}
+	}
+	definedKeyframes := map[string]struct{}{}
+	for _, kf := range doc.RootCss.Keyframes {
+		definedKeyframes[kf.Name] = struct{}{}
 	}
 	byValue := map[string][]string{}
 	byNormColor := map[string][]string{}
@@ -794,6 +818,12 @@ func AnalyzeDesignLint(nodeIDs []string, doc *types.Doc, opts LintOptions) []str
 			for _, ref := range model.VarsIn(v) {
 				if _, ok := vars[ref]; !ok {
 					add(fmt.Sprintf("var(%s) isn't defined in the root CSS (add it with update_root_css)", ref))
+				}
+			}
+
+			for _, kfName := range rootcss.AnimationNamesIn(k, v) {
+				if _, ok := definedKeyframes[kfName]; !ok {
+					add(fmt.Sprintf("@keyframes %s isn't defined in the root CSS (add it with root_css)", kfName))
 				}
 			}
 

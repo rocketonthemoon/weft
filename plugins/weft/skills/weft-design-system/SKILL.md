@@ -26,10 +26,11 @@ restyles every layer that uses it, on every screen.
   `root_css({ action: "import_tokens", tokens, mode: "merge" | "replace" })` reads one in.
 - From another project: `root_css({ action: "import", sourceProjectId, varsOnly, classes })`.
 
-## Classes
+## Classes & Motion
 
-- One class per repeated pattern (`.card`, `.btn`, `.btn--primary`), built from variables only.
-- States and breakpoints live in the class, nested: `.btn { &:hover { … } @media (max-width: 640px) { … } }`.
+- One class per repeated pattern (`.card`, `.btn`, `.btn--primary`), built from variables only (including `--duration-*` and `--ease-*` tokens).
+- States, breakpoints, `@starting-style`, and animations live in the class; `@keyframes` and `@property` sit alongside `:root` and classes in `root_css`:
+  `@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } } .card { animation: fadeUp var(--duration-base, 0.3s) var(--ease-out, ease) both; &:hover { … } @media (prefers-reduced-motion: reduce) { animation: none; transition: none; } }`.
 - When two layers repeat the same inline styles, move them into a class and swap the layers over with
   `manage_nodes({ action: "update_matching", … addClasses, styles })`.
 

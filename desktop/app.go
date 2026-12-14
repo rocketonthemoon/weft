@@ -90,6 +90,7 @@ type DesktopApp struct {
 	settings      DesktopSettings
 	initializing  bool
 	pendingToasts []string
+	browseOpen    atomic.Bool
 }
 
 // NewDesktopApp creates a DesktopApp serving staticFS inside both Wails and the loopback server.
@@ -702,6 +703,10 @@ func (d *DesktopApp) BrowseFolder(title, defaultDir string) (string, error) {
 	if ctx == nil {
 		return "", errors.New("native folder dialog requires active desktop window")
 	}
+	if !d.browseOpen.CompareAndSwap(false, true) {
+		return "", nil
+	}
+	defer d.browseOpen.Store(false)
 	if strings.TrimSpace(title) == "" {
 		title = "Choose Workspace Folder"
 	}
@@ -878,15 +883,38 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 	return info, nil
 }
 
+// CancelExport cancels the active desktop export matching token (or all active exports if token is empty).
+func (d *DesktopApp) CancelExport(token string) int {
+	d.mu.Lock()
+	a := d.app
+	d.mu.Unlock()
+	if a == nil {
+		return 0
+	}
+	return a.CancelExport(token)
+}
+
+func (d *DesktopApp) exportBaseContext() (context.Context, *app.App, context.Context, error) {
+	d.mu.Lock()
+	a := d.app
+	winCtx := d.ctx
+	appCtx := d.appCtx
+	d.mu.Unlock()
+	if a == nil {
+		return nil, nil, nil, errors.New("no workspace folder selected")
+	}
+	if appCtx == nil {
+		appCtx = context.Background()
+	}
+	return winCtx, a, appCtx, nil
+}
+
 // SaveZipExport builds a project ZIP archive and opens the native OS Save dialog.
 // Returns the chosen file path, or "" if the user canceled.
 func (d *DesktopApp) SaveZipExport(projectID, format string, includeShaders bool) (string, error) {
-	d.mu.Lock()
-	a := d.app
-	ctx := d.ctx
-	d.mu.Unlock()
-	if a == nil {
-		return "", errors.New("no workspace folder selected")
+	ctx, a, appCtx, err := d.exportBaseContext()
+	if err != nil {
+		return "", err
 	}
 
 	if projectID == "" {
@@ -897,8 +925,13 @@ func (d *DesktopApp) SaveZipExport(projectID, format string, includeShaders bool
 		return "", err
 	}
 	defer release()
-	res, err := p.ExportProjectZIPWithOptions(context.Background(), projectID, format, includeShaders)
+	expCtx, _, endExport := a.BeginExport(appCtx, "")
+	defer endExport()
+	res, err := p.ExportProjectZIPWithOptions(expCtx, projectID, format, includeShaders)
 	if err != nil {
+		return "", err
+	}
+	if err := expCtx.Err(); err != nil {
 		return "", err
 	}
 	return saveWithDialog(ctx, "Export Project ZIP", res.FileName, res.Buffer)
@@ -909,20 +942,22 @@ func (d *DesktopApp) SaveZipExport(projectID, format string, includeShaders bool
 // when set, is the token of the "export" events the editor shows progress from. Returns the chosen path, or "" if
 // canceled.
 func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64, scope, progress string) (string, error) {
-	d.mu.Lock()
-	a := d.app
-	ctx := d.ctx
-	d.mu.Unlock()
-	if a == nil {
-		return "", errors.New("no workspace folder selected")
+	ctx, a, appCtx, err := d.exportBaseContext()
+	if err != nil {
+		return "", err
 	}
 	p, release, err := projectForLayers(a, ids)
 	if err != nil {
 		return "", err
 	}
 	defer release()
-	res, err := p.ExportFramesPNG(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Scale: scale, Progress: p.ExportProgress(progress)})
+	expCtx, _, endExport := a.BeginExport(appCtx, progress)
+	defer endExport()
+	res, err := p.ExportFramesPNG(expCtx, app.ExportRequest{IDs: ids, Scope: scope, Scale: scale, Progress: p.ExportProgress(progress)})
 	if err != nil {
+		return "", err
+	}
+	if err := expCtx.Err(); err != nil {
 		return "", err
 	}
 	return saveWithDialog(ctx, "Export PNG", res.FileName, res.Buffer)
@@ -932,20 +967,22 @@ func (d *DesktopApp) SaveFramesPNG(ids []string, scale float64, scope, progress 
 // on every page) to one PDF and opens the native Save dialog. progress is as for SaveFramesPNG. Returns the chosen path, or "" if canceled. When the PDF's pages are images (the engine
 // could not print), it says so in a toast once saved.
 func (d *DesktopApp) SaveFramesPDF(ids []string, scope, progress string) (string, error) {
-	d.mu.Lock()
-	a := d.app
-	ctx := d.ctx
-	d.mu.Unlock()
-	if a == nil {
-		return "", errors.New("no workspace folder selected")
+	ctx, a, appCtx, err := d.exportBaseContext()
+	if err != nil {
+		return "", err
 	}
 	p, release, err := projectForLayers(a, ids)
 	if err != nil {
 		return "", err
 	}
 	defer release()
-	res, err := p.ExportFramesPDF(context.Background(), app.ExportRequest{IDs: ids, Scope: scope, Progress: p.ExportProgress(progress)})
+	expCtx, _, endExport := a.BeginExport(appCtx, progress)
+	defer endExport()
+	res, err := p.ExportFramesPDF(expCtx, app.ExportRequest{IDs: ids, Scope: scope, Progress: p.ExportProgress(progress)})
 	if err != nil {
+		return "", err
+	}
+	if err := expCtx.Err(); err != nil {
 		return "", err
 	}
 	saved, err := saveWithDialog(ctx, "Export PDF", res.FileName, res.Buffer)
@@ -953,6 +990,39 @@ func (d *DesktopApp) SaveFramesPDF(ids []string, scope, progress string) (string
 		d.emitToast(res.Note)
 	}
 	return saved, err
+}
+
+// SaveFramesVideo renders the given layers or scope to WebM video (.webm for 1 target or combined reel, .zip for
+// multiple separate targets) and opens the native Save dialog.
+func (d *DesktopApp) SaveFramesVideo(ids []string, scale, duration float64, fps int, loop bool, mode, scope, progress string) (string, error) {
+	ctx, a, appCtx, err := d.exportBaseContext()
+	if err != nil {
+		return "", err
+	}
+	p, release, err := projectForLayers(a, ids)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	expCtx, _, endExport := a.BeginExport(appCtx, progress)
+	defer endExport()
+	res, err := p.ExportFramesVideo(expCtx, app.VideoExportRequest{
+		IDs:      ids,
+		Scope:    scope,
+		Mode:     mode,
+		Scale:    scale,
+		FPS:      fps,
+		Duration: duration,
+		Loop:     &loop,
+		Progress: p.ExportProgress(progress),
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := expCtx.Err(); err != nil {
+		return "", err
+	}
+	return saveWithDialog(ctx, "Export Video", res.FileName, res.Buffer)
 }
 
 // projectForLayers opens the project holding layers ids (the active one when ids is empty or unknown).
@@ -977,6 +1047,8 @@ func saveWithDialog(ctx context.Context, title, fileName string, data []byte) (s
 		filter = runtime.FileFilter{DisplayName: "PNG Images (*.png)", Pattern: "*.png"}
 	case strings.HasSuffix(fileName, ".pdf"):
 		filter = runtime.FileFilter{DisplayName: "PDF Documents (*.pdf)", Pattern: "*.pdf"}
+	case strings.HasSuffix(fileName, ".webm"):
+		filter = runtime.FileFilter{DisplayName: "WebM Videos (*.webm)", Pattern: "*.webm"}
 	}
 	targetPath, err := runtime.SaveFileDialog(ctx, runtime.SaveDialogOptions{
 		Title:           title,

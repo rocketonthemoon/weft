@@ -103,6 +103,44 @@
     height: var(--tabbar-h); position: relative; z-index: 54; background: #151517;
     border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none;
   }
+  #export-progress {
+    position: fixed; left: 0; right: 0; top: var(--tabbar-h); height: 3px; z-index: 65;
+    pointer-events: none; overflow: hidden;
+    background: rgba(59, 102, 245, 0.14);
+    opacity: 0; transition: opacity 0.22s ease;
+  }
+  #export-progress.active { opacity: 1; }
+  #export-progress .exp-prog-fill {
+    position: relative; width: 100%; height: 100%;
+    transform-origin: left center; transform: scaleX(var(--exp-p, 0));
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    background: linear-gradient(90deg, #3b66f5 0%, #60a5fa 65%, #93c5fd 100%);
+    box-shadow: 0 0 10px rgba(96, 165, 250, 0.6);
+    will-change: transform;
+  }
+  #export-progress .exp-prog-glow {
+    position: absolute; top: 0; bottom: 0; left: 0; width: 32%;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.72) 55%, transparent 100%);
+    transform: translateX(-120%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #export-progress.active .exp-prog-glow {
+    opacity: 1;
+    animation: expProgSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  #export-progress.indeterminate .exp-prog-glow {
+    width: 42%;
+    animation: expProgSweep 0.95s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes expProgSweep {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(360%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #export-progress .exp-prog-glow { animation: none !important; opacity: 0 !important; }
+    #export-progress .exp-prog-fill { transition: none; }
+  }
   html.is-desktop #tabbar { --wails-draggable: drag; }
   html.is-desktop #tabbar button,
   html.is-desktop #tabbar .tb-tab,
@@ -1075,6 +1113,13 @@
     box-sizing: border-box; display: block; flex: 0 0 auto; align-self: stretch; min-width: 120px; margin: 0;
     pointer-events: none; background: transparent; border: 1px solid rgba(80, 132, 255, 0.6);
     animation: weftWireFadeIn 0.25s ease-out both;
+  }
+  #world.animations-paused *, #world.animations-paused *::before, #world.animations-paused *::after {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+  #world.animations-restarting *, #world.animations-restarting *::before, #world.animations-restarting *::after {
+    animation: none !important;
   }
   .agent-dots {
     position: absolute; pointer-events: none; z-index: 9; transform-origin: 0 0;
@@ -2268,6 +2313,11 @@
   .exp-kbd { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: #848a96; }
   .exp-scope .seg { background: var(--fill-2); }
   .exp-scope .seg button { height: 26px; }
+  .exp-video-row { display: flex; align-items: center; gap: 6px; }
+  .exp-video-row .seg { flex: 1; }
+  .exp-video-opts { display: flex; align-items: center; gap: 8px; }
+  .exp-video-opts .seg { flex: 0 0 auto; }
+  .exp-check { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); cursor: pointer; user-select: none; margin-right: auto; }
 
   /* Live agent cursors (AgentsLayer.svelte): Figma-style, in the agent's color */
   .agent-cursor {
@@ -2619,6 +2669,7 @@
 <datalist id="font-families"></datalist>
 <datalist id="root-vars"></datalist>
 <nav id="tabbar" aria-label="Tabs"></nav>
+<div id="export-progress" role="progressbar" aria-label="Export progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div class="exp-prog-fill"></div><div class="exp-prog-glow"></div></div>
 <div id="loading-screen" class="on" data-loading="1" role="status" aria-label="Loading" aria-live="polite" aria-busy="true">
   <svg width="34" height="34" viewBox="4.5 4.5 23 23" fill="none" aria-hidden="true">
     <rect x="5.5" y="5.5" width="13.5" height="13.5" rx="3.2" fill="#3a3a40"/>
@@ -2689,6 +2740,9 @@
           <div class="zoom-sep"></div>
           <button type="button" id="zoom-center-btn" aria-pressed="false">Zoom centers selection</button>
           <button type="button" id="wheel-zooms-btn" aria-pressed="false">Scroll wheel zooms</button>
+          <div class="zoom-sep"></div>
+          <button type="button" id="pause-anims-btn" aria-pressed="false">Pause animations</button>
+          <button type="button" id="replay-anims-btn">Replay animations</button>
         </div>
       </div>
       <button type="button" class="btn-top icon" id="top-preview-btn" title="Preview screen in a new tab (Shift+P)" aria-label="Preview screen"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.2 2.2l6.4 3.8-6.4 3.8z"/></svg></button>

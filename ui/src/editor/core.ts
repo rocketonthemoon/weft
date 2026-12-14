@@ -245,7 +245,7 @@ export function setStreamDown(down: boolean) {
 /** The project this window shows: its tab in the browser, the active project in the desktop app. */
 export const projectOfWindow = () => ed.shownProject || ed.S?.id || "";
 
-export async function api(method: string, url: string, body?: unknown, { onError, timeoutMs }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void, timeoutMs?: number } = {}) {
+export async function api(method: string, url: string, body?: unknown, { onError, timeoutMs, signal }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void, timeoutMs?: number, signal?: AbortSignal } = {}) {
   lastApiError = "";
   try {
     // Every request says which project it is for: the one this window shows (several are open at once). The
@@ -259,16 +259,24 @@ export async function api(method: string, url: string, body?: unknown, { onError
     // A request the server never answers (paused in a debugger, a sleeping laptop, a stuck proxy) would leave
     // its button and every in-flight guard waiting forever.
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs ?? (SLOW_ROUTE.test(url) ? SLOW_API_TIMEOUT_MS : API_TIMEOUT_MS));
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, timeoutMs ?? (SLOW_ROUTE.test(url) ? SLOW_API_TIMEOUT_MS : API_TIMEOUT_MS));
+    const onExternalAbort = () => ctl.abort();
+    if (signal) {
+      if (signal.aborted) ctl.abort();
+      else signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
     try {
       res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: leaving && write, signal: ctl.signal });
     } catch (err) {
-      if (ctl.signal.aborted) throw new Error("weft didn't answer in time. Try again.", { cause: err });
+      if (signal?.aborted) { lastApiError = "canceled"; return null; }
+      if (timedOut || ctl.signal.aborted) throw new Error("weft didn't answer in time. Try again.", { cause: err });
       // fetch rejects (TypeError) only when the request never got an answer: the server is down or unreachable.
       if (!navigator.onLine || offline || streamDown) { setOnline(false); lastApiError = "offline"; return null; }
       throw new Error("Can't reach weft. Is it still running?", { cause: err });
     } finally {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onExternalAbort);
       if (write) pendingWrites--;
     }
     const ct = res.headers.get("content-type") || "";
@@ -287,18 +295,26 @@ export async function api(method: string, url: string, body?: unknown, { onError
 // Uploads a file to the asset library as the raw request body (not base64 in JSON, which made images over
 // ~18.75 MB fail the server's 25 MB JSON limit and cost a third more memory and bandwidth).
 export async function uploadAsset(blob: Blob, fileName: string): Promise<{ id: string, url: string } | null> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), SLOW_API_TIMEOUT_MS);
   try {
+    const headers: Record<string, string> = { "content-type": blob.type || "application/octet-stream", "x-client-id": CLIENT };
+    const project = projectOfWindow();
+    if (project) headers["x-project-id"] = project;
     const res = await fetch(`/api/assets?${new URLSearchParams({ fileName })}`, {
       method: "POST",
-      headers: { "content-type": blob.type || "application/octet-stream", "x-client-id": CLIENT },
+      headers,
       body: blob,
+      signal: ctl.signal,
     });
     const data = (res.headers.get("content-type") || "").includes("json") ? await res.json() : null;
     if (!res.ok) throw new Error(data?.error || res.statusText);
     return data;
   } catch (err) {
-    toast(errMsg(err));
+    toast(ctl.signal.aborted ? "Upload timed out. Try again." : errMsg(err));
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 export const patch = (id: string, body: Record<string, unknown>) => api("PATCH", `/api/nodes/${encodeURIComponent(id)}`, body);

@@ -4172,6 +4172,153 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
     await mcp(B, "root_css", { action: "update", replace: true, css: "" });
   });
+
+  await t.test("CSS animations: ThemePanel keyframes/motion tokens, Inspector MotionSection, canvas wk- scoping, and pause/replay", async () => {
+    await mcp(B, "root_css", {
+      action: "update",
+      css: `
+        :root { --dur-base: 350ms; }
+        @keyframes fadeSlideIn { from { opacity: 0; } to { opacity: 1; } }
+        .anim-box { animation: fadeSlideIn var(--dur-base) ease both; }
+      `,
+    });
+    const ab = await mcp(B, "create_artboard", { name: "Anim UI Board", width: 400, height: 300 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<div data-name="Animated Box" style="width:120px;height:80px;background:#3b82f6"></div>` });
+    const boxId = (await nodeBy((n) => n.name === "Animated Box")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${boxId}"]'))`), "box rendered");
+
+    // ThemePanel shows Motion token group & Keyframes section
+    await ui.evalJs(`document.querySelector('[data-left-mode="theme"]').click()`);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane [data-theme-group="motion"] [data-theme-var="--dur-base"]'))`), "Motion token --dur-base rendered");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#left-theme-pane [data-theme-group="keyframes"] .class-chip'))`), "Keyframes chip rendered");
+    assert.match(await ui.evalJs(`document.querySelector('#left-theme-pane [data-theme-group="keyframes"] .class-chip')?.textContent || ""`), /@fadeSlideIn/);
+    await ui.evalJs(`document.querySelector('[data-left-mode="design"]').click()`);
+
+    // Inspector MotionSection selects @keyframes & duration, scoping to wk-fadeSlideIn on #world
+    await pick(boxId);
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#inspector [data-section="node-motion"]'))`), "Motion section rendered");
+    await ui.evalJs(`(() => {
+      const sec = document.querySelector('#inspector [data-section="node-motion"]');
+      if (sec.classList.contains("closed")) sec.querySelector(".sec-toggle").click();
+    })()`);
+    await ui.evalJs(`(() => {
+      const sel = document.querySelector('#inspector [data-section="node-motion"] select[data-style="animationName"]');
+      sel.value = "fadeSlideIn";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      const dur = document.querySelector('#inspector [data-section="node-motion"] input[data-style="animationDuration"]');
+      dur.value = "400";
+      dur.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(async () => {
+      const st = (await nodeBy((n) => n.id === boxId)).styles;
+      return st.animationName === "fadeSlideIn" && st.animationDuration === "400ms";
+    }, "MotionSection committed animationName and ms duration");
+    await waitFor(async () => (await ui.evalJs(`getComputedStyle(document.querySelector('#world [data-node-id="${boxId}"]')).animationName`)) === "wk-fadeSlideIn", "canvas computed animationName uses wk-fadeSlideIn");
+
+    // Pause & Replay canvas animations toggle
+    await ui.evalJs(`document.getElementById("pause-anims-btn").click()`);
+    assert.equal(await ui.evalJs(`document.getElementById("world").classList.contains("animations-paused")`), true);
+    await ui.evalJs(`document.getElementById("replay-anims-btn").click()`);
+    assert.equal(await ui.evalJs(`document.getElementById("world").classList.contains("animations-paused")`), false);
+
+    // Export Menu Video controls: duration, fps, scale, loop, and multi-artboard separate/combined mode
+    const ab2 = await mcp(B, "create_artboard", { name: "Second Board", width: 320, height: 200, x: 500 });
+    await ui.key("Escape");
+    await ui.key("Escape");
+    await waitFor(async () => (await uiSel()) == null && (await ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${ab2.id}"]'))`)), "selection cleared for multi-artboard export");
+    await ui.evalJs(`document.getElementById("export-btn").click()`);
+    await waitFor(async () => await ui.evalJs(`!!document.querySelector('#export-menu [data-exp="download-video"]')`), "ExportMenu Video section rendered");
+    assert.equal(await ui.evalJs(`!!document.querySelector('#export-menu [data-exp-video-mode="combined"]')`), true);
+    await ui.evalJs(`(() => {
+      document.querySelector('#export-menu [data-exp-video-mode="combined"]').click();
+      document.querySelector('#export-menu [data-exp-video-dur="5"]').click();
+      document.querySelector('#export-menu [data-exp-video-fps="60"]').click();
+      document.querySelector('#export-menu [data-exp-video-scale="2"]').click();
+      const loop = document.querySelector('#export-menu [data-exp-video-loop]');
+      loop.click();
+      const origFetch = window.fetch.bind(window);
+      window.__vidReq = null;
+      window.__vidAborted = false;
+      window.__cancelCalls = [];
+      window.fetch = (url, opts) => {
+        const u = String(url);
+        if (u.includes('/api/export/video')) {
+          window.__vidReq = u;
+          opts?.signal?.addEventListener('abort', () => { window.__vidAborted = true; });
+          return new Promise((resolve, reject) => {
+            window.__resolveVidFetch = resolve;
+            opts?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          });
+        }
+        if (u.includes('/api/export/cancel')) {
+          window.__cancelCalls.push(u);
+          return Promise.resolve(new Response('{"canceled":1}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        if (u.includes('/api/export/png')) {
+          window.__pngReq = u;
+          window.fetch = origFetch;
+          return Promise.resolve(new Response(new Uint8Array([137, 80, 78, 71]), {
+            status: 200,
+            headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="artboard.png"' },
+          }));
+        }
+        return origFetch(url, opts);
+      };
+      document.querySelector('#export-menu [data-exp="download-video"]').click();
+    })()`);
+    await waitFor(async () => await ui.evalJs(`Boolean(window.__vidReq)`), "ExportMenu video export triggered /api/export/video");
+    const vidUrl = await ui.evalJs(`window.__vidReq`);
+    assert.match(vidUrl, /scale=2/);
+    assert.match(vidUrl, /fps=60/);
+    assert.match(vidUrl, /duration=5/);
+    assert.match(vidUrl, /loop=0/);
+    assert.match(vidUrl, /mode=combined/);
+    // Top browser-style export progress bar is visible and active while exporting, and toast exposes Cancel
+    assert.equal(await ui.evalJs(`!document.getElementById("export-progress").hidden && document.getElementById("export-progress").classList.contains("active")`), true);
+    assert.match(await ui.evalJs(`document.querySelector('#toast button')?.textContent || ""`), /Cancel/);
+
+    // Triggering PNG while Video is in-flight cancels & supersedes Video instead of getting stuck behind it
+    await ui.evalJs(`document.getElementById("export-btn").click()`);
+    await waitFor(async () => await ui.evalJs(`!!document.querySelector('#export-menu [data-exp="download-png"]')`), "ExportMenu PNG button visible for supersede test");
+    await ui.evalJs(`document.querySelector('#export-menu [data-exp="download-png"]').click()`);
+    await waitFor(async () => await ui.evalJs(`Boolean(window.__pngReq) && window.__vidAborted === true`), "PNG superseded Video and aborted its fetch");
+    assert.ok((await ui.evalJs(`window.__cancelCalls.length`)) >= 1, "cancel endpoint called for superseded video export");
+    await waitFor(async () => await ui.evalJs(`document.getElementById("export-progress").hidden`), "export progress bar completes and hides after superseded PNG finishes");
+
+    // Clicking Cancel in the progress toast aborts an in-flight export cleanly
+    await ui.evalJs(`(() => {
+      const origFetch = window.fetch.bind(window);
+      window.__png2Started = false;
+      window.__png2Aborted = false;
+      window.fetch = (url, opts) => {
+        const u = String(url);
+        if (u.includes('/api/export/png')) {
+          window.__png2Started = true;
+          return new Promise((_resolve, reject) => {
+            opts?.signal?.addEventListener('abort', () => {
+              window.__png2Aborted = true;
+              reject(new DOMException('Aborted', 'AbortError'));
+            });
+          });
+        }
+        if (u.includes('/api/export/cancel')) {
+          window.fetch = origFetch;
+          return Promise.resolve(new Response('{"canceled":1}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return origFetch(url, opts);
+      };
+      document.getElementById("export-btn").click();
+    })()`);
+    await waitFor(async () => await ui.evalJs(`!!document.querySelector('#export-menu [data-exp="download-png"]')`), "ExportMenu reopened for Cancel toast test");
+    await ui.evalJs(`document.querySelector('#export-menu [data-exp="download-png"]').click()`);
+    await waitFor(async () => await ui.evalJs(`window.__png2Started === true && Boolean(document.querySelector('#toast button'))`), "second PNG started with Cancel action");
+    await ui.evalJs(`document.querySelector('#toast button').click()`);
+    await waitFor(async () => await ui.evalJs(`window.__png2Aborted === true && document.getElementById("export-progress").hidden`), "toast Cancel aborted export and hid progress bar");
+
+    // Cleanup
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id, ab2.id] });
+    await mcp(B, "root_css", { action: "update", replace: true, css: "" });
+  });
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

@@ -5,11 +5,12 @@ import type { Layer, RootCss } from "../lib/types.ts";
 
 export type CanvasCssDeps = {
   canvasCssParts: (root: RootCss, scope: string) => { head: string, tail: string },
-  layerCss: (layers: [string, Record<string, string> | null | undefined][], scope: string, selectorOf?: (id: string) => string) => string,
+  layerCss: (layers: [string, Record<string, string> | null | undefined][], scope: string, selectorOf?: (id: string) => string, keyframeNames?: string[]) => string,
 };
 
 type ArtboardEntry = {
   scope: string,
+  kfSig: string,
   nodes: Layer[],
   styles: Record<string, string>[],
   css: string,
@@ -39,19 +40,23 @@ export function createCanvasCssCache(deps: CanvasCssDeps = WeftRootCss) {
   let cachedRoot: RootCss | null = null;
   let cachedVars: Record<string, string> | null = null;
   let cachedRules: RootCss["rules"] | null = null;
+  let cachedKeyframes: RootCss["keyframes"] | undefined = undefined;
+  let cachedProperties: RootCss["properties"] | undefined = undefined;
   let cachedScope = "";
   let cachedParts: { head: string, tail: string } | null = null;
   const artboards: Map<string, ArtboardEntry> = new Map();
 
   return {
     rootParts(root: RootCss, scope: string): { head: string, tail: string, changed: boolean } {
-      if (cachedParts && cachedScope === scope && cachedRoot === root && cachedVars === root.vars && cachedRules === root.rules) {
+      if (cachedParts && cachedScope === scope && cachedRoot === root && cachedVars === root.vars && cachedRules === root.rules && cachedKeyframes === root.keyframes && cachedProperties === root.properties) {
         return { head: cachedParts.head, tail: cachedParts.tail, changed: false };
       }
       cachedParts = deps.canvasCssParts(root, scope);
       cachedRoot = root;
       cachedVars = root.vars;
       cachedRules = root.rules;
+      cachedKeyframes = root.keyframes;
+      cachedProperties = root.properties;
       cachedScope = scope;
       return { head: cachedParts.head, tail: cachedParts.tail, changed: true };
     },
@@ -61,9 +66,11 @@ export function createCanvasCssCache(deps: CanvasCssDeps = WeftRootCss) {
       abId: string,
       scope: string,
       selectorOf: (id: string) => string,
+      keyframeNames: string[] = [],
     ): { css: string, changed: boolean } {
+      const kfSig = keyframeNames.join("\0");
       const hit = artboards.get(abId);
-      if (hit && hit.scope === scope && matchesSubtree(nodes, abId, hit)) {
+      if (hit && hit.scope === scope && hit.kfSig === kfSig && matchesSubtree(nodes, abId, hit)) {
         return { css: hit.css, changed: false };
       }
       const cachedNodes: Layer[] = [];
@@ -81,8 +88,8 @@ export function createCanvasCssCache(deps: CanvasCssDeps = WeftRootCss) {
         }
       };
       walk(abId);
-      const css = deps.layerCss(pairs, scope, selectorOf);
-      artboards.set(abId, { scope, nodes: cachedNodes, styles: cachedStyles, css });
+      const css = deps.layerCss(pairs, scope, selectorOf, keyframeNames);
+      artboards.set(abId, { scope, kfSig, nodes: cachedNodes, styles: cachedStyles, css });
       return { css, changed: true };
     },
 

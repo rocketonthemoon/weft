@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/app"
 	"github.com/rocketonthemoon/weft/internal/components"
@@ -39,6 +41,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 		var body struct {
 			Vars        map[string]any       `json:"vars"`
 			Classes     map[string]any       `json:"classes"`
+			Keyframes   map[string]any       `json:"keyframes"`
 			CSS         *string              `json:"css"`
 			Rules       []model.RawRuleInput `json:"rules"`
 			Replace     bool                 `json:"replace"`
@@ -61,6 +64,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 			VarOrder:    types.ExtractNestedObjectKeys(rawBytes, "vars"),
 			Classes:     body.Classes,
 			ClassOrders: types.ExtractNestedObjectKeysMap(rawBytes, "classes"),
+			Keyframes:   body.Keyframes,
 			CSS:         body.CSS,
 			Rules:       body.Rules,
 			Replace:     body.Replace,
@@ -462,7 +466,7 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export/png", func(w http.ResponseWriter, r *http.Request) {
-		a := a.ProjectFrom(r.Context())
+		p := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
 		ids := splitIDs(q.Get("ids"))
 		scale := 1.0
@@ -474,7 +478,9 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 			}
 			scale = f
 		}
-		res, err := a.ExportFramesPNG(r.Context(), app.ExportRequest{IDs: ids, Scope: q.Get("scope"), Scale: scale, Progress: a.ExportProgress(q.Get("progress"))})
+		ctx, _, endExport := a.BeginExport(r.Context(), q.Get("progress"))
+		defer endExport()
+		res, err := p.ExportFramesPNG(ctx, app.ExportRequest{IDs: ids, Scope: q.Get("scope"), Scale: scale, Progress: p.ExportProgress(q.Get("progress"))})
 		if err != nil {
 			writeError(w, err)
 			return
@@ -497,15 +503,94 @@ func registerCanvasRoutes(mux *http.ServeMux, a *app.App) {
 	})
 
 	mux.HandleFunc("GET /api/export/pdf", func(w http.ResponseWriter, r *http.Request) {
-		a := a.ProjectFrom(r.Context())
+		p := a.ProjectFrom(r.Context())
 		q := r.URL.Query()
-		res, err := a.ExportFramesPDF(r.Context(), app.ExportRequest{IDs: splitIDs(q.Get("ids")), Scope: q.Get("scope"), Progress: a.ExportProgress(q.Get("progress"))})
+		ctx, _, endExport := a.BeginExport(r.Context(), q.Get("progress"))
+		defer endExport()
+		res, err := p.ExportFramesPDF(ctx, app.ExportRequest{IDs: splitIDs(q.Get("ids")), Scope: q.Get("scope"), Progress: p.ExportProgress(q.Get("progress"))})
 		if err != nil {
 			writeError(w, err)
 			return
 		}
 		writeFileExport(w, res)
 	})
+
+	mux.HandleFunc("GET /api/export/video", func(w http.ResponseWriter, r *http.Request) {
+		p := a.ProjectFrom(r.Context())
+		q := r.URL.Query()
+		scale := 1.0
+		if raw := strings.TrimSpace(q.Get("scale")); raw != "" {
+			f, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				writeError(w, model.NewHttpError(http.StatusBadRequest, "scale must be a number"))
+				return
+			}
+			scale = f
+		}
+		fps := 0
+		if raw := strings.TrimSpace(q.Get("fps")); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil {
+				writeError(w, model.NewHttpError(http.StatusBadRequest, "fps must be an integer"))
+				return
+			}
+			fps = v
+		}
+		duration := 0.0
+		if raw := strings.TrimSpace(q.Get("duration")); raw != "" {
+			f, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				writeError(w, model.NewHttpError(http.StatusBadRequest, "duration must be a number"))
+				return
+			}
+			duration = f
+		}
+		var loopPtr *bool
+		if raw := strings.TrimSpace(q.Get("loop")); raw != "" {
+			b := raw != "0" && strings.ToLower(raw) != "false"
+			loopPtr = &b
+		}
+		ctx, _, endExport := a.BeginExport(r.Context(), q.Get("progress"))
+		defer endExport()
+		res, err := p.ExportFramesVideo(ctx, app.VideoExportRequest{
+			IDs:      splitIDs(q.Get("ids")),
+			Scope:    q.Get("scope"),
+			Mode:     q.Get("mode"),
+			Scale:    scale,
+			FPS:      fps,
+			Duration: duration,
+			Loop:     loopPtr,
+			Progress: p.ExportProgress(q.Get("progress")),
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeFileExport(w, res)
+	})
+
+	mux.HandleFunc("POST /api/export/cancel", wrapJSON(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		token := strings.TrimSpace(r.URL.Query().Get("token"))
+		var body struct {
+			Token string `json:"token"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return nil, err
+		}
+		if token == "" {
+			token = strings.TrimSpace(body.Token)
+		}
+		return map[string]any{"canceled": a.CancelExport(token)}, nil
+	}))
+
+	mux.HandleFunc("POST /api/export/warm", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+		go func() {
+			warmCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			a.Renderer.Warm(warmCtx)
+		}()
+		return map[string]any{"warming": true}, nil
+	}))
 
 	mux.HandleFunc("GET /api/export/zip", func(w http.ResponseWriter, r *http.Request) {
 		a := a.ProjectFrom(r.Context())

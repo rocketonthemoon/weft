@@ -250,7 +250,7 @@ type Deps struct {
 	// layers it names changed) or nil after undo/redo/jump (publish everything).
 	Publish func(patch *types.Patch)
 	// BroadcastPatchChanges, when set, replaces BroadcastPatch after a commit: the step already says whether
-	// rootCss / components changed, so the hub needn't re-encode them to find out.
+	// rootCss or components changed, so the hub needn't re-encode them to find out.
 	BroadcastPatchChanges func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged, iconsChanged bool)
 	SendEvent             func(event string, data any)
 	OpenProject           func(ctx context.Context, id, source string) (*types.Doc, error)
@@ -525,6 +525,14 @@ func (m *Manager) DropClosedHistory(id string) {
 
 // WaitForPendingCommits blocks until all background checkpoint git commits have completed.
 func (m *Manager) WaitForPendingCommits() {
+	_ = m.WaitForPendingCommitsCtx(context.Background())
+}
+
+// WaitForPendingCommitsCtx blocks until all background checkpoint git commits finish or ctx is canceled.
+func (m *Manager) WaitForPendingCommitsCtx(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	m.pcMu.Lock()
 	pcs := make([]*pendingCommit, 0, len(m.pendingCommits))
 	for _, pc := range m.pendingCommits {
@@ -532,8 +540,13 @@ func (m *Manager) WaitForPendingCommits() {
 	}
 	m.pcMu.Unlock()
 	for _, pc := range pcs {
-		<-pc.done
+		select {
+		case <-pc.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	return nil
 }
 
 // FindHistoryIndex finds an entry in the in-memory timeline by ID, or returns -1.

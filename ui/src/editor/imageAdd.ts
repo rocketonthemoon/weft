@@ -129,6 +129,18 @@ export async function addImages(blobs: Blob[], point?: ImagePoint) {
   if (images.length > 1) toast(added === images.length ? `Added ${added} images` : `Added ${added} of ${images.length} images`);
 }
 
+const EXTERNAL_IMAGE_TIMEOUT_MS = 30_000;
+
+async function fetchExternalImage(url: string): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), EXTERNAL_IMAGE_TIMEOUT_MS);
+  try {
+    return await fetch(url, { mode: "cors", credentials: "omit", signal: ctl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Browser fetches the URL, then uploads + creates a layer. Works for any URL
 // the browser can reach (including auth-gated ones via the user's cookies).
 export async function addImageFromUrl(url: string, point?: ImagePoint): Promise<CreatedImage | null> {
@@ -137,9 +149,9 @@ export async function addImageFromUrl(url: string, point?: ImagePoint): Promise<
   let res: Response;
   try {
     // No cookies: they'd go to an arbitrary third-party host for no benefit.
-    res = await fetch(trimmed, { mode: "cors", credentials: "omit" });
+    res = await fetchExternalImage(trimmed);
   } catch {
-    // Usually CORS: the page doesn't let browsers read it. The server can fetch it instead.
+    // Usually CORS or slow host: let the server try fetching it (with its own timeout + SSRF protection).
     return addImageViaServer(trimmed, point);
   }
   if (!res.ok) { toast(`URL returned ${res.status} ${res.statusText}`); return null; }
@@ -174,9 +186,9 @@ export async function fetchImageToAsset(nodeId: string, url: string, expectedPro
   if (!trimmed) return false;
   let res: Response | null = null;
   try {
-    res = await fetch(trimmed, { mode: "cors", credentials: "omit" });
+    res = await fetchExternalImage(trimmed);
   } catch {
-    res = null; // CORS (most likely): let the server fetch it
+    res = null; // CORS or timeout: let the server fetch it
   }
   let a: { id?: string, url?: string } | null;
   let fileName = filenameFromUrl(trimmed);

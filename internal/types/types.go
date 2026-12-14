@@ -74,12 +74,13 @@ func (l *Layer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// RootCssRule is one root CSS rule: a selector, optional @media query, and camelCase styles.
+// RootCssRule is one root CSS rule: a selector, optional @media query, optional @starting-style flag, and camelCase styles.
 type RootCssRule struct {
-	Selector   string            `json:"selector"`
-	Media      string            `json:"media,omitempty"`
-	Styles     map[string]string `json:"styles"`
-	StyleOrder []string          `json:"-"`
+	Selector      string            `json:"selector"`
+	Media         string            `json:"media,omitempty"`
+	StartingStyle bool              `json:"startingStyle,omitempty"`
+	Styles        map[string]string `json:"styles"`
+	StyleOrder    []string          `json:"-"`
 }
 
 // MarshalJSON preserves StyleOrder when serializing Styles.
@@ -109,11 +110,62 @@ func (r *RootCssRule) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// RootCssKeyframeStep is one keyframe stop (e.g. "0%", "50%", "to") inside a @keyframes block.
+type RootCssKeyframeStep struct {
+	Offset     string            `json:"offset"`
+	Styles     map[string]string `json:"styles"`
+	StyleOrder []string          `json:"-"`
+}
+
+// MarshalJSON preserves StyleOrder when serializing Styles.
+func (s RootCssKeyframeStep) MarshalJSON() ([]byte, error) {
+	type stepAlias RootCssKeyframeStep
+	type stepWire struct {
+		stepAlias
+		Styles OrderedStringMap `json:"styles"`
+	}
+	return json.Marshal(stepWire{
+		stepAlias: stepAlias(s),
+		Styles:    OrderedStringMap{Values: s.Styles, Order: s.StyleOrder},
+	})
+}
+
+// UnmarshalJSON captures Styles key order into StyleOrder.
+func (s *RootCssKeyframeStep) UnmarshalJSON(data []byte) error {
+	type stepAlias RootCssKeyframeStep
+	var tmp stepAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*s = RootCssKeyframeStep(tmp)
+	if len(s.Styles) > 0 {
+		s.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	return nil
+}
+
+// RootCssKeyframe is one @keyframes animation definition in Root CSS.
+type RootCssKeyframe struct {
+	Name  string                `json:"name"`
+	Media string                `json:"media,omitempty"`
+	Steps []RootCssKeyframeStep `json:"steps"`
+}
+
+// RootCssProperty is one @property typed CSS custom property registration in Root CSS.
+type RootCssProperty struct {
+	Name         string `json:"name"`
+	Syntax       string `json:"syntax"`
+	Inherits     bool   `json:"inherits"`
+	InitialValue string `json:"initialValue,omitempty"`
+}
+
 // RootCss is the project-wide stylesheet shared by all layers.
 type RootCss struct {
-	Vars     map[string]string `json:"vars"`
-	VarOrder []string          `json:"-"`
-	Rules    []RootCssRule     `json:"rules"`
+	Vars       map[string]string `json:"vars"`
+	VarOrder   []string          `json:"-"`
+	Rules      []RootCssRule     `json:"rules"`
+	Keyframes  []RootCssKeyframe `json:"keyframes,omitempty"`
+	Properties []RootCssProperty `json:"properties,omitempty"`
 }
 
 // MarshalJSON preserves VarOrder when serializing Vars.

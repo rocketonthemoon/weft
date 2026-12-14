@@ -40,6 +40,7 @@ const rootCssIndex = createRootCssIndex();
 const classUsageIndex = createClassUsageIndex();
 export const rootOf = () => ed.S?.rootCss || EMPTY_ROOT;
 export const definedClassList = () => rootCssIndex.definedClasses(rootOf());
+export const definedKeyframeList = () => rootCssIndex.definedKeyframes(rootOf());
 export const baseStylesOf = (name: string): Record<string, string> => rootCssIndex.baseStylesOf(rootOf(), name);
 export const effectiveClassStyles = (n: Layer): Record<string, string> => rootCssIndex.effectiveClassStyles(rootOf(), n);
 export const rulesUsing = (name: string) => rootCssIndex.rulesUsing(rootOf(), name);
@@ -237,7 +238,9 @@ const artboardSheets = new Map<string, HTMLStyleElement>();
 function renderCanvasCss() {
   const S = ed.S;
   if (!S) return;
-  const { head, tail, changed: rootChanged } = canvasCssCache.rootParts(rootOf(), "#world");
+  const root = rootOf();
+  const keyframeNames = rootCssIndex.definedKeyframes(root);
+  const { head, tail, changed: rootChanged } = canvasCssCache.rootParts(root, "#world");
   const { el: headEl, created: headCreated } = scopedSheet("canvas-css");
   if ((headCreated || rootChanged) && headEl.textContent !== head) headEl.textContent = head;
   const { el: tailEl, created: tailCreated } = scopedSheet("canvas-css-tail");
@@ -258,12 +261,30 @@ function renderCanvasCss() {
       el = document.createElement("style"); el.id = `canvas-css-ab-${ab}`; el.dataset.artboardCss = "1"; tailEl.before(el);
       artboardSheets.set(ab, el);
     }
-    const { css, changed } = canvasCssCache.artboardCss(S.nodes, ab, "#world", nodeCssSelector);
+    const { css, changed } = canvasCssCache.artboardCss(S.nodes, ab, "#world", nodeCssSelector, keyframeNames);
     if ((created || changed) && el.textContent !== css) el.textContent = css;
   }
   canvasCssCache.prune(activeAbIds);
   for (const [ab, el] of artboardSheets) if (!activeAbIds.has(ab)) { el.remove(); artboardSheets.delete(ab); }
   if ((tailCreated || rootChanged) && tailEl.textContent !== tail) tailEl.textContent = tail;
+}
+
+export function setAnimationsPaused(paused: boolean) {
+  ed.animationsPaused = paused;
+  store.set("weft:animations-paused", paused ? "1" : "0");
+  world.classList.toggle("animations-paused", paused);
+  const btn = document.getElementById("pause-anims-btn");
+  if (btn) {
+    btn.classList.toggle("snap-on", paused);
+    btn.setAttribute("aria-pressed", String(paused));
+  }
+}
+
+export function replayCanvasAnimations() {
+  if (ed.animationsPaused) setAnimationsPaused(false);
+  world.classList.add("animations-restarting");
+  void (world as HTMLElement).offsetWidth;
+  world.classList.remove("animations-restarting");
 }
 
 // Server patches can arrive tens of times a second while an agent works. They're applied to ed.S at once, but

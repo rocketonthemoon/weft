@@ -8,10 +8,10 @@ import { flipScale, grows, parseScale, rotateCss, sizeMode, type ParentLayout } 
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, SVG_TAGS, VOID_TAGS, errMsg, api, once, elOf, inspector, inspectorFoot, isArtboard, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
+import { $, SLOW_API_TIMEOUT_MS, SVG_TAGS, VOID_TAGS, errMsg, api, elOf, inspector, inspectorFoot, isArtboard, patch, patchStyles, projectOfWindow, px, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
-import { classUsage, definedClassList, effectiveClassStyles, layoutSize, resolveVars, rootOf, setViewportOverride } from "./render.ts";
+import { classUsage, definedClassList, definedKeyframeList, effectiveClassStyles, layoutSize, resolveVars, rootOf, setViewportOverride } from "./render.ts";
 import { createNode, duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
@@ -312,6 +312,7 @@ export function inspectorModel() {
     fontLib: ed.fontLib,
     rootCss: rootOf(),
     definedClasses: definedClassList(),
+    definedKeyframes: definedKeyframeList(),
     viewportOverride: n ? (ed.viewportOverrides[n.id] || null) : null,
   };
 }
@@ -325,6 +326,11 @@ function parseVal(raw: string, kind?: string | undefined) {
     return Math.max(0, Math.min(100, Number(stripped))) / 100;
   }
   if (kind === "font") return fontStack(t);
+  // Duration in ms: a bare number becomes "<n>ms"; values with s/ms/var(...) pass through.
+  if (kind === "ms") {
+    const n = arithmetic(t) ?? (/^-?\d*\.?\d+$/.test(t) ? Number(t) : null);
+    return n == null ? t : `${n}ms`;
+  }
   // Rotation in degrees: a bare number is deg, 0 removes it, and whole turns are folded into -180…180.
   if (kind === "deg") { const n = arithmetic(t) ?? (/^-?\d*\.?\d+$/.test(t) ? Number(t) : null); return n == null ? t : rotateCss(n); }
   if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
@@ -456,96 +462,310 @@ function savedToast(savedPath: string, fallbackName: string) {
   toast(savedPath ? `Saved ${savedPath.split(/[\\/]/).pop() || fallbackName}` : "Export canceled");
 }
 
-export const downloadZip = once(downloadZipNow);
-async function downloadZipNow(projectId = ed.S?.id, format = "html", includeShaders = false) {
+export async function downloadZip(projectId = ed.S?.id, format = "html", includeShaders = false) {
   if (!projectId) return;
-  if (isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport) {
-    try {
-      const savedPath = await window.go.main.DesktopApp.SaveZipExport(projectId, format, includeShaders);
-      savedToast(savedPath, "export.zip");
+  const desktop = Boolean(isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport);
+  await startExportJob("Packing project ZIP…", desktop, async (job) => {
+    if (desktop) {
+      try {
+        const savedPath = await window.go!.main!.DesktopApp!.SaveZipExport!(projectId, format, includeShaders);
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(!savedPath);
+        savedToast(savedPath, "export.zip");
+      } catch (err) {
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(true);
+        toast(errMsg(err));
+      }
       return;
-    } catch (err) {
-      return toast(errMsg(err));
     }
-  }
-  const q = new URLSearchParams({ projectId, format });
-  if (includeShaders) q.set("shaders", "1");
-  await downloadFrom(`/api/export/zip?${q}`, "project.zip");
+    const q = new URLSearchParams({ projectId, format });
+    if (includeShaders) q.set("shaders", "1");
+    const ok = await downloadFrom(`/api/export/zip?${q}`, "project.zip", job);
+    if (job.canceled || job.superseded || activeExport !== job) return;
+    finishExportBar(!ok);
+  });
 }
 
-// Long exports report progress as "export" server events; only the export this tab started (its token) is shown.
-let exportToken = "";
-function newExportToken() {
-  exportToken = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
-  return exportToken;
+// Long exports report progress as "export" server events AND drive the browser-style top progress bar.
+type ActiveExport = {
+  id: number;
+  token: string;
+  label: string;
+  desktop: boolean;
+  abort: AbortController;
+  superseded: boolean;
+  canceled: boolean;
+};
+
+let activeExport: ActiveExport | null = null;
+let exportSeq = 0;
+let exportTrickleTimer: ReturnType<typeof setInterval> | null = null;
+let exportHideTimer: ReturnType<typeof setTimeout> | null = null;
+let exportFrac = 0;
+
+function exportBarEl() {
+  return document.getElementById("export-progress");
 }
+
+function setExportBarFrac(frac: number) {
+  exportFrac = Math.max(0, Math.min(1, frac));
+  const el = exportBarEl();
+  if (!el) return;
+  el.style.setProperty("--exp-p", exportFrac.toFixed(4));
+  el.setAttribute("aria-valuenow", String(Math.round(exportFrac * 100)));
+}
+
+function startExportBar() {
+  if (exportTrickleTimer) { clearInterval(exportTrickleTimer); exportTrickleTimer = null; }
+  if (exportHideTimer) { clearTimeout(exportHideTimer); exportHideTimer = null; }
+  const el = exportBarEl();
+  if (!el) return;
+  el.hidden = false;
+  el.classList.add("indeterminate");
+  setExportBarFrac(0.06);
+  // Force style flush so transition starts cleanly from 6%
+  void el.offsetWidth;
+  el.classList.add("active");
+  exportTrickleTimer = setInterval(() => {
+    if (exportFrac >= 0.22) return;
+    const step = (0.23 - exportFrac) * 0.16;
+    setExportBarFrac(Math.min(0.22, exportFrac + Math.max(0.005, step)));
+  }, 200);
+}
+
+function advanceExportBar(done: number, total: number) {
+  const el = exportBarEl();
+  if (!el || total <= 0) return;
+  if (done > 0 && exportTrickleTimer) {
+    clearInterval(exportTrickleTimer);
+    exportTrickleTimer = null;
+  }
+  if (done >= total) el.classList.remove("indeterminate");
+  const frac = done <= 0 ? Math.max(exportFrac, 0.08) : Math.min(0.96, 0.22 + 0.74 * (done / total));
+  if (frac > exportFrac) setExportBarFrac(frac);
+}
+
+function finishExportBar(cancelledOrFailed = false) {
+  if (exportTrickleTimer) { clearInterval(exportTrickleTimer); exportTrickleTimer = null; }
+  const el = exportBarEl();
+  if (!el) return;
+  el.classList.remove("indeterminate");
+  if (cancelledOrFailed) {
+    el.classList.remove("active");
+    exportHideTimer = setTimeout(() => { el.hidden = true; setExportBarFrac(0); }, 200);
+    return;
+  }
+  setExportBarFrac(1);
+  exportHideTimer = setTimeout(() => {
+    el.classList.remove("active");
+    exportHideTimer = setTimeout(() => { el.hidden = true; setExportBarFrac(0); }, 230);
+  }, 280);
+}
+
+function newExportToken() {
+  return globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+}
+
+function showExportToast(msg: string) {
+  toast(msg, { ms: 120_000, action: "Cancel", onAction: () => { void cancelActiveExport(); } });
+}
+
+async function cancelBackendExport(token: string, desktop: boolean) {
+  if (desktop && window.go?.main?.DesktopApp?.CancelExport) {
+    await window.go.main.DesktopApp.CancelExport(token).catch(() => 0);
+    return;
+  }
+  const project = projectOfWindow();
+  const headers: Record<string, string> = {};
+  if (project) headers["x-project-id"] = project;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 5000);
+  try {
+    await fetch(`/api/export/cancel?${new URLSearchParams({ token })}`, {
+      method: "POST",
+      headers,
+      signal: ctl.signal,
+    }).catch(() => undefined);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function cancelActiveExport(): Promise<boolean> {
+  const cur = activeExport;
+  if (!cur) return false;
+  cur.canceled = true;
+  cur.abort.abort();
+  activeExport = null;
+  finishExportBar(true);
+  toast("Export canceled");
+  await cancelBackendExport(cur.token, cur.desktop);
+  return true;
+}
+
+// Starts a coordinated export, automatically canceling and preempting any slow export already in flight
+// so switching formats (e.g. slow 60fps video -> PNG) never deadlocks behind the previous job.
+async function startExportJob(label: string, desktop: boolean, runner: (job: ActiveExport) => Promise<void>) {
+  const prev = activeExport;
+  const cur: ActiveExport = {
+    id: ++exportSeq,
+    token: newExportToken(),
+    label,
+    desktop,
+    abort: new AbortController(),
+    superseded: false,
+    canceled: false,
+  };
+  if (prev) {
+    prev.superseded = true;
+    prev.abort.abort();
+  }
+  activeExport = cur;
+  startExportBar();
+  showExportToast(label);
+  if (prev) {
+    await cancelBackendExport(prev.token, prev.desktop);
+  }
+  if (cur.canceled || cur.superseded || activeExport !== cur) return;
+  try {
+    await runner(cur);
+  } finally {
+    if (activeExport === cur) activeExport = null;
+  }
+}
+
 export function exportProgress(d: { token?: string, done?: number, total?: number } | null) {
-  if (!d || !exportToken || d.token !== exportToken || !d.total || d.total < 2) return;
+  const cur = activeExport;
+  if (!d || !cur || d.token !== cur.token || !d.total || cur.canceled || cur.superseded) return;
   const done = d.done ?? 0;
-  toast(done < d.total ? `Rendering ${done + 1} of ${d.total}…` : "Packing the export…", { ms: 120_000 });
+  advanceExportBar(done, d.total);
+  if (d.total >= 2) {
+    showExportToast(done < d.total ? `Rendering ${done + 1} of ${d.total}…` : "Packing the export…");
+  }
 }
 
 // Exports layers as PNG at scale: ids, or with none the current page's artboards (scope "project": every page's).
 // One .png, or a .zip for several.
-export const downloadPng = once(downloadPngNow);
-async function downloadPngNow(ids: string[], scale = 1, scope = "page") {
-  const progress = newExportToken();
-  if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPNG) {
-    try {
-      const savedPath = await window.go.main.DesktopApp.SaveFramesPNG(ids, scale, scope, progress);
-      savedToast(savedPath, "export.png");
-    } catch (err) {
-      toast(errMsg(err));
-    } finally {
-      exportToken = "";
+export async function downloadPng(ids: string[], scale = 1, scope = "page") {
+  const desktop = Boolean(isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPNG);
+  const label = ids.length === 1 ? "Rendering PNG…" : "Rendering PNGs…";
+  await startExportJob(label, desktop, async (job) => {
+    if (desktop) {
+      try {
+        const savedPath = await window.go!.main!.DesktopApp!.SaveFramesPNG!(ids, scale, scope, job.token);
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(!savedPath);
+        savedToast(savedPath, "export.png");
+      } catch (err) {
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(true);
+        toast(errMsg(err));
+      }
+      return;
     }
-    return;
-  }
-  const q = new URLSearchParams({ scale: String(scale) });
-  if (ids.length) q.set("ids", ids.join(","));
-  else if (scope === "project") q.set("scope", scope);
-  q.set("progress", progress);
-  toast(ids.length === 1 ? "Rendering PNG…" : "Rendering PNGs…", { ms: 120_000 });
-  await downloadFrom(`/api/export/png?${q}`, "export.png");
-  exportToken = "";
+    const q = new URLSearchParams({ scale: String(scale) });
+    if (ids.length) q.set("ids", ids.join(","));
+    else if (scope === "project") q.set("scope", scope);
+    q.set("progress", job.token);
+    const ok = await downloadFrom(`/api/export/png?${q}`, "export.png", job);
+    if (job.canceled || job.superseded || activeExport !== job) return;
+    finishExportBar(!ok);
+  });
 }
 
 // Prints artboards to one PDF, a page per artboard: those of ids, or with none the current page's (scope "project":
 // every page's, in page order).
-export const downloadPdf = once(downloadPdfNow);
-async function downloadPdfNow(ids: string[], scope = "page") {
-  const progress = newExportToken();
-  if (isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPDF) {
-    try {
-      const savedPath = await window.go.main.DesktopApp.SaveFramesPDF(ids, scope, progress);
-      savedToast(savedPath, "export.pdf");
-    } catch (err) {
-      toast(errMsg(err));
-    } finally {
-      exportToken = "";
+export async function downloadPdf(ids: string[], scope = "page") {
+  const desktop = Boolean(isDesktop() && window.go?.main?.DesktopApp?.SaveFramesPDF);
+  await startExportJob("Rendering PDF…", desktop, async (job) => {
+    if (desktop) {
+      try {
+        const savedPath = await window.go!.main!.DesktopApp!.SaveFramesPDF!(ids, scope, job.token);
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(!savedPath);
+        savedToast(savedPath, "export.pdf");
+      } catch (err) {
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(true);
+        toast(errMsg(err));
+      }
+      return;
     }
-    return;
-  }
-  const q = new URLSearchParams();
-  if (ids.length) q.set("ids", ids.join(","));
-  else if (scope === "project") q.set("scope", scope);
-  q.set("progress", progress);
-  toast("Rendering PDF…", { ms: 120_000 });
-  await downloadFrom(`/api/export/pdf?${q}`, "export.pdf");
-  exportToken = "";
+    const q = new URLSearchParams();
+    if (ids.length) q.set("ids", ids.join(","));
+    else if (scope === "project") q.set("scope", scope);
+    q.set("progress", job.token);
+    const ok = await downloadFrom(`/api/export/pdf?${q}`, "export.pdf", job);
+    if (job.canceled || job.superseded || activeExport !== job) return;
+    finishExportBar(!ok);
+  });
+}
+
+export type VideoExportOpts = {
+  scale?: number;
+  duration?: number;
+  fps?: number;
+  loop?: boolean;
+  mode?: "separate" | "combined";
+};
+
+// Renders animated layers or artboards to WebM (.webm for 1 target or combined reel, .zip for multiple separate targets).
+export async function downloadVideo(ids: string[], scope = "page", opts: VideoExportOpts = {}) {
+  const scale = opts.scale || 1;
+  const duration = opts.duration ?? 0;
+  const fps = opts.fps || 30;
+  const loop = opts.loop ?? true;
+  const mode = opts.mode || "separate";
+  const desktop = Boolean(isDesktop() && window.go?.main?.DesktopApp?.SaveFramesVideo);
+  await startExportJob("Rendering video…", desktop, async (job) => {
+    if (desktop) {
+      try {
+        const savedPath = await window.go!.main!.DesktopApp!.SaveFramesVideo!(ids, scale, duration, fps, loop, mode, scope, job.token);
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(!savedPath);
+        savedToast(savedPath, mode === "separate" && !ids.length ? "videos.zip" : "export.webm");
+      } catch (err) {
+        if (job.canceled || job.superseded || activeExport !== job) return;
+        finishExportBar(true);
+        toast(errMsg(err));
+      }
+      return;
+    }
+    const q = new URLSearchParams({
+      scale: String(scale),
+      fps: String(fps),
+      duration: String(duration),
+      loop: loop ? "1" : "0",
+      mode,
+    });
+    if (ids.length) q.set("ids", ids.join(","));
+    else if (scope === "project") q.set("scope", scope);
+    q.set("progress", job.token);
+    const ok = await downloadFrom(`/api/export/video?${q}`, "export.webm", job);
+    if (job.canceled || job.superseded || activeExport !== job) return;
+    finishExportBar(!ok);
+  });
 }
 
 // Fetches url and saves the response as a download, named by its Content-Disposition (else fallbackName). A note
 // the server sends along (X-Weft-Export-Note) follows the "Exported" toast.
-async function downloadFrom(url: string, fallbackName: string) {
+async function downloadFrom(url: string, fallbackName: string, job: ActiveExport): Promise<boolean> {
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; job.abort.abort(); }, SLOW_API_TIMEOUT_MS);
   try {
     const project = projectOfWindow();
-    const res = await fetch(url, { headers: project ? { "x-project-id": project } : {} });
+    const res = await fetch(url, {
+      headers: project ? { "x-project-id": project } : {},
+      signal: job.abort.signal,
+    });
+    if (job.canceled || job.superseded || activeExport !== job) return false;
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || res.statusText);
     }
     const blob = await res.blob();
+    if (job.canceled || job.superseded || activeExport !== job) return false;
     const cd = res.headers.get("content-disposition") || "";
     const m = cd.match(/filename="([^"]+)"/);
     const fileName = m ? m[1] : fallbackName;
@@ -557,8 +777,13 @@ async function downloadFrom(url: string, fallbackName: string) {
     setTimeout(() => URL.revokeObjectURL(href), 1000);
     const note = res.headers.get("x-weft-export-note");
     toast(note ? `Exported ${fileName}. ${note}` : `Exported ${fileName}`);
+    return true;
   } catch (err) {
-    toast(errMsg(err));
+    if (job.canceled || job.superseded || activeExport !== job) return false;
+    toast(timedOut ? "Export timed out. Try again." : errMsg(err));
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -228,8 +228,12 @@ export function handleSettingsChanged(settings?: Partial<DesktopSettings> | null
   syncWorkspaceUI();
 }
 
+let browsingFolder = false;
+let switchingWorkspace = false;
+
 export async function browseDesktopFolder(title = "Choose Workspace Folder", defaultDir = ""): Promise<string> {
-  if (!isDesktop()) return "";
+  if (!isDesktop() || browsingFolder) return "";
+  browsingFolder = true;
   try {
     const chosen = await desktopAppBindings()?.BrowseFolder?.(
       title,
@@ -239,13 +243,16 @@ export async function browseDesktopFolder(title = "Choose Workspace Folder", def
   } catch (err) {
     toast(errMsg(err), { ms: 4000 });
     return "";
+  } finally {
+    browsingFolder = false;
   }
 }
 
 export async function chooseWorkspaceFolder(dir: string): Promise<boolean> {
-  if (!isDesktop()) return false;
+  if (!isDesktop() || switchingWorkspace) return false;
   const clean = String(dir || "").trim();
   if (!clean) return false;
+  switchingWorkspace = true;
   pickerError = "";
   try {
     const info = await desktopAppBindings()?.SelectWorkspace?.(clean);
@@ -258,6 +265,8 @@ export async function chooseWorkspaceFolder(dir: string): Promise<boolean> {
     toast(pickerError, { ms: 4500 });
     syncWorkspaceUI();
     return false;
+  } finally {
+    switchingWorkspace = false;
   }
 }
 
