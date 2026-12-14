@@ -136,15 +136,8 @@
   async function runDesktopExport(format: "html" | "jsx") {
     closeWinMenu();
     const activeTab = m.tabs.find((t) => t.active);
-    try {
-      const saved = await desktopAppBindings()?.SaveZipExport?.(activeTab?.id || "", format);
-      if (saved) {
-        const base = saved.split(/[\\/]/).pop() || saved;
-        weft.toast(`Saved ${base}`);
-      }
-    } catch (err) {
-      weft.toast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, { ms: 5000 });
-    }
+    if (!activeTab?.id) return;
+    await weft.downloadZip(activeTab.id, format, false);
   }
 
   async function openWorkspaceFolder() {

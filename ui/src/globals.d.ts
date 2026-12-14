@@ -25,6 +25,8 @@ interface Window {
         SaveZipExport?: (projectId: string, format: string, includeShaders?: boolean) => Promise<string>;
         SaveFramesPNG?: (ids: string[], scale: number, scope: string, progress: string) => Promise<string>;
         SaveFramesPDF?: (ids: string[], scope: string, progress: string) => Promise<string>;
+        SaveFramesVideo?: (ids: string[], scale: number, duration: number, fps: number, loop: boolean, mode: string, scope: string, progress: string) => Promise<string>;
+        CancelExport?: (token: string) => Promise<number>;
         OpenDataFolder?: () => Promise<void>;
         OpenFolderInOS?: (dir: string) => Promise<void>;
         CopyMCPCommand?: () => Promise<string>;

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/export"
 	"github.com/rocketonthemoon/weft/internal/pdfutil"
@@ -558,5 +560,152 @@ func TestPDFExportBatchesLargeProjectsForVectorPrint(t *testing.T) {
 		if box[1] != "0 0.75 240 150.75" {
 			t.Fatalf("cropped page %d MediaBox = %q, want 0 0.75 240 150.75", i+1, box[1])
 		}
+	}
+}
+
+type videoMockPage struct {
+	paintPage
+	chunks int
+}
+
+func (p *videoMockPage) Eval(_ context.Context, expr string) (json.RawMessage, error) {
+	switch {
+	case strings.Contains(expr, `typeof VideoEncoder === "function"`):
+		return json.RawMessage("true"), nil
+	case strings.Contains(expr, "getBoundingClientRect"):
+		b, _ := json.Marshal(map[string]float64{"x": 0, "y": 0, "width": p.w, "height": p.h})
+		return b, nil
+	case strings.Contains(expr, "finiteMs"):
+		return json.RawMessage(`{"finiteMs":0,"cycleMs":0}`), nil
+	case strings.Contains(expr, "isConfigSupported"):
+		return json.RawMessage(`{"supported":true,"webCodecsCodec":"vp8"}`), nil
+	case strings.Contains(expr, "st.enc.encode"):
+		p.chunks++
+		return json.RawMessage("true"), nil
+	case strings.Contains(expr, "st.enc.flush"):
+		payload := base64.StdEncoding.EncodeToString([]byte{0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a})
+		out := []map[string]any{
+			{"t": int64(0), "k": true, "d": payload},
+			{"t": int64(33333), "k": false, "d": payload},
+		}
+		b, _ := json.Marshal(out)
+		return b, nil
+	default:
+		return json.RawMessage("true"), nil
+	}
+}
+
+func TestExportFramesVideoModesAndValidation(t *testing.T) {
+	ctx := context.Background()
+	page := &videoMockPage{paintPage: paintPage{w: 320, h: 180}}
+	a := newTestApp(t, func(c *Config) {
+		c.NewRenderPage = func(context.Context) (renderer.Page, error) { return page, nil }
+	})
+
+	a1, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Hero Clip", Width: 320, Height: 180}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	xPos := 400.0
+	a2, err := a.Active().CreateArtboard(ctx, CreateArtboardOpts{Name: "Promo Clip", Width: 320, Height: 180, X: &xPos}, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Single artboard -> .webm
+	one, err := a.Active().ExportFramesVideo(ctx, VideoExportRequest{
+		IDs:      []string{a1.ID},
+		FPS:      15,
+		Duration: 1,
+	})
+	if err != nil {
+		t.Fatalf("single video failed: %v", err)
+	}
+	if one.FileName != "hero-clip.webm" || one.ContentType != "video/webm" || !bytes.Contains(one.Buffer[:48], []byte("webm")) {
+		t.Fatalf("unexpected single video export: name=%q type=%q len=%d", one.FileName, one.ContentType, len(one.Buffer))
+	}
+
+	// Multiple artboards separate mode -> .zip of per-artboard .webm files
+	sep, err := a.Active().ExportFramesVideo(ctx, VideoExportRequest{
+		Mode:     VideoModeSeparate,
+		FPS:      15,
+		Duration: 1,
+	})
+	if err != nil {
+		t.Fatalf("separate video zip failed: %v", err)
+	}
+	if sep.FileName != "untitled-videos.zip" || sep.ContentType != "application/zip" {
+		t.Fatalf("unexpected separate export: name=%q type=%q", sep.FileName, sep.ContentType)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(sep.Buffer), int64(len(sep.Buffer)))
+	if err != nil || len(zr.File) != 2 {
+		t.Fatalf("expected 2 webm files in zip, err=%v count=%d", err, len(zr.File))
+	}
+	if zr.File[0].Name != "hero-clip.webm" || zr.File[1].Name != "promo-clip.webm" {
+		t.Fatalf("unexpected zip entries: %q, %q", zr.File[0].Name, zr.File[1].Name)
+	}
+
+	// Combined mode -> single reel .webm
+	comb, err := a.Active().ExportFramesVideo(ctx, VideoExportRequest{
+		IDs:      []string{a1.ID, a2.ID},
+		Mode:     VideoModeCombined,
+		FPS:      15,
+		Duration: 1,
+	})
+	if err != nil {
+		t.Fatalf("combined video failed: %v", err)
+	}
+	if comb.FileName != "untitled-reel.webm" || comb.ContentType != "video/webm" || !bytes.Contains(comb.Buffer[:48], []byte("webm")) {
+		t.Fatalf("unexpected combined video export: name=%q type=%q len=%d", comb.FileName, comb.ContentType, len(comb.Buffer))
+	}
+
+	// Bounds checks
+	for _, bad := range []VideoExportRequest{
+		{FPS: 5},
+		{FPS: 120},
+		{Duration: 0.1},
+		{Duration: 99},
+		{Scale: 10},
+		{Mode: "mp4"},
+	} {
+		if _, err := a.Active().ExportFramesVideo(ctx, bad); err == nil {
+			t.Fatalf("expected validation error for %+v", bad)
+		}
+	}
+}
+
+func TestBeginCancelExportRegistryAndShutdownTimeout(t *testing.T) {
+	a, err := New(Config{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	expCtx, tok, endExport := a.BeginExport(context.Background(), "tok-cancel-1")
+	defer endExport()
+	if tok != "tok-cancel-1" || expCtx.Err() != nil {
+		t.Fatalf("BeginExport = (%q, %v), want active context", tok, expCtx.Err())
+	}
+	if n := a.CancelExport("other"); n != 0 {
+		t.Fatalf("CancelExport(other) = %d, want 0", n)
+	}
+	if n := a.CancelExport("tok-cancel-1"); n != 1 {
+		t.Fatalf("CancelExport(tok-cancel-1) = %d, want 1", n)
+	}
+	if expCtx.Err() == nil {
+		t.Fatal("expected BeginExport context to be canceled by CancelExport")
+	}
+
+	expCtx2, _, endExport2 := a.BeginExport(context.Background(), "tok-cancel-2")
+	defer endExport2()
+	shutCtx, cancelShut := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShut()
+	if err := a.Shutdown(shutCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if expCtx2.Err() == nil {
+		t.Fatal("expected Shutdown to cancel remaining active exports")
 	}
 }

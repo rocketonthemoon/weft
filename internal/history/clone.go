@@ -119,13 +119,43 @@ func CloneRootCss(r types.RootCss) types.RootCss {
 			styles = map[string]string{}
 		}
 		rules[i] = types.RootCssRule{
-			Selector:   rule.Selector,
-			Media:      rule.Media,
-			Styles:     styles,
-			StyleOrder: slices.Clone(rule.StyleOrder),
+			Selector:      rule.Selector,
+			Media:         rule.Media,
+			StartingStyle: rule.StartingStyle,
+			Styles:        styles,
+			StyleOrder:    slices.Clone(rule.StyleOrder),
 		}
 	}
-	return types.RootCss{Vars: vars, VarOrder: slices.Clone(r.VarOrder), Rules: rules}
+	var keyframes []types.RootCssKeyframe
+	if len(r.Keyframes) > 0 {
+		keyframes = make([]types.RootCssKeyframe, len(r.Keyframes))
+		for i, kf := range r.Keyframes {
+			steps := make([]types.RootCssKeyframeStep, len(kf.Steps))
+			for j, st := range kf.Steps {
+				styles := maps.Clone(st.Styles)
+				if styles == nil {
+					styles = map[string]string{}
+				}
+				steps[j] = types.RootCssKeyframeStep{
+					Offset:     st.Offset,
+					Styles:     styles,
+					StyleOrder: slices.Clone(st.StyleOrder),
+				}
+			}
+			keyframes[i] = types.RootCssKeyframe{
+				Name:  kf.Name,
+				Media: kf.Media,
+				Steps: steps,
+			}
+		}
+	}
+	return types.RootCss{
+		Vars:       vars,
+		VarOrder:   slices.Clone(r.VarOrder),
+		Rules:      rules,
+		Keyframes:  keyframes,
+		Properties: slices.Clone(r.Properties),
+	}
 }
 
 // EqualRootCssRules reports whether two rule slices are equal.
@@ -134,16 +164,39 @@ func EqualRootCssRules(a, b []types.RootCssRule) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Selector != b[i].Selector || a[i].Media != b[i].Media || !maps.Equal(a[i].Styles, b[i].Styles) {
+		if a[i].Selector != b[i].Selector || a[i].Media != b[i].Media || a[i].StartingStyle != b[i].StartingStyle || !maps.Equal(a[i].Styles, b[i].Styles) {
 			return false
 		}
 	}
 	return true
 }
 
+// EqualRootCssKeyframes reports whether two keyframe slices are equal.
+func EqualRootCssKeyframes(a, b []types.RootCssKeyframe) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Media != b[i].Media || len(a[i].Steps) != len(b[i].Steps) {
+			return false
+		}
+		for j := range a[i].Steps {
+			if a[i].Steps[j].Offset != b[i].Steps[j].Offset || !maps.Equal(a[i].Steps[j].Styles, b[i].Steps[j].Styles) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// EqualRootCssProperties reports whether two property slices are equal.
+func EqualRootCssProperties(a, b []types.RootCssProperty) bool {
+	return slices.Equal(a, b)
+}
+
 // EqualRootCss reports whether two RootCss values are equal.
 func EqualRootCss(a, b types.RootCss) bool {
-	return maps.Equal(a.Vars, b.Vars) && EqualRootCssRules(a.Rules, b.Rules)
+	return maps.Equal(a.Vars, b.Vars) && EqualRootCssRules(a.Rules, b.Rules) && EqualRootCssKeyframes(a.Keyframes, b.Keyframes) && EqualRootCssProperties(a.Properties, b.Properties)
 }
 
 func cloneIconNode(n types.IconNode) types.IconNode {

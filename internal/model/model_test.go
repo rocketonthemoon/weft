@@ -404,3 +404,43 @@ func TestPainterlySVGAndSafeURLRefs(t *testing.T) {
 		t.Fatalf("stop attrs failed: %+v, %v", stopAttrs, err)
 	}
 }
+
+func TestKeyframesUsageAndPruning(t *testing.T) {
+	css := `
+		:root { --used-dist: 12px; --unused: 99px; }
+		@keyframes usedAnim { from { transform: translateY(var(--used-dist)); } to { transform: translateY(0); } }
+		@keyframes unusedAnim { from { opacity: 0; } to { opacity: 1; } }
+		.card { animation: usedAnim 300ms ease; }
+	`
+	merged, err := MergeRootCss(nil, RootCssPatch{CSS: &css}, false)
+	if err != nil {
+		t.Fatalf("MergeRootCss failed: %v", err)
+	}
+	if len(merged.Keyframes) != 2 {
+		t.Fatalf("expected 2 keyframes, got %+v", merged.Keyframes)
+	}
+	pID := "page1"
+	nodes := map[string]*types.Layer{
+		"n1": {ID: "n1", ParentID: &pID, Tag: "div", Classes: []string{"card"}, Styles: types.StyleMap{}, Attrs: types.StyleMap{}},
+	}
+	usage := AnalyzeRootCssUsage(&merged, nodes)
+	if !slices.Equal(usage.UnusedKeyframes, []string{"unusedAnim"}) {
+		t.Fatalf("expected unusedKeyframes=[unusedAnim], got %v", usage.UnusedKeyframes)
+	}
+	pruned := PruneUnusedRootCss(&merged, nodes)
+	if len(pruned.Keyframes) != 1 || pruned.Keyframes[0].Name != "usedAnim" {
+		t.Fatalf("expected only usedAnim kept after prune, got %+v", pruned.Keyframes)
+	}
+	if pruned.Vars["--used-dist"] != "12px" || pruned.Vars["--unused"] != "" {
+		t.Fatalf("expected --used-dist kept via keyframe var ref and --unused pruned, got %+v", pruned.Vars)
+	}
+
+	// Structured null deletes keyframe
+	deleted, err := MergeRootCss(&pruned, RootCssPatch{Keyframes: map[string]any{"usedAnim": nil}}, false)
+	if err != nil {
+		t.Fatalf("MergeRootCss delete keyframe failed: %v", err)
+	}
+	if len(deleted.Keyframes) != 0 {
+		t.Fatalf("expected 0 keyframes after delete, got %+v", deleted.Keyframes)
+	}
+}

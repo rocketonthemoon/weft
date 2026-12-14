@@ -141,3 +141,34 @@ func TestDesignSystemRootCssUpdateImportTokensAndIcons(t *testing.T) {
 		t.Fatalf("DeleteIcon failed: %+v, err=%v", delRes, err)
 	}
 }
+
+func TestDesignSystemKeyframesUpdateGetAndLint(t *testing.T) {
+	ctx := context.Background()
+	sv, doc, _ := newTestService()
+
+	res, err := sv.UpdateRootCss(ctx, UpdateRootCssOptions{
+		CSS: strPtr(`
+			@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+			.badge { animation: pulse 1.5s ease-in-out infinite; }
+			.broken { animation-name: missingAnim; }
+		`),
+	}, "mcp")
+	if err != nil {
+		t.Fatalf("UpdateRootCss failed: %v", err)
+	}
+	if res["keyframesCount"] != 1 || !slices.Equal(res["addedKeyframes"].([]string), []string{"pulse"}) {
+		t.Fatalf("unexpected keyframe update result: %+v", res)
+	}
+	warnings := res["warnings"].([]string)
+	if len(warnings) == 0 || !strings.Contains(warnings[0], "missingAnim") {
+		t.Fatalf("expected missing keyframe warning, got %v", warnings)
+	}
+
+	got, err := sv.GetRootCss(GetRootCssOptions{Include: []string{"keyframes", "definedKeyframes"}}, doc)
+	if err != nil {
+		t.Fatalf("GetRootCss failed: %v", err)
+	}
+	if !slices.Equal(got["definedKeyframes"].([]string), []string{"pulse"}) {
+		t.Fatalf("unexpected definedKeyframes: %+v", got)
+	}
+}

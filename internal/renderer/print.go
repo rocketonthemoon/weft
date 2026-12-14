@@ -50,7 +50,7 @@ func (r *Renderer) PrintPDF(ctx context.Context, path string, sheets []Sheet) ([
 // with len(sheets) after the batch prints.
 func (r *Renderer) PrintPDFProgress(ctx context.Context, path string, sheets []Sheet, onProgress func(done int)) ([]byte, error) {
 	var out []byte
-	err := r.run(ctx, func() error {
+	err := r.run(ctx, func(ctx context.Context) error {
 		r.stateMu.Lock()
 		r.shown = nil // the page no longer shows an artboard the next screenshot could reuse
 		r.stateMu.Unlock()
@@ -123,6 +123,9 @@ func (r *Renderer) PrintPDFProgress(ctx context.Context, path string, sheets []S
 func (r *Renderer) printSheets(ctx context.Context, sp SheetPrinter, sheets []Sheet, onProgress func(done int)) ([]byte, error) {
 	pdfs := make([][]byte, 0, len(sheets))
 	for i, sh := range sheets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err := r.navigate(ctx, r.baseURL+sh.Path); err != nil {
 			return nil, err
 		}

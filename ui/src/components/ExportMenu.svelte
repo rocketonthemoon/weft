@@ -11,7 +11,13 @@
   let pngScale = $state(2);
   let scope = $state("page");
   let includeShaders = $state(false);
+  let videoFps = $state(30);
+  let videoDuration = $state(0);
+  let videoScale = $state(1);
+  let videoLoop = $state(true);
+  let videoMode = $state<"separate" | "combined">("separate");
   const project = $derived(Boolean(m?.frames.scopes) && scope === "project");
+  const frameCount = $derived(project ? (m?.frames.projectCount ?? 0) : (m?.frames.count ?? 0));
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 
   const NUM = /^-?\d+(?:\.\d+)?$/;
@@ -35,11 +41,18 @@
     if (line.length) lines.push(line);
     return lines;
   }
+  const VIDEO_DURATIONS: readonly [number, string][] = [[0, "Auto"], [3, "3s"], [5, "5s"], [10, "10s"]];
   const lines = $derived(m?.sel ? preview(m.sel.node) : []);
 
   function run(act: string) {
     weft.closeExportMenu();
-    weft.exportAction(act, zipFmt, pngScale, project ? "project" : "page", includeShaders);
+    weft.exportAction(act, zipFmt, pngScale, project ? "project" : "page", includeShaders, {
+      fps: videoFps,
+      duration: videoDuration,
+      scale: videoScale,
+      loop: videoLoop,
+      mode: videoMode,
+    });
   }
 </script>
 
@@ -72,8 +85,34 @@
       {#each [1, 2, 3] as sc (sc)}<button type="button" data-exp-scale={sc} class={pngScale === sc ? "on" : ""} aria-pressed={pngScale === sc} onclick={() => (pngScale = sc)}>{sc}×</button>{/each}
     </div>
     <div class="btnrow">
-      <button type="button" class="btn" data-exp="download-png" disabled={!(project ? m.frames.projectCount : m.frames.count)} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PNG{(project ? m.frames.projectCount : m.frames.count) > 1 ? "s" : ""}</button>
-      <button type="button" class="btn" data-exp="download-pdf" disabled={!(project ? m.frames.projectCount : m.frames.count)} title="One PDF, a page per artboard" onclick={() => run("download-pdf")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PDF</button>
+      <button type="button" class="btn" data-exp="download-png" disabled={!frameCount} onclick={() => run("download-png")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PNG{frameCount > 1 ? "s" : ""}</button>
+      <button type="button" class="btn" data-exp="download-pdf" disabled={!frameCount} title="One PDF, a page per artboard" onclick={() => run("download-pdf")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>PDF</button>
+    </div>
+  </section>
+  <section class="exp-scope">
+    <div class="exp-scope-h"><strong>Video</strong><span class="exp-meta">WebM · {project ? m.frames.projectLabel : m.frames.label}</span></div>
+    {#if frameCount > 1}
+      <div class="seg" role="group" aria-label="Video export mode">
+        <button type="button" data-exp-video-mode="separate" class={videoMode === "separate" ? "on" : ""} aria-pressed={videoMode === "separate"} onclick={() => (videoMode = "separate")}>Separate (.zip)</button>
+        <button type="button" data-exp-video-mode="combined" class={videoMode === "combined" ? "on" : ""} aria-pressed={videoMode === "combined"} onclick={() => (videoMode = "combined")}>Combined reel</button>
+      </div>
+    {/if}
+    <div class="exp-video-row">
+      <div class="seg" role="group" aria-label="Video duration">
+        {#each VIDEO_DURATIONS as [d, lbl] (d)}<button type="button" data-exp-video-dur={d} class={videoDuration === d ? "on" : ""} aria-pressed={videoDuration === d} onclick={() => (videoDuration = d)}>{lbl}</button>{/each}
+      </div>
+      <div class="seg" role="group" aria-label="Video FPS">
+        {#each [24, 30, 60] as f (f)}<button type="button" data-exp-video-fps={f} class={videoFps === f ? "on" : ""} aria-pressed={videoFps === f} onclick={() => (videoFps = f)}>{f}fps</button>{/each}
+      </div>
+    </div>
+    <div class="exp-video-opts">
+      <div class="seg" role="group" aria-label="Video scale">
+        {#each [1, 2] as sc (sc)}<button type="button" data-exp-video-scale={sc} class={videoScale === sc ? "on" : ""} aria-pressed={videoScale === sc} onclick={() => (videoScale = sc)}>{sc}×</button>{/each}
+      </div>
+      <label class="exp-check" title="Align auto-detected duration to repeating animation cycles">
+        <input type="checkbox" data-exp-video-loop bind:checked={videoLoop}> Loop
+      </label>
+      <button type="button" class="btn" data-exp="download-video" disabled={!frameCount} onclick={() => run("download-video")}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>WebM</button>
     </div>
   </section>
   <section class="exp-scope subtle">

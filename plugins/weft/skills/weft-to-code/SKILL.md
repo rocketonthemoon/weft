@@ -14,7 +14,7 @@ components, styles and tokens.
 2. `get_screenshot({ nodeIds: [id] })` to see the target.
 3. `export({ nodeId: id, format: "jsx" })` for the structure as React (components become `<Name />` with a prop per
    text slot; shared classes become `className`), or `format: "html"` for plain HTML.
-4. `root_css({ action: "get", format: "css" })` for the variables and classes the design uses, or
+4. `root_css({ action: "get", format: "css" })` for the variables, `@keyframes`, `@property`, and classes the design uses, or
    `root_css({ action: "export_tokens" })` for the same variables as W3C tokens.
 5. `inspect_nodes({ nodeIds, include: ["computedStyles"] })` when you need exact measured sizes or positions.
 6. Images and icons: `assets({ action: "list" })` for uploaded image URLs; `search_design_system({ kinds: ["icons"] })` for icons.

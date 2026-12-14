@@ -15,6 +15,7 @@
   import SelectionColors from "./SelectionColors.svelte";
   import TextSection from "./TextSection.svelte";
   import ImageCard from "./ImageCard.svelte";
+  import MotionSection from "./MotionSection.svelte";
   import { isTextClipped } from "../../lib/cssfx.ts";
   import { DEVICES, matchDevice, previewWidths } from "../../lib/devices.ts";
   import { flipScale, parseRotate, parseScale, sizeMode, sizeStyles, type Axis, type SizeMode } from "../../lib/layoutfx.ts";
@@ -489,6 +490,7 @@
   <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} attrs={n.attrs || {}} rootVars={m.rootCss.vars} />
   <ShadowsSection value={st.boxShadow} inherited={fromClasses.boxShadow} attrs={n.attrs || {}} rootVars={m.rootCss.vars} inner />
   <FilterSection styles={st} inherited={fromClasses} attrs={n.attrs || {}} />
+  <MotionSection styles={st} inherited={fromClasses} definedKeyframes={m.definedKeyframes || []} />
 
   <Section key="node-other-styles" title="Other styles" open={false} info="Flex-shrink and min-size helpers (min-width: 0px lets flex items shrink below content width)">
     <div class="grid2">

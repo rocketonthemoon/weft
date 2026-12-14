@@ -19,8 +19,8 @@ and classes) plus inline overrides. You work through the `weft` MCP server; the 
 ## Build
 
 1. New screen: `create_artboard({ name, pageName, width, height: "fit-content", styles: { backgroundColor: "var(--color-bg)" } })` (`pageName` finds or creates the page; pass optional `html` to scaffold & populate in one call). Mobile is 390 wide, desktop 1280+.
-2. Add the variables and classes the screen needs in one `root_css({ action: "update", css })` call (real CSS with nesting,
-   states and `@media`).
+2. Add the variables, classes, and animations the screen needs in one `root_css({ action: "update", css })` call (real CSS with nesting,
+   states, `@keyframes`, `@starting-style`, `@property`, and `@media`, including `@media (prefers-reduced-motion: reduce)`).
 3. Write larger screens section by section (`write_html({ parentId, html })`, about 10–40 layers per section; optionally announce with `agent_session({ action: "start_section", parentId, name, height })`):
    - Use flexbox and gap for layout, not absolute positioning.
    - Name layers with `data-name="…"`. Colours, type and spacing come from `var(--…)`.

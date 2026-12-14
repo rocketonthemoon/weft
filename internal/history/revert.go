@@ -634,6 +634,24 @@ func revertMeta(doc *types.Doc, b, a *types.PatchMeta, addMetaSkipped, addRevert
 			addMetaSkipped("root CSS rules")
 		}
 	}
+	if !EqualRootCssKeyframes(bc.Keyframes, ac.Keyframes) {
+		if EqualRootCssKeyframes(doc.RootCss.Keyframes, ac.Keyframes) {
+			target := writableRootCss()
+			target.Keyframes = CloneRootCss(bc).Keyframes
+			addReverted("rootCss:keyframes")
+		} else {
+			addMetaSkipped("root CSS keyframes")
+		}
+	}
+	if !EqualRootCssProperties(bc.Properties, ac.Properties) {
+		if EqualRootCssProperties(doc.RootCss.Properties, ac.Properties) {
+			target := writableRootCss()
+			target.Properties = CloneRootCss(bc).Properties
+			addReverted("rootCss:properties")
+		} else {
+			addMetaSkipped("root CSS properties")
+		}
+	}
 
 	// Icons one by one.
 	if b.Icons != nil || a.Icons != nil {

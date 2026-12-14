@@ -14,19 +14,23 @@ import (
 	"github.com/rocketonthemoon/weft/internal/app"
 )
 
-var exportFormats = []string{"jsx", "html", "png", "pdf"}
+var exportFormats = []string{"jsx", "html", "png", "pdf", "video"}
 
 func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 	registerTool(srv, "export",
-		`Export code or image files for layers, artboards, pages, or the whole project. format: "jsx" (default when no png/pdf options are given — React components + used root CSS), "html" (standalone <style> + markup), "png" (PNG, or .zip when multiple frames; default when scale/scope/path/overwrite is passed), or "pdf" (one page per artboard). For png/pdf: omit nodeId/nodeIds to export every artboard in scope ("page" default or "project"); files are written to path (absolute file or folder) or DATA_DIR/exports/ and { path, bytes, type, url } is returned without passing image bytes through context. For screenshots to inspect yourself, use get_screenshot.`,
+		`Export code, image, or video files for layers, artboards, pages, or the whole project. format: "jsx" (default when no png/pdf/video options are given — React components + used root CSS), "html" (standalone <style> + markup), "png" (PNG, or .zip when multiple frames; default when scale/scope/path/overwrite is passed), "pdf" (one page per artboard), or "video" (WebM VP9/VP8 animation capture: .webm for 1 target or mode "combined", .zip of .webm files for multiple targets in mode "separate"). For png/pdf/video: omit nodeId/nodeIds to export every artboard in scope ("page" default or "project"); files are written to path (absolute file or folder) or DATA_DIR/exports/ and { path, bytes, type, url } is returned without passing binary bytes through context. For screenshots to inspect yourself, use get_screenshot.`,
 		objSchema(map[string]any{
-			"format":    enumProp(exportFormats, `"jsx" (default) | "html" | "png" | "pdf"`),
+			"format":    enumProp(exportFormats, `"jsx" (default) | "html" | "png" | "pdf" | "video"`),
 			"nodeId":    strProp("Single layer or artboard id (all formats; omit for active page / scope)"),
-			"nodeIds":   arrProp(strProp(""), intPtr(1), intPtr(100), "Layer or artboard ids (png/pdf; jsx/html accepts at most 1)"),
-			"scope":     enumProp([]string{app.ScopePage, app.ScopeProject}, `png/pdf without nodeIds: "page" (default) or "project"`),
-			"scale":     numProp(floatPtr(app.MinExportScale), floatPtr(app.MaxExportScale), false, "png pixel density 0.25–4 (default 2)"),
-			"path":      strProp("png/pdf: absolute file path or existing folder (default: DATA_DIR/exports/)"),
-			"overwrite": boolProp("png/pdf: replace existing file at path (default false)"),
+			"nodeIds":   arrProp(strProp(""), intPtr(1), intPtr(100), "Layer or artboard ids (png/pdf/video; jsx/html accepts at most 1)"),
+			"scope":     enumProp([]string{app.ScopePage, app.ScopeProject}, `png/pdf/video without nodeIds: "page" (default) or "project"`),
+			"scale":     numProp(floatPtr(app.MinExportScale), floatPtr(app.MaxExportScale), false, "png/video pixel density 0.25–4 (default 2 for png, 1 for video)"),
+			"fps":       intProp(intPtr(app.MinVideoFPS), intPtr(app.MaxVideoFPS), "video: frames per second 15–60 (default 30)"),
+			"duration":  numProp(floatPtr(0), floatPtr(app.MaxVideoDuration), false, "video: seconds per target (0 auto-detects animation cycle, else 0.5–30)"),
+			"loop":      boolProp("video: align auto-detected duration to repeating cycles when possible (default true)"),
+			"mode":      enumProp([]string{app.VideoModeSeparate, app.VideoModeCombined}, `video with multiple targets: "separate" (default: .zip per frame) or "combined" (single stitched .webm reel)`),
+			"path":      strProp("png/pdf/video: absolute file path or existing folder (default: DATA_DIR/exports/)"),
+			"overwrite": boolProp("png/pdf/video: replace existing file at path (default false)"),
 		}),
 		writeAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
@@ -37,10 +41,14 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 				NodeIDs   []string `json:"nodeIds"`
 				Scope     string   `json:"scope"`
 				Scale     *float64 `json:"scale"`
+				FPS       *int     `json:"fps"`
+				Duration  *float64 `json:"duration"`
+				Loop      *bool    `json:"loop"`
+				Mode      string   `json:"mode"`
 				Path      string   `json:"path"`
 				Overwrite bool     `json:"overwrite"`
 			}
-			known := []string{"format", "nodeId", "nodeIds", "scope", "scale", "path", "overwrite"}
+			known := []string{"format", "nodeId", "nodeIds", "scope", "scale", "fps", "duration", "loop", "mode", "path", "overwrite"}
 			if err := decodeStrictArgs(req.Params.Arguments, known, &in); err != nil {
 				return errResult(err)
 			}
@@ -53,6 +61,11 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 				return errMsgResult("nodeId cannot be empty")
 			}
 
+			hasVideoOpt := rawPresent(req.Params.Arguments, "fps") ||
+				rawPresent(req.Params.Arguments, "duration") ||
+				rawPresent(req.Params.Arguments, "loop") ||
+				rawPresent(req.Params.Arguments, "mode")
+
 			format := in.Format
 			if format != "" {
 				if err := checkEnum("format", format, exportFormats...); err != nil {
@@ -64,7 +77,9 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 					rawPresent(req.Params.Arguments, "path") ||
 					rawPresent(req.Params.Arguments, "overwrite") ||
 					len(in.NodeIDs) > 1
-				if hasFrameOpt {
+				if hasVideoOpt {
+					format = "video"
+				} else if hasFrameOpt {
 					format = "png"
 				} else {
 					format = "jsx"
@@ -72,9 +87,9 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 			}
 
 			if format == "jsx" || format == "html" {
-				for _, frameArg := range []string{"scope", "scale", "path", "overwrite"} {
+				for _, frameArg := range []string{"scope", "scale", "fps", "duration", "loop", "mode", "path", "overwrite"} {
 					if rawPresent(req.Params.Arguments, frameArg) {
-						return errMsgResult(fmt.Sprintf("Argument %q is only valid for png/pdf export", frameArg))
+						return errMsgResult(fmt.Sprintf("Argument %q is only valid for png/pdf/video export", frameArg))
 					}
 				}
 				targetID := in.NodeID
@@ -110,12 +125,27 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 					return errMsgResult(`scope "project" exports every artboard: leave out nodeId/nodeIds`)
 				}
 			}
+			if format != "video" {
+				for _, vidArg := range []string{"fps", "duration", "loop", "mode"} {
+					if rawPresent(req.Params.Arguments, vidArg) {
+						return errMsgResult(fmt.Sprintf(`Argument %q is only valid for format "video"`, vidArg))
+					}
+				}
+			}
 			if in.Scale != nil && format == "pdf" {
-				return errMsgResult(`scale applies to PNG only: PDFs keep the artboard's size (drop scale, or use format "png")`)
+				return errMsgResult(`scale applies to PNG/video only: PDFs keep the artboard's size (drop scale, or use format "png")`)
 			}
 			scale := 2.0
+			if format == "video" {
+				scale = 1.0
+			}
 			if in.Scale != nil {
 				scale = *in.Scale
+			}
+			if in.Mode != "" {
+				if err := checkEnum("mode", in.Mode, app.VideoModeSeparate, app.VideoModeCombined); err != nil {
+					return errResult(err)
+				}
 			}
 			// Check the destination before rendering, so a bad path fails fast.
 			if in.Path != "" {
@@ -142,9 +172,37 @@ func registerExportTools(srv *sdkmcp.Server, a *app.App) {
 				q.Set("scope", in.Scope)
 			}
 			exp := app.ExportRequest{IDs: ids, Scope: in.Scope, Scale: scale}
-			if format == "pdf" {
+			switch format {
+			case "pdf":
 				res, err = a.ExportFramesPDF(ctx, exp)
-			} else {
+			case "video":
+				fps := 0
+				if in.FPS != nil {
+					fps = *in.FPS
+					q.Set("fps", fmt.Sprint(fps))
+				}
+				dur := 0.0
+				if in.Duration != nil {
+					dur = *in.Duration
+					q.Set("duration", fmt.Sprint(dur))
+				}
+				if in.Mode != "" {
+					q.Set("mode", in.Mode)
+				}
+				if in.Loop != nil {
+					q.Set("loop", fmt.Sprint(*in.Loop))
+				}
+				q.Set("scale", fmt.Sprint(scale))
+				res, err = a.ExportFramesVideo(ctx, app.VideoExportRequest{
+					IDs:      ids,
+					Scope:    in.Scope,
+					Mode:     in.Mode,
+					Scale:    scale,
+					FPS:      fps,
+					Duration: dur,
+					Loop:     in.Loop,
+				})
+			default:
 				res, err = a.ExportFramesPNG(ctx, exp)
 				q.Set("scale", fmt.Sprint(scale))
 			}
@@ -200,8 +258,8 @@ func checkExportPath(path, fileName string, overwrite bool) (string, error) {
 		return "", fmt.Errorf("folder %s does not exist", filepath.Dir(path))
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if ext != ".png" && ext != ".zip" && ext != ".pdf" {
-		return "", fmt.Errorf("path must end in .png, .zip or .pdf (or be an existing folder), got %q", filepath.Base(path))
+	if ext != ".png" && ext != ".zip" && ext != ".pdf" && ext != ".webm" {
+		return "", fmt.Errorf("path must end in .png, .zip, .pdf, or .webm (or be an existing folder), got %q", filepath.Base(path))
 	}
 	if fileName != "" {
 		if want := strings.ToLower(filepath.Ext(fileName)); ext != want {

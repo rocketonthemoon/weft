@@ -36,6 +36,23 @@ test("ui root-css: parse, serialize, definedClasses, and baseStyles round-trip",
   const edgeParts = WeftRootCss.canvasCssParts(edgeCss, "#world");
   assert.match(edgeParts.tail, /@media \(max-width: 640px\)\s*\{\s*#world\s*\{/);
   assert.doesNotMatch(edgeParts.tail, /@container weft-artboard \(max-width: 640px\)\s*\{\s*#world/);
+
+  const animCss = WeftRootCss.parse(`
+    @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+    @keyframes fadeUp { from { opacity: 0; } to { opacity: 1; } }
+    .hero { animation: fadeUp 300ms ease both; @starting-style { opacity: 0; } }
+  `);
+  assert.equal(animCss.keyframes?.length, 1);
+  assert.equal(animCss.properties?.length, 1);
+  assert.deepEqual(WeftRootCss.definedKeyframes(animCss), ["fadeUp"]);
+  assert.deepEqual(WeftRootCss.parse(WeftRootCss.toText(animCss)), animCss);
+  const animParts = WeftRootCss.canvasCssParts(animCss, "#world");
+  assert.match(animParts.head, /@property --angle/);
+  assert.match(animParts.head, /@keyframes wk-fadeUp/);
+  assert.match(animParts.head, /animation: wk-fadeUp 300ms ease both;/);
+  assert.match(animParts.tail, /@starting-style/);
+  const animLayer = WeftRootCss.layerCss([["n1", { animationName: "fadeUp" }]], "#world", undefined, ["fadeUp"]);
+  assert.match(animLayer, /animation-name: wk-fadeUp;/);
 });
 
 test("ui time: stamp shows the date for steps that aren't from today", async () => {

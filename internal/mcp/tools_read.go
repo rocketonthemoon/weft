@@ -859,24 +859,28 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 				"width":  numProp(floatPtr(0), floatPtr(4096), true, ""),
 				"height": numProp(floatPtr(0), floatPtr(4096), true, ""),
 			}, "x", "y", "width", "height"),
-			"diagnostics":     enumProp(diagModes, "Audit attachment: 'summary' (default), 'full', or 'off'"),
-			"checkContrast":   boolProp("Include WCAG text contrast ratios in the audit (default off)"),
-			"checkTapTargets": boolProp("Override mobile (<44px) tap-target checking — when unset, enabled for widths <= 480px"),
+			"diagnostics":      enumProp(diagModes, "Audit attachment: 'summary' (default), 'full', or 'off'"),
+			"checkContrast":    boolProp("Include WCAG text contrast ratios in the audit (default off)"),
+			"checkTapTargets":  boolProp("Override mobile (<44px) tap-target checking — when unset, enabled for widths <= 480px"),
+			"settleAnimations": boolProp("Fast-forward finite entrance CSS animations before capture (default true)"),
+			"animationTimeMs":  numProp(floatPtr(0), nil, false, "Pause and scrub all CSS animations to this timestamp in ms before capture"),
 		}),
 		readAnnotations,
 		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			a := a.ProjectFrom(ctx)
 			var in struct {
-				NodeIDs         []string        `json:"nodeIds"`
-				Scale           *float64        `json:"scale"`
-				Width           *int            `json:"width"`
-				Widths          []int           `json:"widths"`
-				Viewport        json.RawMessage `json:"viewport"`
-				Diagnostics     string          `json:"diagnostics"`
-				CheckContrast   bool            `json:"checkContrast"`
-				CheckTapTargets *bool           `json:"checkTapTargets"`
+				NodeIDs          []string        `json:"nodeIds"`
+				Scale            *float64        `json:"scale"`
+				Width            *int            `json:"width"`
+				Widths           []int           `json:"widths"`
+				Viewport         json.RawMessage `json:"viewport"`
+				Diagnostics      string          `json:"diagnostics"`
+				CheckContrast    bool            `json:"checkContrast"`
+				CheckTapTargets  *bool           `json:"checkTapTargets"`
+				SettleAnimations *bool           `json:"settleAnimations"`
+				AnimationTimeMs  *float64        `json:"animationTimeMs"`
 			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeIds", "scale", "width", "widths", "viewport", "diagnostics", "checkContrast", "checkTapTargets"}, &in); err != nil {
+			if err := decodeStrictArgs(req.Params.Arguments, []string{"nodeIds", "scale", "width", "widths", "viewport", "diagnostics", "checkContrast", "checkTapTargets", "settleAnimations", "animationTimeMs"}, &in); err != nil {
 				return errResult(err)
 			}
 			if rawPresent(req.Params.Arguments, "nodeIds") && (len(in.NodeIDs) < 1 || len(in.NodeIDs) > 12) {
@@ -996,17 +1000,19 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 						widthOverride = *w
 					}
 					shot, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{
-						ArtboardID:      it.ab,
-						NodeID:          it.id,
-						Width:           effW,
-						Height:          baseH,
-						WidthOverride:   widthOverride,
-						Scale:           scale,
-						ReuseDOM:        len(widthList) > 1 || w != nil,
-						Diagnostics:     diag != "off",
-						CheckContrast:   in.CheckContrast,
-						CheckTapTargets: in.CheckTapTargets,
-						Viewport:        vpPtr,
+						ArtboardID:       it.ab,
+						NodeID:           it.id,
+						Width:            effW,
+						Height:           baseH,
+						WidthOverride:    widthOverride,
+						Scale:            scale,
+						ReuseDOM:         len(widthList) > 1 || w != nil,
+						Diagnostics:      diag != "off",
+						CheckContrast:    in.CheckContrast,
+						CheckTapTargets:  in.CheckTapTargets,
+						Viewport:         vpPtr,
+						SettleAnimations: in.SettleAnimations,
+						AnimationTimeMs:  in.AnimationTimeMs,
 					})
 					if err != nil {
 						return errResult(err)

@@ -10,6 +10,7 @@ const EMPTY_LIST: string[] = Object.freeze([]) as unknown as string[];
 type RootCssEntry = {
   root: RootCss,
   defined: string[],
+  definedKeyframes: string[],
   baseStyles: Map<string, Record<string, string>>,
   rulesUsing: Map<string, RootCssRule[]>,
 };
@@ -20,8 +21,13 @@ export function createRootCssIndex() {
   const ensure = (root: RootCss): RootCssEntry => {
     if (cached && cached.root === root) return cached;
     const definedSet = new Set<string>();
+    const definedKfSet = new Set<string>();
     const baseStyles = new Map<string, Record<string, string>>();
     const rulesUsingMap = new Map<string, RootCssRule[]>();
+
+    for (const kf of root.keyframes || []) {
+      definedKfSet.add(kf.name);
+    }
 
     for (const r of root.rules || []) {
       const base = WeftRootCss.isBase(r);
@@ -57,6 +63,7 @@ export function createRootCssIndex() {
     cached = {
       root,
       defined: definedSet.size ? [...definedSet] : EMPTY_LIST,
+      definedKeyframes: definedKfSet.size ? [...definedKfSet] : EMPTY_LIST,
       baseStyles,
       rulesUsing: rulesUsingMap,
     };
@@ -64,6 +71,8 @@ export function createRootCssIndex() {
   };
 
   const definedClasses = (root: RootCss): string[] => ensure(root).defined;
+
+  const definedKeyframes = (root: RootCss): string[] => ensure(root).definedKeyframes;
 
   const baseStylesOf = (root: RootCss, name: string): Record<string, string> =>
     ensure(root).baseStyles.get(name) || EMPTY_STYLES;
@@ -84,7 +93,7 @@ export function createRootCssIndex() {
   const rulesUsing = (root: RootCss, name: string): RootCssRule[] =>
     ensure(root).rulesUsing.get(name) || EMPTY_RULES;
 
-  return { definedClasses, baseStylesOf, effectiveClassStyles, rulesUsing };
+  return { definedClasses, definedKeyframes, baseStylesOf, effectiveClassStyles, rulesUsing };
 }
 
 type ClassUsageEntry = {

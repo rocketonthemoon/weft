@@ -10,11 +10,12 @@
   import ColorPopover from "./inspector/ColorPopover.svelte";
   import type { RootCss } from "../lib/types.ts";
 
-  type TokenGroup = "colors" | "typography" | "radii" | "spacing";
+  type TokenGroup = "colors" | "typography" | "radii" | "spacing" | "motion";
   type DesignDocRef = { id: string; name: string };
 
   let rootCss = $state<RootCss>({ vars: {}, rules: [] });
   let definedClasses = $state<string[]>([]);
+  let definedKeyframes = $state<string[]>([]);
   let designDocs = $state<DesignDocRef[]>([]);
   let linkedDocId = $state(weft.linkedDesignDocId?.() || "");
   let linkingBusy = $state(false);
@@ -26,7 +27,9 @@
     typography: true,
     radii: true,
     spacing: true,
+    motion: true,
     classes: true,
+    keyframes: true,
   });
   let addingGroup = $state<TokenGroup | null>(null);
   let newName = $state("");
@@ -41,15 +44,18 @@
       projectId = theme.projectId || "";
       rootCss = theme.rootCss || { vars: {}, rules: [] };
       definedClasses = theme.definedClasses || [];
+      definedKeyframes = theme.definedKeyframes || WeftRootCss.definedKeyframes(rootCss);
     } else {
       const m = weft.inspectorModel();
       if (m && "rootCss" in m && m.rootCss) {
         rootCss = m.rootCss;
         definedClasses = m.definedClasses || [];
+        definedKeyframes = m.definedKeyframes || WeftRootCss.definedKeyframes(rootCss);
       } else {
         const ctx = weft.projectColors();
         rootCss = { vars: ctx.rootVars || {}, rules: [] };
         definedClasses = [];
+        definedKeyframes = [];
       }
     }
     linkedDocId = weft.linkedDesignDocId?.() || "";
@@ -94,6 +100,10 @@
   const classifyToken = (k: string, v: string): TokenGroup => {
     if (isColorValue(v, weft.h.resolveVars)) return "colors";
     const kl = k.toLowerCase();
+    const vl = v.trim().toLowerCase();
+    if (/^--(duration|dur|ease|easing|timing|transition|delay|anim)/.test(kl) || /^-?\d+(?:\.\d+)?(ms|s)$/.test(vl) || /^(cubic-bezier|steps)\(/.test(vl)) {
+      return "motion";
+    }
     if (/^--(font|type|text|weight|leading|tracking|line-height|letter)/.test(kl) || isFontFamilyToken(k, v, weft.h.resolveVars) || isFontWeightToken(k, v, weft.h.resolveVars)) {
       return "typography";
     }
@@ -103,7 +113,7 @@
 
   const q = $derived(search.trim().toLowerCase());
   const allVars = $derived(Object.entries(rootCss.vars || {}));
-  const totalCount = $derived(allVars.length + definedClasses.length);
+  const totalCount = $derived(allVars.length + definedClasses.length + definedKeyframes.length);
 
   const grouped = $derived.by(() => {
     const groups: Record<TokenGroup, [string, string][]> = {
@@ -111,6 +121,7 @@
       typography: [],
       radii: [],
       spacing: [],
+      motion: [],
     };
     for (const [k, v] of allVars) {
       if (q && !k.toLowerCase().includes(q) && !v.toLowerCase().includes(q)) continue;
@@ -122,13 +133,18 @@
   const filteredClasses = $derived(
     q ? definedClasses.filter((c) => c.toLowerCase().includes(q)) : definedClasses,
   );
+  const filteredKeyframes = $derived(
+    q ? definedKeyframes.filter((k) => k.toLowerCase().includes(q)) : definedKeyframes,
+  );
   const clsOpen = $derived(Boolean(q) || Boolean(openGroups.classes));
+  const kfOpen = $derived(Boolean(q) || Boolean(openGroups.keyframes));
 
   const GROUP_META: { id: TokenGroup; title: string; placeholderName: string; defaultVal: string }[] = [
     { id: "colors", title: "Color", placeholderName: "--accent", defaultVal: "#3b82f6" },
     { id: "radii", title: "Radius", placeholderName: "--radius-md", defaultVal: "12px" },
     { id: "spacing", title: "Spacing", placeholderName: "--space-4", defaultVal: "16px" },
     { id: "typography", title: "Typography", placeholderName: "--font-display", defaultVal: "'Inter', sans-serif" },
+    { id: "motion", title: "Motion", placeholderName: "--duration-base", defaultVal: "240ms" },
   ];
 
   async function saveVar(name: string, val: string | null) {
@@ -138,6 +154,17 @@
   async function deleteClass(cls: string) {
     await weft.api("PATCH", "/api/root-css", { classes: { [cls]: null } });
   }
+
+  async function deleteKeyframe(name: string) {
+    await weft.api("PATCH", "/api/root-css", { keyframes: { [name]: null } });
+  }
+
+  const keyframeSummary = (name: string) => {
+    const kfs = (rootCss.keyframes || []).filter((k) => k.name === name);
+    if (!kfs.length) return name;
+    const steps = kfs.flatMap((k) => k.steps.map((s) => s.offset));
+    return `@keyframes ${name} (${steps.join(" → ")})`;
+  };
 
   function startAdd(g: TokenGroup) {
     openGroups = { ...openGroups, [g]: true };
@@ -283,6 +310,8 @@
                   <span class="theme-glyph" aria-hidden="true">Aa</span>
                 {:else if grp.id === "radii"}
                   <svg class="theme-glyph-ic" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12V7a3 3 0 013-3h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                {:else if grp.id === "motion"}
+                  <svg class="theme-glyph-ic" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.3" /><path d="M8 5v3.2l2.2 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
                 {:else}
                   <svg class="theme-glyph-ic" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3v10M13 3v10M5.5 8h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
                 {/if}
@@ -328,6 +357,35 @@
         </div>
       {:else}
         <div class="theme-empty">No shared classes yet.</div>
+      {/if}
+    {/if}
+  </section>
+
+  <section class="theme-sec" data-theme-group="keyframes">
+    <header class="theme-sec-h">
+      <button type="button" class="theme-acc-btn" aria-expanded={kfOpen} onclick={() => toggleGroup("keyframes")}>
+        <svg class="theme-chev" class:open={kfOpen} width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4.5 2.75L7.75 6 4.5 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <span class="theme-sec-title">Keyframes</span>
+        {#if filteredKeyframes.length}<span class="theme-sec-n">{filteredKeyframes.length}</span>{/if}
+      </button>
+      {#if filteredKeyframes.length}
+        <button type="button" class="icon-btn theme-add-btn" title="Replay canvas animations" aria-label="Replay canvas animations" onclick={() => weft.replayAnimations?.()}>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 2.2l6.5 3.8L3 9.8z" /></svg>
+        </button>
+      {/if}
+    </header>
+    {#if kfOpen}
+      {#if filteredKeyframes.length}
+        <div class="theme-classes">
+          {#each filteredKeyframes as kf (kf)}
+            <span class="class-chip" title={keyframeSummary(kf)}>
+              @{kf}
+              <button type="button" title={`Remove @keyframes ${kf}`} aria-label={`Remove @keyframes ${kf}`} onclick={() => void deleteKeyframe(kf)}>×</button>
+            </span>
+          {/each}
+        </div>
+      {:else}
+        <div class="theme-empty">No @keyframes yet.</div>
       {/if}
     {/if}
   </section>

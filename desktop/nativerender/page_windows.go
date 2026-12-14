@@ -293,9 +293,15 @@ func (pg *page) run(ready chan<- error) {
 	ch := edge.NewChromium()
 	ch.DataPath = pg.dataDir
 	ch.AdditionalBrowserArgs = []string{
+		"--disable-gpu",
 		"--disable-background-networking",
 		"--disable-component-update",
 		"--disable-sync",
+		"--disable-background-timer-throttling",
+		"--disable-renderer-backgrounding",
+		"--disable-backgrounding-occluded-windows",
+		"--disable-features=CalculateNativeWinOcclusion",
+		"--disable-gpu-vsync",
 	}
 	ch.SetErrorCallback(func(err error) {
 		if initErr == nil {
@@ -561,14 +567,27 @@ func (pg *page) Eval(ctx context.Context, expression string) (json.RawMessage, e
 }
 
 func (pg *page) Capture(ctx context.Context, clip renderer.Clip, scale float64) ([]byte, error) {
+	return pg.captureEncoded(ctx, "png", 0, clip, scale)
+}
+
+// CaptureJPEG returns a JPEG screenshot of clip for high-throughput video frame capture.
+func (pg *page) CaptureJPEG(ctx context.Context, clip renderer.Clip, scale float64, quality int) ([]byte, error) {
+	return pg.captureEncoded(ctx, "jpeg", quality, clip, scale)
+}
+
+func (pg *page) captureEncoded(ctx context.Context, format string, quality int, clip renderer.Clip, scale float64) ([]byte, error) {
 	if scale <= 0 {
 		scale = 1
 	}
-	raw, err := pg.cdp(ctx, "Page.captureScreenshot", map[string]any{
-		"format":                "png",
+	params := map[string]any{
+		"format":                format,
 		"captureBeyondViewport": true,
 		"clip":                  map[string]any{"x": clip.X, "y": clip.Y, "width": clip.Width, "height": clip.Height, "scale": scale},
-	})
+	}
+	if format == "jpeg" && quality > 0 {
+		params["quality"] = quality
+	}
+	raw, err := pg.cdp(ctx, "Page.captureScreenshot", params)
 	if err != nil {
 		return nil, err
 	}

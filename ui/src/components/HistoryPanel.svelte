@@ -39,15 +39,15 @@
       saving = false;
     }
   }
-  let restoring = false; // a double-click must not restore (and add an undo step) twice
+  let restoringId: string | null = $state(null); // disables restore button & prevents double restores
   async function restore(c: Checkpoint) {
-    if (restoring) return;
-    restoring = true;
+    if (restoringId) return;
+    restoringId = c.id;
     try {
       const res = await api("POST", `/api/checkpoints/${encodeURIComponent(c.id)}/restore`);
       if (res) toast(`Restored “${c.name || "checkpoint"}”`, { action: "Undo", onAction: () => weft.historyStep("undo") });
     } finally {
-      restoring = false;
+      restoringId = null;
     }
   }
   function nameKeys(e: KeyboardEvent) {
@@ -61,6 +61,7 @@
   // ---- git remote
   let gitEditing = $state(false);
   let gitBusy: string | null = $state(null);
+  let gitAbort: AbortController | null = null;
   // A push of many checkpoints goes up in parts; the server reports each one ("git-push" events).
   let pushPart = $state("");
   weft.events.addEventListener("git-push", (e) => {
@@ -99,13 +100,31 @@
     const res = await api("DELETE", "/api/git/remote");
     if (res) { gitEditing = false; live.history = { ...hist, remote: res }; toast("Git remote disconnected"); }
   }
-  async function gitAction(kind: "push" | "pull") {
-    gitBusy = kind;
-    pushPart = "";
-    const res = await api("POST", `/api/git/${kind}`);
+  function cancelGitAction() {
+    if (!gitAbort) return;
+    gitAbort.abort();
+    gitAbort = null;
     gitBusy = null;
     pushPart = "";
-    if (!res) return;
+    toast("Canceled git sync");
+  }
+  async function gitAction(kind: "push" | "pull") {
+    if (gitBusy) return;
+    const ctl = new AbortController();
+    gitAbort = ctl;
+    gitBusy = kind;
+    pushPart = "";
+    let res: Awaited<ReturnType<typeof api>> = null;
+    try {
+      res = await api("POST", `/api/git/${kind}`, undefined, { signal: ctl.signal });
+    } finally {
+      if (gitAbort === ctl) {
+        gitAbort = null;
+        gitBusy = null;
+        pushPart = "";
+      }
+    }
+    if (ctl.signal.aborted || !res) return;
     if (kind === "push") toast(res.pushed ? "Pushed checkpoints to the remote" : res.reason || "Nothing to push");
     else if (res.mode === "up-to-date" || res.mode === "empty-remote") toast(res.mode === "empty-remote" ? "The remote has no checkpoints yet" : "Already up to date");
     else toast(res.added?.length ? `Pulled ${res.added.length} checkpoint${res.added.length === 1 ? "" : "s"}; restore one to apply it` : "Pulled from the remote", { ms: 3500 });
@@ -224,7 +243,7 @@
   });
   const canUndoAgent = $derived(Boolean(lastAgentStep));
 
-  let jumping = false;
+  let jumping = $state(false);
   async function jump(i: number) {
     if (i === hist.cursor || jumping) return;
     jumping = true;
@@ -262,7 +281,7 @@
       <div class="cp-row">
         <Bookmark filled={c.auto && c.kind === "agent-start"} />
         <div class="cp-text" title={cpTitle(c)}><span class="cp-name">{c.name}</span><span class="cp-meta">{cpMeta(c)}</span></div>
-        <button class="link-toggle" data-hist="cp-restore" data-id={c.id} onclick={() => restore(c)}>Restore</button>
+        <button class="link-toggle" data-hist="cp-restore" data-id={c.id} disabled={Boolean(restoringId)} onclick={() => restore(c)}>{restoringId === c.id ? "Restoring…" : "Restore"}</button>
       </div>
     {/each}
     {#if checkpoints.length > 3}
@@ -300,6 +319,7 @@
       {#if remote.lastError}<div class="git-err" role="status">{remote.lastError}</div>{/if}
       {#if !remote.hasToken}<div class="git-err" role="status">No token saved. Edit the remote and add one to push or pull.</div>{/if}
       <div class="git-actions">
+        {#if gitBusy}<button type="button" class="btn" data-hist="git-cancel-run" onclick={cancelGitAction}>Cancel</button>{/if}
         <button class="btn" data-hist="git-pull" disabled={Boolean(gitBusy)} onclick={() => gitAction("pull")}>{gitBusy === "pull" ? "Pulling…" : "Pull"}</button>
         <button class="btn" data-hist="git-push" disabled={Boolean(gitBusy)} onclick={() => gitAction("push")}>{gitBusy === "push" ? pushPart || "Pushing…" : "Push"}</button>
       </div>

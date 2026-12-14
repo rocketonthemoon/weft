@@ -111,6 +111,15 @@ type App struct {
 	undoOrder  []string
 	stopIdle   chan struct{}
 	idleDone   chan struct{}
+
+	exportMu      sync.Mutex
+	activeExports map[string]*activeExport
+	exportSeq     atomic.Int64
+}
+
+type activeExport struct {
+	token  string
+	cancel context.CancelFunc
 }
 
 // Project is one open project: its document and the services that read and change it. Everything that touches
@@ -197,7 +206,8 @@ func New(cfg Config) (*App, error) {
 		Illustrations: illustrations.NewStore(filepath.Join(cfg.DataDir, "illustrations")),
 		DesignDocs:    designdocs.NewStore(filepath.Join(cfg.DataDir, "design-docs")),
 		open:          map[string]*Project{},
-		closedUndo:   map[string]history.UndoStash{},
+		closedUndo:    map[string]history.UndoStash{},
+		activeExports: map[string]*activeExport{},
 	}
 
 	a.Projects = projects.NewStore(projects.Deps{
@@ -400,8 +410,12 @@ func (a *App) Start(ctx context.Context) (err error) {
 	return nil
 }
 
-// Shutdown stops background timers/renderer and SSE streams first, then flushes pending git commits and writes.
-func (a *App) Shutdown(context.Context) error {
+// Shutdown cancels active exports, stops background timers/renderer and SSE streams, and flushes pending commits within ctx.
+func (a *App) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.CancelAllExports()
 	a.stopIdleSweep()
 	a.Renderer.Stop()
 	a.SSE.CloseAll()
@@ -413,9 +427,13 @@ func (a *App) Shutdown(context.Context) error {
 	a.projMu.Unlock()
 	for _, p := range open {
 		p.Presence.Close()
-		p.History.WaitForPendingCommits()
+		if err := p.History.WaitForPendingCommitsCtx(ctx); err != nil {
+			break
+		}
 	}
-	a.wsHistory.WaitForPendingCommits()
+	if ctx.Err() == nil {
+		_ = a.wsHistory.WaitForPendingCommitsCtx(ctx)
+	}
 	errFlush := a.Projects.FlushWrites()
 	for _, p := range open {
 		p.History.Close()

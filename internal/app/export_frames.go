@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/export"
 	"github.com/rocketonthemoon/weft/internal/model"
@@ -47,6 +48,35 @@ const (
 	ScopeProject = "project" // every artboard on every page, in page order
 )
 
+// Video export bounds and multi-frame modes.
+const (
+	MinVideoFPS       = 15
+	MaxVideoFPS       = 60
+	DefaultVideoFPS   = 30
+	MinVideoDuration  = 0.5
+	MaxVideoDuration  = 30.0
+	VideoModeSeparate = "separate"
+	VideoModeCombined = "combined"
+)
+
+// VideoExportRequest says what ExportFramesVideo renders.
+type VideoExportRequest struct {
+	IDs      []string // layers or artboards; empty: Scope's artboards
+	Scope    string   // ScopePage or ScopeProject; only without IDs
+	Mode     string   // VideoModeSeparate (default: .zip when >1) or VideoModeCombined (single stitched .webm)
+	Scale    float64  // pixel density, MinExportScale–MaxExportScale (1 when 0)
+	FPS      int      // frames per second, MinVideoFPS–MaxVideoFPS (DefaultVideoFPS when 0)
+	Duration float64  // seconds per target (> 0), or 0 for auto-detected animation cycle
+	Loop     *bool    // defaults to true when nil
+	Progress func(done, total int)
+}
+
+func (r VideoExportRequest) progress(done, total int) {
+	if r.Progress != nil {
+		r.Progress(done, total)
+	}
+}
+
 // ExportRequest says what ExportFramesPNG and ExportFramesPDF export.
 type ExportRequest struct {
 	IDs      []string // layers or artboards; empty: Scope's artboards
@@ -59,6 +89,70 @@ func (r ExportRequest) progress(done, total int) {
 	if r.Progress != nil {
 		r.Progress(done, total)
 	}
+}
+
+// BeginExport derives a cancelable export context registered under token (or a generated token if empty).
+// Callers must invoke the returned cleanup function when the export ends.
+func (a *App) BeginExport(parent context.Context, token string) (context.Context, string, func()) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		tok = "exp-" + strconv.FormatInt(a.exportSeq.Add(1), 10)
+	}
+	entry := &activeExport{token: tok, cancel: cancel}
+	a.exportMu.Lock()
+	if a.activeExports == nil {
+		a.activeExports = map[string]*activeExport{}
+	}
+	prev := a.activeExports[tok]
+	a.activeExports[tok] = entry
+	a.exportMu.Unlock()
+	if prev != nil {
+		prev.cancel()
+	}
+	return ctx, tok, func() {
+		a.exportMu.Lock()
+		if a.activeExports[tok] == entry {
+			delete(a.activeExports, tok)
+		}
+		a.exportMu.Unlock()
+		cancel()
+	}
+}
+
+// CancelExport cancels the active export identified by token (or all active exports when token is empty),
+// interrupts any in-flight renderer job, and returns how many registered exports were canceled.
+func (a *App) CancelExport(token string) int {
+	tok := strings.TrimSpace(token)
+	var cancels []context.CancelFunc
+	a.exportMu.Lock()
+	if tok != "" {
+		if entry, ok := a.activeExports[tok]; ok {
+			cancels = append(cancels, entry.cancel)
+			delete(a.activeExports, tok)
+		}
+	} else if len(a.activeExports) > 0 {
+		for k, entry := range a.activeExports {
+			cancels = append(cancels, entry.cancel)
+			delete(a.activeExports, k)
+		}
+	}
+	a.exportMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	if len(cancels) > 0 || tok == "" {
+		a.Renderer.CancelActive(1500 * time.Millisecond)
+	}
+	return len(cancels)
+}
+
+// CancelAllExports cancels all registered exports during shutdown or workspace switching.
+func (a *App) CancelAllExports() int {
+	return a.CancelExport("")
 }
 
 // ExportProgress returns an ExportRequest.Progress that sends editors an "export" event,
@@ -129,6 +223,10 @@ func (a *Project) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileE
 	req.progress(0, len(targets))
 	pool := newRecompressPool(len(targets))
 	for i, t := range targets {
+		if err := ctx.Err(); err != nil {
+			pool.wait()
+			return FileExport{}, err
+		}
 		ab, err := a.ArtboardOf(t.id)
 		if err != nil {
 			pool.wait()
@@ -142,7 +240,7 @@ func (a *Project) ExportFramesPNG(ctx context.Context, req ExportRequest) (FileE
 			Height:     h,
 			Scale:      scale,
 			MaxSize:    MaxExportSide,
-			Fast:       true,
+			Fast:       len(targets) > 1,
 			Image:      true,
 		})
 		if err != nil {
@@ -527,6 +625,10 @@ func (a *Project) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileE
 		req.progress(0, len(frames))
 	}
 	for i, f := range frames {
+		if err := ctx.Err(); err != nil {
+			pdf.Abort()
+			return FileExport{}, err
+		}
 		shot, err := a.Renderer.Screenshot(ctx, renderer.ScreenshotOpts{ArtboardID: f.id, Width: f.w, Height: f.h, Scale: 2, MaxSize: 8192, Image: true})
 		if err == nil {
 			err = pdf.Add(pdfutil.Page{PNG: shot.PNG, Image: shot.Image, Width: f.w * 0.75, Height: f.h * 0.75})
@@ -542,4 +644,130 @@ func (a *Project) ExportFramesPDF(ctx context.Context, req ExportRequest) (FileE
 		return FileExport{}, err
 	}
 	return FileExport{FileName: name, ContentType: "application/pdf", Buffer: out, Note: RasterPDFNote}, nil
+}
+
+// ExportFramesVideo renders one or more animated frames/artboards to WebM video:
+// one target or Mode "combined" returns a .webm file; multiple targets in Mode "separate" return a .zip of .webm files.
+func (a *Project) ExportFramesVideo(ctx context.Context, req VideoExportRequest) (FileExport, error) {
+	scale := req.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	if math.IsNaN(scale) || scale < MinExportScale || scale > MaxExportScale {
+		return FileExport{}, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf("scale must be between %g and %d", MinExportScale, MaxExportScale))
+	}
+	fps := req.FPS
+	if fps == 0 {
+		fps = DefaultVideoFPS
+	}
+	if fps < MinVideoFPS || fps > MaxVideoFPS {
+		return FileExport{}, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf("fps must be between %d and %d", MinVideoFPS, MaxVideoFPS))
+	}
+	if math.IsNaN(req.Duration) || req.Duration < 0 || (req.Duration > 0 && (req.Duration < MinVideoDuration || req.Duration > MaxVideoDuration)) {
+		return FileExport{}, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf("duration must be 0 (auto) or between %g and %g seconds", MinVideoDuration, MaxVideoDuration))
+	}
+	mode := req.Mode
+	if mode == "" {
+		mode = VideoModeSeparate
+	}
+	if mode != VideoModeSeparate && mode != VideoModeCombined {
+		return FileExport{}, model.NewHttpError(http.StatusBadRequest, fmt.Sprintf(`mode must be %q or %q, got %q`, VideoModeSeparate, VideoModeCombined, mode))
+	}
+	loop := req.Loop == nil || *req.Loop
+
+	doc, targets, err := a.exportTargets(req.IDs, req.Scope)
+	if err != nil {
+		return FileExport{}, err
+	}
+	if !a.Renderer.Available() {
+		return FileExport{}, model.NewHttpError(http.StatusServiceUnavailable, "Video export needs Chrome or Chromium (set CHROME_PATH)")
+	}
+
+	specs := make([]renderer.VideoFrameSpec, len(targets))
+	names := make([]string, len(targets))
+	used := map[string]bool{}
+	for i, t := range targets {
+		node, err := a.GetNode(t.id)
+		if err != nil {
+			return FileExport{}, err
+		}
+		ab, err := a.ArtboardOf(t.id)
+		if err != nil {
+			return FileExport{}, err
+		}
+		w, h := a.ArtboardSize(ab)
+		specs[i] = renderer.VideoFrameSpec{
+			ArtboardID: ab,
+			NodeID:     t.id,
+			Width:      w,
+			Height:     h,
+		}
+		dir := ""
+		if t.page != "" {
+			dir = export.SlugName(t.page, "page") + "/"
+		}
+		base := dir + export.SlugName(node.Name, "frame")
+		name := base
+		for n := 2; used[name]; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		used[name] = true
+		names[i] = name + ".webm"
+	}
+
+	if len(targets) == 1 || mode == VideoModeCombined {
+		res, err := a.Renderer.Video(ctx, renderer.VideoOpts{
+			Frames:      specs,
+			Scale:       scale,
+			FPS:         fps,
+			DurationSec: req.Duration,
+			Loop:        loop,
+			Progress:    req.Progress,
+		})
+		if err != nil {
+			return FileExport{}, err
+		}
+		fileName := export.SlugName(doc.Name, "project") + "-reel.webm"
+		if len(targets) == 1 {
+			fileName = path.Base(names[0])
+		}
+		return FileExport{FileName: fileName, ContentType: "video/webm", Buffer: res.WebM}, nil
+	}
+
+	videos := make([][]byte, len(targets))
+	n := len(targets)
+	req.progress(0, n)
+	for i, spec := range specs {
+		if err := ctx.Err(); err != nil {
+			return FileExport{}, err
+		}
+		res, err := a.Renderer.Video(ctx, renderer.VideoOpts{
+			Frames:      []renderer.VideoFrameSpec{spec},
+			Scale:       scale,
+			FPS:         fps,
+			DurationSec: req.Duration,
+			Loop:        loop,
+		})
+		if err != nil {
+			return FileExport{}, err
+		}
+		videos[i] = res.WebM
+		req.progress(i+1, n)
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i, name := range names {
+		f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			return FileExport{}, err
+		}
+		if _, err := f.Write(videos[i]); err != nil {
+			return FileExport{}, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return FileExport{}, err
+	}
+	return FileExport{FileName: export.SlugName(doc.Name, "project") + "-videos.zip", ContentType: "application/zip", Buffer: buf.Bytes()}, nil
 }

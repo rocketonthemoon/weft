@@ -94,7 +94,7 @@ func (r *Repo) notePushed(head plumbing.Hash) PushResult {
 // planPush asks the remote where its main is and splits the local commits it lacks into parts. It returns nil
 // parts when there is nothing to send (with the result to report).
 func (r *Repo) planPush(ctx context.Context) ([]pushPart, bool, PushResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)
+	ctx, cancel := r.trackRemote(ctx, RemoteTimeout)
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -340,7 +340,7 @@ func (s *objectSet) addTree(h plumbing.Hash, out *[]plumbing.Hash, depth int) er
 // within RemoteTimeout plus the part's size at pushPartMinRate.
 func (r *Repo) pushPart(ctx context.Context, part pushPart) error {
 	limit := RemoteTimeout + time.Duration(part.bytes/pushPartMinRate)*time.Second
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := r.trackRemote(ctx, limit)
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()

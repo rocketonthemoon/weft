@@ -343,6 +343,10 @@ type Repo struct {
 	// pointers keeps them from being reused for other layers while they are keys.
 	layerOIDs map[*types.Layer]string
 	readable  func(types.Checkpoint, Snapshot) []File // guarded by mu
+
+	remoteMu      sync.Mutex
+	remoteCancels map[int]context.CancelFunc
+	remoteSeq     int
 }
 
 // File is one readable file Commit puts in a checkpoint next to the design data (slash-separated path).
@@ -386,12 +390,43 @@ func (r *Repo) WaitIdle() {
 // ErrClosed is returned by every operation on a Repo after Close.
 var ErrClosed = NewGitError(410, "This project was deleted.")
 
-// Close waits for any in-flight operation and then refuses all further ones, so a checkpoint queued while
-// its project is being deleted can't recreate the repository (or its remote file) after it is removed.
+// Close cancels any in-flight remote operations, waits for local git work to finish, and refuses all further
+// operations so a queued commit or stalled network request cannot block project deletion or outlive the repo.
 func (r *Repo) Close() {
+	r.cancelRemotes()
 	r.mu.Lock()
 	r.closed = true
 	r.mu.Unlock()
+}
+
+func (r *Repo) trackRemote(ctx context.Context, timeout time.Duration) (context.Context, func()) {
+	tCtx, cancel := context.WithTimeout(ctx, timeout)
+	r.remoteMu.Lock()
+	if r.remoteCancels == nil {
+		r.remoteCancels = map[int]context.CancelFunc{}
+	}
+	r.remoteSeq++
+	id := r.remoteSeq
+	r.remoteCancels[id] = cancel
+	r.remoteMu.Unlock()
+	return tCtx, func() {
+		r.remoteMu.Lock()
+		delete(r.remoteCancels, id)
+		r.remoteMu.Unlock()
+		cancel()
+	}
+}
+
+func (r *Repo) cancelRemotes() {
+	r.remoteMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(r.remoteCancels))
+	for _, c := range r.remoteCancels {
+		cancels = append(cancels, c)
+	}
+	r.remoteMu.Unlock()
+	for _, c := range cancels {
+		c()
+	}
 }
 
 func (r *Repo) openLocked() (*git.Repository, error) {
@@ -1279,7 +1314,7 @@ func (r *Repo) remoteOptsLocked() (*git.Repository, *RemoteConfig, transport.Aut
 
 // Pull fetches origin's `main` branch and fast-forwards or creates a merge commit preserving local content.
 func (r *Repo) Pull(ctx context.Context) (PullResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)
+	ctx, cancel := r.trackRemote(ctx, RemoteTimeout)
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()

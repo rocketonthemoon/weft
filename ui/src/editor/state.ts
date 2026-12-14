@@ -77,6 +77,7 @@ export const ed = {
   altDown: false,
   smartGuides: store.get("weft:smart-guides") !== "0",
   pixelGrid: store.get("weft:pixel-grid") === "1",
+  animationsPaused: store.get("weft:animations-paused") === "1",
   zoomCentersSelection: store.get("weft:zoom-center-sel") === "1",
   wheelZooms: store.get("weft:wheel-zooms") === "1",
   brushStrokeWidth: 10,

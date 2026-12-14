@@ -18,7 +18,7 @@ import (
 
 func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 	// root_css (get + update + import + export_tokens + import_tokens)
-	rootCssIncludeFields := []string{"vars", "classes", "rules", "definedClasses", "css", "usage", "unused", "unusedClasses", "unusedVars"}
+	rootCssIncludeFields := []string{"vars", "classes", "rules", "keyframes", "properties", "definedClasses", "definedKeyframes", "css", "usage", "unused", "unusedClasses", "unusedVars", "unusedKeyframes"}
 	rootCssFormats := []string{"summary", "names", "css", "full"}
 	importModes := []string{"merge", "replace"}
 	nullableClassMapProp := map[string]any{
@@ -30,21 +30,34 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			},
 		},
 	}
+	nullableKeyframeMapProp := map[string]any{
+		"type": "object",
+		"additionalProperties": map[string]any{
+			"oneOf": []any{
+				map[string]any{
+					"type":                 "object",
+					"additionalProperties": styleMapProp(""),
+				},
+				map[string]any{"type": "null"},
+			},
+		},
+		"description": `update: { keyframeName: { "0%": { opacity: 0 }, "100%": { opacity: 1 } } | null }`,
+	}
 	rootCssByAction := map[string][]string{
 		"get":           {"include", "classes", "format"},
-		"update":        {"css", "vars", "classes", "replace", "pruneUnused", "verbose"},
+		"update":        {"css", "vars", "classes", "keyframes", "replace", "pruneUnused", "verbose"},
 		"import":        {"sourceProjectId", "mode", "varsOnly", "classes", "verbose"},
 		"export_tokens": {},
 		"import_tokens": {"tokens", "mode", "verbose"},
 	}
 	rootCssKnown := []string{
 		"action", "include", "classes", "format",
-		"css", "vars", "replace", "pruneUnused", "verbose",
+		"css", "vars", "keyframes", "replace", "pruneUnused", "verbose",
 		"sourceProjectId", "mode", "varsOnly", "tokens",
 	}
 
 	registerTool(srv, "root_css",
-		`Manage the project's shared root CSS (:root variables, .class rules, nested states/&/@media) and W3C Design Tokens. action: "get" (default when reading — supports include, classes[], format: names|summary|css|full), "update" (default when css/vars/replace/pruneUnused or object classes map is passed — merges or replaces root CSS in one undo step), "import" (default when sourceProjectId/varsOnly is passed), "export_tokens", or "import_tokens" (default when tokens is passed).`,
+		`Manage the project's shared root CSS (:root variables, .class rules, @keyframes animations, @property, @starting-style, nested states/&/@media) and W3C Design Tokens. action: "get" (default when reading — supports include, classes[], format: names|summary|css|full), "update" (default when css/vars/keyframes/replace/pruneUnused or object classes map is passed — merges or replaces root CSS in one undo step), "import" (default when sourceProjectId/varsOnly is passed), "export_tokens", or "import_tokens" (default when tokens is passed).`,
 		objSchema(map[string]any{
 			"action":  enumProp([]string{"get", "update", "import", "export_tokens", "import_tokens"}, "Action: get | update | import | export_tokens | import_tokens"),
 			"include": arrProp(enumProp(rootCssIncludeFields, ""), intPtr(1), nil, "get: subset of fields to return"),
@@ -55,8 +68,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				},
 				"description": "get/import: array of class names; update: map of { className: { camelCase: value | null } | null }",
 			},
-			"format": enumProp(rootCssFormats, "get: names = counts+names; summary = compact counts+usage; css = scoped CSS; full = full object (default)"),
-			"css":    strProp(`update: ":root { --name: value; } .card { padding: var(--name); &:hover { ... } @media (max-width: 640px) { ... } }"`),
+			"keyframes": nullableKeyframeMapProp,
+			"format":    enumProp(rootCssFormats, "get: names = counts+names; summary = compact counts+usage; css = scoped CSS; full = full object (default)"),
+			"css":       strProp(`update: ":root { --name: value; } @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } .card { animation: fadeIn 0.3s ease; &:hover { ... } @media (max-width: 640px) { ... } }"`),
 			"vars": map[string]any{
 				"type": "object",
 				"additionalProperties": map[string]any{
@@ -89,6 +103,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				Action          string          `json:"action"`
 				Include         []string        `json:"include"`
 				Classes         json.RawMessage `json:"classes"`
+				Keyframes       map[string]any  `json:"keyframes"`
 				Format          string          `json:"format"`
 				CSS             *string         `json:"css"`
 				Vars            map[string]any  `json:"vars"`
@@ -105,6 +120,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					return "update", nil
 				}
 				if _, ok := m["vars"]; ok {
+					return "update", nil
+				}
+				if _, ok := m["keyframes"]; ok {
 					return "update", nil
 				}
 				if _, ok := m["replace"]; ok {
@@ -178,6 +196,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					VarOrder:    types.ExtractNestedObjectKeys(req.Params.Arguments, "vars"),
 					Classes:     classMap,
 					ClassOrders: types.ExtractNestedObjectKeysMap(req.Params.Arguments, "classes"),
+					Keyframes:   in.Keyframes,
 					Replace:     in.Replace,
 					PruneUnused: in.PruneUnused,
 					Verbose:     in.Verbose,
@@ -1349,6 +1368,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			return errMsgResult("Unhandled action")
 		},
 	)
+
 }
 
 func validatePatchClassBounds(m map[string]any) error {
