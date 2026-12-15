@@ -6,7 +6,17 @@
     {
       "name": "weft",
       "source": "./plugins/weft",
-      "description": "Connects the weft MCP server and adds skills to design screens, grow the design system, review comments and turn designs into code."
+      "description": "Connects the weft MCP server and adds skills to design screens, grow the design system, review comments and turn designs into code, with bundled design-judgment skills (frontend-design, impeccable, ui-ux-pro-max, animation-principles)."
+    },
+    {
+      "name": "superpowers",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/obra/superpowers.git",
+        "sha": "22f0b463e7a5e579904dd6211a520321035526f7"
+      },
+      "description": "Jesse Vincent's workflow skills: brainstorming, planning, TDD, debugging, code review, and writing and testing new skills. Pinned to the release Anthropic's official marketplace lists.",
+      "homepage": "https://github.com/obra/superpowers"
     }
   ]
 }

@@ -14,3 +14,5 @@ package.json.md5
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+# Bundled plugin skills ship their own data folders.
+!plugins/**/data/
