@@ -79,6 +79,11 @@ Read `../impeccable/reference/craft-floor.md` before the first `write_html`.
 3. Write larger screens section by section (`write_html({ parentId, html })`, about 10–40 layers per section; optionally announce with `agent_session({ action: "start_section", parentId, name, height })`):
    - Open with the most characteristic thing in the subject's world, not a default hero.
    - Use flexbox and gap for layout, not absolute positioning. Keep text measure under about 75 characters.
+     Fixed-size compositions (posters, covers, social images) are the exception: there, layering art behind and
+     over text with `position: absolute` and `z-index` is the design, and `audit_artboard` will report those
+     overlaps and the bleed off the edge as expected.
+   - Headings, paragraphs and lists keep the browser's default margins on the canvas: set `margin: 0` in their
+     classes and space them with `gap`, or a big `h1` pushes everything below it down.
    - Write real, specific copy in the product's language; buttons say what they do.
    - Name layers with `data-name="…"`. Colours, type and spacing come from `var(--…)`.
    - Repeated parts: write one, check it, then repeat it or make it a component (`components({ action: "create", … })`).
@@ -87,6 +92,14 @@ Read `../impeccable/reference/craft-floor.md` before the first `write_html`.
    writing the rest. Don't screenshot every section.
 5. Motion: only where it answers an action, plus at most one orchestrated moment per screen. Pick timing and easing
    from `animation-principles` and put it in the classes with a reduced-motion fallback.
+   - weft strips scripts, so build reveals in CSS. To make an image build up (paint in, draw itself, assemble from
+     pieces), prepare it as ordered transparent layers outside weft, upload them as assets, stack them in one
+     positioned group as `<img>` layers sharing one animated class, and stagger them with inline `animation-delay`.
+     Every layer in place gives the finished image, so reduced motion (`animation: none`) shows the final state.
+   - Image work weft doesn't do (cutting a subject out, stylising a photo) happens in a script; upload the result
+     with `assets` or the canvas's `/api/assets` endpoint and use the returned URL.
+   - Check motion with `export({ format: "video", nodeId, duration, fps })` and look at a few frames; a screenshot
+     shows only the end state.
 
 ## 4. Critique and finish
 
@@ -104,8 +117,9 @@ Read `../impeccable/reference/craft-floor.md` before the first `write_html`.
 
 ## Edit
 
-- Batch every change into one call: `update_styles({ updates: [...] })`, or `update_node({ updates: [{ nodeId, text, name, … }] })`
-  for text, names, classes and attributes. Use `manage_nodes` with `action: "move"`, `"duplicate"`, `"delete"`, or `"update_matching"`.
+- Batch every change into one call: `update_styles({ updates: [{ nodeIds: [id], styles: { … } }, …] })` (each entry
+  takes a `nodeIds` array), or `update_node({ updates: [{ nodeId, text, name, addClasses, attrs: { src, alt }, … }] })`
+  for text, names, classes and attributes (`attrs`, for example to swap an image's `src`). Use `manage_nodes` with `action: "move"`, `"duplicate"`, `"delete"`, or `"update_matching"`.
 - Rebuild a layer in place: `write_html({ targetNodeId, mode: "replace", html })`.
 - Absolutely positioned layers: `manage_nodes({ action: "align", nodeIds, align })` (left, center, right, top, middle, bottom,
   distribute-h, distribute-v, tidy) instead of working out left/top yourself.
