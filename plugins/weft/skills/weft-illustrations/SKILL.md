@@ -1,11 +1,11 @@
 ---
 name: weft-illustrations
-description: Create reusable monochrome ink or multi-color vector SVG illustrations in Weft's Illustration Store and insert them directly into website artboards via MCP. Use whenever a user asks to illustrate, draw, trace, vectorize, or refine a reusable SVG illustration, mascot, spot graphic, or hero artwork.
+description: Create reusable monochrome ink or multi-color vector SVG illustrations in Weft's Vector Store and insert them directly into website artboards via MCP. Use whenever a user asks to illustrate, draw, trace, vectorize, or refine a reusable SVG illustration, mascot, spot graphic, or hero artwork.
 ---
 
-# Weft Illustration Store (`art-struct/1.0` & SVG)
+# Weft Vector Store (`art-struct/1.0` & SVG)
 
-Use Weft's Illustration Store and `art-struct/1.0` compiler to create clean, scalable **monochrome ink** (`editorial-ink`) or **multi-color editorial vector** (`editorial-color` / `spot-vector` / `hero-vector`) SVG illustrations, then insert them directly as editable `<svg>` DOM onto any website artboard.
+Use Weft's Vector Store and `art-struct/1.0` compiler to create clean, scalable **monochrome ink** (`editorial-ink`) or **multi-color editorial vector** (`editorial-color` / `spot-vector` / `hero-vector`) SVG illustrations, then insert them directly as editable `<svg>` DOM onto any website artboard.
 
 > Use `weft-vector` when building or sculpting `<svg>` layers, Boolean operations, or Bezier handles directly on a website artboard (`write_html`, `boolean_nodes`, `edit_path`, `icons`). Use `weft-illustrations` for Store-backed vector art, raster-to-SVG tracing, or parameterized `art-struct/1.0` compositions shared across projects.
 
@@ -26,7 +26,7 @@ Call `illustrations({ action: "list" })` first to avoid duplicating existing ass
        "maxWidth": 520
      })
      ```
-   - Automatically detects monochrome vs multi-color palettes, wraps a companion `art-struct/1.0` spec, saves as `kind: "vector"` in the Illustration Store, and updates open editors live. Pass `illustrationId` to replace an existing Store item in place.
+   - Automatically detects monochrome vs multi-color palettes, wraps a companion `art-struct/1.0` spec, saves as `kind: "vector"` in the Vector Store, and updates open editors live. Pass `illustrationId` to replace an existing Store item in place.
 
 2. **Pixel-accurate vectorization (`traceImagePath` / `traceImageData`):**
    - Monochrome ink linework (**without color**, clean B&W `evenodd` cutouts; tune `traceThreshold` `1..254`, `traceInkColor`, `transparent`):

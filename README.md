@@ -68,14 +68,20 @@ Installers come with every release: push a `v*` tag (or publish a GitHub release
 
 ## Connect an MCP client
 
-**Claude Code plugin (recommended).** It connects the MCP server and adds five skills that teach Claude the weft
-workflows: `weft-design` (build screens section by section from the design system), `weft-design-system` (tokens,
-classes, components, icons), `weft-vector` (draw SVGs, run boolean ops, edit Bezier paths), `weft-review` (act on canvas comments, audit and polish) and `weft-to-code` (implement
+**Claude Code plugin (recommended).** It connects the MCP server and adds six skills that teach Claude the weft
+workflows: `weft-design` (set a direction, build screens section by section, then critique them), `weft-design-system` (tokens,
+classes, components, icons), `weft-vector` (draw SVGs, run boolean ops, edit Bezier paths), `weft-illustrations` (Vector Store artwork), `weft-review` (act on canvas comments, critique, audit and polish) and `weft-to-code` (implement
 a design in your codebase).
+
+For design judgment the weft skills draw on four bundled third-party skills: `frontend-design` (a point of view and
+what generated designs look like), `impeccable` (craft floor, critique rubric and focused passes), `ui-ux-pro-max`
+(palettes, font pairings and UX rules per product type) and `animation-principles` (motion). Sources and licences are
+in [`plugins/weft/THIRD_PARTY_NOTICES.md`](plugins/weft/THIRD_PARTY_NOTICES.md).
 
 ```bash
 /plugin marketplace add rocketonthemoon/weft
 /plugin install weft@weft
+/plugin install superpowers@weft   # optional: planning, debugging and skill-writing workflows
 ```
 
 The plugin expects the server at `http://localhost:3000/mcp`; set `WEFT_MCP_URL` to use another address.

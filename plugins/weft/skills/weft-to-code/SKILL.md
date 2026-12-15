@@ -28,7 +28,13 @@ components, styles and tokens.
 - Keep the layout model: weft uses flexbox and gap; artboards start at 0,0 in code.
 - Responsive: each artboard width (390, 768, 1280…) is a breakpoint; the classes' `@media` rules show the changes.
 
+- Build the states a static design can't show (hover, focus-visible, disabled, loading, error, empty) and the
+  reduced-motion fallback, following the Verify list in `../impeccable/reference/craft-floor.md`.
+
 ## Check
 
 Run the app, screenshot it at the artboard's width and compare it with `get_screenshot` of the design. Fix spacing,
-type and colour differences before you finish.
+type and colour differences before you finish. For accessibility, responsive and performance checks in the codebase,
+use `impeccable`'s `reference/audit.md` and the pre-delivery checklist in `../ui-ux-pro-max/references/pro-rules.md`.
+The bundled `impeccable` has no engine, so skip its `scripts/impeccable` commands; users who want its detector,
+screenshots and live mode on their app can install `impeccable` itself.

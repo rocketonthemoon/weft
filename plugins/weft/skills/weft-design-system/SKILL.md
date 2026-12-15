@@ -15,6 +15,25 @@ restyles every layer that uses it, on every screen.
   `kinds: ["variables" | "classes" | "components" | "icons"]`.
 - `root_css({ action: "get", format: "summary" })` adds per-class usage and the unused classes and variables.
 
+## Choosing the values
+
+A design system makes a direction consistent; it doesn't supply one. Before writing tokens for a new project, settle
+the direction as stage 2 of `weft-design` describes (with `frontend-design`'s plan, and `ui-ux-pro-max` data when
+useful), then turn it into variables:
+
+- Colour: a neutral ramp for surfaces and text, one accent, and status colours, each with an `on-` colour that
+  passes 4.5:1. Tint neutrals towards the palette rather than using pure grey.
+- Type: one or two families added with `fonts({ action: "add", family })`, and a modular scale of 5–7 steps
+  (`--font-size-*`) with matching line heights; display sizes tighter, body near 1.5.
+- Space: one scale (`--space-1` … `--space-10` on a 4 or 8px base); radii and shadows in two or three steps that
+  differ by hierarchy, not one value for everything.
+- Motion: `--duration-fast` / `--duration-base` / `--duration-slow` (about 120 / 220 / 400ms) and `--ease-out` /
+  `--ease-in-out` curves, chosen with `animation-principles` (`references/10-by-time-scale/`).
+- `ui-ux-pro-max` can print a starting token set:
+  `python3 scripts/search.py "<product type> <tone>" --design-system --tokens css` from its folder. Rename its
+  variables to this project's names and revise anything generic before importing it.
+- Record the decisions in the project's Design.md (`design_docs`) so later work follows them.
+
 ## Tokens
 
 - Name variables by role, not value: `--color-primary`, `--color-text-muted`, `--space-4`, `--radius-md`,
@@ -42,6 +61,9 @@ restyles every layer that uses it, on every screen.
 - `icons({ action: "register", icons: [{ name, svg }] })` once, then `<icon name="…" />` anywhere in `write_html`.
 
 ## Check
+
+Review a system with `../ui-ux-pro-max/references/pro-rules.md` (light/dark contrast, layout and spacing) and
+`impeccable`'s `reference/extract.md` (what deserves to become a token or component).
 
 `write_html` and `update_styles` return lint hints when a layer uses a raw colour, spacing, radius or font size that
 should be a variable; `audit_artboard({ nodeIds, checkContrast: true })` checks contrast. Fix them by pointing the
