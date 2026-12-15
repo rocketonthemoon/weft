@@ -35,5 +35,6 @@ components, styles and tokens.
 
 Run the app, screenshot it at the artboard's width and compare it with `get_screenshot` of the design. Fix spacing,
 type and colour differences before you finish. For accessibility, responsive and performance checks in the codebase,
-use `impeccable`'s `reference/audit.md` and the pre-delivery checklist in `../ui-ux-pro-max/references/pro-rules.md`;
-here, unlike on the canvas, `impeccable`'s own engine commands work on the user's app as written.
+use `impeccable`'s `reference/audit.md` and the pre-delivery checklist in `../ui-ux-pro-max/references/pro-rules.md`.
+The bundled `impeccable` has no engine, so skip its `scripts/impeccable` commands; users who want its detector,
+screenshots and live mode on their app can install `impeccable` itself.
