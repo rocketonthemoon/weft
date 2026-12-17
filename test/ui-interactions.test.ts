@@ -4319,6 +4319,86 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id, ab2.id] });
     await mcp(B, "root_css", { action: "update", replace: true, css: "" });
   });
+
+  await t.test("MCP reveal preserves custom SVG looping animations and synchronizes late-added loops", async () => {
+    await mcp(B, "root_css", {
+      action: "update",
+      replace: true,
+      css: `
+        @keyframes orbitMove { 0% { transform: translateX(0px); opacity: 0.4; } 100% { transform: translateX(120px); opacity: 1; } }
+        @keyframes labelPulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+        .tile-loop { position: absolute; left: 20px; top: 20px; width: 40px; height: 40px; animation: orbitMove 10s linear infinite; }
+        .label-loop { position: absolute; left: 20px; top: 80px; color: #111318; animation: labelPulse 10s linear infinite; }
+      `,
+    });
+    const ab = await mcp(B, "create_artboard", { name: "Sync Loops Board", width: 400, height: 300 });
+    const spacers = Array.from({ length: 16 }, (_, i) => `<div data-name="Spacer ${i}" style="width:8px;height:8px"></div>`).join("");
+    await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: `
+        <svg data-name="Tile 1" class="tile-loop" viewBox="0 0 24 24"><rect width="24" height="24" fill="#38b28b"/></svg>
+        <div data-name="Sync Label" class="label-loop">Active</div>
+        ${spacers}
+        <svg data-name="Tile 2" class="tile-loop" style="animation-delay:-3s" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#3b82f6"/></svg>
+      `,
+    });
+    const tile1Id = (await nodeBy((n) => n.name === "Tile 1")).id;
+    const labelId = (await nodeBy((n) => n.name === "Sync Label")).id;
+    const tile2Id = (await nodeBy((n) => n.name === "Tile 2")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${tile2Id}"]'))`), "all initial orbital layers rendered");
+
+    // Animated SVG nodes must never have their CSS animation replaced by weftWireFadeIn during wn-mcp-reveal.
+    await waitFor(() => ui.evalJs(`(() => {
+      const el = document.querySelector('#world [data-node-id="${tile2Id}"]');
+      return Boolean(el) && el.classList.contains("wn-mcp-reveal") && el.classList.contains("wn-mcp-keep-anim") && getComputedStyle(el).animationName === "wk-orbitMove";
+    })()`), "Tile 2 enters reveal preserving wk-orbitMove via wn-mcp-keep-anim");
+
+    await waitFor(() => ui.evalJs(`(() => {
+      return [${JSON.stringify(tile1Id)}, ${JSON.stringify(labelId)}, ${JSON.stringify(tile2Id)}].every((id) => {
+        const el = document.querySelector('#world [data-node-id="' + id + '"]');
+        return Boolean(el) && !el.classList.contains("wn-mcp-wire") && !el.classList.contains("wn-mcp-reveal") && !el.classList.contains("wn-mcp-keep-anim");
+      });
+    })()`), "all initial reveal classes cleared");
+
+    const phase1 = await ui.evalJs(`(() => {
+      const ids = [${JSON.stringify(tile1Id)}, ${JSON.stringify(labelId)}, ${JSON.stringify(tile2Id)}];
+      return ids.map((id) => {
+        const el = document.querySelector('#world [data-node-id="' + id + '"]');
+        const a = el?.getAnimations()[0];
+        return { id, name: a?.animationName ?? null, startTime: a?.startTime ?? null, currentTime: a?.currentTime ?? null };
+      });
+    })()`);
+    assert.ok(phase1.every((p) => p.startTime !== null), `expected non-null startTimes: ${JSON.stringify(phase1)}`);
+    assert.ok(Math.abs(phase1[0].startTime - phase1[1].startTime) < 2, `Tile 1 vs Sync Label drift: ${JSON.stringify(phase1)}`);
+    assert.ok(Math.abs(phase1[0].startTime - phase1[2].startTime) < 2, `Tile 1 vs Tile 2 drift: ${JSON.stringify(phase1)}`);
+
+    // Follow-up write_html well after initial mount must lock the newly mounted SVG loop to the existing artboard epoch.
+    await sleep(650);
+    await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: `<svg data-name="Tile 3" class="tile-loop" style="animation-delay:-5s" viewBox="0 0 24 24"><rect width="24" height="24" fill="#7c3aed"/></svg>`,
+    });
+    const tile3Id = (await nodeBy((n) => n.name === "Tile 3")).id;
+    await waitFor(() => ui.evalJs(`(() => {
+      const el = document.querySelector('#world [data-node-id="${tile3Id}"]');
+      return Boolean(el) && !el.classList.contains("wn-mcp-wire") && !el.classList.contains("wn-mcp-reveal") && (el.getAnimations()[0]?.startTime ?? null) !== null;
+    })()`), "Tile 3 revealed with resolved startTime");
+
+    const phase2 = await ui.evalJs(`(() => {
+      const ids = [${JSON.stringify(tile1Id)}, ${JSON.stringify(tile3Id)}];
+      return ids.map((id) => {
+        const el = document.querySelector('#world [data-node-id="' + id + '"]');
+        const a = el?.getAnimations()[0];
+        return { id, name: a?.animationName ?? null, startTime: a?.startTime ?? null, currentTime: a?.currentTime ?? null };
+      });
+    })()`);
+    assert.equal(phase2[1].name, "wk-orbitMove");
+    assert.ok(Math.abs(phase2[0].startTime - phase2[1].startTime) < 2, `Late-added Tile 3 desynced from Tile 1: ${JSON.stringify(phase2)}`);
+
+    await mcp(B, "manage_nodes", { action: "delete", nodeIds: [ab.id] });
+    await mcp(B, "root_css", { action: "update", replace: true, css: "" });
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

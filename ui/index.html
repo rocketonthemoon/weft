@@ -1105,7 +1105,9 @@
     transition: color 0.45s ease, -webkit-text-fill-color 0.45s ease, background-color 0.45s ease, border-color 0.45s ease,
       box-shadow 0.45s ease, outline-color 0.7s ease;
   }
-  #world img.wn-mcp-reveal, #world video.wn-mcp-reveal, #world svg.wn-mcp-reveal { animation: weftWireFadeIn 0.45s ease both; }
+  #world img.wn-mcp-reveal:not(.wn-mcp-keep-anim),
+  #world video.wn-mcp-reveal:not(.wn-mcp-keep-anim),
+  #world svg.wn-mcp-reveal:not(.wn-mcp-keep-anim) { animation: weftWireFadeIn 0.45s ease both; }
   @keyframes weftWireFadeIn { from { opacity: 0; } to { opacity: 1; } }
   /* The section an agent is about to write (start_section): a plain outlined box in the layout, where its
      write_html will land and build in. Not a layer: never exported or saved. */
