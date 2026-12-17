@@ -97,15 +97,85 @@ const mcpFreshNodes = new Map<string, { delay: number, expires: number }>();
 const WIRE_HOLD_MS = 320; // how long a new section shows as bare outlines before its content starts filling in
 const reducedMotion = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+function hasOwnCssAnimation(el: Element): boolean {
+  if (typeof getComputedStyle !== "function") return false;
+  const anim = getComputedStyle(el).animationName;
+  return Boolean(anim) && anim.split(",").some((part) => {
+    const name = part.trim();
+    return name !== "" && name !== "none";
+  });
+}
+
 // An agent's new layer builds in: it shows only as the outline of its box (wn-mcp-wire), then after `delay` its
-// content fades in while the outline fades out (wn-mcp-reveal).
+// content fades in while the outline fades out (wn-mcp-reveal). Media/SVG elements with their own CSS animation
+// skip weftWireFadeIn so the reveal never overrides or desynchronizes their timeline.
 function wireThenReveal(el: Element, delay: number) {
   if (reducedMotion) return;
   el.classList.add("wn-mcp-wire");
   setTimeout(() => {
+    if (!el.isConnected) return;
+    const keepAnim = hasOwnCssAnimation(el);
+    if (keepAnim) el.classList.add("wn-mcp-keep-anim");
     el.classList.replace("wn-mcp-wire", "wn-mcp-reveal");
-    setTimeout(() => el.classList.remove("wn-mcp-reveal"), 750);
+    setTimeout(() => {
+      el.classList.remove("wn-mcp-reveal", "wn-mcp-keep-anim");
+      // If styles/keyframes arrived while the reveal held control, align the element once its own animation starts.
+      if (!keepAnim && el.isConnected && hasOwnCssAnimation(el)) scheduleAnimSync();
+    }, 750);
   }, delay);
+}
+
+// Looping animations within an artboard share one timeline epoch so staggered MCP builds, node replacements,
+// and incremental style edits stay in phase with each other (matching reopen, preview, and video export).
+let syncedAnims = new WeakSet<Animation>();
+let pendingAnimSync = new WeakSet<Element>();
+let animSyncFrame = 0;
+
+function isLoopingDesignAnim(anim: Animation): anim is CSSAnimation {
+  if (typeof CSSAnimation === "undefined" || !(anim instanceof CSSAnimation)) return false;
+  if (!anim.animationName || anim.animationName === "weftWireFadeIn") return false;
+  return anim.effect?.getTiming().iterations === Infinity;
+}
+
+function alignArtboardLoops(abEl: Element) {
+  if (!abEl.isConnected || ed.animationsPaused || reducedMotion) return;
+  if (typeof abEl.getAnimations !== "function") return;
+  const loops = abEl.getAnimations({ subtree: true }).filter(isLoopingDesignAnim);
+  if (!loops.length) return;
+  const waiting = loops.filter((a) => a.playState === "running" && (a.pending || a.startTime == null));
+  const ready = loops.filter((a) => a.playState === "running" && !a.pending && a.startTime != null);
+  if (ready.length) {
+    const anchor = ready.find((a) => syncedAnims.has(a));
+    const epoch = Number(anchor ? anchor.startTime : ready[0].startTime);
+    for (const a of ready) {
+      if (Math.abs(Number(a.startTime) - epoch) > 0.5) a.startTime = epoch;
+      syncedAnims.add(a);
+    }
+  }
+  if (waiting.length && !pendingAnimSync.has(abEl)) {
+    pendingAnimSync.add(abEl);
+    void Promise.allSettled(waiting.map((a) => a.ready)).then(() => {
+      pendingAnimSync.delete(abEl);
+      alignArtboardLoops(abEl);
+    });
+  }
+}
+
+function syncAllArtboardLoops() {
+  const S = ed.S;
+  if (!S || !S.nodes[S.rootId] || ed.animationsPaused || reducedMotion) return;
+  for (const ab of S.nodes[S.rootId].children) {
+    const abEl = elOf(ab);
+    if (abEl) alignArtboardLoops(abEl);
+  }
+}
+
+function scheduleAnimSync() {
+  if (animSyncFrame || ed.animationsPaused || reducedMotion) return;
+  animSyncFrame = requestAnimationFrame(() => {
+    animSyncFrame = 0;
+    syncAllArtboardLoops();
+  });
 }
 
 export function markMcpFreshNodes(ids: string[]) {
@@ -278,13 +348,17 @@ export function setAnimationsPaused(paused: boolean) {
     btn.classList.toggle("snap-on", paused);
     btn.setAttribute("aria-pressed", String(paused));
   }
+  if (!paused) scheduleAnimSync();
 }
 
 export function replayCanvasAnimations() {
   if (ed.animationsPaused) setAnimationsPaused(false);
+  syncedAnims = new WeakSet();
+  pendingAnimSync = new WeakSet();
   world.classList.add("animations-restarting");
   void (world as HTMLElement).offsetWidth;
   world.classList.remove("animations-restarting");
+  scheduleAnimSync();
 }
 
 // Server patches can arrive tens of times a second while an agent works. They're applied to ed.S at once, but
@@ -360,6 +434,7 @@ export function render() {
   if (ed.pendingEdit && nodeOnPage(S, ed.pendingEdit) && elOf(ed.pendingEdit)) { const id = ed.pendingEdit; ed.pendingEdit = null; startEdit(id); }
   else if (ed.pendingEdit && S.nodes[ed.pendingEdit] && !nodeOnPage(S, ed.pendingEdit)) { ed.pendingEdit = null; }
   clearAppLoadingForProject(S.id);
+  scheduleAnimSync();
 }
 
 const VIEW_SAVE_MS = 150;
