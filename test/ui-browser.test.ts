@@ -63,8 +63,8 @@ async function startTestServer(env: Record<string, string> = {}) {
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(resolveServerBin(), [], {
     cwd: PAPER_ROOT,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "", ...env },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "", WEFT_EXIT_ON_STDIN_EOF: "1", ...env },
+    stdio: ["pipe", "pipe", "pipe"],
   });
   let logs = "";
   child.stdout.on("data", (d) => { logs += d.toString(); });

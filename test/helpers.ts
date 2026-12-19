@@ -59,7 +59,6 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const serverBin = resolveServerBin();
-  const gracefulStdin = process.platform === "win32";
   const child = spawn(serverBin, [], {
     cwd: ROOT,
     env: {
@@ -69,10 +68,10 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
       PUBLIC_URL: baseUrl,
       DATA_DIR: dataDir,
       CHROME_PATH: "",
-      ...(gracefulStdin ? { WEFT_EXIT_ON_STDIN_EOF: "1" } : {}),
+      WEFT_EXIT_ON_STDIN_EOF: "1",
       ...extraEnv,
     },
-    stdio: [gracefulStdin ? "pipe" : "ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
   let logs = "";
   child.stdout?.on("data", (d) => { logs += d; });
@@ -88,11 +87,10 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
     if (child.exitCode !== null) return r();
     const t = signal === "SIGKILL" ? null : setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5000);
     child.once("exit", () => { if (t) clearTimeout(t); r(); });
-    if (gracefulStdin && signal !== "SIGKILL") {
-      try { child.stdin?.end(); } catch { child.kill(signal); }
-    } else {
-      child.kill(signal);
+    if (signal !== "SIGKILL") {
+      try { child.stdin?.end(); } catch {}
     }
+    child.kill(signal);
   });
   return { baseUrl, child, stop };
 }

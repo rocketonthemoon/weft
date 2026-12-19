@@ -89,6 +89,7 @@ type DesktopApp struct {
 	settingsPath  string
 	settings      DesktopSettings
 	initializing  bool
+	secondary     bool
 	pendingToasts []string
 	browseOpen    atomic.Bool
 }
@@ -438,12 +439,22 @@ func acquireDesktopInstanceLock(dir string) (*wslock.Lock, bool) {
 	return lock, false
 }
 
+func (d *DesktopApp) markSecondaryInstance() {
+	d.mu.Lock()
+	d.secondary = true
+	d.mu.Unlock()
+}
+
 // Startup is called by Wails once the desktop runtime context is ready.
 func (d *DesktopApp) Startup(ctx context.Context) {
 	configurePlatformTitlebar()
 	d.mu.Lock()
 	d.ctx = ctx
+	secondary := d.secondary
 	d.mu.Unlock()
+	if secondary {
+		return
+	}
 	if err := d.Init(); err != nil {
 		log.Printf("[weft-desktop] startup failed: %v", err)
 	}

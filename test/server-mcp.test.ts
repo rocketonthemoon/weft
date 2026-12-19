@@ -35,8 +35,9 @@ async function startTestServer() {
       PUBLIC_URL: baseUrl,
       DATA_DIR: dataDir,
       CHROME_PATH: "",
+      WEFT_EXIT_ON_STDIN_EOF: "1",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
 
   let logs = "";

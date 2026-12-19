@@ -88,8 +88,8 @@ async function startTestServer({ chromePath = "" } = {}) {
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(resolveServerBin(), [], {
     cwd: WEFT_ROOT,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: chromePath },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: chromePath, WEFT_EXIT_ON_STDIN_EOF: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
   });
   let logs = "";
   child.stdout.on("data", (d) => { logs += d.toString(); });
@@ -1782,8 +1782,8 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   const B2 = `http://127.0.0.1:${port}`;
   const child = spawn(resolveServerBin(), [], {
     cwd: WEFT_ROOT,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: B2, DATA_DIR: copyDir, CHROME_PATH: "" },
-    stdio: "ignore",
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: B2, DATA_DIR: copyDir, CHROME_PATH: "", WEFT_EXIT_ON_STDIN_EOF: "1" },
+    stdio: ["pipe", "ignore", "ignore"],
   });
   t.after(async () => {
     child.kill();
@@ -1827,8 +1827,8 @@ test("startup survives a corrupt project file and reports it clearly", { timeout
   const B = `http://127.0.0.1:${port}`;
   const child = spawn(resolveServerBin(), [], {
     cwd: WEFT_ROOT,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: B, DATA_DIR: dir, CHROME_PATH: "" },
-    stdio: "ignore",
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: B, DATA_DIR: dir, CHROME_PATH: "", WEFT_EXIT_ON_STDIN_EOF: "1" },
+    stdio: ["pipe", "ignore", "ignore"],
   });
   t.after(async () => {
     child.kill();

@@ -586,6 +586,14 @@ func TestDesktopSingleInstanceLock(t *testing.T) {
 
 	// SecondInstance must safely handle nil Wails runtime context before Startup.
 	NewDesktopApp(nil).SecondInstance(options.SecondInstanceData{})
+
+	// Startup must not start a backend when the process was already marked secondary.
+	secApp := NewDesktopApp(nil)
+	secApp.markSecondaryInstance()
+	secApp.Startup(t.Context())
+	if info := secApp.GetServerInfo(); info.Port != 0 || info.MCPURL != "" {
+		t.Fatalf("secondary Startup initialized backend unexpectedly: %+v", info)
+	}
 }
 
 func TestDesktopCancelExport(t *testing.T) {
