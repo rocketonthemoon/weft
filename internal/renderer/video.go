@@ -20,6 +20,8 @@ import (
 // ErrVideoUnsupported reports that neither browser WebCodecs VideoEncoder nor ffmpeg is available.
 var ErrVideoUnsupported = errors.New("video export requires Chrome/Chromium/Edge/WebView2 with WebCodecs or ffmpeg")
 
+var errVideoStalled = errors.New("the browser's video encoder stopped responding")
+
 const (
 	defaultVideoFPS     = 30
 	minVideoFPS         = 15
@@ -807,9 +809,14 @@ func (r *Renderer) encodeInBatches(ctx context.Context, from, total, fps, keyEve
 		}
 		return fi;
 	})()`, fps, keyEvery, baseFrameIdx, baseTimestampUs, total, encodeBatchMs, from, encodeQueueMax, drawJS)
-		if err := r.evaluate(ctx, expr, &from); err != nil {
+		next := from
+		if err := r.evaluate(ctx, expr, &next); err != nil {
 			return err
 		}
+		if next <= from {
+			return errVideoStalled
+		}
+		from = next
 		if progress != nil {
 			progress(from)
 		}
@@ -850,12 +857,16 @@ func (r *Renderer) drainWebCodecsEncoder(ctx context.Context) error {
 		}
 		return false;
 	})()`, encodeBatchMs)
-	for done := false; !done; {
+	for range 60 {
+		var done bool
 		if err := r.evaluate(ctx, expr, &done); err != nil {
 			return err
 		}
+		if done {
+			return nil
+		}
 	}
-	return nil
+	return errVideoStalled
 }
 
 func (r *Renderer) flushWebCodecsEncoder(ctx context.Context) ([]videoutil.Chunk, error) {

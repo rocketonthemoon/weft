@@ -576,9 +576,13 @@ func (p *videoMockPage) Eval(_ context.Context, expr string) (json.RawMessage, e
 		b, _ := json.Marshal(map[string]float64{"x": 0, "y": 0, "width": p.w, "height": p.h})
 		return b, nil
 	case strings.Contains(expr, "finiteMs"):
-		return json.RawMessage(`{"finiteMs":0,"cycleMs":0}`), nil
+		return json.RawMessage(`{"finiteMs":0,"shaderMs":0,"loopDelayMs":0,"periods":[]}`), nil
 	case strings.Contains(expr, "isConfigSupported"):
 		return json.RawMessage(`{"supported":true,"webCodecsCodec":"vp8"}`), nil
+	case strings.Contains(expr, "encodeQueueSize >="): // a batch of repeated frames: says which frame comes next
+		p.chunks++
+		m := regexp.MustCompile(`total = (\d+)`).FindStringSubmatch(expr)
+		return json.RawMessage(m[1]), nil
 	case strings.Contains(expr, "st.enc.encode"):
 		p.chunks++
 		return json.RawMessage("true"), nil
