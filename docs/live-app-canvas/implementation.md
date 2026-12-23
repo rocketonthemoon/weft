@@ -24,6 +24,7 @@ internal/gitcli   the person's own git
 internal/pages    finds the pages of an app
 internal/source   finds the code behind an element
 internal/restore  snapshots for undo
+internal/store    weft's own state, in one SQLite file
 ui/src/live       the new interface (Svelte), in VS Code's design language
 ```
 
@@ -41,6 +42,7 @@ the old editor into the new one.
 | Terminal view | `@xterm/xterm` | MIT | |
 | Code and diff view | `monaco-editor` | MIT | VS Code's own editor. Loaded only when a file opens |
 | WebSocket | `github.com/coder/websocket` | already used | |
+| State | `modernc.org/sqlite` | BSD 3-Clause | SQLite written in Go, so no C compiler is needed to build for three systems |
 | Icons | `@vscode/codicons` | CC BY 4.0 | Needs a credit in the app and the README |
 
 ## 2. Decisions that everything depends on
@@ -122,7 +124,22 @@ Fallback when an app does not work in a frame at all: that page opens as one ful
 
 ## 3. Data
 
-**Run plan**, kept per project in weft's settings folder, not in the project:
+weft keeps its own state in one SQLite file, `weft.db`, in its settings folder. Nothing is written into the project.
+
+| Table | Contents |
+| --- | --- |
+| `projects` | folder, name, last opened |
+| `run_plans`, `approvals` | the commands of a project, and what the person approved |
+| `pages` | pages found, sizes, order on the canvas |
+| `agents` | installed agents and their settings, without secrets |
+| `threads`, `messages` | conversations with agents |
+| `comments`, `settings`, `layout` | comments, choices, and how the window was left |
+
+Rules: only the Go core opens the file. Each change of the tables is a numbered step that runs once. Secrets stay in the
+system's key store. The code and git history stay where they are, in the project. Undo snapshots stay in their private
+git folder, because git is made for file versions.
+
+**Run plan**, as it is stored per project:
 
 ```json
 {
@@ -160,6 +177,7 @@ Size: S is small, M is medium, L is large.
 | 1.4 | **Try first:** ten live pages on the canvas | S | Panning stays smooth on a normal laptop; the limit is written down |
 | 1.5 | `internal/live`: routes, socket, origin and secret checks | M | Hostile page test passes |
 | 1.6 | `internal/term`: start, output, resize, stop the whole process tree; terminal panel | L | A command that starts children leaves none behind, on all three systems |
+| 1.6a | `internal/store`: open, numbered table changes, backup before each change, projects and run plans | M | An old file upgrades; a crash during a write loses nothing already saved; two windows do not block each other |
 | 1.7 | `internal/runplan`: read the project, ready check, save, ask again when changed. The first version uses rules per file type; the agent takes over in step 2 | M | All three fixtures get the right plan with nothing written by hand |
 | 1.8 | `internal/pages`: file routes, framework route lists, following links (same address, GET only, never sign-out links) | M | All pages of the three fixtures are found, `[id]` pages with a real example |
 | 1.9 | `ui/src/live`: window frame, canvas tab, artboards, labels, moving on links, Pages view, Run view, Welcome | L | Matches the screens; keyboard works |
@@ -175,7 +193,7 @@ The agent panel works like Zed's.
 | # | Task | Size | Done when |
 | --- | --- | --- | --- |
 | 2.1 | `internal/agent`: start an agent, sessions, prompts with pictures, updates, cancel, permission requests, file and terminal requests | L | Runs against a scripted fake agent in tests, and against three real agents by hand. No code path names an agent |
-| 2.1a | Agents settings: add from the ACP registry or as a custom command (name, command, arguments, environment), edit, remove, test the connection, sign in the way the agent offers, choose a default. Several can be installed. Kept in weft's settings, secrets in the system's key store | L | A custom agent and a registry agent both work without a code change |
+| 2.1a | Agents settings: add from the ACP registry or as a custom command (name, command, arguments, environment), edit, remove, test the connection, sign in the way the agent offers, choose a default. Several can be installed. Kept in the SQLite file, secrets in the system's key store | L | A custom agent and a registry agent both work without a code change |
 | 2.1b | Agent process rules: weft shows the exact command before it first runs. A project folder can't add an agent by itself | S | A project that brings its own agent settings starts nothing |
 | 2.2 | File requests stay inside the project folder, links included | S | Tests with `..`, links and absolute paths |
 | 2.3 | Thread view: request cards that can be edited and sent again, plain answers, tool calls inline, edit cards with a small diff, command cards with output | L | Replays a recorded session exactly |
@@ -271,6 +289,7 @@ folder and the current branch, not on a copy.
 - People add and configure any ACP agent. None is the first or the default.
 - weft works directly on the codebase. The person chooses the branch.
 - weft is a desktop app and nothing else. The browser and Docker versions go away in step 6.
+- weft's own state is in one SQLite file.
 - Export stays, for the running app (4.5 to 4.8).
 - No backward compatibility. Projects made with the current weft do not open in the new one, and they are not
   converted. weft leaves the old files on disk untouched.

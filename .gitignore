@@ -16,3 +16,11 @@ package.json.md5
 /graft/
 # Bundled plugin skills ship their own data folders.
 !plugins/**/data/
+# Test projects install their own dependencies
+test/fixtures/apps/**/node_modules/
+test/fixtures/apps/**/.next/
+test/fixtures/apps/**/.venv/
+test/fixtures/apps/**/db.sqlite3
+test/fixtures/apps/**/next-env.d.ts
+__pycache__/
+test/fixtures/apps/**/AGENTS.md

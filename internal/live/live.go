@@ -1,0 +1,217 @@
+// Package live serves weft's interface for a running project, and the routes that it uses.
+//
+// The project's own pages run next to that interface in the same window. They are other people's code, so every
+// request here must prove that it comes from weft: it carries the secret that the desktop shell made for this
+// launch, which no page can read, and it comes from weft's own origin.
+package live
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/rocketonthemoon/weft/internal/store"
+)
+
+// SecretHeader carries the launch secret. The shell adds it to the requests of weft's own page.
+const SecretHeader = "X-Weft-Secret"
+
+const maxBody = 1 << 20
+
+// Config is what a Server needs.
+type Config struct {
+	Origin string // weft's own origin, such as http://localhost:41234
+	Secret string
+	Store  *store.Store
+	UI     fs.FS
+	// AppChanged is told the origin of the project's app, or "" for none. The shell lets only that one in.
+	AppChanged func(origin string)
+}
+
+// Server answers weft's interface.
+type Server struct {
+	cfg Config
+	mux *http.ServeMux
+
+	mu  sync.Mutex
+	app string
+}
+
+// New makes a Server.
+func New(cfg Config) (*Server, error) {
+	if len(cfg.Secret) < 32 {
+		return nil, errors.New("the launch secret is missing or too short")
+	}
+	if cfg.AppChanged == nil {
+		cfg.AppChanged = func(string) {}
+	}
+	s := &Server{cfg: cfg, mux: http.NewServeMux()}
+	s.mux.Handle("GET /", http.FileServerFS(cfg.UI))
+	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, cfg.UI, "live.html")
+	})
+	s.handle("GET /live/state", s.state)
+	s.handle("POST /live/projects", s.openProject)
+	s.handle("POST /live/app", s.openApp)
+	return s, nil
+}
+
+// ServeHTTP checks the request, then answers it.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	// Ask the browser to keep weft's page in its own process, away from other ports of localhost.
+	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "+
+		"frame-src http: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+	if !s.fromWeft(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) fromWeft(r *http.Request) bool {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(SecretHeader)), []byte(s.cfg.Secret)) != 1 {
+		return false
+	}
+	if "http://"+r.Host != s.cfg.Origin {
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != s.cfg.Origin {
+		return false
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+		return true
+	}
+	return false
+}
+
+type httpError struct {
+	status  int
+	message string
+}
+
+func (e httpError) Error() string { return e.message }
+
+func (s *Server) handle(pattern string, fn func(r *http.Request) (any, error)) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		v, err := fn(r)
+		status := http.StatusOK
+		if err != nil {
+			var he httpError
+			if errors.As(err, &he) {
+				status = he.status
+			} else {
+				log.Printf("[weft] %s: %v", pattern, err)
+				status, he.message = http.StatusInternalServerError, "Something went wrong in weft. The log has the details."
+			}
+			v = map[string]string{"error": he.message}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	})
+}
+
+func readJSON(r *http.Request, v any) error {
+	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); ct != "application/json" {
+		return httpError{http.StatusUnsupportedMediaType, "Send JSON."}
+	}
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		return httpError{http.StatusBadRequest, "That request could not be read."}
+	}
+	return nil
+}
+
+// State is what the interface shows.
+type State struct {
+	App      string          `json:"app"` // origin of the running app, or ""
+	Projects []store.Project `json:"projects"`
+}
+
+func (s *Server) state(r *http.Request) (any, error) { return s.current(r.Context()) }
+
+func (s *Server) current(ctx context.Context) (State, error) {
+	list, err := s.cfg.Store.Projects(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return State{App: s.app, Projects: list}, err
+}
+
+func (s *Server) openProject(r *http.Request) (any, error) {
+	var in struct {
+		Folder string `json:"folder"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(in.Folder); in.Folder == "" || err != nil || !info.IsDir() {
+		return nil, httpError{http.StatusBadRequest, "There is no folder at that place."}
+	}
+	return s.cfg.Store.OpenProject(r.Context(), in.Folder)
+}
+
+// openApp puts an app that is already running on the canvas.
+func (s *Server) openApp(r *http.Request) (any, error) {
+	var in struct {
+		Address string `json:"address"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	origin, err := AppOrigin(in.Address)
+	if err != nil {
+		return nil, err
+	}
+	if origin == s.cfg.Origin {
+		return nil, httpError{http.StatusBadRequest, "That is weft itself. Give the address of your app."}
+	}
+	s.mu.Lock()
+	s.app = origin
+	s.cfg.AppChanged(origin)
+	s.mu.Unlock()
+	return s.current(r.Context())
+}
+
+// AppOrigin turns an address that an app printed into the origin that weft opens.
+//
+// weft runs on localhost. An app on the same name counts as the same site, so its sign-in cookies work inside
+// weft's window. Many tools print 127.0.0.1 or 0.0.0.0 for the same address, which would count as another site.
+func AppOrigin(address string) (string, error) {
+	address = strings.TrimSpace(address)
+	if address != "" && !strings.Contains(address, "://") {
+		address = "http://" + address
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", httpError{http.StatusBadRequest, "That is not a web address. It looks like http://localhost:3000."}
+	}
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	switch {
+	case host == "localhost" || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified())):
+		host = "localhost"
+	case strings.HasSuffix(host, ".localhost"):
+	default:
+		return "", httpError{http.StatusBadRequest, "weft opens apps that run on this computer. That address is somewhere else."}
+	}
+	if p := u.Port(); p != "" && !(u.Scheme == "http" && p == "80") && !(u.Scheme == "https" && p == "443") {
+		host += ":" + p
+	}
+	return u.Scheme + "://" + host, nil
+}

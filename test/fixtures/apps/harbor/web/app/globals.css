@@ -1,0 +1,7 @@
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #122628; background: #fff; }
+header { display: flex; justify-content: space-between; padding: 20px 40px; border-bottom: 1px solid #d5dfe2; }
+main { padding: 32px 40px; }
+a { color: #0b655e; }
+.trip { display: flex; gap: 14px; align-items: center; height: 68px; padding: 0 20px; margin-bottom: 12px; border: 1px solid #d5dfe2; border-radius: 12px; color: inherit; text-decoration: none; }
+.trip b { font-size: 20px; }
+.trip span:last-child { margin-left: auto; }

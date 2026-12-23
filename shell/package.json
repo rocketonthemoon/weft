@@ -1,0 +1,10 @@
+{
+  "name": "weft-shell",
+  "version": "0.4.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "weft's desktop window",
+  "main": "src/main.mjs",
+  "scripts": { "start": "electron ." },
+  "devDependencies": { "electron": "45.8.2" }
+}

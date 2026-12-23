@@ -1,0 +1,1 @@
+{% extends "notes/base.html" %}{% block body %}<h1>Interviews</h1><ul>{% for number, text in notes %}<li><a href="{% url 'detail' number %}">Week {{ number }}</a></li>{% endfor %}</ul>{% endblock %}
