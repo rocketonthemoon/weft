@@ -18,6 +18,7 @@ change, and git keeps track. There are no separate design files.
 - The look is VS Code's design language: title bar with a command centre, activity bar, side bar, editor
   tabs, panel, status bar, codicons and the Dark Modern colours. We use neither its name nor its logo.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.
+- **weft is a desktop app** and nothing else.
 - **Any agent.** No agent is built in or preferred. People add agents that speak ACP, from the public ACP
   registry or with their own command, and configure each one. Every thread picks its agent.
 - **The real codebase.** weft works directly in the opened folder, on the branch that is checked out. It makes no
@@ -83,8 +84,8 @@ Electron window (Chromium)           weft core (Go)                   your proje
   terminal or agent. Messages from the helper are checked for sender and shape.
 - **The Go code stays.** It runs as a separate process that Electron starts and stops. We replace the desktop
   shell (`desktop/`, about 2,900 lines of Go plus `nativerender`), not the core.
-- **The browser and Docker versions of weft** cannot do this, since only the desktop app controls Chromium.
-  Live projects would be desktop only.
+- **Desktop app only.** Only the desktop app controls Chromium, so the browser and Docker versions end when
+  the new weft is finished.
 - **Pages.** Found from the project where the framework makes it possible (file routes, `rails routes`,
   Django URLs), otherwise by following links from the first page. A page such as `/trips/[id]` needs a
   real example; weft takes it from a link, or asks.

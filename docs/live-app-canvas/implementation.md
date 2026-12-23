@@ -228,7 +228,8 @@ waits; updates and signing for the installers.
 
 1. Export for old weft projects, tested on real ones.
 2. Remove in this order, one commit each: Vector Store, Design System, export of design files, the MCP server and
-   `cmd/weft-stdio`, the old editor, the Wails shell and `desktop/`.
+   `cmd/weft-stdio`, the old editor, the browser and Docker versions (server mode of `cmd/weft`, Docker files, their
+   CI job and docs; the security scan in that job is kept and pointed at the desktop app), the Wails shell and `desktop/`. `cmd/weft` stays only as the core that the desktop app starts.
 3. New README, new release workflow for Electron, licences and credits.
 4. Decide about merging into `main`.
 
@@ -263,7 +264,6 @@ Decided:
 - People add and configure any ACP agent. None is the first or the default.
 - weft works directly on the codebase. The person chooses the branch.
 
-Open:
+- weft is a desktop app and nothing else. The browser and Docker versions go away in step 6.
 
-- weft also runs today without the desktop app: in a web browser and in Docker. Those cannot show a live
-  project. Remove them in step 6, or keep the old weft available for them?
+Open: what happens to existing weft design projects (see [plan.md](plan.md)).
