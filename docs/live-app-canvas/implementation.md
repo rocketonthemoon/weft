@@ -226,12 +226,12 @@ waits; updates and signing for the installers.
 
 ### Step 6. Clean up
 
-1. Export for old weft projects, tested on real ones.
-2. Remove in this order, one commit each: Vector Store, Design System, export of design files, the MCP server and
+1. Remove in this order, one commit each: Vector Store, Design System, export of design files, the MCP server and
    `cmd/weft-stdio`, the old editor, the browser and Docker versions (server mode of `cmd/weft`, Docker files, their
-   CI job and docs; the security scan in that job is kept and pointed at the desktop app), the Wails shell and `desktop/`. `cmd/weft` stays only as the core that the desktop app starts.
-3. New README, new release workflow for Electron, licences and credits.
-4. Decide about merging into `main`.
+   CI job and docs; the security scan in that job is kept and pointed at the desktop app), the Wails
+   shell and `desktop/`. `cmd/weft` stays only as the core that the desktop app starts.
+2. New README, new release workflow for Electron, licences and credits.
+3. Decide about merging into `main`.
 
 Step 6 deletes working features. It starts only after a clear yes, with the list confirmed line by line.
 
@@ -257,13 +257,10 @@ demo 2 -> 3.1 -> decision -> 3.2 .. 3.6 -> demo 3 -> 4 -> 5 -> 6
 2.7 (undo) must work before any agent edits a real project. This matters more because agents work on the real
 folder and the current branch, not on a copy.
 
-## 7. Decided and open
-
-Decided:
+## 7. Decided
 
 - People add and configure any ACP agent. None is the first or the default.
 - weft works directly on the codebase. The person chooses the branch.
-
 - weft is a desktop app and nothing else. The browser and Docker versions go away in step 6.
-
-Open: what happens to existing weft design projects (see [plan.md](plan.md)).
+- No backward compatibility. Projects made with the current weft do not open in the new one, and there is no
+  export or conversion. weft leaves the old files on disk untouched.
