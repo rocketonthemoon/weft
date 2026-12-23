@@ -780,7 +780,7 @@
   }
   .dd-item-ext {
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     flex-shrink: 0;
   }
@@ -821,7 +821,7 @@
   }
   .dd-agent-tip code {
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: 11px;
     color: var(--text-2);
   }
 

@@ -137,5 +137,5 @@
   .ilp-svg :global(svg) { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }
   .ilp-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .ilp-info strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ilp-info span { font-size: 10.5px; color: var(--muted); }
+  .ilp-info span { font-size: 11px; color: var(--muted); }
 </style>
