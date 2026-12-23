@@ -283,8 +283,8 @@ func (s *Server) lastOutput(r *http.Request) (any, error) {
 	return nil, httpError{http.StatusNotFound, "That does not run any more."}
 }
 
-// findFiles looks for files of the project by parts of their path, the shortest first.
-func findFiles(ctx context.Context, dir, q string) []string {
+// projectFiles lists the project's own files: not what git ignores, and no installed packages.
+func projectFiles(ctx context.Context, dir string) []string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var all []string
@@ -306,10 +306,16 @@ func findFiles(ctx context.Context, dir, q string) []string {
 			return nil
 		})
 	}
+	return slices.DeleteFunc(all, func(f string) bool { return f == "" })
+}
+
+// findFiles looks for files of the project by parts of their path, the shortest first.
+func findFiles(ctx context.Context, dir, q string) []string {
+	all := projectFiles(ctx, dir)
 	words := strings.Fields(strings.ToLower(q))
 	all = slices.DeleteFunc(all, func(f string) bool {
 		f2 := strings.ToLower(f)
-		return f == "" || slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(f2, w) })
+		return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(f2, w) })
 	})
 	score := func(f string) int {
 		n := len(f)

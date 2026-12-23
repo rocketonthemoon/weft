@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { look } from "./look.mjs";
+import { trace } from "./pick.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -89,6 +90,15 @@ function followFrames() {
       tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
     } else if (m?.kind === "alt") {
       tell({ kind: "alt", name: k.name, on: m.on === true });
+    } else if (m?.kind === "hover") {
+      const b = where(m.box);
+      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b });
+    } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
+      tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
+    } else if (m?.kind === "changed") tell({ kind: "changed", name: k.name });
+    else if (m?.kind === "answer") {
+      const a = asked.get(m.n);
+      if (a?.frame === f.frameTreeNodeId) a.done(plain(m.value));
     } else if (m?.kind === "wheel") {
       const n = [m.dx, m.dy, m.x, m.y].map(Number);
       if (n.every(Number.isFinite)) tell({ kind: "wheel", name: k.name, dx: n[0], dy: n[1], x: n[2], y: n[3], zoom: m.zoom === true });
@@ -122,6 +132,44 @@ function openWindow(url) {
   const w = new BrowserWindow({ width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
   w.loadURL(url).catch(() => {}); // the window shows what went wrong
 }
+
+// Questions to the helper in a page of the app that wait for their answer.
+const asked = new Map();
+let question = 0;
+const where = (b) => {
+  const n = [b?.x, b?.y, b?.width, b?.height].map(Number);
+  return n.every(Number.isFinite) ? { x: n[0], y: n[1], width: n[2], height: n[3] } : undefined;
+};
+/** Only plain values, and not too many. */
+function plain(v) {
+  const text = JSON.stringify(v ?? null);
+  return text.length > 4 << 20 ? null : JSON.parse(text);
+}
+const frameNamed = (e, name) => (fromWeft(e) && /^weft-\d+$/.test(name) ? win.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin) : undefined);
+
+ipcMain.handle("ask-page", (e, name, what, args) => {
+  const frame = frameNamed(e, name);
+  if (!frame) return null;
+  const n = ++question;
+  return new Promise((ok) => {
+    const done = (v) => {
+      clearTimeout(late);
+      asked.delete(n);
+      ok(v);
+    };
+    const late = setTimeout(done, 3000, null);
+    asked.set(n, { frame: frame.frameTreeNodeId, done });
+    frame.send("ask", { n, what: String(what), args });
+  });
+});
+
+// What the app's frameworks and markup tell of some elements. It runs among the page's own scripts, so nothing in the answer is trusted.
+ipcMain.handle("trace", async (e, name, places) => {
+  const frame = frameNamed(e, name);
+  if (!frame || !Array.isArray(places) || !places.every((p) => Array.isArray(p) && p.every(Number.isInteger))) return null;
+  const late = new Promise((ok) => setTimeout(ok, 4000, null));
+  return plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))})`).catch(() => null), late]));
+});
 
 const fromWeft = (e) => win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin;
 const box = (r) => {

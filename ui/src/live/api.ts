@@ -13,10 +13,15 @@ export type PageMessage =
   | { kind: "press"; name: string }
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
+  | { kind: "changed"; name: string }
+  | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
+  | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "links"; name: string; links: string[] }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
 
 export interface Rect { x: number; y: number; width: number; height: number }
+
+export interface Box extends Rect { id: number; round: string }
 
 export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
@@ -24,6 +29,8 @@ export interface WeftShell {
   chooseFolder(): Promise<string | null>;
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
+  ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
+  trace(name: string, places: number[][]): Promise<{ nodes: { up: number }[]; ask: number[] } | null>;
   platform: string;
 }
 

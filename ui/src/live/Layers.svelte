@@ -1,0 +1,77 @@
+<script lang="ts">
+  import type { Design, Layer } from "./design.svelte.ts";
+
+  let { design, onchoose }: { design: Design; onchoose: (id: number) => void } = $props();
+  let shut = $state<Record<number, boolean>>({});
+
+  const icons: Record<string, string> = { Text: "symbol-key", Heading: "symbol-key", Link: "link", Image: "file-media", Icon: "star-empty", Button: "inspect", List: "list-unordered", Field: "symbol-field", Form: "checklist" };
+  const kids = $derived.by(() => {
+    const m = new Map<number, Layer[]>();
+    for (const l of design.layers) m.set(l.up, [...(m.get(l.up) ?? []), l]);
+    return m;
+  });
+  // The chosen element and everything around it.
+  const line = $derived.by(() => {
+    const s = new Set<number>();
+    for (let l = design.layer; l; l = design.layers.find((x) => x.id === l!.up)) s.add(l.id);
+    return s;
+  });
+  interface Row { l: Layer; depth: number; times: number; kids: boolean; open: boolean }
+  const rows = $derived.by(() => {
+    const out: Row[] = [];
+    const add = (up: number, depth: number) => {
+      // What the same line of code makes several times is one row.
+      const groups = new Map<string, Layer[]>();
+      for (const l of kids.get(up) ?? []) {
+        const k = l.from.file && l.from.sure !== "unknown" ? `${l.from.file}:${l.from.line}:${l.from.col}` : `#${l.id}`;
+        groups.set(k, [...(groups.get(k) ?? []), l]);
+      }
+      for (const g of groups.values()) {
+        const l = g.find((x) => line.has(x.id)) ?? g[0];
+        const has = kids.has(l.id);
+        const open = has && (line.has(l.id) && l.id !== design.id || !(shut[l.id] ?? depth > 2));
+        out.push({ l, depth, times: g.length, kids: has, open });
+        if (open) add(l.id, depth + 1);
+      }
+    };
+    add(0, 0);
+    return out;
+  });
+
+  function key(e: KeyboardEvent, i: number) {
+    const r = rows[i];
+    const go = (n: number) => (document.querySelector(`[data-layer="${rows[n]?.l.id}"]`) as HTMLElement | null)?.focus();
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i - 1);
+    else if (e.key === "ArrowRight" && r.kids) shut[r.l.id] = false;
+    else if (e.key === "ArrowLeft" && r.open) shut[r.l.id] = true;
+    else if (e.key === "Enter" || e.key === " ") onchoose(r.l.id);
+    else return;
+    e.preventDefault();
+  }
+</script>
+
+<div role="tree" aria-label="Layers">
+  {#each rows as r, i (r.l.id)}
+    <div class="row" class:on={r.l.id === design.id} role="treeitem" aria-selected={r.l.id === design.id} aria-expanded={r.kids ? r.open : undefined} aria-level={r.depth + 1} data-layer={r.l.id} tabindex={r.l.id === design.id || (!design.id && !i) ? 0 : -1}
+      style:padding-left="{8 + r.depth * 12}px" title={r.l.text} onclick={() => onchoose(r.l.id)} onkeydown={(e) => key(e, i)}>
+      {#if r.kids}<button class="twist" tabindex="-1" aria-label={r.open ? "Close" : "Open"} onclick={(e) => { e.stopPropagation(); shut[r.l.id] = r.open; }}><i class="codicon codicon-chevron-{r.open ? 'down' : 'right'}"></i></button>{:else}<span class="twist"></span>{/if}
+      <i class="codicon codicon-{r.l.from.name ? 'symbol-class' : (icons[r.l.label] ?? 'symbol-namespace')}" class:part={!!r.l.from.name}></i>
+      <span class="name">{r.l.from.name || r.l.label}</span>
+      {#if r.times > 1}<small>used {r.times} times</small>{:else if !r.l.from.name && r.l.text}<small>{r.l.text}</small>{/if}
+    </div>
+  {/each}
+</div>
+
+<style>
+  .row { display: flex; align-items: center; gap: 5px; height: 22px; padding-right: 8px; cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: var(--sel); color: #fff; }
+  .twist { flex: none; display: grid; width: 16px; height: 22px; place-items: center; }
+  i { flex: none; font-size: 14px; color: var(--ink-3); }
+  .part { color: #ee9d28; }
+  .on i { color: #fff; }
+  .name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
+  .on small { color: inherit; }
+</style>

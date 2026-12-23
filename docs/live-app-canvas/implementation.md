@@ -282,6 +282,46 @@ If the source is not `exact`, weft never edits by itself.
 
 **Demo:** change corners on the page, see the class change in the file, in all three fixtures.
 
+#### State of 3.1 to 3.5
+
+Built, with tests of the core and of the whole window: choose an element, change it, see the file change, reset.
+
+**How often the source is right.** Every element of each page was compared with a copy of the project whose tags carry
+their own line number. "Exact" means weft writes by itself.
+
+| Project | Exact | Likely | Unknown | Exact but wrong |
+| --- | --- | --- | --- | --- |
+| Next.js with plain CSS (fixture harbor) | 40 | 0 | 0 | 0 |
+| Django (fixture fieldbook), signed in | 6 | 0 | 3 | 0 |
+| Plain HTML (fixture atlas) | 9 | 0 | 0 | 0 |
+| Next.js with Tailwind (starter) | 13 | 0 | 0 | 0 |
+| Vue (starter) | 71 | 5 | 1 | 0 |
+| Svelte (starter) | 236 | 0 | 3 | 0 |
+| React Router with Tailwind (starter, not used while building) | 14 | 2 | 2 | 0 |
+| React with Vite (starter, not used while building) | 47 | 1 | 2 | 0 |
+
+Small projects; a large one with many alike components will have fewer exact answers. Unknown are mostly tags that a
+library writes, and tags kept in data. No source maps are needed: weft reads the tags in the code and compares them
+with the page, and uses what a framework tells in development as a hint.
+
+How it behaves, where the plan left it open:
+
+- **A click uses the app.** Its name appears on what is under the pointer; a click on the name chooses it. Escape lets go.
+- **Where a change goes:** the place that decides the property now. The style attribute, a class of Tailwind, or the
+  rule in a style sheet or `<style>`. In a longer value such as `border: 1px solid #d5dfe2` only its part changes, and
+  a size in `rem` stays in `rem`. If nothing sets it yet, it becomes a Tailwind class, or a line in the rule of the
+  element's own class.
+- **A rule that also styles other things** is changed only after the person says so. weft counts them on the pages that
+  are on the canvas, not on others.
+- **Not by itself:** styles for only some widths or states written as classes (`md:`, `hover:`), classes put together in
+  code, the same rule in several files, sides that differ, and "only this" of several. weft shows the change on the page
+  and puts it into a message to the agent, which the person sends.
+- **Reset** takes back every change since the element was chosen, unless the file changed since.
+- If the app does not show a saved change within two seconds, weft loads the page again. If it still looks as before,
+  weft says so.
+- Checked in the window on Next.js with CSS, Next.js with Tailwind, and Vue. In the Django and plain HTML fixtures the
+  headings have no class or rule of their own, so there weft hands them to the agent.
+
 ### Step 4. Ship
 
 | # | Task | Size | Done when |

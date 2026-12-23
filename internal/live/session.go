@@ -34,6 +34,7 @@ type session struct {
 	routes   []string
 	procs    []*proc
 	threads  *agent.Manager
+	code     code
 }
 
 // Status of a process.

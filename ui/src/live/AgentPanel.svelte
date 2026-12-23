@@ -6,10 +6,10 @@
   import Says from "./Says.svelte";
   import ToolCard from "./ToolCard.svelte";
 
-  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onclose, onerror, onnote }: {
+  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onerror, onnote }: {
     agents: Agents; draft: Request; pages: string[]; marking: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
-    onreview: () => void; onsettings: () => void; onclose: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void;
+    onreview: () => void; onsettings: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void;
   } = $props();
 
   let menu = $state<"" | "new" | "list" | "more">("");
@@ -78,7 +78,6 @@
 <svelte:window onpointerdown={away} onkeydown={(e) => e.key === "Escape" && (menu = "")} />
 
 <aside class="agent" aria-label="Agent">
-  <div class="tabs"><h2>Agent</h2><button class="icon" aria-label="Hide the agent" title="Hide" onclick={onclose}><i class="codicon codicon-close"></i></button></div>
   {#if !agents.list.length && !agents.threads.length}
     <div class="none">
       <h3>Add your agent</h3>
@@ -176,9 +175,7 @@
 </aside>
 
 <style>
-  .agent { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border-left: 1px solid var(--line); }
-  .tabs { display: flex; align-items: center; justify-content: space-between; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
-  h2 { margin: 0; font-size: 11px; font-weight: 700; }
+  .agent { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
   .top { position: relative; display: flex; align-items: center; gap: 4px; height: 30px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }

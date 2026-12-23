@@ -5,6 +5,9 @@
   import { Agents, type Request } from "./agents.svelte.ts";
   import AgentPanel from "./AgentPanel.svelte";
   import AgentSettings from "./AgentSettings.svelte";
+  import DesignPanel from "./DesignPanel.svelte";
+  import { Design } from "./design.svelte.ts";
+  import Layers from "./Layers.svelte";
   import Review from "./Review.svelte";
   import RunCard from "./RunCard.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
@@ -41,6 +44,10 @@
   let altHeld = $state(false);
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
 
+  let side = $state<"agent" | "design">("agent"); // what the right column shows
+  const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
+  const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
+
   const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
   const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
 
@@ -50,7 +57,7 @@
   onMount(() => {
     core.shell?.onPage(fromPage);
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
-    core.shell?.onMark(() => { agentShown = true; marking = !marking; });
+    core.shell?.onMark(() => { openSide("agent"); marking = !marking; });
     agents.load().catch(fail);
     core.getState().then(take, fail);
   });
@@ -72,6 +79,10 @@
       proposed = null;
       reviewing = false;
       mark = null;
+      design.none();
+      design.frame = "";
+      design.layers = [];
+      side = "agent";
       draft = { text: "", images: [], about: null, files: [] };
       agents.show(project?.id ?? 0).catch(fail);
     }
@@ -155,6 +166,12 @@
         byHand = true;
         show(to);
       }
+      if (m.name === front) survey(m.name);
+    } else if (m.kind === "changed") {
+      if (m.name === front) survey(m.name, false);
+    } else if (m.kind === "hover") hover(m);
+    else if (m.kind === "boxes") {
+      if (m.name === design.frame && design.id) design.boxes = m.boxes;
     } else if (m.kind === "file") {
       model.forget(canvas, m.name);
     } else if (m.kind === "links") {
@@ -168,6 +185,64 @@
       if (m.zoom) cam = model.zoomAt(cam, Math.exp(-m.dy * 0.01), cam.x + (a.x + m.x) * cam.z, cam.y + (a.y + m.y) * cam.z);
       else cam = { ...cam, x: cam.x - m.dx, y: cam.y - m.dy };
     }
+  }
+
+  const surveying: Record<string, { timer: number; again: boolean }> = {};
+  /** Reads the layers of a page soon: several reasons at once are one. */
+  function survey(name: string, again = true) {
+    const s = surveying[name];
+    if (s) return void (s.again ||= again);
+    const mine = (surveying[name] = { again, timer: window.setTimeout(() => {
+      delete surveying[name];
+      if (name === front) design.survey(name, mine.again).catch(fail);
+    }, 250) });
+  }
+  const front = $derived((canvas.frames.find((f) => f.artboard === active) ?? canvas.frames[0])?.name ?? "");
+  $effect(() => {
+    if (front) survey(front);
+  });
+
+  // The name of what is under the pointer. It stays for a moment, so that the pointer can reach it.
+  let hoverTimer = 0;
+  let onTag = false;
+  function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
+    clearTimeout(hoverTimer);
+    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box } : null;
+    if (!design.over && next) design.over = next;
+    else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
+  }
+
+  async function pick(frame: string, id: number) {
+    onTag = false;
+    const a = place(frame);
+    if (a) active = a.id;
+    openSide("design");
+    await design.choose(frame, id);
+  }
+
+  function openSide(what: typeof side) {
+    side = what;
+    agentShown = true;
+  }
+
+  /** Puts a change that weft does not make by itself into the message to the agent. The person sends it. */
+  async function askForChange() {
+    const s = design.saving;
+    const l = design.layer;
+    if (s?.state !== "asks" || !l) return;
+    const n = design.same.length;
+    const what = l.from.name || l.label.toLowerCase();
+    const which = n < 2 ? `the ${what}` : design.scope === "all" ? `all ${n} of the ${what}` : `only one ${what}, number ${design.same.indexOf(design.id) + 1} of ${n}. The others must stay as they are`;
+    const text = `On ${shown(design.frame)}, change \`${s.want.property}\`${s.was ? ` from ${s.was}` : ""} to ${s.want.variable ? `the project's variable ${s.want.variable} (${s.want.value})` : s.want.value} for ${which}.${l.text ? ` Its text: "${l.text}".` : ""}`;
+    const a = place(design.frame);
+    if (draft.about?.element) draft.images.splice(0, 1);
+    mark = null;
+    draft.about = { page: a?.path ?? shown(design.frame), source: l.from.file ? `${l.from.file}:${l.from.line}` : undefined };
+    draft.text = draft.text.trim() ? `${draft.text.trimEnd()}\n${text}` : text;
+    design.drop();
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
   }
 
   // The camera glides to a place that was chosen, and follows the hand at once.
@@ -264,7 +339,7 @@
     if (draft.about?.element) draft.images.splice(0, 1);
     if (data) draft.images.unshift({ data, mime: "image/png" });
     draft.about = { page: a.path, address: shows && shows !== a.path ? shows : undefined, element: has?.element || `an area of ${Math.round(m.width)} by ${Math.round(m.height)} pixels at ${Math.round(m.x)}, ${Math.round(m.y)}`, source: source || undefined };
-    agentShown = true;
+    openSide("agent");
     await tick();
     agentPanel?.focus();
   }
@@ -285,7 +360,7 @@
         const { text: last } = await agents.output(p.id);
         text = `"${p.name}" does not start. The command \`${p.command}\`${p.dir ? ` in ${p.dir}` : ""} ended with code ${p.code}. The end of its output:\n\n\`\`\`\n${last.trim().slice(-4000)}\n\`\`\`\n\nFind out why and fix it. If the command itself is wrong, a${how}`;
       }
-      agentShown = true;
+      openSide("agent");
       await agents.send({ text, images: [], about: null, files: [] }, true);
     } catch (e) {
       fail(e);
@@ -294,11 +369,11 @@
 
   // Tools that reload the page by themselves keep what the person did there. For the others weft loads it again.
   const reloads = /\b(npm|pnpm|yarn|bun|bunx|npx|node|vite|next|nuxt|astro|deno|ng)\b/;
-  function refresh() {
+  function refresh(anyway = false) {
     const p = processes.find((x) => x.pages && x.address === canvas.origin);
-    if (p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+    if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
   }
-  agents.restored = refresh;
+  agents.restored = () => refresh();
   let workedOn = "";
   $effect(() => {
     const t = agents.thread;
@@ -338,7 +413,8 @@
   function key(e: KeyboardEvent) {
     if ((e.target as HTMLElement).closest("input, textarea, select, .term")) return;
     if (e.key === "Escape") {
-      marking = false;
+      if (marking) marking = false;
+      else design.none();
       return;
     }
     if (e.code === "Space" && !(e.target as HTMLElement).closest("button")) {
@@ -363,7 +439,7 @@
 <svelte:window onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 <div class="weft" class:alone={!agentShown}>
-  <header><h1>{project?.name ?? "weft"}</h1><button class="icon side" aria-label="Agent" title="Agent" aria-pressed={agentShown} onclick={() => (agentShown = !agentShown)}><i class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button></header>
+  <header><h1>{project?.name ?? "weft"}</h1><button class="icon side" aria-label="Agent" title="Agent and design" aria-pressed={agentShown} onclick={() => (agentShown = !agentShown)}><i class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button></header>
 
   <aside aria-label="Pages">
     <h2>Pages</h2>
@@ -377,6 +453,10 @@
     {#each canvas.more as p (p.path)}
       <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; show(model.addPage(canvas, p.address)); }}><i class="codicon codicon-add"></i><span>{p.path}</span></button>
     {/each}
+    {#if design.layers.length && design.frame === front}
+      <h2 class="next">Layers</h2>
+      <Layers {design} onchoose={(id) => pick(design.frame, id).catch(fail)} />
+    {/if}
     <h2 class="next">Projects</h2>
     {#if project}<div class="row on" title={project.folder}><i class="codicon codicon-folder-opened"></i><span>{project.name}</span></div>{/if}
     {#each recent as p (p.id)}
@@ -446,6 +526,24 @@
             <iframe name={f.name} src={f.src} title={a.title || a.path} class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation"></iframe>
           {/if}
         {/each}
+        {#if design.id && design.boxes.length && !marking && !altHeld}
+          {@const a = place(design.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
+              {#each design.boxes as b (b.id)}<div class="same" class:one={b.id === design.id} class:off={design.scope === "one" && b.id !== design.id} style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px" style:border-radius={b.round}></div>{/each}
+            </div>
+            {@const b = design.boxes.find((x) => x.id === design.id)}
+            {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
+          {/if}
+        {/if}
+        {#if design.over && design.over.id !== design.id && !marking && !altHeld}
+          {@const o = design.over}
+          {@const a = place(o.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
+            <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i class="codicon codicon-edit"></i></button>
+          {/if}
+        {/if}
         {#if mark}
           {@const a = place(mark.frame)}
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
@@ -460,10 +558,20 @@
     {/if}
   </main>
   {#if agentShown}
-    {#if project}
-      <AgentPanel bind:this={agentPanel} {agents} bind:draft pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
-        onplan={(list) => (proposed = list)} onreview={() => (reviewing = true)} onsettings={() => (settings = true)} onclose={() => (agentShown = false)} onerror={fail} onnote={(s) => (notice = s)} />
-    {:else}<aside class="rest" aria-label="Agent"><h2>Agent</h2><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></aside>{/if}
+    <div class="right">
+      <div class="tabs" role="tablist">
+        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} onclick={() => openSide(id)}>{name}</button>{/each}
+        <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => (agentShown = false)}><i class="codicon codicon-close"></i></button>
+      </div>
+      <!-- Both stay as they are while the other one is shown. -->
+      <div class="part" class:away={side !== "agent"}>
+        {#if project}
+          <AgentPanel bind:this={agentPanel} {agents} bind:draft pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
+            onplan={(list) => (proposed = list)} onreview={() => (reviewing = true)} onsettings={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />
+        {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
+      </div>
+      {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} onask={askForChange} onerror={fail} /></div>{/if}
+    </div>
   {/if}
 
   <footer>
@@ -478,8 +586,14 @@
   .weft { display: grid; height: 100%; grid: 35px minmax(0, 1fr) 22px / 216px minmax(0, 1fr) 304px; }
   .weft.alone { grid-template-columns: 216px minmax(0, 1fr) 0; }
   .side { position: absolute; right: 8px; }
-  .rest { border-right: 0; border-left: 1px solid var(--line); }
-  .rest .plain { margin: 8px 20px; }
+  .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .tabs { display: flex; align-items: center; gap: 16px; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  .tabs [role="tab"] { height: 35px; border-bottom: 1px solid transparent; margin-bottom: -1px; font-size: 12px; color: var(--ink-3); }
+  .tabs [aria-selected="true"] { color: var(--ink-hi); border-color: var(--blue); }
+  .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .part.away { display: none; }
+  .rest { padding: 16px 12px; }
+  .rest p { margin: 0; color: var(--ink-3); }
   header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { margin: 0; font-size: 12px; font-weight: 400; }
   aside { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
@@ -510,6 +624,13 @@
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 16px; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; pointer-events: none; }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); pointer-events: none; }
+  .clip { position: absolute; overflow: hidden; pointer-events: none; }
+  .same { position: absolute; border: calc(1px * var(--u)) solid color-mix(in srgb, var(--blue) 60%, transparent); }
+  .same.one { border: calc(2px * var(--u)) solid var(--blue); }
+  .same.off { border-color: transparent; }
+  .tag { position: absolute; display: flex; align-items: center; gap: 4px; height: 18px; margin-top: -18px; padding: 0 6px; background: var(--blue); color: #fff; font-size: 12px; white-space: nowrap; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tag i { font-size: 12px !important; }
+  .tag.fixed { pointer-events: none; }
   .over { position: absolute; inset: 0; z-index: 4; cursor: auto; }
   .calm { background: #1d2b3a; }
   .calm > i { color: #4daafc; }

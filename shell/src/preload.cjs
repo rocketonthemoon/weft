@@ -18,6 +18,8 @@ if (window === window.top) {
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
+      ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
+      trace: (name, places) => ipcRenderer.invoke("trace", name, places),
       platform: process.platform,
     });
   }
@@ -26,6 +28,16 @@ if (window === window.top) {
   const ready = () => say("ready", { title: document.title.slice(0, 300) });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });
   else ready();
+  const tools = editor(say);
+  ipcRenderer.on("ask", (_, { n, what, args }) => {
+    let value = null;
+    try {
+      if (Object.hasOwn(tools, what)) value = tools[what](...args);
+    } catch {
+      // the element is gone, or the page keeps something from us
+    }
+    say("answer", { n, value });
+  });
   // The pages that this one links to, also when the app writes its links later or changes them.
   let told = "";
   const links = () => {
@@ -40,7 +52,7 @@ if (window === window.top) {
   let soon = 0;
   addEventListener("DOMContentLoaded", () => {
     links();
-    new MutationObserver(() => { soon ||= setTimeout(() => { soon = 0; links(); }, 500); }).observe(document, { childList: true, subtree: true });
+    new MutationObserver(() => { soon ||= setTimeout(() => { soon = 0; links(); say("changed"); }, 500); }).observe(document, { childList: true, subtree: true });
   }, { once: true });
   // Real clicks and keys only: a script can't pretend to be the person.
   for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press"); }, { capture: true, passive: true });
@@ -79,4 +91,302 @@ function canScroll(e) {
     return true;
   }
   return false;
+}
+
+/** Selecting and styling elements of the page. Elements have numbers; the page itself is not changed, except while a style is tried. */
+function editor(say) {
+  const byNumber = new Map();
+  const numbers = new WeakMap();
+  let next = 1 + Math.floor(Math.random() * 2 ** 40); // a number of an earlier load must not mean something now
+  const number = (el) => {
+    if (!numbers.has(el)) {
+      numbers.set(el, next);
+      byNumber.set(next++, new WeakRef(el));
+    }
+    return numbers.get(el);
+  };
+  const element = (n) => byNumber.get(n)?.deref();
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  const place = (el) => {
+    const way = [];
+    for (let e = el; e.parentElement; e = e.parentElement) way.unshift([...e.parentElement.children].indexOf(e));
+    return way;
+  };
+  const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(" ").replace(/\s+/g, " ").trim();
+  // Text of its own, or in parts that flow with it, as in <h1><span>.
+  const words = (el) => !!own(el) || (!!el.textContent.trim() && [...el.children].every((c) => getComputedStyle(c).display.startsWith("inline") || getComputedStyle(c).display === "contents"));
+  const kinds = { a: "Link", button: "Button", img: "Image", picture: "Image", svg: "Icon", video: "Video", input: "Field", textarea: "Field", select: "Choice", label: "Label", form: "Form", ul: "List", ol: "List", li: "Item", table: "Table", tr: "Row", td: "Cell", th: "Cell", nav: "Navigation", header: "Header", footer: "Footer", main: "Main", section: "Section", article: "Article", aside: "Side", p: "Text", dialog: "Dialog", canvas: "Drawing", body: "Page" };
+  const label = (el) => kinds[el.localName] ?? (/^h[1-6]$/.test(el.localName) ? "Heading" : own(el) ? "Text" : "Box");
+
+  // What is under the pointer.
+  let over = 0;
+  const hover = (el) => {
+    const n = el && el !== document.documentElement && el !== document.body ? number(el) : 0;
+    if (n === over) return;
+    over = n;
+    say("hover", n ? { id: n, label: label(el), box: box(el) } : { id: 0 });
+  };
+  const outer = (el) => el?.closest?.("svg") ?? el;
+  addEventListener("pointermove", (e) => { if (e.isTrusted) hover(e.buttons ? null : outer(e.target)); }, { capture: true, passive: true });
+  document.addEventListener("pointerleave", () => hover(null), { passive: true });
+  addEventListener("scroll", () => hover(null), { capture: true, passive: true });
+
+  // Where the chosen elements are, for as long as some are chosen.
+  let chosen = [];
+  let told = "";
+  let running = false;
+  const follow = () => {
+    if (!chosen.length) return void (running = false);
+    const boxes = chosen.map((n) => {
+      const el = element(n);
+      return el?.isConnected ? { id: n, ...box(el), round: getComputedStyle(el).borderRadius } : null;
+    }).filter(Boolean);
+    const now = JSON.stringify(boxes);
+    if (now !== told) say("boxes", { boxes });
+    told = now;
+    requestAnimationFrame(follow);
+  };
+
+  // Styles that are tried. The page's own inline style comes back afterwards.
+  const tried = new Map(); // number -> property -> what was there
+  const restore = (n, property) => {
+    const was = tried.get(n);
+    const el = element(n);
+    for (const [p, [value, priority]] of [...(was ?? [])]) {
+      if (property && p !== property) continue;
+      el?.style.setProperty(p, value, priority);
+      was.delete(p);
+    }
+    if (el && !el.getAttribute("style")) el.removeAttribute("style");
+  };
+
+  return {
+    choose(list) {
+      chosen = list.slice(0, 500);
+      told = "";
+      if (!running) {
+        running = true;
+        requestAnimationFrame(follow);
+      }
+      return true;
+    },
+    show(n) {
+      const el = element(n);
+      const r = el?.getBoundingClientRect();
+      if (r && (r.bottom < 0 || r.top > innerHeight)) el.scrollIntoView({ block: "center" });
+      return true;
+    },
+    // Everything that can be seen on the page, in order.
+    layers() {
+      const out = [];
+      const walk = (el, up) => {
+        for (const c of el.children) {
+          if (out.length >= 500 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(c.localName)) continue;
+          const s = getComputedStyle(c);
+          if (s.display === "none") continue;
+          const n = number(c);
+          out.push({ id: n, up, label: label(c), text: own(c).slice(0, 60), place: place(c) });
+          if (c.localName !== "svg") walk(c, n);
+        }
+      };
+      if (document.body) walk(document.body, 0);
+      return out;
+    },
+    // The element that is now at a place where another was before the page loaded again.
+    at(way) {
+      let el = document.documentElement;
+      for (const i of way) el = el?.children[i];
+      return el ? number(el) : 0;
+    },
+    style(n, properties, alike) {
+      const el = element(n);
+      const s = getComputedStyle(el);
+      const out = { values: {}, rules: {}, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, layout: { display: s.display, text: words(el) } };
+      const same = new Set(alike.map(element));
+      for (const p of properties) {
+        out.values[p] = /colou?r$/.test(p) ? hex(value(s, p)) : value(s, p);
+        const rule = tried.get(n)?.has(p) ? null : decides(el, p);
+        out.rules[p] = rule && { inline: rule.inline, selector: rule.selector, media: rule.media, declared: rule.declared, others: rule.inline ? 0 : [...document.querySelectorAll(rule.selector)].filter((x) => !same.has(x)).length };
+      }
+      return out;
+    },
+    // On another page: how many elements a rule styles that are not of the same kind as the chosen one.
+    count(selector, tag, className) {
+      return [...document.querySelectorAll(selector)].filter((x) => x.localName !== tag || x.className !== className).length;
+    },
+    kind(n) {
+      const el = element(n);
+      return { tag: el.localName, className: String(el.className), label: label(el), text: own(el).slice(0, 60), place: place(el) };
+    },
+    try(list, property, v) {
+      for (const n of list) {
+        const el = element(n);
+        if (!el?.style) continue;
+        if (v === null) {
+          restore(n, property);
+          continue;
+        }
+        if (!tried.has(n)) tried.set(n, new Map());
+        if (!tried.get(n).has(property)) tried.get(n).set(property, [el.style.getPropertyValue(property), el.style.getPropertyPriority(property)]);
+        el.style.setProperty(property, v, "important");
+      }
+      return true;
+    },
+    // Takes a tried style away, if the page now looks the same without it. null: the element is gone.
+    settle(list, property) {
+      const el = element(list[0]);
+      if (!el?.isConnected) return null;
+      const v = el.style.getPropertyValue(property);
+      const want = value(getComputedStyle(el), property);
+      // With a transition the old value would still be there for a moment.
+      const still = [el.style.getPropertyValue("transition"), el.style.getPropertyPriority("transition")];
+      el.style.setProperty("transition", "none", "important");
+      this.try(list, property, null);
+      const same = value(getComputedStyle(el), property) === want;
+      if (!same) this.try(list, property, v);
+      getComputedStyle(el).opacity;
+      el.style.setProperty("transition", ...still);
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+      return same;
+    },
+    // The colours that the project gives a name.
+    colours() {
+      const root = getComputedStyle(document.documentElement);
+      const found = new Map();
+      const read = (list) => {
+        for (const r of list) {
+          if (r.style && /^(:root|html|body|:host|\s|,)+$/.test(r.selectorText ?? "-")) {
+            for (const p of r.style) if (p.startsWith("--") && !p.startsWith("--tw-")) {
+              const v = root.getPropertyValue(p).trim();
+              if (v && CSS.supports("color", v)) found.set(p, hex(v));
+            }
+          }
+          if (r.cssRules && !(r instanceof CSSMediaRule)) read(r.cssRules);
+        }
+      };
+      for (const s of sheets()) read(s);
+      return [...found].slice(0, 80).map(([name, v]) => ({ name, value: v }));
+    },
+  };
+
+  function value(s, p) {
+    const sides = (a, b = "") => ["top", "right", "bottom", "left"].map((x) => `${a}-${x}${b}`);
+    const parts = {
+      "border-radius": ["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
+      "border-width": sides("border", "-width"), "border-color": sides("border", "-color"), "border-style": sides("border", "-style"), padding: sides("padding"), gap: ["row-gap", "column-gap"],
+    }[p] ?? [p];
+    const all = parts.map((x) => s.getPropertyValue(x));
+    return all.every((v) => v === all[0]) ? all[0] : "mixed";
+  }
+
+  function sheets() {
+    const out = [];
+    for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+      try {
+        if (!s.disabled && (!s.media.mediaText || matchMedia(s.media.mediaText).matches)) out.push(s.cssRules);
+      } catch {
+        // a sheet of another site
+      }
+    }
+    return out;
+  }
+
+  /** The rule that decides a property of an element now. */
+  function decides(el, property) {
+    const spelled = { "border-radius": ["border-top-left-radius"], "border-width": ["border-top-width", "border"], "border-color": ["border-top-color", "border"], "border-style": ["border-top-style", "border"], padding: ["padding-top", "padding-left"], gap: ["row-gap", "column-gap", "grid-gap"], "background-color": ["background"], "font-size": ["font"], "font-weight": ["font"] }[property] ?? [];
+    const of = (style) => {
+      for (const p of [property, ...spelled]) {
+        const v = style.getPropertyValue(p);
+        if (v) return [v, style.getPropertyPriority(p) === "important" ? 1 : 0];
+      }
+      return null;
+    };
+    let best = null;
+    const layers = [];
+    const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; };
+    let order = 0;
+    const layer = (name) => { if (!layers.includes(name)) layers.push(name); return layers.indexOf(name); };
+    const read = (list, up, media, inLayer) => {
+      for (const r of list) {
+        if (r instanceof CSSStyleRule || (up && r.constructor.name === "CSSNestedDeclarations")) {
+          const selector = r instanceof CSSStyleRule ? nest(up, r.selectorText) : up;
+          let mine = -1;
+          for (const s of split(selector)) {
+            try {
+              if (el.matches(s)) mine = Math.max(mine, weight(s));
+            } catch {
+              // ::before and the like
+            }
+          }
+          const got = mine >= 0 && of(r.style);
+          if (got) {
+            // Layers count from the first to the last, and everything outside of them wins. With !important it is the other way round.
+            const l = inLayer === null ? 1e6 : layer(inLayer);
+            const rank = [got[1], got[1] ? -l : l, mine, order++];
+            if (!best || better(rank, best.rank)) best = { rank, inline: false, selector, media, declared: got[0] };
+          }
+          if (r.cssRules?.length) read(r.cssRules, selector, media, inLayer);
+        } else if (r instanceof CSSLayerStatementRule) r.nameList.forEach((n) => layer(inLayer ? `${inLayer}.${n}` : n));
+        else if (r instanceof CSSLayerBlockRule) {
+          const n = inLayer ? `${inLayer}.${r.name}` : r.name || `(${order++})`;
+          layer(n);
+          read(r.cssRules, up, media, n);
+        } else if (r instanceof CSSMediaRule) {
+          if (matchMedia(r.conditionText).matches) read(r.cssRules, up, [...media, r.conditionText], inLayer);
+        } else if (r instanceof CSSSupportsRule) read(r.cssRules, up, [...media, r.conditionText], inLayer);
+        else if (r instanceof CSSContainerRule) read(r.cssRules, up, [...media, r.conditionText], inLayer);
+        else if (r instanceof CSSImportRule && r.styleSheet) {
+          try {
+            read(r.styleSheet.cssRules, up, media, r.layerName || inLayer);
+          } catch {
+            // a sheet of another site
+          }
+        }
+      }
+    };
+    for (const s of sheets()) read(s, "", [], null);
+    const inline = el.style && of(el.style);
+    if (inline && (inline[1] || !best?.rank[0])) return { inline: true, selector: "", media: [], declared: inline[0] };
+    return best;
+  }
+
+  function split(selector) {
+    const out = [""];
+    let deep = 0;
+    for (const c of selector) {
+      if (c === "(" || c === "[") deep++;
+      else if (c === ")" || c === "]") deep--;
+      if (c === "," && !deep) out.push("");
+      else out[out.length - 1] += c;
+    }
+    return out.map((s) => s.trim());
+  }
+
+  function nest(up, own) {
+    if (!up) return own;
+    return split(up).flatMap((u) => split(own).map((o) => (o.includes("&") ? o.replaceAll("&", u) : `${u} ${o}`))).join(", ");
+  }
+
+  function weight(selector) {
+    let ids = 0, classes = 0, tags = 0;
+    const s = selector.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, "").replace(/\\./g, "x").replace(/:(?:is|not|has)\(/g, "(").replace(/\[[^\]]*\]/g, () => { classes++; return ""; });
+    ids += (s.match(/#[\w-]+/g) ?? []).length;
+    classes += (s.match(/\.[\w-]+|(?<!:):(?!:)[\w-]+/g) ?? []).length;
+    tags += (s.match(/(?:^|[\s>+~(,])[a-zA-Z][\w-]*|::[\w-]+/g) ?? []).length;
+    return ids * 1e6 + classes * 1e3 + tags;
+  }
+
+  function hex(colour) {
+    hex.pen ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+    hex.pen.clearRect(0, 0, 1, 1);
+    hex.pen.fillStyle = "#000";
+    hex.pen.fillStyle = colour;
+    hex.pen.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = hex.pen.getImageData(0, 0, 1, 1).data;
+    if (!a) return "transparent";
+    return `#${[r, g, b, ...(a < 255 ? [a] : [])].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  }
 }
