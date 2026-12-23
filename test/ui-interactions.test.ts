@@ -2885,6 +2885,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.notEqual(whoColor, "rgb(63, 68, 78)", "agent author name keeps accent fallback even when --who is unset");
     await ui.evalJs(`document.querySelector('#comments-panel [data-open-cmt="' + ${JSON.stringify(cmt.id)} + '"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`);
     await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden && activeThreadId === ${JSON.stringify(cmt.id)}`), "Enter opens comment thread from keyboard-focused row");
+    assert.equal(await ui.evalJs("editingId"), null, "Enter on a comment row does not also start editing its layer");
     await ui.evalJs(`weft.closeCommentThread(); true`);
 
     await fetch(`${B}/api/nodes/${delId}`, { method: "DELETE" });
@@ -2898,6 +2899,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const bottomBox = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Bottom Pin" style="position:absolute;left:20px;top:920px;width:90px;height:30px">bot</div>` });
     const botId = bottomBox.created[0].id;
     const botCmt = await (await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: botId, text: "Bottom note\nline2\nline3" }) })).json();
+    // Comments reach the page in their own SSE message, after the state that synced() checks.
+    await waitFor(() => ui.evalJs(`comments.some((c) => c.id === ${JSON.stringify(botCmt.id)})`), "bottom comment reaches the UI");
     await ui.evalJs(`weft.openCommentThread(${JSON.stringify(botCmt.id)}); true`);
     await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden`), "bottom comment thread open");
     const clipped = await ui.evalJs(`(() => {

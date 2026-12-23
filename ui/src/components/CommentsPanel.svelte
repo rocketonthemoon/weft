@@ -59,6 +59,7 @@
     if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
+      e.stopPropagation(); // or the editor's Enter shortcut also starts editing the layer this just selected
       weft.openCommentThread(id);
     }
   }
