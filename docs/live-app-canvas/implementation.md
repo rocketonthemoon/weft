@@ -1,0 +1,260 @@
+# Live app canvas: implementation plan
+
+How we build what [plan.md](plan.md) describes. Branch: `experiment/live-app-canvas`. Nothing here is built yet.
+
+Rules for the whole experiment:
+
+- `main` is not touched. The current weft keeps working on this branch until step 6.
+- Each task is one commit or a few, with its tests. `go vet`, `go test -race`, lint, typecheck, build and the
+  browser tests stay green after every task.
+- Each step ends with a demo and a decision to go on, change or stop.
+- Items marked **Try first** are unproven. They come first in their step, and their result is written down here.
+
+## 1. Shape
+
+```
+shell/            Electron: window, menus, frame rules, page helper, starts and stops the core
+cmd/weft          the Go core, as today, with a new -live mode
+internal/live     HTTP and WebSocket routes for live projects
+internal/runplan  what to run, where it was found, what was approved
+internal/term     terminals and processes
+internal/agent    agent link over ACP
+internal/project  files, search, watching for changes
+internal/gitcli   the person's own git
+internal/pages    finds the pages of an app
+internal/source   finds the code behind an element
+internal/restore  snapshots for undo
+ui/src/live       the new interface (Svelte), in VS Code's design language
+```
+
+The new interface is separate from the current editor (`ui/src/editor`), which is built around weft's own
+documents. We copy the camera maths from `view.ts` and reuse the comments model later. We do not try to turn
+the old editor into the new one.
+
+### Libraries
+
+| For | Choice | Licence | Note |
+| --- | --- | --- | --- |
+| Shell | `electron`, `electron-builder`, `electron-updater` | MIT | |
+| Agent protocol | `github.com/coder/acp-go-sdk` | Apache 2.0 | Version 0.x, so it sits behind our own interface |
+| Terminals in Go | `github.com/aymanbagabas/go-pty` | MIT | One library for Mac, Linux and Windows |
+| Terminal view | `@xterm/xterm` | MIT | |
+| Code and diff view | `monaco-editor` | MIT | VS Code's own editor. Loaded only when a file opens |
+| WebSocket | `github.com/coder/websocket` | already used | |
+| Icons | `@vscode/codicons` | CC BY 4.0 | Needs a credit in the app and the README |
+
+## 2. Decisions that everything depends on
+
+### 2.1 How pages load
+
+The interface is served by the Go core at `http://localhost:<port>`. Pages load in ordinary iframes from the
+address the app printed.
+
+Why not a custom `weft://` address: the browser would then treat the app as a third party inside weft and hold
+back its sign-in cookies. Two `localhost` addresses with different ports count as the same site.
+
+What follows from that:
+
+- Cookies are shared between ports on `localhost`, so weft sets none. It uses a secret per launch (2.4).
+- weft's own page sends `Origin-Agent-Cluster: ?1`, to ask Chromium to keep it in its own process.
+- An app on another name (`127.0.0.1`, `app.test`) counts as another site. **Try first:** open weft under the
+  matching name. Otherwise that project uses the fallback in 2.5.
+
+### 2.2 The page helper
+
+It has to run before the app's own code, in every page, without changing the project or being visible to it.
+
+- **Try first, option A:** `webContents.debugger` with `Page.addScriptToEvaluateOnNewDocument` in a separate
+  script world, and `Runtime.addBinding` to answer. Risk: it may clash with open developer tools.
+- **Option B:** a preload script that also runs in frames (`nodeIntegrationInSubFrames`, sandbox on). Risk:
+  Electron marks this option as experimental.
+
+Choose by test: runs at document start, survives reload and navigation, works with developer tools open.
+Framework data (React, Vue, Svelte) sits on the page's own objects, so a second, tiny script reads it in the
+page's world and returns plain text only.
+
+Messages from helper to weft:
+
+| Message | Contents |
+| --- | --- |
+| `hover`, `pick` | element box, tag, short text, class names, path, source hint |
+| `navigate` | from address, to address, how (link, script, form) |
+| `ready`, `error` | address, title, size, first error |
+
+Messages from weft to helper: `highlight`, `style` (temporary), `clearStyle`, `describe` (elements inside a box).
+
+Every message is treated as untrusted: known type, size limit, plain values, and it must come from a frame of an
+approved address. A helper message can never run a command, write a file or approve anything.
+
+### 2.3 Click, tag, drag
+
+- A **click** goes to the app untouched. A navigation in one artboard is stopped and the canvas moves to the
+  artboard of the target page. An unknown page gets a new artboard.
+- The **tag** is drawn by weft, above the frame, from the `hover` box.
+- A **drag** that starts on normal page content and moves more than 8 px becomes a selection. It belongs to the app
+  when it starts on an input, a slider, a canvas, selected text or something draggable. Holding Alt always selects.
+- The picture comes from `webContents.capturePage(rect)`: exactly the pixels on screen.
+
+### 2.4 Keeping the app away from weft
+
+The app is other people's code. It runs next to something that can run commands.
+
+| Danger | Rule | Test |
+| --- | --- | --- |
+| The app calls weft's API | Exact origin check, plus a secret per launch on every request and socket. No "any localhost" | A fixture page tries every route and gets 403 |
+| A GET from another site starts work | Routes that do work are POST. Fixes the export gap in `internal/httpapi/csrf.go` | Request test |
+| `OriginAllowed` compares names and ignores ports | Live routes compare the whole origin | Unit test |
+| The app reaches Node.js or Electron | No Node.js in any page, isolation and sandbox on, main process checks who sends each message | Fixture looks for `require`, `process`, `ipcRenderer` |
+| Loosened frame headers leak out | `X-Frame-Options` and `frame-ancestors` are removed only for frames of the open project's approved address | Another address keeps its headers |
+| The app moves the whole window | Top-level navigation is blocked, new windows go through one handler | Fixture tries both |
+| A project runs something by itself | Nothing runs before approval. A changed command asks again | Run plan tests |
+| Page text gives the agent orders | Page content is sent marked as content, and approvals always show the real command | Fixture page with such text |
+
+The full Electron security checklist is a test list for step 1.
+
+### 2.5 Nothing is switched off
+
+No iframe `sandbox`. Forms, pop-ups, storage, sockets, downloads and file pickers work. Camera, location and
+similar ask first. Sign-in pages that refuse frames open in a normal window with the same session.
+
+Fallback when an app does not work in a frame at all: that page opens as one full-size view
+(`WebContentsView`) with the helper, without the zooming canvas.
+
+## 3. Data
+
+**Run plan**, kept per project in weft's settings folder, not in the project:
+
+```json
+{
+  "project": "/home/me/code/harbor",
+  "processes": [
+    { "id": "api", "name": "API", "command": "go run ./cmd/api", "cwd": ".",
+      "foundIn": "Makefile", "ready": { "port": 8080 } },
+    { "id": "web", "name": "Web app", "command": "pnpm dev", "cwd": "web", "after": ["api"],
+      "foundIn": "web/package.json", "ready": { "urlFromOutput": true }, "shows": "pages" }
+  ],
+  "approved": { "by": "person", "commandHash": "sha256:..." }
+}
+```
+
+**Page**: route, example address, title, where it was found, size, last picture.
+
+**Source hint**: file, line, how sure (`exact`, `likely`, `unknown`), how it was found, number of uses.
+
+**Edit**: element, property, old and new value, scope (`all`, `one`), state (`page`, `saving`, `saved`, `failed`).
+
+One WebSocket at `/live/ws` carries events (process output, page found, file changed, agent update, edit state).
+Actions are POST requests under `/live/`.
+
+## 4. Steps
+
+Size: S is small, M is medium, L is large.
+
+### Step 1. Prove it
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 1.1 | Three fixture projects in `test/fixtures/apps`: Next.js with a Go API, Django, a static site. Plus one page that checks forms, storage, cookies, sockets, pop-ups, downloads, and one hostile page | M | Each starts by hand from its README |
+| 1.2 | `shell/`: one window, starts the Go core, passes it a secret, stops it on quit or crash | M | No process is left behind on Mac, Windows and Linux |
+| 1.3 | **Try first:** frames from another port with sign-in, live reload, zoom; option A or B of 2.2 | M | Result written in this file, one option chosen |
+| 1.4 | **Try first:** ten live pages on the canvas | S | Panning stays smooth on a normal laptop; the limit is written down |
+| 1.5 | `internal/live`: routes, socket, origin and secret checks | M | Hostile page test passes |
+| 1.6 | `internal/term`: start, output, resize, stop the whole process tree; terminal panel | L | A command that starts children leaves none behind, on all three systems |
+| 1.7 | `internal/runplan`: read the project, ready check, save, ask again when changed. The first version uses rules per file type; the agent takes over in step 2 | M | All three fixtures get the right plan with nothing written by hand |
+| 1.8 | `internal/pages`: file routes, framework route lists, following links (same address, GET only, never sign-out links) | M | All pages of the three fixtures are found, `[id]` pages with a real example |
+| 1.9 | `ui/src/live`: window frame, canvas tab, artboards, labels, moving on links, Pages view, Run view, Welcome | L | Matches the screens; keyboard works |
+| 1.10 | Frame headers, windows, downloads and permissions in the shell | M | The checks page gives the same result on the canvas as in its own window |
+
+**Demo:** open each fixture, approve, see all pages live, click a link and land on the other artboard.
+**Stop if:** 1.3 fails for two of the three fixtures and the fallback in 2.5 is not good enough.
+
+### Step 2. Ask
+
+The agent panel works like Zed's.
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 2.1 | `internal/agent`: start an agent, sessions, prompts with pictures, updates, cancel, permission requests, file and terminal requests | L | Runs against a scripted fake agent in tests, and against Claude Code by hand |
+| 2.2 | File requests stay inside the project folder, links included | S | Tests with `..`, links and absolute paths |
+| 2.3 | Thread view: request cards that can be edited and sent again, plain answers, tool calls inline, edit cards with a small diff, command cards with output | L | Replays a recorded session exactly |
+| 2.4 | Approval in the card: Allow, Always allow, Reject. Rules are kept per project | M | A rejected call never runs. "Always" covers that command only |
+| 2.5 | Message editor: `@` for files, pages, selection and pictures; `/` commands from the agent; mode and model from the agent; queue; stop | L | Keyboard only, from start to end |
+| 2.6 | Drag on the canvas adds the picture, page, element and source hint | M | The agent receives all four |
+| 2.7 | `internal/restore`: snapshot before each turn in a private git folder that uses the project as work tree, so the person's own git is not touched | M | Undo returns every file the turn changed and nothing else, also with uncommitted work present |
+| 2.8 | Edits bar and Review Changes: keep or reject per change, per file, or all | L | Rejecting one change leaves the others intact |
+| 2.9 | Threads: several at once, list, history, follow the agent | M | Two threads run side by side |
+| 2.10 | The agent proposes the run plan and fixes a failed start | M | Works for a project the rules in 1.7 do not know |
+
+What the agent offers decides what we show: resuming old threads, modes, models and usage differ per agent.
+Missing ones are hidden, not shown disabled.
+
+**Demo:** drag over a trip row, ask for the platform, watch two files change, reject one change, undo the turn.
+
+### Step 3. Edit
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 3.1 | **Try first:** `internal/source`: what React, Vue and Svelte tell us in development, CSS source maps, then search by text and class | L | A table here with how often it is right, per fixture |
+| 3.2 | Tags, selection, Layers view | M | Follows the page while it scrolls and reloads |
+| 3.3 | Design view with temporary styles | M | Every control shows its result at once |
+| 3.4 | Saving to code: Tailwind classes, CSS rules, inline styles, theme variables. Anything else goes to the agent as a request the person sees | L | Only the intended lines change; formatting stays |
+| 3.5 | "All" or "only this", in plain words | M | Right for a component used three times |
+| 3.6 | Files view, code tabs with Monaco, saving, changes made outside weft | L | No edit is lost when a file changes on disk |
+
+If the source is not `exact`, weft never edits by itself.
+
+**Demo:** change corners on the page, see the class change in the file, in all three fixtures.
+
+### Step 4. Ship
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 4.1 | `internal/gitcli`: status, diff, commit, branch, push, using the installed git | M | Hooks, signing and sign-in behave as in a terminal |
+| 4.2 | Source Control view and diff tabs | L | Works with partly staged files made elsewhere |
+| 4.3 | Suggested commit message, written by the agent, always editable | S | |
+| 4.4 | Pull request through GitHub's `gh` if installed, otherwise open the web page | M | Also right when `gh` is missing or signed out |
+
+Never without a click: commit, push, pull request. Never at all: force push, discarding work without a snapshot.
+
+### Step 5. Finish the side views
+
+Search, Images, Comments and Settings; crash and restart states for processes; notifications when the agent
+waits; updates and signing for the installers.
+
+### Step 6. Clean up
+
+1. Export for old weft projects, tested on real ones.
+2. Remove in this order, one commit each: Vector Store, Design System, export of design files, the MCP server and
+   `cmd/weft-stdio`, the old editor, the Wails shell and `desktop/`.
+3. New README, new release workflow for Electron, licences and credits.
+4. Decide about merging into `main`.
+
+Step 6 deletes working features. It starts only after a clear yes, with the list confirmed line by line.
+
+## 5. Tests and CI
+
+- **Go:** unit tests per package, with `-race`, as now. The fake agent and fake processes are small Go programs.
+- **Electron:** started with a debugging port and driven by the test helpers we already have, on Linux with `xvfb`.
+- **Systems:** terminals, process stop and start-up also run on Mac and Windows from step 1, because that is where they break.
+- **Security:** the hostile page runs in every CI run.
+- **Speed:** a budget for start-up, pan with ten pages, and memory, measured in 1.4 and checked each step.
+
+CI today has no Electron job. It is added in 1.2. The Wails jobs stay until step 6.
+
+## 6. Order and dependencies
+
+```
+1.1 -> 1.3, 1.4 -> decision -> 1.5 .. 1.10 -> demo 1
+demo 1 -> 2.1 -> 2.3 .. 2.6 -> demo 2
+          2.7 -> 2.8
+demo 2 -> 3.1 -> decision -> 3.2 .. 3.6 -> demo 3 -> 4 -> 5 -> 6
+```
+
+2.7 (undo) must work before any agent edits a real project.
+
+## 7. Questions for you
+
+1. Claude Code as the first agent? It is what the design shows.
+2. Work directly in the project folder, on a new branch? The other way is a separate copy, which needs its own
+   running app.
+3. May the browser and Docker versions of weft stop at step 6? Live projects need the desktop app.
