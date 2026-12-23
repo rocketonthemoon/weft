@@ -121,7 +121,7 @@
 
 <style>
   .is-card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
     overflow: hidden; display: flex; flex-direction: column; transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
   .is-card:hover { border-color: var(--line-3); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
@@ -131,9 +131,9 @@
   .is-svg { position: relative; z-index: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .is-svg :global(svg) { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }
   .is-empty {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
     padding: 36px 24px; text-align: center; display: flex; flex-direction: column; gap: 6px;
   }
   .is-empty strong { font-size: 14px; color: var(--ink); }
-  .is-empty span { font-size: 12.5px; color: var(--muted); }
+  .is-empty span { font-size: 13px; color: var(--muted); }
 </style>

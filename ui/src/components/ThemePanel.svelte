@@ -488,7 +488,7 @@
   }
   .theme-dd-select select {
     width: 100%;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text);
   }
 </style>
