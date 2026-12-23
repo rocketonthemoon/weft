@@ -348,20 +348,31 @@
     }, { once: true });
   }
 
+  let closeUp = $state(false);
   const frames = (n: number) => new Promise<void>((ok) => { const next = () => (n-- ? requestAnimationFrame(next) : ok()); next(); });
 
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard) {
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
     const has = await core.shell?.describe(m.frame, area);
     mark = null;
+    // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
+    // picture the area is really shown larger, with the whole window as its room.
+    const was = cam;
+    const z = Math.min(1, innerWidth / m.width, innerHeight / m.height);
+    if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
+      gliding = false;
+      closeUp = true;
+      cam = { z, x: -(a.x + m.x) * z, y: -(a.y + m.y) * z };
+    }
+    await tick();
     const r = view.getBoundingClientRect();
     const [x, y] = [r.left + cam.x + (a.x + m.x) * cam.z, r.top + cam.y + (a.y + m.y) * cam.z];
     const box = { x: Math.max(x, r.left), y: Math.max(y, r.top), width: 0, height: 0 };
     box.width = Math.min(x + m.width * cam.z, r.right) - box.x;
     box.height = Math.min(y + m.height * cam.z, r.bottom) - box.y;
-    await tick();
     await frames(3); // until the window shows it, without the outline
-    const data = await core.shell?.capture(box, 1 / (cam.z * devicePixelRatio)); // as large as the page really is
+    if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
+    const data = await core.shell?.capture(box).finally(() => ([cam, closeUp] = [was, false]));
     mark = m;
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
     let source = has?.file ?? "";
@@ -527,7 +538,7 @@
     {#if notice}<p class="problem calm" role="status"><i class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i class="codicon codicon-close"></i></button></p>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="view" class:grab={spaceHeld} class:panning bind:this={view} onwheel={wheel} onpointerdown={pan}>
+    <div class="view" class:closeUp class:grab={spaceHeld} class:panning bind:this={view} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed)}
         <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => (proposed = null) : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) proposed = null; }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
@@ -670,6 +681,8 @@
   .problem > i { color: var(--red); }
   .problem .icon { margin-left: auto; }
   .view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
+  .view.closeUp { position: fixed; inset: 0; z-index: 50; }
+  .view.closeUp > :global(:not(.world)) { visibility: hidden; }
   .view.grab { cursor: grab; }
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 16px; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; pointer-events: none; }

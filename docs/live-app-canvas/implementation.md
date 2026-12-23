@@ -265,7 +265,7 @@ How it behaves, where the plan left it open:
 - Without git on the computer no agent starts, because weft could then not undo its work.
 - A file that changed after the turn is left alone when the turn is undone, and weft says which.
 - Pages without their own live reload (plain files, Django, Go) are loaded again when a turn ends or is taken back.
-- The picture is as large as the page really is, up to 1600 pixels wide, also when the canvas shows the page small.
+- A page shown small has blurred text. For the moment of the picture its marked area fills the window, so the agent can read it.
 
 ### Step 3. Edit
 

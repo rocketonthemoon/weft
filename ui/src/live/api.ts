@@ -27,7 +27,7 @@ export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
-  capture(rect: Rect, scale?: number): Promise<string | null>;
+  capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
   trace(name: string, places: number[][]): Promise<{ nodes: { up: number }[]; ask: number[] } | null>;

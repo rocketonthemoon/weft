@@ -16,7 +16,7 @@ if (window === window.top) {
         ipcRenderer.on("mark", () => fn());
       },
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
-      capture: (rect, scale) => ipcRenderer.invoke("capture", rect, scale),
+      capture: (rect) => ipcRenderer.invoke("capture", rect),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       trace: (name, places) => ipcRenderer.invoke("trace", name, places),

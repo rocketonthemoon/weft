@@ -182,24 +182,11 @@ const box = (r) => {
   return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
 };
 
-// A picture of a part of the window. With a scale it is drawn again larger, so that a page that is shown small can be read.
-ipcMain.handle("capture", async (e, rect, scale) => {
+// A picture of a part of the window.
+ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);
   if (!fromWeft(e) || !r) return null;
-  const wc = win.webContents;
-  const larger = Math.min(Number(scale) || 1, 4, 1600 / r.width);
-  if (larger > 1.05 && !wc.debugger.isAttached()) {
-    try {
-      wc.debugger.attach();
-      const { data } = await wc.debugger.sendCommand("Page.captureScreenshot", { format: "png", clip: { ...r, scale: larger } });
-      return data;
-    } catch {
-      // the picture as it is on the screen then
-    } finally {
-      try { wc.debugger.detach(); } catch { /* the window is gone */ }
-    }
-  }
-  let image = await wc.capturePage(r);
+  let image = await win.webContents.capturePage(r);
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });
