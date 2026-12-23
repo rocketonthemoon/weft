@@ -1,0 +1,9 @@
+<sc-if value="{{ zoomed }}" hint-placeholder-val="{{ false }}">
+<div class="dk v-widget p4-dock" style="{{ dkS }}">
+<button type="button" class="v-ic p4-all" onClick="{{ fit }}">[[multiple-windows]]All pages</button>
+<sc-if value="{{ p4tip }}" hint-placeholder-val="{{ false }}">
+<div class="p4-tip" role="note" aria-label="How the page works">
+<span class="p4-way">[[cursor]]Click to use the app</span>
+<span class="p4-way">[[edit]]Click a tag to edit</span>
+<span class="p4-way">[[device-camera]]Drag to ask</span>
+<button type="button" class="v-ic p4-x" onClick="{{ p4hide }}" aria-label="Hide this tip" title="Hide this tip">[[close]]</button></div></sc-if></div></sc-if>

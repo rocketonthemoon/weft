@@ -1,6 +1,6 @@
 # Live app canvas: plan
 
-Status: design and plan only. Nothing here is built yet. How to build it: [implementation.md](implementation.md). All work happens on the branch
+Status: design and plan only. Nothing here is built yet. How to build it: [implementation.md](implementation.md). How it looks: [design](design). All work happens on the branch
 `experiment/live-app-canvas`; `main` is not touched until the experiment is approved.
 
 ## The idea
