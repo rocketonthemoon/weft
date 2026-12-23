@@ -80,6 +80,7 @@ func run(uiDir, stateDir string, stdin io.Reader, stdout io.Writer) error {
 		_ = ln.Close()
 		return err
 	}
+	defer handler.Close() // stops what runs
 	srv := &http.Server{Handler: handler}
 	httpapi.ConfigureServer(srv)
 	done := make(chan error, 1)

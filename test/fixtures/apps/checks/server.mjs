@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
 
-const port = Number(process.env.PORT ?? 4300);
+const port = Number(process.argv[2] ?? process.env.PORT ?? 4300);
 const page = (title, body, script) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
 <style>body{font:16px/1.5 system-ui;margin:40px}</style><nav><a href="/">Checks</a> <a href="/second">Second</a> <a id="away" href="http://127.0.0.1:${server.address().port}/second">Away</a></nav>
 <h1>${title}</h1>${body}<ul id="list"></ul><script type="module">

@@ -179,7 +179,7 @@ Size: S is small, M is medium, L is large.
 | 1.6 | `internal/term`: start, output, resize, stop the whole process tree; terminal panel | L | A command that starts children leaves none behind, on all three systems |
 | 1.6a | `internal/store`: open, numbered table changes, backup before each change, projects and run plans | M | An old file upgrades; a crash during a write loses nothing already saved; two windows do not block each other |
 | 1.7 | `internal/runplan`: read the project, ready check, save, ask again when changed. The first version uses rules per file type; the agent takes over in step 2 | M | All three fixtures get the right plan with nothing written by hand |
-| 1.8 | `internal/pages`: file routes, framework route lists, following links (same address, GET only, never sign-out links) | M | All pages of the three fixtures are found, `[id]` pages with a real example |
+| 1.8 | Finding pages: file routes, framework route lists, following links (same address, GET only, never sign-out links) | M | All pages of the three fixtures are found, `[id]` pages with a real example |
 | 1.9 | `ui/src/live`: window frame, canvas tab, artboards, labels, moving on links, Pages view, Run view, Welcome | L | Matches the screens; keyboard works |
 | 1.10 | Frame headers, windows, downloads and permissions in the shell | M | The checks page gives the same result on the canvas as in its own window |
 
@@ -207,9 +207,21 @@ and its tab says which page it shows. Pages that differ only after `?` share one
 
 #### State of step 1
 
-Done: 1.1 to 1.6a and 1.10, except 1.6 (terminals) and the socket of 1.5, which comes with the first thing it has to
-carry. Until 1.6 to 1.8 are done, the person starts the app and types its address, and pages appear as links are
-followed.
+Built and tested on Linux; the demo below works for all three fixtures. Open before step 1 is done:
+
+- The CI job for Mac and Windows exists and has not run yet.
+- The fallback for apps that do not work in a frame is not built.
+- The panels of the design that belong to later steps (agent, files, search, git, ship) are left out, not shown empty.
+
+What turned out different from the plan:
+
+- **Pages** are found from file routes (Next.js, SvelteKit, Nuxt, Astro, plain files) and from the links in the live
+  pages, not by a crawler. So pages behind a sign-in appear once the person signs in. A link that seems to sign out,
+  delete or download something is never opened by itself. The first 12 pages are live, the others are listed.
+- `/trips/1` and `/trips/2` are one page, `/trips/[id]`, and share an artboard.
+- **Approval** covers the command and the script behind it. If `dev` in `package.json` changes, weft asks again.
+- A project that is only files is served by weft itself, without a command and without its hidden files.
+- Page finding is part of `internal/runplan`; there is no `internal/pages`.
 
 ### Step 2. Ask
 

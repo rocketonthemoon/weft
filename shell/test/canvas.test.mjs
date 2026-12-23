@@ -1,7 +1,7 @@
 // The whole window: weft's shell and core with a real app on the canvas. Needs a screen (xvfb-run on a server).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -81,7 +81,7 @@ test("a link moves to the artboard of its page, and what you did goes along", as
   await click("/", 'a[href="/second"]');
   await at("/second", "/second");
   await at("/", "/");
-  assert.deepEqual(await tabs(), ["/", "/second"]);
+  assert.deepEqual(await tabs(), ["/", "/second"]); // /file is linked too, but it is not a page
   assert.equal(await win.locator(".row.on").first().textContent().then((t) => t.trim()), "/second");
 
   // A route inside the page: the same live page moves, with its memory.
@@ -142,6 +142,41 @@ test("a hostile page gets nothing of weft", async () => {
   const w = await popup;
   await until(async () => (await w.textContent("body")).includes("forbidden"), "weft refuses the window");
   await w.close();
+});
+
+test("a project: read, approve, and its pages are there", async () => {
+  const dir = path.join(state, "shop");
+  mkdirSync(dir);
+  cpSync(path.join(shellDir, "..", "test/fixtures/apps/checks/server.mjs"), path.join(dir, "server.mjs"));
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node server.mjs 0" } }));
+  await weft.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, dir);
+  await win.click("aside button.row:has-text('Open a folder')");
+  await win.locator(".card h2", { hasText: "Run shop" }).waitFor();
+  assert.equal(await win.inputValue(".command"), "npm run dev");
+  assert.match(await win.locator(".card").textContent(), /node server\.mjs 0/);
+  assert.equal(await win.locator("iframe").count(), 0);
+
+  await win.click(".card .go");
+  await until(async () => (await tabs()).includes("/second"), "the pages it links to are found");
+  assert.deepEqual(await tabs(), ["/", "/second"]);
+  const app = await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`);
+  assert.notEqual(app, origin);
+  assert.match(await win.locator(".term").textContent(), /Checks on http/);
+  assert.equal(await win.locator(".says").textContent(), "Running");
+
+  await win.click("[aria-label^='Stop ']");
+  await until(async () => (await win.locator(".says").textContent()) !== "Running", "it stops");
+  await assert.rejects(fetch(app));
+  await win.click("[aria-label^='Restart ']");
+  await until(async () => (await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`)) !== app && (await tabs()).length === 2, "its pages come back");
+
+  // Opened again, it runs without a question. With another script it asks.
+  await win.click("aside button.row:has-text('Open a folder')");
+  await until(async () => (await win.locator(".says").textContent()) === "Running" && (await tabs()).length === 2, "it runs by itself");
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node other.mjs" } }));
+  await win.click("aside button.row:has-text('Open a folder')");
+  await win.locator(".card", { hasText: "node other.mjs" }).waitFor();
+  assert.equal(await win.locator("iframe").count(), 0);
 });
 
 test("the window leaves nothing running", async () => {

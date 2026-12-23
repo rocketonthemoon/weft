@@ -6,7 +6,6 @@
 package live
 
 import (
-	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 
@@ -42,8 +40,13 @@ type Server struct {
 	cfg Config
 	mux *http.ServeMux
 
-	mu  sync.Mutex
-	app string
+	mu      sync.Mutex
+	app     string
+	session *session
+	rev     int
+	windows map[*window]struct{}
+
+	opening sync.Mutex // one project opens, runs or stops at a time
 }
 
 // New makes a Server.
@@ -54,7 +57,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AppChanged == nil {
 		cfg.AppChanged = func(string) {}
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), windows: map[*window]struct{}{}}
 	s.mux.Handle("GET /", http.FileServerFS(cfg.UI))
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, cfg.UI, "live.html")
@@ -62,6 +65,10 @@ func New(cfg Config) (*Server, error) {
 	s.handle("GET /live/state", s.state)
 	s.handle("POST /live/projects", s.openProject)
 	s.handle("POST /live/app", s.openApp)
+	s.handle("POST /live/run", s.run)
+	s.handle("POST /live/restart", s.restart)
+	s.handle("POST /live/stop", s.stop)
+	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }
 
@@ -138,34 +145,6 @@ func readJSON(r *http.Request, v any) error {
 	return nil
 }
 
-// State is what the interface shows.
-type State struct {
-	App      string          `json:"app"` // origin of the running app, or ""
-	Projects []store.Project `json:"projects"`
-}
-
-func (s *Server) state(r *http.Request) (any, error) { return s.current(r.Context()) }
-
-func (s *Server) current(ctx context.Context) (State, error) {
-	list, err := s.cfg.Store.Projects(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return State{App: s.app, Projects: list}, err
-}
-
-func (s *Server) openProject(r *http.Request) (any, error) {
-	var in struct {
-		Folder string `json:"folder"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		return nil, err
-	}
-	if info, err := os.Stat(in.Folder); in.Folder == "" || err != nil || !info.IsDir() {
-		return nil, httpError{http.StatusBadRequest, "There is no folder at that place."}
-	}
-	return s.cfg.Store.OpenProject(r.Context(), in.Folder)
-}
-
 // openApp puts an app that is already running on the canvas.
 func (s *Server) openApp(r *http.Request) (any, error) {
 	var in struct {
@@ -181,11 +160,17 @@ func (s *Server) openApp(r *http.Request) (any, error) {
 	if origin == s.cfg.Origin {
 		return nil, httpError{http.StatusBadRequest, "That is weft itself. Give the address of your app."}
 	}
-	s.mu.Lock()
-	s.app = origin
-	s.cfg.AppChanged(origin)
-	s.mu.Unlock()
+	s.setApp(origin)
 	return s.current(r.Context())
+}
+
+func (s *Server) setApp(origin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.app != origin {
+		s.app = origin
+		s.cfg.AppChanged(origin) // first the shell, then the window: the page must be let in when it is asked for
+	}
 }
 
 // AppOrigin turns an address that an app printed into the origin that weft opens.

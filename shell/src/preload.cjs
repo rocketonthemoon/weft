@@ -21,6 +21,22 @@ if (window === window.top) {
   const ready = () => say("ready", { title: document.title.slice(0, 300) });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });
   else ready();
+  // The pages that this one links to, also when the app writes its links later or changes them.
+  let told = "";
+  const links = () => {
+    const found = new Set();
+    for (const a of document.querySelectorAll("a[href]")) {
+      if (a.origin === location.origin && !a.hasAttribute("download") && found.size < 200) found.add(a.origin + a.pathname + a.search);
+    }
+    const now = [...found].join("\n");
+    if (now && now !== told) say("links", { links: [...found] });
+    told = now;
+  };
+  let soon = 0;
+  addEventListener("DOMContentLoaded", () => {
+    links();
+    new MutationObserver(() => { soon ||= setTimeout(() => { soon = 0; links(); }, 500); }).observe(document, { childList: true, subtree: true });
+  }, { once: true });
   // Real clicks and keys only: a script can't pretend to be the person.
   for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press"); }, { capture: true, passive: true });
   // The page scrolls first. What it can't use moves the canvas; with Ctrl or Command it zooms.

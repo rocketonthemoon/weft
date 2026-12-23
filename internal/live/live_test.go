@@ -61,7 +61,7 @@ func TestOnlyWeftsOwnPageGetsIn(t *testing.T) {
 		"this port, other name": func(r *http.Request) { r.Host = "127.0.0.1:4100" },
 	}
 	for name, change := range refused {
-		for _, at := range [][2]string{{"GET", "/"}, {"GET", "/a.js"}, {"GET", "/live/state"}, {"POST", "/live/app"}, {"POST", "/live/projects"}, {"OPTIONS", "/live/app"}} {
+		for _, at := range [][2]string{{"GET", "/"}, {"GET", "/a.js"}, {"GET", "/live/state"}, {"POST", "/live/app"}, {"POST", "/live/projects"}, {"POST", "/live/run"}, {"GET", "/live/ws"}, {"OPTIONS", "/live/app"}} {
 			body := ""
 			if at[0] == "POST" {
 				body = `{"address":"localhost:3001","folder":"/"}`

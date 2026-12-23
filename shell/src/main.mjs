@@ -41,8 +41,9 @@ async function start() {
       additionalArguments: [`--weft-origin=${core.origin}`],
     },
   });
+  const follow = followFrames();
   guard({
-    win, core, app: () => appOrigin,
+    win, core, app: () => appOrigin, isFile: follow.isFile,
     ask: async (origin, what) => {
       const { response } = await dialog.showMessageBox(win, {
         type: "question", message: `Allow ${origin} to ${what}?`, detail: "This is the app on your canvas, not weft.",
@@ -51,7 +52,6 @@ async function start() {
       return response === 0;
     },
   });
-  followFrames();
   win.once("ready-to-show", () => win.show());
   win.on("closed", () => { win = undefined; });
   await win.loadURL(core.url);
@@ -84,6 +84,8 @@ function followFrames() {
     else if (m?.kind === "press") {
       k.used = true;
       tell({ kind: "press", name: k.name });
+    } else if (m?.kind === "links" && Array.isArray(m.links)) {
+      tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
     } else if (m?.kind === "wheel") {
       const n = [m.dx, m.dy, m.x, m.y].map(Number);
       if (n.every(Number.isFinite)) tell({ kind: "wheel", name: k.name, dx: n[0], dy: n[1], x: n[2], y: n[3], zoom: m.zoom === true });
@@ -102,6 +104,14 @@ function followFrames() {
   };
   wc.on("will-frame-navigate", leave);
   wc.on("will-redirect", leave);
+  return {
+    // weft opened a link by itself to show the page, and it is a file: nobody asked to save it.
+    isFile(frame) {
+      if (frame.parent !== wc.mainFrame || !/^weft-\d+$/.test(frame.name) || known.get(frame.frameTreeNodeId)?.path) return false;
+      tell({ kind: "file", name: frame.name });
+      return true;
+    },
+  };
 }
 
 function openWindow(url) {

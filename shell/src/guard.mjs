@@ -20,6 +20,12 @@ export function allowFraming(headers) {
   return out;
 }
 
+/** Whether the browser would save this answer instead of showing it. */
+export function savesFile(headers) {
+  const get = (name) => Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1]?.[0] ?? "";
+  return /^\s*attachment/i.test(get("content-disposition")) || /^application\/(octet-stream|zip|gzip|x-)/i.test(get("content-type"));
+}
+
 export function originOf(url) {
   try {
     return new URL(url).origin;
@@ -51,9 +57,10 @@ export const permission = (name) => (FREE.has(name) ? { free: true } : Object.ha
 /**
  * Sets the rules on the window's session and pages.
  * @param {{ win: Electron.BrowserWindow, core: { origin: string, secret: string }, app: () => string,
- *           ask: (origin: string, what: string) => Promise<boolean> }} options
+ *           ask: (origin: string, what: string) => Promise<boolean>,
+ *           isFile?: (frame: Electron.WebFrameMain) => boolean }} options  isFile: a frame got a file to save; true stops it
  */
-export function guard({ win, core, app, ask }) {
+export function guard({ win, core, app, ask, isFile = () => false }) {
   const wc = win.webContents;
   const { session } = wc;
 
@@ -68,6 +75,7 @@ export function guard({ win, core, app, ask }) {
 
   session.webRequest.onHeadersReceived((d, done) => {
     const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame" && app() && originOf(d.url) === app();
+    if (inCanvas && savesFile(d.responseHeaders ?? {}) && d.frame && isFile(d.frame)) return done({ cancel: true });
     done(inCanvas ? { responseHeaders: allowFraming(d.responseHeaders ?? {}) } : {});
   });
 

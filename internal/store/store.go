@@ -28,10 +28,18 @@ var steps = []string{
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) STRICT, WITHOUT ROWID;`,
+	// What the person approved to run, as it was then.
+	`CREATE TABLE run_plans (
+		project_id INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		plan TEXT NOT NULL,
+		approved_at INTEGER NOT NULL
+	) STRICT;`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
 var ErrNewer = errors.New("this data was saved by a newer version of weft")
+
+const sqliteBusy = 5
 
 // Store is weft's open state file.
 type Store struct {
@@ -83,7 +91,16 @@ func open(ctx context.Context, file string, steps []string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, now: time.Now}
-	if err := s.upgrade(ctx, file, steps); err != nil {
+	// Another window may be opening the file at the same moment. While one of them switches it to WAL, SQLite
+	// refuses the other at once instead of waiting.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		err = s.upgrade(ctx, file, steps)
+		var busy interface{ Code() int }
+		if err == nil || !errors.As(err, &busy) || busy.Code()&0xff != sqliteBusy || time.Now().After(end) {
+			break
+		}
+	}
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", file, err)
 	}
@@ -163,6 +180,22 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		list = append(list, p)
 	}
 	return list, rows.Err()
+}
+
+// ApproveRunPlan remembers the plan (JSON) that the person approved for a project.
+func (s *Store) ApproveRunPlan(ctx context.Context, project int64, plan string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO run_plans (project_id, plan, approved_at) VALUES (?, ?, ?)
+		ON CONFLICT (project_id) DO UPDATE SET plan = excluded.plan, approved_at = excluded.approved_at`, project, plan, s.now().UnixMilli())
+	return err
+}
+
+// ApprovedRunPlan returns the plan that was approved, or "" if there is none.
+func (s *Store) ApprovedRunPlan(ctx context.Context, project int64) (plan string, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT plan FROM run_plans WHERE project_id = ?", project).Scan(&plan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return plan, err
 }
 
 // SetSetting saves a choice. Never a secret.

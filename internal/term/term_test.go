@@ -79,9 +79,6 @@ func TestOutputInputAndExit(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("it never ended")
 	}
-	if !strings.Contains(string(term.Past()), "got hi") {
-		t.Error("the output was not kept")
-	}
 	term.Stop() // after the end: nothing to do, and no wait
 }
 

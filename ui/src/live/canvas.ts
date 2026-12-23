@@ -10,37 +10,95 @@ const GAP_X = 100;
 const GAP_Y = 160;
 const COLUMNS = 3;
 
-export interface Artboard { id: number; path: string; title: string; x: number; y: number }
+/** How many pages come on the canvas by themselves. Each is a live copy of the app. */
+export const LIMIT = 12;
+
+export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number }
 export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
-export interface Canvas { origin: string; artboards: Artboard[]; frames: Frame[]; next: number }
+/** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
+export interface Page { path: string; address: string }
+export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; next: number }
 export interface Camera { x: number; y: number; z: number }
 
-export const emptyCanvas = (): Canvas => ({ origin: "", artboards: [], frames: [], next: 1 });
+export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], next: 1 });
 
-/** The page of an address: its path. What follows ? or # is a state of that page. */
-export function pagePath(address: string): string {
-  const { pathname } = new URL(address);
-  return pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
+const hasPart = (route: string) => route.includes("[");
+const partly = /^(\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{27})$/i;
+
+function matches(route: string, path: string): boolean {
+  const want = route.split("/").slice(1);
+  const have = path.split("/").slice(1);
+  for (let i = 0; i < want.length; i++) {
+    if (want[i].startsWith("[[...")) return true;
+    if (want[i].startsWith("[...")) return have.length > i;
+    if (have[i] === undefined || (have[i] !== want[i] && !/^\[.+\]$/.test(want[i]))) return false;
+  }
+  return want.length === have.length;
+}
+
+/** The page of an address. What follows ? or # is a state of that page. */
+export function pagePath(address: string, routes: string[] = []): string {
+  let { pathname: path } = new URL(address);
+  if (path.length > 1) path = path.replace(/\/+$/, "") || "/";
+  if (routes.includes(path)) return path;
+  const route = routes.find((r) => hasPart(r) && matches(r, path));
+  return route ?? path.split("/").map((s) => (partly.test(s) ? "[id]" : s)).join("/");
 }
 
 /** Adds an artboard for the page at address, unless there is one, and returns it. */
 export function addPage(c: Canvas, address: string): Artboard {
-  const found = c.artboards.find((a) => a.path === pagePath(address));
+  const path = pagePath(address, c.routes);
+  c.more = c.more.filter((p) => p.path !== path);
+  const found = c.artboards.find((a) => a.path === path);
   if (found) return found;
-  const a = place(c, address);
-  addFrame(c, a.id, address);
+  const a = place(c, path, address);
+  addFrame(c, a);
   return a;
 }
 
-function place(c: Canvas, address: string): Artboard {
-  const n = c.artboards.length;
-  const a = { id: c.next++, path: pagePath(address), title: "", x: (n % COLUMNS) * (WIDTH + GAP_X), y: Math.floor(n / COLUMNS) * (HEIGHT + GAP_Y) };
+// What a link may do when nobody clicked it: show a page. Not end a session, remove something or load a file.
+const acts = /(log|sign)[-_]?(out|off)|delete|remove|destroy|cancel|unsubscribe|download|export|impersonate/i;
+const isFile = /\.(?!html?$|php$|aspx?$|jsp$)[a-z0-9]{1,5}$/i;
+
+/** Puts the pages that the project's files name on the canvas. Returns whether there are new ones. */
+export function addRoutes(c: Canvas): boolean {
+  const list = c.routes.filter((r) => !hasPart(r) && !acts.test(r));
+  if (!list.includes("/")) list.unshift("/");
+  return offer(c, list.map((r) => c.origin + r));
+}
+
+/** Pages found through links: the first ones come on the canvas, the others are listed. */
+export function addLinks(c: Canvas, addresses: string[]): boolean {
+  return offer(c, addresses.filter((a) => {
+    const u = new URL(a);
+    return u.origin === c.origin && !u.search && !acts.test(u.pathname) && !isFile.test(u.pathname);
+  }));
+}
+
+function offer(c: Canvas, addresses: string[]): boolean {
+  let added = false;
+  for (const address of addresses) {
+    const path = pagePath(address, c.routes);
+    if (c.artboards.some((a) => a.path === path) || c.more.some((p) => p.path === path)) continue;
+    if (c.artboards.length < LIMIT) {
+      addPage(c, address);
+      added = true;
+    } else if (c.more.length < 200) c.more.push({ path, address });
+  }
+  return added;
+}
+
+function place(c: Canvas, path: string, address: string): Artboard {
+  let n = 0; // the first free place
+  const at = () => ({ x: (n % COLUMNS) * (WIDTH + GAP_X), y: Math.floor(n / COLUMNS) * (HEIGHT + GAP_Y) });
+  while (c.artboards.some((a) => a.x === at().x && a.y === at().y)) n++;
+  const a = { id: c.next++, path, address, title: "", ...at() };
   c.artboards.push(a);
   return a;
 }
 
-function addFrame(c: Canvas, artboard: number, address: string) {
-  c.frames.push({ name: `weft-${c.next++}`, artboard, address, path: pagePath(address), src: address });
+function addFrame(c: Canvas, a: Artboard) {
+  c.frames.push({ name: `weft-${c.next++}`, artboard: a.id, address: a.address, path: a.path, src: a.address });
 }
 
 /**
@@ -52,25 +110,47 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   const frame = c.frames.find((f) => f.name === name);
   const from = c.artboards.find((a) => a.id === frame?.artboard);
   if (!frame || !from || new URL(address).origin !== c.origin) return undefined;
-  const path = pagePath(address);
+  const path = pagePath(address, c.routes);
   const changed = path !== frame.path;
   frame.address = address;
   frame.path = path;
   if (!changed || !byPerson || path === from.path) {
-    if (title && path === from.path) from.title = title;
+    if (path === from.path) {
+      from.address = address;
+      if (title) from.title = title;
+    }
     return undefined;
   }
-  const to = c.artboards.find((a) => a.path === path) ?? place(c, address);
+  c.more = c.more.filter((p) => p.path !== path);
+  const to = c.artboards.find((a) => a.path === path) ?? place(c, path, address);
+  to.address = address;
   if (title) to.title = title;
   c.frames = c.frames.filter((f) => f.artboard !== to.id);
   frame.artboard = to.id;
-  addFrame(c, from.id, c.origin + from.path);
+  addFrame(c, from);
   return to;
 }
 
-export function removeArtboard(c: Canvas, id: number) {
+/** Loads the page of an artboard afresh. */
+export function reload(c: Canvas, a: Artboard) {
+  c.frames = c.frames.filter((f) => f.artboard !== a.id);
+  addFrame(c, a);
+}
+
+/** The address turned out to be a file to save, not a page: forget it. */
+export function forget(c: Canvas, name: string) {
+  const id = c.frames.find((f) => f.name === name)?.artboard;
   c.artboards = c.artboards.filter((a) => a.id !== id);
   c.frames = c.frames.filter((f) => f.artboard !== id);
+}
+
+/** Takes a page off the canvas. It stays in the list. */
+export function removeArtboard(c: Canvas, id: number) {
+  const a = c.artboards.find((x) => x.id === id);
+  if (!a) return;
+  c.artboards = c.artboards.filter((x) => x.id !== id);
+  c.frames = c.frames.filter((f) => f.artboard !== id);
+  c.more.unshift({ path: a.path, address: a.address });
 }
 
 export const MIN_ZOOM = 0.05;

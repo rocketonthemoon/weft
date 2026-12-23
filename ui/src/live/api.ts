@@ -1,10 +1,18 @@
 // Talks to weft's core, and to the desktop shell around this page.
 export interface Project { id: number; folder: string; name: string; openedAt: number }
-export interface State { app: string; projects: Project[] }
+export interface Process {
+  id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
+}
+export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string }
+export interface State {
+  rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
+}
 
 export type PageMessage =
   | { kind: "moved"; name: string; address: string; title: string; used: boolean }
   | { kind: "press"; name: string }
+  | { kind: "file"; name: string }
+  | { kind: "links"; name: string; links: string[] }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
 
 export interface WeftShell {
@@ -28,5 +36,35 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getState = () => call<State>("GET", "/live/state");
-export const openProject = (folder: string) => call<Project>("POST", "/live/projects", { folder });
+export const openProject = (folder: string) => call<State>("POST", "/live/projects", { folder });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
+export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
+export const restart = (id = "") => call<State>("POST", "/live/restart", { id });
+export const stop = (id = "") => call<State>("POST", "/live/stop", { id });
+
+type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } | { type: "output"; id: string; data?: string };
+
+/** Keeps a socket to the core open. After a break it gets the state and the output again. */
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void }) {
+  let socket: WebSocket;
+  const open = () => {
+    socket = new WebSocket(location.origin.replace(/^http/, "ws") + "/live/ws");
+    socket.onmessage = (e) => {
+      const m = JSON.parse(e.data) as FromCore;
+      if (m.type === "state") on.state(m.state);
+      else if (m.type === "clear") on.clear(m.id);
+      else if (m.type === "output" && m.data) on.output(m.id, Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0)));
+    };
+    socket.onclose = () => setTimeout(open, 1000);
+  };
+  open();
+  const send = (m: object) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(m));
+  return {
+    input(id: string, text: string) {
+      let raw = "";
+      for (const b of new TextEncoder().encode(text)) raw += String.fromCharCode(b);
+      send({ type: "input", id, data: btoa(raw) });
+    },
+    size: (id: string, cols: number, rows: number) => send({ type: "size", id, cols, rows }),
+  };
+}

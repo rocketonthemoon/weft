@@ -19,7 +19,7 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {} 
   const stop = async () => {
     stopping = true;
     child.stdin.end(); // the core stops when its input closes, also when this process crashes
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 12000) /* it first lets the app of the project end */;
     await gone;
     clearTimeout(timer);
   };

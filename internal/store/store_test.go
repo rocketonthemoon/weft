@@ -42,6 +42,17 @@ func TestProjectsAndSettingsSurviveReopen(t *testing.T) {
 	if err != nil || again.ID != first.ID {
 		t.Fatalf("opening again made another project: %+v %v", again, err)
 	}
+	for _, plan := range []string{"one", "two"} {
+		if err := s.ApproveRunPlan(t.Context(), first.ID, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err := s.ApprovedRunPlan(t.Context(), first.ID); p != "two" || err != nil {
+		t.Fatalf("approved plan = %q, %v", p, err)
+	}
+	if p, err := s.ApprovedRunPlan(t.Context(), 99); p != "" || err != nil {
+		t.Fatalf("a plan nobody approved = %q, %v", p, err)
+	}
 	if err := s.SetSetting(t.Context(), "layout", "a"); err != nil {
 		t.Fatal(err)
 	}

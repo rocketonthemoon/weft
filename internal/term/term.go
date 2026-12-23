@@ -1,4 +1,4 @@
-// Package term runs commands in terminals, keeps what they print, and stops them with everything they started.
+// Package term runs commands in terminals, and stops them with everything they started.
 package term
 
 import (
@@ -14,10 +14,7 @@ import (
 	pty "github.com/aymanbagabas/go-pty"
 )
 
-const (
-	keep     = 256 << 10 // bytes of output kept for a window that opens later
-	stopWait = 4 * time.Second
-)
+const stopWait = 4 * time.Second
 
 // Events is told what a terminal does. Calls for one terminal come one at a time.
 type Events struct {
@@ -34,8 +31,6 @@ type Term struct {
 	done chan struct{}
 
 	stop sync.Once
-	mu   sync.Mutex
-	past []byte
 }
 
 // Start runs command with the system's shell in dir.
@@ -67,14 +62,7 @@ func Start(command, dir string, env []string, ev Events) (*Term, error) {
 		for {
 			n, err := tty.Read(buf)
 			if n > 0 {
-				data := append([]byte(nil), buf[:n]...)
-				t.mu.Lock()
-				t.past = append(t.past, data...)
-				if len(t.past) > keep {
-					t.past = append([]byte(nil), t.past[len(t.past)-keep:]...)
-				}
-				t.mu.Unlock()
-				ev.Output(data)
+				ev.Output(append([]byte(nil), buf[:n]...))
 			}
 			if err != nil {
 				return
@@ -107,13 +95,6 @@ func shell(tty pty.Pty, command string) *pty.Cmd {
 		return windowsShell(tty, command)
 	}
 	return tty.Command("/bin/sh", "-c", command)
-}
-
-// Past returns the last output.
-func (t *Term) Past() []byte {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return append([]byte(nil), t.past...)
 }
 
 // Write types into the terminal.
