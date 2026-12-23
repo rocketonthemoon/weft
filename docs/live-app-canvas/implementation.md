@@ -216,6 +216,15 @@ If the source is not `exact`, weft never edits by itself.
 | 4.2 | Source Control view and diff tabs | L | Works with partly staged files made elsewhere |
 | 4.3 | Suggested commit message, written by the agent, always editable | S | |
 | 4.4 | Pull request through GitHub's `gh` if installed, otherwise open the web page | M | Also right when `gh` is missing or signed out |
+| 4.5 | `internal/capture`: PNG of an element, a page or all pages at 1x, 2x and 3x, full page height included | M | Same pixels as on the canvas at 1x; a page longer than the screen comes out whole |
+| 4.6 | PDF, one sheet per page of the app. Reuses `internal/pdfutil` | M | Text stays selectable |
+| 4.7 | Video (WebM) of a page with its animations. Reuses `internal/videoutil` | L | Smooth at the chosen frame rate; can be cancelled |
+| 4.8 | Code: copy an element as HTML and CSS or JSX, or save pages as a ZIP of plain files | M | The copied element looks the same in an empty page |
+
+Export opens the page again in a hidden window that shares the sign-in, so your canvas does not move. What exists only
+on screen, such as an open menu or typed text, is lost that way. **Try first:** capture the artboard itself for PNG of
+what you see, and use the hidden window for full height, PDF and video. The export screens and progress of today
+(`ExportMenu.svelte`, `internal/app/export_frames.go`) are the model; the parts that read weft's own documents are not reused.
 
 Never without a click: commit, push, pull request. Never at all: force push, discarding work without a snapshot.
 
@@ -226,7 +235,7 @@ waits; updates and signing for the installers.
 
 ### Step 6. Clean up
 
-1. Remove in this order, one commit each: Vector Store, Design System, export of design files, the MCP server and
+1. Remove in this order, one commit each: Vector Store, Design System, the MCP server and
    `cmd/weft-stdio`, the old editor, the browser and Docker versions (server mode of `cmd/weft`, Docker files, their
    CI job and docs; the security scan in that job is kept and pointed at the desktop app), the Wails
    shell and `desktop/`. `cmd/weft` stays only as the core that the desktop app starts.
@@ -262,5 +271,6 @@ folder and the current branch, not on a copy.
 - People add and configure any ACP agent. None is the first or the default.
 - weft works directly on the codebase. The person chooses the branch.
 - weft is a desktop app and nothing else. The browser and Docker versions go away in step 6.
-- No backward compatibility. Projects made with the current weft do not open in the new one, and there is no
-  export or conversion. weft leaves the old files on disk untouched.
+- Export stays, for the running app (4.5 to 4.8).
+- No backward compatibility. Projects made with the current weft do not open in the new one, and they are not
+  converted. weft leaves the old files on disk untouched.

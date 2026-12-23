@@ -19,6 +19,8 @@ change, and git keeps track. There are no separate design files.
   tabs, panel, status bar, codicons and the Dark Modern colours. We use neither its name nor its logo.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.
 - **weft is a desktop app** and nothing else.
+- **Export stays.** PNG, PDF, video, code and ZIP, now taken from the real running pages: one element, one page
+  or all pages.
 - **No backward compatibility.** Projects made with the current weft do not have to open in the new one.
 - **Any agent.** No agent is built in or preferred. People add agents that speak ACP, from the public ACP
   registry or with their own command, and configure each one. Every thread picks its agent.
@@ -106,7 +108,7 @@ Electron window (Chromium)           weft core (Go)                   your proje
 | Tabs, command menu, comments | Terminals | Design System (`internal/designsystem`, `designdocs`, `designtokens`) |
 | Snapshots (`internal/checkpoint`) | Agent link over ACP | MCP server (`internal/mcp`, `cmd/weft-stdio`) |
 | Go core, started by Electron | Page finder, source finder | Wails shell (`desktop/`), weft's own design file format |
-| Desktop settings, menus and installers, redone for Electron | Project files, search, git panes | Export of design files |
+| Desktop settings, menus and installers, redone for Electron | Project files, search, git panes | |
 
 The remove column is a list to confirm, not a decision.
 
