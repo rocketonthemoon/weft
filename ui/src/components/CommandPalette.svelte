@@ -106,7 +106,7 @@
         <div class="cmdk-group">{it.group}</div>
       {/if}
       <button type="button" class="cmdk-item" class:on={i === active} data-cmdk-idx={i} onclick={() => run(it)}>
-        {#if it.pinNum != null}<span class="cmdk-ic pin">{it.pinNum}</span>{:else}<span class="cmdk-ic">{@html it.icon || ""}</span>{/if}<span class="cmdk-label">{@render highlighted(it.label)}{#if it.dim}{" "}<span class="cmdk-dim">{@render highlighted(it.dim)}</span>{/if}</span>{#if it.mcp}<span class="mcp-badge">MCP</span>{/if}{#if it.kbd}<span class={it.isAgentReply ? "cmdk-sub agent-reply" : `cmdk-sub${it.isKbd ? " kbd" : ""}`}>{it.kbd}</span>{/if}
+        {#if it.pinNum != null}<span class="cmdk-ic pin">{it.pinNum}</span>{:else}<span class="cmdk-ic">{@html it.icon || ""}</span>{/if}<span class="cmdk-label">{@render highlighted(it.label)}{#if it.dim}{" "}<span class="cmdk-dim">{@render highlighted(it.dim)}</span>{/if}</span>{#if it.mcp}<span class="mcp-badge">Agent</span>{/if}{#if it.kbd}<span class={it.isAgentReply ? "cmdk-sub agent-reply" : `cmdk-sub${it.isKbd ? " kbd" : ""}`}>{it.kbd}</span>{/if}
       </button>
     {:else}
       <div class="cmdk-empty">No matching commands or layers.</div>

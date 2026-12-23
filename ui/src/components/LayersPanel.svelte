@@ -99,7 +99,6 @@
   <div
     class="row"
     class:sel={r.sel}
-    class:agent-editing={r.agent}
     class:ab={r.artboard}
     class:instance={r.component === "root"}
     class:in-instance={r.component === "part"}
@@ -121,7 +120,7 @@
     ondrop={(e) => onDrop(e, r)}
     ondragend={onDragEnd}
   >
-    <span class="tw {r.twist === 'open' ? 'open' : r.twist === 'none' ? 'none' : ''}" data-twist={filtered ? undefined : ""}><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4.75 3.5L7.25 6l-2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span class="ic">{@html r.icon}</span>{#if renaming === r.id}<input bind:value={draft} onkeydown={renameKeys} onblur={() => finishRename(true)} use:focusSelect>{:else}<span class="nm">{r.name}</span>{/if}{#if r.agent}<span class="mcp-badge">MCP</span>{/if}{#if r.comments}<span class="row-cmt" class:replied={r.comments.replied}><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5V11.5H3a1 1 0 01-1-1v-6a1 1 0 011-1z" fill={r.comments.replied ? "var(--agent-badge)" : "none"} stroke={r.comments.replied ? "var(--agent)" : "currentColor"} stroke-width="1.4" stroke-linejoin="round" /></svg>{r.comments.count}</span>{/if}{#if r.dim}<span class="dim">{r.dim}</span>{/if}
+    <span class="tw {r.twist === 'open' ? 'open' : r.twist === 'none' ? 'none' : ''}" data-twist={filtered ? undefined : ""}><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4.75 3.5L7.25 6l-2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span class="ic">{@html r.icon}</span>{#if renaming === r.id}<input bind:value={draft} onkeydown={renameKeys} onblur={() => finishRename(true)} use:focusSelect>{:else}<span class="nm">{r.name}</span>{/if}{#if r.agent}<span class="mcp-badge dot" role="img" title="An agent is working on this layer" aria-label="An agent is working on this layer" style={r.agentColor ? `--agent-dot:${r.agentColor}` : undefined}></span>{/if}{#if r.comments}<span class="row-cmt" class:replied={r.comments.replied}><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5V11.5H3a1 1 0 01-1-1v-6a1 1 0 011-1z" fill={r.comments.replied ? "var(--agent-badge)" : "none"} stroke={r.comments.replied ? "var(--agent)" : "currentColor"} stroke-width="1.4" stroke-linejoin="round" /></svg>{r.comments.count}</span>{/if}{#if r.dim}<span class="dim">{r.dim}</span>{/if}
   </div>
 {:else}
   {#if filtered}

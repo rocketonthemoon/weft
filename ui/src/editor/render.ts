@@ -27,7 +27,7 @@ export type OverlayDotStrip = { id: string, x: number, y: number, scale: number,
 export type Overlay = { labels: OverlayLabel[], agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[] },
   crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
-  agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null,
+  agent: boolean, agentColor: string, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null,
   /** "root": a component instance; "part": a layer inside one. */
   component: "root" | "part" | null };
 
@@ -925,7 +925,7 @@ export function layerRows() {
   const selected = new Set(selectedIds());
   if (!S) return { rows: (([] as LayerRow[])), filtered: false };
   for (let p = ed.sel && S.nodes[ed.sel]?.parentId; p && p !== S.rootId; p = S.nodes[p]?.parentId) expanded.add(p);
-  const agentIds = new Set(ed.agentNodes.map((a) => a.id));
+  const agentColors = new Map(ed.agentNodes.map((a) => [a.id, a.color]));
   const q = ed.layerFilter.trim().toLowerCase();
   const commentsByNode = indexOpenComments(ed.comments);
   const rows: LayerRow[] = [];
@@ -938,7 +938,8 @@ export function layerRows() {
       draggable: !q,
       artboard: n.parentId === S.rootId,
       sel: selected.has(id),
-      agent: agentIds.has(id),
+      agent: agentColors.has(id),
+      agentColor: agentColors.get(id) || "",
       icon: iconFor(n),
       dim: n.parentId === S.rootId ? `${px(n.styles.width || "auto")}×${px(n.styles.height || "auto")}` : null,
       comments: commentsByNode.get(id) ?? null,

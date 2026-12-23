@@ -4,6 +4,7 @@ import { addIconFiles, deleteIcon, exportTokens, iconsModel, importStylesFrom, i
 import { componentsModel, createComponentFromSelection, deleteComponent, detachInstance, insertComponent, selectInstances } from "./components.ts";
 import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
+import { agentStatusText } from "../lib/agent-status.ts";
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, cancelAppLoading, closestTo, GENERIC_FONTS, hideToast, nodeOnPage, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, selectedIds, setStreamDown, toast, uploadAsset, viewKey, world } from "./core.ts";
@@ -41,6 +42,27 @@ import {
   saveDesktopSettings,
   useDefaultWorkspace,
 } from "./workspace.ts";
+
+// The footer chip: who is working, or whether agents may connect at all. Access changes only in Settings, which says so.
+let agentAccess: boolean | null = null;
+function paintAgentStatus() {
+  const st = $("#agent-status");
+  st.textContent = agentStatusText(ed.agentActive, ed.agentNodes.length, agentAccess !== false);
+  st.classList.toggle("on", ed.agentNodes.length > 0 || ed.agentActive.length > 0);
+}
+async function loadAgentAccess() {
+  try {
+    agentAccess = Boolean((await api("GET", "/api/mcp")).enabled);
+    paintAgentStatus();
+  } catch { /* offline: keep what we had */ }
+}
+let watchingAccess = false;
+function watchAgentAccess() {
+  if (watchingAccess) return;
+  watchingAccess = true;
+  window.weft.events.addEventListener("mcp-access", loadAgentAccess);
+  void loadAgentAccess();
+}
 
 // The undo history and checkpoints as the server sends them (GET /api/history and the "history" event).
 let hist: import("../lib/types.ts").HistoryState = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
@@ -236,9 +258,8 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       // A section placeholder is drawn in the layout itself, so a change to them needs a render.
       if (JSON.stringify(data.pending || []) !== JSON.stringify(ed.agentPending)) { ed.agentPending = data.pending || []; scheduleRender(); }
       const hasAgent = ed.agentNodes.length > 0 || ed.agentActive.length > 0;
-      const st = $("#agent-status");
-      st.textContent = ed.agentNodes.length ? `MCP · ${ed.agentNodes.length}` : ed.agentActive.length ? "MCP · active" : "MCP · ready";
-      st.classList.toggle("on", hasAgent);
+      paintAgentStatus();
+      watchAgentAccess();
       const chip = $("#top-agent-chip");
       if (chip) {
         chip.hidden = !hasAgent;

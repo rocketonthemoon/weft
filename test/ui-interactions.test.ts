@@ -2331,7 +2331,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       pill: Boolean(document.querySelector("#top-agent-chip .agent-live-pill")),
       avatar: document.querySelector("#top-agent-chip .agent-avatar")?.title,
     })`);
-    assert.equal(preState.status, "MCP · active");
+    assert.match(preState.status || "", / is editing$/, "the footer names the working agent");
     assert.equal(preState.pill, false, "just the avatar in the top bar: the cursor says what the agent does");
     assert.match(preState.avatar || "", /Setting tokens/, "the avatar tooltip says it");
 
@@ -2406,7 +2406,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const st = document.getElementById("agent-status")?.textContent;
-      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-cursor") && !document.querySelector("#world .weft-pending"));
+      return Boolean(chip?.hidden && st === "Ready for agents" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-cursor") && !document.querySelector("#world .weft-pending"));
     })()`), "all loading overlays and top chip cleared on finish");
 
     await mcp(B, "pages", { action: "switch", pageId: startPage });

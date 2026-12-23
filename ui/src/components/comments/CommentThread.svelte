@@ -91,7 +91,7 @@
         <div class="ct-msg">
           <span class="ct-av" class:ai={m.isAi} class:me={!m.isAi} class:compact={!m.isAi && m.initial.length > 1}>{m.initial}</span>
           <div class="ct-body">
-            <div class="ct-meta"><strong>{m.author}</strong>{#if m.isAi}<span class="mcp-badge">MCP</span>{/if}<span>{m.clock}</span></div>
+            <div class="ct-meta"><strong>{m.author}</strong>{#if m.isAi}<span class="mcp-badge">Agent</span>{/if}<span>{m.clock}</span></div>
             <div class="ct-text">{m.text}</div>
             {#if m.link}<div class="ct-link"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5H10a3.5 3.5 0 010 7H7M6.5 4l-2.5 2.5L6.5 9" /></svg><code>{m.link.label}</code><button type="button" class="link-toggle" data-ct="jump-step" data-hid={m.link.historyId} disabled={acting} onclick={() => act("jump-step", m.link?.historyId)}>View</button><button type="button" class="link-toggle" style="color:var(--text-2)" data-ct="undo-step" disabled={acting} onclick={() => act("undo-step")}>Undo</button></div>{/if}
           </div>

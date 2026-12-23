@@ -1,17 +1,23 @@
 <script lang="ts">
-  // The dashboard sidebar's footer (#dash-me): displays your name and MCP connection status cleanly;
+  // The dashboard sidebar's footer (#dash-me): displays your name and whether agents may connect or are working;
   // only the Settings gear button (#dash-settings) opens the Settings tab.
   import { weft } from "../../lib/bridge.svelte.ts";
+  import { agentStatusText } from "../../lib/agent-status.ts";
   import { userInitials, userName } from "../../lib/profile.ts";
 
   let name = $state(userName());
   let initials = $state(userInitials());
   let mcpOn = $state<boolean | null>(null);
+  let working = $state<{ name: string }[]>([]);
+  const RECENT_MS = 60_000; // an agent that called within the last minute counts as working
 
   async function loadMcp() {
     try {
       const res = await fetch("/api/mcp", { headers: { accept: "application/json" } });
-      if (res.ok) mcpOn = Boolean((await res.json()).enabled);
+      if (!res.ok) return;
+      const status = await res.json();
+      mcpOn = Boolean(status.enabled);
+      working = (status.agents || []).filter((a: { seenAt?: number }) => Date.now() - (a.seenAt || 0) < RECENT_MS);
     } catch {
       // Offline: keep what we had.
     }
@@ -22,9 +28,8 @@
     initials = userInitials();
   });
   weft.events.addEventListener("mcp-access", loadMcp);
-  weft.events.addEventListener("dashboard", () => {
-    if (mcpOn === null) void loadMcp();
-  });
+  weft.events.addEventListener("dashboard", loadMcp);
+  setInterval(() => { if (!document.hidden && !document.getElementById("dashboard")?.hidden) void loadMcp(); }, 15_000);
   void loadMcp();
 </script>
 
@@ -32,7 +37,7 @@
   <span class="dash-me-av" aria-hidden="true">{initials}</span>
   <span class="dash-me-txt">
     <span class="dash-me-nm" class:unset={!name}>{name || "Add your name"}</span>
-    <span class="dash-me-sub"><i class:off={mcpOn === false}></i>{mcpOn === false ? "Agent access off" : "MCP connected"}</span>
+    <span class="dash-me-sub"><i class:off={!mcpOn || !working.length}></i>{agentStatusText(working, 0, mcpOn !== false)}</span>
   </span>
 </div>
 <button
