@@ -18,6 +18,10 @@ change, and git keeps track. There are no separate design files.
 - The look is VS Code's design language: title bar with a command centre, activity bar, side bar, editor
   tabs, panel, status bar, codicons and the Dark Modern colours. We use neither its name nor its logo.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.
+- **Any agent.** No agent is built in or preferred. People add agents that speak ACP, from the public ACP
+  registry or with their own command, and configure each one. Every thread picks its agent.
+- **The real codebase.** weft works directly in the opened folder, on the branch that is checked out. It makes no
+  copy and never creates or switches a branch by itself. The person picks the branch.
 - The canvas is an editor tab. Code files and diffs open as editor tabs next to it.
 - The left side has eight views: Pages, Files, Search, Images, Run, Source Control, Comments, Settings.
 
@@ -149,8 +153,5 @@ Each step ends with something to try. We stop and look before starting the next 
 
 ## Not decided yet
 
-1. Which agent comes first. Suggested: Claude Code, then others that speak ACP.
-2. Work in the project folder itself, or in a separate copy. Suggested: the folder itself on a new branch,
-   because it is what the person already has running.
-3. What happens to existing weft design projects. Suggested: keep the current version available and
+1. What happens to existing weft design projects. Suggested: keep the current version available and
    offer an export before anything is removed.

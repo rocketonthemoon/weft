@@ -174,7 +174,9 @@ The agent panel works like Zed's.
 
 | # | Task | Size | Done when |
 | --- | --- | --- | --- |
-| 2.1 | `internal/agent`: start an agent, sessions, prompts with pictures, updates, cancel, permission requests, file and terminal requests | L | Runs against a scripted fake agent in tests, and against Claude Code by hand |
+| 2.1 | `internal/agent`: start an agent, sessions, prompts with pictures, updates, cancel, permission requests, file and terminal requests | L | Runs against a scripted fake agent in tests, and against three real agents by hand. No code path names an agent |
+| 2.1a | Agents settings: add from the ACP registry or as a custom command (name, command, arguments, environment), edit, remove, test the connection, sign in the way the agent offers, choose a default. Several can be installed. Kept in weft's settings, secrets in the system's key store | L | A custom agent and a registry agent both work without a code change |
+| 2.1b | Agent process rules: weft shows the exact command before it first runs. A project folder can't add an agent by itself | S | A project that brings its own agent settings starts nothing |
 | 2.2 | File requests stay inside the project folder, links included | S | Tests with `..`, links and absolute paths |
 | 2.3 | Thread view: request cards that can be edited and sent again, plain answers, tool calls inline, edit cards with a small diff, command cards with output | L | Replays a recorded session exactly |
 | 2.4 | Approval in the card: Allow, Always allow, Reject. Rules are kept per project | M | A rejected call never runs. "Always" covers that command only |
@@ -210,6 +212,7 @@ If the source is not `exact`, weft never edits by itself.
 | # | Task | Size | Done when |
 | --- | --- | --- | --- |
 | 4.1 | `internal/gitcli`: status, diff, commit, branch, push, using the installed git | M | Hooks, signing and sign-in behave as in a terminal |
+| 4.1a | Branch picker in the status bar and Source Control: switch, create, and a clear choice when uncommitted work is in the way. Pages reload after a switch, and the run plan is checked again | M | weft never changes branch by itself; no uncommitted work is lost |
 | 4.2 | Source Control view and diff tabs | L | Works with partly staged files made elsewhere |
 | 4.3 | Suggested commit message, written by the agent, always editable | S | |
 | 4.4 | Pull request through GitHub's `gh` if installed, otherwise open the web page | M | Also right when `gh` is missing or signed out |
@@ -250,11 +253,17 @@ demo 1 -> 2.1 -> 2.3 .. 2.6 -> demo 2
 demo 2 -> 3.1 -> decision -> 3.2 .. 3.6 -> demo 3 -> 4 -> 5 -> 6
 ```
 
-2.7 (undo) must work before any agent edits a real project.
+2.7 (undo) must work before any agent edits a real project. This matters more because agents work on the real
+folder and the current branch, not on a copy.
 
-## 7. Questions for you
+## 7. Decided and open
 
-1. Claude Code as the first agent? It is what the design shows.
-2. Work directly in the project folder, on a new branch? The other way is a separate copy, which needs its own
-   running app.
-3. May the browser and Docker versions of weft stop at step 6? Live projects need the desktop app.
+Decided:
+
+- People add and configure any ACP agent. None is the first or the default.
+- weft works directly on the codebase. The person chooses the branch.
+
+Open:
+
+- weft also runs today without the desktop app: in a web browser and in Docker. Those cannot show a live
+  project. Remove them in step 6, or keep the old weft available for them?
