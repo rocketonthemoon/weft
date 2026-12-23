@@ -1,0 +1,152 @@
+// The whole window: weft's shell and core with a real app on the canvas. Needs a screen (xvfb-run on a server).
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright-core";
+
+const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const state = mkdtempSync(path.join(os.tmpdir(), "weft-canvas-"));
+let checks, origin, weft, win;
+
+before(async () => {
+  checks = spawn(process.execPath, [path.join(shellDir, "..", "test/fixtures/apps/checks/server.mjs")], { env: { ...process.env, PORT: "0" }, stdio: ["ignore", "pipe", "inherit"] });
+  origin = await new Promise((ok) => checks.stdout.once("data", (d) => ok(String(d).match(/http\S+/)[0])));
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: state } });
+  win = await weft.firstWindow({ timeout: 15000 });
+  win.setDefaultTimeout(8000);
+  await win.waitForSelector("#address");
+});
+after(async () => {
+  await weft?.close();
+  checks?.kill();
+  rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+const open = async (address) => {
+  await win.fill("#address", address);
+  await win.press("#address", "Enter");
+};
+const tabs = () => win.locator(".tab .name span").allTextContents();
+/** The live page on the artboard of this path. */
+async function board(p) {
+  const el = await win.waitForSelector(`iframe[title]:not([title=""])[src]`, { state: "attached" }).then(() => win.evaluateHandle((name) => {
+    const tab = [...document.querySelectorAll(".tab")].find((t) => t.querySelector(".name span").textContent === name);
+    return [...document.querySelectorAll("iframe")].find((f) => tab && f.style.left === tab.style.left && f.style.top === tab.style.top);
+  }, p));
+  return el.asElement().contentFrame();
+}
+const until = async (fn, what) => {
+  let last;
+  for (let i = 0; i < 80; i++) {
+    try { if ((last = await fn())) return last; } catch (e) { last = e; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`${what} (last: ${last})`);
+};
+/** Goes to the artboard of this path and clicks there with the real mouse. Playwright's own click misjudges zoomed frames. */
+async function click(p, selector) {
+  await win.locator("aside button.row", { has: win.getByText(p, { exact: true }) }).click();
+  await win.waitForFunction(() => !document.querySelector(".world.gliding"));
+  const page = await board(p);
+  await page.waitForSelector(selector);
+  const spot = await page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, selector);
+  const [box, zoom] = await win.evaluate((name) => { const f = document.getElementsByName(name)[0]; const r = f.getBoundingClientRect(); return [{ x: r.x, y: r.y }, r.width / f.offsetWidth]; }, await (await page.frameElement()).getAttribute("name"));
+  await win.mouse.click(box.x + spot[0] * zoom, box.y + spot[1] * zoom);
+}
+const at = (p, address) => until(async () => (await board(p)).url() === origin + address, `${p} shows ${address}`);
+
+test("an app works on the canvas as in a browser", async () => {
+  await open(origin.replace("localhost", "127.0.0.1")); // what many tools print
+  const page = await until(async () => { const f = await board("/"); return (await f.evaluate("window.finished")) && f; }, "the checks finish");
+  const results = await page.evaluate("results");
+  assert.deepEqual(results, { storage: "works", "session cookie": "works", socket: "works", database: "works" });
+
+  const popup = weft.waitForEvent("window");
+  await click("/", "#popup");
+  const second = await popup;
+  await second.waitForSelector("h1");
+  assert.equal(await second.evaluate("typeof weftShell + typeof require"), "undefinedundefined");
+  await second.close();
+
+  const saved = weft.evaluate(({ session }) => new Promise((ok) => session.defaultSession.once("will-download", (e, item) => { ok(item.getFilename()); e.preventDefault(); })));
+  await click("/", "#file");
+  assert.equal(await saved, "trips.csv");
+});
+
+test("a link moves to the artboard of its page, and what you did goes along", async () => {
+  await click("/", 'a[href="/second"]');
+  await at("/second", "/second");
+  await at("/", "/");
+  assert.deepEqual(await tabs(), ["/", "/second"]);
+  assert.equal(await win.locator(".row.on").first().textContent().then((t) => t.trim()), "/second");
+
+  // A route inside the page: the same live page moves, with its memory.
+  let page = await board("/");
+  await page.evaluate("window.kept = 7");
+  await click("/", "#route");
+  await at("/thanks", "/thanks");
+  assert.equal(await (await board("/thanks")).evaluate("window.kept"), 7);
+  await at("/", "/");
+
+  // A form that ends on a page that is already there uses that artboard.
+  page = await board("/");
+  await page.fill("#field", "x");
+  await click("/", "#send");
+  await at("/", "/");
+  await until(async () => (await (await board("/thanks")).evaluate("window.kept")) === undefined, "the sent form arrives");
+  assert.deepEqual(await tabs(), ["/", "/second", "/thanks"]);
+});
+
+test("a redirect stays on its artboard and says where it went", async () => {
+  await open(`${origin}/moved`);
+  await at("/moved", "/second");
+  assert.match(await win.locator(".tab", { hasText: "/moved" }).textContent(), /shows \/second/);
+});
+
+test("a page that leaves the app opens in its own window", async () => {
+  const other = weft.waitForEvent("window");
+  await click("/second", "#away");
+  const w = await other;
+  await w.waitForURL(/127\.0\.0\.1/);
+  await at("/second", "/second");
+  await w.close();
+});
+
+test("Ctrl and the wheel over a live page zoom the canvas, not the page", async () => {
+  const zoom = () => win.locator("output").textContent();
+  const box = await win.locator("iframe.on").boundingBox();
+  const before = await zoom();
+  await win.mouse.move(box.x + 50, box.y + 50);
+  await win.keyboard.down("Control");
+  await win.mouse.wheel(0, 60);
+  await win.keyboard.up("Control");
+  await until(async () => (await zoom()) !== before, "the zoom changes");
+  assert.equal(await win.evaluate("visualViewport.scale"), 1);
+});
+
+test("a hostile page gets nothing of weft", async () => {
+  await open(`${origin}/hostile`);
+  const page = await until(async () => { const f = await board("/hostile"); return (await f.evaluate("window.finished")) && f; }, "the attempts finish");
+  const results = await page.evaluate("results");
+  assert.equal(Object.keys(results).length, 6);
+  for (const [what, how] of Object.entries(results)) assert.equal(how, "refused", what);
+  assert.equal(await win.locator("footer").textContent().then((t) => t.trim()), origin.replace("http://", ""));
+  assert.match(win.url(), /^http:\/\/localhost:\d+\/$/);
+  // A window of the app that goes to weft's address gets the closed door.
+  const popup = weft.waitForEvent("window");
+  await page.evaluate((u) => { window.open(u); }, win.url());
+  const w = await popup;
+  await until(async () => (await w.textContent("body")).includes("forbidden"), "weft refuses the window");
+  await w.close();
+});
+
+test("the window leaves nothing running", async () => {
+  const pid = await weft.evaluate(() => process.pid);
+  await weft.close();
+  weft = undefined;
+  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, "weft stops");
+});

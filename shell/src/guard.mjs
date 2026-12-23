@@ -1,0 +1,111 @@
+// The rules between weft's own page and the app that runs inside it. The app is other people's code: it may do
+// everything a normal browser tab may do, and nothing with weft itself.
+
+/** The app's headers without the ones that forbid showing it in a frame. All other rules stay. */
+export function allowFraming(headers) {
+  const out = {};
+  for (const [name, values] of Object.entries(headers)) {
+    const key = name.toLowerCase();
+    if (key === "x-frame-options") continue;
+    if (key !== "content-security-policy") {
+      out[name] = values;
+      continue;
+    }
+    // One header may hold several policies, separated by commas.
+    const kept = values.map((v) => v.split(",").map((policy) => policy.split(";")
+      .filter((rule) => !/^\s*frame-ancestors(\s|$)/i.test(rule)).join(";")).filter((p) => p.trim()).join(","))
+      .filter(Boolean);
+    if (kept.length) out[name] = kept;
+  }
+  return out;
+}
+
+export function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "null";
+  }
+}
+
+/** Addresses that a page may open in a window of its own. */
+export const mayOpen = (url) => url === "" || url === "about:blank" || /^(https?|blob):/i.test(url);
+
+// What a browser tab gets without a question, and what it has to ask for. Anything else is refused.
+const FREE = new Set(["fullscreen", "pointerLock", "keyboardLock", "clipboard-sanitized-write", "background-sync"]);
+const ASK = {
+  media: "use the camera or microphone",
+  geolocation: "know your location",
+  notifications: "show notifications",
+  midi: "use MIDI devices",
+  midiSysex: "control MIDI devices",
+  "clipboard-read": "read what you copied",
+  "display-capture": "record your screen",
+  "idle-detection": "know when you are away",
+  "window-management": "place windows on your screens",
+  "storage-access": "use its cookies here",
+  "top-level-storage-access": "use its cookies here",
+};
+export const permission = (name) => (FREE.has(name) ? { free: true } : Object.hasOwn(ASK, name) ? { ask: ASK[name] } : {});
+
+/**
+ * Sets the rules on the window's session and pages.
+ * @param {{ win: Electron.BrowserWindow, core: { origin: string, secret: string }, app: () => string,
+ *           ask: (origin: string, what: string) => Promise<boolean> }} options
+ */
+export function guard({ win, core, app, ask }) {
+  const wc = win.webContents;
+  const { session } = wc;
+
+  session.webRequest.onBeforeSendHeaders({ urls: [`${core.origin}/*`, `${core.origin.replace("http", "ws")}/*`] }, (d, done) => {
+    const headers = { ...d.requestHeaders };
+    for (const k of Object.keys(headers)) if (k.toLowerCase() === "x-weft-secret") delete headers[k];
+    // Only weft's own page carries the secret: the window itself, never a page inside it or another window.
+    const own = d.webContentsId === wc.id && (d.resourceType === "mainFrame" || (d.frame && d.frame === wc.mainFrame));
+    if (own) headers["X-Weft-Secret"] = core.secret;
+    done({ requestHeaders: headers });
+  });
+
+  session.webRequest.onHeadersReceived((d, done) => {
+    const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame" && app() && originOf(d.url) === app();
+    done(inCanvas ? { responseHeaders: allowFraming(d.responseHeaders ?? {}) } : {});
+  });
+
+  // The app may not replace weft. weft itself never navigates its window.
+  wc.on("will-navigate", (e) => {
+    if (originOf(e.url) !== core.origin || e.initiator !== wc.mainFrame) e.preventDefault();
+  });
+
+  const remembered = new Map();
+  const decide = async (origin, name) => {
+    const p = permission(name);
+    if (origin === core.origin || p.free) return Boolean(p.free);
+    if (!p.ask) return false;
+    const key = `${origin} ${name}`;
+    if (!remembered.has(key)) remembered.set(key, ask(origin, p.ask));
+    return remembered.get(key);
+  };
+  const granted = new Set();
+  session.setPermissionRequestHandler((_, name, done, details) => {
+    const origin = originOf(details.requestingUrl ?? "");
+    decide(origin, name).then((yes) => {
+      if (yes) granted.add(`${origin} ${name}`);
+      done(yes);
+    }, () => done(false));
+  });
+  session.setPermissionCheckHandler((_, name, origin) => permission(name).free === true || granted.has(`${originOf(origin)} ${name}`));
+}
+
+/** Pages may open windows, as in a browser. Those windows get nothing of weft. */
+export function guardWindows(contents) {
+  contents.setWindowOpenHandler(({ url }) => mayOpen(url)
+    ? {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true,
+          webPreferences: { preload: undefined, nodeIntegrationInSubFrames: false, nodeIntegration: false, contextIsolation: true, sandbox: true },
+        },
+      }
+    : { action: "deny" });
+  contents.on("will-attach-webview", (e) => e.preventDefault());
+}

@@ -175,7 +175,7 @@ Size: S is small, M is medium, L is large.
 | 1.2 | `shell/`: one window, starts the Go core, passes it a secret, stops it on quit or crash | M | No process is left behind on Mac, Windows and Linux |
 | 1.3 | **Try first:** frames from another port with sign-in, live reload, zoom; option A or B of 2.2 | M | Result written in this file, one option chosen |
 | 1.4 | **Try first:** ten live pages on the canvas | S | Panning stays smooth on a normal laptop; the limit is written down |
-| 1.5 | `internal/live`: routes, socket, origin and secret checks | M | Hostile page test passes |
+| 1.5 | `cmd/weft-core` and `internal/live`: routes, socket, origin and secret checks | M | Hostile page test passes |
 | 1.6 | `internal/term`: start, output, resize, stop the whole process tree; terminal panel | L | A command that starts children leaves none behind, on all three systems |
 | 1.6a | `internal/store`: open, numbered table changes, backup before each change, projects and run plans | M | An old file upgrades; a crash during a write loses nothing already saved; two windows do not block each other |
 | 1.7 | `internal/runplan`: read the project, ready check, save, ask again when changed. The first version uses rules per file type; the agent takes over in step 2 | M | All three fixtures get the right plan with nothing written by hand |
@@ -185,6 +185,31 @@ Size: S is small, M is medium, L is large.
 
 **Demo:** open each fixture, approve, see all pages live, click a link and land on the other artboard.
 **Stop if:** 1.3 fails for two of the three fixtures and the fallback in 2.5 is not good enough.
+
+#### Results of 1.3 and 1.4 (Electron 45.8.2, Linux, 23 December 2026)
+
+| Question | Result |
+| --- | --- |
+| Sign-in inside a frame (Django, which also refuses frames) | Works when weft and the app both use `localhost`. With weft on `127.0.0.1` it fails (403), because the cookies then belong to another site |
+| Apps that print `127.0.0.1` or `0.0.0.0` | weft opens them as `localhost`. An app that listens only on another name still needs the fallback; not built yet |
+| Live reload (Next.js) | Works, without a reload of the page |
+| Clicks and typing in a zoomed page | Land in the right place |
+| Helper, option B (preload in every frame) | Runs before the page, stays after reload and navigation, works with dev tools open. **Chosen** |
+| Helper, option A (debugger) | The run stopped answering. Not looked into further, because B passed |
+| Ten live pages | 60 frames a second while panning and zooming, slowest frame 33 ms, about 900 MB for the whole window. More than ten was not measured |
+| React in development | The page tells the component of an element, so 3.1 has something to work with |
+
+Not checked yet: Mac and Windows by hand, a normal laptop, apps on `https` with their own certificate.
+
+**Following links.** The live page the person used moves to the artboard of the page it now shows, with everything in
+its memory (typed text, a basket). A fresh copy takes the place it left. A redirect without a click stays where it is
+and its tab says which page it shows. Pages that differ only after `?` share one artboard.
+
+#### State of step 1
+
+Done: 1.1 to 1.6a and 1.10, except 1.6 (terminals) and the socket of 1.5, which comes with the first thing it has to
+carry. Until 1.6 to 1.8 are done, the person starts the app and types its address, and pages appear as links are
+followed.
 
 ### Step 2. Ask
 

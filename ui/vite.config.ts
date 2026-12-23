@@ -17,6 +17,8 @@ export default defineConfig({
     // Keep the page's CSS as written (it is served once and gzipped; minifying would also rewrite values).
     cssMinify: false,
     rolldownOptions: {
+      // index.html is the design editor, live.html the interface of the desktop shell (cmd/weft-core).
+      input: { index: path.join(here, "index.html"), live: path.join(here, "live.html") },
       output: {
         manualChunks(id) {
           // Only split third-party packages so app chunks do not form circular ES module init cycles.

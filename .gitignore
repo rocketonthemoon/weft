@@ -24,3 +24,4 @@ test/fixtures/apps/**/db.sqlite3
 test/fixtures/apps/**/next-env.d.ts
 __pycache__/
 test/fixtures/apps/**/AGENTS.md
+/shell/bin/

@@ -184,6 +184,56 @@ jobs:
           WEFT_SERVER_BIN: /tmp/weft-bin
           WEFT_STDIO_BIN: /tmp/weft-stdio-bin
 
+  shell:
+    name: Desktop window (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build the interface and the core
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          cd shell
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npx install-electron
+          npm run build:core
+
+      - name: Test the Go parts
+        run: go test ./cmd/weft-core ./internal/live ./internal/store
+
+      - name: Test the window (Linux, with the system sandbox on)
+        if: runner.os == 'Linux'
+        working-directory: shell
+        run: |
+          sudo chown root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          xvfb-run -a npm test
+
+      - name: Test the window
+        if: runner.os != 'Linux'
+        working-directory: shell
+        run: npm test
+
   docker-and-trivy:
     name: Container Build, Runtime Smoke Test & Trivy Scan
     runs-on: ubuntu-latest

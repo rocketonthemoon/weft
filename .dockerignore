@@ -9,3 +9,4 @@ assets
 eslint.config.mjs
 *.log
 *.md
+shell

@@ -1,0 +1,142 @@
+// weft's desktop window.
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { startCore } from "./core.mjs";
+import { guard, guardWindows, originOf } from "./guard.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, "..", "..");
+const exe = process.platform === "win32" ? ".exe" : "";
+const coreBin = app.isPackaged ? path.join(process.resourcesPath, `weft-core${exe}`)
+  : process.env.WEFT_CORE_BIN || path.join(root, "shell", "bin", `weft-core${exe}`);
+const uiDir = app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(root, "public");
+if (process.env.WEFT_STATE_DIR) app.setPath("userData", path.join(process.env.WEFT_STATE_DIR, "browser"));
+
+// The system sandbox for every page, also in windows that the app opens. enableSandbox undoes --no-sandbox, which
+// containers need where they run as root; there each window still asks for it itself.
+if (!app.commandLine.hasSwitch("no-sandbox")) app.enableSandbox();
+app.on("web-contents-created", (_, contents) => guardWindows(contents));
+
+let core;
+let win;
+let appOrigin = "";
+
+async function start() {
+  core = await startCore({
+    bin: coreBin,
+    args: ["-ui", uiDir, ...(process.env.WEFT_STATE_DIR ? ["-state", process.env.WEFT_STATE_DIR] : [])],
+    onApp: (origin) => { appOrigin = origin; },
+    onExit: () => {
+      dialog.showErrorBox("weft stopped", "The part of weft that works with your files stopped unexpectedly. Your files are as they were. Start weft again to go on.");
+      app.quit();
+    },
+  });
+  win = new BrowserWindow({
+    width: 1440, height: 900, minWidth: 900, minHeight: 600, show: false, backgroundColor: "#1f1f1f", title: "weft",
+    webPreferences: {
+      preload: path.join(here, "preload.cjs"),
+      nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
+      additionalArguments: [`--weft-origin=${core.origin}`],
+    },
+  });
+  guard({
+    win, core, app: () => appOrigin,
+    ask: async (origin, what) => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", message: `Allow ${origin} to ${what}?`, detail: "This is the app on your canvas, not weft.",
+        buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1,
+      });
+      return response === 0;
+    },
+  });
+  followFrames();
+  win.once("ready-to-show", () => win.show());
+  win.on("closed", () => { win = undefined; });
+  await win.loadURL(core.url);
+}
+
+/** Tells weft's page what happens in the frames of the canvas. A frame is known by the name it was made with. */
+function followFrames() {
+  const wc = win.webContents;
+  const known = new Map(); // frame tree node -> its name, and whether the person used it since it last arrived
+  const entry = (frame) => {
+    if (!frame || frame.parent !== wc.mainFrame || !appOrigin || frame.origin !== appOrigin) return undefined;
+    if (!known.has(frame.frameTreeNodeId) && /^weft-\d+$/.test(frame.name)) known.set(frame.frameTreeNodeId, { name: frame.name, used: false, path: "" });
+    return known.get(frame.frameTreeNodeId);
+  };
+  const tell = (m) => wc.mainFrame.send("page", m);
+  const arrived = (frame, address, title) => {
+    const k = entry(frame);
+    if (!k || originOf(address) !== appOrigin) return;
+    const path = new URL(address).pathname;
+    tell({ kind: "moved", name: k.name, address, title, used: k.used });
+    if (path !== k.path) k.used = false;
+    k.path = path;
+  };
+  ipcMain.on("frame", (e, m) => {
+    if (e.sender !== wc) return;
+    const f = e.senderFrame;
+    const k = entry(f);
+    if (!k) return;
+    if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
+    else if (m?.kind === "press") {
+      k.used = true;
+      tell({ kind: "press", name: k.name });
+    } else if (m?.kind === "wheel") {
+      const n = [m.dx, m.dy, m.x, m.y].map(Number);
+      if (n.every(Number.isFinite)) tell({ kind: "wheel", name: k.name, dx: n[0], dy: n[1], x: n[2], y: n[3], zoom: m.zoom === true });
+    }
+  });
+  wc.on("did-navigate-in-page", (_, url, isMain, processId, routingId) => {
+    if (!isMain) arrived(wc.mainFrame.frames.find((x) => x.processId === processId && x.routingId === routingId), url, "");
+  });
+  // A page that leaves the app, such as a sign-in at another company, gets a window of its own. It shares the
+  // app's cookies, and many such pages refuse to be shown inside another page anyway.
+  const leave = (e) => {
+    if (e.isMainFrame || !appOrigin || originOf(e.url) === appOrigin || !/^https?:/i.test(e.url)) return;
+    if (!e.frame || e.frame.parent !== wc.mainFrame) return;
+    e.preventDefault();
+    openWindow(e.url);
+  };
+  wc.on("will-frame-navigate", leave);
+  wc.on("will-redirect", leave);
+}
+
+function openWindow(url) {
+  if (originOf(url) === core.origin) return;
+  const w = new BrowserWindow({ width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  w.loadURL(url).catch(() => {}); // the window shows what went wrong
+}
+
+ipcMain.handle("choose-folder", async (e) => {
+  if (!win || e.senderFrame !== win.webContents.mainFrame || e.senderFrame.origin !== core.origin) return null;
+  const r = await dialog.showOpenDialog(win, { title: "Open a project folder", properties: ["openDirectory"] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+Menu.setApplicationMenu(Menu.buildFromTemplate([
+  ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+  { role: "editMenu" },
+  { label: "View", submenu: [{ role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
+  { role: "windowMenu" },
+  { role: "help", submenu: [{ label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+]));
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => { win?.show(); win?.focus(); });
+  app.whenReady().then(start).catch((err) => {
+    console.error(err);
+    dialog.showErrorBox("weft could not start", String(err?.message ?? err));
+    app.exit(1);
+  });
+  app.on("window-all-closed", () => app.quit());
+  let stopped = false;
+  app.on("will-quit", (e) => {
+    if (stopped || !core) return;
+    e.preventDefault();
+    core.stop().finally(() => { stopped = true; app.quit(); });
+  });
+}

@@ -30,6 +30,7 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/node": "^22.20.7",
+    "@vscode/codicons": "^0.0.46-24",
     "eslint": "^9.39.5",
     "interactjs": "^1.10.29",
     "svelte": "^5.57.3",

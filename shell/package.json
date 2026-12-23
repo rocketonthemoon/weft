@@ -5,6 +5,13 @@
   "license": "Apache-2.0",
   "description": "weft's desktop window",
   "main": "src/main.mjs",
-  "scripts": { "start": "electron ." },
-  "devDependencies": { "electron": "45.8.2" }
+  "scripts": {
+    "build:core": "node build-core.mjs",
+    "start": "npm run build:core && electron .",
+    "test": "node --test --test-concurrency=2 test/*.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "playwright-core": "^1.63.0"
+  }
 }
