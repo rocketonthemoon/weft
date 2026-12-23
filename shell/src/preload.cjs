@@ -12,7 +12,12 @@ if (window === window.top) {
       onPage(fn) {
         ipcRenderer.on("page", (_, m) => fn(m));
       },
+      onMark(fn) {
+        ipcRenderer.on("mark", () => fn());
+      },
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
+      capture: (rect) => ipcRenderer.invoke("capture", rect),
+      describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       platform: process.platform,
     });
   }
@@ -39,6 +44,11 @@ if (window === window.top) {
   }, { once: true });
   // Real clicks and keys only: a script can't pretend to be the person.
   for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press"); }, { capture: true, passive: true });
+  // While Alt is held the person marks an area; weft's page can't see the key when this frame has the focus.
+  let alt = false;
+  const hold = (on) => { if (on !== alt) say("alt", { on: (alt = on) }); };
+  addEventListener("keydown", (e) => { if (e.isTrusted) hold(e.key === "Alt" && !e.ctrlKey && !e.metaKey); }, { capture: true, passive: true });
+  addEventListener("keyup", (e) => { if (e.isTrusted && e.key === "Alt") hold(false); }, { capture: true, passive: true });
   // The page scrolls first. What it can't use moves the canvas; with Ctrl or Command it zooms.
   addEventListener("wheel", (e) => {
     if (!e.isTrusted || e.defaultPrevented) return;

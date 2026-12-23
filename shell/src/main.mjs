@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
+import { look } from "./look.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -86,6 +87,8 @@ function followFrames() {
       tell({ kind: "press", name: k.name });
     } else if (m?.kind === "links" && Array.isArray(m.links)) {
       tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
+    } else if (m?.kind === "alt") {
+      tell({ kind: "alt", name: k.name, on: m.on === true });
     } else if (m?.kind === "wheel") {
       const n = [m.dx, m.dy, m.x, m.y].map(Number);
       if (n.every(Number.isFinite)) tell({ kind: "wheel", name: k.name, dx: n[0], dy: n[1], x: n[2], y: n[3], zoom: m.zoom === true });
@@ -120,8 +123,34 @@ function openWindow(url) {
   w.loadURL(url).catch(() => {}); // the window shows what went wrong
 }
 
+const fromWeft = (e) => win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin;
+const box = (r) => {
+  const n = [r?.x, r?.y, r?.width, r?.height].map((v) => Math.round(Number(v)));
+  return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
+};
+
+// A picture of a part of the window, as the person sees it.
+ipcMain.handle("capture", async (e, rect) => {
+  const r = box(rect);
+  if (!fromWeft(e) || !r) return null;
+  let image = await win.webContents.capturePage(r);
+  if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
+  return image.isEmpty() ? null : image.toPNG().toString("base64");
+});
+
+// What the app has at a place of one of its pages. The answer comes from the app and is only shown as text.
+ipcMain.handle("describe", async (e, name, rect) => {
+  const r = box(rect);
+  const frame = fromWeft(e) && win.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin);
+  if (!frame || !r) return null;
+  const late = new Promise((ok) => setTimeout(ok, 2000, null));
+  const got = await Promise.race([frame.executeJavaScript(`(${look})(${JSON.stringify(r)})`).catch(() => null), late]);
+  const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+  return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500) } : null;
+});
+
 ipcMain.handle("choose-folder", async (e) => {
-  if (!win || e.senderFrame !== win.webContents.mainFrame || e.senderFrame.origin !== core.origin) return null;
+  if (!fromWeft(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: "Open a project folder", properties: ["openDirectory"] });
   return r.canceled ? null : r.filePaths[0];
 });
@@ -129,7 +158,9 @@ ipcMain.handle("choose-folder", async (e) => {
 Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
   { role: "editMenu" },
-  { label: "View", submenu: [{ role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
+  { label: "View", submenu: [
+    { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") }, { type: "separator" },
+    { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { role: "windowMenu" },
   { role: "help", submenu: [{ label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
 ]));

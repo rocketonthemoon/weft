@@ -2,6 +2,10 @@
   import { onMount, tick } from "svelte";
   import * as core from "./api.ts";
   import * as model from "./canvas.ts";
+  import { Agents, type Request } from "./agents.svelte.ts";
+  import AgentPanel from "./AgentPanel.svelte";
+  import AgentSettings from "./AgentSettings.svelte";
+  import Review from "./Review.svelte";
   import RunCard from "./RunCard.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
   import { Terminals } from "./terminals.ts";
@@ -16,6 +20,7 @@
   let chosen = $state("");
   let panel = $state(true);
   let busy = $state(false);
+  let proposed = $state.raw<core.Process[] | null>(null); // by an agent; the person still has to approve it
   let rev = 0;
   let byHand = false; // the person moved the canvas: new pages must not move it again
   let active = $state(0);
@@ -25,6 +30,16 @@
   let panning = $state(false);
   let spaceHeld = $state(false);
   let view: HTMLElement;
+  const agents = new Agents();
+  let agentShown = $state(true);
+  let settings = $state(false);
+  let reviewing = $state(false);
+  let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
+  let agentPanel: AgentPanel | undefined = $state();
+  let notice = $state("");
+  let marking = $state(false); // the next drag marks an area
+  let altHeld = $state(false);
+  let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
 
   const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
   const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
@@ -34,7 +49,9 @@
 
   onMount(() => {
     core.shell?.onPage(fromPage);
-    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data) });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
+    core.shell?.onMark(() => { agentShown = true; marking = !marking; });
+    agents.load().catch(fail);
     core.getState().then(take, fail);
   });
 
@@ -48,8 +65,23 @@
     rev = s.rev;
     const wasUp = processes.some((p) => p.address === canvas.origin);
     if (s.projects) projects = s.projects;
-    if (s.project?.id !== project?.id) chosen = "";
+    const other = s.project?.id !== project?.id;
     project = s.project;
+    if (other) {
+      chosen = "";
+      proposed = null;
+      reviewing = false;
+      mark = null;
+      draft = { text: "", images: [], about: null, files: [] };
+      agents.show(project?.id ?? 0).catch(fail);
+    }
+    // An agent that signs in through a terminal shows it by itself.
+    const extra = s.processes.find((p) => p.id.startsWith("x") && !processes.some((x) => x.id === p.id));
+    if (extra) {
+      chosen = extra.id;
+      panel = true;
+    }
+    if (s.approved && !approved) proposed = null;
     plan = s.plan;
     approved = s.approved;
     processes = s.processes;
@@ -78,8 +110,10 @@
     busy = true;
     try {
       take(await what);
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
@@ -125,7 +159,8 @@
       model.forget(canvas, m.name);
     } else if (m.kind === "links") {
       if (model.addLinks(canvas, m.links)) overview();
-    } else if (m.kind === "press") active = frame.artboard;
+    } else if (m.kind === "alt") altHeld = m.on;
+    else if (m.kind === "press") active = frame.artboard;
     else if (m.kind === "wheel") {
       const a = canvas.artboards.find((x) => x.id === frame.artboard)!;
       gliding = false;
@@ -159,8 +194,121 @@
     cam = { z: cam.z, x: (view.clientWidth - w) / 2 - a.x * cam.z, y: (view.clientHeight - h) / 2 - a.y * cam.z };
   }
 
+  // An area of a page, marked by dragging over it, goes to the agent: its picture, its page and what is there.
+  const place = (name: string) => canvas.artboards.find((a) => a.id === canvas.frames.find((f) => f.name === name)?.artboard);
+
+  function drawMark(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const r = view.getBoundingClientRect();
+    const at = (p: PointerEvent) => ({ x: (p.clientX - r.left - cam.x) / cam.z, y: (p.clientY - r.top - cam.y) / cam.z });
+    const from = at(e);
+    const a = canvas.artboards.find((b) => from.x >= b.x && from.x < b.x + model.WIDTH && from.y >= b.y && from.y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return;
+    e.preventDefault();
+    const layer = e.currentTarget as HTMLElement;
+    layer.setPointerCapture(e.pointerId);
+    byHand = true;
+    active = a.id;
+    const clamp = (v: number, most: number) => Math.min(most, Math.max(0, v));
+    const move = (m: PointerEvent) => {
+      const to = at(m);
+      const [x1, x2] = [clamp(from.x - a.x, model.WIDTH), clamp(to.x - a.x, model.WIDTH)];
+      const [y1, y2] = [clamp(from.y - a.y, model.HEIGHT), clamp(to.y - a.y, model.HEIGHT)];
+      mark = { frame: frame.name, x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
+    };
+    layer.addEventListener("pointermove", move);
+    layer.addEventListener("lostpointercapture", () => {
+      layer.removeEventListener("pointermove", move);
+      marking = false;
+      altHeld = false;
+      if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) describe(mark, a).catch(fail);
+      else mark = null;
+    }, { once: true });
+  }
+
+  const frames = (n: number) => new Promise<void>((ok) => { const next = () => (n-- ? requestAnimationFrame(next) : ok()); next(); });
+
+  async function describe(m: NonNullable<typeof mark>, a: model.Artboard) {
+    const area = { x: m.x, y: m.y, width: m.width, height: m.height };
+    const has = await core.shell?.describe(m.frame, area);
+    // From far away the text in the picture could not be read, so go closer first.
+    if (cam.z * devicePixelRatio < 0.8 && cam.z < model.fit([a], view.clientWidth, view.clientHeight).z) {
+      look([a]);
+      await new Promise((ok) => setTimeout(ok, 300));
+    }
+    mark = null;
+    // If the page is still small, show the area larger for the moment of the picture.
+    const was = cam;
+    const z = Math.min(1, (view.clientWidth - 8) / m.width, (view.clientHeight - 8) / m.height);
+    if (z > cam.z * 1.3 && cam.z * devicePixelRatio < 1) {
+      gliding = false;
+      cam = { z, x: 4 - (a.x + m.x) * z, y: 4 - (a.y + m.y) * z };
+    }
+    const r = view.getBoundingClientRect();
+    const [x, y] = [r.left + cam.x + (a.x + m.x) * cam.z, r.top + cam.y + (a.y + m.y) * cam.z];
+    const box = { x: Math.max(x, r.left), y: Math.max(y, r.top), width: 0, height: 0 };
+    box.width = Math.min(x + m.width * cam.z, r.right) - box.x;
+    box.height = Math.min(y + m.height * cam.z, r.bottom) - box.y;
+    await tick();
+    await frames(3); // until the window shows it, without the outline
+    const data = await core.shell?.capture(box).finally(() => (cam = was));
+    mark = m;
+    const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
+    let source = has?.file ?? "";
+    if (!source && has?.component) {
+      const files = await agents.files(has.component).catch(() => []);
+      source = files.find((f) => f.split("/").at(-1)!.replace(/\.\w+$/, "") === has.component) ?? has.component;
+    }
+    // A mark replaces the one before; other pictures stay.
+    if (draft.about?.element) draft.images.splice(0, 1);
+    if (data) draft.images.unshift({ data, mime: "image/png" });
+    draft.about = { page: a.path, address: shows && shows !== a.path ? shows : undefined, element: has?.element || `an area of ${Math.round(m.width)} by ${Math.round(m.height)} pixels at ${Math.round(m.x)}, ${Math.round(m.y)}`, source: source || undefined };
+    agentShown = true;
+    await tick();
+    agentPanel?.focus();
+  }
+
+  function pageToo(path: string) {
+    if (draft.about?.element) draft.images.splice(0, 1);
+    mark = null;
+    draft.about = { page: path };
+  }
+
+  /** Lets the agent find out how the project starts, or why it does not. */
+  async function askToRun(p?: core.Running) {
+    if (!agents.agent) return void (settings = true);
+    const how = `nswer with a code block in the language "weft-run" that holds a JSON list with one entry for each command that has to keep running: {"name": "Web app", "command": "npm run dev", "dir": "folder inside the project, or empty", "pages": true if it serves the pages}. I look at the commands before weft runs them.`;
+    let text = `Find out how this project starts for development. Don't start it yourself. A${how}`;
+    try {
+      if (p) {
+        const { text: last } = await agents.output(p.id);
+        text = `"${p.name}" does not start. The command \`${p.command}\`${p.dir ? ` in ${p.dir}` : ""} ended with code ${p.code}. The end of its output:\n\n\`\`\`\n${last.trim().slice(-4000)}\n\`\`\`\n\nFind out why and fix it. If the command itself is wrong, a${how}`;
+      }
+      agentShown = true;
+      await agents.send({ text, images: [], about: null, files: [] }, true);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  // Tools that reload the page by themselves keep what the person did there. For the others weft loads it again.
+  const reloads = /\b(npm|pnpm|yarn|bun|bunx|npx|node|vite|next|nuxt|astro|deno|ng)\b/;
+  function refresh() {
+    const p = processes.find((x) => x.pages && x.address === canvas.origin);
+    if (p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+  }
+  agents.restored = refresh;
+  let workedOn = "";
+  $effect(() => {
+    const t = agents.thread;
+    const now = t && agents.busy ? `${t.id}` : "";
+    if (workedOn && !now && t?.id === workedOn && t.files.length) refresh();
+    workedOn = now;
+  });
+
   function wheel(e: WheelEvent) {
-    if ((e.target as HTMLElement).closest("form")) return;
+    if ((e.target as HTMLElement).closest("form, .over")) return;
     e.preventDefault();
     gliding = false;
     byHand = true;
@@ -188,7 +336,11 @@
   }
 
   function key(e: KeyboardEvent) {
-    if ((e.target as HTMLElement).closest("input, .term")) return;
+    if ((e.target as HTMLElement).closest("input, textarea, select, .term")) return;
+    if (e.key === "Escape") {
+      marking = false;
+      return;
+    }
     if (e.code === "Space" && !(e.target as HTMLElement).closest("button")) {
       spaceHeld = true;
       e.preventDefault();
@@ -208,10 +360,10 @@
   };
 </script>
 
-<svelte:window onkeydown={key} onkeyup={(e) => e.code === "Space" && (spaceHeld = false)} onblur={() => (spaceHeld = false)} />
+<svelte:window onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
-<div class="weft">
-  <header><h1>{project?.name ?? "weft"}</h1></header>
+<div class="weft" class:alone={!agentShown}>
+  <header><h1>{project?.name ?? "weft"}</h1><button class="icon side" aria-label="Agent" title="Agent" aria-pressed={agentShown} onclick={() => (agentShown = !agentShown)}><i class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button></header>
 
   <aside aria-label="Pages">
     <h2>Pages</h2>
@@ -250,16 +402,18 @@
       <p class="problem" role="alert"><i class="codicon codicon-error"></i>{problem}<button class="icon" aria-label="Dismiss" onclick={() => (problem = "")}><i class="codicon codicon-close"></i></button></p>
     {/if}
 
+    {#if notice}<p class="problem calm" role="status"><i class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i class="codicon codicon-close"></i></button></p>{/if}
+
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:grab={spaceHeld} class:panning bind:this={view} onwheel={wheel} onpointerdown={pan}>
-      {#if project && !approved}
-        <div class="empty">{#key project.id + JSON.stringify(plan)}<RunCard name={project.name} {plan} {busy} onrun={(list) => { panel = true; act(core.run(project!.id, list)); }} />{/key}</div>
+      {#if project && (!approved || proposed)}
+        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => (proposed = null) : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) proposed = null; }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty">
           {#if processes.some((p) => p.status === "ended" && (p.code > 0 || p.problem))}
             <h2>{project.name} did not start</h2>
             <p>The terminal below says why. Fix it there or in your editor, then start again.</p>
-            <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start again</button>
+            <div class="two"><button class="go" disabled={busy} onclick={() => act(core.restart())}>Start again</button><button class="second" onclick={() => askToRun(processes.find((p) => p.status === "ended" && (p.code > 0 || p.problem)))}>Let the agent fix it</button></div>
             <button class="plain" onclick={() => (approved = false)}>Change the commands</button>
           {:else if processes.every((p) => p.status === "ended")}
             <h2>{project.name} is stopped</h2>
@@ -292,22 +446,41 @@
             <iframe name={f.name} src={f.src} title={a.title || a.path} class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation"></iframe>
           {/if}
         {/each}
+        {#if mark}
+          {@const a = place(mark.frame)}
+          {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
+        {/if}
       </div>
+      {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{#if marking}<p class="hint">Drag over what you want to talk about. Esc to stop.</p>{/if}{/if}
+      {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
     </div>
+    {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={(s) => (notice = s)} />{/if}
     {#if processes.length && panel}
       <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onclose={() => (panel = false)} />
     {/if}
   </main>
+  {#if agentShown}
+    {#if project}
+      <AgentPanel bind:this={agentPanel} {agents} bind:draft pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
+        onplan={(list) => (proposed = list)} onreview={() => (reviewing = true)} onsettings={() => (settings = true)} onclose={() => (agentShown = false)} onerror={fail} onnote={(s) => (notice = s)} />
+    {:else}<aside class="rest" aria-label="Agent"><h2>Agent</h2><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></aside>{/if}
+  {/if}
 
   <footer>
     <span>{#if app}<i class="codicon codicon-globe"></i>{app}{:else}No app on the canvas{/if}</span>
     {#if processes.length}<button class="toggle" aria-pressed={panel} onclick={() => (panel = !panel)}><i class="codicon codicon-terminal"></i>Terminal</button>{/if}
+    <span class="space"></span>
+    {#if agents.agent}<button class="toggle" onclick={() => (settings = !settings)}><i class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
   </footer>
 </div>
 
 <style>
-  .weft { display: grid; height: 100%; grid: 35px minmax(0, 1fr) 22px / 216px minmax(0, 1fr); }
-  header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .weft { display: grid; height: 100%; grid: 35px minmax(0, 1fr) 22px / 216px minmax(0, 1fr) 304px; }
+  .weft.alone { grid-template-columns: 216px minmax(0, 1fr) 0; }
+  .side { position: absolute; right: 8px; }
+  .rest { border-right: 0; border-left: 1px solid var(--line); }
+  .rest .plain { margin: 8px 20px; }
+  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { margin: 0; font-size: 12px; font-weight: 400; }
   aside { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
   h2 { margin: 0; padding: 9px 20px 5px; font-size: 11px; font-weight: 700; }
@@ -319,8 +492,8 @@
   .row.on { background: var(--sel); color: var(--ink-hi); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .bar { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  form { display: flex; gap: 6px; }
-  input { width: 260px; height: 24px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  form { display: flex; flex: 0 1 340px; gap: 6px; min-width: 120px; }
+  input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   input::placeholder { color: var(--ink-3); }
   .go { height: 24px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
   .go:hover { background: var(--blue-hover); }
@@ -334,6 +507,15 @@
   .problem .icon { margin-left: auto; }
   .view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
   .view.grab { cursor: grab; }
+  .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
+  .hint { position: absolute; left: 50%; bottom: 16px; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; pointer-events: none; }
+  .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); pointer-events: none; }
+  .over { position: absolute; inset: 0; z-index: 4; cursor: auto; }
+  .calm { background: #1d2b3a; }
+  .calm > i { color: #4daafc; }
+  .two { display: flex; gap: 8px; margin-top: 16px; }
+  .second { height: 24px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .second:hover { background: var(--line-2); }
   .view.panning { cursor: grabbing; }
   .grab iframe, .panning iframe { pointer-events: none; }
   .empty { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; padding: 24px; overflow: auto; text-align: center; }

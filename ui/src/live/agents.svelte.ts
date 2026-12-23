@@ -1,0 +1,170 @@
+// What weft knows about agents and their threads, kept up to date by the core.
+import { call } from "./api.ts";
+
+export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
+export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
+export interface Picture { data: string; mime: string }
+export interface About { page: string; address?: string; element?: string; source?: string }
+export interface Request { text: string; images: Picture[]; about: About | null; files: string[] }
+export interface Line { op: " " | "+" | "-"; text: string }
+export interface Hunk { oldLine: number; newLine: number; lines: Line[] }
+export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
+export interface Choice { id: string; name: string; kind: string }
+export interface Tool {
+  id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
+  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string;
+}
+export interface Entry {
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note"; text?: string; images?: Picture[]; about?: About; undo?: boolean;
+  tool?: Tool; plan?: { text: string; status: string }[];
+}
+export interface Option { id: string; name: string; category?: string; value: string; values: { value: string; name: string; about?: string }[] }
+export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
+export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
+export interface Thread {
+  id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
+  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[];
+  images: boolean; files: ChangedFile[]; queue: string[]; used?: number; size?: number;
+}
+interface AgentList { agents: Agent[]; default: string }
+
+export const offers = () => call<Offer[]>("GET", "/live/agents/registry");
+export const tryAgent = (id: string) => call<{ name: string }>("POST", "/live/agents/try", { id });
+
+export class Agents {
+  list = $state.raw<Agent[]>([]);
+  first = $state("");
+  threads = $state.raw<Thread[]>([]);
+  open = $state("");
+  entries = $state.raw<Entry[]>([]);
+  #project = 0;
+  #coming = $state(""); // the agent of a thread that is being made
+  #started: Promise<Thread> | null = null;
+
+  readonly thread = $derived(this.threads.find((t) => t.id === this.open));
+  readonly agent = $derived(this.list.find((a) => a.id === (this.thread?.agent ?? (this.#coming || this.first))));
+  readonly busy = $derived(this.thread ? ["working", "asking"].includes(this.thread.status) : false);
+
+  #take = (l: AgentList) => {
+    this.list = l.agents;
+    this.first = l.default;
+  };
+  load = async () => this.#take(await call<AgentList>("GET", "/live/agents"));
+  save = async (agent: Agent, values: Record<string, string>) => this.#take(await call("POST", "/live/agents/save", { agent, values }));
+  install = async (source: string, id = "") => this.#take(await call("POST", "/live/agents/install", { source, id }));
+  remove = async (id: string) => this.#take(await call("POST", "/live/agents/remove", { id }));
+  setFirst = async (id: string) => this.#take(await call("POST", "/live/agents/default", { id }));
+
+  ask<T>(method: string, path: string, body?: object): Promise<T> {
+    return call<T>(method, `${path}${path.includes("?") ? "&" : "?"}project=${this.#project}`, body);
+  }
+
+  /** Another project is open, or the core answers again after a break. */
+  async show(project: number) {
+    if (project !== this.#project) {
+      this.#project = project;
+      this.threads = [];
+      this.entries = [];
+      this.open = "";
+    }
+    if (!project) return;
+    const list = await this.ask<Thread[]>("GET", "/live/threads");
+    if (project !== this.#project) return;
+    this.threads = list;
+    if (this.open) await this.read(this.open);
+  }
+
+  async read(id: string) {
+    if (id !== this.open) this.entries = [];
+    this.open = id;
+    if (!id) return;
+    const r = await this.ask<{ thread: Thread; entries: Entry[] }>("GET", `/live/thread?id=${id}`);
+    if (this.open !== id) return;
+    this.#head(r.thread);
+    this.#merge(r.entries);
+  }
+
+  /** Takes what the core tells. */
+  told(type: "threads" | "thread" | "entries", value: unknown) {
+    if (type === "threads") {
+      this.threads = value as Thread[];
+      if (this.open && !this.thread) this.read("");
+    } else if (type === "thread") this.#head(value as Thread);
+    else {
+      const v = value as { thread: string; entries: Entry[] };
+      if (v.thread === this.open) this.#merge(v.entries);
+    }
+  }
+
+  #head(t: Thread) {
+    const known = this.threads.some((x) => x.id === t.id);
+    this.threads = known ? this.threads.map((x) => (x.id === t.id ? t : x)) : [t, ...this.threads];
+  }
+
+  #merge(list: Entry[]) {
+    const all = new Map(this.entries.map((e) => [e.id, e]));
+    for (const e of list) if (e.v >= (all.get(e.id)?.v ?? -1)) all.set(e.id, e);
+    this.entries = [...all.values()].sort((a, b) => a.id - b.id);
+  }
+
+  async start(agent: string) {
+    // The old thread is left at once, so that nothing typed from now on goes there.
+    const before = this.open;
+    this.open = "";
+    this.entries = [];
+    this.#coming = agent;
+    const coming = this.ask<Thread>("POST", "/live/threads/new", { agent });
+    this.#started = coming;
+    try {
+      const t = await coming;
+      this.#head(t);
+      if (!this.open) this.open = t.id;
+      return t.id;
+    } catch (e) {
+      if (!this.open) this.read(before).catch(() => {});
+      throw e;
+    } finally {
+      this.#coming = "";
+      this.#started = null;
+    }
+  }
+
+  /** Sends to the open thread, or starts one with the agent that the person chose for new threads. */
+  async send(r: Request, fresh = false) {
+    const coming = fresh ? null : this.#started;
+    const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "");
+    await this.ask("POST", "/live/threads/ask", { thread: id, ...r });
+  }
+  /** Called when the person took changes of an agent back. */
+  restored = () => {};
+  async act(what: string, body: object = {}) {
+    const r = await this.ask<{ left?: string[] }>("POST", `/live/threads/${what}`, { thread: this.open, ...body });
+    if (what === "reject" || what === "undo") this.restored();
+    return r;
+  }
+  review = () => this.ask<Review[]>("GET", `/live/review?id=${this.open}`);
+  async hunk(path: string, rev: string, at: number, keep: boolean) {
+    const r = await this.ask<Review[]>("POST", "/live/threads/hunk", { thread: this.open, path, rev, at, keep });
+    if (!keep) this.restored();
+    return r;
+  }
+  files = (q: string) => this.ask<string[]>("GET", `/live/files?q=${encodeURIComponent(q)}`);
+  output = (id: string) => this.ask<{ text: string }>("GET", `/live/output?id=${id}`);
+  allowed = () => this.ask<string[]>("GET", "/live/allowed");
+  disallow = (rule: string) => this.ask("POST", "/live/disallow", { rule });
+}
+
+/** What a rule that the person allowed covers, in words. */
+export function ruleWords(rule: string): string {
+  const r = JSON.parse(rule) as { kind: string; command?: string; dir?: string; files?: string[] };
+  if (r.files) return `Changes to ${r.files.join(", ")}`;
+  let c = r.command ?? "";
+  if (c.startsWith("[")) {
+    try {
+      c = (JSON.parse(c) as string[]).join(" ");
+    } catch {
+      // a command that starts with a bracket
+    }
+  }
+  return r.dir ? `${c} (in ${r.dir})` : c;
+}

@@ -31,6 +31,7 @@
   <div class="head">
     <h2>Terminal</h2>
     {#if shown}
+      {#if processes.length === 1}<span class="says" class:failed={failed(shown)}>{says(shown)}</span>{/if}
       {#if !shown.static || shown.status === "ended"}<button class="icon" aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i class="codicon codicon-debug-restart"></i></button>{/if}
       {#if shown.status !== "ended"}<button class="icon" aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i class="codicon codicon-debug-stop"></i></button>{/if}
     {/if}
@@ -46,8 +47,6 @@
           </button>
         {/each}
       </div>
-    {:else if shown}
-      <span class="alone says" class:failed={failed(shown)}>{says(shown)}</span>
     {/if}
   </div>
 </section>
@@ -70,5 +69,4 @@
   .on small { color: inherit; }
   .says { color: #73c991; }
   .says.failed { color: #ff7b72; }
-  .alone { position: absolute; right: 20px; top: 0; }
 </style>

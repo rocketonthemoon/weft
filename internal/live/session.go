@@ -213,6 +213,7 @@ func (s *Server) run(r *http.Request) (any, error) {
 	s.mu.Lock()
 	ss.plan, ss.approved = plan, true
 	s.mu.Unlock()
+	s.setApp("") // what is on the canvas came from the commands of before
 	s.startAll(ss)
 	return s.current(r.Context())
 }

@@ -1,0 +1,200 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import type { Agents, Request, Picture } from "./agents.svelte.ts";
+
+  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onerror }: {
+    agents: Agents; draft: Request; pages: string[]; marking: boolean;
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onerror: (e: unknown) => void;
+  } = $props();
+
+  let box: HTMLTextAreaElement;
+  let picker: HTMLInputElement;
+  let found = $state.raw<{ icon: string; name: string; note?: string; take: () => void }[]>([]);
+  let at = $state(0);
+  let word = { from: 0, to: 0 };
+  let asked = 0;
+
+  const t = $derived(agents.thread);
+  const empty = $derived(!draft.text.trim() && !draft.images.length);
+  const name = $derived(agents.agent?.name ?? "the agent");
+  const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const full = $derived(t?.size && t.used ? Math.round((t.used / t.size) * 100) : 0);
+
+  export async function focus() {
+    await tick();
+    box?.focus();
+  }
+
+  async function send() {
+    if (empty || !agents.agent) return;
+    const r = $state.snapshot(draft) as Request;
+    try {
+      await agents.send(r);
+      draft = { text: "", images: [], about: null, files: [] };
+      onclearmark();
+      found = [];
+    } catch (e) {
+      onerror(e);
+    }
+  }
+
+  /** What is typed right now after @ or /. */
+  async function look() {
+    const upTo = draft.text.slice(0, box.selectionStart);
+    const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
+    const turn = ++asked;
+    at = 0;
+    if (!m) return void (found = []);
+    const q = m[1].toLowerCase();
+    word = { from: upTo.length - m[1].length - 1, to: upTo.length };
+    if (upTo[word.from] === "/") {
+      found = (t?.commands ?? []).filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => put(`/${c.name} `) }));
+      return;
+    }
+    const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));
+    const picture = "picture".startsWith(q) ? [{ icon: "file-media", name: "Picture", note: "From this computer", take: () => { put(""); picker.click(); } }] : [];
+    found = [...picture, ...places];
+    const files = await agents.files(q).catch(() => []);
+    if (turn !== asked) return;
+    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(""); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+  }
+
+  async function put(s: string) {
+    draft.text = draft.text.slice(0, word.from) + s + draft.text.slice(word.to);
+    found = [];
+    await tick();
+    box.focus();
+    box.selectionStart = box.selectionEnd = word.from + s.length;
+  }
+
+  function key(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    if (found.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        at = (at + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+        tick().then(() => document.getElementById(`found-${at}`)?.scrollIntoView({ block: "nearest" }));
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        return found[at].take();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        asked++;
+        return void (found = []);
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    } else if (e.key === "Escape" && agents.busy) agents.act("stop").catch(onerror);
+  }
+
+  async function add(files: Iterable<File>) {
+    for (const f of files) {
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
+      if (f.size > 8 << 20) return onerror(new Error("That picture is larger than 8 MB."));
+      const url = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(f); });
+      draft.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type });
+    }
+  }
+
+  function paste(e: ClipboardEvent) {
+    if (e.clipboardData?.files.length) {
+      e.preventDefault();
+      add(e.clipboardData.files);
+    }
+  }
+
+  function more() {
+    const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
+    draft.text += `${gap}@`;
+    tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
+  }
+
+  const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
+  const set = (option: string, value: string) => agents.act("option", { option, value }).catch(onerror);
+</script>
+
+<div class="composer">
+  {#if found.length}
+    <div class="found" id="found" role="listbox" aria-label="Add">
+      {#each found as f, i (i)}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="row" class:on={i === at} id="found-{i}" role="option" aria-selected={i === at} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={f.take}><i class="codicon codicon-{f.icon}"></i><span>{f.name}</span><small>{f.note ?? ""}</small></div>
+      {/each}
+    </div>
+  {/if}
+  {#each draft.images as p, i (i)}
+    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" onclick={() => draft.images.splice(i, 1)}><i class="codicon codicon-close"></i></button>{/if}</div>
+  {/each}
+  {#if draft.images.length && t && !t.images && t.status !== "starting"}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
+  {#if draft.about || draft.files.length}
+    <div class="chips">
+      {#if draft.about}
+        <span class="chip" title={draft.about.element}><i class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i>{draft.about.page}<button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i class="codicon codicon-close"></i></button></span>
+        {#if draft.about.source}<span class="chip" title={draft.about.source}><i class="codicon codicon-file-code"></i>{short(draft.about.source)}</span>{/if}
+      {/if}
+      {#each draft.files as f, i (f)}<span class="chip" title={f}><i class="codicon codicon-file"></i>{short(f)}<button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i class="codicon codicon-close"></i></button></span>{/each}
+    </div>
+  {/if}
+  <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
+    aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
+    placeholder={t?.commands.length === 0 && t.status !== "starting" ? `Message ${name}, @ to add context` : `Message ${name}, @ to add context, / for commands`}></textarea>
+  <div class="foot">
+    <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i class="codicon codicon-add"></i></button>
+    <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i class="codicon codicon-target"></i></button>
+    {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
+    <span class="space"></span>
+    {#each t?.options ?? [] as o (o.id)}
+      {#if o.values?.length > 1}
+        <label class="option" title={o.name}><span class="sr">{o.name}</span>
+          <select value={o.value} disabled={t?.status === "starting"} onchange={(e) => set(o.id, e.currentTarget.value)}>
+            {#each o.values as v (v.value)}<option value={v.value} title={v.about}>{v.name}</option>{/each}
+          </select><i class="codicon codicon-chevron-down"></i>
+        </label>
+      {/if}
+    {/each}
+    {#if agents.busy && empty}
+      <button class="icon" aria-label="Stop" title="Stop (Esc)" onclick={() => agents.act("stop").catch(onerror)}><i class="codicon codicon-debug-stop"></i></button>
+    {:else}
+      <button class="icon" aria-label={agents.busy ? "Send when it is done" : "Send"} title={agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty || !agents.agent} onclick={send}><i class="codicon codicon-send"></i></button>
+    {/if}
+  </div>
+  <input class="sr" type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple bind:this={picker} onchange={() => { add([...(picker.files ?? [])]); picker.value = ""; }} />
+</div>
+
+<style>
+  .composer { position: relative; display: flex; flex-direction: column; gap: 6px; flex: none; margin: 0 12px 12px; padding: 8px; background: var(--field); border: 1px solid var(--line-2); border-radius: 4px; }
+  .composer:focus-within { border-color: var(--blue); }
+  textarea { width: 100%; min-height: 54px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  textarea::placeholder { color: var(--ink-3); }
+  .foot { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .space { flex: 1; }
+  .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }
+  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .icon.on { background: var(--blue); color: #fff; }
+  .icon:disabled { color: #6e6e6e; cursor: default; }
+  .option { position: relative; display: flex; align-items: center; min-width: 0; color: var(--ink-3); }
+  .option:hover { color: var(--ink); }
+  .option i { position: absolute; right: 2px; font-size: 12px; pointer-events: none; }
+  select { appearance: none; min-width: 0; max-width: 110px; height: 22px; padding: 0 18px 0 4px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer; }
+  select option { background: #252526; color: var(--ink); }
+  .full { color: var(--ink-3); font-size: 12px; }
+  .picture { position: relative; }
+  .picture img { display: block; max-width: 100%; max-height: 120px; border-radius: 2px; background: #fff; }
+  .picture .icon { position: absolute; top: 4px; left: 4px; background: #1f1f1f; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 6px; border-radius: 3px; background: #3c3c3c; }
+  .chip i { font-size: 14px; color: var(--ink-3); }
+  .chip button { display: grid; }
+  .warn { margin: 0; color: #e2c08d; font-size: 12px; }
+  .found { position: absolute; left: -1px; right: -1px; bottom: calc(100% + 4px); z-index: 5; max-height: 264px; overflow: auto; padding: 4px 0; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; cursor: pointer; }
+  .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: var(--sel); color: #fff; }
+</style>

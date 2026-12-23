@@ -1,0 +1,254 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
+  import type { Process } from "./api.ts";
+  import Composer from "./Composer.svelte";
+  import Says from "./Says.svelte";
+  import ToolCard from "./ToolCard.svelte";
+
+  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onclose, onerror, onnote }: {
+    agents: Agents; draft: Request; pages: string[]; marking: boolean;
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
+    onreview: () => void; onsettings: () => void; onclose: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void;
+  } = $props();
+
+  let menu = $state<"" | "new" | "list" | "more">("");
+  let openThought = $state<Record<number, boolean>>({});
+  let edits = $state(false);
+  let again = $state<{ id: number; text: string } | null>(null);
+  let composer: Composer | undefined = $state();
+  let scroller: HTMLElement | undefined = $state();
+  let atEnd = true;
+
+  const t = $derived(agents.thread);
+  const plus = $derived(t?.files.reduce((n, f) => n + f.plus, 0) ?? 0);
+  const minus = $derived(t?.files.reduce((n, f) => n + f.minus, 0) ?? 0);
+  const src = (p: { data: string; mime: string }) => `data:${p.mime};base64,${p.data}`;
+  const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const agentName = (id: string) => agents.list.find((a) => a.id === id)?.name ?? "Removed agent";
+  const waits: Record<Thread["status"], string> = { starting: "Starting", idle: "", working: "Working", asking: "Asks you", signin: "Sign in", broken: "Problem" };
+
+  export const focus = () => composer?.focus();
+
+  // Follow the answer, unless the person scrolled up to read.
+  $effect(() => {
+    void agents.entries;
+    void t?.status;
+    if (atEnd) tick().then(() => scroller?.scrollTo(0, scroller.scrollHeight));
+  });
+  $effect(() => {
+    void agents.open;
+    atEnd = true;
+    again = null;
+  });
+
+  const act = (what: string, body?: object) => agents.act(what, body).then((r) => {
+    if (r.left?.length) onnote(`Left alone, because ${r.left.length === 1 ? "it was" : "they were"} changed since: ${r.left.join(", ")}. Review the changes to decide.`);
+  }).catch(onerror);
+
+  async function fresh(agent: string) {
+    menu = "";
+    await agents.start(agent).catch(onerror);
+    focus();
+  }
+
+  function plusClicked() {
+    if (agents.list.length === 1) fresh(agents.list[0].id);
+    else if (!agents.list.length) onsettings();
+    else menu = menu === "new" ? "" : "new";
+  }
+
+  async function sendAgain(e: Entry) {
+    const text = again!.text;
+    again = null;
+    atEnd = true;
+    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: [] }).catch(onerror);
+  }
+
+  function away(e: PointerEvent) {
+    if (menu && !(e.target as HTMLElement).closest(".menu, .top")) menu = "";
+  }
+
+  function when(ms: number) {
+    const min = Math.round((Date.now() - ms) / 60000);
+    return min < 1 ? "now" : min < 60 ? `${min} min` : min < 1440 ? `${Math.round(min / 60)} h` : new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  }
+</script>
+
+<svelte:window onpointerdown={away} onkeydown={(e) => e.key === "Escape" && (menu = "")} />
+
+<aside class="agent" aria-label="Agent">
+  <div class="tabs"><h2>Agent</h2><button class="icon" aria-label="Hide the agent" title="Hide" onclick={onclose}><i class="codicon codicon-close"></i></button></div>
+  {#if !agents.list.length && !agents.threads.length}
+    <div class="none">
+      <h3>Add your agent</h3>
+      <p>weft works with any agent that speaks the Agent Client Protocol. Choose one from the public list, or give the command of your own. It works right in your project's files.</p>
+      <button class="go" onclick={onsettings}>Add an agent</button>
+    </div>
+  {:else}
+    <div class="top">
+      <span class="title" title={t?.title}>{t?.title || "New thread"}</span>
+      <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
+      <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i class="codicon codicon-add"></i></button>
+      <button class="icon" aria-label="Threads" title="Threads" aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i class="codicon codicon-history"></i></button>
+      <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i class="codicon codicon-ellipsis"></i></button>
+      {#if menu}
+        <div class="menu">
+          {#if menu === "new"}
+            {#each agents.list as a (a.id)}<button class="item" onclick={() => fresh(a.id)}><span>{a.name}</span>{#if a.id === agents.first}<small>Default</small>{/if}</button>{/each}
+          {:else if menu === "list"}
+            {#each agents.threads as x (x.id)}
+              <div class="item" class:on={x.id === agents.open}>
+                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}</span><small class:calls={x.status === "asking"}>{waits[x.status] || when(x.updated)}</small></button>
+                <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => agents.ask("POST", "/live/threads/remove", { thread: x.id }).catch(onerror)}><i class="codicon codicon-trash"></i></button>
+              </div>
+            {:else}<p>No threads in this project yet.</p>{/each}
+          {:else}
+            <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <div class="thread" bind:this={scroller} onscroll={() => { const s = scroller!; atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40; }} aria-live="polite">
+      {#each agents.entries as e (e.id)}
+        {#if e.type === "user"}
+          <div class="request">
+            {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="Part of a page" />{/each}
+            {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i>{e.about.page}</span>{#if e.about.source}<span class="chip" title={e.about.source}><i class="codicon codicon-file-code"></i>{short(e.about.source)}</span>{/if}</div>{/if}
+            {#if again?.id === e.id}
+              <!-- svelte-ignore a11y_autofocus -->
+              <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
+              <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
+            {:else}
+              <span class="words">{e.text}</span>
+              <div class="over">
+                {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i class="codicon codicon-discard"></i></button>{/if}
+                <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i class="codicon codicon-edit"></i></button>
+              </div>
+            {/if}
+          </div>
+        {:else if e.type === "text"}
+          <Says text={e.text ?? ""} {onplan} />
+          {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
+        {:else if e.type === "thought"}
+          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}><i class="codicon codicon-lightbulb"></i>Thought<i class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
+            {#if openThought[e.id]}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
+        {:else if e.type === "plan"}
+          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><i class="codicon codicon-{p.status === 'completed' ? 'pass' : p.status === 'in_progress' ? 'arrow-circle-right' : 'circle-large'}"></i>{p.text}</li>{/each}</ul>
+        {:else if e.tool}
+          <ToolCard tool={e.tool} onanswer={(choice) => act("answer", { entry: e.id, choice })} />
+        {:else}<p class="note">{e.text}</p>{/if}
+      {/each}
+      {#if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
+      {:else if t?.status === "working"}<p class="note busy">Working</p>
+      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span><span>Send your request again, or look at its settings.</span></div>
+      {:else if t?.status === "signin"}
+        <div class="trouble"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+          {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{w.name}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
+        </div>
+      {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
+      {:else if !agents.agent}
+        <div class="trouble"><strong>Which agent should work on this?</strong>
+          <div class="chips">{#each agents.list as a (a.id)}<button class="choose" onclick={() => fresh(a.id)}>{a.name}</button>{/each}</div>
+          <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
+      {:else if !agents.entries.length}<p class="note">Say what you want changed. To show it, mark an area of a page.</p>{/if}
+    </div>
+
+    {#each t?.queue ?? [] as q, i (i)}
+      <div class="queued"><i class="codicon codicon-clock"></i><span title={q}>{q}</span>
+        {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i class="codicon codicon-send"></i></button>{/if}
+        <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i class="codicon codicon-close"></i></button></div>
+    {/each}
+    {#if t?.files.length}
+      <div class="edits">
+        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span>{t.files.length} {t.files.length === 1 ? "file" : "files"}</span><span class="space"></span><span class="plus">+{plus}</span><span class="minus">-{minus}</span></button>
+        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><span class="path">{short(f.path)}</span><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}<span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></li>{/each}</ul>{/if}
+        <div class="tools">
+          <button onclick={onreview}>Review Changes</button><span class="space"></span>
+          <button disabled={agents.busy} onclick={() => act("reject", { path: "" })}>Reject All</button>
+          <button class="go" disabled={agents.busy} onclick={() => act("keep", { path: "" })}>Keep All</button>
+        </div>
+      </div>
+    {/if}
+    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} {onerror} />
+  {/if}
+</aside>
+
+<style>
+  .agent { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .tabs { display: flex; align-items: center; justify-content: space-between; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  h2 { margin: 0; font-size: 11px; font-weight: 700; }
+  .top { position: relative; display: flex; align-items: center; gap: 4px; height: 30px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }
+  .icon:disabled { opacity: 0.4; cursor: default; }
+  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .menu { position: absolute; right: 8px; top: 28px; z-index: 6; width: 272px; max-height: 60vh; overflow: auto; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 5px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
+  .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; border-radius: 3px; }
+  button.item { padding: 0 8px; justify-content: space-between; }
+  .item:hover { background: var(--hover); }
+  .item.on { background: var(--sel); color: #fff; }
+  .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 24px; padding: 0 0 0 8px; text-align: left; }
+  .pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { font-size: 12px; color: var(--ink-3); }
+  .item.on small { color: inherit; }
+  small.calls { color: #e2c08d; }
+  .thread { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
+  .thread > :global(*) { flex: none; }
+  .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }
+  .request { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1f1f1f; border: 1px solid var(--line-2); border-radius: 4px; }
+  .request:not(:first-child) { margin-top: 6px; }
+  .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .over { position: absolute; right: 4px; top: -12px; display: flex; background: #202020; border: 1px solid var(--line-2); border-radius: 5px; opacity: 0; }
+  .request:hover .over, .request:focus-within .over { opacity: 1; }
+  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 3px; }
+  .chip i { font-size: 14px; color: var(--ink-3); }
+  .thought { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); }
+  .thought i { font-size: 14px; }
+  .thought:hover { color: var(--ink); }
+  .thinking { margin: 6px 0 0 6px; padding-left: 14px; border-left: 1px solid var(--line-2); color: var(--ink-3); }
+  .steps { margin: 0; padding: 8px; list-style: none; border: 1px solid var(--line-2); border-radius: 4px; }
+  .steps li { display: flex; gap: 8px; padding: 2px 0; }
+  .steps i { flex: none; font-size: 14px; margin-top: 2px; color: var(--ink-3); }
+  .steps .completed { color: var(--ink-3); }
+  .steps .completed i { color: #73c991; }
+  .steps .in_progress i { color: #4daafc; }
+  .note { margin: 0; color: var(--ink-3); user-select: text; overflow-wrap: anywhere; }
+  .busy::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: #4daafc; vertical-align: middle; animation: beat 1.2s ease-in-out infinite; }
+  @keyframes beat { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
+  .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 4px; user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .trouble strong { color: var(--ink-hi); font-weight: 600; }
+  .choose { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .choose:hover { background: var(--line-2); }
+  .link { color: #4daafc; }
+  .link:hover { text-decoration: underline; }
+  .go { min-height: 24px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .go:hover { background: var(--blue-hover); }
+  .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 12px 6px; padding: 2px 4px 2px 8px; border: 1px dashed var(--line-2); border-radius: 4px; color: var(--ink-3); }
+  .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .edits { flex: none; margin: 0 18px; border: 1px solid var(--line-2); border-bottom: 0; border-radius: 4px 4px 0 0; }
+  .sum { display: flex; align-items: center; gap: 5px; width: 100%; height: 26px; padding: 0 8px; color: var(--ink-3); }
+  .sum strong { color: var(--ink); font-weight: 600; }
+  .space { flex: 1; }
+  .plus { color: #73c991; }
+  .minus { color: #ff7b72; }
+  .edits ul { margin: 0; padding: 0 8px 4px; list-style: none; max-height: 132px; overflow: auto; }
+  .edits li { display: flex; align-items: center; gap: 6px; height: 22px; }
+  .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tools { display: flex; align-items: center; gap: 4px; }
+  .edits .tools { padding: 2px 4px 4px; }
+  .request .tools { justify-content: flex-end; }
+  .tools button { min-height: 22px; padding: 0 6px; border-radius: 2px; }
+  .tools button:hover:enabled:not(.go) { background: var(--hover); }
+  .tools button:disabled { opacity: 0.5; cursor: default; }
+  .none { padding: 24px 20px; }
+  h3 { margin: 0; font-size: 15px; font-weight: 400; color: var(--ink-hi); }
+  .none p { margin: 8px 0 16px; color: var(--ink-3); }
+</style>

@@ -12,18 +12,24 @@ export type PageMessage =
   | { kind: "moved"; name: string; address: string; title: string; used: boolean }
   | { kind: "press"; name: string }
   | { kind: "file"; name: string }
+  | { kind: "alt"; name: string; on: boolean }
   | { kind: "links"; name: string; links: string[] }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
 
+export interface Rect { x: number; y: number; width: number; height: number }
+
 export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
+  onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
+  capture(rect: Rect): Promise<string | null>;
+  describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   platform: string;
 }
 
 export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
   try {
     r = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -42,18 +48,25 @@ export const run = (project: number, processes: Process[]) => call<State>("POST"
 export const restart = (id = "") => call<State>("POST", "/live/restart", { id });
 export const stop = (id = "") => call<State>("POST", "/live/stop", { id });
 
-type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } | { type: "output"; id: string; data?: string };
+type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } | { type: "output"; id: string; data?: string }
+  | { type: "threads" | "thread" | "entries"; value: unknown };
 
 /** Keeps a socket to the core open. After a break it gets the state and the output again. */
-export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void }) {
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void; told(type: "threads" | "thread" | "entries", value: unknown): void; again(): void }) {
   let socket: WebSocket;
+  let before = false;
   const open = () => {
     socket = new WebSocket(location.origin.replace(/^http/, "ws") + "/live/ws");
+    socket.onopen = () => {
+      if (before) on.again();
+      before = true;
+    };
     socket.onmessage = (e) => {
       const m = JSON.parse(e.data) as FromCore;
       if (m.type === "state") on.state(m.state);
       else if (m.type === "clear") on.clear(m.id);
       else if (m.type === "output" && m.data) on.output(m.id, Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0)));
+      else if (m.type === "threads" || m.type === "thread" || m.type === "entries") on.told(m.type, m.value);
     };
     socket.onclose = () => setTimeout(open, 1000);
   };

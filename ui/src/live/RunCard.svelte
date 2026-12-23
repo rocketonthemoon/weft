@@ -2,7 +2,7 @@
   // What would run, for the person to read, change and approve. Nothing runs before that.
   import type { Process } from "./api.ts";
 
-  let { name, plan, busy, onrun }: { name: string; plan: Process[]; busy: boolean; onrun: (list: Process[]) => void } = $props();
+  let { name, plan, busy, from = "weft", onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent"; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
 
   const blank = (): Process => ({ id: "", name: "App", command: "", dir: "", pages: true });
   // svelte-ignore state_referenced_locally
@@ -23,7 +23,7 @@
 
 <form class="card" onsubmit={submit} aria-label="Run {name}">
   <h2>{known ? `Run ${name}` : `How does ${name} start?`}</h2>
-  <p>{known ? "weft read the project and found this. Change it if it is wrong." : "weft could not tell from the files. Type what you type in a terminal."}</p>
+  <p>{known ? from === "agent" ? "Your agent proposes this. Read it before you run it." : "weft read the project and found this. Change it if it is wrong." : "weft could not tell from the files. Type what you type in a terminal."}</p>
   {#each list as p, i (p)}
     <div class="process">
       <div class="top">
@@ -43,8 +43,11 @@
       {/if}
     </div>
   {/each}
+  {#if !known}<button type="button" class="link" onclick={onagent}>Let your agent find out</button>{/if}
   <footer>
     <button type="button" class="second" onclick={() => list.push({ ...blank(), name: "Command", pages: list.length === 0 })}>Add a command</button>
+    <span class="gap"></span>
+    {#if oncancel}<button type="button" class="second" onclick={oncancel}>Cancel</button>{/if}
     <button class="go" disabled={!ready || busy}>{busy ? "Starting" : "Run"}</button>
   </footer>
   <p class="note">These commands run on your computer with your rights. weft asks again when they change.</p>
@@ -63,7 +66,10 @@
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .command { width: 100%; height: 28px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: 12px var(--mono); user-select: text; }
   code { font: 12px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; }
-  footer { display: flex; justify-content: space-between; margin-top: 20px; }
+  .link { margin-top: 10px; color: #4daafc; }
+  .link:hover { text-decoration: underline; }
+  .gap { flex: 1; }
+  footer { display: flex; gap: 8px; margin-top: 20px; }
   footer button { height: 26px; padding: 0 14px; border-radius: 2px; }
   .second { background: var(--field); border: 1px solid var(--line-2); }
   .second:hover { background: var(--line-2); }

@@ -16,12 +16,11 @@ Rules for the whole experiment:
 shell/            Electron: window, menus, frame rules, page helper, starts and stops the core
 cmd/weft          the Go core, as today, with a new -live mode
 internal/live     HTTP and WebSocket routes for live projects
-internal/runplan  what to run, where it was found, what was approved
+internal/runplan  what to run, where it was found, what was approved, and the pages of the app
 internal/term     terminals and processes
 internal/agent    agent link over ACP
 internal/project  files, search, watching for changes
 internal/gitcli   the person's own git
-internal/pages    finds the pages of an app
 internal/source   finds the code behind an element
 internal/restore  snapshots for undo
 internal/store    weft's own state, in one SQLite file
@@ -209,7 +208,6 @@ and its tab says which page it shows. Pages that differ only after `?` share one
 
 Built and tested on Linux; the demo below works for all three fixtures. Open before step 1 is done:
 
-- The CI job for Mac and Windows exists and has not run yet.
 - The fallback for apps that do not work in a frame is not built.
 - The panels of the design that belong to later steps (agent, files, search, git, ship) are left out, not shown empty.
 
@@ -246,6 +244,28 @@ What the agent offers decides what we show: resuming old threads, modes, models 
 Missing ones are hidden, not shown disabled.
 
 **Demo:** drag over a trip row, ask for the platform, watch two files change, reject one change, undo the turn.
+
+#### State of step 2
+
+Built, with tests of the core against a scripted agent, and of the whole window: mark an area, ask, watch two files
+change, reject one change, undo the turn.
+
+Four agents from the public list (Claude Agent, Codex, Gemini CLI, goose) were added through the window and answered
+the connection test on Linux. **Not checked yet:** a whole conversation with a real agent, because that needs somebody's
+sign-in. "Follow the agent" (2.9) needs the code tabs and moves to 3.6.
+
+How it behaves, where the plan left it open:
+
+- **No agent is first by itself.** With several and no choice made, a new thread asks which one.
+- **"Always allow"** covers the exact command in its folder, or the named files, in this project. If an agent does not
+  say exactly what it is about to do, weft does not offer it. The list is in the agent settings.
+- **What a turn changed** are the files its agent wrote. If it ran commands, it is every file that changed meanwhile and
+  that no other thread touched. A file the person changed in the editor of their choice during a command counts too.
+- **Not undone:** files that git ignores (`.env`, build output) and git repositories inside the project.
+- Without git on the computer no agent starts, because weft could then not undo its work.
+- A file that changed after the turn is left alone when the turn is undone, and weft says which.
+- Pages without their own live reload (plain files, Django, Go) are loaded again when a turn ends or is taken back.
+- A small page is enlarged for the moment of the picture, so the agent can read it.
 
 ### Step 3. Edit
 

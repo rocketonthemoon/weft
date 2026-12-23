@@ -1,0 +1,111 @@
+<script lang="ts">
+  // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
+  import type { Agents, Review } from "./agents.svelte.ts";
+  import DiffLines from "./DiffLines.svelte";
+
+  let { agents, onclose, onerror, onnote }: { agents: Agents; onclose: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+
+  let list = $state.raw<Review[]>([]);
+  let path = $state("");
+  let loaded = $state(false);
+  let height = $state(Math.round(innerHeight * 0.42));
+  let turn = 0;
+  const shown = $derived(list.find((f) => f.path === path) ?? list[0]);
+  const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+
+  /** The line where the change itself begins, after the lines shown before it. */
+  const line = (h: Review["hunks"][number]) => h.newLine + Math.max(0, h.lines.findIndex((l) => l.op.trim()));
+
+  async function load() {
+    const n = ++turn;
+    try {
+      const r = await agents.review();
+      if (n === turn) [list, loaded] = [r, true];
+    } catch (e) {
+      onerror(e);
+    }
+  }
+  $effect(() => {
+    void agents.thread?.files;
+    void agents.open;
+    load();
+  });
+
+  async function act(what: string, p: string) {
+    try {
+      const r = await agents.act(what, { path: p });
+      if (r.left?.length) onnote(`${r.left.join(", ")} changed since the agent was done, so weft left it alone. Reject its changes one by one instead.`);
+      await load();
+    } catch (e) {
+      onerror(e);
+    }
+  }
+  async function hunk(at: number, keep: boolean) {
+    try {
+      list = await agents.hunk(shown.path, shown.rev, at, keep);
+    } catch (e) {
+      onerror(e);
+      load();
+    }
+  }
+
+  function drag(e: PointerEvent) {
+    const grip = e.currentTarget as HTMLElement;
+    grip.setPointerCapture(e.pointerId);
+    const from = { y: e.clientY, height };
+    const move = (m: PointerEvent) => (height = Math.min(innerHeight - 200, Math.max(120, from.height + from.y - m.clientY)));
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("lostpointercapture", () => grip.removeEventListener("pointermove", move), { once: true });
+  }
+</script>
+
+<section aria-label="Review changes" style:height="{height}px">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="grip" onpointerdown={drag}></div>
+  <div class="tabs">
+    <div class="files">
+      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i class="codicon codicon-file-code"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
+    </div>
+    <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i class="codicon codicon-close"></i></button>
+  </div>
+  {#if shown}
+    <div class="bar"><span class="path">{shown.path.split("/").join(" › ")}</span>
+      <button disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject File</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep File</button></div>
+    <div class="body">
+      {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
+      {#each shown.hunks ?? [] as h, i (shown.rev + i)}
+        <div class="hunk">
+          <div class="which"><span>Line {line(h)}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}" onclick={() => hunk(i, false)}>Reject</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+          <DiffLines hunk={h} numbers />
+        </div>
+      {/each}
+    </div>
+  {:else if loaded}<p>Nothing waits for you. Every change was kept or taken back.</p>{/if}
+</section>
+
+<style>
+  section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
+  .grip { position: absolute; inset: -3px 0 auto; height: 6px; cursor: ns-resize; z-index: 1; }
+  .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
+  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
+  .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
+  .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
+  small { font-size: 12px; color: #e2c08d; }
+  small.added { color: #73c991; }
+  small.deleted { color: #ff7b72; }
+  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .bar { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 8px 0 16px; }
+  .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .bar button, .which button { min-height: 22px; padding: 0 8px; border-radius: 2px; }
+  .bar button:hover:enabled:not(.go), .which button:hover:enabled { background: rgb(90 93 94 / 31%); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .go { background: var(--blue); color: #fff; }
+  .go:hover:enabled { background: var(--blue-hover); }
+  .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+  .hunk { border-top: 1px solid var(--line); }
+  .which { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 16px; background: var(--panel); color: var(--ink-3); font-size: 12px; }
+  .which span { flex: 1; }
+  .which button { color: var(--ink); }
+  p { margin: 0; padding: 16px; color: var(--ink-3); }
+</style>

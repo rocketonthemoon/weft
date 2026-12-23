@@ -11,5 +11,7 @@
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--bg); color: var(--ink); font: 13px/18px -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, sans-serif; user-select: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button { white-space: nowrap; }
+* { scrollbar-width: thin; scrollbar-color: rgb(121 121 121 / 40%) transparent; }
 :focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
