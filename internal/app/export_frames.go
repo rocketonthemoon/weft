@@ -113,7 +113,7 @@ func (a *App) BeginExport(parent context.Context, token string) (context.Context
 	if prev != nil {
 		prev.cancel()
 	}
-	return ctx, tok, func() {
+	return renderer.WithOwner(ctx, entry), tok, func() {
 		a.exportMu.Lock()
 		if a.activeExports[tok] == entry {
 			delete(a.activeExports, tok)
@@ -124,30 +124,33 @@ func (a *App) BeginExport(parent context.Context, token string) (context.Context
 }
 
 // CancelExport cancels the active export identified by token (or all active exports when token is empty),
-// interrupts any in-flight renderer job, and returns how many registered exports were canceled.
+// interrupts the renderer if it is working on it (on anything, when token is empty), and returns how many registered exports were canceled.
 func (a *App) CancelExport(token string) int {
 	tok := strings.TrimSpace(token)
-	var cancels []context.CancelFunc
+	var canceled []*activeExport
 	a.exportMu.Lock()
 	if tok != "" {
 		if entry, ok := a.activeExports[tok]; ok {
-			cancels = append(cancels, entry.cancel)
+			canceled = append(canceled, entry)
 			delete(a.activeExports, tok)
 		}
 	} else if len(a.activeExports) > 0 {
 		for k, entry := range a.activeExports {
-			cancels = append(cancels, entry.cancel)
+			canceled = append(canceled, entry)
 			delete(a.activeExports, k)
 		}
 	}
 	a.exportMu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
+	for _, entry := range canceled {
+		entry.cancel()
 	}
-	if len(cancels) > 0 || tok == "" {
+	// The renderer may be busy with someone else's job (a screenshot, another export) while this one waits its turn.
+	if tok == "" {
 		a.Renderer.CancelActive(1500 * time.Millisecond)
+	} else if len(canceled) > 0 {
+		a.Renderer.CancelOwned(canceled[0], 1500*time.Millisecond)
 	}
-	return len(cancels)
+	return len(canceled)
 }
 
 // CancelAllExports cancels all registered exports during shutdown or workspace switching.

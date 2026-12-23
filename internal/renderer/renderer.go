@@ -224,6 +224,7 @@ type Renderer struct {
 
 	stateMu        sync.Mutex
 	activeCancel   context.CancelFunc
+	activeOwner    any // WithOwner value of the running job's context, nil when it has none
 	activeDone     chan struct{}
 	proc           *exec.Cmd
 	procGuard      *procGuard
@@ -869,11 +870,31 @@ func (r *Renderer) sem() chan struct{} {
 	return sem
 }
 
+type ownerKey struct{}
+
+// WithOwner marks renderer jobs run with ctx as belonging to owner (a comparable value), for CancelOwned.
+func WithOwner(ctx context.Context, owner any) context.Context {
+	return context.WithValue(ctx, ownerKey{}, owner)
+}
+
+// CancelOwned is CancelActive for a job that belongs to owner. Any other running job is left alone.
+func (r *Renderer) CancelOwned(owner any, resetAfter time.Duration) {
+	r.cancelActive(resetAfter, func(active any) bool { return owner != nil && active == owner })
+}
+
 // CancelActive cancels any in-flight renderer job and waits up to resetAfter for it to unwind.
 // If resetAfter > 0 and the active job stays wedged (for example in a synchronous browser call), Stop
 // tears down the page so queued jobs can proceed cleanly.
 func (r *Renderer) CancelActive(resetAfter time.Duration) {
+	r.cancelActive(resetAfter, func(any) bool { return true })
+}
+
+func (r *Renderer) cancelActive(resetAfter time.Duration, matches func(owner any) bool) {
 	r.stateMu.Lock()
+	if !matches(r.activeOwner) {
+		r.stateMu.Unlock()
+		return
+	}
 	cancel := r.activeCancel
 	done := r.activeDone
 	r.stateMu.Unlock()
@@ -916,6 +937,7 @@ func (r *Renderer) run(ctx context.Context, job func(context.Context) error) err
 	r.stateMu.Lock()
 	r.activeCancel = cancel
 	r.activeDone = done
+	r.activeOwner = ctx.Value(ownerKey{})
 	if r.idleTimer != nil {
 		r.idleTimer.Stop()
 		r.idleTimer = nil
@@ -940,6 +962,7 @@ func (r *Renderer) run(ctx context.Context, job func(context.Context) error) err
 		if r.activeDone == done {
 			r.activeCancel = nil
 			r.activeDone = nil
+			r.activeOwner = nil
 		}
 		if r.idleTimer != nil {
 			r.idleTimer.Stop()

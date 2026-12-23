@@ -29,7 +29,9 @@ const (
 	defaultSlideDurSec  = 2.0
 	minAutoDurMs        = 1000.0
 	maxAutoDurMs        = 10000.0
-	maxLoopCacheFrames  = 240 // up to 4s cycle cached as lightweight JPEG Blobs even at 60fps
+	encodeBatchMs       = 4000 // longest one browser call spends encoding repeated frames (calls are cut off at 30s)
+	encodeQueueMax      = 16   // frames waiting in the VideoEncoder before we let it catch up
+	maxLoopCacheFrames  = 240  // up to 4s cycle cached as lightweight JPEG Blobs even at 60fps
 	videoJPEGQuality    = 92
 )
 
@@ -181,10 +183,11 @@ func (r *Renderer) Video(ctx context.Context, opts VideoOpts) (VideoResult, erro
 			if err != nil {
 				return err
 			}
-			finiteMs, cycleMs, err := r.detectAnimationTiming(ctx, f.NodeID, f.ArtboardID)
+			timing, err := r.detectAnimationTiming(ctx, f.NodeID, f.ArtboardID)
 			if err != nil {
 				return err
 			}
+			finiteMs, cycleMs := timing.finiteMs, timing.cycleMs
 			durSec := opts.DurationSec
 			if durSec <= 0 {
 				durSec = resolveAutoDurationSec(finiteMs, cycleMs, single, opts.Loop)
@@ -192,9 +195,11 @@ func (r *Renderer) Video(ctx context.Context, opts VideoOpts) (VideoResult, erro
 			nFrames := max(1, int(math.Round(durSec*float64(fps))))
 			isStatic := finiteMs <= 0 && cycleMs <= 0
 			cycleFrames := 0
-			if finiteMs <= 0 && cycleMs > 0 {
-				cf := int(math.Round((cycleMs / 1000.0) * float64(fps)))
-				if cf > 0 && cf < nFrames && cf <= maxLoopCacheFrames {
+			if finiteMs <= 0 && cycleMs > 0 && timing.repeats {
+				exact := (cycleMs / 1000.0) * float64(fps)
+				cf := int(math.Round(exact))
+				// Only a whole number of frames can be repeated without the loop drifting.
+				if math.Abs(exact-float64(cf)) < 0.05 && cf > 0 && cf < nFrames && cf <= maxLoopCacheFrames {
 					cycleFrames = cf
 				}
 			}
@@ -296,13 +301,14 @@ func (r *Renderer) Video(ctx context.Context, opts VideoOpts) (VideoResult, erro
 					if err != nil {
 						return err
 					}
-					if err := r.encodeStaticSegment(ctx, imgBytes, mime, seg.frameCount, fps, keyEvery, baseFrameIdx, baseTimestampUs, !single); err != nil {
+					if err := r.encodeStaticSegment(ctx, imgBytes, mime, seg.frameCount, fps, keyEvery, baseFrameIdx, baseTimestampUs, !single, func(done int) {
+						if opts.Progress != nil {
+							opts.Progress(doneFrames+done, totalFrames)
+						}
+					}); err != nil {
 						return err
 					}
 					doneFrames += seg.frameCount
-					if opts.Progress != nil {
-						opts.Progress(doneFrames, totalFrames)
-					}
 				} else {
 					uniqueFrames := seg.frameCount
 					if seg.cycleFrames > 0 {
@@ -353,13 +359,14 @@ func (r *Renderer) Video(ctx context.Context, opts VideoOpts) (VideoResult, erro
 					}
 
 					if seg.cycleFrames > 0 && seg.frameCount > uniqueFrames {
-						if err := r.encodeRepeatedCycles(ctx, uniqueFrames, seg.frameCount, fps, keyEvery, baseFrameIdx, baseTimestampUs, !single); err != nil {
+						if err := r.encodeRepeatedCycles(ctx, uniqueFrames, seg.frameCount, fps, keyEvery, baseFrameIdx, baseTimestampUs, !single, func(done int) {
+							if opts.Progress != nil {
+								opts.Progress(doneFrames+done-uniqueFrames, totalFrames)
+							}
+						}); err != nil {
 							return err
 						}
 						doneFrames += seg.frameCount - uniqueFrames
-						if opts.Progress != nil {
-							opts.Progress(doneFrames, totalFrames)
-						}
 					}
 				}
 
@@ -470,7 +477,52 @@ func (r *Renderer) measureNodeClip(ctx context.Context, nodeID, artboardID strin
 	return *got, nil
 }
 
-func (r *Renderer) detectAnimationTiming(ctx context.Context, nodeID, artboardID string) (finiteMs, cycleMs float64, err error) {
+// animationTiming is how long a layer's animations run. cycleMs is the time after which every endless one is back
+// where it was (including the longest start delay); repeats says the frames of one cycle can simply be shown again.
+type animationTiming struct {
+	finiteMs float64
+	cycleMs  float64
+	repeats  bool
+}
+
+// combineLoops works out the shared cycle of endless animations from their periods and longest start delay.
+// Without a common period of at most maxAutoDurMs, the cycle is the longest period and does not repeat.
+func combineLoops(periodsMs []float64, delayMs float64) (cycleMs float64, repeats bool) {
+	common, longest := int64(1), 0.0
+	repeats = len(periodsMs) > 0
+	for _, p := range periodsMs {
+		longest = math.Max(longest, p)
+		if !repeats {
+			continue
+		}
+		ms := int64(math.Round(p))
+		if ms <= 0 || math.Abs(p-float64(ms)) > 0.001 {
+			// Fractional periods repeat together only when they are all the same.
+			repeats = false
+			continue
+		}
+		x, y := common, ms
+		for y != 0 {
+			x, y = y, x%y
+		}
+		common = common / x * ms
+		if common > maxAutoDurMs && float64(common) != longest {
+			repeats = false
+		}
+	}
+	if repeats {
+		longest = float64(common)
+	} else if len(periodsMs) > 0 {
+		same := true
+		for _, p := range periodsMs {
+			same = same && math.Abs(p-longest) < 0.001
+		}
+		repeats = same
+	}
+	return delayMs + longest, repeats && delayMs <= 0
+}
+
+func (r *Renderer) detectAnimationTiming(ctx context.Context, nodeID, artboardID string) (animationTiming, error) {
 	targetID := nodeID
 	if targetID == "" {
 		targetID = artboardID
@@ -480,7 +532,9 @@ func (r *Renderer) detectAnimationTiming(ctx context.Context, nodeID, artboardID
 		const id = %s;
 		const root = document.querySelector('[data-layer="' + id + '"], .layer-' + id) || document.body;
 		let finiteMs = 0;
-		let cycleMs = 0;
+		let shaderMs = 0;
+		let loopDelayMs = 0;
+		const periods = [];
 		if (document.getAnimations) {
 			for (const a of document.getAnimations()) {
 				try {
@@ -492,7 +546,9 @@ func (r *Renderer) detectAnimationTiming(ctx context.Context, nodeID, artboardID
 					const delay = Math.max(0, Number(t.delay) || 0);
 					if (dur <= 0) continue;
 					if (t.iterations === Infinity) {
-						if (dur > cycleMs) cycleMs = dur;
+						// "alternate" plays forwards, then backwards: it is back at the start after two iterations.
+						periods.push(String(t.direction).startsWith("alternate") ? dur * 2 : dur);
+						loopDelayMs = Math.max(loopDelayMs, delay);
 					} else if (Number.isFinite(t.iterations) && t.iterations > 0) {
 						const total = delay + dur * t.iterations;
 						if (total > finiteMs) finiteMs = total;
@@ -500,7 +556,7 @@ func (r *Renderer) detectAnimationTiming(ctx context.Context, nodeID, artboardID
 				} catch {}
 			}
 		}
-		if (finiteMs === 0 && cycleMs === 0 && root) {
+		if (finiteMs === 0 && !periods.length && root) {
 			const animatedShaders = new Set(["water", "liquid-metal", "gem-smoke", "heatmap", "fluted-glass"]);
 			const nodes = [root, ...root.querySelectorAll("[data-weft-shader]")];
 			for (const el of nodes) {
@@ -509,22 +565,28 @@ func (r *Renderer) detectAnimationTiming(ctx context.Context, nodeID, artboardID
 				try {
 					const spec = JSON.parse(raw);
 					if (spec && !spec.hidden && (animatedShaders.has(spec.preset) || (spec.params && Number(spec.params.speed) > 0))) {
-						cycleMs = 3000;
+						shaderMs = 3000;
 						break;
 					}
 				} catch {}
 			}
 		}
-		return { finiteMs, cycleMs };
+		return { finiteMs, shaderMs, loopDelayMs, periods };
 	})()`, string(idJSON))
 	var res struct {
-		FiniteMs float64 `json:"finiteMs"`
-		CycleMs  float64 `json:"cycleMs"`
+		FiniteMs float64   `json:"finiteMs"`
+		ShaderMs float64   `json:"shaderMs"`
+		DelayMs  float64   `json:"loopDelayMs"`
+		Periods  []float64 `json:"periods"`
 	}
 	if err := r.evaluate(ctx, expr, &res); err != nil {
-		return 0, 0, err
+		return animationTiming{}, err
 	}
-	return res.FiniteMs, res.CycleMs, nil
+	if res.ShaderMs > 0 {
+		return animationTiming{finiteMs: res.FiniteMs, cycleMs: res.ShaderMs, repeats: true}, nil
+	}
+	cycleMs, repeats := combineLoops(res.Periods, res.DelayMs)
+	return animationTiming{finiteMs: res.FiniteMs, cycleMs: cycleMs, repeats: repeats}, nil
 }
 
 func (r *Renderer) scrubFrameSync(ctx context.Context, tMs float64) error {
@@ -683,12 +745,13 @@ func (r *Renderer) queueAndScrubNext(ctx context.Context, imgBytes []byte, mime 
 	return r.evaluate(ctx, expr, nil)
 }
 
-func (r *Renderer) encodeStaticSegment(ctx context.Context, imgBytes []byte, mime string, frameCount, fps, keyEvery, baseFrameIdx int, baseTimestampUs int64, letterbox bool) error {
+func (r *Renderer) encodeStaticSegment(ctx context.Context, imgBytes []byte, mime string, frameCount, fps, keyEvery, baseFrameIdx int, baseTimestampUs int64, letterbox bool, progress func(done int)) error {
 	b64JSON, _ := json.Marshal(base64.StdEncoding.EncodeToString(imgBytes))
 	mimeJSON, _ := json.Marshal(mime)
 	expr := fmt.Sprintf(`(async () => {
 		const st = window.__weftVid;
 		if (!st) throw new Error("video encoder not initialized");
+		await st.q; // frames of the segment before this one are still being drawn on the same canvas
 		const blob = st.toBlob(%s, %s);
 		const bmp = await createImageBitmap(blob);
 		const ctx = st.ctx;
@@ -703,44 +766,62 @@ func (r *Renderer) encodeStaticSegment(ctx context.Context, imgBytes []byte, mim
 			ctx.drawImage(bmp, 0, 0, st.w, st.h);
 		}
 		bmp.close();
-		const fps = %d;
+		return true;
+	})()`, string(mimeJSON), string(b64JSON), letterbox)
+	if err := r.evaluate(ctx, expr, nil); err != nil {
+		return err
+	}
+	return r.encodeInBatches(ctx, 0, frameCount, fps, keyEvery, baseFrameIdx, baseTimestampUs, "", progress)
+}
+
+// encodeInBatches encodes frames [from, total) of a segment from the encoder's canvas, running drawJS (which may use
+// st, ctx and fi) before each. Every browser call stops after encodeBatchMs and says where to go on, so a long clip
+// never hits the renderer's time limit on one call, and it can be canceled between calls.
+func (r *Renderer) encodeInBatches(ctx context.Context, from, total, fps, keyEvery, baseFrameIdx int, baseTimestampUs int64, drawJS string, progress func(done int)) error {
+	for from < total {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		expr := fmt.Sprintf(`(async () => {
+		const st = window.__weftVid;
+		if (!st) throw new Error("video encoder not initialized");
+		await st.q;
+		const ctx = st.ctx;
+		const fps = %d, keyEvery = %d, baseIdx = %d, baseTsUs = %d, total = %d;
 		const frameDurUs = Math.floor(1000000 / fps);
-		const keyEvery = %d;
-		const baseIdx = %d;
-		const baseTsUs = %d;
-		const total = %d;
-		for (let fi = 0; fi < total; fi++) {
+		const until = performance.now() + %d;
+		let fi = %d;
+		for (; fi < total && performance.now() < until; fi++) {
+			if (st.err) throw new Error(st.err);
+			if (st.enc.encodeQueueSize >= %d) {
+				await new Promise((done) => setTimeout(done, 4));
+				fi--;
+				continue;
+			}
+			%s
 			const tsUs = baseTsUs + Math.floor((fi * 1000000) / fps);
 			const gIdx = baseIdx + fi;
 			const frame = new VideoFrame(st.canvas, { timestamp: tsUs, duration: frameDurUs });
 			st.enc.encode(frame, { keyFrame: gIdx === 0 || gIdx %% keyEvery === 0 });
 			frame.close();
 		}
-		return true;
-	})()`, string(mimeJSON), string(b64JSON), letterbox, fps, keyEvery, baseFrameIdx, baseTimestampUs, frameCount)
-	return r.evaluate(ctx, expr, nil)
+		return fi;
+	})()`, fps, keyEvery, baseFrameIdx, baseTimestampUs, total, encodeBatchMs, from, encodeQueueMax, drawJS)
+		if err := r.evaluate(ctx, expr, &from); err != nil {
+			return err
+		}
+		if progress != nil {
+			progress(from)
+		}
+	}
+	return nil
 }
 
-func (r *Renderer) encodeRepeatedCycles(ctx context.Context, cycleFrames, totalFrames, fps, keyEvery, baseFrameIdx int, baseTimestampUs int64, letterbox bool) error {
-	expr := fmt.Sprintf(`(async () => {
-		const st = window.__weftVid;
-		if (!st) throw new Error("video encoder not initialized");
-		await st.q;
-		if (st.err) throw new Error(st.err);
-		const ctx = st.ctx;
-		const fps = %d;
-		const frameDurUs = Math.floor(1000000 / fps);
-		const keyEvery = %d;
-		const cycleFrames = %d;
-		const baseIdx = %d;
-		const baseTsUs = %d;
-		const total = %d;
-		const letterbox = %t;
-		for (let fi = cycleFrames; fi < total; fi++) {
-			const blob = st.blobs[fi %% cycleFrames];
+func (r *Renderer) encodeRepeatedCycles(ctx context.Context, cycleFrames, totalFrames, fps, keyEvery, baseFrameIdx int, baseTimestampUs int64, letterbox bool, progress func(done int)) error {
+	drawJS := fmt.Sprintf(`const blob = st.blobs[fi %% %d];
 			if (!blob) continue;
 			const bmp = await createImageBitmap(blob);
-			if (letterbox) {
+			if (%t) {
 				ctx.fillStyle = "#0b0e14";
 				ctx.fillRect(0, 0, st.w, st.h);
 				const s = Math.min(st.w / bmp.width, st.h / bmp.height);
@@ -750,19 +831,37 @@ func (r *Renderer) encodeRepeatedCycles(ctx context.Context, cycleFrames, totalF
 				ctx.clearRect(0, 0, st.w, st.h);
 				ctx.drawImage(bmp, 0, 0, st.w, st.h);
 			}
-			bmp.close();
-			const tsUs = baseTsUs + Math.floor((fi * 1000000) / fps);
-			const gIdx = baseIdx + fi;
-			const frame = new VideoFrame(st.canvas, { timestamp: tsUs, duration: frameDurUs });
-			st.enc.encode(frame, { keyFrame: gIdx === 0 || gIdx %% keyEvery === 0 });
-			frame.close();
+			bmp.close();`, cycleFrames, letterbox)
+	return r.encodeInBatches(ctx, cycleFrames, totalFrames, fps, keyEvery, baseFrameIdx, baseTimestampUs, drawJS, progress)
+}
+
+// drainWebCodecsEncoder waits, a few seconds per browser call, until the encoder has worked through its queue.
+func (r *Renderer) drainWebCodecsEncoder(ctx context.Context) error {
+	expr := fmt.Sprintf(`(async () => {
+		const st = window.__weftVid;
+		if (!st) throw new Error("video encoder missing");
+		const until = performance.now() + %d;
+		let settled = false;
+		st.q.then(() => { settled = true; }, (e) => { settled = true; st.err = st.err || String(e && e.message ? e.message : e); });
+		while (performance.now() < until) {
+			await new Promise((done) => setTimeout(done, 4));
+			if (st.err) throw new Error(st.err);
+			if (settled && st.enc.encodeQueueSize === 0) return true;
 		}
-		return true;
-	})()`, fps, keyEvery, cycleFrames, baseFrameIdx, baseTimestampUs, totalFrames, letterbox)
-	return r.evaluate(ctx, expr, nil)
+		return false;
+	})()`, encodeBatchMs)
+	for done := false; !done; {
+		if err := r.evaluate(ctx, expr, &done); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Renderer) flushWebCodecsEncoder(ctx context.Context) ([]videoutil.Chunk, error) {
+	if err := r.drainWebCodecsEncoder(ctx); err != nil {
+		return nil, err
+	}
 	expr := `(async () => {
 		const st = window.__weftVid;
 		if (!st) throw new Error("video encoder missing");
@@ -798,6 +897,35 @@ func (r *Renderer) flushWebCodecsEncoder(ctx context.Context) ([]videoutil.Chunk
 	return chunks, nil
 }
 
+// videoFrameCodec is FFmpeg's name for the image format captureVideoFrame returns with the current page engine.
+func (r *Renderer) videoFrameCodec() string {
+	if pg := r.openPage(); pg != nil {
+		if _, ok := pg.(JPEGCapturer); !ok {
+			return "png"
+		}
+	}
+	return "mjpeg"
+}
+
+func ffmpegVideoArgs(frameCodec string, fps int, filter, outPath string) []string {
+	return []string{
+		"-y",
+		"-f", "image2pipe",
+		"-vcodec", frameCodec,
+		"-framerate", strconv.Itoa(fps),
+		"-i", "-",
+		"-vf", filter,
+		"-c:v", "libvpx",
+		"-deadline", "realtime",
+		"-cpu-used", "8",
+		"-row-mt", "1",
+		"-threads", "0",
+		"-b:v", "2M",
+		"-auto-alt-ref", "0",
+		outPath,
+	}
+}
+
 func (r *Renderer) renderViaFFmpeg(ctx context.Context, segments []measuredSegment, outW, outH, fps, totalFrames int, progress func(done, total int)) ([]byte, error) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -811,22 +939,7 @@ func (r *Renderer) renderViaFFmpeg(ctx context.Context, segments []measuredSegme
 
 	outPath := filepath.Join(tmpDir, "out.webm")
 	vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=#0b0e14", outW, outH, outW, outH)
-	cmd := exec.CommandContext(ctx, ffmpegPath,
-		"-y",
-		"-f", "image2pipe",
-		"-vcodec", "mjpeg",
-		"-framerate", strconv.Itoa(fps),
-		"-i", "-",
-		"-vf", vf,
-		"-c:v", "libvpx",
-		"-deadline", "realtime",
-		"-cpu-used", "8",
-		"-row-mt", "1",
-		"-threads", "0",
-		"-b:v", "2M",
-		"-auto-alt-ref", "0",
-		outPath,
-	)
+	cmd := exec.CommandContext(ctx, ffmpegPath, ffmpegVideoArgs(r.videoFrameCodec(), fps, vf, outPath)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
