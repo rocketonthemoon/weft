@@ -16,7 +16,7 @@ if (window === window.top) {
         ipcRenderer.on("mark", () => fn());
       },
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
-      capture: (rect) => ipcRenderer.invoke("capture", rect),
+      capture: (rect, scale) => ipcRenderer.invoke("capture", rect, scale),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       trace: (name, places) => ipcRenderer.invoke("trace", name, places),
@@ -235,10 +235,10 @@ function editor(say) {
       }
       return true;
     },
-    // Takes a tried style away, if the page now looks the same without it. null: the element is gone.
+    // Takes a tried style away, if the page now looks the same without it. "gone": the element is.
     settle(list, property) {
       const el = element(list[0]);
-      if (!el?.isConnected) return null;
+      if (!el?.isConnected) return "gone";
       const v = el.style.getPropertyValue(property);
       const want = value(getComputedStyle(el), property);
       // With a transition the old value would still be there for a moment.

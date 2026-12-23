@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
   import * as model from "./canvas.ts";
   import { Agents, type Request } from "./agents.svelte.ts";
   import AgentPanel from "./AgentPanel.svelte";
   import AgentSettings from "./AgentSettings.svelte";
+  import { Code } from "./code.svelte.ts";
+  import CodePanel from "./CodePanel.svelte";
+  import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
   import { Design } from "./design.svelte.ts";
   import Layers from "./Layers.svelte";
@@ -48,6 +51,40 @@
   const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
+  let left = $state<"canvas" | "files">("canvas"); // the view beside the canvas
+  let saves = $state(0);
+  let follow = $state(false);
+  const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); } });
+  /** Opens a file of the project. Agents name files with their whole path. */
+  function openFile(path: string, line = 0) {
+    const p = inProject(path);
+    if (!p) return void (notice = `${path} is not in this project, so weft does not open it.`);
+    reviewing = false;
+    if (!code.shown && processes.every((x) => x.status === "running")) panel = false; // room for the canvas
+    code.open(p, line).catch(fail);
+  }
+  function inProject(path: string) {
+    const [p, folder] = [path, project?.folder ?? ""].map((x) => x.replaceAll("\\", "/"));
+    if (p.startsWith(`${folder}/`)) return p.slice(folder.length + 1);
+    return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
+  }
+  setContext("file", openFile);
+  // While the person follows the agent, the file it works on is in front.
+  let followed = "";
+  $effect(() => {
+    if (!follow || !agents.busy) return;
+    const e = agents.entries.findLast((x) => x.tool && (x.tool.diffs?.length || x.tool.files?.length));
+    const d = e?.tool?.diffs?.at(-1);
+    const f = d ? { path: d.path, line: d.hunks[0] ? d.hunks[0].newLine + Math.max(0, d.hunks[0].lines.findIndex((l) => l.op.trim())) : 0 } : e?.tool?.files?.at(-1);
+    const key = f && e ? `${e.id} ${f.path} ${f.line} ${e.tool!.status}` : "";
+    if (!f || key === followed) return;
+    followed = key;
+    if (inProject(f.path)) code.check().catch(() => {}).then(() => openFile(f.path, f.line));
+  });
+  /** Asks before unsaved text goes away with the project. */
+  const mayLeave = () => !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved. Open the other project without saving them?`);
+  const openProject = (folder: string) => mayLeave() ? act(core.openProject(folder)) : Promise.resolve(false);
+
   const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
   const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
 
@@ -83,6 +120,9 @@
       design.frame = "";
       design.layers = [];
       side = "agent";
+      left = "canvas";
+      follow = false;
+      code.clear();
       draft = { text: "", images: [], about: null, files: [] };
       agents.show(project?.id ?? 0).catch(fail);
     }
@@ -110,6 +150,12 @@
     }
   }
 
+  // Until the person moves the canvas, it fits the room that the panels leave.
+  $effect(() => {
+    void [code.shown, reviewing, panel, agentShown];
+    if (untrack(() => canvas.artboards.length)) untrack(overview);
+  });
+
   async function overview() {
     await tick();
     if (!byHand) look(canvas.artboards);
@@ -132,7 +178,7 @@
 
   async function chooseFolder() {
     const folder = await core.shell?.chooseFolder();
-    if (folder) await act(core.openProject(folder));
+    if (folder) await openProject(folder);
   }
 
   async function openAddress(e: SubmitEvent) {
@@ -307,19 +353,7 @@
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard) {
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
     const has = await core.shell?.describe(m.frame, area);
-    // From far away the text in the picture could not be read, so go closer first.
-    if (cam.z * devicePixelRatio < 0.8 && cam.z < model.fit([a], view.clientWidth, view.clientHeight).z) {
-      look([a]);
-      await new Promise((ok) => setTimeout(ok, 300));
-    }
     mark = null;
-    // If the page is still small, show the area larger for the moment of the picture.
-    const was = cam;
-    const z = Math.min(1, (view.clientWidth - 8) / m.width, (view.clientHeight - 8) / m.height);
-    if (z > cam.z * 1.3 && cam.z * devicePixelRatio < 1) {
-      gliding = false;
-      cam = { z, x: 4 - (a.x + m.x) * z, y: 4 - (a.y + m.y) * z };
-    }
     const r = view.getBoundingClientRect();
     const [x, y] = [r.left + cam.x + (a.x + m.x) * cam.z, r.top + cam.y + (a.y + m.y) * cam.z];
     const box = { x: Math.max(x, r.left), y: Math.max(y, r.top), width: 0, height: 0 };
@@ -327,7 +361,7 @@
     box.height = Math.min(y + m.height * cam.z, r.bottom) - box.y;
     await tick();
     await frames(3); // until the window shows it, without the outline
-    const data = await core.shell?.capture(box).finally(() => (cam = was));
+    const data = await core.shell?.capture(box, 1 / (cam.z * devicePixelRatio)); // as large as the page really is
     mark = m;
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
     let source = has?.file ?? "";
@@ -411,7 +445,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if ((e.target as HTMLElement).closest("input, textarea, select, .term")) return;
+    if ((e.target as HTMLElement).closest("input, textarea, select, .term, .monaco-editor")) return;
     if (e.key === "Escape") {
       if (marking) marking = false;
       else design.none();
@@ -436,12 +470,19 @@
   };
 </script>
 
-<svelte:window onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
+<svelte:window onbeforeunload={(e) => { if (code.dirty.length) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 <div class="weft" class:alone={!agentShown}>
   <header><h1>{project?.name ?? "weft"}</h1><button class="icon side" aria-label="Agent" title="Agent and design" aria-pressed={agentShown} onclick={() => (agentShown = !agentShown)}><i class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button></header>
 
-  <aside aria-label="Pages">
+  <nav aria-label="Views">
+    <button aria-label="Canvas" title="Pages and layers" aria-pressed={left === "canvas"} onclick={() => (left = "canvas")}><i class="codicon codicon-browser"></i></button>
+    <button aria-label="Files" title="Files" aria-pressed={left === "files"} disabled={!project} onclick={() => (left = "files")}><i class="codicon codicon-files"></i></button>
+  </nav>
+  <aside aria-label={left === "files" ? "Files" : "Pages"}>
+    {#if left === "files" && project}
+      {#key project.id}<Files {code} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
+    {:else}
     <h2>Pages</h2>
     {#each canvas.artboards as a (a.id)}
       <button class="row" class:on={a.id === active} title={a.title || a.path} onclick={() => show(a)}>
@@ -460,9 +501,10 @@
     <h2 class="next">Projects</h2>
     {#if project}<div class="row on" title={project.folder}><i class="codicon codicon-folder-opened"></i><span>{project.name}</span></div>{/if}
     {#each recent as p (p.id)}
-      <button class="row" title={p.folder} disabled={busy} onclick={() => act(core.openProject(p.folder))}><i class="codicon codicon-folder"></i><span>{p.name}</span></button>
+      <button class="row" title={p.folder} disabled={busy} onclick={() => openProject(p.folder)}><i class="codicon codicon-folder"></i><span>{p.name}</span></button>
     {/each}
     <button class="row" disabled={busy} onclick={chooseFolder}><i class="codicon codicon-add"></i><span>Open a folder</span></button>
+    {/if}
   </aside>
 
   <main>
@@ -552,6 +594,7 @@
       {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{#if marking}<p class="hint">Drag over what you want to talk about. Esc to stop.</p>{/if}{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
     </div>
+    {#if code.shown && !reviewing}<CodePanel {code} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onerror={fail} />{/if}
     {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={(s) => (notice = s)} />{/if}
     {#if processes.length && panel}
       <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onclose={() => (panel = false)} />
@@ -566,16 +609,17 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} bind:draft pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
+          <AgentPanel bind:this={agentPanel} {agents} bind:draft bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
             onplan={(list) => (proposed = list)} onreview={() => (reviewing = true)} onsettings={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
       </div>
-      {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} onask={askForChange} onerror={fail} /></div>{/if}
+      {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} onask={askForChange} onopen={openFile} onerror={fail} /></div>{/if}
     </div>
   {/if}
 
   <footer>
     <span>{#if app}<i class="codicon codicon-globe"></i>{app}{:else}No app on the canvas{/if}</span>
+    {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing} onclick={() => { code.shown = reviewing || !code.shown; reviewing = false; }}><i class="codicon codicon-file-code"></i>Code{code.dirty.length ? `, ${code.dirty.length} not saved` : ""}</button>{/if}
     {#if processes.length}<button class="toggle" aria-pressed={panel} onclick={() => (panel = !panel)}><i class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
     {#if agents.agent}<button class="toggle" onclick={() => (settings = !settings)}><i class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
@@ -583,8 +627,8 @@
 </div>
 
 <style>
-  .weft { display: grid; height: 100%; grid: 35px minmax(0, 1fr) 22px / 216px minmax(0, 1fr) 304px; }
-  .weft.alone { grid-template-columns: 216px minmax(0, 1fr) 0; }
+  .weft { display: grid; height: 100%; grid: 35px minmax(0, 1fr) 22px / 48px 216px minmax(0, 1fr) 304px; }
+  .weft.alone { grid-template-columns: 48px 216px minmax(0, 1fr) 0; }
   .side { position: absolute; right: 8px; }
   .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
   .tabs { display: flex; align-items: center; gap: 16px; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
@@ -596,6 +640,12 @@
   .rest p { margin: 0; color: var(--ink-3); }
   header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { margin: 0; font-size: 12px; font-weight: 400; }
+  nav { display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+  nav button { display: grid; place-items: center; height: 48px; border-left: 2px solid transparent; color: var(--ink-3); }
+  nav button i { font-size: 24px; }
+  nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
+  nav button[aria-pressed="true"] { border-color: var(--blue); }
+  nav button:disabled { opacity: 0.4; cursor: default; }
   aside { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
   h2 { margin: 0; padding: 9px 20px 5px; font-size: 11px; font-weight: 700; }
   h2.next { margin-top: 12px; border-top: 1px solid var(--line); }

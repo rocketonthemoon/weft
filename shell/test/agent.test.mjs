@@ -77,6 +77,7 @@ test("a marked area goes to the agent with its picture, page and element", async
   await win.locator(".composer img").waitFor();
   await win.getByLabel("Message Skipper").pressSequentially("tell");
   await shoot("mark");
+  if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "picture.png"), Buffer.from((await win.locator(".composer img").getAttribute("src")).split(",")[1], "base64"));
   assert.ok(await win.locator(".composer img").evaluate((i) => i.naturalWidth) > 700, "the picture is large enough to read");
   // The picture is the yellow row, not something next to it.
   const colour = await win.locator(".composer img").evaluate(async (img) => {

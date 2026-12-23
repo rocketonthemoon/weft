@@ -53,7 +53,7 @@
 
 <div role="tree" aria-label="Layers">
   {#each rows as r, i (r.l.id)}
-    <div class="row" class:on={r.l.id === design.id} role="treeitem" aria-selected={r.l.id === design.id} aria-expanded={r.kids ? r.open : undefined} aria-level={r.depth + 1} data-layer={r.l.id} tabindex={r.l.id === design.id || (!design.id && !i) ? 0 : -1}
+    <div class="row" class:on={r.l.id === design.id} role="treeitem" aria-label="{r.l.from.name || r.l.label}{r.times > 1 ? `, used ${r.times} times` : r.l.text ? `, ${r.l.text}` : ""}" aria-selected={r.l.id === design.id} aria-expanded={r.kids ? r.open : undefined} aria-level={r.depth + 1} data-layer={r.l.id} tabindex={r.l.id === design.id || (!design.id && !i) ? 0 : -1}
       style:padding-left="{8 + r.depth * 12}px" title={r.l.text} onclick={() => onchoose(r.l.id)} onkeydown={(e) => key(e, i)}>
       {#if r.kids}<button class="twist" tabindex="-1" aria-label={r.open ? "Close" : "Open"} onclick={(e) => { e.stopPropagation(); shut[r.l.id] = r.open; }}><i class="codicon codicon-chevron-{r.open ? 'down' : 'right'}"></i></button>{:else}<span class="twist"></span>{/if}
       <i class="codicon codicon-{r.l.from.name ? 'symbol-class' : (icons[r.l.label] ?? 'symbol-namespace')}" class:part={!!r.l.from.name}></i>

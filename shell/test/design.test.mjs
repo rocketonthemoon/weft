@@ -108,7 +108,9 @@ test("a change is saved where the style is written, for all three", async () => 
   await set("Corners in pixels", "24");
   await saved();
   assert.equal(read("site.css"), css.replace("border-radius: 12px", "border-radius: 24px"));
-  await until(async () => (await styled(".trip", "borderRadius")) === "24px" && !(await (await live()).evaluate(() => document.querySelector(".trip").getAttribute("style"))), "the page shows it from the code");
+  const seen = () => live().then((f) => f.evaluate(() => { const e = document.querySelector(".trip"); return `${getComputedStyle(e).borderTopLeftRadius} ${e.getAttribute("style")}`; }));
+  let last;
+  await until(async () => (last = await seen()) === "24px null", "the page shows it from the code").catch((e) => assert.fail(`${e.message}: ${last}`));
   // The page loaded again; the same row is still chosen.
   await until(async () => (await win.locator(".same.one").count()) === 1, "the row is chosen again");
   await win.getByText("1 of 3 on /").waitFor();

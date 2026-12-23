@@ -22,7 +22,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           // Only split third-party packages so app chunks do not form circular ES module init cycles.
-          if (id.includes("node_modules")) return "vendor";
+          if (id.includes("node_modules")) return /monaco-editor|dompurify/.test(id) ? undefined : "vendor"; // the code editor loads by itself, when a file opens
         },
       },
     },

@@ -265,7 +265,7 @@ How it behaves, where the plan left it open:
 - Without git on the computer no agent starts, because weft could then not undo its work.
 - A file that changed after the turn is left alone when the turn is undone, and weft says which.
 - Pages without their own live reload (plain files, Django, Go) are loaded again when a turn ends or is taken back.
-- A small page is enlarged for the moment of the picture, so the agent can read it.
+- The picture is as large as the page really is, up to 1600 pixels wide, also when the canvas shows the page small.
 
 ### Step 3. Edit
 
@@ -321,6 +321,20 @@ How it behaves, where the plan left it open:
   weft says so.
 - Checked in the window on Next.js with CSS, Next.js with Tailwind, and Vue. In the Django and plain HTML fixtures the
   headings have no class or rule of their own, so there weft hands them to the agent.
+
+#### State of 3.6
+
+Built, with tests of the core and of the whole window: open, type, save, change the file elsewhere, delete it, close with
+text that is not saved.
+
+- **Nothing typed is lost.** weft writes a file only if it is still as you saw it. If it changed meanwhile, you choose:
+  keep yours or take the other one, and Undo still brings yours back. Files without typed text simply follow the disk.
+- Closing a tab, the window or the project asks first if something is not saved.
+- The editor is a file of its own (4 MB) that loads when the first file opens. It colours code and finds text. It does not
+  check types or complete names from other files; that would need language servers and is not planned.
+- JSX is coloured as plain JavaScript, so its tags stay grey.
+- "Follow the agent" opens the file it reads or changes, at the line if the agent tells it.
+- Not here yet: renaming and deleting files (use the terminal), and marks for changed lines, which come with 4.2.
 
 ### Step 4. Ship
 

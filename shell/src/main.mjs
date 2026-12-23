@@ -43,6 +43,11 @@ async function start() {
       additionalArguments: [`--weft-origin=${core.origin}`],
     },
   });
+  // Text that is not saved, in weft or in the app on the canvas.
+  win.webContents.on("will-prevent-unload", (e) => {
+    const go = dialog.showMessageBoxSync(win, { type: "warning", message: "Close without saving?", detail: "There are changes that are not saved. They will be lost.", buttons: ["Close without saving", "Go back"], defaultId: 1, cancelId: 1 });
+    if (go === 0) e.preventDefault(); // here that means: leave anyway
+  });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile,
@@ -177,11 +182,24 @@ const box = (r) => {
   return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
 };
 
-// A picture of a part of the window, as the person sees it.
-ipcMain.handle("capture", async (e, rect) => {
+// A picture of a part of the window. With a scale it is drawn again larger, so that a page that is shown small can be read.
+ipcMain.handle("capture", async (e, rect, scale) => {
   const r = box(rect);
   if (!fromWeft(e) || !r) return null;
-  let image = await win.webContents.capturePage(r);
+  const wc = win.webContents;
+  const larger = Math.min(Number(scale) || 1, 4, 1600 / r.width);
+  if (larger > 1.05 && !wc.debugger.isAttached()) {
+    try {
+      wc.debugger.attach();
+      const { data } = await wc.debugger.sendCommand("Page.captureScreenshot", { format: "png", clip: { ...r, scale: larger } });
+      return data;
+    } catch {
+      // the picture as it is on the screen then
+    } finally {
+      try { wc.debugger.detach(); } catch { /* the window is gone */ }
+    }
+  }
+  let image = await wc.capturePage(r);
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });

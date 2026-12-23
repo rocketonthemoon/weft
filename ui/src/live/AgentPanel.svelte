@@ -1,17 +1,18 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { getContext, tick } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
   import type { Process } from "./api.ts";
   import Composer from "./Composer.svelte";
   import Says from "./Says.svelte";
   import ToolCard from "./ToolCard.svelte";
 
-  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onerror, onnote }: {
-    agents: Agents; draft: Request; pages: string[]; marking: boolean;
+  let { agents, draft = $bindable(), follow = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onerror, onnote }: {
+    agents: Agents; draft: Request; follow: boolean; pages: string[]; marking: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
     onreview: () => void; onsettings: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void;
   } = $props();
 
+  const openFile = getContext<(path: string, line?: number) => void>("file");
   let menu = $state<"" | "new" | "list" | "more">("");
   let openThought = $state<Record<number, boolean>>({});
   let edits = $state(false);
@@ -88,6 +89,7 @@
     <div class="top">
       <span class="title" title={t?.title}>{t?.title || "New thread"}</span>
       <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
+      <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i class="codicon codicon-eye"></i></button>
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i class="codicon codicon-add"></i></button>
       <button class="icon" aria-label="Threads" title="Threads" aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i class="codicon codicon-history"></i></button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i class="codicon codicon-ellipsis"></i></button>
@@ -162,7 +164,7 @@
     {#if t?.files.length}
       <div class="edits">
         <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span>{t.files.length} {t.files.length === 1 ? "file" : "files"}</span><span class="space"></span><span class="plus">+{plus}</span><span class="minus">-{minus}</span></button>
-        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><span class="path">{short(f.path)}</span><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}<span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></li>{/each}</ul>{/if}
+        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}<span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></li>{/each}</ul>{/if}
         <div class="tools">
           <button onclick={onreview}>Review Changes</button><span class="space"></span>
           <button disabled={agents.busy} onclick={() => act("reject", { path: "" })}>Reject All</button>
@@ -182,6 +184,8 @@
   .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }
   .icon:disabled { opacity: 0.4; cursor: default; }
   .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .icon.lit { color: #4daafc; }
+  .path:hover:enabled { color: #4daafc; }
   .menu { position: absolute; right: 8px; top: 28px; z-index: 6; width: 272px; max-height: 60vh; overflow: auto; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 5px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
   .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
   .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; border-radius: 3px; }

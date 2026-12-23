@@ -208,9 +208,9 @@ export class Design {
       if (!wait) this.#refresh(true); // the app's tools did not bring the change by themselves
       await new Promise((ok) => setTimeout(ok, wait));
       if (id !== this.id || resets !== this.#resets) return;
-      const same = await this.#ask<boolean>("settle", list, property);
-      if (same === false) continue;
-      if (same) {
+      const same = await this.#ask<boolean | "gone">("settle", list, property);
+      if (!same) continue; // null: the page is busy
+      if (same === true) {
         this.#expect = null;
         await this.#read();
       }

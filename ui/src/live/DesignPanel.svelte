@@ -3,7 +3,7 @@
   import ColourField from "./ColourField.svelte";
   import SizeField from "./SizeField.svelte";
 
-  let { design, page, onask, onopen, onerror }: { design: Design; page: string; onask: () => void; onopen?: (file: string, line: number) => void; onerror: (e: unknown) => void } = $props();
+  let { design, page, onask, onopen, onerror }: { design: Design; page: string; onask: () => void; onopen: (file: string, line: number) => void; onerror: (e: unknown) => void } = $props();
 
   const l = $derived(design.layer);
   const v = $derived(design.look?.values ?? {});
@@ -35,7 +35,7 @@
     <div class="head">
       <div class="first"><i class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span>{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
-        <button class="file" disabled={!onopen} title="{l.from.file}, line {l.from.line}" onclick={() => onopen?.(l.from.file!, l.from.line!)}><i class="codicon codicon-file-code"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
+        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i class="codicon codicon-file-code"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft leaves changes to the agent.</p>{/if}
       {:else}<p>weft can't tell where this is in the code. The agent can look for it.</p>{/if}
     </div>
@@ -85,7 +85,7 @@
             <button onclick={() => design.drop()}>Take back</button>
           </div>
         </div>
-      {:else if s}<span class="says"><i class="codicon codicon-check"></i>Saved in code<button class="link" disabled={!onopen} onclick={() => onopen?.(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>{:else}<span class="says"></span>{/if}
+      {:else if s}<span class="says"><i class="codicon codicon-check"></i>Saved in code<button class="link" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>{:else}<span class="says"></span>{/if}
       {#if design.edits.length && s?.state !== "asks"}<button class="reset" title="Take back every change since you chose this: {design.edits.map((e) => words[e.property] ?? e.property).join(', ')}" onclick={() => design.reset().catch(onerror)}><i class="codicon codicon-discard"></i>Reset</button>{/if}
       {#if s?.state === "saved" && s.note}<p>{s.note}</p>{/if}
     </div>
@@ -102,9 +102,8 @@
   .first span { margin-left: auto; color: var(--ink-3); }
   .head i { font-size: 14px; color: var(--ink-3); }
   .head .part { color: #ee9d28; }
-  .file:disabled, .link:disabled { color: inherit; cursor: default; }
   .file { min-width: 0; overflow: hidden; }
-  .file:hover:enabled { color: #4daafc; }
+  .file:hover { color: #4daafc; }
   .file span { overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
   fieldset { margin: 0; border-width: 0 0 1px; min-width: 0; }
   legend, h3 { float: left; width: 100%; margin: 0 0 6px; padding: 0; font-size: 11px; font-weight: 700; }
@@ -121,8 +120,8 @@
   .state { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
   .says { display: flex; flex: 1; align-items: center; gap: 6px; }
   .says i { color: #73c991; }
-  .link:enabled { color: #4daafc; }
-  .link:hover:enabled { text-decoration: underline; }
+  .link { color: #4daafc; }
+  .link:hover { text-decoration: underline; }
   .reset { display: flex; align-items: center; gap: 5px; }
   .reset:hover { color: var(--ink-hi); }
   .asks { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }

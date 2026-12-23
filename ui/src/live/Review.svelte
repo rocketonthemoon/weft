@@ -1,10 +1,12 @@
 <script lang="ts">
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
+  import { getContext } from "svelte";
   import type { Agents, Review } from "./agents.svelte.ts";
   import DiffLines from "./DiffLines.svelte";
 
   let { agents, onclose, onerror, onnote }: { agents: Agents; onclose: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
 
+  const openFile = getContext<(path: string, line?: number) => void>("file");
   let list = $state.raw<Review[]>([]);
   let path = $state("");
   let loaded = $state(false);
@@ -69,7 +71,7 @@
     <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i class="codicon codicon-close"></i></button>
   </div>
   {#if shown}
-    <div class="bar"><span class="path">{shown.path.split("/").join(" › ")}</span>
+    <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>
       <button disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject File</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep File</button></div>
     <div class="body">
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
@@ -96,7 +98,7 @@
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .bar { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 8px 0 16px; }
-  .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .path { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .bar button, .which button { min-height: 22px; padding: 0 8px; border-radius: 2px; }
   .bar button:hover:enabled:not(.go), .which button:hover:enabled { background: rgb(90 93 94 / 31%); }
   button:disabled { opacity: 0.5; cursor: default; }

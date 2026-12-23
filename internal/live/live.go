@@ -79,6 +79,7 @@ func New(cfg Config) (*Server, error) {
 	s.registry = &agent.Registry{URL: agent.RegistryURL, Dir: filepath.Join(cfg.State, "agents"), Agents: s.agents, Client: &http.Client{Timeout: 10 * time.Minute}}
 	s.agentRoutes()
 	s.sourceRoutes()
+	s.fileRoutes()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }

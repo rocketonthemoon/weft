@@ -1,0 +1,119 @@
+<script lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+  import { untrack } from "svelte";
+  import type { Code } from "./code.svelte.ts";
+
+  let { code, project, fresh, onopen, onerror }: { code: Code; onopen: (path: string) => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
+  interface Item { name: string; dir?: boolean; ignored?: boolean }
+  const known = new SvelteMap<string, Item[]>();
+  const open = new SvelteMap<string, boolean>([["", true]]);
+  let making = $state<string | null>(null);
+
+  async function read(dir: string) {
+    try {
+      const list = await code.tree(dir);
+      if (JSON.stringify(list) !== JSON.stringify(known.get(dir))) known.set(dir, list);
+    } catch (e) {
+      known.delete(dir); // the folder is gone
+      open.delete(dir);
+      if (!dir) onerror(e);
+    }
+  }
+  const again = () => { for (const [d, is] of open) if (is) read(d); };
+  $effect(() => {
+    void fresh;
+    untrack(again);
+  });
+
+  // The file in front is shown in its folder.
+  $effect(() => {
+    const parts = code.path.split("/").slice(0, -1);
+    untrack(() => {
+      parts.forEach((_, i) => {
+        const d = parts.slice(0, i + 1).join("/");
+        if (!open.get(d)) {
+          open.set(d, true);
+          read(d);
+        }
+      });
+    });
+  });
+
+  const rows = $derived.by(() => {
+    const out: { path: string; depth: number; item: Item }[] = [];
+    const add = (dir: string, depth: number) => {
+      for (const item of known.get(dir) ?? []) {
+        const path = dir ? `${dir}/${item.name}` : item.name;
+        out.push({ path, depth, item });
+        if (item.dir && open.get(path)) add(path, depth + 1);
+      }
+    };
+    add("", 0);
+    return out;
+  });
+
+  function use(path: string, item: Item) {
+    if (!item.dir) return onopen(path);
+    open.set(path, !open.get(path));
+    if (open.get(path)) read(path);
+  }
+
+  function key(e: KeyboardEvent, i: number) {
+    const { path, item } = rows[i];
+    const go = (n: number) => (document.querySelector(`[data-file="${CSS.escape(rows[n]?.path ?? "")}"]`) as HTMLElement | null)?.focus();
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i - 1);
+    else if (e.key === "ArrowRight" && item.dir) { if (open.get(path)) go(i + 1); else use(path, item); }
+    else if (e.key === "ArrowLeft") { if (item.dir && open.get(path)) use(path, item); else go(rows.findIndex((r) => r.path === path.slice(0, path.lastIndexOf("/")))); }
+    else if (e.key === "Enter" || e.key === " ") use(path, item);
+    else return;
+    e.preventDefault();
+  }
+
+  async function make() {
+    const path = making?.trim().replace(/^\/+/, "");
+    making = null;
+    if (!path) return;
+    try {
+      await code.create(path);
+      again();
+    } catch (e) {
+      onerror(e);
+    }
+  }
+</script>
+
+<svelte:window onfocus={again} />
+
+<div class="top"><h2 title={project}>{project}</h2>
+  <button class="icon" aria-label="New file" title="New file" onclick={() => (making = code.path.includes("/") ? code.path.slice(0, code.path.lastIndexOf("/") + 1) : "")}><i class="codicon codicon-new-file"></i></button>
+  <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={again}><i class="codicon codicon-refresh"></i></button></div>
+{#if making !== null}
+  <!-- svelte-ignore a11y_autofocus -->
+  <input aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" autofocus spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => (making = null)} />
+{/if}
+<div role="tree" aria-label="Files">
+  {#each rows as r, i (r.path)}
+    <div class="row" class:on={r.path === code.path} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === code.path} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} data-file={r.path} tabindex={r.path === code.path || (!i && !rows.some((x) => x.path === code.path)) ? 0 : -1}
+      style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)}>
+      {#if r.item.dir}<i class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i class="codicon codicon-file{/\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(r.item.name) ? '-media' : /\.(md|txt)$/i.test(r.item.name) ? '' : '-code'} leaf"></i>{/if}
+      <span>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
+    </div>
+  {/each}
+</div>
+
+<style>
+  .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
+  h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon:hover { background: rgb(90 93 94 / 31%); }
+  input { width: calc(100% - 16px); height: 24px; margin: 0 8px 4px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .row { display: flex; align-items: center; gap: 6px; height: 22px; padding-right: 8px; cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: #37373d; color: var(--ink-hi); }
+  .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row i { flex: none; font-size: 16px; color: var(--ink-3); }
+  .row .leaf { font-size: 14px; margin: 0 1px; color: #519aba; }
+  .row .dot { margin-left: auto; font-size: 8px; color: var(--ink); }
+  .dim { opacity: 0.55; }
+</style>

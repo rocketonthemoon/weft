@@ -1,9 +1,11 @@
 <script lang="ts">
   // Something the agent did or wants to do. Looking around is a line; what changes something is a card.
+  import { getContext } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
   import DiffLines from "./DiffLines.svelte";
 
   let { tool, onanswer }: { tool: Tool; onanswer: (choice: string) => void } = $props();
+  const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
@@ -18,7 +20,7 @@
 {#if quiet}
   <div class="line" class:bad={tool.status === "failed"}>
     <i class="codicon codicon-{icon}"></i>
-    {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<span class="file" title={f.path}>{short(f.path)}{f.line ? `:${f.line}` : ""}</span>{/each}
+    {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
     {:else}<span class="file" title={tool.title}>{tool.title}</span>{/if}
     {#if tool.status === "failed"}<span class="verb">did not work</span>{/if}
   </div>
@@ -60,6 +62,7 @@
   .line i { color: var(--ink-3); font-size: 14px; margin-right: 2px; }
   .verb { color: var(--ink-3); }
   .file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.file:hover { color: #4daafc; }
   .bad .file { color: var(--ink-3); }
   .cards { display: flex; flex-direction: column; gap: 8px; }
   .card { border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
