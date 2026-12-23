@@ -864,6 +864,15 @@
     el.value = String(n);
     setTextShadow(idx, { [k]: lengthCss(String(n)) ?? "0" });
   }
+
+  // Effects the text doesn't have are offered by one "Add effect" button instead of an empty row each.
+  let pickEffect = $state(false);
+  const textShadowPresent = $derived(parsedTextShadows === null || mergedTextShadows.length > 0);
+  const missingEffects = $derived(([
+    ["underline", "Underline", addUnderline, underlinePresent],
+    ["stroke", "Stroke", addStroke, strokePresent],
+    ["text-shadow", "Shadow", addTextShadow, textShadowPresent],
+  ] as [string, string, () => void, boolean][]).filter(([, , , present]) => !present));
 </script>
 
 <Section key="node-type" collapsible={false} title="Text">
@@ -1051,21 +1060,16 @@
   <input type="hidden" data-patch bind:this={textFxPatchEl} />
   <FillsSection mode="text" styles={st} inherited={inherited} attrs={node.attrs || {}} {rootVars} />
 
-  <!-- Collapsible + Text Decorations: Underline, Stroke, Text shadow -->
+  <!-- Text decorations in use: Underline, Stroke, Text shadow -->
+  {#if underlinePresent}
   <div class="typo-sub" data-typo-sub="underline">
     <div class="sub-h">
       <span>Underline</span>
       <span class="sub-acts">
-        {#if !underlinePresent}
-          <button type="button" class="icon-btn" data-typo-add="underline" title="Add underline" aria-label="Add underline" onclick={addUnderline}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-          </button>
-        {:else}
           <EyeBtn hidden={underlineHidden} label="underline" onclick={toggleUnderline} />
           <button type="button" class="icon-btn" data-typo-remove="underline" title="Remove underline" aria-label="Remove underline" onclick={removeUnderline}>
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
           </button>
-        {/if}
       </span>
     </div>
     {#if underlinePresent}
@@ -1113,21 +1117,17 @@
       </div>
     {/if}
   </div>
+  {/if}
 
+  {#if strokePresent}
   <div class="typo-sub" data-typo-sub="stroke">
     <div class="sub-h">
       <span>Stroke</span>
       <span class="sub-acts">
-        {#if !strokePresent}
-          <button type="button" class="icon-btn" data-typo-add="stroke" title="Add text stroke" aria-label="Add text stroke" onclick={addStroke}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-          </button>
-        {:else}
           <EyeBtn hidden={strokeHidden} label="text stroke" onclick={toggleStroke} />
           <button type="button" class="icon-btn" data-typo-remove="stroke" title="Remove text stroke" aria-label="Remove text stroke" onclick={removeStroke}>
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
           </button>
-        {/if}
       </span>
     </div>
     {#if strokePresent}
@@ -1160,7 +1160,9 @@
       </div>
     {/if}
   </div>
+  {/if}
 
+  {#if textShadowPresent}
   <div class="typo-sub" data-typo-sub="text-shadow">
     <div class="sub-h">
       <span>Text shadow</span>
@@ -1207,6 +1209,21 @@
       {/each}
     {/if}
   </div>
+  {/if}
+
+  <!-- Effects this text doesn't have yet, behind one button -->
+  {#if missingEffects.length}
+    <div class="typo-sub">
+      <button type="button" class="fx-more" aria-expanded={pickEffect} aria-controls="text-effects" onclick={() => (pickEffect = !pickEffect)}>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>Add effect
+      </button>
+      <div class="fx-pick" id="text-effects" hidden={!pickEffect}>
+        {#each missingEffects as [key, label, add] (key)}
+          <button type="button" class="btn" data-typo-add={key} onclick={() => { pickEffect = false; add(); }}>{label}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
 
   <!-- Expandable text content editor (kept focusable in DOM without duplicating a second Text card) -->
   {#if !node.children.length}

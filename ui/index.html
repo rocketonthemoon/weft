@@ -1678,6 +1678,10 @@
   .typo-sub .sub-h { margin-top: 0; min-height: 22px; }
   .typo-sub .sub-h > .icon-btn { width: 20px; height: 20px; color: var(--text-2); }
   .typo-sub .fx-item { gap: 5px; }
+  .fx-more { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px 0 2px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; font-size: 11px; cursor: pointer; align-self: flex-start; }
+  .fx-more:hover { color: var(--ink); background: var(--fill); }
+  .fx-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .fx-pick .btn { padding: 0 6px; }
   .typo-sub .typo-metrics .fld select { font-family: var(--font-sans); font-size: 11.5px; }
   .typo-stroke-grid { grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr); }
   .typo-stroke-grid select { font-family: var(--font-sans); font-size: 11.5px; }
@@ -2298,7 +2302,13 @@
     box-shadow: var(--shadow-float); overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column;
   }
   .exp-scope { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); }
-  .exp-scope:first-child { border-top: 0; padding-top: 14px; }
+  .exp-scope[hidden], .exp-part[hidden], .fx-pick[hidden] { display: none; }
+  .exp-part { display: flex; flex-direction: column; gap: 8px; }
+  .exp-formats { display: flex; gap: 2px; padding: 8px 10px; }
+  .exp-formats button { flex: 1; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
+  .exp-formats button:hover { color: var(--ink); }
+  .exp-formats button.on { background: var(--fill-2); color: var(--ink); font-weight: 600; }
+  .exp-note { margin: 0; font-size: 12px; color: var(--muted); }
   .exp-scope.subtle { background: var(--surface-2); padding-bottom: 14px; }
   .exp-scope-h { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   .exp-scope-h strong { font-weight: 600; color: var(--muted); }
@@ -2311,7 +2321,7 @@
   .exp-code .t { color: #f4c2ae; }
   .exp-code .s { color: #a7e66b; }
   .exp-code .n { color: #9ab8ff; }
-  .exp-kbd { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: var(--muted); }
+  .exp-kbd { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: inherit; opacity: 0.75; }
   .exp-scope .seg { background: var(--fill-2); }
   .exp-scope .seg button { height: 26px; }
   .exp-video-row { display: flex; align-items: center; gap: 6px; }
