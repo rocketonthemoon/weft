@@ -124,6 +124,27 @@ func (t *Term) Stop() {
 	<-t.done
 }
 
+// Group is a program without a terminal, together with everything it starts.
+type Group struct{ t *tree }
+
+// StartGroup starts cmd so that it can be ended with everything it starts.
+func StartGroup(cmd *exec.Cmd) (*Group, error) {
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &Group{newTree(cmd.Process.Pid)}, nil
+}
+
+// Ask asks all of it to end.
+func (g *Group) Ask() { g.t.ask() }
+
+// Kill ends all of it. After the program has ended, call Kill for what it left behind, then Close.
+func (g *Group) Kill() { g.t.kill() }
+
+// Close frees what the system keeps for the group.
+func (g *Group) Close() { g.t.close() }
+
 var (
 	envOnce sync.Once
 	envList []string

@@ -1,0 +1,257 @@
+package agent
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+const maxShown = 64 << 10 // of a command's output in the thread
+
+func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
+	m, t, u := c.m, c.t, n.Update
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case u.AvailableCommandsUpdate != nil:
+		t.head.Commands = []Command{}
+		for _, x := range u.AvailableCommandsUpdate.AvailableCommands {
+			cmd := Command{Name: x.Name, About: x.Description}
+			if x.Input != nil && x.Input.Unstructured != nil {
+				cmd.Hint = x.Input.Unstructured.Hint
+			}
+			t.head.Commands = append(t.head.Commands, cmd)
+		}
+		m.headChanged(t)
+	case u.CurrentModeUpdate != nil:
+		for i := range t.head.Options {
+			if o := &t.head.Options[i]; o.Category == "mode" {
+				o.Value = string(u.CurrentModeUpdate.CurrentModeId)
+			}
+		}
+		m.headChanged(t)
+	case u.ConfigOptionUpdate != nil:
+		t.setOptions(options(nil, u.ConfigOptionUpdate.ConfigOptions))
+		m.headChanged(t)
+	case u.SessionInfoUpdate != nil:
+		if s, ok := u.SessionInfoUpdate.Title.Value(); ok && s != "" {
+			t.head.Title = short(s)
+			m.headChanged(t)
+		}
+	case u.UsageUpdate != nil:
+		t.head.Used, t.head.Size = u.UsageUpdate.Used, u.UsageUpdate.Size
+		m.headChanged(t)
+	}
+	if t.replay { // the agent tells an old thread again; weft has its own copy
+		return nil
+	}
+	switch {
+	case u.AgentMessageChunk != nil:
+		m.say(t, "text", u.AgentMessageChunk.Content)
+	case u.AgentThoughtChunk != nil:
+		m.say(t, "thought", u.AgentThoughtChunk.Content)
+	case u.ToolCall != nil:
+		x := u.ToolCall
+		e := t.tool(string(x.ToolCallId))
+		set := acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: acp.PatchSet(x.Title)}
+		if x.Kind != "" {
+			set.Kind = acp.PatchSet(x.Kind)
+		}
+		if x.Status != "" {
+			set.Status = acp.PatchSet(x.Status)
+		}
+		if x.Content != nil {
+			set.Content = acp.PatchSet(x.Content)
+		}
+		if x.Locations != nil {
+			set.Locations = acp.PatchSet(x.Locations)
+		}
+		m.patch(t, e, set)
+		m.entryChanged(t, e)
+	case u.ToolCallUpdate != nil:
+		x := u.ToolCallUpdate
+		e := t.tool(string(x.ToolCallId))
+		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations})
+		m.entryChanged(t, e)
+	case u.Plan != nil:
+		e := t.last("plan")
+		if e == nil {
+			e = t.add(&Entry{Type: "plan"})
+		}
+		e.Plan = nil
+		for _, p := range u.Plan.Entries {
+			e.Plan = append(e.Plan, PlanItem{Text: p.Content, Status: string(p.Status)})
+		}
+		m.entryChanged(t, e)
+	}
+	return nil
+}
+
+func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
+	text := ""
+	var img *Image
+	switch {
+	case b.Text != nil:
+		text = b.Text.Text
+	case b.Image != nil:
+		img = &Image{Data: b.Image.Data, Mime: b.Image.MimeType}
+	case b.ResourceLink != nil:
+		text = "[" + b.ResourceLink.Name + "](" + b.ResourceLink.Uri + ")"
+	default:
+		return
+	}
+	var e *Entry
+	if n := len(t.entries); n > 0 && t.entries[n-1].Type == kind {
+		e = t.entries[n-1]
+	} else {
+		if text == "" && img == nil {
+			return
+		}
+		e = t.add(&Entry{Type: kind})
+	}
+	e.Text += text
+	if img != nil {
+		e.Images = append(e.Images, *img)
+	}
+	m.entryChanged(t, e)
+}
+
+// patch puts what the agent said about a tool call into its entry.
+func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
+	x := e.Tool
+	if v, ok := u.Title.Value(); ok {
+		x.Title = v
+	}
+	if v, ok := u.Kind.Value(); ok {
+		x.Kind = string(v)
+	}
+	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
+		x.Status = string(v)
+	}
+	if v, ok := u.Locations.Value(); ok {
+		x.Files = nil
+		for _, l := range v {
+			p := Place{Path: m.name(l.Path)}
+			if l.Line != nil {
+				p.Line = *l.Line
+			}
+			x.Files = append(x.Files, p)
+		}
+	}
+	if v, ok := u.Content.Value(); ok {
+		x.Diffs, x.Output = nil, ""
+		for _, c := range v {
+			switch {
+			case c.Diff != nil:
+				d := Compare(m.name(c.Diff.Path), deref(c.Diff.OldText), c.Diff.NewText)
+				x.Diffs = append(x.Diffs, d)
+			case c.Terminal != nil:
+				x.Terminal = string(c.Terminal.TerminalId)
+			case c.Content != nil && c.Content.Content.Text != nil:
+				x.Output += c.Content.Content.Text.Text
+			}
+		}
+		x.Output = end(x.Output)
+	}
+	if term := t.terminals[x.Terminal]; term != nil {
+		s, _ := term.text()
+		x.Output = end(s)
+	}
+	for _, d := range x.Diffs {
+		t.touched[d.Path] = true
+	}
+	switch x.Kind {
+	case "edit", "delete", "move":
+		for _, f := range x.Files {
+			t.touched[f.Path] = true
+		}
+		t.ran = t.ran || (len(x.Files) == 0 && len(x.Diffs) == 0)
+	case "execute", "other":
+		t.ran = true
+	}
+	if x.Status == "completed" && x.Kind != "read" && x.Kind != "search" && x.Kind != "think" && x.Kind != "fetch" {
+		m.lookSoon(t)
+	}
+}
+
+func end(s string) string {
+	if len(s) <= maxShown {
+		return s
+	}
+	s = s[len(s)-maxShown:]
+	if _, rest, ok := strings.Cut(s, "\n"); ok {
+		s = rest
+	}
+	return "…\n" + strings.ToValidUTF8(s, "")
+}
+
+func (m *Manager) terminalChanged(t *thread, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	x := t.terminals[id]
+	if x == nil {
+		return
+	}
+	for _, e := range slices.Backward(t.entries) {
+		if e.Tool != nil && e.Tool.Terminal == id {
+			s, _ := x.text()
+			e.Tool.Output = end(s)
+			m.entryChanged(t, e)
+			return
+		}
+	}
+}
+
+func (t *thread) add(e *Entry) *Entry {
+	t.lastID++
+	e.ID = t.lastID
+	t.entries = append(t.entries, e)
+	return e
+}
+
+// last returns the last entry of a type since the last request.
+func (t *thread) last(kind string) *Entry {
+	for _, e := range slices.Backward(t.entries) {
+		if e.Type == kind {
+			return e
+		}
+		if e.Type == "user" {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (t *thread) tool(id string) *Entry {
+	for _, e := range slices.Backward(t.entries) {
+		if e.Tool != nil && e.Tool.ID == id {
+			return e
+		}
+		if e.Type == "user" {
+			break
+		}
+	}
+	return t.add(&Entry{Type: "tool", Tool: &Tool{ID: id, Kind: "other", Status: "pending"}})
+}
+
+// setOptions keeps a mode that came the old way when the agent sends its other options.
+func (t *thread) setOptions(list []Option) {
+	if !slices.ContainsFunc(list, func(o Option) bool { return o.Category == "mode" }) {
+		for _, o := range t.head.Options {
+			if o.mode {
+				list = append([]Option{o}, list...)
+			}
+		}
+	}
+	t.head.Options = list
+}
+
+func short(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 60 {
+		return strings.TrimSpace(string(r[:59])) + "…"
+	}
+	return s
+}

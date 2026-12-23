@@ -1,0 +1,547 @@
+package agent
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rocketonthemoon/weft/internal/agent/fakeagent"
+	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/zalando/go-keyring"
+)
+
+// The test program is also the agent.
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_AGENT") != "" {
+		fakeagent.Run()
+		return
+	}
+	keyring.MockInit()
+	os.Exit(m.Run())
+}
+
+type bench struct {
+	*testing.T
+	dir    string
+	agent  string
+	thread string
+	m      *Manager
+	store  *store.Store
+	opts   Options
+}
+
+func newBench(t *testing.T, env map[string]string) *bench {
+	t.Helper()
+	b := &bench{T: t, dir: t.TempDir()}
+	state := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(state, "weft.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.store = st
+	p, err := st.OpenProject(t.Context(), b.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := &Agents{Store: st}
+	set := map[string]string{"FAKE_AGENT": "1"}
+	for k, v := range env {
+		set[k] = v
+	}
+	c, err := agents.Save(t.Context(), Config{Name: "Fake", Command: os.Args[0], Env: set}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.agent = c.ID
+	b.opts = Options{Dir: b.dir, UndoGit: filepath.Join(state, "undo"), Project: p.ID, Store: st, Agents: agents, Send: func(string, any) {}}
+	b.open()
+	t.Cleanup(func() { b.m.Close(); _ = st.Close() })
+	return b
+}
+
+func (b *bench) open() {
+	b.Helper()
+	m, err := Open(b.Context(), b.opts)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.m = m
+}
+
+func (b *bench) must(err error) {
+	b.Helper()
+	if err != nil {
+		b.Fatal(err)
+	}
+}
+
+func (b *bench) start() string {
+	b.Helper()
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	b.until(Idle)
+	return h.ID
+}
+
+func (b *bench) until(status string) (Head, []Entry) {
+	b.Helper()
+	var h Head
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		var raw []json.RawMessage
+		var err error
+		h, raw, err = b.m.Read(b.Context(), b.thread)
+		b.must(err)
+		if h.Status == status {
+			list := make([]Entry, len(raw))
+			for i := range raw {
+				b.must(json.Unmarshal(raw[i], &list[i]))
+			}
+			return h, list
+		}
+	}
+	b.Fatalf("never became %s: %+v", status, h)
+	return h, nil
+}
+
+// ask sends a request, waits for the end and returns the last entry's text.
+func (b *bench) ask(text string) string {
+	b.Helper()
+	b.must(b.m.Ask(b.thread, Request{Text: text}))
+	_, list := b.until(Idle)
+	return list[len(list)-1].Text
+}
+
+func (b *bench) write(name, text string) {
+	b.Helper()
+	f := filepath.Join(b.dir, name)
+	b.must(os.MkdirAll(filepath.Dir(f), 0o755))
+	b.must(os.WriteFile(f, []byte(text), 0o644))
+}
+
+func (b *bench) is(name, want string) {
+	b.Helper()
+	got, err := os.ReadFile(filepath.Join(b.dir, name))
+	if err != nil {
+		got = []byte("(none)")
+	}
+	if string(got) != want {
+		b.Errorf("%s = %q, want %q", name, got, want)
+	}
+}
+
+func (b *bench) files() string {
+	b.Helper()
+	h, _, err := b.m.Read(b.Context(), b.thread)
+	b.must(err)
+	var out []string
+	for _, f := range h.Files {
+		out = append(out, f.Kind+" "+f.Path)
+	}
+	return strings.Join(out, ", ")
+}
+
+func TestAConversation(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.write("a.txt", "one\ntwo\n")
+	b.start()
+	if got := b.ask("think hm\nplan first, second\nread a.txt\nsay and that is all"); got != "one\ntwo\nand that is all" {
+		t.Errorf("answer %q", got)
+	}
+	h, list := b.until(Idle)
+	var kinds []string
+	for _, e := range list {
+		kinds = append(kinds, e.Type)
+	}
+	if want := []string{"user", "thought", "plan", "tool", "text"}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("entries %v", kinds)
+	}
+	if list[3].Tool.Status != "completed" || list[3].Tool.Files[0].Path != "a.txt" || len(list[2].Plan) != 2 {
+		t.Errorf("%+v", list)
+	}
+	if h.Title != "think hm plan first, second read a.txt say and that is all" || len(h.Commands) != 1 || !h.Images {
+		t.Errorf("%+v", h)
+	}
+	b.must(b.m.SetOption(t.Context(), b.thread, "model", "large"))
+	b.must(b.m.SetOption(t.Context(), b.thread, "mode", "go"))
+	h, _ = b.until(Idle)
+	if len(h.Options) != 2 || h.Options[0].Value != "go" || h.Options[1].Value != "large" {
+		t.Errorf("%+v", h.Options)
+	}
+
+	// All that belongs to a request arrives.
+	b.must(b.m.Ask(b.thread, Request{Text: "tell", Images: []Image{{"aGk=", "image/png"}}, Files: []string{"a.txt", "../x"},
+		About: &About{Page: "/trips", Address: "/trips?x=1", Element: "row 1043", Source: "TripRow.tsx"}}))
+	_, list = b.until(Idle)
+	got := list[len(list)-1].Text
+	for _, want := range []string{"aGk=", "/trips?x=1", "row 1043", "TripRow.tsx", "file://", "a.txt"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is not in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "../x") {
+		t.Error("a file outside went along")
+	}
+}
+
+func TestFilesStayInside(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	out := t.TempDir()
+	b.must(os.WriteFile(filepath.Join(out, "secret"), []byte("SECRET"), 0o600))
+	b.write("a.txt", "x")
+	links := os.Symlink(out, filepath.Join(b.dir, "link")) == nil
+	b.start()
+	try := []string{filepath.Join(out, "secret"), "../" + filepath.Base(out) + "/secret", "a.txt/../../" + filepath.Base(out) + "/secret"}
+	if links {
+		try = append(try, "link/secret")
+	}
+	for _, p := range try {
+		if got := b.ask("read " + p); !strings.HasPrefix(got, "no: ") || strings.Contains(got, "SECRET") {
+			t.Errorf("read %s: %q", p, got)
+		}
+		if got := b.ask("write " + p + " owned"); !strings.HasPrefix(got, "no: ") {
+			t.Errorf("write %s: %q", p, got)
+		}
+	}
+	if got := b.ask("write .git/hooks/pre-commit owned"); !strings.HasPrefix(got, "no: ") {
+		t.Errorf("write into .git: %q", got)
+	}
+	if s, _ := os.ReadFile(filepath.Join(out, "secret")); string(s) != "SECRET" {
+		t.Error("the file outside changed")
+	}
+}
+
+func TestPermission(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	answer := func(kind string) *Tool {
+		t.Helper()
+		_, list := b.until(Asking)
+		e := list[len(list)-1]
+		i := slices.IndexFunc(e.Tool.Choices, func(c Choice) bool { return c.Kind == kind })
+		if i < 0 {
+			t.Fatalf("no %s in %+v", kind, e.Tool)
+		}
+		b.must(b.m.Answer(b.thread, e.ID, e.Tool.Choices[i].ID))
+		return e.Tool
+	}
+	command := "echo x>made"
+	b.must(b.m.Ask(b.thread, Request{Text: "run " + command}))
+	if x := answer("reject_once"); x.Always != command {
+		t.Errorf("always would cover %q", x.Always)
+	}
+	_, list := b.until(Idle)
+	b.is("made", "(none)")
+	if list[1].Tool.Status != "rejected" {
+		t.Errorf("%+v", list[1].Tool)
+	}
+
+	b.must(b.m.Ask(b.thread, Request{Text: "run " + command}))
+	answer("allow_always")
+	b.until(Idle)
+	if _, err := os.Stat(filepath.Join(b.dir, "made")); err != nil {
+		t.Error("an allowed command did not run")
+	}
+	b.ask("run " + command) // does not ask any more
+	// But anything else does, however alike.
+	b.must(b.m.Ask(b.thread, Request{Text: "run " + command + " && echo more"}))
+	x := answer("allow_once")
+	_, list = b.until(Idle)
+	if last := list[len(list)-1]; x.Always == command || last.Tool.Output != "more\n" && last.Tool.Output != "more\r\n" || last.Tool.Status != "completed" {
+		t.Errorf("%+v", last.Tool)
+	}
+
+	b.must(b.m.Ask(b.thread, Request{Text: "choose"}))
+	_, list = b.until(Asking)
+	e := list[len(list)-1]
+	if len(e.Tool.Choices) != 2 || e.Tool.Choices[1].Name != "Right" {
+		t.Errorf("%+v", e.Tool)
+	}
+	b.must(b.m.Answer(b.thread, e.ID, "r"))
+	if _, list = b.until(Idle); list[len(list)-1].Text != "r" {
+		t.Errorf("%+v", list[len(list)-1])
+	}
+}
+
+func TestKeepRejectUndo(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	ctx := t.Context()
+	b.write("a", "1\n2\n3\n4\n5\n")
+	b.write("b", "old")
+	b.write("mine", "mine")
+	b.start()
+	b.ask(`write a ONE\n2\n3\n4\nFIVE\n` + "\nwrite new/file hello\nsneak b agent")
+	if got := b.files(); got != "changed a, changed b, added new/file" {
+		t.Fatal(got)
+	}
+	// Reject one change of two: the other stays. Then undo the turn.
+	list, err := b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(list[0].Hunks) != 2 {
+		t.Fatalf("%+v", list[0])
+	}
+	b.must(b.m.Hunk(ctx, b.thread, "a", list[0].Rev, 0, false))
+	b.is("a", "1\n2\n3\n4\nFIVE\n")
+	if err := b.m.Hunk(ctx, b.thread, "a", list[0].Rev, 0, false); err == nil {
+		t.Error("a change was rejected that the person did not look at")
+	}
+	if got := b.ask("tell"); !strings.Contains(got, "rejected a part of your changes to a.") {
+		t.Errorf("the agent was not told: %s", got)
+	}
+	b.write("mine", "changed by the person")
+	b.ask("write a 9\nwrite b two")
+	left, err := b.m.Undo(ctx, b.thread, 1)
+	if err != nil || left != nil {
+		t.Fatal(left, err)
+	}
+	b.is("a", "1\n2\n3\n4\n5\n")
+	b.is("b", "old")
+	b.is("new/file", "(none)")
+	b.is("mine", "changed by the person")
+	if got := b.files(); got != "" {
+		t.Error(got)
+	}
+	if _, err := b.m.Undo(ctx, b.thread, 1); err == nil {
+		t.Error("undid twice")
+	}
+
+	// Undo only the later request, and keep what the person did since.
+	b.ask("write a A\nwrite b B")
+	_, entries := b.until(Idle)
+	b.ask("write a AA\nwrite b BB\nwrite c C")
+	_, entries2 := b.until(Idle)
+	second := entries2[len(entries)].ID
+	b.write("b", "the person's")
+	left, err = b.m.Undo(ctx, b.thread, second)
+	if err != nil || !reflect.DeepEqual(left, []string{"b"}) {
+		t.Fatal(left, err)
+	}
+	b.is("a", "A")
+	b.is("b", "the person's")
+	b.is("c", "(none)")
+	left, err = b.m.Reject(ctx, b.thread, "")
+	if err != nil || !reflect.DeepEqual(left, []string{"b"}) {
+		t.Fatal(left, err)
+	}
+	b.is("a", "1\n2\n3\n4\n5\n")
+	b.must(b.m.Keep(ctx, b.thread, ""))
+	b.is("b", "the person's")
+	if got := b.files(); got != "" {
+		t.Error(got)
+	}
+}
+
+func TestKeepOnePlace(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	ctx := t.Context()
+	b.write("a", "1\n2\n3\n")
+	b.start()
+	b.ask(`write a ONE\n2\nTHREE\n` + "\nwrite n x")
+	list, err := b.m.Review(ctx, b.thread)
+	b.must(err)
+	b.must(b.m.Hunk(ctx, b.thread, "a", list[0].Rev, 0, true))
+	b.is("a", "ONE\n2\nTHREE\n")
+	b.must(b.m.Hunk(ctx, b.thread, "n", list[1].Rev, 0, false))
+	b.is("n", "(none)")
+	if left, err := b.m.Reject(ctx, b.thread, "a"); err != nil || left != nil {
+		t.Fatal(left, err)
+	}
+	b.is("a", "ONE\n2\n3\n") // what was kept is kept
+}
+
+func TestStopAndQueue(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.write("a", "1")
+	b.start()
+	b.ask("write a first")
+	b.must(b.m.Ask(b.thread, Request{Text: "write a second\nwait"}))
+	b.must(b.m.Ask(b.thread, Request{Text: "say later"}))
+	h, _ := b.until(Working)
+	if !reflect.DeepEqual(h.Queue, []string{"say later"}) {
+		t.Errorf("queue %v", h.Queue)
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if s, _ := os.ReadFile(filepath.Join(b.dir, "a")); string(s) == "second" {
+			break
+		}
+	}
+	b.must(b.m.Stop(b.thread))
+	h, list := b.until(Idle)
+	b.is("a", "second") // stopping takes nothing back, least of all what an earlier request did
+	if list[len(list)-1].Type != "note" || len(h.Queue) != 1 {
+		t.Errorf("%+v %+v", h, list[len(list)-1])
+	}
+	b.must(b.m.Queue(b.thread, 0, true))
+	if _, list := b.until(Idle); list[len(list)-1].Text != "later" {
+		t.Errorf("%+v", list[len(list)-1])
+	}
+}
+
+func TestAnAgentThatDiesOrHangs(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, map[string]string{"FAKE_MEMORY": filepath.Join(t.TempDir(), "memory")})
+	b.start()
+	b.must(b.m.Ask(b.thread, Request{Text: "die"}))
+	h, _ := b.until(Broken)
+	if !strings.Contains(h.Problem, "out of memory") {
+		t.Errorf("%q", h.Problem)
+	}
+	if got := b.ask("say again"); got != "again" {
+		t.Errorf("%q", got)
+	}
+	b.must(b.m.Ask(b.thread, Request{Text: "hang"}))
+	time.Sleep(200 * time.Millisecond)
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+	if got := b.ask("say back"); got != "back" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestThreadsStay(t *testing.T) {
+	t.Parallel()
+	for _, memory := range []bool{true, false} {
+		env := map[string]string{}
+		if memory {
+			env["FAKE_MEMORY"] = filepath.Join(t.TempDir(), "memory")
+		}
+		b := newBench(t, env)
+		b.write("a", "1")
+		b.start()
+		b.ask("write a 2")
+		b.m.Close()
+		b.open()
+		if l := b.m.List(); len(l) != 1 || l[0].Title != "write a 2" {
+			t.Fatalf("%+v", l)
+		}
+		if got := b.files(); got != "changed a" {
+			t.Errorf("files %q", got)
+		}
+		b.ask("say on")
+		_, list := b.until(Idle)
+		forgot := slices.ContainsFunc(list, func(e Entry) bool { return e.Type == "note" })
+		told := slices.ContainsFunc(list, func(e Entry) bool { return strings.Contains(e.Text, "before") })
+		if forgot == memory || told {
+			t.Errorf("memory %v: %+v", memory, list)
+		}
+		if _, err := b.m.Reject(t.Context(), b.thread, "a"); err != nil {
+			t.Fatal(err)
+		}
+		b.is("a", "1")
+		b.must(b.m.Remove(t.Context(), b.thread))
+		b.m.Close()
+		b.open()
+		if l := b.m.List(); len(l) != 0 {
+			t.Errorf("%+v", l)
+		}
+	}
+}
+
+func TestTwoThreadsAtOnce(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.write("a", "1")
+	b.write("b", "1")
+	one := b.start()
+	two := b.start()
+	b.must(b.m.Ask(two, Request{Text: "write b two\nsneak c two\nwait"}))
+	b.must(b.m.Ask(one, Request{Text: "write a one\nwait"}))
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		x, _ := os.ReadFile(filepath.Join(b.dir, "a"))
+		y, _ := os.ReadFile(filepath.Join(b.dir, "c"))
+		if string(x) == "one" && string(y) == "two" {
+			break
+		}
+	}
+	b.must(b.m.Stop(one))
+	b.must(b.m.Stop(two))
+	b.thread = one
+	b.until(Idle)
+	if got := b.files(); got != "changed a" {
+		t.Errorf("one: %q", got)
+	}
+	b.thread = two
+	b.until(Idle)
+	if got := b.files(); got != "changed b, added c" {
+		t.Errorf("two: %q", got)
+	}
+}
+
+func TestSignIn(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, map[string]string{"FAKE_SIGNIN": filepath.Join(t.TempDir(), "in")})
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	if h, _ = b.until(SignIn); len(h.Ways) != 1 {
+		t.Fatalf("%+v", h)
+	}
+	b.must(b.m.Ask(b.thread, Request{Text: "say hello"}))
+	b.must(b.m.SignIn(b.thread, "easy"))
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, list := b.until(Idle)
+		if len(list) == 2 && list[1].Text == "hello" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%+v", list)
+		}
+	}
+}
+
+func TestAgentSettings(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	ctx := t.Context()
+	a := b.opts.Agents
+	c, err := a.Save(ctx, Config{Name: " Second ", Command: os.Args[0], Env: map[string]string{"FAKE_AGENT": "1"}, Secrets: []string{"FAKE_KEY"}}, map[string]string{"FAKE_KEY": "s3cret"})
+	b.must(err)
+	texts, err := b.store.Agents(ctx)
+	b.must(err)
+	if strings.Contains(strings.Join(texts, ""), "s3cret") {
+		t.Error("the secret is in the database")
+	}
+	if name, err := a.Try(ctx, c.ID, t.TempDir()); err != nil || name != "fake 1" {
+		t.Error(name, err)
+	}
+	if d, _ := a.Default(ctx); d != "" {
+		t.Errorf("weft chose %q by itself", d)
+	}
+	b.must(a.SetDefault(ctx, c.ID))
+	if d, _ := a.Default(ctx); d != c.ID {
+		t.Errorf("default %q", d)
+	}
+	c.Name = "Renamed"
+	if c, err = a.Save(ctx, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := a.Secret(c.ID, "FAKE_KEY"); v != "s3cret" {
+		t.Error(v, err)
+	}
+	b.must(a.Remove(ctx, c.ID))
+	if _, err := a.Secret(c.ID, "FAKE_KEY"); err == nil {
+		t.Error("the secret stayed")
+	}
+	for _, bad := range []Config{{Name: "x"}, {Command: "x"}, {Name: "x", Command: "x", Env: map[string]string{"a b": ""}}, {Name: "x", Command: "x", Secrets: []string{"KEY"}}} {
+		if _, err := a.Save(ctx, bad, nil); err == nil {
+			t.Errorf("%+v was saved", bad)
+		}
+	}
+	missing, err := a.Save(ctx, Config{Name: "x", Command: "no-such-agent"}, nil)
+	b.must(err)
+	if _, err := a.Try(ctx, missing.ID, t.TempDir()); err == nil || runtime.GOOS != "windows" && !strings.Contains(err.Error(), "not installed") {
+		t.Error(err)
+	}
+}

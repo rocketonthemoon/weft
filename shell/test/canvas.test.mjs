@@ -104,7 +104,7 @@ test("a link moves to the artboard of its page, and what you did goes along", as
 test("a redirect stays on its artboard and says where it went", async () => {
   await open(`${origin}/moved`);
   await at("/moved", "/second");
-  assert.match(await win.locator(".tab", { hasText: "/moved" }).textContent(), /shows \/second/);
+  await win.locator(".tab", { hasText: "/moved" }).getByText("shows /second").waitFor();
 });
 
 test("a page that leaves the app opens in its own window", async () => {

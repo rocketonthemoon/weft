@@ -207,7 +207,7 @@ func TestSocket(t *testing.T) {
 	}
 	defer func() { _ = c.CloseNow() }()
 	out := ""
-	for !strings.Contains(out, "\nearly") {
+	for strings.Count(out, "early") < 2 { // the command itself, then what it printed
 		_, b, err := c.Read(ctx)
 		if err != nil {
 			t.Fatalf("%v after %q", err, out)

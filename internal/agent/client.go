@@ -1,0 +1,437 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	acp "github.com/coder/acp-go-sdk"
+	"github.com/rocketonthemoon/weft/internal/term"
+)
+
+// client answers what the agent of one thread asks for.
+type client struct {
+	m *Manager
+	t *thread
+}
+
+var _ acp.Client = (*client)(nil)
+
+// inside turns a path of the agent into one inside the project. ok is false for a path outside.
+func (m *Manager) inside(path string) (rel string, ok bool) {
+	if !filepath.IsAbs(path) {
+		return "", false
+	}
+	path = filepath.Clean(path)
+	for _, root := range m.roots {
+		if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
+// name is a path as people read it.
+func (m *Manager) name(path string) string {
+	if rel, ok := m.inside(path); ok {
+		return filepath.ToSlash(rel)
+	}
+	return path
+}
+
+func outside(path string) error {
+	return acp.NewInvalidParams(map[string]string{"error": path + " is outside of the project"})
+}
+
+const maxFile = 16 << 20
+
+func (c *client) ReadTextFile(_ context.Context, r acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
+	var none acp.ReadTextFileResponse
+	rel, ok := c.m.inside(r.Path)
+	if !ok {
+		return none, outside(r.Path)
+	}
+	root, err := os.OpenRoot(c.m.dir) // links that lead outside are refused
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = root.Close() }()
+	if i, err := root.Stat(rel); err == nil && i.Size() > maxFile {
+		return none, acp.NewInvalidParams(map[string]string{"error": "the file is too large"})
+	}
+	b, err := root.ReadFile(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return none, acp.NewRequestError(-32002, "Resource not found: "+r.Path, nil)
+	}
+	if err != nil {
+		return none, err
+	}
+	text := string(b)
+	if r.Line != nil || r.Limit != nil {
+		lines := split(text)
+		from := 0
+		if r.Line != nil {
+			from = int(min(max(*r.Line-1, 0), int64(len(lines))))
+		}
+		to := len(lines)
+		if r.Limit != nil {
+			to = from + int(min(max(*r.Limit, 0), int64(len(lines)-from)))
+		}
+		text = strings.Join(lines[from:to], "")
+	}
+	return acp.ReadTextFileResponse{Content: text}, nil
+}
+
+func (c *client) WriteTextFile(_ context.Context, r acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
+	var none acp.WriteTextFileResponse
+	rel, ok := c.m.inside(r.Path)
+	if !ok || strings.EqualFold(strings.Split(filepath.ToSlash(rel), "/")[0], ".git") {
+		return none, outside(r.Path)
+	}
+	root, err := os.OpenRoot(c.m.dir)
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+		return none, err
+	}
+	c.m.mu.Lock()
+	c.t.touched[filepath.ToSlash(rel)] = true
+	c.m.mu.Unlock()
+	return none, root.WriteFile(rel, []byte(r.Content), 0o644)
+}
+
+func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	no := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}
+	answer := make(chan string, 1)
+	m, t := c.m, c.t
+	m.mu.Lock()
+	if t.stopping || !t.inTurn {
+		m.mu.Unlock()
+		return no, nil
+	}
+	e := t.tool(string(r.ToolCall.ToolCallId))
+	m.patch(t, e, r.ToolCall)
+	rule, words := ruleFor(e.Tool, r.ToolCall)
+	once, never, plainOnes := standard(r.Options)
+	if plainOnes && rule != "" && m.allowed(rule) {
+		m.entryChanged(t, e)
+		m.mu.Unlock()
+		return selected(once), nil
+	}
+	if plainOnes {
+		e.Tool.Choices = []Choice{{ID: once, Name: "Allow", Kind: "allow_once"}}
+		if rule != "" {
+			e.Tool.Always = words
+			e.Tool.Choices = append(e.Tool.Choices, Choice{ID: alwaysID, Name: "Always allow", Kind: "allow_always"})
+		}
+		e.Tool.Choices = append(e.Tool.Choices, Choice{ID: never, Name: "Reject", Kind: "reject_once"})
+	} else { // it asks something of its own
+		for _, o := range r.Options {
+			e.Tool.Choices = append(e.Tool.Choices, Choice{ID: string(o.OptionId), Name: o.Name, Kind: string(o.Kind)})
+		}
+	}
+	t.asked[e.ID] = answer
+	t.head.Status = Asking
+	m.entryChanged(t, e)
+	m.headChanged(t)
+	m.mu.Unlock()
+
+	var id string
+	select {
+	case id = <-answer:
+	case <-ctx.Done():
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(t.asked, e.ID)
+	for _, o := range e.Tool.Choices {
+		if o.ID == id && strings.HasPrefix(o.Kind, "reject") {
+			e.Tool.Status = "rejected"
+		}
+	}
+	e.Tool.Choices, e.Tool.Always = nil, ""
+	if len(t.asked) == 0 && t.head.Status == Asking {
+		t.head.Status = Working
+	}
+	m.entryChanged(t, e)
+	m.headChanged(t)
+	switch id {
+	case "":
+		return no, nil
+	case alwaysID:
+		if err := m.Store.Allow(context.WithoutCancel(ctx), m.Project, rule); err != nil {
+			t.head.Problem = "weft could not remember that: " + err.Error()
+		}
+		id = once
+	}
+	return selected(id), nil
+}
+
+const alwaysID = "weft:always"
+
+func selected(id string) acp.RequestPermissionResponse {
+	return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{
+		Selected: &acp.RequestPermissionOutcomeSelected{Outcome: "selected", OptionId: acp.PermissionOptionId(id)}}}
+}
+
+// standard says whether the agent only asks for yes or no, and which of its answers are that.
+func standard(list []acp.PermissionOption) (once, never string, ok bool) {
+	seen := map[acp.PermissionOptionKind]string{}
+	for _, o := range list {
+		if _, twice := seen[o.Kind]; twice {
+			return "", "", false
+		}
+		seen[o.Kind] = string(o.OptionId)
+	}
+	once, never = seen[acp.PermissionOptionKindAllowOnce], seen[acp.PermissionOptionKindRejectOnce]
+	return once, never, once != "" && never != ""
+}
+
+// Rule is something that agents may always do in this project.
+type Rule struct {
+	Kind    string   `json:"kind"`
+	Command string   `json:"command,omitempty"`
+	Dir     string   `json:"dir,omitempty"`
+	Files   []string `json:"files,omitempty"`
+}
+
+// ruleFor is what "always" covers: this very command, or changes to these files. "" if the agent does not say exactly
+// what it wants to do. Its title is not enough: it can be shortened, so that two commands look the same.
+func ruleFor(x *Tool, u acp.ToolCallUpdate) (rule, words string) {
+	r := Rule{Kind: x.Kind}
+	switch x.Kind {
+	case "execute":
+		raw, _ := u.RawInput.Value()
+		var in struct {
+			Command json.RawMessage `json:"command"`
+			Args    []string        `json:"args"`
+			Cwd     string          `json:"cwd"`
+			Workdir string          `json:"workdir"`
+		}
+		if json.Unmarshal(raw, &in) != nil || len(in.Command) == 0 {
+			return "", ""
+		}
+		var line string
+		var list []string
+		if json.Unmarshal(in.Command, &line) != nil {
+			if json.Unmarshal(in.Command, &list) != nil {
+				return "", ""
+			}
+		} else if len(in.Args) > 0 {
+			list = append([]string{line}, in.Args...)
+		}
+		words = line
+		if list != nil {
+			b, _ := json.Marshal(list) // where one word ends matters
+			line, words = string(b), strings.Join(list, " ")
+		}
+		if strings.TrimSpace(line) == "" {
+			return "", ""
+		}
+		r.Command, r.Dir = line, in.Cwd+in.Workdir
+	case "edit":
+		for _, f := range x.Files {
+			r.Files = append(r.Files, f.Path)
+		}
+		for _, d := range x.Diffs {
+			r.Files = append(r.Files, d.Path)
+		}
+		slices.Sort(r.Files)
+		r.Files = slices.Compact(r.Files)
+		if len(r.Files) == 0 {
+			return "", ""
+		}
+		words = "changes to " + strings.Join(r.Files, ", ")
+	default:
+		return "", ""
+	}
+	b, _ := json.Marshal(r)
+	return string(b), words
+}
+
+func (m *Manager) allowed(rule string) bool {
+	list, err := m.Store.Allowed(context.Background(), m.Project)
+	return err == nil && slices.Contains(list, rule)
+}
+
+func (c *client) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, acp.NewMethodNotFound("elicitation/create")
+}
+
+func (c *client) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
+	return nil
+}
+
+// terminal is a command that an agent runs through weft.
+type terminal struct {
+	mu    sync.Mutex
+	out   []byte
+	limit int
+	cut   bool
+	group *term.Group
+	done  chan struct{}
+	code  int
+	told  func()
+}
+
+func (t *terminal) Write(b []byte) (int, error) {
+	t.mu.Lock()
+	t.out = append(t.out, b...)
+	if len(t.out) > t.limit {
+		t.out = t.out[len(t.out)-t.limit:]
+		for len(t.out) > 0 && !utf8.RuneStart(t.out[0]) {
+			t.out = t.out[1:]
+		}
+		t.out = append([]byte(nil), t.out...)
+		t.cut = true
+	}
+	t.mu.Unlock()
+	t.told()
+	return len(b), nil
+}
+
+func (t *terminal) text() (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.ToValidUTF8(string(t.out), "�"), t.cut
+}
+
+func (t *terminal) end() {
+	select {
+	case <-t.done:
+		return
+	default:
+	}
+	t.group.Ask()
+	select {
+	case <-t.done:
+	case <-time.After(2 * time.Second):
+		t.group.Kill()
+		<-t.done
+	}
+}
+
+func (c *client) CreateTerminal(_ context.Context, r acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) {
+	var none acp.CreateTerminalResponse
+	dir := c.m.dir
+	if r.Cwd != nil && *r.Cwd != "" {
+		rel, ok := c.m.inside(*r.Cwd)
+		if !ok {
+			return none, outside(*r.Cwd)
+		}
+		dir = filepath.Join(c.m.dir, rel)
+	}
+	env := slices.Clone(term.Env())
+	for _, v := range r.Env {
+		env = append(env, v.Name+"="+v.Value)
+	}
+	name, args := r.Command, r.Args
+	if len(args) == 0 && strings.ContainsAny(name, " \t|&;<>$") { // a whole line for the shell
+		if runtime.GOOS == "windows" {
+			name, args = "cmd.exe", []string{"/d", "/c", r.Command}
+		} else {
+			name, args = "/bin/sh", []string{"-c", r.Command}
+		}
+	}
+	bin, err := program(name, env)
+	if err != nil {
+		return none, acp.NewInvalidParams(map[string]string{"error": err.Error()})
+	}
+	x := &terminal{limit: 1 << 20, done: make(chan struct{})}
+	if r.OutputByteLimit != nil && *r.OutputByteLimit > 0 && *r.OutputByteLimit < int64(x.limit) {
+		x.limit = int(*r.OutputByteLimit)
+	}
+	c.m.mu.Lock()
+	c.m.next++
+	id := "t" + strconv.Itoa(c.m.next)
+	c.m.mu.Unlock()
+	x.told = func() { c.m.terminalChanged(c.t, id) }
+	cmd := exec.Command(bin, args...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, env, x, x, time.Second
+	if x.group, err = term.StartGroup(cmd); err != nil {
+		return none, err
+	}
+	c.m.mu.Lock()
+	c.t.terminals[id] = x
+	c.m.mu.Unlock()
+	go func() {
+		_ = cmd.Wait()
+		x.code = cmd.ProcessState.ExitCode()
+		x.group.Kill()
+		x.group.Close()
+		close(x.done)
+		x.told()
+	}()
+	return acp.CreateTerminalResponse{TerminalId: acp.TerminalId(id)}, nil
+}
+
+func (c *client) terminal(id acp.TerminalId) (*terminal, error) {
+	c.m.mu.Lock()
+	defer c.m.mu.Unlock()
+	if t := c.t.terminals[string(id)]; t != nil {
+		return t, nil
+	}
+	return nil, acp.NewInvalidParams(map[string]string{"error": "there is no such terminal"})
+}
+
+func (c *client) TerminalOutput(_ context.Context, r acp.TerminalOutputRequest) (acp.TerminalOutputResponse, error) {
+	t, err := c.terminal(r.TerminalId)
+	if err != nil {
+		return acp.TerminalOutputResponse{}, err
+	}
+	var out acp.TerminalOutputResponse
+	out.Output, out.Truncated = t.text()
+	select {
+	case <-t.done:
+		out.ExitStatus = &acp.TerminalExitStatus{ExitCode: acp.Ptr(int64(max(t.code, 0)))}
+	default:
+	}
+	return out, nil
+}
+
+func (c *client) WaitForTerminalExit(ctx context.Context, r acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) {
+	t, err := c.terminal(r.TerminalId)
+	if err != nil {
+		return acp.WaitForTerminalExitResponse{}, err
+	}
+	select {
+	case <-t.done:
+		return acp.WaitForTerminalExitResponse{ExitCode: acp.Ptr(int64(max(t.code, 0)))}, nil
+	case <-ctx.Done():
+		return acp.WaitForTerminalExitResponse{}, ctx.Err()
+	}
+}
+
+func (c *client) KillTerminal(_ context.Context, r acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
+	t, err := c.terminal(r.TerminalId)
+	if err == nil {
+		t.end()
+	}
+	return acp.KillTerminalResponse{}, err
+}
+
+func (c *client) ReleaseTerminal(_ context.Context, r acp.ReleaseTerminalRequest) (acp.ReleaseTerminalResponse, error) {
+	t, err := c.terminal(r.TerminalId)
+	if err != nil {
+		return acp.ReleaseTerminalResponse{}, err
+	}
+	t.end()
+	c.m.terminalChanged(c.t, string(r.TerminalId)) // its output stays in the thread
+	c.m.mu.Lock()
+	delete(c.t.terminals, string(r.TerminalId))
+	c.m.mu.Unlock()
+	return acp.ReleaseTerminalResponse{}, nil
+}

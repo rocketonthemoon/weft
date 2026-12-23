@@ -1,0 +1,219 @@
+// Package agent talks to coding agents over the Agent Client Protocol: it starts them, keeps the threads of a
+// project, and answers what they ask for. It knows no agent by name; what an agent offers decides what is shown.
+package agent
+
+import (
+	"encoding/json"
+	"slices"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+// Config says how to start an agent. The person added it; a project can't.
+type Config struct {
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+	// Secrets are names of variables whose values are in the system's key store.
+	Secrets []string `json:"secrets"`
+	// Source is the id in the public registry, or "" for an own command.
+	Source  string `json:"source,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+// Status of a thread.
+const (
+	Starting = "starting"
+	Idle     = "idle"
+	Working  = "working"
+	Asking   = "asking" // waits for the person
+	SignIn   = "signin" // the agent wants the person to sign in first
+	Broken   = "broken"
+)
+
+// Entry is one thing in a thread. Type decides which fields are set.
+type Entry struct {
+	ID   int    `json:"id"`
+	Type string `json:"type"` // user, text, thought, tool, plan, note, problem
+
+	Text   string  `json:"text,omitempty"`
+	Images []Image `json:"images,omitempty"`
+	About  *About  `json:"about,omitempty"`
+	Undo   bool    `json:"undo,omitempty"` // this request changed files, and that can be undone
+	V      int     `json:"v"`              // grows with every change
+
+	Tool *Tool      `json:"tool,omitempty"`
+	Plan []PlanItem `json:"plan,omitempty"`
+}
+
+// Image is a picture that goes with a request.
+type Image struct {
+	Data string `json:"data"` // base64
+	Mime string `json:"mime"`
+}
+
+// About says what on the canvas a request is about.
+type About struct {
+	Page    string `json:"page"`              // /trips/[id]
+	Address string `json:"address,omitempty"` // the address it showed
+	Element string `json:"element,omitempty"` // what is there, in words for the agent
+	Source  string `json:"source,omitempty"`  // component or file, if known
+}
+
+// PlanItem is a step that the agent plans.
+type PlanItem struct {
+	Text   string `json:"text"`
+	Status string `json:"status"`
+}
+
+// Tool is something the agent does.
+type Tool struct {
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Title    string   `json:"title"`
+	Status   string   `json:"status"` // pending, in_progress, completed, failed, rejected
+	Files    []Place  `json:"files,omitempty"`
+	Diffs    []Diff   `json:"diffs,omitempty"`
+	Output   string   `json:"output,omitempty"`
+	Terminal string   `json:"-"`
+	Choices  []Choice `json:"choices,omitempty"` // set while the agent waits for an answer
+	Always   string   `json:"always,omitempty"`  // what "always" would cover, in words
+}
+
+// Place is a file, inside the project with /, or as the agent named it.
+type Place struct {
+	Path string `json:"path"`
+	Line int64  `json:"line,omitempty"`
+}
+
+// Choice is an answer that the agent offers.
+type Choice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"` // allow_once, allow_always, reject_once, reject_always
+}
+
+// Option is a setting of a thread that the agent offers, such as its model or mode.
+type Option struct {
+	ID       string        `json:"id"`
+	Name     string        `json:"name"`
+	Category string        `json:"category,omitempty"`
+	Value    string        `json:"value"`
+	Values   []OptionValue `json:"values"`
+	mode     bool
+	yesNo    bool
+}
+
+// OptionValue is one value of an option.
+type OptionValue struct {
+	Value string `json:"value"`
+	Name  string `json:"name"`
+	About string `json:"about,omitempty"`
+}
+
+// Command is a / command of the agent.
+type Command struct {
+	Name  string `json:"name"`
+	About string `json:"about"`
+	Hint  string `json:"hint,omitempty"`
+}
+
+// Way is a way to sign in that the agent offers.
+type Way struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	About string `json:"about,omitempty"`
+	args  []string
+	env   map[string]string
+	term  bool
+}
+
+// File is a changed file that the person has not kept or rejected yet.
+type File struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"` // added, changed, deleted
+	Plus   int    `json:"plus"`
+	Minus  int    `json:"minus"`
+	Binary bool   `json:"binary,omitempty"`
+}
+
+// Review is a changed file with its changes. Rev says which state of the file was shown.
+type Review struct {
+	File
+	Rev   string `json:"rev"`
+	Hunks []Hunk `json:"hunks"`
+}
+
+// Head is a thread without its entries.
+type Head struct {
+	ID       string    `json:"id"`
+	Agent    string    `json:"agent"`
+	Title    string    `json:"title"`
+	Updated  int64     `json:"updated"`
+	Status   string    `json:"status"`
+	Problem  string    `json:"problem,omitempty"`
+	Options  []Option  `json:"options"`
+	Commands []Command `json:"commands"`
+	Ways     []Way     `json:"ways,omitempty"`
+	Images   bool      `json:"images"` // the agent can see pictures
+	Files    []File    `json:"files"`
+	Queue    []string  `json:"queue"`
+	Used     int64     `json:"used,omitempty"` // of the agent's memory
+	Size     int64     `json:"size,omitempty"`
+}
+
+func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Option {
+	out := []Option{}
+	for _, o := range list {
+		switch {
+		case o.Select != nil:
+			s := o.Select
+			x := Option{ID: string(s.Id), Name: s.Name, Value: string(s.CurrentValue)}
+			if s.Category != nil {
+				if b, err := json.Marshal(s.Category); err == nil {
+					_ = json.Unmarshal(b, &x.Category)
+				}
+			}
+			add := func(l []acp.SessionConfigSelectOption) {
+				for _, v := range l {
+					x.Values = append(x.Values, OptionValue{Value: string(v.Value), Name: v.Name, About: deref(v.Description)})
+				}
+			}
+			if s.Options.Ungrouped != nil {
+				add(*s.Options.Ungrouped)
+			}
+			if s.Options.Grouped != nil {
+				for _, g := range *s.Options.Grouped {
+					add(g.Options)
+				}
+			}
+			out = append(out, x)
+		case o.Boolean != nil:
+			b := o.Boolean
+			v := "off"
+			if b.CurrentValue {
+				v = "on"
+			}
+			out = append(out, Option{ID: string(b.Id), Name: b.Name, Value: v, yesNo: true,
+				Values: []OptionValue{{Value: "on", Name: "On"}, {Value: "off", Name: "Off"}}})
+		}
+	}
+	// Agents that offer both mean the same by them.
+	if modes != nil && !slices.ContainsFunc(out, func(o Option) bool { return o.Category == "mode" }) {
+		x := Option{ID: "mode", Name: "Mode", Category: "mode", Value: string(modes.CurrentModeId), mode: true}
+		for _, m := range modes.AvailableModes {
+			x.Values = append(x.Values, OptionValue{Value: string(m.Id), Name: m.Name, About: deref(m.Description)})
+		}
+		out = append([]Option{x}, out...)
+	}
+	return out
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

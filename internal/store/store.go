@@ -34,6 +34,26 @@ var steps = []string{
 		plan TEXT NOT NULL,
 		approved_at INTEGER NOT NULL
 	) STRICT;`,
+	// config is JSON without secrets; those are in the system's key store.
+	`CREATE TABLE agents (
+		id TEXT PRIMARY KEY,
+		config TEXT NOT NULL,
+		added_at INTEGER NOT NULL
+	) STRICT;
+	CREATE TABLE threads (
+		id TEXT PRIMARY KEY,
+		project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+		agent TEXT NOT NULL,
+		title TEXT NOT NULL,
+		updated_at INTEGER NOT NULL,
+		body TEXT NOT NULL
+	) STRICT;
+	CREATE TABLE allowed (
+		project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+		what TEXT NOT NULL,
+		PRIMARY KEY (project_id, what)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX threads_of_project ON threads (project_id, updated_at DESC);`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
@@ -196,6 +216,112 @@ func (s *Store) ApprovedRunPlan(ctx context.Context, project int64) (plan string
 		return "", nil
 	}
 	return plan, err
+}
+
+// Agents lists the agents that the person added, as JSON, the first added first.
+func (s *Store) Agents(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT config FROM agents ORDER BY added_at, id")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var list []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+// SaveAgent adds or changes an agent.
+func (s *Store) SaveAgent(ctx context.Context, id, config string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agents (id, config, added_at) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET config = excluded.config`, id, config, s.now().UnixMilli())
+	return err
+}
+
+// RemoveAgent forgets an agent. Its threads stay readable.
+func (s *Store) RemoveAgent(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM agents WHERE id = ?", id)
+	return err
+}
+
+// Thread is a conversation with an agent. Body is JSON that only package agent reads.
+type Thread struct {
+	ID, Agent, Title string
+	Updated          int64 // Unix milliseconds
+	Body             string
+}
+
+// Threads lists the threads of a project without their bodies, the last used first.
+func (s *Store) Threads(ctx context.Context, project int64) ([]Thread, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, agent, title, updated_at FROM threads WHERE project_id = ? ORDER BY updated_at DESC, id", project)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var list []Thread
+	for rows.Next() {
+		var t Thread
+		if err := rows.Scan(&t.ID, &t.Agent, &t.Title, &t.Updated); err != nil {
+			return nil, err
+		}
+		list = append(list, t)
+	}
+	return list, rows.Err()
+}
+
+// ThreadBody reads the contents of a thread.
+func (s *Store) ThreadBody(ctx context.Context, id string) (body string, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT body FROM threads WHERE id = ?", id).Scan(&body)
+	return body, err
+}
+
+// SaveThread saves a thread of a project.
+func (s *Store) SaveThread(ctx context.Context, project int64, t Thread) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, project_id, agent, title, updated_at, body) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at, body = excluded.body`,
+		t.ID, project, t.Agent, t.Title, t.Updated, t.Body)
+	return err
+}
+
+// RemoveThread deletes a thread.
+func (s *Store) RemoveThread(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM threads WHERE id = ?", id)
+	return err
+}
+
+// Allow remembers that agents may always do this in a project.
+func (s *Store) Allow(ctx context.Context, project int64, what string) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO allowed (project_id, what) VALUES (?, ?) ON CONFLICT DO NOTHING", project, what)
+	return err
+}
+
+// Disallow takes that back.
+func (s *Store) Disallow(ctx context.Context, project int64, what string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM allowed WHERE project_id = ? AND what = ?", project, what)
+	return err
+}
+
+// Allowed lists what agents may always do in a project.
+func (s *Store) Allowed(ctx context.Context, project int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT what FROM allowed WHERE project_id = ? ORDER BY what", project)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	list := []string{}
+	for rows.Next() {
+		var w string
+		if err := rows.Scan(&w); err != nil {
+			return nil, err
+		}
+		list = append(list, w)
+	}
+	return list, rows.Err()
 }
 
 // SetSetting saves a choice. Never a secret.

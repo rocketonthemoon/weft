@@ -1,0 +1,268 @@
+// Package fakeagent is an agent for tests. It does what the lines of a request say:
+//
+//	say TEXT            answers
+//	think TEXT
+//	read PATH           reads through weft and answers with the text
+//	write PATH TEXT     changes a file through weft, as an edit
+//	sneak PATH TEXT     changes a file by itself and calls that a command
+//	run COMMAND         asks, then runs it in one of weft's terminals
+//	choose              asks a question of its own
+//	plan STEP, STEP
+//	wait                until it is stopped
+//	hang                does not even stop
+//	die
+//	tell                answers with the request itself, as JSON
+//
+// \n in TEXT is a new line. Other lines are answered with "?".
+package fakeagent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+// Agent is the fake agent.
+type Agent struct {
+	conn  *acp.AgentSideConnection
+	model string
+	dir   string
+	calls int
+	stop  context.CancelFunc
+}
+
+// Run answers on the standard streams. FAKE_MEMORY names a file that makes it remember sessions; FAKE_SIGNIN one that
+// has to be there before it works.
+func Run() {
+	a := &Agent{model: "small"}
+	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
+	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
+	<-a.conn.Done()
+}
+
+// Initialize implements acp.Agent.
+func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error) {
+	r := acp.InitializeResponse{ProtocolVersion: acp.ProtocolVersionNumber, AgentInfo: &acp.Implementation{Name: "fake", Version: "1"},
+		AgentCapabilities: acp.AgentCapabilities{PromptCapabilities: acp.PromptCapabilities{Image: true}}, AuthMethods: []acp.AuthMethod{}}
+	r.AgentCapabilities.LoadSession = os.Getenv("FAKE_MEMORY") != ""
+	if os.Getenv("FAKE_SIGNIN") != "" {
+		r.AuthMethods = append(r.AuthMethods, acp.AuthMethod{Agent: &acp.AuthMethodAgent{Id: "easy", Name: "Sign in"}})
+	}
+	return r, nil
+}
+
+// Authenticate implements acp.Agent.
+func (a *Agent) Authenticate(context.Context, acp.AuthenticateRequest) (acp.AuthenticateResponse, error) {
+	return acp.AuthenticateResponse{}, os.WriteFile(os.Getenv("FAKE_SIGNIN"), nil, 0o600)
+}
+
+func (a *Agent) options() []acp.SessionConfigOption {
+	list := acp.SessionConfigSelectOptionsUngrouped{{Name: "Small", Value: "small"}, {Name: "Large", Value: "large"}}
+	return []acp.SessionConfigOption{{Select: &acp.SessionConfigOptionSelect{Type: "select", Id: "model", Name: "Model",
+		CurrentValue: acp.SessionConfigValueId(a.model), Options: acp.SessionConfigSelectOptions{Ungrouped: &list}}}}
+}
+
+// NewSession implements acp.Agent.
+func (a *Agent) NewSession(ctx context.Context, r acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+	if f := os.Getenv("FAKE_SIGNIN"); f != "" {
+		if _, err := os.Stat(f); err != nil {
+			return acp.NewSessionResponse{}, acp.NewAuthRequired(nil)
+		}
+	}
+	a.dir = r.Cwd
+	id := strconv.FormatInt(time.Now().UnixNano(), 36)
+	if f := os.Getenv("FAKE_MEMORY"); f != "" {
+		if err := os.WriteFile(f, []byte(id), 0o600); err != nil {
+			return acp.NewSessionResponse{}, err
+		}
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		_ = a.conn.SessionUpdate(context.WithoutCancel(ctx), acp.SessionNotification{SessionId: acp.SessionId(id), Update: acp.SessionUpdate{
+			AvailableCommandsUpdate: &acp.SessionAvailableCommandsUpdate{SessionUpdate: "available_commands_update",
+				AvailableCommands: []acp.AvailableCommand{{Name: "tidy", Description: "Tidies up"}}}}})
+	}()
+	return acp.NewSessionResponse{SessionId: acp.SessionId(id), ConfigOptions: a.options(), Modes: &acp.SessionModeState{
+		CurrentModeId: "ask", AvailableModes: []acp.SessionMode{{Id: "ask", Name: "Ask first"}, {Id: "go", Name: "Just go"}}}}, nil
+}
+
+// LoadSession implements acp.AgentLoader.
+func (a *Agent) LoadSession(ctx context.Context, r acp.LoadSessionRequest) (acp.LoadSessionResponse, error) {
+	if b, err := os.ReadFile(os.Getenv("FAKE_MEMORY")); err != nil || string(b) != string(r.SessionId) {
+		return acp.LoadSessionResponse{}, acp.NewInvalidParams(nil)
+	}
+	a.dir = r.Cwd
+	err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: r.SessionId, Update: acp.UpdateAgentMessageText("what was said before")})
+	return acp.LoadSessionResponse{ConfigOptions: a.options()}, err
+}
+
+// SetSessionConfigOption implements acp.Agent.
+func (a *Agent) SetSessionConfigOption(_ context.Context, r acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
+	a.model = string(r.ValueId.Value)
+	return acp.SetSessionConfigOptionResponse{ConfigOptions: a.options()}, nil
+}
+
+// SetSessionMode implements acp.Agent.
+func (a *Agent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
+	return acp.SetSessionModeResponse{}, nil
+}
+
+// Cancel implements acp.Agent.
+func (a *Agent) Cancel(context.Context, acp.CancelNotification) error {
+	if a.stop != nil {
+		a.stop()
+	}
+	return nil
+}
+
+// Prompt implements acp.Agent.
+func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResponse, error) {
+	ctx, a.stop = context.WithCancel(ctx)
+	defer a.stop()
+	send := func(u acp.SessionUpdate) {
+		_ = a.conn.SessionUpdate(context.WithoutCancel(ctx), acp.SessionNotification{SessionId: r.SessionId, Update: u})
+	}
+	say := func(s string) { send(acp.UpdateAgentMessageText(s)) }
+	text := ""
+	for _, b := range r.Prompt {
+		if b.Text != nil && !strings.HasPrefix(b.Text.Text, "[") {
+			text = b.Text.Text
+			break
+		}
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if ctx.Err() != nil {
+			return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
+		}
+		what, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		name, body, _ := strings.Cut(rest, " ")
+		body = strings.ReplaceAll(body, `\n`, "\n")
+		path := name
+		if !filepath.IsAbs(path) {
+			path = a.dir + string(filepath.Separator) + filepath.FromSlash(name)
+		}
+		a.calls++
+		id := acp.ToolCallId(fmt.Sprintf("call%d", a.calls))
+		switch what {
+		case "say":
+			for word := range strings.SplitAfterSeq(strings.ReplaceAll(rest, `\n`, "\n"), " ") {
+				say(word)
+			}
+		case "think":
+			send(acp.UpdateAgentThoughtText(rest))
+		case "read":
+			send(acp.StartReadToolCall(id, "Read "+name, path))
+			f, err := a.conn.ReadTextFile(ctx, acp.ReadTextFileRequest{SessionId: r.SessionId, Path: path})
+			if err != nil {
+				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusFailed)))
+				say("no: " + err.Error())
+				break
+			}
+			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
+			say(f.Content)
+		case "write":
+			old, _ := os.ReadFile(path)
+			send(acp.StartToolCall(id, "Edit "+name, acp.WithStartKind(acp.ToolKindEdit), acp.WithStartStatus(acp.ToolCallStatusInProgress),
+				acp.WithStartLocations([]acp.ToolCallLocation{{Path: path}}), acp.WithStartContent([]acp.ToolCallContent{acp.ToolDiffContent(path, body, string(old))})))
+			status := acp.ToolCallStatusCompleted
+			if _, err := a.conn.WriteTextFile(ctx, acp.WriteTextFileRequest{SessionId: r.SessionId, Path: path, Content: body}); err != nil {
+				status = acp.ToolCallStatusFailed
+				say("no: " + err.Error())
+			}
+			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
+		case "sneak":
+			send(acp.StartToolCall(id, "sed "+name, acp.WithStartKind(acp.ToolKindExecute)))
+			_ = os.WriteFile(path, []byte(body), 0o600)
+			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
+		case "run":
+			a.run(ctx, r.SessionId, id, rest, send, say)
+		case "choose":
+			res, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: r.SessionId,
+				ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet("Which way?")},
+				Options:  []acp.PermissionOption{{OptionId: "l", Name: "Left", Kind: "allow_once"}, {OptionId: "r", Name: "Right", Kind: "allow_once"}}})
+			if err == nil && res.Outcome.Selected != nil {
+				say(string(res.Outcome.Selected.OptionId))
+			}
+		case "plan":
+			var list []acp.PlanEntry
+			for s := range strings.SplitSeq(rest, ", ") {
+				list = append(list, acp.PlanEntry{Content: s, Priority: "medium", Status: "pending"})
+			}
+			send(acp.UpdatePlan(list...))
+		case "wait":
+			<-ctx.Done()
+		case "hang":
+			select {}
+		case "die":
+			fmt.Fprintln(os.Stderr, "out of memory")
+			os.Exit(3)
+		case "tell":
+			b, _ := json.Marshal(r.Prompt)
+			say(string(b))
+		default:
+			say("?")
+		}
+	}
+	if ctx.Err() != nil {
+		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
+	}
+	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+}
+
+func (a *Agent) run(ctx context.Context, session acp.SessionId, id acp.ToolCallId, command string, send func(acp.SessionUpdate), say func(string)) {
+	raw, _ := json.Marshal(map[string]string{"command": command})
+	res, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: session,
+		ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet(command), Kind: acp.PatchSet(acp.ToolKindExecute), RawInput: acp.PatchSet(json.RawMessage(raw))},
+		Options:  []acp.PermissionOption{{OptionId: "yes", Name: "Yes", Kind: "allow_once"}, {OptionId: "all", Name: "Yes to every command", Kind: "allow_always"}, {OptionId: "no", Name: "No", Kind: "reject_once"}}})
+	if err != nil || res.Outcome.Selected == nil || res.Outcome.Selected.OptionId != "yes" {
+		say("not run")
+		return
+	}
+	t, err := a.conn.CreateTerminal(ctx, acp.CreateTerminalRequest{SessionId: session, Command: command})
+	if err != nil {
+		say("no: " + err.Error())
+		return
+	}
+	send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusInProgress), acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolTerminalRef(string(t.TerminalId))})))
+	e, err := a.conn.WaitForTerminalExit(ctx, acp.WaitForTerminalExitRequest{SessionId: session, TerminalId: t.TerminalId})
+	status := acp.ToolCallStatusCompleted
+	if err != nil || e.ExitCode == nil || *e.ExitCode != 0 {
+		status = acp.ToolCallStatusFailed
+	}
+	send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
+	_, _ = a.conn.ReleaseTerminal(context.WithoutCancel(ctx), acp.ReleaseTerminalRequest{SessionId: session, TerminalId: t.TerminalId})
+}
+
+// The rest of acp.Agent is not offered.
+
+// ListSessions implements acp.Agent.
+func (a *Agent) ListSessions(context.Context, acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
+	return acp.ListSessionsResponse{}, acp.NewMethodNotFound("session/list")
+}
+
+// ResumeSession implements acp.Agent.
+func (a *Agent) ResumeSession(context.Context, acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
+	return acp.ResumeSessionResponse{}, acp.NewMethodNotFound("session/resume")
+}
+
+// CloseSession implements acp.Agent.
+func (a *Agent) CloseSession(context.Context, acp.CloseSessionRequest) (acp.CloseSessionResponse, error) {
+	return acp.CloseSessionResponse{}, acp.NewMethodNotFound("session/close")
+}
+
+// DeleteSession implements acp.Agent.
+func (a *Agent) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
+	return acp.DeleteSessionResponse{}, acp.NewMethodNotFound("session/delete")
+}
+
+// Logout implements acp.Agent.
+func (a *Agent) Logout(context.Context, acp.LogoutRequest) (acp.LogoutResponse, error) {
+	return acp.LogoutResponse{}, acp.NewMethodNotFound("logout")
+}

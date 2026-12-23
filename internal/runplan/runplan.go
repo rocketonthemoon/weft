@@ -97,8 +97,7 @@ func Detect(dir string) (Plan, error) {
 type detector struct {
 	fsys    fs.FS
 	found   []Process
-	ranGo   map[string]bool // commands of a Makefile that run Go
-	jsRoots []string        // folders whose package.json already runs the packages below
+	jsRoots []string // folders whose package.json already runs the packages below
 }
 
 func (d *detector) read(p ...string) string {
