@@ -28,6 +28,7 @@ import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
 import { activateTab, agentOpenedProject, closeDesignSystemTab, closeTab, cycleTab, ensureTab, goHome, initShown, moveTab, newProjectTab, openDesignSystemTab, pruneTabs, renameProject, savedShown, shownId, tabsModel } from "./tabs.ts";
 import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, refreshDesignDocsCount, renderDashActivity, renderDashboard, revertSession, setDashTab } from "./dashboard.ts";
 import { closeDashModal, confirmAction } from "./modals.ts";
+import { openSampleProject } from "./sample.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentDraftDot, commentPins, commentRows, commentThread, focusAgentNode, followAgentTick, followedAgentId, toggleFollow, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
 import {
@@ -763,6 +764,7 @@ export function weftBridge() {
     inspectorFocusout: () => inspectorFocusout(),
     inspectorAction: (button: HTMLElement) => inspectorAction(button),
     openProject: (id: string) => activateTab(id),
+    openSampleProject: () => openSampleProject(),
     openTempProject: (id: string) => activateTab(id, { temp: true }),
     openDashMenu: (pid: string, btn: HTMLElement) => openDashMenu(pid, btn),
     dashMenuAction: (act: string) => dashMenuAction(act),

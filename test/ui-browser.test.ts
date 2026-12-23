@@ -1292,6 +1292,7 @@ test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_
   assert.equal(await cdp.evalJs(`document.querySelectorAll("#dash-content [data-dash-menu]").length`), 0);
   assert.ok(await cdp.evalJs(`Boolean(document.getElementById("dash-grid-new")) && !document.getElementById("dash-clear")`));
   assert.equal(await cdp.evalJs(`document.getElementById("dash-recent-h").hidden`), true, "no empty Recent heading");
+  assert.deepEqual(await cdp.evalJs(`[...document.querySelectorAll("#dash-content .dash-start strong")].map((e) => e.textContent)`), ["Connect your agent", "Start blank", "Open a sample"]);
 
   // Toast: text is escaped, the action runs its callback and hides the toast.
   await cdp.evalJs(`toast("<b>Saved</b>", { agent: true, action: "Undo", onAction: () => { window.__acted = true; } })`);
@@ -1346,6 +1347,11 @@ test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_
   const back = await cdp.evalJs(`document.querySelector(".dash-card:not(.active)").dataset.pid`);
   await cdp.evalJs(`document.querySelector('.dash-card[data-pid="${back}"] .dash-thumb').click()`);
   await waitFor(`S?.id === ${JSON.stringify(back)} && document.getElementById("dashboard").hidden`, "opened from a thumbnail");
+
+  // The first-run sample: a new project with two screens that use its own tokens.
+  await cdp.evalJs(`weft.openSampleProject()`);
+  await waitFor(`document.getElementById("project-name").textContent === "Sample: Harbor ferries" && document.querySelectorAll("#world .card").length + document.querySelectorAll("#world .wc-card").length >= 5`, "sample screens on the canvas");
+  assert.deepEqual(await cdp.evalJs(`S.nodes[S.rootId].children.map((id) => S.nodes[id].name)`), ["Departures", "Ticket"]);
 });
 
 test("browser: get_computed_styles is measured in the open editor tab, matching headless Chrome", { timeout: 180_000 }, async (t) => {
