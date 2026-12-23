@@ -13,6 +13,7 @@
   let { m }: { m: SingleModel } = $props();
   const h = weft.h;
   const root = $derived(m.page);
+  // "#eef2f6" is the stored marker for the default canvas, which is drawn as --stage (#141417), not as that colour.
   const bg = $derived((root.styles.backgroundColor || "#eef2f6").toLowerCase());
   const surfaces = [["#eef2f6", "Default"], ["#ffffff", "White"], ["#282828", "Dark"]];
   const fontMeta = (f: FontEntry) => (f.source === "upload"
@@ -52,7 +53,7 @@
 
 <Section key="page" title="Page" collapsible={false}>
   <div class="surface-row">
-    <div class="surface-fld"><ColorFld key="backgroundColor" value={root.styles.backgroundColor} placeholder="#141417" attr="data-page" fallback="#eef2f6" /></div>
+    <div class="surface-fld"><ColorFld key="backgroundColor" value={bg === "#eef2f6" ? "" : root.styles.backgroundColor} placeholder="#141417" attr="data-page" fallback="#141417" /></div>
     {#each surfaces as [c, label] (c)}
       <button type="button" class="surface-sw" class:on={bg === c || (c === "#eef2f6" && !root.styles.backgroundColor)} style="background:{c === '#eef2f6' ? 'var(--stage)' : c}" data-action="page-bg" data-bg={c} title="{label} canvas" aria-label="{label} canvas"></button>
     {/each}
