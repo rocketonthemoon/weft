@@ -198,6 +198,11 @@ var (
 	address = regexp.MustCompile(`https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[a-z0-9.-]+\.localhost)(:\d{2,5})?(/[^\s"'<>),]*)?`)
 )
 
+// Plain is output without colours and the like.
+func Plain(output []byte) string {
+	return strings.ReplaceAll(escapes.ReplaceAllString(string(output), ""), "\r\n", "\n")
+}
+
 // Address finds the first address of a local server in output. Colours in the middle of it don't matter.
 func Address(output []byte) string {
 	return strings.TrimRight(address.FindString(escapes.ReplaceAllString(string(output), "")), ".")

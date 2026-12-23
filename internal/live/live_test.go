@@ -24,7 +24,7 @@ func server(t *testing.T) (*Server, *[]string) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	apps := &[]string{}
-	s, err := New(Config{Origin: origin, Secret: secret, Store: st,
+	s, err := New(Config{Origin: origin, Secret: secret, Store: st, State: t.TempDir(),
 		UI:         fstest.MapFS{"live.html": {Data: []byte("weft")}, "a.js": {Data: []byte("1")}},
 		AppChanged: func(o string) { *apps = append(*apps, o) }})
 	if err != nil {

@@ -11,12 +11,13 @@ import (
 
 // message goes over the socket, in both directions.
 type message struct {
-	Type  string `json:"type"` // to the window: state, output, clear. From it: input, size
-	ID    string `json:"id,omitempty"`
-	Data  []byte `json:"data,omitempty"`
-	State *State `json:"state,omitempty"`
-	Cols  int    `json:"cols,omitempty"`
-	Rows  int    `json:"rows,omitempty"`
+	Type  string          `json:"type"` // to the window: state, output, clear, threads, thread, entries. From it: input, size
+	ID    string          `json:"id,omitempty"`
+	Data  []byte          `json:"data,omitempty"`
+	State *State          `json:"state,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
+	Cols  int             `json:"cols,omitempty"`
+	Rows  int             `json:"rows,omitempty"`
 }
 
 // window is an open interface. If it can't keep up it is closed; it connects again and gets everything anew.

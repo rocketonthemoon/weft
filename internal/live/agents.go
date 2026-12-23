@@ -1,0 +1,323 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"io/fs"
+	"os"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/term"
+)
+
+const maxAsk = 40 << 20 // a request with pictures
+
+func (s *Server) agentRoutes() {
+	s.handle("GET /live/agents", func(r *http.Request) (any, error) { return s.agentList(r.Context()) })
+	s.handle("GET /live/agents/registry", func(r *http.Request) (any, error) { return s.registry.Offers(r.Context()) })
+	route(s, "/live/agents/save", func(ctx context.Context, in struct {
+		Agent  agent.Config      `json:"agent"`
+		Values map[string]string `json:"values"`
+	}) (any, error) {
+		if _, err := s.agents.Save(ctx, in.Agent, in.Values); err != nil {
+			return nil, err
+		}
+		return s.agentList(ctx)
+	})
+	route(s, "/live/agents/install", func(ctx context.Context, in struct{ Source, ID string }) (any, error) {
+		if _, err := s.registry.Install(ctx, in.Source, in.ID); err != nil {
+			return nil, err
+		}
+		return s.agentList(ctx)
+	})
+	route(s, "/live/agents/remove", func(ctx context.Context, in struct{ ID string }) (any, error) {
+		if err := s.agents.Remove(ctx, in.ID); err != nil {
+			return nil, err
+		}
+		return s.agentList(ctx)
+	})
+	route(s, "/live/agents/default", func(ctx context.Context, in struct{ ID string }) (any, error) {
+		if err := s.agents.SetDefault(ctx, in.ID); err != nil {
+			return nil, err
+		}
+		return s.agentList(ctx)
+	})
+	route(s, "/live/agents/try", func(ctx context.Context, in struct{ ID string }) (any, error) {
+		dir, err := os.MkdirTemp("", "weft-try-")
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		name, err := s.agents.Try(ctx, in.ID, dir)
+		return map[string]string{"name": name}, err
+	})
+
+	type thread struct {
+		Thread string `json:"thread"`
+	}
+	done := map[string]bool{"ok": true}
+	s.handle("GET /live/threads", s.withThreads(func(_ *http.Request, m *agent.Manager) (any, error) { return m.List(), nil }))
+	s.handle("GET /live/thread", s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
+		h, list, err := m.Read(r.Context(), r.URL.Query().Get("id"))
+		return map[string]any{"thread": h, "entries": list}, err
+	}))
+	s.handle("GET /live/review", s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
+		return m.Review(r.Context(), r.URL.Query().Get("id"))
+	}))
+	s.handle("GET /live/allowed", s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
+		return s.cfg.Store.Allowed(r.Context(), m.Project)
+	}))
+	threads(s, "/live/disallow", func(ctx context.Context, m *agent.Manager, in struct{ Rule string }) (any, error) {
+		return done, s.cfg.Store.Disallow(ctx, m.Project, in.Rule)
+	})
+	threads(s, "/live/threads/new", func(_ context.Context, m *agent.Manager, in struct{ Agent string }) (any, error) {
+		return m.New(in.Agent)
+	})
+	threads(s, "/live/threads/ask", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		agent.Request
+	}) (any, error) {
+		return done, m.Ask(in.Thread, in.Request)
+	})
+	threads(s, "/live/threads/stop", func(_ context.Context, m *agent.Manager, in thread) (any, error) { return done, m.Stop(in.Thread) })
+	threads(s, "/live/threads/remove", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
+		return done, m.Remove(ctx, in.Thread)
+	})
+	threads(s, "/live/threads/answer", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		Entry  int
+		Choice string
+	}) (any, error) {
+		return done, m.Answer(in.Thread, in.Entry, in.Choice)
+	})
+	threads(s, "/live/threads/option", func(ctx context.Context, m *agent.Manager, in struct {
+		thread
+		Option, Value string
+	}) (any, error) {
+		return done, m.SetOption(ctx, in.Thread, in.Option, in.Value)
+	})
+	threads(s, "/live/threads/queue", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		At   int
+		Send bool
+	}) (any, error) {
+		return done, m.Queue(in.Thread, in.At, in.Send)
+	})
+	threads(s, "/live/threads/signin", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		Way string
+	}) (any, error) {
+		return done, m.SignIn(in.Thread, in.Way)
+	})
+	threads(s, "/live/threads/keep", func(ctx context.Context, m *agent.Manager, in struct {
+		thread
+		Path string
+	}) (any, error) {
+		return done, m.Keep(ctx, in.Thread, in.Path)
+	})
+	threads(s, "/live/threads/reject", func(ctx context.Context, m *agent.Manager, in struct {
+		thread
+		Path string
+	}) (any, error) {
+		return left(m.Reject(ctx, in.Thread, in.Path))
+	})
+	threads(s, "/live/threads/undo", func(ctx context.Context, m *agent.Manager, in struct {
+		thread
+		Entry int
+	}) (any, error) {
+		return left(m.Undo(ctx, in.Thread, in.Entry))
+	})
+	threads(s, "/live/threads/hunk", func(ctx context.Context, m *agent.Manager, in struct {
+		thread
+		Path, Rev string
+		At        int
+		Keep      bool
+	}) (any, error) {
+		if err := m.Hunk(ctx, in.Thread, in.Path, in.Rev, in.At, in.Keep); err != nil {
+			return nil, err
+		}
+		return m.Review(ctx, in.Thread)
+	})
+	s.handle("GET /live/files", s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
+		return findFiles(r.Context(), m.Dir, r.URL.Query().Get("q")), nil
+	}))
+	s.handle("GET /live/output", s.lastOutput)
+}
+
+func left(files []string, err error) (any, error) {
+	if files == nil {
+		files = []string{}
+	}
+	return map[string]any{"left": files}, err
+}
+
+func route[T any](s *Server, path string, fn func(context.Context, T) (any, error)) {
+	s.handle("POST "+path, func(r *http.Request) (any, error) {
+		var in T
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		return fn(r.Context(), in)
+	})
+}
+
+func threads[T any](s *Server, path string, fn func(context.Context, *agent.Manager, T) (any, error)) {
+	s.handle("POST "+path, s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
+		var in T
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		return fn(r.Context(), m, in)
+	}))
+}
+
+// withThreads answers a request about the open project's threads. The window names the project it means, so that a
+// late click never reaches another one.
+func (s *Server) withThreads(fn func(*http.Request, *agent.Manager) (any, error)) func(*http.Request) (any, error) {
+	return func(r *http.Request) (any, error) {
+		s.mu.Lock()
+		ss := s.session
+		s.mu.Unlock()
+		if ss == nil || strconv.FormatInt(ss.project.ID, 10) != r.URL.Query().Get("project") {
+			return nil, httpError{http.StatusConflict, "Another project is open now."}
+		}
+		return fn(r, ss.threads)
+	}
+}
+
+func (s *Server) agentList(ctx context.Context) (any, error) {
+	list, err := s.agents.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	first, err := s.agents.Default(ctx)
+	return map[string]any{"agents": list, "default": first}, err
+}
+
+// tell passes on what happens in the threads of a project.
+func (s *Server) tell(kind string, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.send(message{Type: kind, Value: b})
+}
+
+// showTerminal runs a command of an agent where the person can type into it.
+func (s *Server) showTerminal(ss *session) func(name, command string, args, env []string, done func(int)) error {
+	return func(name, command string, args, env []string, done func(int)) error {
+		line := quote(command)
+		for _, a := range args {
+			line += " " + quote(a)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.session != ss {
+			return agent.Refused("Another project is open now.")
+		}
+		p := &proc{Status: running, extra: true}
+		p.ID, p.Name, p.Command = "x"+strconv.FormatInt(time.Now().UnixNano(), 36), name, line
+		p.past = []byte("\x1b[1m$ " + line + "\x1b[0m\r\n")
+		t, err := term.Start(line, ss.project.Folder, env, term.Events{
+			Output: func(b []byte) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.output(p, b)
+			},
+			Exit: func(code int) {
+				s.mu.Lock()
+				p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
+				if code == 0 {
+					ss.procs = slices.DeleteFunc(ss.procs, func(x *proc) bool { return x == p })
+				}
+				s.changed()
+				s.mu.Unlock()
+				go done(code)
+			},
+		})
+		if err != nil {
+			return err
+		}
+		p.term, p.halt = t, t.Stop
+		ss.procs = append(slices.DeleteFunc(ss.procs, func(x *proc) bool { return x.extra && x.Status == ended }), p)
+		s.changed()
+		return nil
+	}
+}
+
+func quote(s string) string {
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@=+,\\", r)) || r == '\\' && runtime.GOOS != "windows"
+	}) {
+		return s
+	}
+	if runtime.GOOS == "windows" {
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// lastOutput is the end of what a process printed, for a request to an agent.
+func (s *Server) lastOutput(r *http.Request) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session != nil {
+		for _, p := range s.session.procs {
+			if p.ID == r.URL.Query().Get("id") {
+				b := p.past[max(0, len(p.past)-6<<10):]
+				return map[string]string{"text": strings.ToValidUTF8(term.Plain(b), "")}, nil
+			}
+		}
+	}
+	return nil, httpError{http.StatusNotFound, "That does not run any more."}
+}
+
+// findFiles looks for files of the project by parts of their path, the shortest first.
+func findFiles(ctx context.Context, dir, q string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var all []string
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	cmd.Dir = dir
+	if out, err := cmd.Output(); err == nil {
+		all = strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	} else {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || ctx.Err() != nil || len(all) > 50_000 {
+				return fs.SkipAll
+			}
+			if d.IsDir() && p != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
+				return fs.SkipDir
+			}
+			if rel, err := filepath.Rel(dir, p); err == nil && d.Type().IsRegular() {
+				all = append(all, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+	}
+	words := strings.Fields(strings.ToLower(q))
+	all = slices.DeleteFunc(all, func(f string) bool {
+		f2 := strings.ToLower(f)
+		return f == "" || slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(f2, w) })
+	})
+	score := func(f string) int {
+		n := len(f)
+		if len(words) > 0 && strings.Contains(strings.ToLower(f[strings.LastIndex(f, "/")+1:]), words[len(words)-1]) {
+			n -= 1000 // in the name itself
+		}
+		return n
+	}
+	slices.SortStableFunc(all, func(a, b string) int { return score(a) - score(b) })
+	return append([]string{}, all[:min(len(all), 30)]...)
+}

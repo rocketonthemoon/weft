@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/rocketonthemoon/weft/internal/agent/fakeagent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/zalando/go-keyring"
 )
 
 // TestMain is also the app that the tests run.
@@ -29,6 +31,11 @@ func TestMain(m *testing.M) {
 		_ = http.Serve(ln, http.NotFoundHandler())
 		return
 	}
+	if os.Getenv("FAKE_AGENT") != "" {
+		fakeagent.Run()
+		return
+	}
+	keyring.MockInit()
 	os.Exit(m.Run())
 }
 
@@ -181,7 +188,7 @@ func TestSocket(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	ts := httptest.NewUnstartedServer(nil)
 	base := "http://" + ts.Listener.Addr().String()
-	s, err := New(Config{Origin: base, Secret: secret, Store: st, UI: os.DirFS(".")})
+	s, err := New(Config{Origin: base, Secret: secret, Store: st, State: t.TempDir(), UI: os.DirFS(".")})
 	if err != nil {
 		t.Fatal(err)
 	}

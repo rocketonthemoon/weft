@@ -14,9 +14,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -30,6 +33,7 @@ type Config struct {
 	Origin string // weft's own origin, such as http://localhost:41234
 	Secret string
 	Store  *store.Store
+	State  string // folder for what does not belong into the store
 	UI     fs.FS
 	// AppChanged is told the origin of the project's app, or "" for none. The shell lets only that one in.
 	AppChanged func(origin string)
@@ -45,6 +49,9 @@ type Server struct {
 	session *session
 	rev     int
 	windows map[*window]struct{}
+
+	agents   *agent.Agents
+	registry *agent.Registry
 
 	opening sync.Mutex // one project opens, runs or stops at a time
 }
@@ -68,6 +75,9 @@ func New(cfg Config) (*Server, error) {
 	s.handle("POST /live/run", s.run)
 	s.handle("POST /live/restart", s.restart)
 	s.handle("POST /live/stop", s.stop)
+	s.agents = &agent.Agents{Store: cfg.Store}
+	s.registry = &agent.Registry{URL: agent.RegistryURL, Dir: filepath.Join(cfg.State, "agents"), Agents: s.agents, Client: &http.Client{Timeout: 10 * time.Minute}}
+	s.agentRoutes()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }
@@ -87,7 +97,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	limit := int64(maxBody)
+	if r.URL.Path == "/live/threads/ask" {
+		limit = maxAsk
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -121,8 +135,11 @@ func (s *Server) handle(pattern string, fn func(r *http.Request) (any, error)) {
 		status := http.StatusOK
 		if err != nil {
 			var he httpError
+			var no agent.Refused
 			if errors.As(err, &he) {
 				status = he.status
+			} else if errors.As(err, &no) {
+				status, he.message = http.StatusConflict, string(no)
 			} else {
 				log.Printf("[weft] %s: %v", pattern, err)
 				status, he.message = http.StatusInternalServerError, "Something went wrong in weft. The log has the details."

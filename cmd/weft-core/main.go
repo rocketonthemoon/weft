@@ -74,7 +74,7 @@ func run(uiDir, stateDir string, stdin io.Reader, stdout io.Writer) error {
 	// The name matters: see live.AppOrigin.
 	origin := "http://localhost:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	say := json.NewEncoder(stdout)
-	handler, err := live.New(live.Config{Origin: origin, Secret: hello.Secret, Store: st, UI: os.DirFS(uiDir),
+	handler, err := live.New(live.Config{Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, UI: os.DirFS(uiDir),
 		AppChanged: func(app string) { _ = say.Encode(map[string]string{"app": app}) }})
 	if err != nil {
 		_ = ln.Close()

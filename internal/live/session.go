@@ -11,9 +11,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/store"
 	"github.com/rocketonthemoon/weft/internal/term"
@@ -31,6 +33,7 @@ type session struct {
 	approved bool
 	routes   []string
 	procs    []*proc
+	threads  *agent.Manager
 }
 
 // Status of a process.
@@ -48,7 +51,8 @@ type proc struct {
 	Address string `json:"address"`
 	Problem string `json:"problem,omitempty"`
 
-	run     int // counts starts; events of an earlier start are ignored
+	extra   bool // not from the plan: an agent's sign-in
+	run     int  // counts starts; events of an earlier start are ignored
 	stopped bool
 	halt    func()
 	past    []byte
@@ -125,6 +129,13 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 		now := refresh(project.Folder, approved, ss.plan)
 		ss.approved = approved.Covers(now)
 		ss.plan = now
+	}
+	ss.threads, err = agent.Open(r.Context(), agent.Options{
+		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
+		Store: s.cfg.Store, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
+	})
+	if err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	s.session = ss
@@ -236,7 +247,9 @@ func (s *Server) restart(r *http.Request) (any, error) {
 	}
 	s.end(list)
 	for _, p := range list {
-		s.start(ss, p)
+		if !p.extra {
+			s.start(ss, p)
+		}
 	}
 	return s.current(r.Context())
 }
@@ -266,6 +279,7 @@ func (s *Server) closeSession() {
 	s.mu.Unlock()
 	if ss != nil {
 		s.stopAll(ss)
+		ss.threads.Close()
 	}
 	s.setApp("")
 }
