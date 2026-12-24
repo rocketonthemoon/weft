@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rocketonthemoon/weft/internal/disk"
 	"github.com/rocketonthemoon/weft/internal/live"
 	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
@@ -55,12 +56,13 @@ func (p problem) Error() string { return p.err.Error() }
 func (p problem) Unwrap() error { return p.err }
 
 // explain finds words for what keeps weft from opening its own data.
-func explain(err error) error {
+func explain(err error, stateDir string) error {
 	why := safe.Explain(err)
+	room, known := disk.Least(stateDir)
 	switch {
 	case errors.Is(err, store.ErrNewer):
 		why = "Its data was saved by a newer version of weft, and this one would damage it. Install the newer version again."
-	case store.Full(err) || safe.Full(err):
+	case store.Full(err) || safe.Full(err) || known && room < 1<<20: // SQLite does not always see that this is the reason
 		why = "The disk is full. Make some room, then try again."
 	case store.Busy(err):
 		why = "Another program is using weft's data. Close it, then try again."
@@ -134,7 +136,7 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	file := filepath.Join(stateDir, "weft.db")
 	st, m, err := store.OpenOrMend(ctx, file)
 	if err != nil {
-		return explain(err)
+		return explain(err, stateDir)
 	}
 	if m != nil {
 		log.Printf("[weft-core] the state file was damaged or gone; it is kept as %q, and the copy is of %v", m.Aside, m.From)

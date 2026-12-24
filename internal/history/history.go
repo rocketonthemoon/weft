@@ -75,7 +75,10 @@ func Open(st *store.Store, project int64, folder, dir string) *Book {
 	if real, err := filepath.EvalSymlinks(folder); err == nil {
 		folder = real // ../ must lead to the same place for everyone
 	}
-	was, _ := os.Stat(folder)
+	was, err := os.Stat(folder)
+	if err == nil {
+		os.SameFile(was, was) // Windows looks only now which folder it is, not when it is asked later
+	}
 	return &Book{store: st, project: project, folder: folder, was: was, dir: dir, step: func(string) {}}
 }
 

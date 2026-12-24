@@ -39,7 +39,15 @@ npm start
 ## Your files and your safety
 
 - weft works directly in your project folder, on the branch that is checked out. It adds no files of its own.
-- What weft itself remembers is in one SQLite file on your computer: `weft.db`, in `weft` in your system's folder for settings.
+- What weft itself remembers stays on your computer, in `weft` in your system's folder for settings: `weft.db` with a copy for each of the last
+  5 days, earlier versions of your files, and what you did not save.
+- **A file is always whole**, also after a crash, a power cut or on a full disk: weft writes the new version beside the old one and then swaps them.
+- **Earlier versions stay.** Everything that you or an agent change through weft can come back from the file's History. It keeps everything
+  until you delete it in Settings.
+- **Closing loses nothing.** Text that you did not save is there the next time, still not saved.
+- Copies of `.env` files are among the earlier versions. Only your user can read them, but so can the programs that you run.
+- It is no backup: the history is on the same disk. Push your work, too. All cases, their tests and the limits:
+  [What can go wrong](docs/live-app-canvas/failures.md).
 - weft asks before it runs commands it hasn't run before, and again when they change.
 - The app on the canvas has no access to weft or to your files. How: [`shell/src/guard.mjs`](shell/src/guard.mjs).
 - An agent is a program that runs with your rights, like any other. weft shows what it asks for, but can't hold it back from

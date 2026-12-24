@@ -103,6 +103,13 @@ jobs:
           npx install-electron
           npm run build:core
 
+      - name: Make a small disk that can be filled
+        if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/small"
+          sudo mount -t tmpfs -o size=24m,mode=1777 tmpfs "$RUNNER_TEMP/small"
+          echo "WEFT_SMALL_DISK=$RUNNER_TEMP/small" >> "$GITHUB_ENV"
+
       - name: Test the Go parts
         run: go test ./cmd/... ./internal/...
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -87,4 +87,29 @@ test("what keeps weft from opening its data is said in words", async () => {
   chmodSync(shut, 0o500);
   assert.match(await why(shut), /may not write into its own folder/);
   chmodSync(shut, 0o700);
+});
+
+test("a full disk is said in words, and weft starts once there is room", { skip: !process.env.WEFT_SMALL_DISK && "there is no small disk" }, async () => {
+  const [old, fresh] = ["old-", "new-"].map((n) => mkdtempSync(path.join(process.env.WEFT_SMALL_DISK, n)));
+  const go = (dir) => startCore({ bin, args: ["-ui", ui, "-state", dir], onSay: () => {} });
+  await (await go(old)).stop();
+  const ballast = path.join(process.env.WEFT_SMALL_DISK, "ballast");
+  const f = openSync(ballast, "w");
+  try { for (;;) writeSync(f, Buffer.alloc(4096)); } catch (e) { assert.equal(e.code, "ENOSPC"); }
+  closeSync(f);
+  try {
+    // With data that is there it may start, if nothing has to be written. Then the window warns.
+    for (const dir of [old, fresh]) {
+      const why = await go(dir).then(async (c) => { await c.stop(); return "it started"; }, (e) => e.why);
+      assert.match(why, dir === old ? /The disk is full|it started/ : /The disk is full/);
+    }
+  } finally {
+    rmSync(ballast);
+  }
+  for (const dir of [old, fresh]) {
+    const core = await go(dir);
+    const { mended } = await ask(core, "state").finally(() => core.stop());
+    assert.equal(mended, "", "a full disk is no damage");
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

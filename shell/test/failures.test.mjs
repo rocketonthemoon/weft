@@ -243,7 +243,14 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
   const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
-  await inPage("window.before = 1; setTimeout(() => { for (;;); }, 10); 1");
+  // What came before loads the pages again. The one that hangs must be the last.
+  const still = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("window.before"));
+  await until(async () => {
+    await inPage("window.before = 1");
+    await new Promise((r) => setTimeout(r, 1000));
+    return still();
+  }, "the page stays");
+  await inPage("setTimeout(() => { for (;;); }, 10); 1");
   await win.getByText(/The app's pages don't answer/).waitFor({ timeout: 40000 }).catch((e) => {
     throw new Error(`${e.message}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
   });
