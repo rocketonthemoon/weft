@@ -416,6 +416,9 @@
     wrote,
   });
   let searches = $state(0);
+  // What is found on the pages is old once one of them loads again, and until it has built itself.
+  let built = $state(0);
+  const since: Record<string, number> = {};
   function openSearch() {
     if (!project && !home) return;
     openLeft("search");
@@ -928,6 +931,8 @@
     if (m.kind === "moved") {
       started();
       loads[m.name] = (loads[m.name] ?? 0) + 1;
+      since[m.name] = Date.now();
+      built++;
       const to = model.moved(canvas, m.name, m.address, m.title, m.used);
       if (to) {
         byHand = true;
@@ -935,6 +940,7 @@
       }
       if (m.name === front) survey(m.name);
     } else if (m.kind === "changed") {
+      if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
       if (m.name === front) survey(m.name, false);
     } else if (m.kind === "hover") hover(m);
     else if (m.kind === "boxes") {
@@ -1477,9 +1483,9 @@
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "search" && project}
-      {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
+      {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
-      {#key project.id}<Images project={project.id} first={picture0} fresh={[saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
+      {#key project.id}<Images project={project.id} first={picture0} fresh={[built, saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
         onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "comments" && project}
       <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />

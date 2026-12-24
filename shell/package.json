@@ -8,7 +8,7 @@
   "scripts": {
     "build:core": "node build-core.mjs",
     "start": "npm run build:core && electron .",
-    "test": "node --test test/control.test.mjs && node --test --test-concurrency=2 \"test/!(control).test.mjs\"",
+    "test": "node --test --test-timeout=300000 test/control.test.mjs && node --test --test-timeout=300000 --test-concurrency=2 \"test/!(control).test.mjs\"",
     "dist": "node dist.mjs"
   },
   "devDependencies": {

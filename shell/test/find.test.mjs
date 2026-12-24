@@ -109,6 +109,14 @@ test("replacing: one, all, and back", async () => {
   await button("Undo").click();
   await until(() => read("app.js") === js, "it is as before");
   await says("8 results");
+  // A page that was not there yet when weft looked is counted once it is.
+  await (await page()).evaluate(() => { document.body.hidden = true; });
+  await field().fill("ferr");
+  await says("6 results");
+  await (await page()).evaluate(() => location.reload());
+  await says("8 results");
+  await field().fill("ferry");
+  await says("8 results");
   // Not over text that is only in the editor.
   await win.getByTitle("app.js, line 1").first().click();
   await win.locator(".view-lines").click();
