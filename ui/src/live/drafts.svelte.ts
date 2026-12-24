@@ -3,7 +3,7 @@ import { shell } from "./api.ts";
 import type { Request } from "./agents.svelte.ts";
 
 export interface KeptTab { path: string; text?: string; rev?: string } // text and rev only if it is not saved
-export interface Kept { tabs: KeptTab[]; path: string; shown: boolean; draft: Request | null }
+export interface Kept { tabs: KeptTab[]; path: string; shown: boolean; draft: Request | null; thread?: string; others?: Record<string, Request> }
 
 const soon = 400;
 const most = 2000;
@@ -37,7 +37,7 @@ export class Drafts {
   #text() {
     const k = this.#get();
     const empty = !k.draft || (!k.draft.text.trim() && !k.draft.images.length && !k.draft.about && !k.draft.files.length);
-    return k.tabs.length || !empty ? JSON.stringify({ ...k, draft: empty ? null : k.draft }) : "";
+    return k.tabs.length || !empty || Object.keys(k.others ?? {}).length ? JSON.stringify({ ...k, draft: empty ? null : k.draft }) : "";
   }
 
   async #write() {

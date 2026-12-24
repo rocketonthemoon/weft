@@ -23,7 +23,7 @@ export interface ChangedFile { path: string; kind: "added" | "changed" | "delete
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Thread {
   id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
-  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal";
+  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }
@@ -48,6 +48,10 @@ export class Agents {
 
   readonly thread = $derived(this.threads.find((t) => t.id === this.open));
   readonly agent = $derived(this.list.find((a) => a.id === (this.thread?.agent ?? (this.#coming || this.first))));
+  /** What the open thread asks now. */
+  readonly question = $derived(this.entries.find((e) => e.tool?.choices?.length));
+  /** The threads that stand still until the person answers. */
+  readonly calls = $derived(this.threads.filter((t) => t.status === "asking" || (t.status === "signin" && !t.signing)));
   readonly busy = $derived(this.thread ? ["working", "asking"].includes(this.thread.status) : false);
 
   #take = (l: AgentList) => {
@@ -64,6 +68,11 @@ export class Agents {
     return call<T>(method, `${path}${path.includes("?") ? "&" : "?"}project=${this.#project}`, body);
   }
 
+  nameOf = (thread: Thread) => this.list.find((a) => a.id === thread.agent)?.name ?? "An agent";
+
+  /** Another thread is shown. carry: what the person typed goes along. */
+  opens: (from: string, to: string, carry: boolean) => void = () => {};
+
   /** Another project is open, or the core answers again after a break. */
   async show(project: number) {
     if (project !== this.#project) {
@@ -79,8 +88,11 @@ export class Agents {
     if (this.open) await this.read(this.open);
   }
 
-  async read(id: string) {
-    if (id !== this.open) this.entries = [];
+  async read(id: string, carry = false) {
+    if (id !== this.open) {
+      this.entries = [];
+      this.opens(this.open, id, carry);
+    }
     this.open = id;
     if (!id) return;
     const r = await this.ask<{ thread: Thread; entries: Entry[] }>("GET", `/live/thread?id=${id}`);
@@ -93,7 +105,7 @@ export class Agents {
   told(type: "threads" | "thread" | "entries", value: unknown) {
     if (type === "threads") {
       this.threads = value as Thread[];
-      if (this.open && !this.thread) this.read("");
+      if (this.open && !this.thread) this.read("", true);
     } else if (type === "thread") this.#head(value as Thread);
     else {
       const v = value as { thread: string; entries: Entry[] };
@@ -115,9 +127,12 @@ export class Agents {
     this.entries = [...all.values()].sort((a, b) => a.id - b.id);
   }
 
-  async start(agent: string) {
+  /** alone: what the person typed stays with the thread that is open now. */
+  async start(agent: string, alone = false) {
     // The old thread is left at once, so that nothing typed from now on goes there.
     const before = this.open;
+    const carry = !alone || !before;
+    if (before) this.opens(before, "", carry);
     this.open = "";
     this.entries = [];
     this.#coming = agent;
@@ -126,10 +141,13 @@ export class Agents {
     try {
       const t = await coming;
       this.#head(t);
-      if (!this.open) this.open = t.id;
+      if (!this.open) {
+        this.opens("", t.id, true);
+        this.open = t.id;
+      }
       return t.id;
     } catch (e) {
-      if (!this.open) this.read(before).catch(() => {});
+      if (!this.open) this.read(before, true).catch(() => {});
       throw e;
     } finally {
       this.#coming = "";
@@ -140,7 +158,7 @@ export class Agents {
   /** Sends to the open thread, or starts one with the agent that the person chose for new threads. */
   async send(r: Request, fresh = false) {
     const coming = fresh ? null : this.#started;
-    const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "");
+    const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
     await this.ask("POST", "/live/threads/ask", { thread: id, ...r });
     this.sent(id, r);
   }

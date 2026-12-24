@@ -110,7 +110,7 @@ func TestUndoKeepsKindOfFile(t *testing.T) {
 	b.must(b.m.Ask(b.thread, Request{Text: "run rm .env run.sh link && ln -s nowhere link && chmod +x tool"}))
 	_, list := b.until(Asking)
 	e := list[len(list)-1]
-	b.must(b.m.Answer(b.thread, e.ID, e.Tool.Choices[0].ID))
+	b.must(b.m.Answer(b.thread, e.ID, e.Tool.Choices[0].ID, nil))
 	b.until(Idle)
 	b.is(".env", "(none)")
 	left, err := b.m.Undo(t.Context(), b.thread, 1)

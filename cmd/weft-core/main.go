@@ -150,7 +150,7 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	var copying sync.WaitGroup
 	defer func() { stop(); copying.Wait(); _ = st.Close() }()
 	copying.Go(func() { backUp(ctx, st, file) })
-	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	ln, err := listen(port)
 	if err != nil {
 		return err
 	}
@@ -187,4 +187,14 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 		_ = srv.Close()
 	}
 	return nil
+}
+
+// listen takes a port. The core before may have ended just now, and then the system needs a moment to let go of its port.
+func listen(port int) (net.Listener, error) {
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err == nil || port == 0 || time.Now().After(end) {
+			return ln, err
+		}
+	}
 }

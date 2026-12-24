@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
-  import { getContext } from "svelte";
+  import { getContext, tick } from "svelte";
   import type { Agents, Review } from "./agents.svelte.ts";
   import { tabRow } from "./tabs.ts";
   import DiffLines from "./DiffLines.svelte";
@@ -52,7 +52,25 @@
       load();
     }
   }
+  let body: HTMLElement | undefined = $state();
+  /** The next or previous change, also in the next file. */
+  async function step(by: number) {
+    if (!shown) return;
+    let all = [...(body?.querySelectorAll<HTMLElement>(".hunk") ?? [])];
+    const at = all.findIndex((h) => h.contains(document.activeElement));
+    let to = at < 0 ? (by > 0 ? 0 : -1) : at + by;
+    if (!all[to]) {
+      path = list[(list.indexOf(shown) + by + list.length) % list.length].path;
+      await tick();
+      all = [...(body?.querySelectorAll<HTMLElement>(".hunk") ?? [])];
+      to = by > 0 ? 0 : all.length - 1;
+    }
+    all[to]?.focus();
+    all[to]?.scrollIntoView({ block: "nearest" });
+  }
 </script>
+
+<svelte:window onkeydown={(e) => { if (e.key === "F7") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } }} />
 
 <section aria-label="Review changes" style:height="{height}px">
   {@render edge()}
@@ -65,11 +83,11 @@
   {#if shown}
     <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>
       <button disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject File</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep File</button></div>
-    <div class="body">
+    <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}
-        <div class="hunk">
-          <div class="which"><span>Line {line(h)}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}" onclick={() => hunk(i, false)}>Reject</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+        <div class="hunk" tabindex="-1" role="group" aria-label="Change at line {line(h)}">
+          <div class="which"><span title="F7: next change, Shift+F7: the one before">Line {line(h)}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}" onclick={() => hunk(i, false)}>Reject</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
           <DiffLines hunk={h} numbers />
         </div>
       {/each}
@@ -96,7 +114,8 @@
   .go { background: var(--blue); color: #fff; }
   .go:hover:enabled { background: var(--blue-hover); }
   .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
-  .hunk { border-top: 1px solid var(--line); }
+  .hunk { border-top: 1px solid var(--line); outline: 0; }
+  .hunk:focus .which { box-shadow: inset 2px 0 var(--focus); }
   .which { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 16px; background: var(--panel); color: var(--ink-3); font-size: 12px; }
   .which span { flex: 1; }
   .which button { color: var(--ink); }

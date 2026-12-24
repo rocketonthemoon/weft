@@ -24,10 +24,12 @@
       if (side !== "bottom" && small !== shut) onshut(small);
       if (!small || side === "bottom") onsize(fit(want));
     };
-    edge.addEventListener("pointermove", move);
-    edge.addEventListener("pointerup", move, { once: true }); // a quick last movement only comes with it
-    edge.addEventListener("lostpointercapture", () => {
-      edge.removeEventListener("pointermove", move);
+    // The window hears it too if the edge did not get hold of the mouse, which happens now and then.
+    const over = new AbortController();
+    const on = (what: string, fn: (m: PointerEvent) => void) => addEventListener(what as "pointerup", fn, { signal: over.signal });
+    const end = () => {
+      if (over.signal.aborted) return;
+      over.abort();
       held = false;
       document.body.classList.remove("sizing");
       if (side === "bottom" && want < min / 2) {
@@ -35,7 +37,11 @@
         onshut(true);
       }
       ondone();
-    }, { once: true });
+    };
+    on("pointermove", move);
+    on("pointerup", (m) => { move(m); end(); }); // a quick last movement only comes with it
+    on("pointercancel", end);
+    on("lostpointercapture", end);
   }
 
   function key(e: KeyboardEvent) {

@@ -180,7 +180,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		e.Tool.Choices = append(e.Tool.Choices, Choice{ID: alwaysID, Name: "Always allow", Kind: "allow_always"})
 	}
 	e.Tool.Choices = append(e.Tool.Choices, Choice{ID: "no", Name: "Reject", Kind: "reject_once"})
-	id := m.askPerson(ctx, t, e)
+	id, instead := m.askPerson(ctx, t, e)
 	if own && e.Tool.Status == "in_progress" {
 		e.Tool.Status = "completed"
 		if id == "" {
@@ -197,6 +197,15 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		}
 		return nil
 	case "no":
+		if r := instead; r != nil && len(r.Images) == 0 && len(r.Files) == 0 && r.About == nil {
+			m.note(t, "You said: "+r.Text)
+			return Refused("The person said no to this. They said: " + r.Text)
+		} else if r != nil {
+			t.queue = slices.Insert(t.queue, 0, *r)
+			m.headChanged(t)
+			m.save(t)
+			return Refused("The person said no to this. What they want instead comes as their next message, so end your turn now.")
+		}
 		return Refused("The person said no to this. Do not try to do it in another way. Ask them what they want instead.")
 	}
 	return Refused("The person stopped this.")

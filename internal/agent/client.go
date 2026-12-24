@@ -143,7 +143,12 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		}
 	}
 	defer m.mu.Unlock()
-	id := m.askPerson(ctx, t, e)
+	id, instead := m.askPerson(ctx, t, e)
+	if instead != nil { // the agent only hears yes or no now, and the rest right after its turn
+		t.queue = slices.Insert(t.queue, 0, *instead)
+		m.headChanged(t)
+		m.save(t)
+	}
 	switch id {
 	case "":
 		return no, nil
@@ -156,17 +161,18 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	return selected(id), nil
 }
 
-// askPerson shows the choices of an entry and waits. It gives the chosen one, "" for none. m.mu is held, but not while
+// askPerson shows the choices of an entry and waits. It gives the chosen one, "" for none, and what the person wants instead. m.mu is held, but not while
 // it waits.
-func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string) {
-	answer := make(chan string, 1)
+func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string, instead *Request) {
+	answer := make(chan said, 1)
 	t.asked[e.ID] = answer
 	t.head.Status = Asking
 	m.entryChanged(t, e)
 	m.headChanged(t)
 	m.mu.Unlock()
 	select {
-	case id = <-answer:
+	case a := <-answer:
+		id, instead = a.choice, a.instead
 	case <-ctx.Done():
 	}
 	m.mu.Lock()
@@ -182,7 +188,7 @@ func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string
 	}
 	m.entryChanged(t, e)
 	m.headChanged(t)
-	return id
+	return id, instead
 }
 
 const alwaysID = "weft:always"

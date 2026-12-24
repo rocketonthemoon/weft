@@ -181,6 +181,27 @@
   let settings = $state(false);
   let reviewing = $state(false);
   let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
+  // Each thread has its own. "" is for a thread that is still to come.
+  const blank = (): Request => ({ text: "", images: [], about: null, files: [] });
+  const typed = (r: Request) => !!r.text.trim() || !!r.images.length || !!r.about || !!r.files.length;
+  let others = $state.raw<Record<string, Request>>({}); // of the threads that are not open
+  const unsent = $derived(new Set(Object.keys(others)));
+  agents.opens = (from, to, carry) => {
+    const now = $state.snapshot(draft) as Request;
+    const rest = { ...others };
+    const there = rest[to] ?? blank();
+    delete rest[to];
+    delete rest[from];
+    if (carry) {
+      // What was typed for the other one is not lost either.
+      draft = typed(there) ? { text: [there.text, now.text].filter(Boolean).join("\n"), images: [...there.images, ...now.images], about: there.about ?? now.about, files: [...new Set([...there.files, ...now.files])] } : now;
+    } else {
+      if (typed(now)) rest[from] = now;
+      draft = there;
+    }
+    mark = null;
+    others = rest;
+  };
   let agentPanel: AgentPanel | undefined = $state();
   let notice = $state("");
   let mended = $state(""); // what became of weft's own data
@@ -203,17 +224,28 @@
   const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); git.look().catch(() => {}); } });
 
   // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
-  const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request }));
+  const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request, thread: agents.open, others }));
   $effect(() => {
-    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.about, draft.files]), draft.images.length];
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.about, draft.files]), draft.images.length, others, agents.open];
     untrack(() => drafts.touch());
   });
+  let threadsRead: Promise<unknown> = Promise.resolve(); // the threads of the project are being read
   let restored = Promise.resolve();
   async function restore(folder: string, id: number) {
     try {
       const k = await drafts.read(folder);
       if (id !== project?.id) return;
-      if (k?.draft && !draft.text && !draft.images.length) draft = k.draft;
+      if (k?.others) others = k.others;
+      if (k?.draft && !typed(draft)) {
+        draft = k.draft;
+        // It belongs to a thread, so that one is open again.
+        const at = k.thread;
+        if (at) {
+          await threadsRead.catch(() => {});
+          if (id !== project?.id) return;
+          if (!agents.open && agents.threads.some((t) => t.id === at)) await agents.read(at, true).catch(fail);
+        }
+      }
       if (k) await code.restore(k.tabs, k.path, k.shown);
     } catch (e) {
       fail(e); // what could not come back stays kept
@@ -621,8 +653,9 @@
       picking = asking = editing = false;
       drafts.end();
       code.clear();
-      draft = { text: "", images: [], about: null, files: [] };
-      agents.show(project?.id ?? 0).catch(fail);
+      draft = blank();
+      others = {};
+      threadsRead = agents.show(project?.id ?? 0).catch(fail);
       if (project) restored = restore(project.folder, project.id);
     }
     // An agent that signs in through a terminal shows it by itself.
@@ -1164,9 +1197,9 @@
   async function ask(text: string, about = "") {
     openSide("agent");
     if (!agents.agent && !agents.first) {
-      draft.text = draft.text.trim() && !draft.text.includes(text) ? `${text}\n\n${draft.text}` : text;
       if (agents.list.length) agents.read("").catch(fail);
       else settings = true;
+      draft.text = draft.text.trim() && !draft.text.includes(text) ? `${text}\n\n${draft.text}` : text;
       notice = agents.list.length ? "Choose an agent. What you wrote waits for it." : `Add an agent. ${about || "The question"} waits for it.`;
       return;
     }
@@ -1176,6 +1209,17 @@
       fail(e);
     }
   }
+  // An agent that asks stands still, so it shows wherever the person is.
+  const callers = $derived(new Set(agents.calls.map(agents.nameOf)).size > 1 || agents.calls.length > 1 ? `${agents.calls.length} agents ask you` : agents.calls[0] ? `${agents.nameOf(agents.calls[0])} asks you` : "");
+  async function answer() {
+    const t = agents.calls.find((x) => x.id === agents.open) ?? agents.calls[0];
+    if (!t) return;
+    settings = false;
+    openSide("agent");
+    await tick();
+    await agentPanel?.show(t.id);
+  }
+
   /** Lets the agent find out how the project starts, or why it does not. What follows the line is for the agent; the thread shows it on demand. */
   async function askToRun(p?: core.Running) {
     if (p && helping) return showFix();
@@ -1470,7 +1514,7 @@
         {/each}{/if}
         {#if !taking}{#each Object.entries(hands.pages) as [name, use] (name)}
           {@const a = place(name)}
-          {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><HandsOnPage {use} width={model.WIDTH} height={model.HEIGHT} zoom={cam.z} room={{ left: -cam.x / cam.z - a.x, top: -cam.y / cam.z - a.y, right: (viewWide - cam.x) / cam.z - a.x, bottom: (viewHigh - cam.y) / cam.z - a.y }} onstop={() => agents.stop(use.thread).catch(fail)} ongoon={() => hands.goOn(name)} /></div>{/if}
+          {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><HandsOnPage {use} stopping={!!agents.threads.find((t) => t.id === use.thread)?.stopping} width={model.WIDTH} height={model.HEIGHT} zoom={cam.z} room={{ left: -cam.x / cam.z - a.x, top: -cam.y / cam.z - a.y, right: (viewWide - cam.x) / cam.z - a.x, bottom: (viewHigh - cam.y) / cam.z - a.y }} onstop={() => agents.stop(use.thread).catch(fail)} ongoon={() => hands.goOn(name)} /></div>{/if}
         {/each}{/if}
         {#if mark}
           {@const a = place(mark.frame)}
@@ -1499,13 +1543,13 @@
   {#if agentShown}
     <div class="right">
       <div class="tabs" role="tablist">
-        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} onclick={() => openSide(id)}>{name}</button>{/each}
+        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && agents.calls.length}<span class="dot"></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
       </div>
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} bind:draft bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
+          <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
             onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => (settings = true)} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
       </div>
@@ -1525,6 +1569,7 @@
     {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing && !shownDiff} onclick={() => { code.shown = reviewing || !!shownDiff || !code.shown; reviewing = false; shownDiff = null; }}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{code.dirty.length ? `, ${code.dirty.length} not saved` : ""}</button>{/if}
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
+    {#if agents.calls.length}<button class="toggle calls" onclick={answer}><i aria-hidden="true" class="codicon codicon-bell-dot"></i>{callers}</button>{/if}
     {#if agents.agent}<button class="toggle" onclick={() => (settings = !settings)}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
   </footer>
 </div>
@@ -1539,6 +1584,8 @@
   .go.wide { display: block; width: calc(100% - 40px); height: 26px; margin: 10px 20px 14px; }
   .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
   .tabs { display: flex; align-items: center; gap: 16px; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  .tabs .dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: #e2c08d; vertical-align: 1px; }
+  .toggle.calls { color: #e2c08d; }
   .tabs [role="tab"] { height: 35px; border-bottom: 1px solid transparent; margin-bottom: -1px; font-size: 12px; color: var(--ink-3); }
   .tabs [aria-selected="true"] { color: var(--ink-hi); border-color: var(--blue); }
   .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }

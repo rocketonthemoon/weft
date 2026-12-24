@@ -14,6 +14,16 @@ export interface Use { thread: string; by: string; x: number; y: number; clicks:
 
 /** Something that the agent is told in words. */
 export class No extends Error {}
+/** The person uses the page. done: something was done on it already. */
+class Taken extends Error {
+  frame: string;
+  done: string;
+  constructor(frame: string, done = "") {
+    super();
+    this.frame = frame;
+    this.done = done;
+  }
+}
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 interface Weft {
@@ -59,10 +69,23 @@ export class Hands {
       if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
       // Uses of pages wait for each other; looking does not have to.
       if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
-      const before = this.#turn;
-      const mine = before.catch(() => {}).then(() => (now(), this.#do(m, now)));
-      this.#turn = mine;
-      return { is: await mine };
+      for (;;) {
+        const before = this.#turn;
+        const mine = before.catch(() => {}).then(() => (now(), this.#do(m, now)));
+        this.#turn = mine;
+        try {
+          return { is: await mine };
+        } catch (e) {
+          if (!(e instanceof Taken)) throw e;
+          // The agent really waits, and others can go on in the meantime.
+          while (this.pages[e.frame]?.taken) {
+            now();
+            await sleep(150);
+          }
+          now();
+          if (e.done) throw new No(e.done);
+        }
+      }
     } catch (e) {
       return { no: e instanceof No ? e.message : `weft could not do that: ${e instanceof Error ? e.message : e}` };
     } finally {
@@ -133,7 +156,7 @@ export class Hands {
   #take(name: string, m: Errand) {
     const has = this.pages[name];
     if (has && has.thread !== m.thread) throw new No(`${has.by} uses this page now. Wait, or work on another page.`);
-    if (has?.taken) throw new No("The person is using this page now. Wait until they let you go on, or work on something else.");
+    if (has?.taken) throw new Taken(name);
     if (!has) this.pages[name] = { thread: m.thread, by: m.by, x: -1, y: -1, clicks: 0, taken: false };
     const a = this.#weft.canvas().artboards.find((x) => x.id === this.#frame(name)?.artboard);
     if (a) this.#weft.show(a);
@@ -184,7 +207,7 @@ export class Hands {
     }
     [use.x, use.y] = [p.x, p.y];
     await sleep(180); // the person sees the pointer go there
-    if (use.taken) throw new No("The person took over this page.");
+    if (use.taken) throw new Taken(name);
     use.clicks++;
     const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });
     if (s.do === "click" || s.do === "double") return note;
@@ -235,12 +258,13 @@ export class Hands {
     for (const [n, s] of steps.entries()) {
       try {
         now();
-        if (use.taken) throw new No("The person took over this page.");
+        if (use.taken) throw new Taken(name);
         const note = await this.#step(name, s, use);
         if (note) notes.push(steps.length > 1 ? `Step ${n + 1}: ${note}` : note);
         // After the last one a little longer: what a server answers often comes later than what a click changes at once.
         title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
       } catch (e) {
+        if (e instanceof Taken) throw new Taken(name, n ? `Steps 1 to ${n} are done. Then the person used this page, and gave it back now. Read it again before you go on.` : "");
         if (!(e instanceof No)) throw e;
         const done = n ? `Steps 1 to ${n} are done; ` : "";
         throw new No(`${done}step ${n + 1} (${s.do}) did not work: ${e.message}${n && n < steps.length - 1 ? " The steps after it were not done." : ""}`);

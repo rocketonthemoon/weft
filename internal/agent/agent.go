@@ -160,9 +160,10 @@ type Head struct {
 	Options  []Option  `json:"options"`
 	Commands []Command `json:"commands"`
 	Ways     []Way     `json:"ways,omitempty"`
-	Signing  string    `json:"signing,omitempty"` // where the person signs in now: browser or terminal
-	Turns    int       `json:"turns"`             // how many ended since the project was opened
-	Images   bool      `json:"images"`            // the agent can see pictures
+	Signing  string    `json:"signing,omitempty"`  // where the person signs in now: browser or terminal
+	Stopping bool      `json:"stopping,omitempty"` // the person stopped it, and it is not over yet
+	Turns    int       `json:"turns"`              // how many ended since the project was opened
+	Images   bool      `json:"images"`             // the agent can see pictures
 	Files    []File    `json:"files"`
 	Queue    []string  `json:"queue"`
 	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one

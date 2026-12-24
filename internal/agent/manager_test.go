@@ -233,7 +233,7 @@ func TestPermission(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("no %s in %+v", kind, e.Tool)
 		}
-		b.must(b.m.Answer(b.thread, e.ID, e.Tool.Choices[i].ID))
+		b.must(b.m.Answer(b.thread, e.ID, e.Tool.Choices[i].ID, nil))
 		return e.Tool
 	}
 	command := "echo x>made"
@@ -268,9 +268,37 @@ func TestPermission(t *testing.T) {
 	if len(e.Tool.Choices) != 2 || e.Tool.Choices[1].Name != "Right" {
 		t.Errorf("%+v", e.Tool)
 	}
-	b.must(b.m.Answer(b.thread, e.ID, "r"))
+	if err := b.m.Answer(b.thread, e.ID, "r", &Request{Text: "say other"}); err == nil {
+		t.Error("words went with an answer that is no no")
+	}
+	b.must(b.m.Answer(b.thread, e.ID, "r", nil))
 	if _, list = b.until(Idle); list[len(list)-1].Text != "r" {
 		t.Errorf("%+v", list[len(list)-1])
+	}
+
+	// A no with words: the agent hears them right after its turn, before what waited already.
+	b.must(b.m.Ask(b.thread, Request{Text: "run echo y>made"}))
+	b.until(Asking)
+	b.must(b.m.Ask(b.thread, Request{Text: "say later"}))
+	_, list = b.until(Asking)
+	e = list[len(list)-1]
+	b.must(b.m.Answer(b.thread, e.ID, e.Tool.Choices[len(e.Tool.Choices)-1].ID, &Request{Text: "say instead"}))
+	var texts []string
+	for range 200 {
+		h, now := b.until(Idle)
+		if texts = nil; len(h.Queue) > 0 {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		for _, e := range now[len(list):] {
+			texts = append(texts, e.Type+" "+e.Text)
+		}
+		if slices.Contains(texts, "text later") {
+			break
+		}
+	}
+	if i, j := slices.Index(texts, "user say instead"), slices.Index(texts, "user say later"); i < 0 || j < i {
+		t.Errorf("%q", texts)
 	}
 }
 

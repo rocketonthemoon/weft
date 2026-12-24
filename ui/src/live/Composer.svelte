@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Agents, Request, Picture } from "./agents.svelte.ts";
 
-  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onnone, onerror }: {
+  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onnone, onsent, onanswer, onerror }: {
     agents: Agents; draft: Request; pages: string[]; marking: boolean;
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onnone: () => void; onerror: (e: unknown) => void;
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -20,6 +20,27 @@
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const full = $derived(t?.size && t.used ? Math.round((t.used / t.size) * 100) : 0);
 
+  // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
+  const asks = $derived(agents.question?.tool?.choices ?? []);
+  const only = (kind: string) => { const l = asks.filter((c) => c.kind === kind); return l.length === 1 ? l[0] : undefined; };
+  const no = $derived(only("reject_once"));
+  let older = $state(false);
+  $effect(() => { void [agents.question?.id, agents.open]; older = untrack(() => !empty); });
+  $effect(() => { if (empty) older = false; });
+  const instead = $derived(!!no && !older);
+
+  async function reject() {
+    if (!no || empty) return;
+    const r = $state.snapshot(draft) as Request;
+    draft = { text: "", images: [], about: null, files: [] };
+    onclearmark();
+    found = [];
+    await onanswer(no.id, r).catch((e) => { back(r); onerror(e); });
+  }
+  function back(r: Request) {
+    draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, files: [...new Set([...r.files, ...draft.files])] };
+  }
+
   export async function focus() {
     await tick();
     box?.focus();
@@ -34,10 +55,11 @@
     onclearmark();
     found = [];
     onerror(""); // what went wrong before is over
+    onsent();
     try {
       await agents.send(r);
     } catch (e) {
-      draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, files: [...new Set([...r.files, ...draft.files])] };
+      back(r);
       onerror(e);
     }
   }
@@ -90,10 +112,16 @@
         return void (found = []);
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    const yes = e.key === "Enter" ? only("allow_once") : e.key === "Backspace" ? no : undefined;
+    if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
+      if (!yes) return;
       e.preventDefault();
-      send();
-    } else if (e.key === "Escape" && agents.busy) agents.act("stop").catch(onerror);
+      onanswer(yes.id).catch(onerror);
+    } else if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (instead) reject();
+      else send();
+    } else if (e.key === "Escape" && agents.busy && !t?.stopping) agents.act("stop").catch(onerror);
   }
 
   async function add(files: Iterable<File>) {
@@ -146,7 +174,10 @@
   {/if}
   <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
-    placeholder={t?.commands.length === 0 && t.status !== "starting" ? `Message ${name}, @ to add context` : `Message ${name}, @ to add context, / for commands`}></textarea>
+    placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? `Message ${name}, @ to add context` : `Message ${name}, @ to add context, / for commands`}></textarea>
+  {#if asks.length && !empty}
+    <div class="words"><button class:first={!instead} title={instead ? "" : "Enter"} onclick={send}>Send later</button>{#if no}<button class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>Reject and say this</button>{/if}</div>
+  {/if}
   <div class="foot">
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
     <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
@@ -171,8 +202,9 @@
       {/if}
     {/each}
     </div>
-    {#if agents.busy && empty}
-      <button class="icon" aria-label="Stop" title="Stop (Esc)" onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+    {#if asks.length && !empty}<!-- its two buttons are above -->
+    {:else if agents.busy && empty}
+      <button class="icon" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
       <button class="icon" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-send"></i></button>
     {/if}
@@ -185,6 +217,11 @@
   .composer:focus-within { border-color: var(--focus); }
   textarea { width: 100%; min-height: 54px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
+  .words { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .words button { min-height: 24px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: #3c3c3c; }
+  .words button:hover { background: var(--line-2); }
+  .words .first { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .words .first:hover { background: var(--blue-hover); }
   .foot { display: flex; align-items: flex-end; gap: 4px; min-width: 0; }
   .options { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
   .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }

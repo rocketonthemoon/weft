@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron } from "playwright-core";
+import { withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-failures-"));
@@ -61,6 +62,7 @@ before(async () => {
   git("commit", "--quiet", "-m", "First");
   execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   await start();
+  await withRightPane(win);
   await win.getByRole("button", { name: "Open a folder" }).first().click();
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").waitFor();

@@ -230,22 +230,27 @@ test("a click of the person takes the page over, until they let the agent go on"
   await win.waitForTimeout(1200);
   await shoot("uses");
   await clickIn("Book", "Name");
-  await win.getByText("You use this page. Skipper waits.").waitFor();
+  await win.getByText("Skipper waits for you").waitFor();
   await shoot("taken");
   // What the person can press is never outside of the canvas.
-  const [go, view] = [await win.getByRole("button", { name: "Let the agent go on" }).boundingBox(), await win.locator(".view").boundingBox()];
+  const [go, view] = [await win.getByRole("button", { name: "Let it go on" }).boundingBox(), await win.locator(".view").boundingBox()];
   assert.ok(go.x >= view.x && go.x + go.width <= view.x + view.width && go.y + go.height <= view.y + view.height, JSON.stringify([go, view]));
   for (const k of " and me") await press(k);
-  await idle();
-  assert.match(await win.locator(".thread .says").last().textContent(), /The person is using this page now/);
+  await win.waitForTimeout(5000); // its next step is due, and waits
   assert.equal(await page("Book").getByLabel("Name").inputValue(), "agent and me");
-  await win.getByText("You use this page").waitFor({ state: "detached" }); // the turn is over
+  assert.equal(await stop().count(), 1);
+  await win.getByRole("button", { name: "Let it go on" }).click();
+  await idle();
+  assert.equal(await page("Book").getByLabel("Name").inputValue(), "agent");
+  assert.doesNotMatch(await win.locator(".thread .says").last().textContent(), /person/);
+  await win.getByText("uses this page").waitFor({ state: "detached" }); // the turn is over
   await say([type, wait, wait, type].join("\n"));
   await win.getByText("Skipper uses this page").waitFor();
   await win.waitForTimeout(1000);
   await clickIn("Book", "Name");
-  await win.getByRole("button", { name: "Let the agent go on" }).click();
-  await stop().click();
+  await win.waitForTimeout(4500);
+  await win.getByText("Skipper waits for you").waitFor();
+  await stop().click(); // also while it waits
   await idle();
   await win.getByText("Skipper uses this page").waitFor({ state: "detached" });
 });

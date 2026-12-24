@@ -3,7 +3,7 @@
   import type { Use } from "./hands.svelte.ts";
 
   // room: how far the view reaches from this page, in its pixels. zoom: how large it is shown.
-  let { use, width, height, room, zoom, onstop, ongoon }: { use: Use; width: number; height: number; room: { left: number; top: number; right: number; bottom: number }; zoom: number; onstop: () => void; ongoon: () => void } = $props();
+  let { use, stopping, width, height, room, zoom, onstop, ongoon }: { use: Use; stopping: boolean; width: number; height: number; room: { left: number; top: number; right: number; bottom: number }; zoom: number; onstop: () => void; ongoon: () => void } = $props();
   let wide = $state(0);
   // Below the page, but always where the person can see it.
   const x = $derived(Math.max(room.left, Math.min(0, room.right - wide / zoom)));
@@ -20,9 +20,9 @@
 </div>
 <div class="bar" class:taken={use.taken} bind:offsetWidth={wide} style:left="{x}px" style:top="{y}px" style:max-width="{(room.right - room.left) * zoom}px" role="status">
   {#if use.taken}
-    <span>You use this page. {use.by} waits.</span><button onclick={ongoon}>Let the agent go on</button>
+    <span>{use.by} waits for you</span><button onclick={ongoon}>Let it go on</button>
   {:else}
-    <i aria-hidden="true" class="codicon codicon-hubot"></i><span>{use.by} uses this page</span><button onclick={onstop}>Stop</button>
+    <i aria-hidden="true" class="codicon codicon-hubot"></i><span>{use.by} uses this page</span><button disabled={stopping} title="Stop {use.by}. To use the page yourself, just click in it." onclick={onstop}>{stopping ? "Stopping" : "Stop"}</button>
   {/if}
 </div>
 
@@ -37,7 +37,8 @@
   .bar { z-index: 2; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 30px; padding: 0 4px 0 8px; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); border-top: 2px solid var(--hand); color: var(--ink-hi); transform: scale(var(--u)); transform-origin: 0 0; }
   .bar span { overflow: hidden; text-overflow: ellipsis; }
   .bar.taken { border-top-color: var(--ink-3); }
-  .bar button { flex: none; height: 20px; padding: 0 8px; border: 0; border-radius: 2px; background: var(--blue); color: #fff; font: inherit; cursor: pointer; }
-  .bar button:hover { filter: brightness(1.12); }
+  .bar button { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: 2px; background: var(--blue); color: #fff; font: inherit; cursor: pointer; }
+  .bar button:disabled { opacity: 0.6; cursor: default; }
+  .bar button:hover:enabled { filter: brightness(1.12); }
   @media (prefers-reduced-motion: reduce) { .pointer { transition: none; } .ring { display: none; } }
 </style>

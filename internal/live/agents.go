@@ -95,10 +95,11 @@ func (s *Server) agentRoutes() {
 	})
 	threads(s, "/live/threads/answer", func(_ context.Context, m *agent.Manager, in struct {
 		thread
-		Entry  int
-		Choice string
+		Entry   int
+		Choice  string
+		Instead *agent.Request
 	}) (any, error) {
-		return done, m.Answer(in.Thread, in.Entry, in.Choice)
+		return done, m.Answer(in.Thread, in.Entry, in.Choice, in.Instead)
 	})
 	threads(s, "/live/threads/option", func(ctx context.Context, m *agent.Manager, in struct {
 		thread

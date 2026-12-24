@@ -13,6 +13,8 @@
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[tool.status] ?? "");
   const title = $derived(tool.words || tool.title);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
   const quiet = $derived(["read", "search", "fetch", "think"].includes(tool.kind) && !tool.choices);
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
@@ -50,7 +52,7 @@
     {#if tool.choices?.length}
       <div class="ask" role="group" aria-label="The agent asks">
         {#each tool.choices as c (c.id)}
-          <button class:first={c.kind === "allow_once"} title={c.kind === "allow_always" && tool.always ? `Never asks again in this project for: ${tool.always}` : c.name} onclick={() => onanswer(c.id)}>{c.name}</button>
+          <button class:first={c.kind === "allow_once"} title={c.kind === "allow_always" && tool.always ? `Never asks again in this project for: ${tool.always}` : c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}</button>
         {/each}
       </div>
       {#if tool.always}<p>“Always allow” covers only <code>{tool.always}</code></p>{/if}

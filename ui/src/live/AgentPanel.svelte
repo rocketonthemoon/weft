@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { getContext, tick } from "svelte";
+  import { getContext, tick, untrack } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
   import type { Process } from "./api.ts";
   import Composer from "./Composer.svelte";
   import Says from "./Says.svelte";
   import ToolCard from "./ToolCard.svelte";
 
-  let { agents, draft = $bindable(), follow = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onerror, onnote }: {
-    agents: Agents; draft: Request; follow: boolean; pages: string[]; marking: boolean;
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onerror, onnote }: {
+    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
     onreview: () => void; onsettings: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void;
   } = $props();
@@ -19,7 +19,28 @@
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
   let scroller: HTMLElement | undefined = $state();
-  let atEnd = true;
+  let atEnd = $state(true);
+  let top = 0; // where the thread was when that was found
+  let hidden = $state(false); // the question of this thread is out of sight
+  // Threads that ask while the person looks at another one. Those that this thread started have their own line.
+  const others = $derived(agents.calls.filter((x) => x.id !== agents.open && !(t && x.parent === t.id)));
+  const call = $derived(agents.calls.find((x) => x.id === agents.open && hidden) ?? others[0]);
+  function see() {
+    const s = scroller!;
+    atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
+    top = s.scrollTop;
+    const q = s.querySelector(".ask, .trouble.calls")?.getBoundingClientRect();
+    const v = s.getBoundingClientRect();
+    hidden = !!q && (q.top > v.bottom - 20 || q.bottom < v.top + 20);
+  }
+  /** Brings the question of a thread into view, and with it what it is about. */
+  export async function show(thread: string) {
+    if (thread !== agents.open) await agents.read(thread).catch(onerror);
+    await tick();
+    const q = [...(scroller?.querySelectorAll<HTMLElement>(".ask, .trouble.calls") ?? [])][0];
+    q?.scrollIntoView({ block: "end" });
+    composer?.focus();
+  }
 
   const t = $derived(agents.thread);
   // The agent of a thread can give work to others: each thread leads to the other.
@@ -39,7 +60,9 @@
   $effect(() => {
     void agents.entries;
     void t?.status;
-    if (atEnd) tick().then(() => scroller?.scrollTo(0, scroller.scrollHeight));
+    // Who has just scrolled up stays there, also if the window did not hear of it yet.
+    const down = untrack(() => atEnd && !(scroller && scroller.scrollTop < top - 1));
+    tick().then(() => { if (!scroller) return; if (down) scroller.scrollTo(0, scroller.scrollHeight); see(); });
   });
   $effect(() => {
     void agents.open;
@@ -110,7 +133,7 @@
       <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
       <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-eye"></i></button>
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-      <button class="icon" aria-label="Threads" title="Threads" aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-history"></i></button>
+      <button class="icon dotted" aria-label="Threads" title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-history"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
       {#if menu}
         <div class="menu">
@@ -119,7 +142,7 @@
           {:else if menu === "list"}
             {#each agents.threads as x (x.id)}
               <div class="item" class:on={x.id === agents.open}>
-                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}</span><small class:calls={x.status === "asking"}>{waits[x.status] || when(x.updated)}</small></button>
+                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || (unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
                 <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => agents.ask("POST", "/live/threads/remove", { thread: x.id }).catch(onerror)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
               </div>
             {:else}<p>No threads in this project yet.</p>{/each}
@@ -132,7 +155,7 @@
     </div>
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
-    <div class="thread" bind:this={scroller} onscroll={() => { const s = scroller!; atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40; }} aria-live="polite">
+    <div class="thread" bind:this={scroller} onscroll={see} aria-live="polite">
       {#each agents.entries as e (e.id)}
         {#if e.type === "user"}
           <div class="request">
@@ -161,7 +184,7 @@
         {:else if e.type === "plan"}
           <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><i aria-hidden="true" class="codicon codicon-{p.status === 'completed' ? 'pass' : p.status === 'in_progress' ? 'arrow-circle-right' : 'circle-large'}"></i>{p.text}</li>{/each}</ul>
         {:else if e.tool}
-          <ToolCard tool={e.tool} onanswer={(choice) => act("answer", { entry: e.id, choice })} />
+          <ToolCard tool={e.tool} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
       {/each}
       {#if t?.signing}
@@ -170,10 +193,11 @@
           {:else}<span>Finish it on the page that opens in your browser. Did none open, or do you get a code? Then use the terminal below: click its link, or paste the code there.</span>{/if}
         </div>
       {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
+      {:else if t?.stopping}<p class="note busy">Stopping</p>
       {:else if t?.status === "working"}<p class="note busy">Working</p>
       {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span><span>Send your request again, or look at its settings.</span></div>
       {:else if t?.status === "signin"}
-        <div class="trouble"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+        <div class="trouble calls"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{w.name}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
         </div>
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
@@ -184,6 +208,8 @@
       {:else if !agents.entries.length}<p class="note">Say what you want changed. To show it, mark an area of a page.</p>{/if}
     </div>
 
+    {#if call}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>
+    {:else if !atEnd}<button class="jump" onclick={() => scroller?.scrollTo(0, scroller.scrollHeight)}><i aria-hidden="true" class="codicon codicon-arrow-down"></i><span>Go to the end</span></button>{/if}
     {#each helpers as x (x.id)}
       <div class="helper"><i aria-hidden="true" class="codicon codicon-hubot"></i><button class="pick" title="Open its thread" onclick={() => agents.read(x.id).catch(onerror)}><span>{agentName(x.agent)}: {x.title}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || "Done"}</small></button>
         {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
@@ -204,7 +230,8 @@
         </div>
       </div>
     {/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} onnone={none} {onerror} />
+    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} onnone={none} {onerror}
+      onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; await agents.act("answer", { entry: agents.question!.id, choice, instead }); }} />
   {/if}
 </aside>
 
@@ -241,6 +268,14 @@
   .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }
   .request { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1f1f1f; border: 1px solid var(--line-2); border-radius: 4px; }
   .request:not(:first-child) { margin-top: 6px; }
+  .dotted { position: relative; }
+  .dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; border-radius: 50%; background: #e2c08d; }
+  .dot.works { background: #4daafc; }
+  .jump { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 26px; margin: 0 12px 6px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--field); }
+  .jump span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jump:hover { background: var(--line-2); }
+  .jump.asks { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .jump.asks:hover { background: var(--blue-hover); }
   .words.more { display: block; color: var(--ink-3); }
   .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .over { position: absolute; right: 4px; top: -12px; display: flex; background: #202020; border: 1px solid var(--line-2); border-radius: 5px; opacity: 0; }

@@ -91,7 +91,7 @@ type thread struct {
 	before    string
 	touched   map[string]bool
 	terminals map[string]*terminal
-	asked     map[int]chan string
+	asked     map[int]chan said
 	queue     []Request
 	unsign    func()          // gives up the sign-in that waits for the browser
 	cut       *work           // the turn that never ended, until ready has looked at it
@@ -110,6 +110,12 @@ type Request struct {
 	Files  []string `json:"files"`          // inside the project
 	From   string   `json:"from,omitempty"` // the agent that sends it; "" is the person
 	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed: only the person sends it
+}
+
+// said is what the person answers to a question. instead is what they want in place of what they rejected.
+type said struct {
+	choice  string
+	instead *Request
 }
 
 // body is what is saved of a thread.
@@ -150,7 +156,7 @@ func newThread(id, agent string) *thread {
 	return &thread{
 		head:    Head{ID: id, Agent: agent, Status: Idle, Options: []Option{}, Commands: []Command{}, Files: []File{}, Queue: []string{}, Access: AskRisky},
 		changes: map[int]map[string]restore.Change{}, pending: map[string]restore.Change{},
-		touched: map[string]bool{}, terminals: map[string]*terminal{}, asked: map[int]chan string{},
+		touched: map[string]bool{}, terminals: map[string]*terminal{}, asked: map[int]chan said{},
 	}
 }
 
@@ -678,6 +684,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
+	t.head.Stopping = false
 	t.lost = nil
 	t.uses, t.head.Uses = 0, 0
 	t.doing, t.endDoing = context.WithCancel(context.Background())
@@ -703,6 +710,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	t.endDoing()
 	stopped := t.stopping
 	t.inTurn, t.stopping = false, false
+	t.head.Stopping = false
 	t.head.Turns++
 	for _, e := range t.entries {
 		if e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
@@ -853,7 +861,8 @@ func (m *Manager) stop(t *thread) {
 	if !t.inTurn || t.stopping {
 		return
 	}
-	t.stopping = true
+	t.stopping, t.head.Stopping = true, true
+	m.headChanged(t)
 	t.endDoing()
 	for id, answer := range t.asked {
 		delete(t.asked, id)
@@ -881,8 +890,9 @@ func (m *Manager) stop(t *thread) {
 	})
 }
 
-// Answer answers what the agent asked. always remembers it for this project.
-func (m *Manager) Answer(id string, entry int, choice string) error {
+// Answer answers what the agent asked. always remembers it for this project. instead goes with a no: what the agent should
+// do in its place.
+func (m *Manager) Answer(id string, entry int, choice string, instead *Request) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, err := m.find(id)
@@ -891,11 +901,16 @@ func (m *Manager) Answer(id string, entry int, choice string) error {
 	}
 	answer := t.asked[entry]
 	i := slices.IndexFunc(t.entries, func(e *Entry) bool { return e.ID == entry })
-	if answer == nil || i < 0 || !slices.ContainsFunc(t.entries[i].Tool.Choices, func(c Choice) bool { return c.ID == choice }) {
+	if answer == nil || i < 0 || !slices.ContainsFunc(t.entries[i].Tool.Choices, func(c Choice) bool {
+		return c.ID == choice && (instead == nil || c.Kind == "reject_once")
+	}) {
 		return Refused("The agent does not wait for that any more.")
 	}
 	delete(t.asked, entry)
-	answer <- choice
+	if instead != nil {
+		instead.From, instead.Kept = "", false
+	}
+	answer <- said{choice, instead}
 	return nil
 }
 
