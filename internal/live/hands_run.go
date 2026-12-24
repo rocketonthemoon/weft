@@ -11,6 +11,7 @@ import (
 )
 
 type program struct {
+	Do string `json:"do" one:"start|stop|restart" about:"start: only what does not run"`
 	ID string `json:"id,omitempty" about:"which program, from weft_state; leave it out for all"`
 }
 
@@ -34,8 +35,8 @@ func (s *Server) runTools() {
 			}
 			return tools.Result{}, noProgram
 		})
-	say := func(verb string) func(context.Context, use, program) (words, error) {
-		return func(_ context.Context, u use, in program) (words, error) {
+	add(s, "app_run", "Start or stop the app", usual, "Starts, stops or restarts the programs of the project, with the commands that the person approved.",
+		func(_ context.Context, u use, in program) (words, error) {
 			list, err := s.programs(u.ss, in.ID)
 			if err != nil {
 				return words{}, err
@@ -44,11 +45,9 @@ func (s *Server) runTools() {
 			for _, p := range list {
 				names = append(names, p.Name)
 			}
-			return words{text: verb + " " + strings.Join(names, ", ")}, nil
-		}
-	}
-	act := func(end, begin bool) func(context.Context, use, program) (tools.Result, error) {
-		return func(ctx context.Context, u use, in program) (tools.Result, error) {
+			return words{text: strings.ToUpper(in.Do[:1]) + in.Do[1:] + " " + strings.Join(names, ", ")}, nil
+		},
+		func(ctx context.Context, u use, in program) (tools.Result, error) {
 			s.opening.Lock()
 			defer s.opening.Unlock()
 			if ctx.Err() != nil {
@@ -58,7 +57,7 @@ func (s *Server) runTools() {
 			if err != nil {
 				return tools.Result{}, err
 			}
-			if !end { // only those that do not run
+			if in.Do == "start" { // only those that do not run
 				s.mu.Lock()
 				var idle []*proc
 				for _, p := range list {
@@ -71,21 +70,17 @@ func (s *Server) runTools() {
 					return tools.Result{Text: "It runs already."}, nil
 				}
 			}
-			if end {
+			if in.Do != "start" {
 				s.end(list)
 			}
-			if !begin {
+			if in.Do == "stop" {
 				return tools.Result{Text: "Stopped."}, nil
 			}
 			for _, p := range list {
 				s.start(u.ss, p)
 			}
 			return tools.Result{Text: s.settled(ctx, list)}, nil
-		}
-	}
-	add(s, "app_start", "Start the app", usual, "Starts the programs of the project that do not run, with the commands that the person approved.", say("Start"), act(false, true))
-	add(s, "app_stop", "Stop the app", usual, "Stops programs of the project.", say("Stop"), act(true, false))
-	add(s, "app_restart", "Restart the app", usual, "Stops programs of the project and starts them again.", say("Restart"), act(true, true))
+		})
 }
 
 const noProgram = agent.Refused("There is no such program. weft_state lists them.")

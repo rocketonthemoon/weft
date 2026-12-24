@@ -1,14 +1,17 @@
 package live
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/tools"
 )
 
 // Every agent carries the list of tools through the whole talk, so it stays small.
@@ -28,6 +31,31 @@ func TestToolListIsSmall(t *testing.T) {
 	t.Logf("%d tools, %d bytes", len(d.s.hands), size)
 	if size > 14_000 {
 		t.Errorf("the tools take %d bytes", size)
+	}
+	// The same list, to the letter, each time: only then an agent's model can keep it in its cache.
+	var list []tools.Tool
+	for _, h := range d.s.hands {
+		list = append(list, h.Tool)
+	}
+	ask := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	first := tools.Answer(t.Context(), ask, "1", aboutHands, list)
+	for range 20 {
+		if !bytes.Equal(first, tools.Answer(t.Context(), ask, "1", aboutHands, list)) {
+			t.Fatal("the list of tools changes from one time to the next")
+		}
+	}
+}
+
+// One long output does not fill the memory of an agent.
+func TestLongTextIsCut(t *testing.T) {
+	got := quoted("output", "first"+strings.Repeat("é", 100_000)+"last")
+	if n := utf8.RuneCountInString(got); n > mostQuoted+300 {
+		t.Errorf("%d characters", n)
+	}
+	for _, w := range []string{"first", "last", "80009 characters are left out here"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("%q is missing", w)
+		}
 	}
 }
 

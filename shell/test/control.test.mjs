@@ -65,9 +65,9 @@ after(async () => {
 });
 
 test("the agent sees what runs, and the person chooses when weft asks", async () => {
-  assert.match(await ask("tool weft_state"), /"mayRun": true[\s\S]*"access": "risky"/);
+  assert.match(await ask("tool weft_state"), /"mayRun":true[\s\S]*"access":"risky"/);
   await win.getByLabel("What the agent may do in weft").selectOption("ask");
-  await say("tool app_restart");
+  await say('tool app_run {"do":"restart"}');
   const asks = win.getByRole("group", { name: "The agent asks" });
   await asks.waitFor();
   await win.locator(".thread .card").getByText(/^Restart /).waitFor();
@@ -76,7 +76,7 @@ test("the agent sees what runs, and the person chooses when weft asks", async ()
   await win.getByText(/The person said no to this/).waitFor();
   await idle();
   await win.getByLabel("What the agent may do in weft").selectOption("full");
-  assert.match(await ask("tool app_restart"), /running at http/);
+  assert.match(await ask('tool app_run {"do":"restart"}'), /running at http/);
 });
 
 /** A key of the person. Made keys only go to weft's own page, so a real one's way into a page of the app is taken by hand. */
@@ -317,4 +317,18 @@ test("the agent commits, and the window shows it", async () => {
   await asks.getByRole("button", { name: /^Allow/ }).first().click();
   await win.getByRole("button", { name: /^trip/ }).waitFor();
   await idle();
+});
+
+test("an action says what came of it, so the agent need not read the page again", async () => {
+  const opened = await ask('tool page_open {"page":"/book.html"}');
+  assert.match(opened, /heading 1 “Book a trip”/); // what is on the page comes with opening it
+  assert.ok(!/hush/.test(opened));
+  const of = (what) => opened.split("\n").find((l) => l.includes(what)).match(/\[(\w+)\]/)[1];
+  const done = await steps("/book.html", { do: "type", element: of("field “Name"), text: "Bo" }, { do: "click", element: of("button “Send") });
+  assert.match(done, /New or changed on the page:[\s\S]*Thanks Bo on/);
+  assert.match(done, /Not there any more:[\s\S]*nothing yet/);
+  assert.ok(!/Book a trip/.test(done), "what did not change is not said again");
+  assert.match(await steps("/book.html", { do: "scroll", text: "down" }), /Nothing that can be read changed/);
+  await page("Book").locator("#far").evaluate((b) => { b.onclick = () => { console.error("it broke on the way"); }; });
+  assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /New errors in the log:\s*error: it broke on the way/);
 });

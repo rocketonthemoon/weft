@@ -22,7 +22,8 @@ import (
 type Tool struct {
 	Name  string
 	About string // for the agent
-	Looks bool   // it changes nothing
+	Looks bool   // it changes nothing, so an agent can use several at the same time
+	Risky bool
 	Input map[string]any
 	Do    func(ctx context.Context, input json.RawMessage) (Result, error)
 }
@@ -87,7 +88,7 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 		out := []map[string]any{}
 		for _, t := range list {
 			out = append(out, map[string]any{"name": t.Name, "description": t.About, "inputSchema": t.Input,
-				"annotations": map[string]any{"readOnlyHint": t.Looks}})
+				"annotations": map[string]any{"readOnlyHint": t.Looks, "destructiveHint": t.Risky, "openWorldHint": false}})
 		}
 		return reply(r.ID, "result", map[string]any{"tools": out})
 	case "tools/call":

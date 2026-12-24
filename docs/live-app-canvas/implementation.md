@@ -470,6 +470,10 @@ What was tried first, and what came of it:
 - **One tool for many steps:** `page_do` takes a list of steps, so a whole form is one call and one card. It stops at the
   first step that does not work and says which were done. Every agent carries the list of tools through its whole talk, so
   a test keeps it small (`TestToolListIsSmall`).
+- **Few turns, few words:** each turn of an agent costs its whole talk again. So what an action changed comes back with it,
+  also new errors in the page's log, and `page_open` gives what is on the page. The list of tools is the same to the letter
+  each time, so a model can keep it in its cache. Tools that only look are marked, so an agent can use several at once. No
+  text that is passed on is longer than 20,000 characters; of a longer one the beginning and the end stay.
 - **Limits:** a file to upload is only chosen by the person. Pages of other companies inside a page can't be read.
 
 ## Agents use terminals and the window

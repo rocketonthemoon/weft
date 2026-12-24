@@ -234,53 +234,79 @@ function reader() {
     for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
   };
 
+  // The page, or what is inside of an element, as lines of text.
+  const outline = (root) => {
+    const lines = [];
+    let text = "";
+    const flush = (deep) => {
+      const t = line(text, 2000);
+      if (t) lines.push("  ".repeat(deep) + t);
+      text = "";
+    };
+    const walk = (node, deep) => {
+      if (lines.length > 20000) return;
+      if (node.nodeType === 3) return void (text += node.data);
+      if (node.nodeType !== 1 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(node.localName)) return;
+      if (getComputedStyle(node).display !== "contents" && !seen(node)) return;
+      const r = role(node);
+      if (!r && node.localName === "label" && node.control) { // the field says these words itself
+        for (const c of node.querySelectorAll("a, button, input, select, textarea")) walk(c, deep);
+        return;
+      }
+      if (!r) {
+        const flows = getComputedStyle(node).display.startsWith("inline");
+        if (!flows) flush(deep);
+        if (node.localName !== "svg") for (const c of inside(node)) walk(c, deep);
+        if (!flows) flush(deep);
+        return;
+      }
+      flush(deep);
+      const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
+      const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" ? title(node) : line(node.getAttribute("aria-label"), 160);
+      lines.push(`${"  ".repeat(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
+      if (!parts && !/^(input|select|textarea|iframe)$/.test(node.localName) && r !== "field") {
+        // What it says is there already, unless there is more in it than its name can hold.
+        if (r === "element" && !node.querySelector?.("a, button, input, select, textarea, [tabindex], [role], h1, h2, h3, img") && line(node.innerText).length <= 160) return;
+        for (const c of inside(node)) walk(c, deep + 1);
+        flush(deep + 1);
+      }
+    };
+    walk(root, 0);
+    flush(0);
+    return lines;
+  };
+  let before = null;
+
   return {
-    // The page as lines of text, a part at a time.
-    read(within, from) {
+    // A part of the page at a time. most: how many letters.
+    read(within, from, most) {
       const root = within ? get(within) : document.body;
       if (!root) return within ? lost(within) : { no: "The page is empty." };
-      const lines = [];
-      let text = "";
-      const flush = (deep) => {
-        const t = line(text, 2000);
-        if (t) lines.push("  ".repeat(deep) + t);
-        text = "";
-      };
-      const walk = (node, deep) => {
-        if (lines.length > 20000) return;
-        if (node.nodeType === 3) return void (text += node.data);
-        if (node.nodeType !== 1 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(node.localName)) return;
-        if (getComputedStyle(node).display !== "contents" && !seen(node)) return;
-        const r = role(node);
-        if (!r && node.localName === "label" && node.control) { // the field says these words itself
-          for (const c of node.querySelectorAll("a, button, input, select, textarea")) walk(c, deep);
-          return;
-        }
-        if (!r) {
-          const flows = getComputedStyle(node).display.startsWith("inline");
-          if (!flows) flush(deep);
-          if (node.localName !== "svg") for (const c of inside(node)) walk(c, deep);
-          if (!flows) flush(deep);
-          return;
-        }
-        flush(deep);
-        const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
-        const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" ? title(node) : line(node.getAttribute("aria-label"), 160);
-        lines.push(`${"  ".repeat(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
-        if (!parts && !/^(input|select|textarea|iframe)$/.test(node.localName) && r !== "field") {
-          // What it says is there already, unless there is more in it than its name can hold.
-          if (r === "element" && !node.querySelector?.("a, button, input, select, textarea, [tabindex], [role], h1, h2, h3, img") && line(node.innerText).length <= 160) return;
-          for (const c of inside(node)) walk(c, deep + 1);
-          flush(deep + 1);
-        }
-      };
-      walk(root, 0);
-      flush(0);
+      const lines = outline(root);
       let size = 0;
       let to = Math.max(0, (from || 1) - 1);
       const start = to;
-      while (to < lines.length && (to === start || size + lines[to].length < 16000)) size += lines[to++].length + 1;
+      while (to < lines.length && (to === start || size + lines[to].length < (most || 16000))) size += lines[to++].length + 1;
       return { says: lines.slice(start, to).join("\n"), next: to < lines.length ? to + 1 : 0, all: lines.length, title: line(document.title), scrolled: scrollY > 0 };
+    },
+    // Remembers how the page is, so that what an action changed can be told without reading all of it again.
+    before() {
+      before = document.body ? outline(document.body) : [];
+      return { is: true };
+    },
+    // Gives null if this is another page than before.
+    after() {
+      if (!before || !document.body) return null;
+      const now = outline(document.body);
+      const count = (list) => list.reduce((m, l) => m.set(l.trim(), (m.get(l.trim()) ?? 0) + 1), new Map());
+      const only = (list, other) => list.filter((l) => {
+        const n = other.get(l.trim()) ?? 0;
+        if (n) other.set(l.trim(), n - 1);
+        return !n;
+      });
+      const r = { fresh: only(now, count(before)).map((l) => l.trim()), gone: only(before, count(now)).map((l) => l.trim()) };
+      before = null;
+      return r;
     },
     name(n) {
       const el = get(n);
@@ -339,10 +365,6 @@ function reader() {
       if (el.isContentEditable || el.value !== was) return wrong;
       set(el, add ? was + text : text);
       return {};
-    },
-    value(n) {
-      const el = get(n);
-      return el ? { is: say(el) + state(el) } : { gone: true };
     },
     // Before keys: the page goes on where its focus was.
     aim() {

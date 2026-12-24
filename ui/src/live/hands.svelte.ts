@@ -56,7 +56,7 @@ export class Hands {
           return { frame, x, y };
         }, () => this.#left.has(id)) };
       }
-      if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_start.");
+      if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
       // Uses of pages wait for each other; looking does not have to.
       if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
       const before = this.#turn;
@@ -141,7 +141,7 @@ export class Hands {
   }
 
   /** Waits until a page is there and does not change any more. A page that always changes is not waited for long. */
-  async #settle(name: string, now: () => void, most: number) {
+  async #settle(name: string, now: () => void, most: number, quiet = 200) {
     const start = Date.now();
     let title = "";
     for (let there = 0; Date.now() - start < most; ) {
@@ -151,7 +151,7 @@ export class Hands {
       if (c?.loaded) {
         there ||= Date.now();
         title = c.title;
-        if (c.whole && c.since > 200 || Date.now() - there > 2000) return title;
+        if (c.whole && c.since > quiet && (quiet === 200 || Date.now() - start > quiet) || Date.now() - there > 2000) return title;
       }
       await sleep(60);
     }
@@ -189,8 +189,7 @@ export class Hands {
     const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });
     if (s.do === "click" || s.do === "double") return note;
     await this.#act(name, { kind: "text", element: s.element, add: s.do === "add", text: s.text ?? "" });
-    const v = (await this.#shell!.ask(name, "value", s.element)) as { is?: string } | null;
-    return v?.is ? `It says now: ${v.is}` : "";
+    return "";
   }
 
   async #do(m: Errand, now: () => void): Promise<Seen> {
@@ -222,6 +221,7 @@ export class Hands {
       return { page, png, text: `${page} as it is now.` };
     }
     const use = this.#take(name, m);
+    const wrong = await this.#wrongs(name);
     if (m.what === "run") {
       const r = (await this.#shell!.hands("run", name, { code: i.code })) as { is?: string; no?: string } | null;
       const says = r?.is ?? r?.no ?? "The page went away in the middle.";
@@ -230,6 +230,7 @@ export class Hands {
     // Several steps: what was done is said, also when one of them does not work.
     const steps = i.steps ?? [];
     const notes: string[] = [];
+    await this.#shell!.ask(name, "before");
     let title = "";
     for (const [n, s] of steps.entries()) {
       try {
@@ -237,7 +238,8 @@ export class Hands {
         if (use.taken) throw new No("The person took over this page.");
         const note = await this.#step(name, s, use);
         if (note) notes.push(steps.length > 1 ? `Step ${n + 1}: ${note}` : note);
-        title = await this.#settle(name, now, 10_000);
+        // After the last one a little longer: what a server answers often comes later than what a click changes at once.
+        title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
       } catch (e) {
         if (!(e instanceof No)) throw e;
         const done = n ? `Steps 1 to ${n} are done; ` : "";
@@ -245,7 +247,37 @@ export class Hands {
       }
     }
     const after = this.#shows(name);
-    return { page: after, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : ""].filter(Boolean).join("\n") };
+    return { page: after, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : "", await this.#changes(name), await this.#wrongs(name, wrong)].filter(Boolean).join("\n") };
+  }
+
+  /** What an action changed on the page. So nobody has to read the page again only to see that. */
+  async #changes(name: string) {
+    const r = (await this.#shell!.ask(name, "after")) as { fresh: string[]; gone: string[] } | null;
+    if (!r) return this.#start(name);
+    const part = (what: string, list: string[], most: number) => {
+      const out: string[] = [];
+      let size = 0;
+      for (const l of list) if ((size += l.length) < most) out.push(`  ${l}`); else break;
+      if (out.length < list.length) out.push(`  and ${list.length - out.length} more lines; page_read gives all`);
+      return out.length ? `${what}:\n${out.join("\n")}` : "";
+    };
+    const now = new Set(r.fresh.map((l) => /^\[\w+\]/.exec(l)?.[0])); // what is only another way now is not gone
+    r.gone = r.gone.filter((l) => !now.has(/^\[\w+\]/.exec(l)?.[0] ?? "-"));
+    return [part("New or changed on the page", r.fresh, 4000), part("Not there any more", r.gone, 1000)].filter(Boolean).join("\n") || "Nothing that can be read changed on the page.";
+  }
+  /** The first part of a page. */
+  async #start(name: string) {
+    const r = (await this.#shell!.ask(name, "read", "", 0, 6000)) as { says?: string; next?: number; all?: number } | null;
+    return r?.says ? `${r.says}${r.next ? `\n(${r.all} lines in all; page_read goes on with from ${r.next})` : ""}` : "";
+  }
+  /** The errors in the log of a page; with those from before: only the new ones. */
+  async #wrongs(name: string): Promise<string[]>;
+  async #wrongs(name: string, before: string[]): Promise<string>;
+  async #wrongs(name: string, before?: string[]) {
+    const all = (((await this.#shell!.hands("log", name)) as string[] | null) ?? []).filter((l) => /^(error|failed request):/.test(l));
+    if (!before) return all;
+    const fresh = all.filter((l) => !before.includes(l));
+    return fresh.length ? `New errors in the log:\n${fresh.slice(-5).map((l) => `  ${l.slice(0, 300)}`).join("\n")}` : "";
   }
 
   async #open(m: Errand, now: () => void): Promise<Seen> {
@@ -257,12 +289,13 @@ export class Hands {
     const a = this.#weft.open(u.href);
     const f = this.#weft.canvas().frames.find((x) => x.artboard === a.id);
     if (!f) throw new No("The page could not be put on the canvas.");
+    const wrong = there?.name === f.name ? await this.#wrongs(f.name) : [];
     this.#last.set(m.thread, { frame: f.name, artboard: a.id });
     if (there && there.name !== f.name) delete this.pages[there.name];
     this.#take(f.name, m);
     const title = await this.#settle(f.name, now, 30_000);
     const page = this.#shows(f.name);
-    return { page, text: `${page} is open.${page !== u.pathname + u.search ? ` The app went there from ${u.pathname}.` : ""}`, says: `Title: ${title}` };
+    return { page, text: `${page} is open.${page !== u.pathname + u.search ? ` The app went there from ${u.pathname}.` : ""}`, says: [`Title: ${title}`, await this.#start(f.name), await this.#wrongs(f.name, wrong)].filter(Boolean).join("\n") };
   }
 
   async #wait(m: Errand, name: string, now: () => void): Promise<Seen> {

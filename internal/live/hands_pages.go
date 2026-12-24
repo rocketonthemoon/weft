@@ -106,7 +106,7 @@ func (s *Server) pageTools() {
 	type address struct {
 		Page string `json:"page" about:"path in the app, such as /search?q=ferry"`
 	}
-	add(s, "page_open", "Open a page", usual, "Shows a page of the app on the canvas, or loads it again, and waits for it.",
+	add(s, "page_open", "Open a page", usual, "Shows a page of the app on the canvas, or loads it again. Gives what is on it, as page_read does.",
 		func(_ context.Context, _ use, in address) (words, error) {
 			return words{text: "Open " + oneLine(in.Page)}, nil
 		},
@@ -117,7 +117,7 @@ func (s *Server) pageTools() {
 		Page  string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
 		Steps []step `json:"steps"`
 	}
-	add(s, "page_do", "Use a page", usual, "Uses a page as the person would, with real clicks and keys. Give all steps that you know at once, such as a whole form. It stops at the first step that does not work.",
+	add(s, "page_do", "Use a page", usual, "Uses a page as the person would, with real clicks and keys. Give all steps that you know at once, such as a whole form. It stops at the first that does not work, and gives what changed on the page.",
 		func(ctx context.Context, u use, in steps) (words, error) {
 			if len(in.Steps) > mostSteps {
 				return words{}, tools.Mistake(fmt.Sprintf("At most %d steps at once.", mostSteps))
