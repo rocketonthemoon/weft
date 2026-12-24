@@ -48,7 +48,7 @@ const exclude = "node_modules/\n.venv/\nvenv/\n__pycache__/\n.next/\n.nuxt/\n.sv
 
 // Open prepares snapshots of the project in dir, kept in the folder git.
 func Open(ctx context.Context, dir, git string) (*Repo, error) {
-	if _, err := term.Find("git", term.Env()); err != nil {
+	if _, err := findGit(); err != nil {
 		return nil, ErrNoGit
 	}
 	r := &Repo{dir: dir, git: git, max: maxFile}
@@ -58,6 +58,14 @@ func Open(ctx context.Context, dir, git string) (*Repo, error) {
 	return r, r.mend(ctx)
 }
 
+// findGit looks on weft's own PATH, and then on the one of the person's terminal, which can know more places.
+func findGit() (string, error) {
+	if bin, err := term.Find("git", os.Environ()); err == nil {
+		return bin, nil
+	}
+	return term.Find("git", term.Env())
+}
+
 // run calls git on the project with weft's own folder. Nothing of the person's git settings takes part: hooks,
 // signing or filters of theirs must not run here.
 func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...string) (string, error) {
@@ -65,7 +73,11 @@ func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...s
 		"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "gc.auto=0",
 		"-c", "core.untrackedCache=false", "-c", "core.excludesFile=" + os.DevNull, "-c", "core.longpaths=true",
 		"-c", "core.fsync=committed,reference", "-c", "core.fsyncMethod=batch"}, args...)
-	cmd := exec.CommandContext(ctx, term.Path("git"), all...)
+	bin, err := findGit()
+	if err != nil {
+		return "", ErrNoGit
+	}
+	cmd := exec.CommandContext(ctx, bin, all...)
 	cmd.Dir = r.dir
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
