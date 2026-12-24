@@ -11,6 +11,7 @@ import { guard, guardWindows, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
 import { look } from "./look.mjs";
+import { maps, unravel } from "./made.mjs";
 import { trace } from "./pick.mjs";
 import { newer, page } from "./update.mjs";
 import { watch } from "./watch.mjs";
@@ -390,7 +391,10 @@ ipcMain.handle("trace", async (e, name, places, words) => {
   const had = Array.isArray(words) ? words.slice(0, 500).filter((w) => Array.isArray(w?.place) && w.place.every(Number.isInteger)).map((w) => ({ place: w.place, text: String(w.text) })) : [];
   if (!frame || !Array.isArray(places) || !places.every((p) => Array.isArray(p) && p.every(Number.isInteger))) return null;
   const late = new Promise((ok) => setTimeout(ok, 4000, null));
-  return plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
+  const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
+  if (!Array.isArray(got?.nodes)) return got;
+  const codes = await unravel(got.nodes, Array.isArray(got.scripts) ? got.scripts : [], (scripts) => Promise.race([frame.executeJavaScript(`(${maps})(${JSON.stringify(scripts)})`).catch(() => null), late]));
+  return { nodes: got.nodes, ask: got.ask, codes };
 });
 
 const fromWeft = (e) => win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin;

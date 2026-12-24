@@ -90,9 +90,10 @@ func made(name string) bool {
 func (s *Server) sourceRoutes() {
 	// Where elements of a page come from.
 	inProject(s, "/live/source", func(ctx context.Context, ss *session, in struct {
-		Page  string `json:"page"`
-		Nodes []node `json:"nodes"`
-		Ask   []int  `json:"ask"`
+		Page  string   `json:"page"`
+		Nodes []node   `json:"nodes"`
+		Ask   []int    `json:"ask"`
+		Codes []string `json:"codes"`
 	}) (any, error) {
 		tags, err := ss.source(ctx).Tags()
 		if err != nil {
@@ -100,7 +101,7 @@ func (s *Server) sourceRoutes() {
 		}
 		out := []place{}
 		for _, p := range in.Ask[:min(len(in.Ask), maxAsked)] {
-			f := source.Find(tags, in.Page, around(in.Nodes, p))
+			f := source.Find(tags, in.Page, around(in.Nodes, p), in.Codes...)
 			l := place{Sure: f.Sure, Also: f.Also}
 			if t := f.Tag; t != nil {
 				l.File, l.Line, l.Col, l.Words = t.File, t.Line, t.Col, t.Words()
@@ -123,6 +124,7 @@ func (s *Server) sourceRoutes() {
 	inProject(s, "/live/edit", func(ctx context.Context, ss *session, in struct {
 		Page  string      `json:"page"`
 		Nodes []node      `json:"nodes"` // the element is the last one
+		Codes []string    `json:"codes"`
 		Want  source.Want `json:"want"`
 	}) (any, error) {
 		x := ss.source(ctx)
@@ -130,7 +132,7 @@ func (s *Server) sourceRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		f := source.Find(tags, in.Page, around(in.Nodes, len(in.Nodes)-1))
+		f := source.Find(tags, in.Page, around(in.Nodes, len(in.Nodes)-1), in.Codes...)
 		if f.Sure != source.Exact {
 			return no{No: "weft is not sure where this is in the code."}, nil
 		}

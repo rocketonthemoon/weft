@@ -20,6 +20,7 @@ type Element struct {
 	At     string   `json:"at"`     // file:line:column
 	Files  []string `json:"files"`  // of the components around it, from the inside out
 	Owners []string `json:"owners"` // the names of those components
+	Made   []Made   `json:"made"`   // where the element was written, then the components that it is the outermost element of
 }
 
 // Sure says how sure a place is.
@@ -47,7 +48,8 @@ type fit struct {
 
 // Find looks for the place that made path[0]. The rest of path are the elements around it, from the inside out.
 // The page is its address without the host; pages of plain files can be told apart by it.
-func Find(tags []*Tag, page string, path []Element) Found {
+// The codes are the files as they were when the page got them.
+func Find(tags []*Tag, page string, path []Element, codes ...string) Found {
 	if len(path) == 0 {
 		return Found{Sure: Unknown}
 	}
@@ -57,6 +59,9 @@ func Find(tags []*Tag, page string, path []Element) Found {
 				return Found{Sure: Exact, Tag: t}
 			}
 		}
+	}
+	if t := written(tags, path[0], codes); t != nil {
+		return Found{Sure: Exact, Tag: t}
 	}
 	var fits []fit
 	for _, t := range tags {

@@ -95,7 +95,7 @@ export class Design {
     let places: Place[] = [];
     if (list?.length && this.#project()) {
       const t = await shell?.trace(frame, list.map((l) => l.place), frame === this.frame ? this.#had() : []);
-      if (t) places = await this.#post<Place[]>("/live/source", { page: this.#page(frame), nodes: t.nodes, ask: t.ask }).catch(() => []);
+      if (t) places = await this.#post<Place[]>("/live/source", { page: this.#page(frame), nodes: t.nodes, ask: t.ask, codes: t.codes }).catch(() => []);
     }
     if (turn !== this.#turn) return;
     // A page that loads again is a new frame. What was chosen on it is looked for there, and shown until it is found.
@@ -309,7 +309,7 @@ export class Design {
     const t = await shell?.trace(this.frame, [at.place], texts);
     if (!t) return asks("The page does not answer.");
     const r = await this.#post<{ id: number; file: string; line: number; no?: string; others?: number }>("/live/edit", {
-      page: this.#page(this.frame), nodes: t.nodes.slice(0, t.ask[0] + 1),
+      page: this.#page(this.frame), nodes: t.nodes.slice(0, t.ask[0] + 1), codes: t.codes,
       want: { ...want, inline: rule?.inline ?? false, selector: rule?.selector ?? "", media: rule?.media ?? [], declared: rule?.declared ?? "", others, wide, rem: this.look?.rem ?? 0 },
     });
     if (r.id) {

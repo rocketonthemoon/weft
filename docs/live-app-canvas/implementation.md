@@ -302,10 +302,21 @@ their own line number. "Exact" means weft writes by itself.
 | Svelte (starter) | 236 | 0 | 3 | 0 |
 | React Router with Tailwind (starter, not used while building) | 14 | 2 | 2 | 0 |
 | React with Vite (starter, not used while building) | 47 | 1 | 2 | 0 |
+| React with Bun (a music player, 12 pages), without what React says | 525 | 2112 | 83 | 0 |
+| The same, with what React says | 2720 | 0 | 0 | 0 |
 
-Small projects; a large one with many alike components will have fewer exact answers. Unknown are mostly tags that a
-library writes, and tags kept in data. No source maps are needed: weft reads the tags in the code and compares them
-with the page, and uses what a framework tells in development as a hint.
+Most are small projects. Unknown are mostly tags that a library writes, and tags kept in data. weft reads the tags in the
+code and compares them with the page, and uses what a framework tells in development as a hint.
+
+**What React says** (`shell/src/made.mjs`, `internal/source/made.go`). In development each React element keeps where it was
+written: older versions the file and line, newer ones a place in the script, which the script's source map leads back to
+the file. Tried with Bun, Vite and Next.js. It is only used when nothing speaks against it:
+
+- React may keep the place where an element was *first* made. weft takes the one that its parent holds now. If there is
+  none, the tag has to be the only one of its kind that its component can be.
+- After a change the server may give another script under the same address. Its size has to be that of the script the page got.
+- If the file changed since, weft looks for the same tag in it. When it could be one of several, weft is not sure.
+- The tag has to fit what the page shows. Otherwise weft looks by itself, as for every other framework.
 
 How it behaves, where the plan left it open:
 

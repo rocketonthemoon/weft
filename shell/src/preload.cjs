@@ -6,6 +6,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const own = process.argv.find((a) => a.startsWith("--weft-origin="))?.slice("--weft-origin=".length);
 
+// The browser forgets the sizes of scripts after the first 250. weft compares them before it trusts a script's map (made.mjs).
+if (window !== window.top) performance.setResourceTimingBufferSize(5000);
+
 if (window === window.top) {
   if (location.origin === own) {
     contextBridge.exposeInMainWorld("weftShell", {
