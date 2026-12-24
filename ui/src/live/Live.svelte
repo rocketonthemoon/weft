@@ -1625,7 +1625,7 @@
 {#snippet where()}
   <form onsubmit={openAddress}>
     <label class="sr" for="address">Address of your running app</label>
-    <input id="address" bind:value={address} placeholder={app ? "Add a page, such as /about" : (home ? "Address of a running app" : "localhost:3000")} spellcheck="false" autocomplete="off" />
+    <input id="address" bind:value={address} placeholder={app ? "Add a page, such as /about" : (home ? "Address of a running app" : "Address, such as localhost:3000")} spellcheck="false" autocomplete="off" />
     <button class="go" class:gone={!address.trim() && (home || canvas.artboards.length > 0)} disabled={!address.trim()}>{canvas.artboards.length ? "Add page" : "Open"}</button>
   </form>
 {/snippet}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fileIcon } from "./icons.ts";
   import type { Snippet } from "svelte";
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
   import { getContext, tick } from "svelte";
@@ -83,7 +84,7 @@
   {@render edge()}
   <div class="tabs">
     <div class="files" use:tabRow={shown?.path}>
-      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-{isDesign(f.path) ? 'symbol-color' : 'file-code'}"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
+      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
     </div>
     <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
@@ -94,7 +95,7 @@
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}
         <div class="hunk" tabindex="-1" role="group" aria-label="Change at line {line(h)}">
-          <div class="which"><span title="F7: next change, Shift+F7: the one before">{#if isDesign(shown.path) && layers(h)}<b>{layers(h)}</b> · line {line(h)}{:else}Line {line(h)}{/if}{#if h.yours}<em title="Reject takes back your own change here as well"> · you changed this too</em>{/if}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+          <div class="which"><span title="F7: next change, Shift+F7: the one before">{#if isDesign(shown.path) && layers(h)}<b>{layers(h)}</b> · line {line(h)}{:else}Line {line(h)}{/if}{#if h.yours}<em title="You changed this place too. Reject takes back both.">and your own change</em>{/if}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
           <DiffLines hunk={h} numbers wrap={isDesign(shown.path)} />
         </div>
       {/each}
@@ -107,7 +108,7 @@
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
-  .which em { font-style: normal; color: #e2c08d; }
+  .which em { margin-left: 4px; font-style: normal; color: #e2c08d; }
   .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
   small { font-size: 12px; color: #e2c08d; }
   small.added { color: #73c991; }

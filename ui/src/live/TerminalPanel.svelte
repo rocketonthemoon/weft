@@ -22,7 +22,7 @@
   <div class="head">
     <h2>Terminal</h2>
     {#if shown}
-      {#if processes.length === 1 && !shown.own}<span class="says" class:failed={failed(shown)}>{says(shown)}</span>{/if}
+      {#if processes.length === 1 && !shown.own}<span class="says" class:failed={failed(shown)} class:over={shown.status === "ended"}>{says(shown)}</span>{/if}
       {#if shown.own}<button class="icon" aria-label="Close {shown.name}" title="Close this terminal, with what runs in it" onclick={() => onend(shown.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
       {:else}
       {#if !shown.static || shown.status === "ended"}<button class="icon" aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-restart"></i></button>{/if}
@@ -39,7 +39,7 @@
       <div class="list">
         {#each processes as p (p.id)}
           <button class="row" class:on={p.id === shown?.id} onclick={() => (chosen = p.id)}>
-            <i aria-hidden="true" class="codicon codicon-{p.by ? "hubot" : "terminal"}"></i><span class="what" title={p.by ? `${p.by} opened this terminal` : undefined}>{p.name} <small>{p.by ?? port(p)}</small></span>{#if !p.own}<span class="says" class:failed={failed(p)}>{says(p)}</span>{/if}
+            <i aria-hidden="true" class="codicon codicon-{p.by ? "hubot" : "terminal"}"></i><span class="what" title={p.by ? `${p.by} opened this terminal` : undefined}>{p.name} <small>{p.by ?? port(p)}</small></span>{#if !p.own}<span class="says" class:failed={failed(p)} class:over={p.status === "ended"}>{says(p)}</span>{/if}
           </button>
         {/each}
       </div>
@@ -64,5 +64,6 @@
   small { font-size: 12px; color: var(--ink-3); }
   .on small { color: inherit; }
   .says { color: #73c991; }
+  .says.over { color: var(--ink-3); }
   .says.failed { color: #ff7b72; }
 </style>

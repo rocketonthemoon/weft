@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fileIcon } from "./icons.ts";
   import { names, type Design } from "./design.svelte.ts";
   import ColourField from "./ColourField.svelte";
   import PictureField from "./PictureField.svelte";
@@ -63,7 +64,7 @@
     <div class="head">
       <div class="first"><i aria-hidden="true" class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span>{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
-        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
+        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft leaves changes to the agent.</p>{/if}
       {:else}<p>weft can't tell where this is in the code. The agent can look for it.</p>{/if}
     </div>

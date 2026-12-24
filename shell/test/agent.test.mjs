@@ -150,7 +150,7 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nmine\n");
   await win.getByRole("button", { name: "Review changes" }).click();
   await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();
-  await win.getByText("you changed this too").waitFor();
+  await win.getByText("and your own change").waitFor();
   await win.getByRole("button", { name: "Reject the change at line 5, with your own" }).waitFor();
   await shoot("review-mine");
   await win.getByRole("button", { name: "Close the review" }).click();

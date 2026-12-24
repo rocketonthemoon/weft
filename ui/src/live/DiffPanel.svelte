@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fileIcon } from "./icons.ts";
   import type { Snippet } from "svelte";
   // What is different: in the files now, or in one commit.
   import { untrack } from "svelte";
@@ -44,7 +45,7 @@
   {@render edge()}
   <div class="tabs">
     <div class="files">
-      {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}><i aria-hidden="true" class="codicon codicon-file-code"></i>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
+      {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}><i aria-hidden="true" class="codicon codicon-{fileIcon(x.f.path)}"></i>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
     </div>
     <button class="icon" aria-label="Close the changes" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
