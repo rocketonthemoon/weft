@@ -31,6 +31,7 @@ if (window === window.top) {
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
       newer: () => ipcRenderer.invoke("newer"),
       getNewer: () => ipcRenderer.invoke("get-newer"),
+      openPage: (address) => ipcRenderer.invoke("open-page", address),
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
       export: (job) => ipcRenderer.invoke("export", job),

@@ -118,8 +118,12 @@ The full Electron security checklist is a test list for step 1.
 No iframe `sandbox`. Forms, pop-ups, storage, sockets, downloads and file pickers work. Camera, location and
 similar ask first. Sign-in pages that refuse frames open in a normal window with the same session.
 
-Fallback when an app does not work in a frame at all: that page opens as one full-size view
-(`WebContentsView`) with the helper, without the zooming canvas.
+Fallback when an app does not work in a frame at all: that page opens in a window of its own,
+from its tab, with the same sign-in. The design tools do not reach into that window.
+
+An app on `https://localhost` works with a certificate made at home. That is accepted for the app on the canvas only. Its cookies are
+marked to hold inside a frame too, because weft itself is `http` and the browser would count the app as another site. Cookies that such an app
+sets with JavaScript, without saying `SameSite=None`, still do not hold.
 
 ## 3. Data
 
@@ -190,7 +194,7 @@ Size: S is small, M is medium, L is large.
 | Question | Result |
 | --- | --- |
 | Sign-in inside a frame (Django, which also refuses frames) | Works when weft and the app both use `localhost`. With weft on `127.0.0.1` it fails (403), because the cookies then belong to another site |
-| Apps that print `127.0.0.1` or `0.0.0.0` | weft opens them as `localhost`. An app that listens only on another name still needs the fallback; not built yet |
+| Apps that print `127.0.0.1` or `0.0.0.0` | weft opens them as `localhost`. An app that answers only to another name is not supported |
 | Live reload (Next.js) | Works, without a reload of the page |
 | Clicks and typing in a zoomed page | Land in the right place |
 | Helper, option B (preload in every frame) | Runs before the page, stays after reload and navigation, works with dev tools open. **Chosen** |
@@ -198,7 +202,7 @@ Size: S is small, M is medium, L is large.
 | Ten live pages | 60 frames a second while panning and zooming, slowest frame 33 ms, about 900 MB for the whole window. More than ten was not measured |
 | React in development | The page tells the component of an element, so 3.1 has something to work with |
 
-Not checked yet: Mac and Windows by hand, a normal laptop, apps on `https` with their own certificate.
+Not checked yet: Mac and Windows by hand, a normal laptop.
 
 **Following links.** The live page the person used moves to the artboard of the page it now shows, with everything in
 its memory (typed text, a basket). A fresh copy takes the place it left. A redirect without a click stays where it is
@@ -208,7 +212,6 @@ and its tab says which page it shows. Pages that differ only after `?` share one
 
 Built and tested on Linux; the demo below works for all three fixtures. Open before step 1 is done:
 
-- The fallback for apps that do not work in a frame is not built.
 - The panels of the design that belong to later steps (agent, files, search, git, ship) are left out, not shown empty.
 
 What turned out different from the plan:

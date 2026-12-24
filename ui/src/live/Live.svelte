@@ -841,6 +841,7 @@
           <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:max-width="{model.WIDTH * cam.z}px">
             <button class="name" title={a.title || a.path} onclick={() => show(a)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{a.path}</span>{#if elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
             <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
+            <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
             <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => model.removeArtboard(canvas, a.id)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
           </div>
         {/each}

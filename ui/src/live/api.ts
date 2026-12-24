@@ -46,6 +46,7 @@ export interface WeftShell {
   showExport(): Promise<void>;
   newer(): Promise<string>;
   getNewer(): Promise<void>;
+  openPage(address: string): Promise<void>;
   openWeb(address: string): Promise<void>;
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;

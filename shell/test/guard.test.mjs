@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowFraming, mayOpen, permission, savesFile } from "../src/guard.mjs";
+import { allowFraming, anywhere, mayOpen, permission, savesFile } from "../src/guard.mjs";
 
 test("only the rules against framing are taken out", () => {
   assert.deepEqual(allowFraming({
@@ -20,4 +20,10 @@ test("windows and permissions", () => {
   assert.ok(permission("fullscreen").free && permission("media").ask);
   assert.deepEqual(permission("openExternal"), {});
   assert.deepEqual(permission("constructor"), {});
+});
+
+test("the cookies of an https app hold in a frame, and keep their other rules", () => {
+  assert.deepEqual(anywhere({ "Set-Cookie": ["a=1; Path=/; HttpOnly; SameSite=Strict", "secure=x; Secure; Max-Age=5"], Vary: ["Cookie"] }), {
+    "Set-Cookie": ["a=1; Path=/; HttpOnly; SameSite=None; Secure", "secure=x; Max-Age=5; SameSite=None; Secure"], Vary: ["Cookie"],
+  });
 });

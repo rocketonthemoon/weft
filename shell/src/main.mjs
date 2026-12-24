@@ -17,11 +17,19 @@ const exe = process.platform === "win32" ? ".exe" : "";
 const coreBin = app.isPackaged ? path.join(process.resourcesPath, `weft-core${exe}`)
   : process.env.WEFT_CORE_BIN || path.join(root, "shell", "bin", `weft-core${exe}`);
 const uiDir = app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(root, "public");
-if (process.env.WEFT_STATE_DIR) app.setPath("userData", path.join(process.env.WEFT_STATE_DIR, "browser"));
+// The browser keeps its things in a folder of its own, next to what weft-core keeps.
+app.setPath("userData", path.join(process.env.WEFT_STATE_DIR || path.join(app.getPath("appData"), "weft"), "browser"));
 
 // The system sandbox for every page, also in windows that the app opens. enableSandbox undoes --no-sandbox, which
 // containers need where they run as root; there each window still asks for it itself.
 if (!app.commandLine.hasSwitch("no-sandbox")) app.enableSandbox();
+// An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
+// and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
+app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
+  const home = appOrigin && originOf(url.replace(/^wss:/, "https:")) === appOrigin;
+  if (home) e.preventDefault();
+  answer(Boolean(home));
+});
 app.on("web-contents-created", (_, contents) => guardWindows(contents));
 
 let core;
@@ -223,6 +231,11 @@ ipcMain.handle("notify", (e, m) => {
 // In a session of its own, which is only kept in memory: the request carries nothing of the person or of their app.
 ipcMain.handle("newer", (e) => (fromWeft(e) && app.isPackaged ? newer(app.getVersion(), (...a) => session.fromPartition("updates").fetch(...a)) : ""));
 ipcMain.handle("get-newer", (e) => { if (fromWeft(e)) return shell.openExternal(page); });
+
+// A page of the app outside the canvas, for one that does not work inside another page.
+ipcMain.handle("open-page", (e, address) => {
+  if (fromWeft(e) && typeof address === "string" && appOrigin && originOf(address) === appOrigin) openWindow(address);
+});
 
 ipcMain.handle("open-web", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);

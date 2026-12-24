@@ -77,8 +77,10 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
 
   session.webRequest.onHeadersReceived((d, done) => {
     const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame" && app() && originOf(d.url) === app();
+    // weft is http, so an app with https counts as another site inside it, and would lose its sign-in.
+    const headers = app()?.startsWith("https:") && originOf(d.url) === app() ? anywhere(d.responseHeaders ?? {}) : d.responseHeaders ?? {};
     if (inCanvas && savesFile(d.responseHeaders ?? {}) && d.frame && isFile(d.frame)) return done({ cancel: true });
-    done(inCanvas ? { responseHeaders: allowFraming(d.responseHeaders ?? {}) } : {});
+    done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === d.responseHeaders ? {} : { responseHeaders: headers });
   });
 
   // The app may not replace weft. weft itself never navigates its window.
@@ -105,6 +107,12 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     }, () => done(false));
   });
   session.setPermissionCheckHandler((_, name, origin) => permission(name).free === true || granted.has(`${originOf(origin)} ${name}`));
+}
+
+/** Cookies that also hold inside a page of another site. Only for the person's own app on this computer. */
+export function anywhere(headers) {
+  return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, k.toLowerCase() !== "set-cookie" ? v
+    : [v].flat().map((c) => `${c.split(";").filter((p, i) => !i || !/^\s*(samesite|secure)\b/i.test(p)).join(";")}; SameSite=None; Secure`)]));
 }
 
 /** Pages may open windows, as in a browser. Those windows get nothing of weft. */

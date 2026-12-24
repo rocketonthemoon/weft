@@ -15,6 +15,7 @@ const root = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
 
 // Nobody can run their own code as weft.
 const node = spawnSync(program, [...root, "-e", "console.log('ran as node')", "--version"], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", WEFT_STATE_DIR: path.join(tmp, "node") }, encoding: "utf8", timeout: 8000, killSignal: "SIGKILL" });
+assert.ok(!node.error || node.error.code === "ETIMEDOUT", `${program} does not start: ${node.error}`);
 assert.ok(!node.stdout.includes("ran as node"), "the program runs as Node.js");
 
 const weft = spawn(program, [...root, "--remote-debugging-port=0"], { cwd: tmp, env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") }, stdio: ["ignore", "inherit", "pipe"] });
