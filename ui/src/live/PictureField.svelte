@@ -2,7 +2,8 @@
   // The picture that an element shows, if it is a file of the project.
   import { untrack } from "svelte";
   import { call } from "./api.ts";
-  import { pictureAddress, pictureOf, putPicture, readPictures, type Picture } from "./pictures.ts";
+  import { pictureOf } from "./pictureOf.ts";
+  import { pictureAddress, putPicture, readPictures, type Picture } from "./pictures.ts";
 
   let { project, shows, fresh, onshow, onwrote, onerror }: { project: number; shows: string; fresh: unknown; onshow: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void } = $props();
   let list = $state.raw<Picture[]>([]);

@@ -66,7 +66,7 @@ export interface WeftShell {
   version: string;
 }
 
-export const shell = (globalThis as unknown as { weftShell?: WeftShell }).weftShell;
+export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pictureOf } from "../ui/src/live/pictures.ts";
+import { pictureOf } from "../ui/src/live/pictureOf.ts";
 
 const at = (address: string, ...paths: string[]) => pictureOf(address, paths.map((path) => ({ path })))?.path;
 
