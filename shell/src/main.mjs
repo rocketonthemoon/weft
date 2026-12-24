@@ -198,6 +198,7 @@ async function start() {
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#1f1f1f", title: "weft",
     webPreferences: {
+      disableHtmlFullscreenWindowResize: process.platform === "darwin", // guard.mjs says why
       preload: path.join(here, "preload.cjs"),
       nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,

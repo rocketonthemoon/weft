@@ -117,16 +117,22 @@ test("the person sees that a page fills the screen, and gets out", async () => {
     for (const n of ["enter-full-screen", "leave-full-screen", "enter-html-full-screen", "leave-html-full-screen"]) for (const [who, x] of [["window", w], ["page", w.webContents]]) x.on(n, () => globalThis.moves.push(`${Date.now() - from} ms: ${who} ${n}`));
     w.webContents.on("before-input-event", (_, i) => globalThis.moves.push(`${Date.now() - from} ms: ${i.type} ${i.key}`));
   });
-  await click(frame, "#b");
   const says = win.getByText("fills the screen. Press Esc to leave.");
-  await says.waitFor();
-  assert.ok(await says.evaluate((e) => { const b = e.getBoundingClientRect(); return e.textContent.startsWith("localhost:") && b.width > 100 && b.y >= 0; }));
-  if (process.env.WEFT_SHOTS) await win.screenshot({ path: path.join(process.env.WEFT_SHOTS, "full-screen.png") });
-  await realKey(weft, win, "Escape");
-  await until(() => win.evaluate(() => !document.fullscreenElement), "the screen is weft's again").catch(async (e) => {
-    throw new Error(`${e.message}. ${await weft.evaluate(({ BrowserWindow }) => `${globalThis.moves.join("; ")}; now ${Date.now()}, the window fills the screen: ${BrowserWindow.fromId(1).isFullScreen()}`)}`);
-  });
-  await until(async () => !(await says.isVisible()), "the notice is gone");
+  const fills = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).isFullScreen());
+  // At once, and once the window has arrived: macOS needs a second for that.
+  for (const wait of process.platform === "darwin" ? [false, true] : [false]) {
+    await click(frame, "#b");
+    await says.waitFor();
+    assert.ok(await says.evaluate((e) => { const b = e.getBoundingClientRect(); return e.textContent.startsWith("localhost:") && b.width > 100 && b.y >= 0; }));
+    if (process.env.WEFT_SHOTS) await win.screenshot({ path: path.join(process.env.WEFT_SHOTS, "full-screen.png") });
+    if (wait) await until(fills, "the window fills the screen");
+    await realKey(weft, win, "Escape");
+    await until(() => win.evaluate(() => !document.fullscreenElement), "the screen is weft's again").catch(async (e) => {
+      throw new Error(`${e.message}. ${await weft.evaluate(({ BrowserWindow }) => `${globalThis.moves.join("; ")}; now ${Date.now()}, the window fills the screen: ${BrowserWindow.fromId(1).isFullScreen()}`)}`);
+    });
+    await until(async () => !(await says.isVisible()), "the notice is gone");
+    await until(async () => !(await fills()), "the window is as it was");
+  }
 });
 
 test("a window that a page opens looks like a window", async () => {

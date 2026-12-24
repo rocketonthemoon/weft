@@ -89,36 +89,37 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     if (originOf(e.url) !== core.origin || e.initiator !== wc.mainFrame) e.preventDefault();
   });
 
-  // weft's page hears of a full screen at once. The window says it only after macOS has moved everything into place.
+  // weft's page hears of a full screen at once.
   let full = false;
-  wc.ipc.on("full", (e, on) => { if (e.senderFrame === wc.mainFrame) full = on === true; });
-  wc.on("render-process-gone", () => { full = false; });
-  let there = false;
-  win.on("enter-full-screen", () => { there = true; });
-  // While macOS moves the window, Chromium does not tell the page that the full screen is over, and nobody does so later.
-  // A new size makes it tell the page again.
-  const tell = async () => {
-    for (let i = 0; process.platform === "darwin" && full && i < 5; i++) {
-      await new Promise((ok) => setTimeout(ok, 150));
-      if (!full || win.isDestroyed() || win.isFullScreen()) return;
-      const b = win.getBounds();
-      win.setBounds({ ...b, height: b.height - 1 });
-      await new Promise((ok) => setTimeout(ok, 50));
-      if (!win.isDestroyed()) win.setBounds(b);
+  wc.ipc.on("full", (e, on) => { if (e.senderFrame === wc.mainFrame) { full = on === true; follow(); } });
+  wc.on("render-process-gone", () => { full = false; follow(); });
+  // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
+  // So there the page only fills weft's window (disableHtmlFullscreenWindowResize), and the window follows on its own.
+  let [ours, moving] = [false, false]; // ours: the person did not have weft on the full screen before
+  const follow = async () => {
+    if (process.platform !== "darwin" || moving) return;
+    moving = true;
+    const move = (on) => new Promise((ok) => {
+      const end = setTimeout(ok, 4000);
+      win.once(on ? "enter-full-screen" : "leave-full-screen", () => { clearTimeout(end); ok(); });
+      win.setFullScreen(on);
+    });
+    for (let i = 0; i < 4 && !win.isDestroyed(); i++) { // the page can change its mind while the window moves
+      if (full && !ours && !win.isFullScreen()) { ours = true; await move(true); }
+      else if (!full && ours) { if (win.isFullScreen()) await move(false); ours = false; }
+      else break;
     }
+    moving = false;
   };
-  win.on("leave-full-screen", () => { there = false; tell(); });
+  const out = () => wc.executeJavaScript("if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); 0").catch(() => {});
+  win.on("leave-full-screen", () => { if (full && !moving) out(); }); // the person used the green button
   let leaving = false;
   const leave = async () => {
     if (leaving) return;
     leaving = true;
-    const wait = () => new Promise((ok) => setTimeout(ok, 100));
-    // macOS forgets a wish to leave while it still moves, and the page then waits for ever.
-    for (let i = 0; process.platform === "darwin" && full && !there && i < 40; i++) await wait();
-    for (let i = 0; full && i < 30 && !win.isDestroyed(); i++) {
-      if (i % 10 === 0) wc.executeJavaScript("if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); 0").catch(() => {});
-      if (i === 15) win.setFullScreen(false); // the page does not get out by itself
-      await wait();
+    for (let i = 0; full && i < 3 && !win.isDestroyed(); i++) {
+      out();
+      for (let k = 0; full && k < 10; k++) await new Promise((ok) => setTimeout(ok, 100));
     }
     leaving = false;
   };
