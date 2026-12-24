@@ -263,8 +263,9 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
       await new Promise((r) => setTimeout(r, 300));
       await win.getByRole("button", { name: /^Load .* again$/ }).first().evaluate((b) => b.click());
     }
-    await banner.waitFor({ timeout: 40000 }).catch((e) => {
-      throw new Error(`${e.message}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
+    await banner.waitFor({ timeout: 40000 }).catch(async (e) => {
+      const now = await weft.evaluate(({ app, BrowserWindow }) => JSON.stringify([BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames.map((f) => [f.url, f.osProcessId]), app.getAppMetrics().map((m) => [m.pid, m.type, m.cpu.percentCPUUsage])]));
+      throw new Error(`${e.message}\nThe pages and programs: ${now}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
     });
     await shoot("stuck");
     await button("Load them again").click();

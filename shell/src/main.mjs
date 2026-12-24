@@ -115,10 +115,15 @@ function tellHealth(now) {
 }
 // All pages of the app share a process. This is the last one that was seen.
 let appProcess = 0;
-/** A page that hangs and is loaded again has no address: it waits for its process, and that never gets to it. */
+let calm = 0;
+/**
+ * A page that hangs and is loaded again has no address: it waits for its process, and that never gets to it.
+ * On a busy computer that process gets only a part of a processor, and one measurement can miss it. Two don't.
+ */
 const busyForever = () => {
   const m = app.getAppMetrics().find((x) => x.pid === appProcess);
-  return !!m && m.cpu.percentCPUUsage * os.cpus().length > 80; // it is given as a part of all processors
+  calm = m && m.cpu.percentCPUUsage * os.cpus().length > 40 ? 0 : calm + 1; // it is given as a part of all processors
+  return !!m && calm < 2;
 };
 const pages = watch({
   every: 2000, most: 12_000,
