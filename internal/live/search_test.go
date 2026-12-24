@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/rocketonthemoon/weft/internal/disk"
 )
 
 type searched struct {
@@ -87,6 +89,10 @@ func TestSearchAndReplace(t *testing.T) {
 		t.Fatal(left)
 	}
 	// If one file is not as it was, none is written.
+	free := disk.Free
+	disk.Free = func(string) (uint64, error) { return disk.None - 1, nil }
+	put(query{Text: "price"}, "cost", nil, http.StatusConflict)
+	disk.Free = free
 	ask(t, s, "POST", "/live/replace"+q, map[string]any{"query": query{Text: "price"}, "with": "x", "files": []at{{"web/b.js", revOf([]byte(b))}, {"a.txt", "old"}}}, nil, http.StatusConflict)
 	is(filepath.Join("web", "b.js"), b)
 }

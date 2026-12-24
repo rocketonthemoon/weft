@@ -146,9 +146,12 @@ test("the terminal can be pulled, and pulled shut", async () => {
   await win.locator(".empty").getByRole("button", { name: "Run", exact: true }).click();
   const panel = win.getByRole("region", { name: "Terminal" });
   await panel.waitFor();
+  // The page of the app comes up right where the edge is pulled. It must be there, or it takes the mouse halfway.
+  await win.frameLocator("iframe").first().locator("body").waitFor();
   const before = (await panel.boundingBox()).height;
   await pull("the terminal", 0, -90);
-  await until(async () => (await panel.boundingBox()).height === before + 90, "the terminal is higher");
+  let now;
+  await until(async () => (now = (await panel.boundingBox()).height) === before + 90, "the terminal is higher").catch((e) => { throw new Error(`${e.message}: from ${before} to ${now}`); });
   await pull("the terminal", 0, 5000);
   await until(async () => (await panel.count()) === 0, "the terminal is shut");
   await button("Bottom pane").click();

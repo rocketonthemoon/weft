@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,7 +34,8 @@ func (a *Agents) List(ctx context.Context) ([]Config, error) {
 	for _, s := range texts {
 		var c Config
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
-			return nil, err
+			log.Printf("[weft] an agent's settings can't be read: %v", err)
+			continue // the others still work
 		}
 		out = append(out, c)
 	}

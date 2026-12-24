@@ -5,7 +5,7 @@ export interface Process {
 }
 export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean }
 export interface State {
-  launch: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
+  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
 }
 
 export type PageMessage =

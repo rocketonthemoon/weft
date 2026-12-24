@@ -27,9 +27,11 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {},
 
   return new Promise((ok, fail) => {
     let started = false;
+    let why = ""; // in words for the person
     child.once("error", fail);
-    gone.then(({ code, signal }) => {
-      if (!started) fail(new Error(`weft's core stopped before it was ready (code ${code})`));
+    // Not on "exit": what it said last may still be on its way.
+    child.once("close", (code, signal) => {
+      if (!started) fail(Object.assign(new Error(`weft's core stopped before it was ready (code ${code})`), { why }));
       else if (!stopping) onExit(code, signal);
     });
     createInterface({ input: child.stdout }).on("line", (line) => {
@@ -43,6 +45,7 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {},
         started = true;
         ok({ url: m.url, origin: new URL(m.url).origin, secret, pid: child.pid, stop, kill: () => child.kill("SIGKILL") });
       } else if (typeof m.app === "string") onApp(m.app);
+      else if (typeof m.problem === "string") why = m.problem;
     });
   });
 }

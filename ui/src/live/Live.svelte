@@ -394,7 +394,7 @@
     const s = await core.getState();
     const other = s.launch !== launch;
     take(other && project && !s.project ? await core.openProject(project.folder) : s);
-    if (other) notice = "A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.";
+    if (other && !s.mended) notice = "A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.";
     await agents.show(project?.id ?? 0);
     code.check().catch(() => {});
     git.look().catch(() => {});
@@ -405,6 +405,7 @@
       if (launch && project && !s.project) return; // comeBack opens the project there first
       rev = listed = 0;
       launch = s.launch;
+      if (s.mended) notice = s.mended;
     }
     // Only answers have the list, and the socket can be faster than the first one.
     if (s.projects && s.rev > listed) {
@@ -552,6 +553,15 @@
     const r = design.boxes.find((b) => b.id === design.id);
     return r ? picture(r, a) : null;
   }
+
+  let room = $state.raw({ free: "", low: false, none: false }); // on the disk
+  $effect(() => {
+    void project?.id;
+    const look = () => core.call<typeof room>("GET", "/live/room").then((r) => { room = r; }, () => {});
+    look();
+    const timer = setInterval(look, 30_000);
+    return () => clearInterval(timer);
+  });
 
   let health = $state("fine"); // of the app's pages
   async function pagesAgain() {
@@ -1024,6 +1034,7 @@
       {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
       {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
     {/if}
+    {#if room.low}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>Only {room.free} is free on this disk. {room.none ? "Agents can't start, because weft could not undo what they change." : "Make some room, so that weft can go on keeping earlier versions."}</span></p>{/if}
     {#if health !== "fine" && canvas.artboards.length}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{health === "gone" ? "The app's pages broke and are gone." : "The app's pages don't answer. Something in them may never end."}</span><button class="link" onclick={() => pagesAgain().catch(fail)}>Load them again</button></p>{/if}
     {#if drafts.problem && code.dirty.length}<p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{drafts.problem}</p>{/if}
     {#each cuts as c (c.id)}<CutOff cut={c} onsettle={(finish) => settle(c, finish)} />{/each}

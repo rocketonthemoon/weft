@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { startCore } from "../src/core.mjs";
@@ -40,4 +41,50 @@ test("the core stops when the shell is killed", async () => {
 test("a core that can't start is an error, not a wait", async () => {
   await assert.rejects(startCore({ bin: process.execPath, args: ["-e", "process.exit(3)"] }), /code 3/);
   await assert.rejects(startCore({ bin: path.join(state, "missing") }), /ENOENT/);
+});
+
+const ask = (core, what) => fetch(`${core.url}live/${what}`, { headers: { "X-Weft-Secret": core.secret } }).then((r) => r.json());
+const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await new Promise((r) => setTimeout(r, 100)); assert.ok(fn()); };
+
+test("a new core gets the port of the one before", async () => {
+  const args = ["-ui", ui, "-state", path.join(state, "c")];
+  const first = await startCore({ bin, args });
+  first.kill();
+  assert.ok(await goneSoon(first.pid));
+  const next = await startCore({ bin, args: [...args, "-port", new URL(first.url).port] });
+  assert.equal(next.url, first.url);
+  const { launch } = await ask(next, "state");
+  assert.ok(launch);
+  await next.stop();
+});
+
+test("damaged data is replaced by its last copy, and the person is told", async () => {
+  const dir = path.join(state, "d");
+  const args = ["-ui", ui, "-state", dir];
+  const first = await startCore({ bin, args });
+  assert.equal((await ask(first, "state")).mended, "");
+  await until(() => existsSync(path.join(dir, "backups")) && readdirSync(path.join(dir, "backups")).some((f) => /^weft-.*\.db$/.test(f)));
+  await first.stop();
+  writeFileSync(path.join(dir, "weft.db"), "nothing that could be read as a database, but long enough to have a header. ".repeat(20));
+  const next = await startCore({ bin, args });
+  const { mended } = await ask(next, "state");
+  assert.match(mended, /weft took its copy of .* The files of your projects are not touched\. The damaged file is kept: .*weft\.db\.damaged-/);
+  assert.ok(existsSync(/kept: (.*)$/.exec(mended)[1]));
+  await next.stop();
+});
+
+test("what keeps weft from opening its data is said in words", async () => {
+  const dir = path.join(state, "e");
+  mkdirSync(dir);
+  const db = new DatabaseSync(path.join(dir, "weft.db"));
+  db.exec("PRAGMA user_version = 9999; CREATE TABLE a (b TEXT)");
+  db.close();
+  const why = (d) => startCore({ bin, args: ["-ui", ui, "-state", d], onSay: () => {} }).then(() => "it started", (e) => e.why);
+  assert.match(await why(dir), /newer version of weft/);
+  if (process.platform === "win32" || process.getuid() === 0) return;
+  const shut = path.join(state, "f");
+  mkdirSync(shut);
+  chmodSync(shut, 0o500);
+  assert.match(await why(shut), /may not write into its own folder/);
+  chmodSync(shut, 0o700);
 });

@@ -1,6 +1,6 @@
 // weft's desktop window.
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, shell } from "electron";
-import { constants, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -135,8 +135,22 @@ ipcMain.handle("end-pages", (e) => {
   pages.fresh();
 });
 
+/** Starts the first core. What keeps it from starting is often something that the person can put right. */
+async function firstCore() {
+  for (;;) {
+    try {
+      return await runCore();
+    } catch (e) {
+      say(`the core did not start: ${e?.message ?? e} ${e?.why ?? ""}`);
+      const { response } = await dialog.showMessageBox({ type: "error", title: "weft", message: "weft can't start", detail: `${e?.why || `A part of weft did not start: ${e?.message ?? e}`}\n\nThe files of your projects are not touched. weft's own folder is ${stateDir}`, buttons: ["Try again", "Show the folder", "Quit"], defaultId: 0, cancelId: 2 });
+      if (response === 1) await shell.openPath(stateDir);
+      if (response === 2) return void app.exit(1);
+    }
+  }
+}
+
 async function start() {
-  await runCore();
+  await firstCore();
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600, show: false, backgroundColor: "#1f1f1f", title: "weft",
     webPreferences: {
@@ -409,6 +423,10 @@ ipcMain.handle("export", async (e, job) => {
       if (!data.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1"))) return { problem: "There is no picture to save." };
       await writeFile(to, data);
       return { saved: (exported = to), count: 1 };
+    }
+    for (const dir of [os.tmpdir(), many ? to : path.dirname(to)]) {
+      const s = await statfs(dir).catch(() => undefined); // if that can't be told, writing tells
+      if (s && s.bavail * s.bsize < 200 * 2 ** 20) return { problem: `There is too little room on the disk of ${dir} for an export. Make some room and try again.` };
     }
     // Nothing is written to the chosen place before all of it is ready.
     temp = await mkdtemp(path.join(os.tmpdir(), "weft-export-"));

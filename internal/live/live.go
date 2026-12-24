@@ -38,6 +38,7 @@ type Config struct {
 	Secret string
 	Store  *store.Store
 	State  string // folder for what does not belong into the store
+	Mended string // what happened to a damaged state file, for the person
 	UI     fs.FS
 	// AppChanged is told the origin of the project's app, or "" for none. The shell lets only that one in.
 	AppChanged func(origin string)
@@ -194,6 +195,13 @@ func explain(err error) string {
 		return "That change is not known any more."
 	} else if errors.As(err, &other) {
 		return other.Error()
+	}
+	if store.Full(err) {
+		return "The disk is full, so weft can't remember this. Make some room and try again."
+	} else if store.Damaged(err) {
+		return "weft's own data is damaged. Close weft and open it again: it then takes its last good copy. Your files are not affected."
+	} else if store.Busy(err) || store.ReadOnly(err) {
+		return "weft can't write into its own folder right now. Another program may be using it. Try again."
 	}
 	why := safe.Explain(err)
 	if why != "" && errors.As(err, &file) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/rocketonthemoon/weft/internal/disk"
 	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/restore"
 	"github.com/rocketonthemoon/weft/internal/store"
@@ -240,7 +241,7 @@ func (m *Manager) load(t *thread) error {
 	}
 	var b body
 	if err := json.Unmarshal([]byte(text), &b); err != nil {
-		return err
+		return Refused("This thread is damaged, so weft can't show it. Your files are not affected. You can start another thread.")
 	}
 	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
 	for _, r := range b.Queue {
@@ -976,6 +977,9 @@ func (m *Manager) snapshot(t *thread) error {
 	m.files.Lock()
 	defer m.files.Unlock()
 	ctx := context.Background()
+	if n, ok := disk.Least(m.UndoGit, m.dir); ok && n < disk.None {
+		return Refused("Only " + disk.Words(n) + " is free on this disk. weft could not undo what the agent changes, so it did not let it start. Make some room and send it again.")
+	}
 	if err := m.openUndo(ctx); err != nil {
 		return err
 	}

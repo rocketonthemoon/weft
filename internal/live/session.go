@@ -73,6 +73,7 @@ type proc struct {
 type State struct {
 	Launch    string            `json:"launch"`
 	Rev       int               `json:"rev"` // grows; an answer and the socket can overtake each other
+	Mended    string            `json:"mended"`
 	App       string            `json:"app"` // origin of the running app, or ""
 	Projects  []store.Project   `json:"projects"`
 	Project   *store.Project    `json:"project"`
@@ -96,7 +97,7 @@ func (s *Server) current(ctx context.Context) (State, error) {
 // running is the state without the list of projects. s.mu is held.
 func (s *Server) running() State {
 	s.rev++
-	st := State{Launch: s.launch, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}}
+	st := State{Launch: s.launch, Mended: s.cfg.Mended, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}}
 	if ss := s.session; ss != nil {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved

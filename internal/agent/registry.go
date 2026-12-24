@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rocketonthemoon/weft/internal/disk"
 )
 
 // RegistryURL is the public list of agents that speak the protocol.
@@ -192,6 +194,9 @@ func (r *Registry) Install(ctx context.Context, source, id string) (Config, erro
 		return Config{}, Refused(c.Name + " is not made for this computer.")
 	}
 	if b != nil {
+		if n, ok := disk.Least(r.Dir); ok && n < disk.None {
+			return Config{}, Refused("Only " + disk.Words(n) + " is free on this disk. That is not enough to install " + c.Name + ". Make some room and try again.")
+		}
 		dir := filepath.Join(r.Dir, c.Source, c.Version+"-"+rand.Text()[:6])
 		half := filepath.Join(r.Dir, halfName+rand.Text()[:10])
 		defer func() { _ = os.RemoveAll(half) }()

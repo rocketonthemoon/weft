@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent/fakeagent"
+	"github.com/rocketonthemoon/weft/internal/disk"
 	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/store"
 	"github.com/zalando/go-keyring"
@@ -680,4 +681,22 @@ func TestQueueIsKept(t *testing.T) {
 	}
 	b.until(Idle)
 	b.is("a", "later")
+}
+
+// Without room weft could not undo what the agent does, so the agent does not start.
+func TestNoRoom(t *testing.T) {
+	b := newBench(t, nil)
+	b.write("a.txt", "mine")
+	b.start()
+	defer func(f func(string) (uint64, error)) { disk.Free = f }(disk.Free)
+	disk.Free = func(string) (uint64, error) { return 100 << 20, nil }
+	b.must(b.m.Ask(b.thread, Request{Text: "write a.txt by the agent"}))
+	h, _ := b.until(Broken)
+	b.is("a.txt", "mine")
+	if !strings.Contains(h.Problem, "Only 100 MB is free") {
+		t.Fatal(h)
+	}
+	disk.Free = func(string) (uint64, error) { return 10 << 30, nil }
+	b.ask("write a.txt by the agent")
+	b.is("a.txt", "by the agent")
 }

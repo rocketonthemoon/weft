@@ -1,7 +1,7 @@
 // What becomes of files when something goes wrong, in the whole window.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -286,4 +286,15 @@ test("a shutdown is never held up, not even by text that can't be kept", async (
   await over;
   assert.ok(Date.now() - began < 8000);
   weft = null;
+});
+
+test("weft's own data is damaged: the last copy takes its place, and the project is whole", async () => {
+  const before = read("notes.txt");
+  assert.ok(readdirSync(path.join(tmp, "state", "backups")).length, "there is a copy");
+  writeFileSync(path.join(tmp, "state", "weft.db"), "not a database any more. ".repeat(400));
+  await start();
+  await says(/weft's own data was damaged or gone\. weft took its copy of/);
+  await shoot("mended");
+  assert.equal(read("notes.txt"), before);
+  assert.ok(readdirSync(path.join(tmp, "state")).some((f) => f.startsWith("weft.db.damaged-")), "the damaged file is kept");
 });

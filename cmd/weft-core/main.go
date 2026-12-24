@@ -2,7 +2,8 @@
 //
 // They talk over standard input and output. The shell sends one line, {"secret": "..."}, and then keeps the input
 // open: when it closes, because the shell quit or crashed, weft-core stops too. weft-core writes one JSON object a
-// line: {"url": "..."} once it listens, and {"app": "..."} when the shell should let another app in.
+// line: {"url": "..."} once it listens, {"app": "..."} when the shell should let another app in, and
+// {"problem": "..."} if it can't start, for a reason that the person can do something about.
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -19,10 +21,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/live"
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
 	"github.com/rocketonthemoon/weft/internal/term"
 )
@@ -33,7 +37,70 @@ func main() {
 	port := flag.Int("port", 0, "port to listen on (default: a free one)")
 	flag.Parse()
 	if err := run(*uiDir, *stateDir, *port, os.Stdin, os.Stdout); err != nil {
+		var p problem
+		if errors.As(err, &p) { // the shell shows it
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"problem": p.text})
+		}
 		log.Fatalf("[weft-core] %v", err)
+	}
+}
+
+// problem is why weft can't start, in words for the person.
+type problem struct {
+	text string
+	err  error
+}
+
+func (p problem) Error() string { return p.err.Error() }
+func (p problem) Unwrap() error { return p.err }
+
+// explain finds words for what keeps weft from opening its own data.
+func explain(err error) error {
+	why := safe.Explain(err)
+	switch {
+	case errors.Is(err, store.ErrNewer):
+		why = "Its data was saved by a newer version of weft, and this one would damage it. Install the newer version again."
+	case store.Full(err) || safe.Full(err):
+		why = "The disk is full. Make some room, then try again."
+	case store.Busy(err):
+		why = "Another program is using weft's data. Close it, then try again."
+	case store.ReadOnly(err) || errors.Is(err, fs.ErrPermission):
+		why = "weft may not write into its own folder. Allow it, then try again."
+	case why == "":
+		why = "weft can't open its own data: " + err.Error()
+	}
+	return problem{why, err}
+}
+
+// mended says what became of weft's data, "" if nothing was wrong.
+func mended(m *store.Mended) string {
+	if m == nil {
+		return ""
+	}
+	text := "weft's own data was damaged or gone. "
+	if m.From.IsZero() {
+		text += "There was no copy, so weft starts with none: open your projects and add your agents again."
+	} else {
+		text += "weft took its copy of " + m.From.Format("2 January, 15:04") + ". What you did in weft since then, such as new agents, threads and comments, is missing."
+	}
+	text += " The files of your projects are not touched."
+	if m.Aside != "" {
+		text += " The damaged file is kept: " + m.Aside
+	}
+	return text
+}
+
+// backUp keeps a copy of weft's data for every day.
+func backUp(ctx context.Context, st *store.Store, file string) {
+	for {
+		if err := st.BackUp(ctx, file); err != nil && ctx.Err() == nil {
+			log.Printf("[weft-core] back up: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
 	}
 }
 
@@ -64,11 +131,17 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	}()
 
 	term.CleanUp(filepath.Join(stateDir, "running")) // what a weft that was killed left behind
-	st, err := store.Open(ctx, filepath.Join(stateDir, "weft.db"))
+	file := filepath.Join(stateDir, "weft.db")
+	st, m, err := store.OpenOrMend(ctx, file)
 	if err != nil {
-		return err
+		return explain(err)
 	}
-	defer func() { _ = st.Close() }()
+	if m != nil {
+		log.Printf("[weft-core] the state file was damaged or gone; it is kept as %q, and the copy is of %v", m.Aside, m.From)
+	}
+	var copying sync.WaitGroup
+	defer func() { stop(); copying.Wait(); _ = st.Close() }()
+	copying.Go(func() { backUp(ctx, st, file) })
 	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		return err
@@ -76,7 +149,7 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	// The name matters: see live.AppOrigin.
 	origin := "http://localhost:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	say := json.NewEncoder(stdout)
-	handler, err := live.New(live.Config{Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, UI: os.DirFS(uiDir),
+	handler, err := live.New(live.Config{Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, Mended: mended(m), UI: os.DirFS(uiDir),
 		AppChanged: func(app string) { _ = say.Encode(map[string]string{"app": app}) }})
 	if err != nil {
 		_ = ln.Close()

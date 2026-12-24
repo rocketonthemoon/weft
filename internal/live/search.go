@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/rocketonthemoon/weft/internal/disk"
 	"github.com/rocketonthemoon/weft/internal/history"
 )
 
@@ -262,6 +263,9 @@ func (s *Server) searchRoutes() {
 				}
 				list = append(list, history.Edit{Path: name, Was: f.Rev, To: to})
 			}
+		}
+		if n, ok := disk.Least(s.cfg.State, ss.project.Folder); ok && n < disk.None {
+			return nil, httpError{http.StatusConflict, "Only " + disk.Words(n) + " is free on this disk, so weft can't keep the earlier files. Nothing was replaced. Make some room and try again."}
 		}
 		id, err := ss.book.Do(ctx, "replace", "", list, nil)
 		if err != nil {
