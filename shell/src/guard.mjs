@@ -89,13 +89,20 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     if (originOf(e.url) !== core.origin || e.initiator !== wc.mainFrame) e.preventDefault();
   });
 
+  // weft's page hears of a full screen at once. The window says it only after macOS has moved everything into place.
   let full = false;
-  wc.on("enter-html-full-screen", () => { full = true; });
-  wc.on("leave-html-full-screen", () => { full = false; });
+  wc.ipc.on("full", (e, on) => { if (e.senderFrame === wc.mainFrame) full = on === true; });
+  wc.on("render-process-gone", () => { full = false; });
+  const leave = async () => {
+    for (let i = 0; full && i < 20; i++) { // while macOS still moves, it does not leave
+      await wc.executeJavaScript("document.fullscreenElement && document.exitFullscreen()").catch(() => {});
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+  };
   wc.on("before-input-event", (e, input) => {
     if (!full || input.key !== "Escape" || input.type !== "keyDown") return;
     e.preventDefault(); // the page can't keep the person in
-    wc.executeJavaScript("document.exitFullscreen()").catch(() => {});
+    leave();
   });
 
   const remembered = new Map();

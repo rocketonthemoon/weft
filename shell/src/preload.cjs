@@ -56,6 +56,7 @@ if (window === window.top) {
       version: process.argv.find((a) => a.startsWith("--weft-version="))?.slice("--weft-version=".length) ?? "",
     });
   }
+  document.addEventListener("fullscreenchange", () => ipcRenderer.send("full", document.fullscreenElement !== null));
   // Where the person writes. If a page takes the focus from there, the shell brings it back.
   const writes = (el) => ipcRenderer.send("writing", Boolean(el?.editContext || el?.isContentEditable || el?.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=range])")));
   addEventListener("focusin", (e) => { if (e.target?.tagName !== "IFRAME") writes(e.target); }, { capture: true, passive: true });

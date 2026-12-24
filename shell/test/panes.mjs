@@ -91,7 +91,7 @@ export async function realKey(weft, win, k) {
     let frame;
     let kept = false;
     let came = false;
-    const look = (e) => { came = true; kept = e.defaultPrevented; };
+    const look = (e, input) => { came = true; kept = e.defaultPrevented; (globalThis.keys ??= []).push(`${input.type} ${input.key} kept=${kept} frame=${JSON.stringify(frame?.name)}`); };
     // Windows can call a window focused and still drop its made keys. So this looks whether weft got the key at all.
     for (let i = 0; !came; i++) {
       if (i > 5) throw new Error(`weft gets no made keys: window ${w.isFocused()}, page ${wc.isFocused()}, frame ${JSON.stringify(wc.focusedFrame?.name)}`);
@@ -114,3 +114,9 @@ export async function realKey(weft, win, k) {
   }, k);
   await win.waitForTimeout(45);
 }
+
+/** What became of the last keys, for the message of a test that misses some. */
+export const lastKeys = (weft) => weft.evaluate(({ BrowserWindow }) => {
+  const all = BrowserWindow.getAllWindows();
+  return `the keys: ${(globalThis.keys ?? []).slice(-12).join(" | ")}; now in ${JSON.stringify(all[0].webContents.focusedFrame?.name)}; ${all[0].webContents.listenerCount("before-input-event")} listeners; windows: ${all.map((w) => `${w.webContents.getURL()} focused=${w.isFocused()} ${w.webContents.isFocused()}`).join(" | ")}`;
+});

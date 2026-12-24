@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { access, ownAgent, realKey, shut, withRightPane } from "./panes.mjs";
+import { access, lastKeys, ownAgent, realKey, shut, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-control-"));
@@ -164,7 +164,7 @@ test("the person can write while the agent types, and each text stays where it b
   }
   assert.ok(written.length > 5, "the agent was too fast for this test");
   assert.equal(await page("Book").getByLabel("Note").inputValue(), list.map((s) => s.text).join(""));
-  assert.equal(await box.inputValue().catch(() => box.textContent()), written);
+  assert.equal(await box.inputValue().catch(() => box.textContent()), written, `not all that was written is there. ${await lastKeys(weft)}; the focus is on ${await win.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`);
   await box.fill("");
 });
 
@@ -210,7 +210,7 @@ test("a click of the person takes the page over, until they let the agent go on"
   for (const k of " and me") await press(k);
   assert.equal(await win.getByRole("button", { name: "Use the app" }).getAttribute("aria-pressed"), "true"); // letters in a page choose no tool
   await win.waitForTimeout(5000); // its next step is due, and waits
-  assert.equal(await page("Book").getByLabel("Name").inputValue(), "agent and me");
+  assert.equal(await page("Book").getByLabel("Name").inputValue(), "agent and me", await lastKeys(weft));
   assert.equal(await stop().count(), 1);
   await win.getByRole("button", { name: "Let it go on" }).click();
   await idle();
