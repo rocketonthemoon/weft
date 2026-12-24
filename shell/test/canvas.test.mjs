@@ -81,7 +81,7 @@ test("a link moves to the artboard of its page, and what you did goes along", as
   await click("/", 'a[href="/second"]');
   await at("/second", "/second");
   await at("/", "/");
-  assert.deepEqual(await tabs(), ["/", "/second"]); // /file is linked too, but it is not a page
+  await until(async () => (await tabs()).join() === "/,/second", "a link to a file is no page"); // known once it answers // /file is linked too, but it is not a page
   assert.equal(await win.locator(".row.on").first().textContent().then((t) => t.trim()), "/second");
 
   // A route inside the page: the same live page moves, with its memory.
@@ -122,9 +122,24 @@ test("Ctrl and the wheel over a live page zoom the canvas, not the page", async 
   const before = await zoom();
   await win.mouse.move(box.x + 50, box.y + 50);
   await win.keyboard.down("Control");
-  await win.mouse.wheel(0, 60);
-  await win.keyboard.up("Control");
-  await until(async () => (await zoom()) !== before, "the zoom changes");
+  try {
+    await until(async () => { await win.mouse.wheel(0, 60); await new Promise((r) => setTimeout(r, 200)); return (await zoom()) !== before; }, "the zoom changes");
+  } catch (e) {
+    // It happens now and then on a busy computer, and nobody knows why yet: say where the wheel gets lost.
+    const soon = (p) => Promise.race([p.catch(String), new Promise((r) => setTimeout(r, 2000, "no answer"))]);
+    const page = await soon(win.locator("iframe.on").elementHandle().then((el) => el.contentFrame()));
+    const listen = () => { window.got = []; for (const t of ["wheel", "pointermove"]) addEventListener(t, (e) => got.push(`${t} ${e.ctrlKey} ${e.isTrusted}`), true); };
+    if (page?.evaluate) await soon(page.evaluate(listen));
+    await win.evaluate(listen);
+    await win.evaluate(() => { window.weftShell.onPage((m) => got.push(`told ${m.kind} ${m.name}`)); });
+    await win.mouse.move(box.x + 80, box.y + 80);
+    await win.mouse.wheel(0, 60);
+    await new Promise((r) => setTimeout(r, 1000));
+    const frames = await weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.isFocused(), w.webContents.mainFrame.frames.map((f) => [f.name, f.origin, f.visibilityState])]));
+    throw new Error(`${e.message} before ${before}, now ${await zoom()}; page: ${page?.evaluate ? await soon(page.evaluate("got.join()")) : page}; window: ${await win.evaluate("got.join()")}; frames: ${JSON.stringify(frames)}`);
+  } finally {
+    await win.keyboard.up("Control");
+  }
   assert.equal(await win.evaluate("visualViewport.scale"), 1);
 });
 

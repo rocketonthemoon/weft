@@ -365,6 +365,20 @@ text that is not saved.
 - Pull requests: with `gh` when it is signed in; otherwise GitHub or GitLab opens in the browser, filled in.
 - Not here yet: staging single lines, and rebase, which goes on in a terminal.
 
+**State of 4.5 to 4.8** (done, in `shell/src/export.mjs`; the window of the desktop app makes the files, so there is no
+`internal/capture`. Go only joins PDFs and films):
+
+- The page opens again in a hidden window that shares the sign-in. It asks nothing, opens nothing and saves nothing.
+- Pictures: element, page or all pages at 1x, 2x or 3x, in full height, also when the app scrolls a part in the middle.
+  A bar that is fixed to the bottom is moved to the end of the page. Or the canvas as it is now, as large as the window allows.
+- PDF: one sheet for each page, as it looks on the screen, with real text.
+- Film: the page's clock (`clock.mjs`) goes on one picture at a time, so a slow computer makes the same film. Animated GIFs and pages
+  inside the page keep their own time. Data that is asked for while filming is waited for.
+- Code: an element as HTML or JSX with the rules that style it, compared on an empty page; what differs is written on the
+  element. Pages as a ZIP of plain files without scripts, hidden fields and passwords.
+- Nothing is written before all is ready, and several pictures never replace a file that is there.
+- Not here yet: parts inside a shadow root in the code, and films of several pages.
+
 Export opens the page again in a hidden window that shares the sign-in, so your canvas does not move. What exists only
 on screen, such as an open menu or typed text, is lost that way. **Try first:** capture the artboard itself for PNG of
 what you see, and use the hidden window for full height, PDF and video. The export screens and progress of today

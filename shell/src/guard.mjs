@@ -58,9 +58,11 @@ export const permission = (name) => (FREE.has(name) ? { free: true } : Object.ha
  * Sets the rules on the window's session and pages.
  * @param {{ win: Electron.BrowserWindow, core: { origin: string, secret: string }, app: () => string,
  *           ask: (origin: string, what: string) => Promise<boolean>,
- *           isFile?: (frame: Electron.WebFrameMain) => boolean }} options  isFile: a frame got a file to save; true stops it
+ *           quiet?: (contents: Electron.WebContents | null) => boolean,
+ *           isFile?: (frame: Electron.WebFrameMain) => boolean }} options  isFile: a frame got a file to save; true stops it.
+ *   quiet: a page that nobody sees, so it gets nothing that needs a question
  */
-export function guard({ win, core, app, ask, isFile = () => false }) {
+export function guard({ win, core, app, ask, quiet = () => false, isFile = () => false }) {
   const wc = win.webContents;
   const { session } = wc;
 
@@ -94,7 +96,8 @@ export function guard({ win, core, app, ask, isFile = () => false }) {
     return remembered.get(key);
   };
   const granted = new Set();
-  session.setPermissionRequestHandler((_, name, done, details) => {
+  session.setPermissionRequestHandler((contents, name, done, details) => {
+    if (quiet(contents)) return done(false);
     const origin = originOf(details.requestingUrl ?? "");
     decide(origin, name).then((yes) => {
       if (yes) granted.add(`${origin} ${name}`);

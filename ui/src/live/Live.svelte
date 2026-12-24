@@ -18,6 +18,7 @@
   import { Git, type Shown } from "./git.svelte.ts";
   import BranchPicker from "./BranchPicker.svelte";
   import DiffPanel from "./DiffPanel.svelte";
+  import ExportForm from "./ExportForm.svelte";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
 
@@ -133,6 +134,7 @@
   onMount(() => {
     core.shell?.onPage(fromPage);
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
+    core.shell?.onExport(() => { openExport().catch(fail); });
     core.shell?.onMark(() => { openSide("agent"); marking = !marking; });
     agents.load().catch(fail);
     core.getState().then(take, fail);
@@ -251,7 +253,36 @@
     }
   }
 
+  // Export of the page that was used last, of all pages, or of the chosen element.
+  let exporting = $state.raw<{ page: { address: string; path: string }; all: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string } } | null>(null);
+  let progress = $state.raw<{ done: number; total: number } | null>(null);
+  const showing = (a: model.Artboard) => {
+    const f = canvas.frames.find((x) => x.artboard === a.id);
+    return { address: f?.address || a.address, path: f?.path || a.path };
+  };
+  async function openExport() {
+    if (!canvas.artboards.length || exporting) return;
+    const chosen = design.layer && canvas.frames.find((f) => f.name === design.frame);
+    const a = canvas.artboards.find((x) => x.id === (chosen ? chosen.artboard : active)) ?? canvas.artboards[0];
+    let element;
+    if (chosen && design.layer) {
+      const kind = (await core.shell?.ask(design.frame, "kind", design.id)) as { tag: string; label: string; place: number[] } | null;
+      if (kind) element = { label: design.layer.from.name || kind.label, place: kind.place, tag: kind.tag };
+    }
+    progress = null;
+    exporting = { page: showing(a), all: canvas.artboards.map(showing), element };
+  }
+  /** For a picture of what is on the canvas now. The window for export goes away for that moment. */
+  async function pictureNow(element: boolean) {
+    const a = canvas.artboards.find((x) => showing(x).address === exporting?.page.address);
+    if (!a) return null;
+    if (!element) return picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a);
+    const r = design.boxes.find((b) => b.id === design.id);
+    return r ? picture(r, a) : null;
+  }
+
   function fromPage(m: core.PageMessage) {
+    if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
     if (m.kind === "moved") {
@@ -399,28 +430,33 @@
   let closeUp = $state(false);
   const frames = (n: number) => new Promise<void>((ok) => { const next = () => (n-- ? requestAnimationFrame(next) : ok()); next(); });
 
+  /** A picture of a part of a page, as it is now on the canvas. */
+  async function picture(r: core.Rect, a: model.Artboard) {
+    // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
+    // picture the area is really shown larger, with the whole window as its room.
+    const was = cam;
+    const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
+    if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
+      gliding = false;
+      closeUp = true;
+      cam = { z, x: -(a.x + r.x) * z, y: -(a.y + r.y) * z };
+    }
+    await tick();
+    const v = view.getBoundingClientRect();
+    const [x, y] = [v.left + cam.x + (a.x + r.x) * cam.z, v.top + cam.y + (a.y + r.y) * cam.z];
+    const box = { x: Math.max(x, v.left), y: Math.max(y, v.top), width: 0, height: 0 };
+    box.width = Math.min(x + r.width * cam.z, v.right) - box.x;
+    box.height = Math.min(y + r.height * cam.z, v.bottom) - box.y;
+    await frames(3); // until the window shows it, without the outline
+    if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
+    return (await core.shell?.capture(box).finally(() => ([cam, closeUp] = [was, false]))) ?? null;
+  }
+
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard) {
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
     const has = await core.shell?.describe(m.frame, area);
     mark = null;
-    // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
-    // picture the area is really shown larger, with the whole window as its room.
-    const was = cam;
-    const z = Math.min(1, innerWidth / m.width, innerHeight / m.height);
-    if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
-      gliding = false;
-      closeUp = true;
-      cam = { z, x: -(a.x + m.x) * z, y: -(a.y + m.y) * z };
-    }
-    await tick();
-    const r = view.getBoundingClientRect();
-    const [x, y] = [r.left + cam.x + (a.x + m.x) * cam.z, r.top + cam.y + (a.y + m.y) * cam.z];
-    const box = { x: Math.max(x, r.left), y: Math.max(y, r.top), width: 0, height: 0 };
-    box.width = Math.min(x + m.width * cam.z, r.right) - box.x;
-    box.height = Math.min(y + m.height * cam.z, r.bottom) - box.y;
-    await frames(3); // until the window shows it, without the outline
-    if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
-    const data = await core.shell?.capture(box).finally(() => ([cam, closeUp] = [was, false]));
+    const data = await picture(area, a);
     mark = m;
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
     let source = has?.file ?? "";
@@ -584,6 +620,7 @@
       <output>{Math.round(cam.z * 100)}%</output>
       <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
       <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>
     {#if problem}
       <p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{problem}<button class="icon" aria-label="Dismiss" onclick={() => (problem = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>
@@ -658,6 +695,8 @@
       </div>
       {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{#if marking}<p class="hint">Drag over what you want to talk about. Esc to stop.</p>{/if}{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
+      {#if exporting && !settings && project}<div class="over sheet" class:away={closeUp} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+        <ExportForm project={project.name} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} onclose={() => (exporting = null)} onerror={fail} /></div>{/if}
       {#if asking && !settings}<div class="over sheet" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} /></div>{/if}
     </div>
     {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} />
@@ -768,6 +807,7 @@
   .empty > h2 { padding: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); }
   .empty > p { max-width: 380px; margin: 8px 0 0; color: var(--ink-3); }
   .empty > .go { margin-top: 16px; }
+  .icon:disabled { opacity: 0.4; cursor: default; }
   .plain { margin-top: 8px; color: #4daafc; }
   .plain:hover { text-decoration: underline; }
   .row.more { color: var(--ink-3); }

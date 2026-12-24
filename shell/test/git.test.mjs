@@ -28,7 +28,8 @@ const until = async (fn, what) => {
     try { if ((last = await fn())) return last; } catch (e) { last = e; }
     await new Promise((r) => setTimeout(r, 100));
   }
-  assert.fail(`${what} (last: ${last})`);
+  const says = await win.locator(".problem").allTextContents().catch(() => []);
+  assert.fail(`${what} (last: ${last}; weft says: ${says.join(" / ")})`);
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
 const heading = (text) => until(async () => (await win.frameLocator("iframe").locator("h1").textContent()) === text, `the page says ${text}`);
@@ -132,7 +133,7 @@ test("changes in the way are never lost when the branch changes", async () => {
   await button("Source Control, 1 changed").waitFor();
   await branchButton().click();
   await win.getByRole("option", { name: /^main/ }).click();
-  await win.getByRole("heading", { name: "Your changes are in the way" }).waitFor();
+  await until(() => win.getByRole("heading", { name: "Your changes are in the way" }).isVisible(), "the choice");
   await shoot("in-the-way");
   assert.equal(git("branch", "--show-current"), "round-corners");
   await button("Set my changes aside and switch").click();

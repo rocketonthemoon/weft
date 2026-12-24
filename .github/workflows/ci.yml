@@ -219,7 +219,7 @@ jobs:
           npm run build:core
 
       - name: Test the Go parts
-        run: go test ./cmd/weft-core ./internal/live ./internal/store
+        run: go test ./cmd/weft-core ./internal/agent ./internal/gitcli ./internal/live ./internal/store ./internal/term
 
       - name: Test the window (Linux, with the system sandbox on)
         if: runner.os == 'Linux'

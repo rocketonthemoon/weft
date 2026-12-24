@@ -1,8 +1,11 @@
 // weft's desktop window.
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { constants, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
+import { isHidden, make, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { look } from "./look.mjs";
 import { trace } from "./pick.mjs";
@@ -50,7 +53,7 @@ async function start() {
   });
   const follow = followFrames();
   guard({
-    win, core, app: () => appOrigin, isFile: follow.isFile,
+    win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
     ask: async (origin, what) => {
       const { response } = await dialog.showMessageBox(win, {
         type: "question", message: `Allow ${origin} to ${what}?`, detail: "This is the app on your canvas, not weft.",
@@ -59,6 +62,8 @@ async function start() {
       return response === 0;
     },
   });
+  // A page that is exported saves nothing by itself.
+  win.webContents.session.on("will-download", (e, _, contents) => { if (isHidden(contents)) e.preventDefault(); });
   win.once("ready-to-show", () => win.show());
   win.on("closed", () => { win = undefined; });
   await win.loadURL(core.url);
@@ -207,6 +212,90 @@ ipcMain.handle("describe", async (e, name, rect) => {
   return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500) } : null;
 });
 
+// Files made of the app's pages. One at a time; the person says where each goes.
+let exporting;
+let exported = "";
+const kinds = { png: ["Picture", "png"], pdf: ["PDF", "pdf"], video: ["Film", "webm"], zip: ["Plain files", "zip"], canvas: ["Picture", "png"] };
+const between = (v, a, b, or) => (Number.isFinite(Number(v)) ? Math.min(b, Math.max(a, Number(v))) : or);
+ipcMain.handle("export", async (e, job) => {
+  if (!fromWeft(e) || exporting) return { problem: "weft is still busy with another export." };
+  const pages = (Array.isArray(job?.pages) ? job.pages : []).slice(0, 200).map((p) => ({ address: String(p?.address), path: String(p?.path) })).filter((p) => originOf(p.address) === appOrigin);
+  const el = job?.element;
+  const clean = {
+    kind: String(job?.kind), pages, whole: job?.whole === true, scale: between(job?.scale, 1, 3, 1), width: Math.round(between(job?.width, 200, 4000, 1200)), height: Math.round(between(job?.height, 200, 4000, 800)),
+    seconds: between(job?.seconds, 1, 60, 5), fps: Math.round(between(job?.fps, 10, 60, 30)),
+    element: el && Array.isArray(el.place) && el.place.every(Number.isInteger) ? { place: el.place, tag: String(el.tag) } : undefined,
+  };
+  const { kind } = clean;
+  if (!pages.length || !(kind === "code" ? clean.element : kinds[kind])) return { problem: "There is nothing to export." };
+  exporting = new AbortController();
+  const { signal } = exporting;
+  let temp;
+  try {
+    const name = String(job.name ?? "").replace(/[^\p{L}\p{N} ._-]+/gu, "-").replace(/^[. ]+/, "").slice(0, 80) || "page";
+    const many = kind === "png" && pages.length > 1;
+    let to = "";
+    if (kind !== "code") {
+      const [label, ext] = kinds[kind];
+      const r = many ? await dialog.showOpenDialog(win, { title: "Choose a folder for the pictures", buttonLabel: "Save here", properties: ["openDirectory", "createDirectory"] })
+        : await dialog.showSaveDialog(win, { defaultPath: path.join(exported ? path.dirname(exported) : app.getPath("downloads"), `${name}.${ext}`), filters: [{ name: label, extensions: [ext] }] });
+      to = many ? r.filePaths?.[0] : r.filePath;
+      if (r.canceled || !to) return { stopped: true };
+    }
+    if (kind === "canvas") {
+      // The window has just taken this picture itself.
+      const data = Buffer.from(String(job.data), "base64");
+      if (!data.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1"))) return { problem: "There is no picture to save." };
+      await writeFile(to, data);
+      return { saved: (exported = to), count: 1 };
+    }
+    // Nothing is written to the chosen place before all of it is ready.
+    temp = await mkdtemp(path.join(os.tmpdir(), "weft-export-"));
+    const files = [];
+    let told = 0;
+    const code = await make(clean, {
+      origin: appOrigin, core, signal,
+      fetch: (url, o) => win.webContents.session.fetch(url, { ...o, credentials: "include" }),
+      tell: (done, total) => {
+        if (Date.now() - told < 100 && done < total) return;
+        told = Date.now();
+        if (win && !win.isDestroyed()) win.webContents.mainFrame.send("page", { kind: "export", done, total });
+      },
+      save: async (as, data) => {
+        const file = path.join(temp, String(files.length));
+        await writeFile(file, data);
+        files.push({ file, as });
+      },
+    });
+    signal.throwIfAborted();
+    if (kind === "code") return { code };
+    if (!many) await copyFile(files[0].file, to);
+    else {
+      for (const f of files) {
+        for (let i = 1; ; i++) {
+          try {
+            await copyFile(f.file, (exported = path.join(to, `${f.as}${i > 1 ? ` ${i}` : ""}.png`)), constants.COPYFILE_EXCL); // never over a file that is there
+            break;
+          } catch (err) {
+            if (err.code !== "EEXIST" || i > 999) throw err;
+          }
+        }
+      }
+    }
+    if (!many) exported = to;
+    return { saved: exported, count: files.length };
+  } catch (err) {
+    if (signal.aborted) return { stopped: true };
+    if (!(err instanceof Trouble)) console.error("export:", err);
+    return { problem: err instanceof Trouble ? err.message : `The export did not work: ${String(err?.message ?? err).split("\n")[0].slice(0, 300)}` };
+  } finally {
+    exporting = undefined;
+    if (temp) await rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+});
+ipcMain.handle("stop-export", (e) => { if (fromWeft(e)) exporting?.abort(); });
+ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showItemInFolder(exported); });
+
 ipcMain.handle("choose-folder", async (e) => {
   if (!fromWeft(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: "Open a project folder", properties: ["openDirectory"] });
@@ -217,7 +306,8 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
   { role: "editMenu" },
   { label: "View", submenu: [
-    { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") }, { type: "separator" },
+    { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
+    { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { role: "windowMenu" },
   { role: "help", submenu: [{ label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },

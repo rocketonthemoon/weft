@@ -15,9 +15,15 @@ if (window === window.top) {
       onMark(fn) {
         ipcRenderer.on("mark", () => fn());
       },
+      onExport(fn) {
+        ipcRenderer.on("export", () => fn());
+      },
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
-  capture: (rect) => ipcRenderer.invoke("capture", rect),
+      capture: (rect) => ipcRenderer.invoke("capture", rect),
+      export: (job) => ipcRenderer.invoke("export", job),
+      stopExport: () => ipcRenderer.invoke("stop-export"),
+      showExport: () => ipcRenderer.invoke("show-export"),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       trace: (name, places) => ipcRenderer.invoke("trace", name, places),

@@ -16,6 +16,7 @@ export type PageMessage =
   | { kind: "changed"; name: string }
   | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
   | { kind: "boxes"; name: string; boxes: Box[] }
+  | { kind: "export"; name: ""; done: number; total: number }
   | { kind: "links"; name: string; links: string[] }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
 
@@ -23,10 +24,21 @@ export interface Rect { x: number; y: number; width: number; height: number }
 
 export interface Box extends Rect { id: number; round: string }
 
+export interface ExportJob {
+  kind: "png" | "pdf" | "video" | "zip" | "code" | "canvas"; name: string; pages: { address: string; path: string }[]; element?: { place: number[]; tag: string };
+  width: number; height: number; scale?: number; whole?: boolean; seconds?: number; fps?: number; data?: string;
+}
+export interface Code { name: string; html: string; jsx: string; css: string; width: number }
+export interface Exported { saved?: string; count?: number; code?: Code; stopped?: boolean; problem?: string }
+
 export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
+  onExport(fn: () => void): void;
+  export(job: ExportJob): Promise<Exported>;
+  stopExport(): Promise<void>;
+  showExport(): Promise<void>;
   openWeb(address: string): Promise<void>;
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
