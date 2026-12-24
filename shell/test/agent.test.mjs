@@ -62,6 +62,9 @@ test("an agent is added by its command, and can be tested", async () => {
 });
 
 test("a marked area goes to the agent with its picture, page and element", async () => {
+  // Not while the canvas still glides to its place: then the mouse would mark another area.
+  let was;
+  await until(async () => was === (was = JSON.stringify(await win.locator("iframe").boundingBox())), "the canvas rests");
   await win.getByRole("button", { name: "Mark an area" }).click();
   const li = await win.evaluate(() => {
     const f = document.querySelector("iframe").getBoundingClientRect();
@@ -78,7 +81,8 @@ test("a marked area goes to the agent with its picture, page and element", async
   await win.getByLabel("Message Skipper").pressSequentially("tell");
   await shoot("mark");
   if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "picture.png"), Buffer.from((await win.locator(".composer img").getAttribute("src")).split(",")[1], "base64"));
-  assert.ok(await win.locator(".composer img").evaluate((i) => i.naturalWidth) > 700, "the picture is large enough to read");
+  const width = await win.locator(".composer img").evaluate((i) => i.naturalWidth);
+  assert.ok(width > 700, `the picture is large enough to read (${width}, in a window of ${await win.evaluate("innerWidth")})`);
   // The picture is the yellow row, not something next to it.
   const colour = await win.locator(".composer img").evaluate(async (img) => {
     await img.decode();

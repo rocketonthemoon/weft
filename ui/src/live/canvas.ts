@@ -17,10 +17,10 @@ export interface Artboard { id: number; path: string; address: string; title: st
 export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
 /** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
 export interface Page { path: string; address: string }
-export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; next: number }
+export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; files: string[]; next: number }
 export interface Camera { x: number; y: number; z: number }
 
-export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], next: 1 });
+export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], files: [], next: 1 });
 
 const hasPart = (route: string) => route.includes("[");
 const partly = /^(\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{27})$/i;
@@ -79,7 +79,7 @@ function offer(c: Canvas, addresses: string[]): boolean {
   let added = false;
   for (const address of addresses) {
     const path = pagePath(address, c.routes);
-    if (c.artboards.some((a) => a.path === path) || c.more.some((p) => p.path === path)) continue;
+    if (c.files.includes(path) || c.artboards.some((a) => a.path === path) || c.more.some((p) => p.path === path)) continue;
     if (c.artboards.length < LIMIT) {
       addPage(c, address);
       added = true;
@@ -137,9 +137,11 @@ export function reload(c: Canvas, a: Artboard) {
   addFrame(c, a);
 }
 
-/** The address turned out to be a file to save, not a page: forget it. */
+/** The address turned out to be a file to save, not a page. It goes, and links to it do not bring it back. */
 export function forget(c: Canvas, name: string) {
   const id = c.frames.find((f) => f.name === name)?.artboard;
+  const path = c.artboards.find((a) => a.id === id)?.path;
+  if (path && !c.files.includes(path)) c.files.push(path);
   c.artboards = c.artboards.filter((a) => a.id !== id);
   c.frames = c.frames.filter((f) => f.artboard !== id);
 }
