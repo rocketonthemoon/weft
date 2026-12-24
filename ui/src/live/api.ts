@@ -3,7 +3,7 @@ export interface Project { id: number; folder: string; name: string; openedAt: n
 export interface Process {
   id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
 }
-export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string }
+export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean }
 export interface State {
   rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
 }
@@ -27,6 +27,7 @@ export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
+  openWeb(address: string): Promise<void>;
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;

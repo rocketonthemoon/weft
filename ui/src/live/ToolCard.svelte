@@ -19,7 +19,7 @@
 
 {#if quiet}
   <div class="line" class:bad={tool.status === "failed"}>
-    <i class="codicon codicon-{icon}"></i>
+    <i aria-hidden="true" class="codicon codicon-{icon}"></i>
     {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
     {:else}<span class="file" title={tool.title}>{tool.title}</span>{/if}
     {#if tool.status === "failed"}<span class="verb">did not work</span>{/if}
@@ -29,19 +29,19 @@
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card">
         <button class="head" aria-expanded={!!open[`d${i}`]} title={d.path} onclick={() => (open[`d${i}`] = !open[`d${i}`])}>
-          <i class="codicon codicon-edit"></i><span class="name">{short(d.path)}</span>
+          <i aria-hidden="true" class="codicon codicon-edit"></i><span class="name">{short(d.path)}</span>
           {#if says && tool.status !== "completed"}<span class="says" class:bad={tool.status !== "in_progress"}>{says}</span>{/if}
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">-{d.minus}</span>{/if}
-          <i class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'}"></i>
+          <i aria-hidden="true" class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'}"></i>
         </button>
         {#if open[`d${i}`] || tool.choices}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={h} />{/each}</div>{/if}
       </div>
     {:else}
       <div class="card">
         <button class="head" aria-expanded={!!open.out} disabled={!tool.output} title={tool.title} onclick={() => (open.out = !open.out)}>
-          <i class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={!!tool.choices}>{tool.title}</span>
+          <i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={!!tool.choices}>{tool.title}</span>
           {#if says}<span class="says" class:bad={!["in_progress", "completed"].includes(tool.status)}>{says}</span>{/if}
-          {#if tool.output}<i class="codicon codicon-chevron-{open.out ? 'down' : 'right'}"></i>{/if}
+          {#if tool.output}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'}"></i>{/if}
         </button>
         {#if open.out && tool.output}<pre class="more">{tool.output}</pre>{/if}
       </div>

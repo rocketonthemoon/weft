@@ -89,10 +89,10 @@
     <div class="top">
       <span class="title" title={t?.title}>{t?.title || "New thread"}</span>
       <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
-      <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i class="codicon codicon-eye"></i></button>
-      <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i class="codicon codicon-add"></i></button>
-      <button class="icon" aria-label="Threads" title="Threads" aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i class="codicon codicon-history"></i></button>
-      <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i class="codicon codicon-ellipsis"></i></button>
+      <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-eye"></i></button>
+      <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
+      <button class="icon" aria-label="Threads" title="Threads" aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-history"></i></button>
+      <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
       {#if menu}
         <div class="menu">
           {#if menu === "new"}
@@ -101,7 +101,7 @@
             {#each agents.threads as x (x.id)}
               <div class="item" class:on={x.id === agents.open}>
                 <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}</span><small class:calls={x.status === "asking"}>{waits[x.status] || when(x.updated)}</small></button>
-                <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => agents.ask("POST", "/live/threads/remove", { thread: x.id }).catch(onerror)}><i class="codicon codicon-trash"></i></button>
+                <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => agents.ask("POST", "/live/threads/remove", { thread: x.id }).catch(onerror)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
               </div>
             {:else}<p>No threads in this project yet.</p>{/each}
           {:else}
@@ -116,7 +116,7 @@
         {#if e.type === "user"}
           <div class="request">
             {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="Part of a page" />{/each}
-            {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i>{e.about.page}</span>{#if e.about.source}<span class="chip" title={e.about.source}><i class="codicon codicon-file-code"></i>{short(e.about.source)}</span>{/if}</div>{/if}
+            {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i>{e.about.page}</span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(e.about.source)}</span>{/if}</div>{/if}
             {#if again?.id === e.id}
               <!-- svelte-ignore a11y_autofocus -->
               <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
@@ -124,8 +124,8 @@
             {:else}
               <span class="words">{e.text}</span>
               <div class="over">
-                {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i class="codicon codicon-discard"></i></button>{/if}
-                <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i class="codicon codicon-edit"></i></button>
+                {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
+                <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
               </div>
             {/if}
           </div>
@@ -133,10 +133,10 @@
           <Says text={e.text ?? ""} {onplan} />
           {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
         {:else if e.type === "thought"}
-          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}><i class="codicon codicon-lightbulb"></i>Thought<i class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
+          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}><i aria-hidden="true" class="codicon codicon-lightbulb"></i>Thought<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
             {#if openThought[e.id]}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
-          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><i class="codicon codicon-{p.status === 'completed' ? 'pass' : p.status === 'in_progress' ? 'arrow-circle-right' : 'circle-large'}"></i>{p.text}</li>{/each}</ul>
+          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><i aria-hidden="true" class="codicon codicon-{p.status === 'completed' ? 'pass' : p.status === 'in_progress' ? 'arrow-circle-right' : 'circle-large'}"></i>{p.text}</li>{/each}</ul>
         {:else if e.tool}
           <ToolCard tool={e.tool} onanswer={(choice) => act("answer", { entry: e.id, choice })} />
         {:else}<p class="note">{e.text}</p>{/if}
@@ -157,13 +157,13 @@
     </div>
 
     {#each t?.queue ?? [] as q, i (i)}
-      <div class="queued"><i class="codicon codicon-clock"></i><span title={q}>{q}</span>
-        {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i class="codicon codicon-send"></i></button>{/if}
-        <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i class="codicon codicon-close"></i></button></div>
+      <div class="queued"><i aria-hidden="true" class="codicon codicon-clock"></i><span title={q}>{q}</span>
+        {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i aria-hidden="true" class="codicon codicon-send"></i></button>{/if}
+        <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/each}
     {#if t?.files.length}
       <div class="edits">
-        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span>{t.files.length} {t.files.length === 1 ? "file" : "files"}</span><span class="space"></span><span class="plus">+{plus}</span><span class="minus">-{minus}</span></button>
+        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span>{t.files.length} {t.files.length === 1 ? "file" : "files"}</span><span class="space"></span><span class="plus">+{plus}</span><span class="minus">-{minus}</span></button>
         {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}<span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></li>{/each}</ul>{/if}
         <div class="tools">
           <button onclick={onreview}>Review Changes</button><span class="space"></span>

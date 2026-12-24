@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
 
-  let { code, project, fresh, onopen, onerror }: { code: Code; onopen: (path: string) => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
+  let { code, kinds, project, fresh, onopen, onerror }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
   interface Item { name: string; dir?: boolean; ignored?: boolean }
   const known = new SvelteMap<string, Item[]>();
   const open = new SvelteMap<string, boolean>([["", true]]);
@@ -52,6 +52,10 @@
     return out;
   });
 
+  /** Changed files are coloured, and the folders they are in. */
+  const folders = $derived(new Set([...kinds.keys()].flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/")))));
+  const mood = (path: string, item: Item) => (item.dir ? (folders.has(path) ? "changed" : "") : kinds.get(path) ?? "");
+
   function use(path: string, item: Item) {
     if (!item.dir) return onopen(path);
     open.set(path, !open.get(path));
@@ -86,8 +90,8 @@
 <svelte:window onfocus={again} />
 
 <div class="top"><h2 title={project}>{project}</h2>
-  <button class="icon" aria-label="New file" title="New file" onclick={() => (making = code.path.includes("/") ? code.path.slice(0, code.path.lastIndexOf("/") + 1) : "")}><i class="codicon codicon-new-file"></i></button>
-  <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={again}><i class="codicon codicon-refresh"></i></button></div>
+  <button class="icon" aria-label="New file" title="New file" onclick={() => (making = code.path.includes("/") ? code.path.slice(0, code.path.lastIndexOf("/") + 1) : "")}><i aria-hidden="true" class="codicon codicon-new-file"></i></button>
+  <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={again}><i aria-hidden="true" class="codicon codicon-refresh"></i></button></div>
 {#if making !== null}
   <!-- svelte-ignore a11y_autofocus -->
   <input aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" autofocus spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => (making = null)} />
@@ -96,8 +100,8 @@
   {#each rows as r, i (r.path)}
     <div class="row" class:on={r.path === code.path} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === code.path} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} data-file={r.path} tabindex={r.path === code.path || (!i && !rows.some((x) => x.path === code.path)) ? 0 : -1}
       style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)}>
-      {#if r.item.dir}<i class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i class="codicon codicon-file{/\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(r.item.name) ? '-media' : /\.(md|txt)$/i.test(r.item.name) ? '' : '-code'} leaf"></i>{/if}
-      <span>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
+      {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-file{/\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(r.item.name) ? '-media' : /\.(md|txt)$/i.test(r.item.name) ? '' : '-code'} leaf"></i>{/if}
+      <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
     </div>
   {/each}
 </div>
@@ -112,6 +116,9 @@
   .row:hover { background: var(--hover); }
   .row.on { background: #37373d; color: var(--ink-hi); }
   .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .changed, .renamed { color: #e2c08d; }
+  .new, .added { color: #73c991; }
+  .conflict { color: #e4676b; }
   .row i { flex: none; font-size: 16px; color: var(--ink-3); }
   .row .leaf { font-size: 14px; margin: 0 1px; color: #519aba; }
   .row .dot { margin-left: auto; font-size: 8px; color: var(--ink); }

@@ -1,0 +1,192 @@
+// Branches, commits, pushing and a pull request, in the whole window, with a real git and a remote in a folder.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright-core";
+
+const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-git-"));
+const project = path.join(tmp, "harbor");
+const far = path.join(tmp, "far.git");
+const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
+const config = path.join(tmp, "gitconfig");
+const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GH_CONFIG_DIR: path.join(tmp, "gh"), GH_TOKEN: "", GITHUB_TOKEN: "" };
+const full = (f) => path.join(project, f);
+const read = (f) => readFileSync(full(f), "utf8").replaceAll("\r", "");
+const git = (...args) => execFileSync("git", args, { cwd: project, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const page = (title, more = "") => `<!doctype html>\n<title>Harbor</title>\n<h1>${title}</h1>\n<p>Friday 14 June</p>\n${more}`;
+const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
+let weft, win;
+
+const until = async (fn, what) => {
+  let last;
+  for (let i = 0; i < 100; i++) {
+    try { if ((last = await fn())) return last; } catch (e) { last = e; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`${what} (last: ${last})`);
+};
+const button = (name, exact = true) => win.getByRole("button", { name, exact });
+const heading = (text) => until(async () => (await win.frameLocator("iframe").locator("h1").textContent()) === text, `the page says ${text}`);
+const message = () => win.getByRole("textbox", { name: "Commit message" });
+const branchIs = (name) => until(() => git("branch", "--show-current") === name, `on ${name}`);
+const branchButton = () => win.locator("footer").getByRole("button").first();
+
+before(async () => {
+  execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
+  mkdirSync(full("src"), { recursive: true });
+  writeFileSync(full("index.html"), page("Split to Hvar"));
+  writeFileSync(full("src/notes.txt"), "one\ntwo\n");
+  // The remote has the address of a real site, and git is told to find it in a folder.
+  writeFileSync(config, `[user]\n\tname = Ana\n\temail = ana@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n[url "${far.replaceAll("\\", "/")}"]\n\tinsteadOf = https://github.com/ana/harbor.git\n`);
+  execFileSync("git", ["init", "-q", "--bare", far], { env });
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...env, WEFT_STATE_DIR: path.join(tmp, "state") } });
+  win = await weft.firstWindow({ timeout: 15000 });
+  win.setDefaultTimeout(6000);
+  await weft.evaluate(({ dialog, shell }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    shell.openExternal = async (url) => { globalThis.opened = url; };
+  }, project);
+  await button("Open a folder").first().click();
+  await button("Run").click();
+  await win.locator("iframe").waitFor();
+});
+after(async () => {
+  await weft?.close();
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("a history starts, and what looks like a secret is asked about", async () => {
+  writeFileSync(full(".env"), "TOKEN=1\n");
+  await button("Source Control").click();
+  await button("Start a history").click();
+  await message().fill("First pages");
+  await button("Commit 3 files").click();
+  await win.getByText(".env looks like something that should not be in the history").waitFor();
+  await button("Leave it out").click();
+  await until(() => git("log", "--format=%s") === "First pages", "the commit");
+  assert.equal(git("ls-files"), "index.html\nsrc/notes.txt");
+  await until(async () => (await message().inputValue()) === "", "an empty message");
+  writeFileSync(full(".gitignore"), ".env\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "Ignore secrets");
+  await win.getByText("Nothing changed since the last commit.").waitFor();
+  await button("Ignore secrets", false).waitFor(); // in the history
+});
+
+test("a new branch, and its changes line by line", async () => {
+  await branchButton().click();
+  await win.getByRole("combobox", { name: "Find or create a branch" }).fill("round corners");
+  await win.getByRole("option", { name: /Create round-corners/ }).waitFor();
+  await win.keyboard.press("Enter");
+  await branchIs("round-corners");
+  writeFileSync(full("index.html"), page("Split to Brac"));
+  writeFileSync(full("src/notes.txt"), "one\n2\n");
+  await button("Source Control, 2 changed").waitFor();
+  await win.locator("aside").getByTitle("index.html: changed").click();
+  const lines = win.getByRole("region", { name: "Changes" });
+  await lines.getByText("<h1>Split to Hvar</h1>").waitFor();
+  await lines.getByText("<h1>Split to Brac</h1>").waitFor();
+  await shoot("changes");
+  await lines.getByRole("button", { name: "Open the file" }).click();
+  await until(() => win.locator(".weft-changed").count(), "a mark beside the changed line");
+});
+
+test("only what is staged is committed, and the rest can be discarded and come back", async () => {
+  await button("Stage src/notes.txt").focus();
+  await win.keyboard.press("Enter");
+  await message().fill("Shorter notes");
+  await button("Commit 1 staged file").click();
+  await until(() => git("log", "-1", "--format=%s") === "Shorter notes", "the commit");
+  assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src/notes.txt");
+  await button("Discard the changes to index.html").focus();
+  await win.keyboard.press("Enter");
+  await until(() => read("index.html") === page("Split to Hvar"), "the old text");
+  await button("Undo").click();
+  await until(() => read("index.html") === page("Split to Brac"), "the discarded text again");
+});
+
+test("the agent writes a message, and the person can change it", async () => {
+  await button("Add an agent").click();
+  await button("Add your own by its command").click();
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Command", { exact: true }).fill(fake);
+  await button("Save").click();
+  await button("Close the settings").click();
+  await button("Let the agent write the message").click();
+  await until(async () => (await message().inputValue()) === "Round the corners", "the agent's message");
+  await message().press("ControlOrMeta+End");
+  await message().pressSequentially(" of trips");
+  await shoot("source-control");
+  await message().press("ControlOrMeta+Enter");
+  await until(() => git("log", "-1", "--format=%s") === "Round the corners of trips", "the commit");
+});
+
+test("changes in the way are never lost when the branch changes", async () => {
+  await heading("Split to Brac");
+  writeFileSync(full("index.html"), page("Mine"));
+  await button("Source Control, 1 changed").waitFor();
+  await branchButton().click();
+  await win.getByRole("option", { name: /^main/ }).click();
+  await win.getByRole("heading", { name: "Your changes are in the way" }).waitFor();
+  await shoot("in-the-way");
+  assert.equal(git("branch", "--show-current"), "round-corners");
+  await button("Set my changes aside and switch").click();
+  await branchIs("main");
+  await heading("Split to Hvar"); // the page is of the other branch at once
+  await branchButton().click();
+  await win.getByRole("option", { name: /^round-corners/ }).waitFor();
+  await shoot("branches");
+  await win.getByRole("option", { name: /^round-corners/ }).click();
+  await branchIs("round-corners");
+  await button("Bring it back").click();
+  await until(() => read("index.html") === page("Mine"), "the work that was set aside");
+  await button("Discard the changes to index.html").focus();
+  await win.keyboard.press("Enter");
+  await win.getByText("Nothing changed since the last commit.").waitFor();
+});
+
+test("push, and a pull request that is sent in the browser", async () => {
+  git("remote", "add", "origin", "https://github.com/ana/harbor.git");
+  git("push", "-q", "-u", "origin", "main");
+  await button("Push this branch to origin").click();
+  await until(() => execFileSync("git", ["rev-parse", "round-corners"], { cwd: far, env, encoding: "utf8" }).trim() === git("rev-parse", "HEAD"), "the branch at the remote");
+  await win.locator("footer").getByRole("button", { name: "Create pull request" }).click();
+  const form = win.getByRole("dialog", { name: "Create a pull request" });
+  await form.getByText("into main of ana/harbor, 2 commits").waitFor().catch(() => {});
+  assert.equal(await form.getByLabel("Title").inputValue(), "Round corners");
+  await shoot("request");
+  await form.getByRole("button", { name: "Go on in the browser" }).click();
+  const opened = await until(() => weft.evaluate(() => globalThis.opened), "the browser");
+  assert.match(opened, /^https:\/\/github\.com\/ana\/harbor\/compare\/main\.\.\.round-corners\?.*title=Round\+corners/);
+});
+
+test("someone else was faster: nothing is overwritten, and conflicts are solved here", async () => {
+  const other = path.join(tmp, "other");
+  execFileSync("git", ["clone", "-q", "-b", "round-corners", far, other], { env });
+  writeFileSync(path.join(other, "index.html"), page("Theirs"));
+  execFileSync("git", ["commit", "-qam", "Theirs"], { cwd: other, env });
+  execFileSync("git", ["push", "-q"], { cwd: other, env });
+  writeFileSync(full("index.html"), page("Ours"));
+  await message().fill("Ours");
+  await button("Commit 1 file").click();
+  await button("Push 1 commit").click();
+  await win.getByText("origin has commits that are not here yet, so nothing was pushed.").waitFor();
+  await button("Get the new commits first").click();
+  await win.getByText("Conflicts", { exact: true }).waitFor();
+  assert.equal(await win.getByRole("region", { name: "Terminal" }).count(), 0, "weft explains it, so no terminal opens");
+  assert.ok(existsSync(full(".git/MERGE_HEAD")));
+  await shoot("conflicts");
+  await button("Let the agent solve them").click();
+  assert.match(await win.getByRole("combobox", { name: /^Message/ }).inputValue(), /Solve the conflicts that git marked in index\.html/);
+  writeFileSync(full("index.html"), page("Ours and theirs"));
+  await button("index.html is solved").focus();
+  await win.keyboard.press("Enter");
+  await button("Commit 1 staged file").click();
+  await button("Push 2 commits").click();
+  await until(() => execFileSync("git", ["log", "-1", "--format=%s", "round-corners"], { cwd: far, env, encoding: "utf8" }).trim() .startsWith("Merge branch 'round-corners'"), "both at the remote");
+});

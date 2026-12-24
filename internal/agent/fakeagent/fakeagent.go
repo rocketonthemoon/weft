@@ -151,6 +151,10 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 		a.calls++
 		id := acp.ToolCallId(fmt.Sprintf("call%d", a.calls))
 		switch what {
+		case "Write": // a commit message or a pull request
+			say("Round the ")
+			say("corners")
+			return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 		case "say":
 			for word := range strings.SplitAfterSeq(strings.ReplaceAll(rest, `\n`, "\n"), " ") {
 				say(word)

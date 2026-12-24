@@ -32,10 +32,10 @@
     <h2>Terminal</h2>
     {#if shown}
       {#if processes.length === 1}<span class="says" class:failed={failed(shown)}>{says(shown)}</span>{/if}
-      {#if !shown.static || shown.status === "ended"}<button class="icon" aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i class="codicon codicon-debug-restart"></i></button>{/if}
-      {#if shown.status !== "ended"}<button class="icon" aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i class="codicon codicon-debug-stop"></i></button>{/if}
+      {#if !shown.static || shown.status === "ended"}<button class="icon" aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-restart"></i></button>{/if}
+      {#if shown.status !== "ended"}<button class="icon" aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
     {/if}
-    <button class="icon" aria-label="Hide the terminal" title="Hide" onclick={onclose}><i class="codicon codicon-close"></i></button>
+    <button class="icon" aria-label="Hide the terminal" title="Hide" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   <div class="body">
     {#if shown}{#key shown.id}<div class="term" use:terminals.show={shown.id}></div>{/key}{/if}
@@ -43,7 +43,7 @@
       <div class="list">
         {#each processes as p (p.id)}
           <button class="row" class:on={p.id === shown?.id} onclick={() => (chosen = p.id)}>
-            <i class="codicon codicon-terminal"></i><span class="what">{p.name} <small>{port(p)}</small></span><span class="says" class:failed={failed(p)}>{says(p)}</span>
+            <i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name} <small>{port(p)}</small></span><span class="says" class:failed={failed(p)}>{says(p)}</span>
           </button>
         {/each}
       </div>

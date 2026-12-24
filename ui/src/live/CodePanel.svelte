@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
+  import type { Change, Git } from "./git.svelte.ts";
   import type { Editor } from "./editor.ts";
 
-  let { code, note, onerror }: { code: Code; note: { path: string; line: number; text: string } | null; onerror: (e: unknown) => void } = $props();
+  let { code, git, note, onerror }: { code: Code; git: Git; note: { path: string; line: number; text: string } | null; onerror: (e: unknown) => void } = $props();
 
   let height = $state(Math.round(innerHeight * 0.4));
   let box: HTMLElement;
@@ -68,6 +69,50 @@
     return () => marks.clear();
   });
 
+  // Lines that differ from the last commit have a mark beside them. While something is typed, the marks move along.
+  const kind = $derived(git.kinds.get(code.path));
+  $effect(() => {
+    void git.tick;
+    const e = editor;
+    const path = code.path;
+    const clean = !!t && !t.dirty && !t.no;
+    const of = kind;
+    if (!e) return;
+    untrack(() => {
+      if (!of || of === "conflict") return void marks?.clear();
+      if (!clean) return;
+      const m = e.getModel();
+      const version = m?.getVersionId();
+      git.ask<Change>("/diff", { path: (git.now?.prefix ?? "") + path, kind: of, head: true }).then((d) => {
+        if (e.getModel() !== m || !m || m.getVersionId() !== version) return;
+        const list = lineMarks(d, m.getLineCount()).map(([line, what]) => ({ range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 }, options: { linesDecorationsClassName: `weft-${what}` } }));
+        marks ??= e.createDecorationsCollection();
+        marks.set(list);
+      }, () => {});
+    });
+  });
+  let marks: ReturnType<Editor["createDecorationsCollection"]> | undefined;
+  function lineMarks(d: Change, most: number) {
+    const out: [number, string][] = [];
+    for (const h of d.hunks) {
+      let at = h.newLine;
+      let gone = 0;
+      for (const l of h.lines) {
+        if (l.op === "-") gone++;
+        else {
+          if (l.op === "+") out.push([at, gone-- > 0 ? "changed" : "added"]);
+          else {
+            if (gone > 0) out.push([at, "gone"]);
+            gone = 0;
+          }
+          at++;
+        }
+      }
+      if (gone > 0) out.push([at, "gone"]);
+    }
+    return out.map(([n, w]): [number, string] => [Math.max(1, Math.min(n, most)), w]);
+  }
+
   const act = (what: Promise<unknown> | void) => { Promise.resolve(what).catch(onerror); };
 
   function key(e: KeyboardEvent) {
@@ -98,12 +143,12 @@
       {#each code.tabs as f (f.path)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="tab" class:on={f.path === code.path} title={f.path} onauxclick={(e) => e.button === 1 && code.close(f.path)}>
-          <button class="name" aria-current={f.path === code.path} class:gone={f.state === "gone"} onclick={() => (code.path = f.path)}><i class="codicon codicon-file-code"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
-          <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => code.close(f.path)}><i class="codicon codicon-close"></i></button>
+          <button class="name" aria-current={f.path === code.path} class:gone={f.state === "gone"} onclick={() => (code.path = f.path)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
+          <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => code.close(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
         </div>
       {/each}
     </div>
-    <button class="icon" aria-label="Hide the code" title="Hide. Files stay open." onclick={() => (code.shown = false)}><i class="codicon codicon-chevron-down"></i></button>
+    <button class="icon" aria-label="Hide the code" title="Hide. Files stay open." onclick={() => (code.shown = false)}><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
   </div>
   {#if t}
     <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button onclick={() => act(code.save())}>Save</button>{/if}</div>
@@ -151,5 +196,8 @@
   p { margin: 0; padding: 16px; color: var(--ink-3); }
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }
+  .editor :global(:is(.weft-added, .weft-changed)) { width: 3px !important; margin-left: 3px; background: #2ea043; }
+  .editor :global(.weft-changed) { background: #0078d4; }
+  .editor :global(.weft-gone) { width: 0 !important; height: 0 !important; margin: -4px 0 0 3px; border: 4px solid transparent; border-left-color: #f85149; }
   .editor :global(.weft-note) { color: #6e7681; font-style: italic; }
 </style>

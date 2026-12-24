@@ -66,9 +66,9 @@
   <div class="grip" onpointerdown={drag}></div>
   <div class="tabs">
     <div class="files">
-      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i class="codicon codicon-file-code"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
+      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
     </div>
-    <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i class="codicon codicon-close"></i></button>
+    <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   {#if shown}
     <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>

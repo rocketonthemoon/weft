@@ -545,3 +545,23 @@ func TestAgentSettings(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestOnce(t *testing.T) {
+	b := newBench(t, nil)
+	b.write("a.txt", "old")
+	got, err := b.m.Once(t.Context(), b.agent, "Write the message for a git commit\nwrite a.txt new")
+	if err != nil || got != "Round the corners" {
+		t.Errorf("%q %v", got, err)
+	}
+	// It has no way to the project's files.
+	if got, err = b.m.Once(t.Context(), b.agent, "write a.txt new"); err != nil || got == "" {
+		t.Errorf("%q %v", got, err)
+	}
+	b.is("a.txt", "old")
+	if len(b.m.List()) != 0 {
+		t.Error("a question became a thread")
+	}
+	if _, err := b.m.Once(t.Context(), b.agent, "die"); err == nil {
+		t.Error("an agent that ended gave an answer")
+	}
+}

@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -47,27 +44,8 @@ func environment(c Config, secret func(id, name string) (string, error)) ([]stri
 	return env, nil
 }
 
-// program finds a command on the PATH that commands of the person get, not on weft's own.
-func program(name string, env []string) (string, error) {
-	if runtime.GOOS == "windows" || strings.ContainsRune(name, filepath.Separator) {
-		return exec.LookPath(name)
-	}
-	for _, kv := range slices.Backward(env) {
-		if dirs, ok := strings.CutPrefix(kv, "PATH="); ok {
-			for _, d := range filepath.SplitList(dirs) {
-				f := filepath.Join(d, name)
-				if i, err := os.Stat(f); err == nil && !i.IsDir() && i.Mode()&0o111 != 0 {
-					return f, nil
-				}
-			}
-			break
-		}
-	}
-	return "", fmt.Errorf("%s is not installed, or not on the PATH", name)
-}
-
 func launch(ctx context.Context, c Config, dir string, env []string, client acp.Client) (*process, error) {
-	bin, err := program(c.Command, env)
+	bin, err := term.Find(c.Command, env)
 	if err != nil {
 		return nil, err
 	}

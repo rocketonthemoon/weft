@@ -350,6 +350,21 @@ text that is not saved.
 | 4.7 | Video (WebM) of a page with its animations. Reuses `internal/videoutil` | L | Smooth at the chosen frame rate; can be cancelled |
 | 4.8 | Code: copy an element as HTML and CSS or JSX, or save pages as a ZIP of plain files | M | The copied element looks the same in an empty page |
 
+**State of 4.1 to 4.4** (done):
+
+- `internal/gitcli` runs the installed git. Looking changes nothing and takes no locks. Commit, push and pull run in a
+  terminal of weft, so hooks, signing and sign-in can ask; it is shown only when it takes long or fails.
+- weft looks at the history after the person has let the project run, or opened Source Control, because looking runs
+  what the repository's own settings name.
+- Never a force push. Discarded changes can come back with one click. Work that is in the way of a switch is set aside
+  with `git stash`, only when the person chooses so, and is offered again on its branch.
+- Without anything staged, a commit takes all changes, and asks first about files that look like secrets.
+- Another branch, from here or from a terminal, reloads the pages and checks the run plan again.
+- The agent writes a message or a pull request in an empty folder: it gets the changes as text, and files that may hold
+  secrets only by name.
+- Pull requests: with `gh` when it is signed in; otherwise GitHub or GitLab opens in the browser, filled in.
+- Not here yet: staging single lines, and rebase, which goes on in a terminal.
+
 Export opens the page again in a hidden window that shares the sign-in, so your canvas does not move. What exists only
 on screen, such as an open menu or typed text, is lost that way. **Try first:** capture the artboard itself for PNG of
 what you see, and use the hidden window for full height, PDF and video. The export screens and progress of today

@@ -33,9 +33,9 @@
 {:else}
   <div class="body">
     <div class="head">
-      <div class="first"><i class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span>{nth} of {design.same.length} on {page}</span>{/if}</div>
+      <div class="first"><i aria-hidden="true" class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span>{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
-        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i class="codicon codicon-file-code"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
+        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft leaves changes to the agent.</p>{/if}
       {:else}<p>weft can't tell where this is in the code. The agent can look for it.</p>{/if}
     </div>
@@ -85,8 +85,8 @@
             <button onclick={() => design.drop()}>Take back</button>
           </div>
         </div>
-      {:else if s}<span class="says"><i class="codicon codicon-check"></i>Saved in code<button class="link" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>{:else}<span class="says"></span>{/if}
-      {#if design.edits.length && s?.state !== "asks"}<button class="reset" title="Take back every change since you chose this: {design.edits.map((e) => words[e.property] ?? e.property).join(', ')}" onclick={() => design.reset().catch(onerror)}><i class="codicon codicon-discard"></i>Reset</button>{/if}
+      {:else if s}<span class="says"><i aria-hidden="true" class="codicon codicon-check"></i>Saved in code<button class="link" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>{:else}<span class="says"></span>{/if}
+      {#if design.edits.length && s?.state !== "asks"}<button class="reset" title="Take back every change since you chose this: {design.edits.map((e) => words[e.property] ?? e.property).join(', ')}" onclick={() => design.reset().catch(onerror)}><i aria-hidden="true" class="codicon codicon-discard"></i>Reset</button>{/if}
       {#if s?.state === "saved" && s.note}<p>{s.note}</p>{/if}
     </div>
   {/if}

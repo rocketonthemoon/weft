@@ -123,29 +123,29 @@
     <div class="found" id="found" role="listbox" aria-label="Add">
       {#each found as f, i (i)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="row" class:on={i === at} id="found-{i}" role="option" aria-selected={i === at} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={f.take}><i class="codicon codicon-{f.icon}"></i><span>{f.name}</span><small>{f.note ?? ""}</small></div>
+        <div class="row" class:on={i === at} id="found-{i}" role="option" aria-selected={i === at} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={f.take}><i aria-hidden="true" class="codicon codicon-{f.icon}"></i><span>{f.name}</span><small>{f.note ?? ""}</small></div>
       {/each}
     </div>
   {/if}
   {#each draft.images as p, i (i)}
-    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" onclick={() => draft.images.splice(i, 1)}><i class="codicon codicon-close"></i></button>{/if}</div>
+    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
   {/each}
   {#if draft.images.length && t && !t.images && t.status !== "starting"}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if draft.about || draft.files.length}
     <div class="chips">
       {#if draft.about}
-        <span class="chip" title={draft.about.element}><i class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i>{draft.about.page}<button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i class="codicon codicon-close"></i></button></span>
-        {#if draft.about.source}<span class="chip" title={draft.about.source}><i class="codicon codicon-file-code"></i>{short(draft.about.source)}</span>{/if}
+        <span class="chip" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i>{draft.about.page}<button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(draft.about.source)}</span>{/if}
       {/if}
-      {#each draft.files as f, i (f)}<span class="chip" title={f}><i class="codicon codicon-file"></i>{short(f)}<button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i class="codicon codicon-close"></i></button></span>{/each}
+      {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-file"></i>{short(f)}<button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
     </div>
   {/if}
   <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={t?.commands.length === 0 && t.status !== "starting" ? `Message ${name}, @ to add context` : `Message ${name}, @ to add context, / for commands`}></textarea>
   <div class="foot">
-    <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i class="codicon codicon-add"></i></button>
-    <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i class="codicon codicon-target"></i></button>
+    <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
+    <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
     <span class="space"></span>
     {#each t?.options ?? [] as o (o.id)}
@@ -153,14 +153,14 @@
         <label class="option" title={o.name}><span class="sr">{o.name}</span>
           <select value={o.value} disabled={t?.status === "starting"} onchange={(e) => set(o.id, e.currentTarget.value)}>
             {#each o.values as v (v.value)}<option value={v.value} title={v.about}>{v.name}</option>{/each}
-          </select><i class="codicon codicon-chevron-down"></i>
+          </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i>
         </label>
       {/if}
     {/each}
     {#if agents.busy && empty}
-      <button class="icon" aria-label="Stop" title="Stop (Esc)" onclick={() => agents.act("stop").catch(onerror)}><i class="codicon codicon-debug-stop"></i></button>
+      <button class="icon" aria-label="Stop" title="Stop (Esc)" onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
-      <button class="icon" aria-label={agents.busy ? "Send when it is done" : "Send"} title={agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty || !agents.agent} onclick={send}><i class="codicon codicon-send"></i></button>
+      <button class="icon" aria-label={agents.busy ? "Send when it is done" : "Send"} title={agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty || !agents.agent} onclick={send}><i aria-hidden="true" class="codicon codicon-send"></i></button>
     {/if}
   </div>
   <input class="sr" type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple bind:this={picker} onchange={() => { add([...(picker.files ?? [])]); picker.value = ""; }} />

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/gitcli"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -80,6 +81,7 @@ func New(cfg Config) (*Server, error) {
 	s.agentRoutes()
 	s.sourceRoutes()
 	s.fileRoutes()
+	s.gitRoutes()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }
@@ -138,10 +140,13 @@ func (s *Server) handle(pattern string, fn func(r *http.Request) (any, error)) {
 		if err != nil {
 			var he httpError
 			var no agent.Refused
+			var git gitcli.Error
 			if errors.As(err, &he) {
 				status = he.status
 			} else if errors.As(err, &no) {
 				status, he.message = http.StatusConflict, string(no)
+			} else if errors.As(err, &git) {
+				status, he.message = http.StatusConflict, string(git)
 			} else {
 				log.Printf("[weft] %s: %v", pattern, err)
 				status, he.message = http.StatusInternalServerError, "Something went wrong in weft. The log has the details."

@@ -180,7 +180,8 @@ test("threads side by side, and after opening the project again", async () => {
   await say("say second thread");
   await win.locator(".thread > .says", { hasText: "second thread" }).waitFor();
   await win.getByRole("button", { name: "Threads" }).click();
-  await win.locator(".menu").getByText("Working").waitFor();
+  // On a slow computer the second thread is still answering.
+  await until(async () => (await win.locator(".menu").getByText("Working").count()) === 1, "only the first thread works");
   await shoot("threads");
   await win.locator(".menu .pick").filter({ hasText: "Working" }).click();
   await win.getByRole("button", { name: "Stop", exact: true }).last().click();

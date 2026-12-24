@@ -31,7 +31,7 @@
         {#if p.dir}<span class="dir">in {p.dir}</span>{/if}
         {#if list.length > 1}
           <label><input type="checkbox" bind:checked={p.pages} /> Show its pages</label>
-          <button type="button" class="icon" aria-label="Leave out {p.name}" title="Leave out" onclick={() => list.splice(i, 1)}><i class="codicon codicon-close"></i></button>
+          <button type="button" class="icon" aria-label="Leave out {p.name}" title="Leave out" onclick={() => list.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
         {/if}
       </div>
       {#if p.static}

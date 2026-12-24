@@ -16,7 +16,8 @@ if (window === window.top) {
         ipcRenderer.on("mark", () => fn());
       },
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
-      capture: (rect) => ipcRenderer.invoke("capture", rect),
+      openWeb: (address) => ipcRenderer.invoke("open-web", address),
+  capture: (rect) => ipcRenderer.invoke("capture", rect),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       trace: (name, places) => ipcRenderer.invoke("trace", name, places),
@@ -240,10 +241,10 @@ function editor(say) {
       const el = element(list[0]);
       if (!el?.isConnected) return "gone";
       const v = el.style.getPropertyValue(property);
-      const want = value(getComputedStyle(el), property);
-      // With a transition the old value would still be there for a moment.
+      // With a transition the old value is there for a moment, and in a window that is covered for as long as it is.
       const still = [el.style.getPropertyValue("transition"), el.style.getPropertyPriority("transition")];
       el.style.setProperty("transition", "none", "important");
+      const want = value(getComputedStyle(el), property);
       this.try(list, property, null);
       const same = value(getComputedStyle(el), property) === want;
       if (!same) this.try(list, property, v);

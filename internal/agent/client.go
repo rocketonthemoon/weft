@@ -346,7 +346,7 @@ func (c *client) CreateTerminal(_ context.Context, r acp.CreateTerminalRequest) 
 			name, args = "/bin/sh", []string{"-c", r.Command}
 		}
 	}
-	bin, err := program(name, env)
+	bin, err := term.Find(name, env)
 	if err != nil {
 		return none, acp.NewInvalidParams(map[string]string{"error": err.Error()})
 	}

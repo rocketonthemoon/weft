@@ -68,7 +68,7 @@
 
 <section class="settings" aria-label="Agent settings">
   <div class="page">
-    <header><h1>Agents</h1><button class="icon" aria-label="Close the settings" title="Close" onclick={onclose}><i class="codicon codicon-close"></i></button></header>
+    <header><h1>Agents</h1><button class="icon" aria-label="Close the settings" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></header>
     <p>weft works with any agent that speaks the Agent Client Protocol. It adds none by itself, and a project can't add one either.</p>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
@@ -96,14 +96,14 @@
         <label>Variables, one per line<textarea class="mono" bind:value={form.env} placeholder="NAME=value" rows="2" spellcheck="false"></textarea></label>
         <div class="field">Secrets, kept in your system's key store
           {#each form.secrets as s, i (i)}
-            <div class="secret"><input class="mono" aria-label="Name of the secret" bind:value={s.name} readonly={s.old} placeholder="API_KEY" spellcheck="false" autocomplete="off" /><input class="mono" type="password" aria-label="Value of {s.name || 'the secret'}" bind:value={s.value} placeholder={s.old ? "Unchanged" : "Value"} autocomplete="off" /><button type="button" class="icon" aria-label="Remove the secret {s.name}" onclick={() => form!.secrets.splice(i, 1)}><i class="codicon codicon-close"></i></button></div>
+            <div class="secret"><input class="mono" aria-label="Name of the secret" bind:value={s.name} readonly={s.old} placeholder="API_KEY" spellcheck="false" autocomplete="off" /><input class="mono" type="password" aria-label="Value of {s.name || 'the secret'}" bind:value={s.value} placeholder={s.old ? "Unchanged" : "Value"} autocomplete="off" /><button type="button" class="icon" aria-label="Remove the secret {s.name}" onclick={() => form!.secrets.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
           {/each}
           <button type="button" class="link" onclick={() => form!.secrets.push({ name: "", value: "", old: false })}>Add a secret</button>
         </div>
         <div class="end"><button type="button" onclick={() => (form = null)}>Cancel</button><button class="go" disabled={!form.name.trim() || !form.command.trim() || !!busy}>Save</button></div>
       </form>
     {:else}
-      <button class="own" onclick={() => edit()}><i class="codicon codicon-add"></i>Add your own by its command</button>
+      <button class="own" onclick={() => edit()}><i aria-hidden="true" class="codicon codicon-add"></i>Add your own by its command</button>
       <h2>From the public list</h2>
       <input class="search" type="search" aria-label="Search agents" placeholder="Search agents" bind:value={search} />
       {#if !list}<p>Reading the list</p>{:else if listProblem}<p role="alert">{listProblem}</p>{:else if !shown.length}<p>No agent is called that.</p>{/if}

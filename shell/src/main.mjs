@@ -182,6 +182,11 @@ const box = (r) => {
   return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
 };
 
+// Opens a page of the web in the person's browser.
+ipcMain.handle("open-web", (e, address) => {
+  if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
+});
+
 // A picture of a part of the window.
 ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);

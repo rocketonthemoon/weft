@@ -217,43 +217,64 @@ func (s *Server) tell(kind string, v any) {
 // showTerminal runs a command of an agent where the person can type into it.
 func (s *Server) showTerminal(ss *session) func(name, command string, args, env []string, done func(int)) error {
 	return func(name, command string, args, env []string, done func(int)) error {
-		line := quote(command)
-		for _, a := range args {
-			line += " " + quote(a)
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.session != ss {
-			return agent.Refused("Another project is open now.")
-		}
-		p := &proc{Status: running, extra: true}
-		p.ID, p.Name, p.Command = "x"+strconv.FormatInt(time.Now().UnixNano(), 36), name, line
-		p.past = []byte("\x1b[1m$ " + line + "\x1b[0m\r\n")
-		t, err := term.Start(line, ss.project.Folder, env, term.Events{
-			Output: func(b []byte) {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				s.output(p, b)
-			},
-			Exit: func(code int) {
-				s.mu.Lock()
-				p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
-				if code == 0 {
-					ss.procs = slices.DeleteFunc(ss.procs, func(x *proc) bool { return x == p })
-				}
-				s.changed()
-				s.mu.Unlock()
-				go done(code)
-			},
-		})
-		if err != nil {
-			return err
-		}
-		p.term, p.halt = t, t.Stop
-		ss.procs = append(slices.DeleteFunc(ss.procs, func(x *proc) bool { return x.extra && x.Status == ended }), p)
-		s.changed()
-		return nil
+		return s.extra(ss, name, ss.project.Folder, env, nil, func(code int, _ string) { done(code) }, append([]string{command}, args...)...)
 	}
+}
+
+const quietFor = 1500 * time.Millisecond
+
+// extra runs a command that is not from the plan in a terminal of its own. It goes away when it went well. With
+// known it is only shown if it takes long, because then it may ask something, or if it fails in a way that weft does
+// not know, and so can't explain itself.
+func (s *Server) extra(ss *session, name, dir string, env []string, known func(out string) bool, done func(code int, out string), args ...string) error {
+	line := ""
+	for _, a := range args {
+		line += " " + quote(a)
+	}
+	line = line[1:]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session != ss {
+		return agent.Refused("Another project is open now.")
+	}
+	p := &proc{Status: running, extra: true, Quiet: known != nil}
+	p.ID, p.Name, p.Command = "x"+strconv.FormatInt(time.Now().UnixNano(), 36), name, line
+	p.past = []byte("\x1b[1m$ " + line + "\x1b[0m\r\n")
+	t, err := term.Start(line, dir, env, term.Events{
+		Output: func(b []byte) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.output(p, b)
+		},
+		Exit: func(code int) {
+			s.mu.Lock()
+			p.Status, p.Code, p.Quiet, p.halt, p.term = ended, code, false, nil, nil
+			out := term.Plain(p.past)
+			if code == 0 || known != nil && known(out) {
+				ss.procs = slices.DeleteFunc(ss.procs, func(x *proc) bool { return x == p })
+			}
+			s.changed()
+			s.mu.Unlock()
+			go done(code, out)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if known != nil {
+		time.AfterFunc(quietFor, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if p.Quiet {
+				p.Quiet = false
+				s.changed()
+			}
+		})
+	}
+	p.term, p.halt = t, t.Stop
+	ss.procs = append(slices.DeleteFunc(ss.procs, func(x *proc) bool { return x.extra && x.Status == ended }), p)
+	s.changed()
+	return nil
 }
 
 func quote(s string) string {

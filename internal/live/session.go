@@ -35,6 +35,7 @@ type session struct {
 	procs    []*proc
 	threads  *agent.Manager
 	code     code
+	git      git
 }
 
 // Status of a process.
@@ -51,8 +52,9 @@ type proc struct {
 	Code    int    `json:"code"`
 	Address string `json:"address"`
 	Problem string `json:"problem,omitempty"`
+	Quiet   bool   `json:"quiet,omitempty"` // need not be shown yet
 
-	extra   bool // not from the plan: an agent's sign-in
+	extra   bool // not from the plan: an agent's sign-in, or git
 	run     int  // counts starts; events of an earlier start are ignored
 	stopped bool
 	halt    func()
@@ -93,7 +95,7 @@ func (s *Server) running() State {
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
 		for _, p := range ss.procs {
-			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem})
+			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet})
 		}
 	}
 	return st

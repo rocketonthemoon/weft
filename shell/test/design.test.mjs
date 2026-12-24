@@ -21,9 +21,10 @@ main { padding: 32px 40px; }
 const files = {
   "package.json": `{"name":"harbor","scripts":{"dev":"node server.mjs"}}`,
   // As many servers do it: one line of the template makes every row, and nothing reloads the page.
-  "server.mjs": `import { createServer } from "node:http"; import { readFileSync } from "node:fs";
+  "server.mjs": `import { createServer } from "node:http"; import { appendFileSync, readFileSync } from "node:fs";
 const rows = [["08:15 to 09:20", "Fast ferry"], ["11:40 to 13:35", "Car ferry"], ["17:05 to 18:10", "Fast ferry"]];
-const s = createServer((q, r) => { if (q.url === "/site.css") return r.setHeader("content-type", "text/css"), r.end(readFileSync("site.css"));
+const s = createServer((q, r) => { appendFileSync("asked.txt", q.url + " " + readFileSync("site.css", "utf8").match(/border-radius: [^;]*/)[0] + "\\n");
+  if (q.url === "/site.css") return r.setHeader("content-type", "text/css"), r.end(readFileSync("site.css"));
   if (q.url !== "/") return r.writeHead(404).end();
   r.setHeader("content-type", "text/html; charset=utf-8");
   r.end(readFileSync("views/index.html", "utf8").replace(/{% for t in trips %}(.*?){% endfor %}/s, (_, row) => rows.map(([a, b]) => row.replace("{{ t.time }}", a).replace("{{ t.vessel }}", b)).join(""))); });
@@ -110,7 +111,7 @@ test("a change is saved where the style is written, for all three", async () => 
   assert.equal(read("site.css"), css.replace("border-radius: 12px", "border-radius: 24px"));
   const seen = () => live().then((f) => f.evaluate(() => { const e = document.querySelector(".trip"); return `${getComputedStyle(e).borderTopLeftRadius} ${e.getAttribute("style")}`; }));
   let last;
-  await until(async () => (last = await seen()) === "24px null", "the page shows it from the code").catch((e) => assert.fail(`${e.message}: ${last}`));
+  await until(async () => (last = await seen()) === "24px null", "the page shows it from the code").catch((e) => assert.fail(`${e.message}: ${last}\nThe page asked for:\n${read("asked.txt")}`));
   // The page loaded again; the same row is still chosen.
   await until(async () => (await win.locator(".same.one").count()) === 1, "the row is chosen again");
   await win.getByText("1 of 3 on /").waitFor();

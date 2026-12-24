@@ -15,6 +15,11 @@
   import RunCard from "./RunCard.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
   import { Terminals } from "./terminals.ts";
+  import { Git, type Shown } from "./git.svelte.ts";
+  import BranchPicker from "./BranchPicker.svelte";
+  import DiffPanel from "./DiffPanel.svelte";
+  import RequestForm from "./RequestForm.svelte";
+  import SourceControl from "./SourceControl.svelte";
 
   let canvas = $state(model.emptyCanvas());
   let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
@@ -51,16 +56,48 @@
   const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
-  let left = $state<"canvas" | "files">("canvas"); // the view beside the canvas
+  let left = $state<"canvas" | "files" | "git">("canvas"); // the view beside the canvas
   let saves = $state(0);
   let follow = $state(false);
-  const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); } });
+  const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); git.look().catch(() => {}); } });
+
+  let picking = $state(false); // a branch
+  let asking = $state(false); // for a pull request
+  let shownDiff = $state<Shown | null>(null);
+  const git = new Git({
+    project: () => project?.id ?? 0,
+    // Looking runs what the repository's own settings name, so weft waits until the person trusts the project.
+    watch: () => approved || left === "git",
+    // Another branch is checked out, here or in a terminal.
+    moved: () => { saves++; design.none(); code.check().catch(() => {}); refresh(true); },
+    // By another editor, a tool or git. While an agent works, the page waits until it is done.
+    changed: (when) => { saves++; if (!agents.busy && when > refreshed) refresh(); },
+  });
+  $effect(() => {
+    if (project && (approved || left === "git")) untrack(() => git.look().catch(left === "git" ? fail : () => {}));
+  });
+  function makeRoom() {
+    if (!code.shown && !shownDiff && processes.every((x) => x.status === "running")) panel = false;
+  }
+  function openChanged(path: string, line = 0) {
+    const p = git.inside(path);
+    if (p) openFile(p, line);
+    else notice = `${path} is in the same repository, but outside of this project, so weft does not open it.`;
+  }
+  /** Asks the agent about files with conflicts. The person sends it. */
+  async function askToSolve(files: string[]) {
+    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}Solve the conflicts that git marked in ${files.join(", ")}. Keep what both sides wanted. Don't commit; I look at it first.`;
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
+  }
   /** Opens a file of the project. Agents name files with their whole path. */
   function openFile(path: string, line = 0) {
     const p = inProject(path);
     if (!p) return void (notice = `${path} is not in this project, so weft does not open it.`);
+    makeRoom();
     reviewing = false;
-    if (!code.shown && processes.every((x) => x.status === "running")) panel = false; // room for the canvas
+    shownDiff = null;
     code.open(p, line).catch(fail);
   }
   function inProject(path: string) {
@@ -85,6 +122,8 @@
   const mayLeave = () => !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved. Open the other project without saving them?`);
   const openProject = (folder: string) => mayLeave() ? act(core.openProject(folder)) : Promise.resolve(false);
 
+  /** What the project runs, without a sign-in or git. */
+  const own = $derived(processes.filter((p) => !p.id.startsWith("x")));
   const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
   const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
 
@@ -122,11 +161,15 @@
       side = "agent";
       left = "canvas";
       follow = false;
+      git.clear();
+      shownDiff = null;
+      picking = asking = false;
       code.clear();
       draft = { text: "", images: [], about: null, files: [] };
       agents.show(project?.id ?? 0).catch(fail);
     }
     // An agent that signs in through a terminal shows it by itself.
+    s.processes = s.processes.filter((p) => !p.quiet);
     const extra = s.processes.find((p) => p.id.startsWith("x") && !processes.some((x) => x.id === p.id));
     if (extra) {
       chosen = extra.id;
@@ -139,6 +182,11 @@
     if (s.app === canvas.origin) {
       // The app started again at the same address: its pages are of before.
       if (s.app && !wasUp && processes.some((p) => p.address === s.app)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+      // Another branch can have other pages.
+      if (s.app && s.project && JSON.stringify(s.routes) !== JSON.stringify(canvas.routes)) {
+        canvas.routes = s.routes;
+        if (model.addRoutes(canvas)) overview();
+      }
       return;
     }
     canvas = model.emptyCanvas(s.app, s.routes);
@@ -152,7 +200,7 @@
 
   // Until the person moves the canvas, it fits the room that the panels leave.
   $effect(() => {
-    void [code.shown, reviewing, panel, agentShown];
+    void [code.shown, !!shownDiff, reviewing, panel, agentShown];
     if (untrack(() => canvas.artboards.length)) untrack(overview);
   });
 
@@ -414,7 +462,9 @@
 
   // Tools that reload the page by themselves keep what the person did there. For the others weft loads it again.
   const reloads = /\b(npm|pnpm|yarn|bun|bunx|npx|node|vite|next|nuxt|astro|deno|ng)\b/;
+  let refreshed = 0;
   function refresh(anyway = false) {
+    refreshed = Date.now();
     const p = processes.find((x) => x.pages && x.address === canvas.origin);
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
   }
@@ -484,37 +534,41 @@
 <svelte:window onbeforeunload={(e) => { if (code.dirty.length) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 <div class="weft" class:alone={!agentShown}>
-  <header><h1>{project?.name ?? "weft"}</h1><button class="icon side" aria-label="Agent" title="Agent and design" aria-pressed={agentShown} onclick={() => (agentShown = !agentShown)}><i class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button></header>
+  <header><h1>{project?.name ?? "weft"}</h1><button class="icon side" aria-label="Agent" title="Agent and design" aria-pressed={agentShown} onclick={() => (agentShown = !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button></header>
 
   <nav aria-label="Views">
-    <button aria-label="Canvas" title="Pages and layers" aria-pressed={left === "canvas"} onclick={() => (left = "canvas")}><i class="codicon codicon-browser"></i></button>
-    <button aria-label="Files" title="Files" aria-pressed={left === "files"} disabled={!project} onclick={() => (left = "files")}><i class="codicon codicon-files"></i></button>
+    <button aria-label="Canvas" title="Pages and layers" aria-pressed={left === "canvas"} onclick={() => (left = "canvas")}><i aria-hidden="true" class="codicon codicon-browser"></i></button>
+    <button aria-label="Files" title="Files" aria-pressed={left === "files"} disabled={!project} onclick={() => (left = "files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
+    <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={left === "git"} disabled={!project} onclick={() => (left = "git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
   </nav>
-  <aside aria-label={left === "files" ? "Files" : "Pages"}>
+  <aside aria-label={{ files: "Files", git: "Source Control", canvas: "Pages" }[left]}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
+    {:else if left === "git" && project}
+      {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
+        onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
     {:else}
     <h2>Pages</h2>
     {#each canvas.artboards as a (a.id)}
       <button class="row" class:on={a.id === active} title={a.title || a.path} onclick={() => show(a)}>
-        <i class="codicon codicon-{a.path === '/' ? 'home' : 'browser'}"></i><span>{a.path}</span>
+        <i aria-hidden="true" class="codicon codicon-{a.path === '/' ? 'home' : 'browser'}"></i><span>{a.path}</span>
       </button>
     {:else}
       <p>The pages of your app appear here.</p>
     {/each}
     {#each canvas.more as p (p.path)}
-      <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; show(model.addPage(canvas, p.address)); }}><i class="codicon codicon-add"></i><span>{p.path}</span></button>
+      <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; show(model.addPage(canvas, p.address)); }}><i aria-hidden="true" class="codicon codicon-add"></i><span>{p.path}</span></button>
     {/each}
     {#if design.layers.length && design.frame === front}
       <h2 class="next">Layers</h2>
       <Layers {design} onchoose={(id) => pick(design.frame, id).catch(fail)} />
     {/if}
     <h2 class="next">Projects</h2>
-    {#if project}<div class="row on" title={project.folder}><i class="codicon codicon-folder-opened"></i><span>{project.name}</span></div>{/if}
+    {#if project}<div class="row on" title={project.folder}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>{project.name}</span></div>{/if}
     {#each recent as p (p.id)}
-      <button class="row" title={p.folder} disabled={busy} onclick={() => openProject(p.folder)}><i class="codicon codicon-folder"></i><span>{p.name}</span></button>
+      <button class="row" title={p.folder} disabled={busy} onclick={() => openProject(p.folder)}><i aria-hidden="true" class="codicon codicon-folder"></i><span>{p.name}</span></button>
     {/each}
-    <button class="row" disabled={busy} onclick={chooseFolder}><i class="codicon codicon-add"></i><span>Open a folder</span></button>
+    <button class="row" disabled={busy} onclick={chooseFolder}><i aria-hidden="true" class="codicon codicon-add"></i><span>Open a folder</span></button>
     {/if}
   </aside>
 
@@ -526,16 +580,16 @@
         <button class="go" disabled={!address.trim()}>{canvas.artboards.length ? "Add page" : "Open"}</button>
       </form>
       <span class="space"></span>
-      <button class="icon" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i class="codicon codicon-zoom-out"></i></button>
+      <button class="icon" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       <output>{Math.round(cam.z * 100)}%</output>
-      <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i class="codicon codicon-zoom-in"></i></button>
-      <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
+      <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
     </div>
     {#if problem}
-      <p class="problem" role="alert"><i class="codicon codicon-error"></i>{problem}<button class="icon" aria-label="Dismiss" onclick={() => (problem = "")}><i class="codicon codicon-close"></i></button></p>
+      <p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{problem}<button class="icon" aria-label="Dismiss" onclick={() => (problem = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>
     {/if}
 
-    {#if notice}<p class="problem calm" role="status"><i class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i class="codicon codicon-close"></i></button></p>{/if}
+    {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld} class:panning bind:this={view} onwheel={wheel} onpointerdown={pan}>
@@ -543,17 +597,17 @@
         <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => (proposed = null) : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) proposed = null; }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty">
-          {#if processes.some((p) => p.status === "ended" && (p.code > 0 || p.problem))}
+          {#if own.some((p) => p.status === "ended" && (p.code > 0 || p.problem))}
             <h2>{project.name} did not start</h2>
             <p>The terminal below says why. Fix it there or in your editor, then start again.</p>
-            <div class="two"><button class="go" disabled={busy} onclick={() => act(core.restart())}>Start again</button><button class="second" onclick={() => askToRun(processes.find((p) => p.status === "ended" && (p.code > 0 || p.problem)))}>Let the agent fix it</button></div>
+            <div class="two"><button class="go" disabled={busy} onclick={() => act(core.restart())}>Start again</button><button class="second" onclick={() => askToRun(own.find((p) => p.status === "ended" && (p.code > 0 || p.problem)))}>Let the agent fix it</button></div>
             <button class="plain" onclick={() => (approved = false)}>Change the commands</button>
-          {:else if processes.every((p) => p.status === "ended")}
+          {:else if own.every((p) => p.status === "ended")}
             <h2>{project.name} is stopped</h2>
             <p>Its pages come back when it runs.</p>
             <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start</button>
           {:else}
-            <h2>{processes.some((p) => p.status === "setup") ? `Installing what ${project.name} needs` : `Starting ${project.name}`}</h2>
+            <h2>{own.some((p) => p.status === "setup") ? `Installing what ${project.name} needs` : `Starting ${project.name}`}</h2>
             <p>Its pages appear as soon as it gives an address. If it never says one, type it above.</p>
           {/if}
         </div>
@@ -568,9 +622,9 @@
       <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--u={1 / cam.z}>
         {#each canvas.artboards as a (a.id)}
           <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:max-width="{model.WIDTH * cam.z}px">
-            <button class="name" title={a.title || a.path} onclick={() => show(a)}><i class="codicon codicon-browser"></i><span>{a.path}</span>{#if elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
-            <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i class="codicon codicon-refresh"></i></button>
-            <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => model.removeArtboard(canvas, a.id)}><i class="codicon codicon-close"></i></button>
+            <button class="name" title={a.title || a.path} onclick={() => show(a)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{a.path}</span>{#if elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
+            <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
+            <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => model.removeArtboard(canvas, a.id)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
           </div>
         {/each}
         {#each canvas.frames as f (f.name)}
@@ -594,7 +648,7 @@
           {@const a = place(o.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
-            <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i class="codicon codicon-edit"></i></button>
+            <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
           {/if}
         {/if}
         {#if mark}
@@ -604,8 +658,10 @@
       </div>
       {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{#if marking}<p class="hint">Drag over what you want to talk about. Esc to stop.</p>{/if}{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
+      {#if asking && !settings}<div class="over sheet" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} /></div>{/if}
     </div>
-    {#if code.shown && !reviewing}<CodePanel {code} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onerror={fail} />{/if}
+    {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} />
+    {:else if code.shown && !reviewing}<CodePanel {code} {git} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onerror={fail} />{/if}
     {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={(s) => (notice = s)} />{/if}
     {#if processes.length && panel}
       <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onclose={() => (panel = false)} />
@@ -615,7 +671,7 @@
     <div class="right">
       <div class="tabs" role="tablist">
         {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} onclick={() => openSide(id)}>{name}</button>{/each}
-        <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => (agentShown = false)}><i class="codicon codicon-close"></i></button>
+        <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => (agentShown = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
       </div>
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
@@ -628,12 +684,16 @@
     </div>
   {/if}
 
+  {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => (left = "git")} onerror={fail} onnote={(s) => (notice = s)} />{/if}
   <footer>
-    <span>{#if app}<i class="codicon codicon-globe"></i>{app}{:else}No app on the canvas{/if}</span>
-    {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing} onclick={() => { code.shown = reviewing || !code.shown; reviewing = false; }}><i class="codicon codicon-file-code"></i>Code{code.dirty.length ? `, ${code.dirty.length} not saved` : ""}</button>{/if}
-    {#if processes.length}<button class="toggle" aria-pressed={panel} onclick={() => (panel = !panel)}><i class="codicon codicon-terminal"></i>Terminal</button>{/if}
+    {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</button>
+      {#if git.count}<button class="toggle" onclick={() => (left = "git")}><i aria-hidden="true" class="codicon codicon-edit"></i>{git.count === 1 ? "1 file" : `${git.count} files`} changed</button>
+      {:else if git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
+    <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}No app on the canvas{/if}</span>
+    {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing && !shownDiff} onclick={() => { code.shown = reviewing || !!shownDiff || !code.shown; reviewing = false; shownDiff = null; }}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{code.dirty.length ? `, ${code.dirty.length} not saved` : ""}</button>{/if}
+    {#if processes.length}<button class="toggle" aria-pressed={panel} onclick={() => (panel = !panel)}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
-    {#if agents.agent}<button class="toggle" onclick={() => (settings = !settings)}><i class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
+    {#if agents.agent}<button class="toggle" onclick={() => (settings = !settings)}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
   </footer>
 </div>
 
@@ -653,7 +713,9 @@
   h1 { margin: 0; font-size: 12px; font-weight: 400; }
   nav { display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
   nav button { display: grid; place-items: center; height: 48px; border-left: 2px solid transparent; color: var(--ink-3); }
+  nav button { position: relative; }
   nav button i { font-size: 24px; }
+  .badge { position: absolute; right: 6px; bottom: 7px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 9px; font-weight: 600; line-height: 16px; }
   nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
   nav button[aria-pressed="true"] { border-color: var(--blue); }
   nav button:disabled { opacity: 0.4; cursor: default; }
@@ -711,6 +773,11 @@
   .row.more { color: var(--ink-3); }
   .row:disabled { opacity: 0.5; cursor: default; }
   .toggle { display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 6px; margin-left: 8px; }
+  .toggle.first { margin-left: 0; margin-right: 8px; }
+  .toggle.first + .toggle { margin: 0 8px 0 0; }
+  .toggle.blue { background: var(--blue); color: #fff; }
+  .toggle.blue:hover { background: var(--blue-hover); }
+  .over.sheet { position: fixed; z-index: 55; padding: 64px 24px; overflow: auto; background: rgb(0 0 0 / 55%); }
   .toggle:hover { background: rgb(255 255 255 / 12%); }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
