@@ -27,16 +27,26 @@ func (m *Manager) look(t *thread) error {
 	m.files.Lock()
 	defer m.files.Unlock()
 	ctx := context.Background()
+	m.mu.Lock()
+	id, before := t.turn, t.before
+	m.mu.Unlock()
+	if before == "" {
+		return nil // the next turn has begun, and has not changed anything yet
+	}
 	now, err := m.undo.Take(ctx)
 	if err != nil {
 		return err
 	}
-	list, err := m.undo.Changes(ctx, t.before, now)
+	list, err := m.undo.Changes(ctx, before, now)
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
-	turn := t.changes[t.turn]
+	if t.turn != id { // this turn is over, and looked by itself at its end
+		m.mu.Unlock()
+		return nil
+	}
+	turn := t.changes[id]
 	if turn == nil {
 		turn = map[string]restore.Change{}
 	}
@@ -68,9 +78,9 @@ func (m *Manager) look(t *thread) error {
 		}
 	}
 	if len(turn) > 0 {
-		t.changes[t.turn] = turn
+		t.changes[id] = turn
 	} else {
-		delete(t.changes, t.turn)
+		delete(t.changes, id)
 	}
 	m.markUndo(t)
 	m.mu.Unlock()
