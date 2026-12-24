@@ -279,4 +279,5 @@ func (s *Server) handTools() {
 			return tools.Result{Text: string(b)}, err
 		})
 	s.runTools()
+	s.pageTools()
 }

@@ -10,7 +10,8 @@ export interface State {
 
 export type PageMessage =
   | { kind: "moved"; name: string; address: string; title: string; used: boolean }
-  | { kind: "press"; name: string }
+  | { kind: "press"; name: string; agent?: boolean }
+  | { kind: "back"; name: string }
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "changed"; name: string }
@@ -57,6 +58,7 @@ export interface WeftShell {
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
+  hands(what: "act" | "run" | "log" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
   trace(name: string, places: number[][]): Promise<{ nodes: { up: number }[]; ask: number[] } | null>;
   platform: string;
   version: string;
@@ -101,10 +103,10 @@ export const restart = (id = "") => call<State>("POST", "/live/restart", { id })
 export const stop = (id = "") => call<State>("POST", "/live/stop", { id });
 
 type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } | { type: "output"; id: string; data?: string }
-  | { type: "threads" | "thread" | "entries"; value: unknown };
+  | { type: "threads" | "thread" | "entries"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
 
 /** Keeps a socket to the core open. After a break it gets the state and the output again. */
-export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void; told(type: "threads" | "thread" | "entries", value: unknown): void; again(): void }) {
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void; told(type: "threads" | "thread" | "entries", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
   let socket: WebSocket;
   let before = false;
   const open = () => {
@@ -118,7 +120,14 @@ export function listen(on: { state(s: State): void; clear(id: string): void; out
       if (m.type === "state") on.state(m.state);
       else if (m.type === "clear") on.clear(m.id);
       else if (m.type === "output" && m.data) on.output(m.id, Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0)));
-      else if (m.type === "threads" || m.type === "thread" || m.type === "entries") on.told(m.type, m.value);
+      else if (m.type === "leave") on.leave(m.id);
+      else if (m.type === "do") {
+        // The answer goes where the question came from: a new connection knows nothing of it.
+        const from = socket;
+        const say = (type: string, value?: object) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
+        say("got");
+        on.errand(m.id, m.value).then((value) => say("done", value));
+      } else if (m.type === "threads" || m.type === "thread" || m.type === "entries") on.told(m.type, m.value);
     };
     socket.onclose = () => setTimeout(open, 1000);
   };

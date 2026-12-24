@@ -11,7 +11,7 @@ import (
 
 // message goes over the socket, in both directions.
 type message struct {
-	Type  string          `json:"type"` // to the window: state, output, clear, threads, thread, entries. From it: input, size
+	Type  string          `json:"type"` // to the window: state, output, clear, threads, thread, entries, do, leave. From it: input, size, got, done
 	ID    string          `json:"id,omitempty"`
 	Data  []byte          `json:"data,omitempty"`
 	State *State          `json:"state,omitempty"`
@@ -22,8 +22,9 @@ type message struct {
 
 // window is an open interface. If it can't keep up it is closed; it connects again and gets everything anew.
 type window struct {
-	out  chan []byte
-	drop context.CancelFunc
+	out   chan []byte
+	drop  context.CancelFunc
+	since time.Time
 }
 
 // send tells every window. s.mu is held.
@@ -61,9 +62,10 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = c.CloseNow() }()
+	c.SetReadLimit(32 << 20) // pictures of pages for an agent
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
-	win := &window{out: make(chan []byte, 1024), drop: cancel}
+	win := &window{out: make(chan []byte, 1024), drop: cancel, since: time.Now()}
 
 	s.mu.Lock()
 	st := s.running()
@@ -83,6 +85,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.windows, win)
+		s.windowGone(win)
 		s.mu.Unlock()
 	}()
 
@@ -93,6 +96,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			var m message
 			if err != nil || json.Unmarshal(b, &m) != nil {
 				return
+			}
+			if m.Type == "got" || m.Type == "done" {
+				s.mu.Lock()
+				s.answered(win, m)
+				s.mu.Unlock()
+				continue
 			}
 			s.typed(m)
 		}

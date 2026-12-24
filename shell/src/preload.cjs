@@ -47,6 +47,7 @@ if (window === window.top) {
       showExport: () => ipcRenderer.invoke("show-export"),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
+      hands: (what, name, m) => ipcRenderer.invoke("hands", what, name, m),
       trace: (name, places) => ipcRenderer.invoke("trace", name, places),
       platform: process.platform,
       version: process.argv.find((a) => a.startsWith("--weft-version="))?.slice("--weft-version=".length) ?? "",
@@ -57,7 +58,7 @@ if (window === window.top) {
   const ready = () => say("ready", { title: document.title.slice(0, 300) });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });
   else ready();
-  const tools = editor(say);
+  const tools = { ...editor(say), ...reader() };
   ipcRenderer.on("ask", (_, { n, what, args }) => {
     let value = null;
     try {
@@ -84,7 +85,7 @@ if (window === window.top) {
     new MutationObserver(() => { soon ||= setTimeout(() => { soon = 0; links(); say("changed"); }, 500); }).observe(document, { childList: true, subtree: true });
   }, { once: true });
   // Real clicks and keys only: a script can't pretend to be the person.
-  for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press"); }, { capture: true, passive: true });
+  for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press", type === "keydown" ? { key: true } : { x: e.clientX, y: e.clientY }); }, { capture: true, passive: true });
   // While Alt is held the person marks an area; weft's page can't see the key when this frame has the focus.
   let alt = false;
   const hold = (on) => { if (on !== alt) say("alt", { on: (alt = on) }); };
@@ -129,6 +130,258 @@ function canScroll(e) {
     return true;
   }
   return false;
+}
+
+/** Reading a page and finding its elements for an agent. Each load of a page gives its elements new names. */
+function reader() {
+  const letters = Array.from({ length: 2 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+  const byName = new Map();
+  const names = new WeakMap();
+  let next = 1;
+  const nameOf = (el) => {
+    if (!names.has(el)) {
+      names.set(el, letters + next);
+      byName.set(letters + next++, new WeakRef(el));
+    }
+    return names.get(el);
+  };
+  const lost = (n) => ({ no: String(n).startsWith(letters) ? "That element is not on the page any more. Read the page again." : "There is no such element. The page may have loaded again; read it again." });
+  const get = (n) => {
+    const el = byName.get(n)?.deref();
+    return el?.isConnected ? el : null;
+  };
+  let changed = performance.now();
+  let focus = null;
+  addEventListener("focusin", (e) => { focus = e.composedPath()[0]; }, { capture: true, passive: true });
+  const watch = () => new MutationObserver(() => { changed = performance.now(); }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+  watch();
+
+  const line = (t, n = 300) => {
+    const s = String(t ?? "").replace(/\s+/g, " ").trim();
+    return s.length > n ? `${s.slice(0, n)}…` : s;
+  };
+  const secret = (el) => el.localName === "input" && (el.type === "password" || /password|one-time-code|cc-/.test(el.autocomplete) || /passw|secret|token|cvc|cvv/i.test(`${el.name} ${el.id}`));
+  const roles = { a: "link", button: "button", select: "choice", textarea: "field", img: "image", summary: "button", option: "option", dialog: "dialog", nav: "navigation", table: "table", form: "form", iframe: "page inside" };
+  const inputs = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", range: "slider", file: "file field" };
+  const role = (el) => {
+    const r = el.getAttribute("role");
+    if (r && !/^(presentation|none|group|generic|region)$/.test(r)) return r;
+    if (el.localName === "input") return inputs[el.type] ?? `${el.type === "text" ? "" : `${el.type} `}field`;
+    if (el.localName === "a" && !el.href) return "";
+    if (/^h[1-6]$/.test(el.localName)) return `heading ${el.localName[1]}`;
+    if (el.isContentEditable && !el.parentElement?.isContentEditable) return "field";
+    return roles[el.localName] ?? (el.localName !== "body" && (el.tabIndex >= 0 || el.hasAttribute("onclick")) ? "element" : "");
+  };
+  // The words of a label, without those of the field in it.
+  const labelText = (l) => [...l.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeType === 1 && !/^(input|select|textarea|button)$/.test(n.localName) ? labelText(n) : "")).join("");
+  const title = (el) => {
+    const by = el.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => el.getRootNode().getElementById?.(id)?.textContent).filter(Boolean).join(" ");
+    const labels = [...(el.labels ?? [])].map(labelText).join(" ").trim();
+    const button = el.localName === "input" && /^(submit|button|reset)$/.test(el.type) ? el.value || el.type : "";
+    const text = /^(input|select|textarea|iframe|img)$/.test(el.localName) ? "" : el.innerText || el.textContent;
+    return line(by || el.getAttribute("aria-label") || labels || button || el.alt || line(text) || el.placeholder || el.title || el.querySelector?.("img[alt]:not([alt=''])")?.alt || el.querySelector?.("svg title")?.textContent || el.name || "", 160);
+  };
+  const say = (el) => `${role(el) || el.localName} “${line(title(el), 60)}”`;
+  const off = (el) => el.matches(":disabled") || el.getAttribute("aria-disabled") === "true";
+  const state = (el) => {
+    const out = [];
+    if (/^(input|textarea|select)$/.test(el.localName) && !/^(submit|button|reset|image|checkbox|radio|file)$/.test(el.type)) {
+      const v = el.localName === "select" ? [...el.selectedOptions].map((o) => line(o.label, 80)).join(", ") : el.value;
+      out.push(secret(el) ? (v ? "filled, not shown" : "empty") : v ? `= “${line(v, 200)}”` : "empty");
+    } else if (el.isContentEditable && role(el) === "field") out.push(`= “${line(el.innerText, 200)}”`);
+    if (el.checked || el.getAttribute("aria-checked") === "true") out.push("on");
+    if (el.getAttribute("aria-selected") === "true" || el.getAttribute("aria-current") || el.getAttribute("aria-pressed") === "true") out.push("current");
+    const open = el.getAttribute("aria-expanded");
+    if (open) out.push(open === "true" ? "open" : "closed");
+    if (off(el)) out.push("can't be used now");
+    if (el.required) out.push("needed");
+    if (el.willValidate && el.value && !el.validity.valid) out.push(`not valid: ${line(el.validationMessage, 100)}`);
+    if (el.localName === "a" && el.href) out.push(`to ${el.origin === location.origin ? el.pathname + el.search.slice(0, 100) : line(el.href.split(/[?#]/)[0], 100)}`);
+    if (el.localName === "select") out.push(`options: ${[...el.options].slice(0, 30).map((o) => line(o.label, 40)).join(" | ")}${el.options.length > 30 ? ` and ${el.options.length - 30} more` : ""}`);
+    return out.length ? ` ${out.join(", ")}` : "";
+  };
+  const seen = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const inside = (el) => (el.localName === "slot" && el.assignedNodes().length ? el.assignedNodes() : (el.shadowRoot ?? el).childNodes);
+  const whole = /^(a|button|summary|h[1-6]|option|img)$/;
+
+  // The element at a point, also inside of components that hide their parts.
+  const at = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    while (el?.shadowRoot) {
+      const deep = el.shadowRoot.elementFromPoint(x, y);
+      if (!deep || deep === el) break;
+      el = deep;
+    }
+    return el;
+  };
+  const holds = (outer, el) => {
+    for (let e = el; e; e = e.parentNode ?? e.host) if (e === outer) return true;
+    return false;
+  };
+  const scroller = () => {
+    const root = document.scrollingElement ?? document.documentElement;
+    if (root.scrollHeight > innerHeight + 1) return root;
+    let best = root, size = 0;
+    for (const el of document.querySelectorAll("*")) {
+      if (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+      const area = el.clientWidth * el.clientHeight;
+      if (area > size) [best, size] = [el, area];
+    }
+    return best;
+  };
+  const set = (el, value) => {
+    el.value = value;
+    for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+  };
+
+  return {
+    // The page as lines of text, a part at a time.
+    read(within, from) {
+      const root = within ? get(within) : document.body;
+      if (!root) return within ? lost(within) : { no: "The page is empty." };
+      const lines = [];
+      let text = "";
+      const flush = (deep) => {
+        const t = line(text, 2000);
+        if (t) lines.push("  ".repeat(deep) + t);
+        text = "";
+      };
+      const walk = (node, deep) => {
+        if (lines.length > 20000) return;
+        if (node.nodeType === 3) return void (text += node.data);
+        if (node.nodeType !== 1 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(node.localName)) return;
+        if (getComputedStyle(node).display !== "contents" && !seen(node)) return;
+        const r = role(node);
+        if (!r && node.localName === "label" && node.control) { // the field says these words itself
+          for (const c of node.querySelectorAll("a, button, input, select, textarea")) walk(c, deep);
+          return;
+        }
+        if (!r) {
+          const flows = getComputedStyle(node).display.startsWith("inline");
+          if (!flows) flush(deep);
+          if (node.localName !== "svg") for (const c of inside(node)) walk(c, deep);
+          if (!flows) flush(deep);
+          return;
+        }
+        flush(deep);
+        const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
+        const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" ? title(node) : line(node.getAttribute("aria-label"), 160);
+        lines.push(`${"  ".repeat(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
+        if (!parts && !/^(input|select|textarea|iframe)$/.test(node.localName) && r !== "field") {
+          // What it says is there already, unless there is more in it than its name can hold.
+          if (r === "element" && !node.querySelector?.("a, button, input, select, textarea, [tabindex], [role], h1, h2, h3, img") && line(node.innerText).length <= 160) return;
+          for (const c of inside(node)) walk(c, deep + 1);
+          flush(deep + 1);
+        }
+      };
+      walk(root, 0);
+      flush(0);
+      let size = 0;
+      let to = Math.max(0, (from || 1) - 1);
+      const start = to;
+      while (to < lines.length && (to === start || size + lines[to].length < 16000)) size += lines[to++].length + 1;
+      return { says: lines.slice(start, to).join("\n"), next: to < lines.length ? to + 1 : 0, all: lines.length, title: line(document.title), scrolled: scrollY > 0 };
+    },
+    name(n) {
+      const el = get(n);
+      return el ? { is: say(el) } : lost(n);
+    },
+    // Where to click for an element, once it can be seen.
+    point(n, kind) {
+      const el = get(n);
+      if (!el) return lost(n);
+      const what = say(el);
+      if (el.localName === "input" && el.type === "file" || el.control?.type === "file") return { no: `${what} opens a window to choose a file. Only the person can do that.` };
+      if (kind === "click" && el.localName === "select") return { no: `${what} is a list. Use "choose" with the text of an option.` };
+      if (!el.checkVisibility({ visibilityProperty: true })) return { no: `${what} is hidden now.` };
+      if (off(el)) return { no: `${what} can't be used now.` };
+      let r = el.getBoundingClientRect();
+      if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
+        el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        r = el.getBoundingClientRect();
+      }
+      let over = null;
+      for (const b of [...el.getClientRects()].slice(0, 5)) {
+        const [l, t, rr, bb] = [Math.max(b.left, 0), Math.max(b.top, 0), Math.min(b.right, innerWidth), Math.min(b.bottom, innerHeight)];
+        if (rr - l < 1 || bb - t < 1) continue;
+        for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8]]) {
+          const [x, y] = [l + (rr - l) * fx, t + (bb - t) * fy];
+          const hit = at(x, y);
+          if (hit && (holds(el, hit) || [...(el.labels ?? [])].some((label) => holds(label, hit)))) return { x, y, what };
+          over ??= hit;
+        }
+      }
+      return { no: over ? `${what} is covered by ${say(over)}, so a click would not reach it.` : `${what} has no place on the page that can be seen.` };
+    },
+    // Types into a field: as a paste would, so the app hears of it. Some fields only take a value as a whole.
+    write(n, add, text) {
+      const el = get(n);
+      if (!el) return lost(n);
+      const wrong = { no: `${say(el)} does not take “${line(text, 60)}”.` };
+      if (!/^(input|textarea)$/.test(el.localName) && !el.isContentEditable || el.readOnly || /^(checkbox|radio|submit|button|reset|image|file)$/.test(el.type)) return { no: `Nothing can be typed into ${say(el)}.` };
+      if (el.localName === "input" && /^(date|time|datetime-local|month|week|color|range)$/.test(el.type)) {
+        set(el, text);
+        return el.value === text ? {} : wrong;
+      }
+      el.focus({ preventScroll: true });
+      if (el.isContentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        if (add) range.collapse(false);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      } else {
+        el.select();
+        if (add) getSelection().collapseToEnd();
+      }
+      const was = el.value;
+      if (text ? document.execCommand("insertText", false, text) : add || !(el.value ?? el.textContent) || document.execCommand("delete")) return {};
+      if (el.isContentEditable || el.value !== was) return wrong;
+      set(el, add ? was + text : text);
+      return {};
+    },
+    value(n) {
+      const el = get(n);
+      return el ? { is: say(el) + state(el) } : { gone: true };
+    },
+    // Before keys: the page goes on where its focus was.
+    aim() {
+      const now = document.activeElement;
+      if ((!now || now === document.body) && focus?.isConnected) focus.focus({ preventScroll: true });
+      else window.focus();
+      return {};
+    },
+    pick(n, option) {
+      const el = get(n);
+      if (!el) return lost(n);
+      if (el.localName !== "select") return { no: `${say(el)} is no list field. Click it, read the page and click the option.` };
+      if (off(el)) return { no: `${say(el)} can't be used now.` };
+      const want = line(option).toLowerCase();
+      const all = [...el.options];
+      const o = all.find((x) => line(x.label).toLowerCase() === want) ?? all.find((x) => x.value === option);
+      if (!o || o.disabled) return { no: `${say(el)} has no option “${line(option, 60)}” that can be chosen. It has: ${all.slice(0, 40).map((x) => line(x.label, 40)).join(" | ")}` };
+      if (el.multiple) o.selected = true;
+      else el.selectedIndex = o.index;
+      set(el, el.value);
+      return { is: say(el) + state(el) };
+    },
+    scroll(n, to) {
+      if (n) {
+        const el = get(n);
+        if (!el) return lost(n);
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+        return {};
+      }
+      const s = scroller();
+      const page = (s === document.scrollingElement ? innerHeight : s.clientHeight) * 0.85;
+      const top = { up: s.scrollTop - page, down: s.scrollTop + page, top: 0, bottom: s.scrollHeight }[to] ?? 0;
+      const was = s.scrollTop;
+      s.scrollTo({ top, behavior: "instant" });
+      return Math.abs(s.scrollTop - was) < 1 ? { note: "It could not scroll any further." } : {};
+    },
+    calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: performance.now() - changed, title: line(document.title) }),
+    has: (text) => ({ is: (document.body?.innerText ?? "").replace(/\s+/g, " ").toLowerCase().includes(line(text, 1000).toLowerCase()) }),
+  };
 }
 
 /** Selecting and styling elements of the page. Elements have numbers; the page itself is not changed, except while a style is tried. */

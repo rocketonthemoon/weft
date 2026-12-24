@@ -128,7 +128,10 @@ func Read(input json.RawMessage, v any) error {
 	if err := d.Decode(v); err != nil {
 		return Mistake("The input does not fit this tool: " + strings.TrimPrefix(err.Error(), "json: "))
 	}
-	s := reflect.ValueOf(v).Elem()
+	return fits(reflect.ValueOf(v).Elem())
+}
+
+func fits(s reflect.Value) error {
 	for i := range s.NumField() {
 		f := s.Type().Field(i)
 		name, extra, _ := strings.Cut(f.Tag.Get("json"), ",")
@@ -138,19 +141,30 @@ func Read(input json.RawMessage, v any) error {
 		if one := f.Tag.Get("one"); one != "" && !s.Field(i).IsZero() && !slices.Contains(strings.Split(one, "|"), s.Field(i).String()) {
 			return Mistake(name + " has to be one of " + strings.ReplaceAll(one, "|", ", ") + ".")
 		}
+		if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
+			for n := range s.Field(i).Len() {
+				if err := fits(s.Field(i).Index(n)); err != nil {
+					return Mistake(fmt.Sprintf("%s, number %d: %s", name, n+1, err))
+				}
+			}
+		}
 	}
 	return nil
 }
 
 // Schema describes a struct for the agent. Its fields say in their tags what they are: json (omitempty if it can be
 // left out), about, and one for the values it can have.
-func Schema(v any) map[string]any {
-	t := reflect.TypeOf(v)
+func Schema(v any) map[string]any { return schema(reflect.TypeOf(v)) }
+
+func schema(t reflect.Type) map[string]any {
 	props, need := map[string]any{}, []string{}
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name, extra, _ := strings.Cut(f.Tag.Get("json"), ",")
-		p := map[string]any{"description": f.Tag.Get("about")}
+		p := map[string]any{}
+		if about := f.Tag.Get("about"); about != "" {
+			p["description"] = about
+		}
 		switch f.Type.Kind() {
 		case reflect.String:
 			p["type"] = "string"
@@ -160,6 +174,9 @@ func Schema(v any) map[string]any {
 			p["type"] = "boolean"
 		case reflect.Slice:
 			p["type"], p["items"] = "array", map[string]any{"type": "string"}
+			if f.Type.Elem().Kind() == reflect.Struct {
+				p["items"] = schema(f.Type.Elem())
+			}
 		default:
 			panic(fmt.Sprintf("tools: no schema for %s", f.Type))
 		}

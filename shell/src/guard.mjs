@@ -116,8 +116,8 @@ export function anywhere(headers) {
 }
 
 /** Pages may open windows, as in a browser. Those windows get nothing of weft. */
-export function guardWindows(contents) {
-  contents.setWindowOpenHandler(({ url }) => mayOpen(url)
+export function guardWindows(contents, stops = () => false) {
+  contents.setWindowOpenHandler(({ url }) => mayOpen(url) && !stops(url)
     ? {
         action: "allow",
         overrideBrowserWindowOptions: {

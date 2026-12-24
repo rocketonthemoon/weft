@@ -454,3 +454,20 @@ folder and the current branch, not on a copy.
 - Export stays, for the running app (4.5 to 4.8).
 - No backward compatibility. Projects made with the current weft do not open in the new one, and they are not
   converted. weft leaves the old files on disk untouched.
+
+## Agents use the app's pages
+
+What was tried first, and what came of it:
+
+- **Clicks:** Chromium's own control (`webContents.debugger`) sends real clicks to one page, also when that page is outside
+  of the view. The person's pointer does not move. `shell/src/hands.mjs` does this.
+- **Keys:** they only reach a page that has the focus. So the agent borrows the focus. The person's next key gives it back
+  to where they were writing and is typed there, in order. Tested with real keys of the operating system.
+- **Text:** `Input.insertText` types nothing after a script moved the focus. So the helper in the page (`preload.cjs`)
+  focuses, selects and inserts at one moment, as a paste would. No key of the person can come between.
+- **Taking over:** a click or key in the page that the agent did not send is the person's. The agent then waits until they
+  let it go on, or its turn ends.
+- **One tool for many steps:** `page_do` takes a list of steps, so a whole form is one call and one card. It stops at the
+  first step that does not work and says which were done. Every agent carries the list of tools through its whole talk, so
+  a test keeps it small (`TestToolListIsSmall`).
+- **Limits:** a file to upload is only chosen by the person. Pages of other companies inside a page can't be read.

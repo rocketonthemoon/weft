@@ -28,12 +28,14 @@
   async function send() {
     if (empty || !agents.agent) return;
     const r = $state.snapshot(draft) as Request;
+    // At once: what is typed while it is being sent is the next message.
+    draft = { text: "", images: [], about: null, files: [] };
+    onclearmark();
+    found = [];
     try {
       await agents.send(r);
-      draft = { text: "", images: [], about: null, files: [] };
-      onclearmark();
-      found = [];
     } catch (e) {
+      draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, files: [...new Set([...r.files, ...draft.files])] };
       onerror(e);
     }
   }

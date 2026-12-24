@@ -33,6 +33,8 @@
   import { Comments, type Comment, type Spot } from "./comments.svelte.ts";
   import CommentsView from "./CommentsView.svelte";
   import CommentCard from "./CommentCard.svelte";
+  import HandsOnPage from "./Hands.svelte";
+  import { Hands, type Errand } from "./hands.svelte.ts";
   import Pins from "./Pins.svelte";
   import { Search, type OnPage } from "./search.svelte.ts";
 
@@ -57,9 +59,39 @@
   let problem = $state("");
   let gliding = $state(false);
   let panning = $state(false);
+  let viewWide = $state(0);
+  let viewHigh = $state(0);
   let spaceHeld = $state(false);
   let view: HTMLElement;
   const agents = new Agents();
+  let touched = 0; // when the person last moved the canvas
+  const hands = new Hands(core.shell, {
+    canvas: () => canvas,
+    front: () => front,
+    open(address) {
+      const was = canvas.artboards.find((a) => a.path === model.pagePath(address, canvas.routes));
+      if (!was) {
+        const a = model.addPage(canvas, address);
+        overview();
+        return a;
+      }
+      was.address = address;
+      model.reload(canvas, was);
+      return was;
+    },
+    async picture(name) {
+      // The canvas moves for a picture, so it waits until the person's hands are off it.
+      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || marking || altHeld || comments.placing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
+      const a = place(name);
+      return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
+    },
+    show(a) { if (follow && active !== a.id && Date.now() - touched > 3000) show(a); },
+  });
+  $effect(() => {
+    const working = new Set(agents.threads.filter((t) => t.status === "working" || t.status === "asking").map((t) => t.id));
+    void canvas.frames;
+    untrack(() => hands.only(working));
+  });
   let settings = $state(false);
   let reviewing = $state(false);
   let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
@@ -354,7 +386,7 @@
 
   onMount(() => {
     core.shell?.onPage(fromPage);
-    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { comeBack().catch(fail); } });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
     core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
     core.getPrefs().then(async (p) => { prefs = p; if (p.look) newer = (await core.shell?.newer()) ?? ""; }).catch(fail);
     core.shell?.onCalled((thread) => {
@@ -579,6 +611,7 @@
   function fromPage(m: core.PageMessage) {
     if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
     if (m.kind === "health") return void (health = m.now);
+    if (m.kind === "back") return void hands.back().catch(fail);
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
     if (m.kind === "moved") {
@@ -598,13 +631,18 @@
       model.forget(canvas, m.name);
     } else if (m.kind === "links") {
       if (model.addLinks(canvas, m.links)) overview();
-    } else if (m.kind === "alt") altHeld = m.on;
+    } else if (m.kind === "alt") altHeld = m.on && !hands.pages[m.name];
     else if (m.kind === "pins") comments.at[m.name] = m.pins;
-    else if (m.kind === "press") active = frame.artboard;
+    else if (m.kind === "press") {
+      if (m.agent) return;
+      active = frame.artboard;
+      hands.press(m.name);
+    }
     else if (m.kind === "wheel") {
       const a = canvas.artboards.find((x) => x.id === frame.artboard)!;
       gliding = false;
       byHand = true;
+      touched = Date.now();
       if (m.zoom) cam = model.zoomAt(cam, Math.exp(-m.dy * 0.01), cam.x + (a.x + m.x) * cam.z, cam.y + (a.y + m.y) * cam.z);
       else cam = { ...cam, x: cam.x - m.dx, y: cam.y - m.dy };
     }
@@ -883,6 +921,7 @@
 
   function wheel(e: WheelEvent) {
     if ((e.target as HTMLElement).closest("form, .over")) return;
+    touched = Date.now();
     e.preventDefault();
     gliding = false;
     byHand = true;
@@ -903,6 +942,7 @@
     const move = (m: PointerEvent) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py });
     const stop = () => {
       panning = false;
+      touched = Date.now();
       view.removeEventListener("pointermove", move);
     };
     view.addEventListener("pointermove", move);
@@ -1049,7 +1089,7 @@
     {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="view" class:closeUp class:grab={spaceHeld} class:panning bind:this={view} onwheel={wheel} onpointerdown={pan}>
+    <div class="view" class:closeUp class:grab={spaceHeld} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
         <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
@@ -1115,6 +1155,10 @@
         {#if !taking}{#each canvas.frames as f (f.name)}
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}<div class="pins" style:left="{a.x}px" style:top="{a.y}px"><Pins {comments} frame={f.name} page={f.path} width={model.WIDTH} height={model.HEIGHT} /></div>{/if}
+        {/each}{/if}
+        {#if !taking}{#each Object.entries(hands.pages) as [name, use] (name)}
+          {@const a = place(name)}
+          {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><HandsOnPage {use} width={model.WIDTH} height={model.HEIGHT} zoom={cam.z} room={{ left: -cam.x / cam.z - a.x, top: -cam.y / cam.z - a.y, right: (viewWide - cam.x) / cam.z - a.x, bottom: (viewHigh - cam.y) / cam.z - a.y }} onstop={() => agents.stop(use.thread).catch(fail)} ongoon={() => hands.goOn(name)} /></div>{/if}
         {/each}{/if}
         {#if mark}
           {@const a = place(mark.frame)}
@@ -1267,6 +1311,7 @@
   .over.sheet { position: fixed; z-index: 55; padding: 64px 24px; overflow: auto; background: rgb(0 0 0 / 55%); }
   .over.away { visibility: hidden; }
   .toggle:hover { background: rgb(255 255 255 / 12%); }
+  .hands { position: absolute; }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; }

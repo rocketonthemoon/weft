@@ -148,6 +148,8 @@ export class Agents {
     if (what === "reject" || what === "undo") this.restored();
     return r;
   }
+  /** Stops a thread that is not the open one, too. */
+  stop = (thread: string) => this.ask("POST", "/live/threads/stop", { thread });
   review = () => this.ask<Review[]>("GET", `/live/review?id=${this.open}`);
   async hunk(path: string, rev: string, at: number, keep: boolean) {
     const r = await this.ask<Review[]>("POST", "/live/threads/hunk", { thread: this.open, path, rev, at, keep });

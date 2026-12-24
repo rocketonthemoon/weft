@@ -8,6 +8,7 @@ import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
 import { isHidden, make, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
+import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
 import { look } from "./look.mjs";
 import { trace } from "./pick.mjs";
@@ -40,10 +41,11 @@ app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
   if (home) e.preventDefault();
   answer(Boolean(home));
 });
-app.on("web-contents-created", (_, contents) => guardWindows(contents));
+app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url)));
 
 let core;
 let win;
+let agentHands;
 let appOrigin = "";
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
@@ -205,6 +207,7 @@ async function start() {
   win.webContents.on("console-message", (e) => {
     if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
   });
+  agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
@@ -252,12 +255,14 @@ function followFrames() {
     if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
     else if (m?.kind === "press") {
       k.used = true;
-      tell({ kind: "press", name: k.name });
+      const mine = agentHands.mine(k.name, m);
+      tell({ kind: "press", name: k.name, agent: mine });
     } else if (m?.kind === "links" && Array.isArray(m.links)) {
       tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
     } else if (m?.kind === "alt") {
       tell({ kind: "alt", name: k.name, on: m.on === true });
     } else if (m?.kind === "hover") {
+      if (agentHands.acts(k.name)) return;
       const b = where(m.box);
       tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b });
     } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
@@ -282,7 +287,7 @@ function followFrames() {
     if (e.isMainFrame || !appOrigin || originOf(e.url) === appOrigin || !/^https?:/i.test(e.url)) return;
     if (!e.frame || e.frame.parent !== wc.mainFrame) return;
     e.preventDefault();
-    openWindow(e.url);
+    if (!agentHands.stops(e.url)) openWindow(e.url);
   };
   wc.on("will-frame-navigate", leave);
   wc.on("will-redirect", leave);
@@ -314,10 +319,11 @@ function plain(v) {
   const text = JSON.stringify(v ?? null);
   return text.length > 4 << 20 ? null : JSON.parse(text);
 }
-const frameNamed = (e, name) => (fromWeft(e) && /^weft-\d+$/.test(name) ? win.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin) : undefined);
+const pageNamed = (name) => (/^weft-\d+$/.test(name) ? win?.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin) : undefined);
+const frameNamed = (e, name) => (fromWeft(e) ? pageNamed(name) : undefined);
 
-ipcMain.handle("ask-page", (e, name, what, args) => {
-  const frame = frameNamed(e, name);
+ipcMain.handle("ask-page", (e, name, what, args) => askPage(frameNamed(e, name), what, args));
+function askPage(frame, what, args) {
   if (!frame) return null;
   const n = ++question;
   return new Promise((ok) => {
@@ -330,6 +336,22 @@ ipcMain.handle("ask-page", (e, name, what, args) => {
     asked.set(n, { frame: frame.frameTreeNodeId, done });
     frame.send("ask", { n, what: String(what), args });
   });
+}
+
+// An agent uses a page that the person sees. weft's page decides when, and says it to the person.
+ipcMain.handle("hands", async (e, what, name, m) => {
+  if (!fromWeft(e)) return null;
+  if (what === "returned") return agentHands.returned();
+  if (what === "rest") return agentHands.rest();
+  if (what === "log") return agentHands.log(String(name));
+  const frame = frameNamed(e, name);
+  if (!frame) return { no: "That page does not answer." };
+  if (what === "act") return agentHands.act(name, m ?? {});
+  if (what !== "run") return null;
+  // The code runs among the page's own scripts, like in a browser's console.
+  const late = new Promise((ok) => setTimeout(ok, 15_000, { no: "The code did not end within 15 seconds." }));
+  const run = frame.executeJavaScript(`(async () => { ${String(m?.code)}\n})().then((v) => ({ is: JSON.stringify(v) ?? "undefined" }), (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) }))`);
+  return plain(await Promise.race([run.catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), late]));
 });
 
 // What the app's frameworks and markup tell of some elements. It runs among the page's own scripts, so nothing in the answer is trusted.
