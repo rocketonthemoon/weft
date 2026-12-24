@@ -149,7 +149,7 @@
 
   // When weft asks before the agent uses it. The agent's own choices are its own.
   const ways = $derived([
-    { id: "ask", name: "Ask always", about: "Before everything except looking" },
+    { id: "ask", name: "Ask always", about: "Before everything except looking, also files and commands" },
     { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal command" },
     { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
   ]);

@@ -11,6 +11,10 @@ export class Drafts {
   #newest = new Map(); // file -> the turn that wrote it last
   constructor(dir) { this.#dir = dir; }
 
+  /** On Windows a virus scanner or a backup holds a file for a moment, and then nobody can change or delete it. */
+  static #held = (e) => ["EPERM", "EACCES", "EBUSY"].includes(e.code);
+  static #tries = process.platform === "win32" ? 60 : 1; // of 50 ms
+
   /** By the folder, not by the project's number: that comes from a database that can break. */
   #file = (folder) => path.join(this.#dir, `${createHash("sha256").update(folder).digest("hex").slice(0, 32)}.json`);
 
@@ -18,7 +22,7 @@ export class Drafts {
   async keep(folder, text) {
     const file = this.#file(folder);
     const turn = ++this.#turn;
-    if (!text) return this.#take(file, turn, null);
+    if (!text) return this.#later(file, turn, null);
     const temp = `${file}.${process.pid}-${turn}`;
     try {
       await mkdir(this.#dir, { recursive: true, mode: 0o700 });
@@ -29,7 +33,7 @@ export class Drafts {
       } finally {
         await f.close();
       }
-      this.#take(file, turn, temp);
+      await this.#later(file, turn, temp);
     } catch (e) {
       await rm(temp, { force: true }).catch(() => {});
       throw e;
@@ -40,7 +44,7 @@ export class Drafts {
   keepNow(folder, text) {
     const file = this.#file(folder);
     const turn = ++this.#turn;
-    if (!text) return this.#take(file, turn, null);
+    if (!text) return this.#now(file, turn, null);
     const temp = `${file}.${process.pid}-${turn}`;
     try {
       mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
@@ -51,10 +55,31 @@ export class Drafts {
       } finally {
         closeSync(f);
       }
-      this.#take(file, turn, temp);
+      this.#now(file, turn, temp);
     } catch (e) {
       rmSync(temp, { force: true });
       throw e;
+    }
+  }
+
+  async #later(...a) {
+    for (let i = 1; ; i++) {
+      try {
+        return this.#take(...a);
+      } catch (e) {
+        if (i >= Drafts.#tries || !Drafts.#held(e)) throw e;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+    }
+  }
+  #now(...a) {
+    for (let i = 1; ; i++) {
+      try {
+        return this.#take(...a);
+      } catch (e) {
+        if (i >= Drafts.#tries || !Drafts.#held(e)) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
     }
   }
 
@@ -64,17 +89,8 @@ export class Drafts {
       if (temp) rmSync(temp, { force: true });
       return;
     }
-    if (temp) {
-      for (let i = 0; ; i++) {
-        try {
-          renameSync(temp, file);
-          break;
-        } catch (e) {
-          if (i > 20 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e; // a virus scanner looks at it
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-        }
-      }
-    } else rmSync(file, { force: true });
+    if (temp) renameSync(temp, file);
+    else rmSync(file, { force: true });
     this.#newest.set(file, turn);
   }
 

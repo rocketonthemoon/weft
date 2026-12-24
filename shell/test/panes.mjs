@@ -75,3 +75,30 @@ export async function shut(weft, state) {
   } catch { /* it is gone */ }
   throw new Error(`weft did not end.\nIt says: ${now}\n${log}`);
 }
+
+/** A key of the person. Made keys only go to weft's own page, so a real one's way into a page of the app is taken by hand. */
+export async function realKey(weft, win, k) {
+  await weft.evaluate(async ({ BrowserWindow }, k) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    const wc = w.webContents;
+    // Made keys are lost if another window is in front.
+    for (let i = 0; process.platform === "win32" && !w.isFocused(); i++) {
+      if (i > 20) throw new Error("weft's window does not get the focus, so this test can't type");
+      w.focus();
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    const keyCode = k === " " ? "Space" : k;
+    const frame = wc.focusedFrame;
+    let kept = false;
+    const look = (e) => { kept = e.defaultPrevented; };
+    wc.on("before-input-event", look); // after weft's own
+    wc.sendInputEvent({ type: "keyDown", keyCode });
+    wc.off("before-input-event", look);
+    if (kept) return;
+    if (k.length > 1) return wc.sendInputEvent({ type: "keyUp", keyCode });
+    if (frame && frame !== wc.mainFrame) await frame.executeJavaScript(`document.execCommand("insertText", false, ${JSON.stringify(k)})`);
+    else wc.sendInputEvent({ type: "char", keyCode: k });
+    wc.sendInputEvent({ type: "keyUp", keyCode });
+  }, k);
+  await win.waitForTimeout(45);
+}

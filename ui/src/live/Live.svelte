@@ -926,6 +926,7 @@
     if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
     if (m.kind === "health") return void (health = m.now);
     if (m.kind === "back") return void hands.back().catch(fail);
+    if (m.kind === "took") return hands.took(m.key);
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
     if (m.kind === "moved") {
@@ -1417,6 +1418,8 @@
   }
 
   const mac = /Mac/.test(navigator.platform);
+  let full = $state<HTMLElement>(); // says that a page fills the screen
+  let fullFor = 0;
   let zooming = $state(false); // the menu
   const zooms: [string, string, () => void][] = [
     ["Zoom to 100%", "", () => zoomBy(1 / cam.z)],
@@ -1448,6 +1451,9 @@
   };
 </script>
 
+<svelte:document onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
+<!-- A page can look like anything when it has the whole screen. -->
+<p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} fills the screen. Press Esc to leave.</p>
 <svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 {#snippet where()}
@@ -1798,6 +1804,7 @@
   .toggle.blue:hover { background: var(--blue-hover); }
   .toggle:hover { background: rgb(255 255 255 / 12%); }
   .hands { position: absolute; }
+  .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); color: var(--ink-hi); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / 50%); }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; outline: calc(1px * var(--u)) solid var(--line-2); }

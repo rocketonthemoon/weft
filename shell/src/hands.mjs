@@ -106,6 +106,7 @@ export function hands({ win, app, tell, ask }) {
     expected = expected.filter((x) => x.until > now);
     const i = expected.findIndex((x) => x.name === name && x.key === (m.key === true) && (x.key || (Math.abs(x.x - m.x) < 2 && Math.abs(x.y - m.y) < 2)));
     if (i < 0) {
+      if (m.key !== true) pressed();
       if (name === borrowed && !returning) borrowed = ""; // they clicked there, so the focus is theirs
       return false;
     }
@@ -122,11 +123,33 @@ export function hands({ win, app, tell, ask }) {
   let typed = 0;
   let wanted = "";
   const focused = () => { try { return wc.focusedFrame?.name ?? ""; } catch { return ""; } };
+  /** The page on the canvas that has the focus, also if it is in a page inside of that one. "" for weft's own. */
+  const place = () => {
+    try {
+      let f = wc.focusedFrame;
+      while (f?.parent && f.parent !== wc.mainFrame) f = f.parent;
+      return f?.parent ? f.name || "?" : "";
+    } catch { return ""; }
+  };
+  // For a few seconds after a click in a page the browser lets that page take the focus. If the person writes in weft by
+  // then, the page gets no key. weft puts the letter where the person was, as the page could take the focus back at once.
+  let writing = false;
+  const pressed = () => { if (!acting) writing = false; };
   wc.on("before-input-event", (e, input) => {
     if (replaying || (own > 0 && acting)) return;
     if (input.type === "keyDown") typed = Date.now();
+    if (!borrowed && !acting && writing) {
+      const at = place();
+      if (at) {
+        e.preventDefault();
+        const with_ = (input.control || input.meta || input.alt) && !input.modifiers?.includes("altgr");
+        if (input.type === "keyDown" && !/^(Shift|Control|Alt|Meta|AltGraph)$/.test(input.key)) tell({ kind: "took", name: at, key: with_ ? "" : input.key });
+        return;
+      }
+      if (input.type === "keyDown" && input.key === "Tab") writing = false; // it may lead into a page. If not, weft says so at once
+    }
     if (!borrowed) return;
-    if (!returning && !queue.length && focused() !== borrowed) {
+    if (!returning && !queue.length && place() !== borrowed) {
       if (!acting) borrowed = ""; // they clicked somewhere else; while the agent acts, the focus may not be there yet
       return;
     }
@@ -143,6 +166,8 @@ export function hands({ win, app, tell, ask }) {
 
   return {
     mine,
+    pressed,
+    writes(on) { writing = on; },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */

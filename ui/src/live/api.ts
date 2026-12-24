@@ -14,6 +14,7 @@ export type PageMessage =
   | { kind: "moved"; name: string; address: string; title: string; used: boolean }
   | { kind: "press"; name: string; agent?: boolean }
   | { kind: "back"; name: string }
+  | { kind: "took"; name: string; key: string }
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "changed"; name: string }
@@ -41,7 +42,7 @@ export interface WeftShell {
   endPages(): Promise<void>; // the pages of the app on the canvas, when they hang
   chooseFolder(): Promise<string | null>;
   keepDraft(folder: string, text: string): Promise<void>;
-  keepDraftNow(folder: string, text: string): boolean; // waits; only for a window that closes
+  keepDraftNow(folder: string, text: string | null): boolean; // waits; only for a window that closes
   readDraft(folder: string): Promise<unknown>;
   onExport(fn: () => void): void;
   onComment(fn: () => void): void;

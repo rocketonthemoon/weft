@@ -156,3 +156,71 @@ func TestDownloadsStaySafe(t *testing.T) {
 		t.Errorf("it took %q", b)
 	}
 }
+
+// An agent that changes files and runs commands through weft without asking is asked for, if the person wants that.
+func TestAskAlwaysMeansFilesAndCommands(t *testing.T) {
+	b := newBench(t, nil)
+	b.start()
+	b.ask("say hi")
+	b.must(b.m.SetAccess(t.Context(), b.thread, AskAlways))
+	there := func(name string) bool { _, err := os.Stat(filepath.Join(b.dir, name)); return err == nil }
+	card := func() *Entry {
+		_, list := b.until(Asking)
+		for i := range list {
+			if list[i].Tool != nil && len(list[i].Tool.Choices) > 0 {
+				return &list[i]
+			}
+		}
+		t.Fatal("no question")
+		return nil
+	}
+	send := func(text string) { b.must(b.m.Ask(b.thread, Request{Text: text})) }
+
+	send("write new.txt one")
+	e := card()
+	if there("new.txt") || len(e.Tool.Diffs) != 1 || e.Tool.Diffs[0].Path != "new.txt" || e.Tool.Always != "changes to new.txt" {
+		t.Errorf("%+v", e.Tool)
+	}
+	b.must(b.m.Answer(b.thread, e.ID, "no", nil))
+	if b.until(Idle); there("new.txt") {
+		t.Error("it was written after a no")
+	}
+	send("write new.txt one")
+	b.must(b.m.Answer(b.thread, card().ID, alwaysID, nil))
+	b.until(Idle)
+	b.ask("write new.txt two") // nobody is asked any more
+	if got, _ := os.ReadFile(filepath.Join(b.dir, "new.txt")); string(got) != "two" {
+		t.Errorf("%q", got)
+	}
+
+	// The person stops it while they are asked.
+	send("write late.txt one")
+	card()
+	b.must(b.m.Stop(b.thread))
+	if b.until(Idle); there("late.txt") {
+		t.Error("it was written after Stop")
+	}
+
+	// It asked by itself: one question is enough, but only for that command and once.
+	send("run echo a>ran.txt")
+	b.must(b.m.Answer(b.thread, card().ID, "yes", nil))
+	if b.until(Idle); !there("ran.txt") {
+		t.Error("the command did not run")
+	}
+	send("wait")
+	b.until(Working)
+	c := &client{b.m, b.of(b.thread)}
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.CreateTerminal(context.Background(), acp.CreateTerminalRequest{Command: "echo b>other.txt", Env: []acp.EnvVariable{{Name: "PATH", Value: "/x"}}})
+		done <- err
+	}()
+	e = card()
+	if w := e.Tool.Words; !strings.Contains(w, "echo b>other.txt") || !strings.Contains(w, "PATH") {
+		t.Errorf("%q", w)
+	}
+	b.must(b.m.Answer(b.thread, e.ID, "no", nil))
+	if err := <-done; err == nil || there("other.txt") {
+		t.Error("it ran after a no")
+	}
+}

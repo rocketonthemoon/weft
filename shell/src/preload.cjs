@@ -56,7 +56,13 @@ if (window === window.top) {
       version: process.argv.find((a) => a.startsWith("--weft-version="))?.slice("--weft-version=".length) ?? "",
     });
   }
-} else if (window.parent === window.top) {
+  // Where the person writes. If a page takes the focus from there, the shell brings it back.
+  const writes = (el) => ipcRenderer.send("writing", Boolean(el?.editContext || el?.isContentEditable || el?.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=range])")));
+  addEventListener("focusin", (e) => { if (e.target?.tagName !== "IFRAME") writes(e.target); }, { capture: true, passive: true });
+  addEventListener("pointerdown", () => setTimeout(() => { if (document.activeElement === document.body) writes(null); }), { capture: true, passive: true });
+} else if (window.parent !== window.top) {
+  addEventListener("pointerdown", (e) => { if (e.isTrusted) ipcRenderer.send("frame", { kind: "inner" }); }, { capture: true, passive: true });
+} else {
   const say = (kind, m) => ipcRenderer.send("frame", { kind, ...m });
   const ready = () => say("ready", { title: document.title.slice(0, 300) });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });

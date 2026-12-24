@@ -1,12 +1,12 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, screen, shell, webFrameMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain } from "electron";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
-import { isHidden, make, Trouble } from "./export.mjs";
+import { film, isHidden, make, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
@@ -279,8 +279,10 @@ function followFrames() {
     if (path !== k.path) k.used = false;
     k.path = path;
   };
+  ipcMain.on("writing", (e, on) => { if (fromWeft(e)) agentHands.writes(on === true); });
   ipcMain.on("frame", (e, m) => {
     if (e.sender !== wc) return;
+    if (m?.kind === "inner") return agentHands.pressed(); // in a page inside of a page
     const f = e.senderFrame;
     const k = entry(f);
     if (!k) return;
@@ -564,13 +566,13 @@ ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showIt
 
 // Text that is not saved.
 const drafts = new Drafts(path.join(stateDir, "drafts"));
-let lost = false; // some could not be kept
+let lost = false; // what is not saved now could not be kept
 const good = (e, folder, text) => fromWeft(e) && typeof folder === "string" && folder && typeof text === "string";
 ipcMain.handle("keep-draft", async (e, folder, text) => { if (good(e, folder, text)) await drafts.keep(folder, text); });
 ipcMain.on("keep-draft-now", (e, folder, text) => {
   try {
-    if (!good(e, folder, text)) throw new Error("not from weft");
-    drafts.keepNow(folder, text);
+    if (!good(e, folder, text ?? "")) throw new Error("not from weft");
+    if (text !== null) drafts.keepNow(folder, text);
     lost = false;
   } catch (err) {
     say(`draft: ${err}`);
@@ -622,6 +624,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   { role: "help", submenu: [{ label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
 ]));
 
+protocol.registerSchemesAsPrivileged([film]);
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { win?.show(); win?.focus(); });

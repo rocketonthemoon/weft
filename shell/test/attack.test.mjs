@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { ownAgent, shut } from "./panes.mjs";
+import { ownAgent, realKey, settled, shut } from "./panes.mjs";
 
 const { _electron } = createRequire(import.meta.url)("playwright-core");
 const shellDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -31,6 +31,11 @@ const until = async (is, what) => {
 /** Shows the page, and gives the frame it is in. */
 const show = async (html) => {
   page = html;
+  if (await win.locator("iframe").count()) {
+    const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+    await frame.goto(app);
+    return frame;
+  }
   await win.locator("form input").first().fill(app);
   await win.keyboard.press("Enter");
   const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
@@ -68,6 +73,51 @@ test("a page can't take what the person types into weft", async () => {
   await win.keyboard.type("MYSECRET", { delay: 40 });
   assert.equal(await frame.evaluate(() => document.querySelector("#trap").value), "");
   assert.equal(await field.inputValue(), "MYSECRET");
+});
+
+/** A real click at a place of the page. */
+const click = async (frame, id) => {
+  const at = await frame.evaluate((id) => { const b = document.querySelector(id).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, innerWidth]; }, id);
+  const i = await win.locator("iframe").first().boundingBox();
+  await win.mouse.click(i.x + (at[0] * i.width) / at[2], i.y + (at[1] * i.width) / at[2]);
+};
+
+test("nor right after the person used the page", async () => {
+  const frame = await show(`<title>x</title><button id="b" style="position:fixed;inset:30% 30%">b</button><input id="trap"><script>
+    const got = []; trap.oninput = (e) => got.push(e.data); let on = 0; b.onclick = () => { trap.focus(); }; setInterval(() => { if (on) trap.focus(); }, 15);</script>`);
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await settled(win);
+  await click(frame, "#b");
+  for (const k of "ab") await realKey(weft, win, k);
+  await until(() => frame.evaluate(() => got.join("") === "ab"), "the page has the keys that are for it");
+  await win.getByRole("button", { name: "Add an agent" }).first().click();
+  const field = win.getByLabel("Search agents");
+  await field.waitFor();
+  await field.click();
+  // Playwright's evaluate counts as a click of the person, so the page has the browser's leave from here on.
+  await frame.evaluate(() => { on = 1; });
+  for (const k of "mysecret1234") await realKey(weft, win, k);
+  await frame.evaluate(() => { on = 0; });
+  assert.equal(await frame.evaluate(() => got.join("")), "ab");
+  await until(async () => (await field.inputValue()) === "mysecret1234", "no letter is lost");
+  // The page works again as soon as the person points at it.
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await settled(win);
+  await click(frame, "#b");
+  for (const k of "cd") await realKey(weft, win, k);
+  await until(() => frame.evaluate(() => got.join("") === "abcd"), "the page gets keys again");
+});
+
+test("the person sees that a page fills the screen, and gets out", async () => {
+  const frame = await show(`<title>x</title><button id="b" style="position:fixed;inset:30% 30%" onclick="document.documentElement.requestFullscreen()">b</button><script>addEventListener("keydown", (e) => e.preventDefault(), true)</script>`);
+  await click(frame, "#b");
+  const says = win.getByText("fills the screen. Press Esc to leave.");
+  await says.waitFor();
+  assert.ok(await says.evaluate((e) => { const b = e.getBoundingClientRect(); return e.textContent.startsWith("localhost:") && b.width > 100 && b.y >= 0; }));
+  if (process.env.WEFT_SHOTS) await win.screenshot({ path: path.join(process.env.WEFT_SHOTS, "full-screen.png") });
+  await realKey(weft, win, "Escape");
+  await until(() => win.evaluate(() => !document.fullscreenElement), "the screen is weft's again");
+  await until(async () => !(await says.isVisible()), "the notice is gone");
 });
 
 test("a window that a page opens looks like a window", async () => {

@@ -83,6 +83,7 @@ type thread struct {
 	proc      *process
 	cancel    context.CancelFunc
 	inTurn    bool
+	agreed    map[string]int // what the person said yes to in this turn, when the agent asked by itself
 	uses      int // of weft's tools in this turn
 	turn      int // the entry of the running request
 	stopping  bool
@@ -690,6 +691,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
 	t.head.Stopping = false
+	t.agreed = nil
 	t.lost, t.back = nil, nil
 	t.uses, t.head.Uses = 0, 0
 	t.doing, t.endDoing = context.WithCancel(context.Background())

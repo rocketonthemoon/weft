@@ -105,6 +105,13 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 		return none, outside(r.Path)
 	}
 	rel = filepath.ToSlash(rel)
+	if err := c.may(ctx, []string{"edit " + rel}, func() Wish {
+		old, _ := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: r.Path})
+		rule, _ := json.Marshal(Rule{Kind: "edit", Files: []string{rel}})
+		return Wish{Words: "Write " + rel, Rule: string(rule), Always: "changes to " + rel, Diffs: []Diff{Compare(rel, old.Content, r.Content)}}
+	}); err != nil {
+		return none, err
+	}
 	c.m.mu.Lock()
 	if !c.t.inTurn || c.t.stopping {
 		c.m.mu.Unlock()
@@ -118,6 +125,50 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	}
 	_, _, err := c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
 	return none, err
+}
+
+// may asks the person about what an agent does through weft, if they want to be asked about everything. Many agents ask by
+// themselves first; what the person just said yes to there is not asked twice.
+func (c *client) may(ctx context.Context, names []string, wish func() Wish) error {
+	m, t := c.m, c.t
+	m.mu.Lock()
+	if !t.inTurn || t.stopping {
+		m.mu.Unlock()
+		return notNow
+	}
+	ask := t.head.Access == AskAlways
+	for _, n := range names {
+		if ask && t.agreed[n] > 0 {
+			t.agreed[n]--
+			ask = false
+		}
+	}
+	m.mu.Unlock()
+	if !ask {
+		return nil
+	}
+	if err := (&Hand{m, t}).May(ctx, wish()); err != nil {
+		return acp.NewInvalidRequest(map[string]string{"error": err.Error()})
+	}
+	return nil
+}
+
+// agree remembers what the person said yes to when the agent asked by itself. m.mu is held.
+func (t *thread) agree(x *Tool, u acp.ToolCallUpdate) {
+	if t.agreed == nil {
+		t.agreed = map[string]int{}
+	}
+	rule, _ := ruleFor(x, u)
+	var r Rule
+	if json.Unmarshal([]byte(rule), &r) != nil {
+		return
+	}
+	for _, f := range r.Files {
+		t.agreed["edit "+f] = 1
+	}
+	if r.Command != "" {
+		t.agreed["run "+r.Command] = 1
+	}
 }
 
 func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
@@ -138,6 +189,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	once, never, plainOnes := standard(r.Options)
 	// A tool of weft asks by itself, if it has to.
 	if plainOnes && (t.head.Access == Full || e.Tool.weft != "" && !runs(r.ToolCall) || rule != "" && m.allowed(rule)) {
+		t.agree(e.Tool, r.ToolCall)
 		m.entryChanged(t, e)
 		m.mu.Unlock()
 		return selected(once), nil
@@ -169,6 +221,9 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 			t.head.Problem = "weft could not remember that: " + err.Error()
 		}
 		id = once
+	}
+	if plainOnes && id == once {
+		t.agree(e.Tool, r.ToolCall)
 	}
 	return selected(id), nil
 }
@@ -374,7 +429,7 @@ func (t *terminal) end() {
 	}
 }
 
-func (c *client) CreateTerminal(_ context.Context, r acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) {
+func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) {
 	var none acp.CreateTerminalResponse
 	dir := c.m.dir
 	if r.Cwd != nil && *r.Cwd != "" {
@@ -399,6 +454,33 @@ func (c *client) CreateTerminal(_ context.Context, r acp.CreateTerminalRequest) 
 	bin, err := term.Find(name, env)
 	if err != nil {
 		return none, acp.NewInvalidParams(map[string]string{"error": err.Error()})
+	}
+	// Agents write the same command in different ways: as a line, as words, or as a line for a shell.
+	line, names := r.Command, []string{"run " + r.Command}
+	if len(r.Args) > 0 {
+		list := append([]string{r.Command}, r.Args...)
+		b, _ := json.Marshal(list)
+		line = strings.Join(list, " ")
+		names = []string{"run " + string(b), "run " + line}
+		if n := len(r.Args); n > 1 && slices.Contains([]string{"-c", "-lc", "/c"}, r.Args[n-2]) {
+			names = append(names, "run "+r.Args[n-1])
+		}
+	}
+	if err := c.may(ctx, names, func() Wish {
+		rule := Rule{Kind: "execute", Command: strings.TrimPrefix(names[0], "run ")}
+		if r.Cwd != nil {
+			rule.Dir = *r.Cwd
+		}
+		words := line
+		if len(r.Env) > 0 {
+			b, _ := json.Marshal(r.Env)
+			rule.More = string(b)
+			words += " with " + rule.More
+		}
+		b, _ := json.Marshal(rule)
+		return Wish{Words: "Run: " + words, Rule: string(b), Always: words}
+	}); err != nil {
+		return none, err
 	}
 	x := &terminal{limit: 1 << 20, done: make(chan struct{})}
 	if r.OutputByteLimit != nil && *r.OutputByteLimit > 0 && *r.OutputByteLimit < int64(x.limit) {

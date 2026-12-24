@@ -137,6 +137,7 @@ type Wish struct {
 	Risky  bool
 	Rule   string // what "always" would remember; "" if it is asked each time
 	Always string // the same in words
+	Diffs  []Diff // what a file would be like
 }
 
 // May shows what the agent does in its thread, and asks the person if that is needed.
@@ -174,7 +175,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		m.entryChanged(t, e)
 		return nil
 	}
-	e.Tool.Diffs = nil // the words say it, and nothing stands in front of them
+	e.Tool.Diffs = w.Diffs // else the words say it, and nothing stands in front of them
 	e.Tool.Choices = []Choice{{ID: "yes", Name: "Allow", Kind: "allow_once"}}
 	if w.Rule != "" {
 		e.Tool.Always = Plain(w.Always)

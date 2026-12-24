@@ -104,7 +104,7 @@ design but has no test of its own.
 | What | What weft does | Test |
 | --- | --- | --- |
 | A project that was cloned or unpacked names a program in its git settings | weft starts no git there until the person presses Run or "Trust this project" in Source Control | `TestGitWaitsForTrust` |
-| A project holds its own `powershell.exe` or `git.exe` (Windows) | Terminals and git start by their whole path | `TestShellIsNotTheProjects` |
+| A project holds its own `powershell.exe` or `git.exe` (Windows) | Terminals and git start by their whole path | `TestShellIsNotTheProjects`, `TestGitIsNotTheProjects` |
 | `package.json` is a link to a device, or names two scripts alike | Only normal files inside the project are read, by their exact names | `TestDetectStaysInside` |
 | A file of code is made to keep weft busy for ever | Reading it ends after a fixed amount of work, and that file is left out | `TestScanEnds` |
 | An agent writes into git's settings, also through a link or in a folder below | Refused | `TestAgentCantReachGitsSettings`, `TestGitIsLeftAlone` |
@@ -112,7 +112,9 @@ design but has no test of its own.
 | An agent hides something in a question, or changes it while the person reads | Invisible characters show, empty space is shortened, and a question stays as it is | `TestQuestionsHideNothing`, `TestQuestionsStayAsTheyAre` |
 | An agent goes on after Stop | Its files and commands are refused | `TestQuestionsStayAsTheyAre` |
 | A page left something at the address that weft gets later | It is cleared before weft's own page loads | `attack.test.mjs` |
-| A page takes the keyboard while the person types into weft | The browser refuses it. See the limits below | `attack.test.mjs` |
+| A page takes the keyboard while the person types into weft | The browser refuses it. In the seconds after a click in the page, when it does not, weft stops the key and puts the letter where the person was | `attack.test.mjs` |
+| A page fills the whole screen and looks like something else | weft says so on top of it, and Esc always leaves. Other windows have to ask | `attack.test.mjs` |
+| An agent changes a file or runs a command through weft without asking | In "Ask always" weft asks | `TestAskAlwaysMeansFilesAndCommands` |
 | A page sets so many cookies that nothing on this computer answers | weft gets no cookies | `attack.test.mjs` |
 | A page opens a window that looks like a dialog of weft | It always has a normal frame, and is never always on top | `attack.test.mjs` |
 
@@ -130,9 +132,8 @@ design but has no test of its own.
 - **What a click does in your app.** Clicks are real: they can send a mail or change data there. weft can't take that back.
 - **What an agent searches for.** It goes to a search service on the web. weft tells agents to put no secrets or code into it, but can't
   check that. Turn "The web" off in Settings if that is not all right for a project.
-- **The first seconds after a click in a page.** For about 5 seconds the browser lets that page take the keyboard, as in any browser. Wait a
-  moment before you type a password into weft, if you don't trust the page.
-- **A page in full screen** fills the whole screen after a click in it, without a notice. Esc ends it.
+- **Files and commands that an agent does by itself.** "Ask always" covers what goes through weft: its tools, and the files and commands that an
+  agent hands to it. Many agents work without that and only ask by their own settings. Add only agents that you trust.
 - **What an approved command loads.** An agent can change files that the running app reads, such as its configuration, and these run with it.
 - **A thread's key.** Programs that run as you could read it while the agent runs. It gives them no more than what that
   thread may do in weft.

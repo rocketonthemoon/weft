@@ -43,11 +43,13 @@ export class Hands {
   #last = new Map<string, { frame: string; artboard: number }>(); // of each thread
   #left = new Set<string>(); // errands that nobody waits for any more
   #turn: Promise<unknown> = Promise.resolve();
+  #wrote: HTMLElement | null = null; // what had the focus last in weft itself
   #home: HTMLElement | null = null; // where the person was writing
 
   constructor(shell: WeftShell | undefined, weft: Weft) {
     this.#shell = shell;
     this.#weft = weft;
+    addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
   }
 
   leave(id: string) { this.#left.add(id); }
@@ -99,6 +101,14 @@ export class Hands {
   }
   goOn(frame: string) {
     if (this.pages[frame]) this.pages[frame].taken = false;
+  }
+  /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
+  took(key: string) {
+    const el = this.#wrote;
+    if (!el?.isConnected) return void (document.activeElement as HTMLElement | null)?.blur();
+    el.focus({ preventScroll: true });
+    if ([...key].length === 1) document.execCommand("insertText", false, key);
+    else if (key === "Backspace") document.execCommand("delete");
   }
   /** The person's next key goes back to where they were writing. */
   async back() {

@@ -21,6 +21,7 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   enableCookieEncryption: true
+  grantFileProtocolExtraPrivileges: false
   resetAdHocDarwinSignature: true
 mac:
   category: public.app-category.developer-tools

@@ -2,7 +2,8 @@
 //
 // Each page is opened again in a window that nobody sees. It shares the sign-in with the canvas, so it shows the same,
 // and the canvas does not move meanwhile.
-import { BrowserWindow, nativeImage } from "electron";
+import { BrowserWindow, nativeImage, session } from "electron";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clock } from "./clock.mjs";
@@ -285,11 +286,16 @@ async function print(page, r, whole) {
   return Buffer.concat([size, data]);
 }
 
+/** The address of the page that makes films. Not a file, as files get more rights in Electron than other pages. */
+export const film = { scheme: "weft-film", privileges: { standard: true, secure: true } };
+
 /** Takes a film picture by picture, so it is smooth on any computer. */
 async function record(page, job, { signal, tell }, join) {
   const { fps } = job;
   const count = Math.round(job.seconds * fps);
-  const encoder = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  const own = session.fromPartition("film");
+  if (!own.protocol.isProtocolHandled(film.scheme)) own.protocol.handle(film.scheme, async () => new Response(await readFile(path.join(here, "encoder.html")), { headers: { "Content-Type": "text/html" } }));
+  const encoder = new BrowserWindow({ show: false, webPreferences: { session: own, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   const stop = () => { if (!encoder.isDestroyed()) encoder.destroy(); };
   signal.addEventListener("abort", stop, { once: true });
   hidden.add(encoder.webContents);
@@ -298,7 +304,7 @@ async function record(page, job, { signal, tell }, join) {
     return encoder.webContents.executeJavaScript(code);
   };
   try {
-    await encoder.loadFile(path.join(here, "encoder.html"));
+    await encoder.loadURL(`${film.scheme}://film/`);
     tell(0, count);
     await page.open(job.pages[0], true);
     const r = job.element ? await page.find(job.element) : { x: 0, y: 0, width: job.width, height: job.height };

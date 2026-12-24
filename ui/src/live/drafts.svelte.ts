@@ -60,7 +60,7 @@ export class Drafts {
     this.#since = 0;
     if (!this.#folder || !shell) return !this.#get().tabs.some((t) => t.text !== undefined);
     const text = this.#text();
-    const ok = text === this.#last || shell.keepDraftNow(this.#folder, text);
+    const ok = shell.keepDraftNow(this.#folder, text === this.#last ? null : text); // null: it is kept already
     if (ok) this.#last = text;
     return ok;
   }

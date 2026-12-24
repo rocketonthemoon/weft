@@ -89,9 +89,20 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     if (originOf(e.url) !== core.origin || e.initiator !== wc.mainFrame) e.preventDefault();
   });
 
+  let full = false;
+  wc.on("enter-html-full-screen", () => { full = true; });
+  wc.on("leave-html-full-screen", () => { full = false; });
+  wc.on("before-input-event", (e, input) => {
+    if (!full || input.key !== "Escape" || input.type !== "keyDown") return;
+    e.preventDefault(); // the page can't keep the person in
+    wc.executeJavaScript("document.exitFullscreen()").catch(() => {});
+  });
+
   const remembered = new Map();
-  const decide = async (origin, name) => {
-    const p = permission(name);
+  // On the canvas weft says that a page fills the screen. Another window can't, so there the person is asked.
+  const rule = (contents, name) => (name === "fullscreen" && contents !== wc ? { ask: "fill the whole screen" } : permission(name));
+  const decide = async (contents, origin, name) => {
+    const p = rule(contents, name);
     if (origin === core.origin || p.free) return Boolean(p.free);
     if (!p.ask) return false;
     const key = `${origin} ${name}`;
@@ -102,12 +113,12 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   session.setPermissionRequestHandler((contents, name, done, details) => {
     if (quiet(contents)) return done(false);
     const origin = originOf(details.requestingUrl ?? "");
-    decide(origin, name).then((yes) => {
+    decide(contents, origin, name).then((yes) => {
       if (yes) granted.add(`${origin} ${name}`);
       done(yes);
     }, () => done(false));
   });
-  session.setPermissionCheckHandler((_, name, origin) => permission(name).free === true || granted.has(`${originOf(origin)} ${name}`));
+  session.setPermissionCheckHandler((contents, name, origin) => rule(contents, name).free === true || granted.has(`${originOf(origin)} ${name}`));
 }
 
 /** Cookies that also hold inside a page of another site. Only for the person's own app on this computer. */

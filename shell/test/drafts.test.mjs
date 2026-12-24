@@ -1,5 +1,7 @@
 // Text that was not saved is kept whole.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,4 +52,24 @@ test("it says when it can't keep something", { skip: (process.platform === "win3
   assert.throws(() => d.keepNow("/p", '{"a":2}'));
   chmodSync(dir, 0o700);
   assert.deepEqual(d.read("/p"), { a: 1 });
+});
+
+// As a virus scanner does. Without waiting for it weft would ask the person whether to close, and the text would be old.
+test("a file that another program holds for a moment", { skip: process.platform !== "win32" && "only Windows keeps others out" }, async () => {
+  const dir = path.join(tmp, "e");
+  const d = new Drafts(dir);
+  await d.keep("/p", '{"a":1}');
+  const file = path.join(dir, readdirSync(dir)[0]);
+  const held = async (what) => {
+    const other = spawn("powershell.exe", ["-NoProfile", "-Command", `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); 'held'; Start-Sleep -Milliseconds 1200; $f.Close()`]);
+    await once(other.stdout, "data");
+    await what();
+    await once(other, "exit");
+  };
+  await held(() => d.keepNow("/p", '{"a":2}'));
+  assert.deepEqual(d.read("/p"), { a: 2 });
+  await held(() => d.keep("/p", '{"a":3}'));
+  assert.deepEqual(d.read("/p"), { a: 3 });
+  await held(() => d.keepNow("/p", ""));
+  assert.equal(d.read("/p"), null);
 });
