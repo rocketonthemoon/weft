@@ -3,7 +3,7 @@ export interface Project { id: number; folder: string; name: string; openedAt: n
 export interface Process {
   id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
 }
-export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean }
+export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean }
 export interface State {
   rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
 }
@@ -40,7 +40,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "left" | "right" | "bottom" | "open" | "home") => void): void;
+  onMenu(fn: (what: "left" | "right" | "bottom" | "open" | "home" | "terminal") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -85,6 +85,8 @@ export const getState = () => call<State>("GET", "/live/state");
 export const openProject = (folder: string) => call<State>("POST", "/live/projects", { folder });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
 export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
+export const openShell = (project: number) => call<State>("POST", "/live/shells", { project });
+export const closeShell = (id: string) => call<State>("POST", "/live/shells/close", { id });
 export const restart = (id = "") => call<State>("POST", "/live/restart", { id });
 export const stop = (id = "") => call<State>("POST", "/live/stop", { id });
 

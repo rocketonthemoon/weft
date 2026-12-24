@@ -456,7 +456,7 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 	if approved {
 		if now = refresh(ss.project.Folder, plan, found); !plan.Covers(now) {
 			// The same words would now run something else: the person looks at it first.
-			s.stopAll(ss)
+			s.stopAll(ss, false)
 			approved = false
 			s.setApp("")
 		}

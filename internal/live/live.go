@@ -74,6 +74,8 @@ func New(cfg Config) (*Server, error) {
 	s.handle("POST /live/projects", s.openProject)
 	s.handle("POST /live/projects/close", s.closeProject)
 	s.handle("GET /live/home", s.home)
+	s.handle("POST /live/shells", s.openShell)
+	s.handle("POST /live/shells/close", s.closeShell)
 	s.handle("POST /live/app", s.openApp)
 	s.handle("POST /live/run", s.run)
 	s.handle("POST /live/restart", s.restart)

@@ -37,6 +37,8 @@ func newTree(pid int) *tree {
 // ask ends the job: Windows has no way to ask a program in another console.
 func (t *tree) ask() { t.kill() }
 
+func (t *tree) hang() { t.kill() }
+
 func (t *tree) kill() {
 	if t.job != 0 {
 		_ = windows.TerminateJobObject(t.job, 1)

@@ -105,6 +105,7 @@
     </div>
   {/each}
 </div>
+{#if known.get("")?.length === 0}<p>This folder is empty. Make a file with the button above, or ask your agent.</p>{/if}
 
 <style>
   .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
@@ -112,6 +113,7 @@
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   input { width: calc(100% - 16px); height: 24px; margin: 0 8px 4px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
   .row { display: flex; align-items: center; gap: 6px; height: 22px; padding-right: 8px; cursor: pointer; }
   .row:hover { background: var(--hover); }
   .row.on { background: #37373d; color: var(--ink-hi); }

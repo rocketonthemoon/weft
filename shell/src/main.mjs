@@ -362,6 +362,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
     { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
+  { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
   { role: "windowMenu" },
   { role: "help", submenu: [{ label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
 ]));

@@ -33,11 +33,16 @@ type Term struct {
 	tree *tree
 	done chan struct{}
 
-	stop sync.Once
+	hangs bool // a shell: it does not end when it is asked, only when its terminal goes away
+	stop  sync.Once
 }
 
 // Start runs command with the system's shell in dir.
 func Start(command, dir string, env []string, ev Events) (*Term, error) {
+	return start(command, dir, env, ev, false)
+}
+
+func start(command, dir string, env []string, ev Events, hangs bool) (*Term, error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil, errors.New("the folder of this command is missing")
 	}
@@ -46,7 +51,7 @@ func Start(command, dir string, env []string, ev Events) (*Term, error) {
 		return nil, err
 	}
 	_ = tty.Resize(120, 30)
-	t := &Term{tty: tty, done: make(chan struct{})}
+	t := &Term{tty: tty, done: make(chan struct{}), hangs: hangs}
 	t.cmd = shell(tty, command)
 	t.cmd.Dir = dir
 	t.cmd.Env = append(append([]string{}, env...), "TERM=xterm-256color", "COLORTERM=truecolor")
@@ -93,6 +98,41 @@ func Start(command, dir string, env []string, ev Events) (*Term, error) {
 	return t, nil
 }
 
+// Shell starts the person's own shell in dir. name is what they call it.
+func Shell(dir string, ev Events) (t *Term, name string, err error) {
+	command := ""
+	if runtime.GOOS == "windows" {
+		name, command = "powershell", "powershell.exe -NoLogo"
+		if _, err := exec.LookPath("pwsh.exe"); err == nil {
+			name, command = "pwsh", "pwsh.exe -NoLogo"
+		}
+	} else {
+		sh := ""
+		for _, p := range []string{os.Getenv("SHELL"), "/bin/zsh", "/bin/bash", "/bin/sh"} {
+			if i, err := os.Stat(p); err == nil && !i.IsDir() && i.Mode()&0o111 != 0 && !(p == "/bin/zsh" && runtime.GOOS != "darwin") {
+				sh = p
+				break
+			}
+		}
+		name, command = filepath.Base(sh), "exec '"+strings.ReplaceAll(sh, "'", `'\''`)+"'"
+		if runtime.GOOS == "darwin" {
+			command += " -l" // as terminals do there; otherwise it misses what the person set up
+		}
+	}
+	// Here a command may open the browser: the person typed it.
+	var env []string
+	for _, kv := range Env() {
+		if kv != "BROWSER=none" {
+			env = append(env, kv)
+		}
+	}
+	if b := os.Getenv("BROWSER"); b != "" {
+		env = append(env, "BROWSER="+b)
+	}
+	t, err = start(command, dir, env, ev, true)
+	return t, name, err
+}
+
 func shell(tty pty.Pty, command string) *pty.Cmd {
 	if runtime.GOOS == "windows" {
 		return windowsShell(tty, command)
@@ -117,7 +157,11 @@ func (t *Term) Done() <-chan struct{} { return t.done }
 // Stop asks the command and everything it started to end, then ends what is left. It returns when all is over.
 func (t *Term) Stop() {
 	t.stop.Do(func() {
-		t.tree.ask()
+		if t.hangs {
+			t.tree.hang()
+		} else {
+			t.tree.ask()
+		}
 		select {
 		case <-t.done:
 		case <-time.After(stopWait):

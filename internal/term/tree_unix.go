@@ -27,6 +27,9 @@ func (t *tree) close() {}
 
 func (t *tree) ask() { t.signal(syscall.SIGTERM) }
 
+// hang tells all of it that the terminal is gone.
+func (t *tree) hang() { t.signal(syscall.SIGHUP) }
+
 func (t *tree) kill() {
 	for range 20 {
 		if t.signal(syscall.SIGKILL) == 0 {

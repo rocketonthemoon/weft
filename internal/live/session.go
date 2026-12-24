@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,7 +56,9 @@ type proc struct {
 	Problem string `json:"problem,omitempty"`
 	Quiet   bool   `json:"quiet,omitempty"` // need not be shown yet
 
-	extra   bool // not from the plan: an agent's sign-in, or git
+	Own bool `json:"own,omitempty"` // a terminal that the person opened
+
+	extra   bool // not from the plan: an agent's sign-in, git, or the person's own
 	run     int  // counts starts; events of an earlier start are ignored
 	stopped bool
 	halt    func()
@@ -96,7 +99,7 @@ func (s *Server) running() State {
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
 		for _, p := range ss.procs {
-			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet})
+			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own})
 		}
 	}
 	return st
@@ -213,7 +216,7 @@ func (s *Server) run(r *http.Request) (any, error) {
 	if err := s.cfg.Store.ApproveRunPlan(r.Context(), ss.project.ID, string(text)); err != nil {
 		return nil, err
 	}
-	s.stopAll(ss)
+	s.stopAll(ss, false)
 	s.mu.Lock()
 	ss.plan, ss.approved = plan, true
 	s.mu.Unlock()
@@ -236,7 +239,7 @@ func (s *Server) named(r *http.Request) (*session, []*proc, error) {
 	}
 	var list []*proc
 	for _, p := range s.session.procs {
-		if in.ID == "" || p.ID == in.ID {
+		if !p.Own && (in.ID == "" || p.ID == in.ID) {
 			list = append(list, p)
 		}
 	}
@@ -283,15 +286,16 @@ func (s *Server) closeSession() {
 	s.session = nil
 	s.mu.Unlock()
 	if ss != nil {
-		s.stopAll(ss)
+		s.stopAll(ss, true)
 		ss.threads.Close()
 	}
 	s.setApp("")
 }
 
-func (s *Server) stopAll(ss *session) {
+// stopAll ends what runs. The person's own terminals only go with the project.
+func (s *Server) stopAll(ss *session, own bool) {
 	s.mu.Lock()
-	list := append([]*proc(nil), ss.procs...)
+	list := slices.DeleteFunc(slices.Clone(ss.procs), func(p *proc) bool { return p.Own && !own })
 	s.mu.Unlock()
 	s.end(list)
 }
@@ -318,6 +322,7 @@ func (s *Server) end(list []*proc) {
 
 func (s *Server) startAll(ss *session) {
 	s.mu.Lock()
+	mine := slices.DeleteFunc(slices.Clone(ss.procs), func(p *proc) bool { return !p.Own })
 	ss.procs = nil
 	ss.routes = nil
 	for _, p := range ss.plan.Processes {
@@ -326,7 +331,8 @@ func (s *Server) startAll(ss *session) {
 			ss.routes = append(ss.routes, runplan.Pages(os.DirFS(ss.project.Folder), p)...)
 		}
 	}
-	list := append([]*proc(nil), ss.procs...)
+	list := slices.Clone(ss.procs)
+	ss.procs = append(ss.procs, mine...)
 	s.mu.Unlock()
 	for _, p := range list {
 		s.start(ss, p)

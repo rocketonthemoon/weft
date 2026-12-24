@@ -5,6 +5,28 @@ import "@xterm/xterm/css/xterm.css";
 
 interface Entry { term: Terminal; fit: FitAddon }
 
+const windows = navigator.userAgent.includes("Windows");
+const mac = navigator.userAgent.includes("Mac OS");
+
+/** What the terminal leaves to weft and to the system: false. All other keys go to the program in it. */
+function keys(e: KeyboardEvent, term: Terminal) {
+  if (mac ? e.metaKey : e.ctrlKey) {
+    if (e.code === "KeyJ" || e.code === "KeyB") return false; // the panes
+  }
+  if (e.ctrlKey && e.shiftKey && e.code === "Backquote") return false;
+  if (mac || !e.ctrlKey || e.altKey) return true;
+  if (e.code === "KeyV" && (e.shiftKey || windows)) return false; // pastes
+  if (e.code === "KeyC" && (e.shiftKey || (windows && term.hasSelection()))) {
+    if (e.type === "keydown" && term.hasSelection()) {
+      navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      if (!e.shiftKey) term.clearSelection();
+    }
+    e.preventDefault();
+    return false;
+  }
+  return true;
+}
+
 export class Terminals {
   #all = new Map<string, Entry>();
   #input: (id: string, text: string) => void;
@@ -24,12 +46,17 @@ export class Terminals {
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
+      term.attachCustomKeyEventHandler((e) => keys(e, term));
       term.onData((d) => this.#input(id, d));
       term.onResize(({ cols, rows }) => this.#size(id, cols, rows));
       e = { term, fit };
       this.#all.set(id, e);
     }
     return e;
+  }
+
+  focus(id: string) {
+    this.#all.get(id)?.term.focus();
   }
 
   write(id: string, data: Uint8Array) {

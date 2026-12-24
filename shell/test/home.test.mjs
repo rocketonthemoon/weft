@@ -34,6 +34,9 @@ async function pull(name, dx, dy) {
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await win.mouse.move(x, y);
   await win.mouse.down();
+  // A hand is never so fast: the window needs a moment to keep the mouse when it is over a page.
+  await win.waitForSelector(".sash.held");
+  await new Promise((r) => setTimeout(r, 100));
   await win.mouse.move(x + dx / 2, y + dy / 2);
   await win.mouse.move(x + dx, y + dy);
   await win.mouse.up();
@@ -58,6 +61,10 @@ test("the first start says what to do, without tools that have nothing to work o
   assert.equal(await button("Export").count(), 0);
   assert.equal(await win.locator(".weft > .right").count(), 0);
   assert.equal(await button("Agent").isDisabled(), true);
+  for (const name of ["Files", "Search", "Images", "Run", "Comments", "Source Control", "Canvas"]) {
+    await win.locator("nav").getByRole("button", { name, exact: true }).click();
+    assert.match(await win.locator(".weft > aside").textContent(), /Open a project folder/, name);
+  }
 });
 
 test("a project that was opened is on the home screen, with its branch", async () => {
@@ -146,6 +153,35 @@ test("the terminal can be pulled, and pulled shut", async () => {
   await until(async () => (await panel.count()) === 0, "the terminal is shut");
   await button("Bottom pane").click();
   await panel.waitFor();
+});
+
+test("the person's own terminals open in the project, also next to what runs", async () => {
+  const panel = win.getByRole("region", { name: "Terminal" });
+  const windows = process.platform === "win32";
+  const text = () => panel.locator(".xterm-rows").textContent();
+  await button("New terminal").click();
+  const close = panel.getByRole("button", { name: /^Close / });
+  await close.waitFor();
+  await until(async () => (await text()).trim(), "the shell is ready");
+  await win.keyboard.type(windows ? "echo (6*7); (Get-Location).Path" : "echo $((6*7)); pwd");
+  await win.keyboard.press("Enter");
+  await until(async () => { const t = await text(); return t.includes("42") && t.includes("atlas"); }, "it answers from the project's folder");
+  // Another start of the app leaves it alone.
+  const mine = (await close.getAttribute("aria-label")).slice(6);
+  await panel.locator(".row").first().click();
+  await panel.getByRole("button", { name: /^Stop / }).click();
+  await panel.getByRole("button", { name: /^Restart / }).click();
+  await panel.getByText("Running").waitFor();
+  await menu("New Terminal");
+  await panel.getByText(`${mine} 2`, { exact: true }).waitFor();
+  assert.equal(await panel.locator(".row").count(), 3);
+  await close.click();
+  await until(async () => (await panel.locator(".row").count()) === 2, "one is closed");
+  await panel.locator(".row", { hasText: mine }).click();
+  await panel.locator(".xterm").click();
+  await win.keyboard.type("exit");
+  await win.keyboard.press("Enter");
+  await until(async () => (await panel.locator(".row").count()) === 0, "it goes away when its shell ends");
 });
 
 test("sizes and shut panes are kept until the next start", async () => {

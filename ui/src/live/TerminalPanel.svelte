@@ -3,10 +3,10 @@
   import type { Running } from "./api.ts";
   import type { Terminals } from "./terminals.ts";
 
-  let { height, edge, processes, terminals, chosen = $bindable(), onrestart, onstop, onclose }: {
+  let { height, edge, processes, terminals, chosen = $bindable(), onrestart, onstop, onnew, onend, onclose }: {
     height: number; edge: Snippet;
     processes: Running[]; terminals: Terminals; chosen: string;
-    onrestart: (id: string) => void; onstop: (id: string) => void; onclose: () => void;
+    onrestart: (id: string) => void; onstop: (id: string) => void; onnew?: () => void; onend: (id: string) => void; onclose: () => void;
   } = $props();
 
   const shown = $derived(processes.find((p) => p.id === chosen) ?? processes[0]);
@@ -22,10 +22,14 @@
   <div class="head">
     <h2>Terminal</h2>
     {#if shown}
-      {#if processes.length === 1}<span class="says" class:failed={failed(shown)}>{says(shown)}</span>{/if}
+      {#if processes.length === 1 && !shown.own}<span class="says" class:failed={failed(shown)}>{says(shown)}</span>{/if}
+      {#if shown.own}<button class="icon" aria-label="Close {shown.name}" title="Close this terminal, with what runs in it" onclick={() => onend(shown.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
+      {:else}
       {#if !shown.static || shown.status === "ended"}<button class="icon" aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-restart"></i></button>{/if}
       {#if shown.status !== "ended"}<button class="icon" aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
+      {/if}
     {/if}
+    {#if onnew}<button class="icon" aria-label="New terminal" title="New terminal (Ctrl+Shift+`)" onclick={onnew}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     <button class="icon" aria-label="Hide the terminal" title="Hide" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   <div class="body">
@@ -34,7 +38,7 @@
       <div class="list">
         {#each processes as p (p.id)}
           <button class="row" class:on={p.id === shown?.id} onclick={() => (chosen = p.id)}>
-            <i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name} <small>{port(p)}</small></span><span class="says" class:failed={failed(p)}>{says(p)}</span>
+            <i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name} <small>{port(p)}</small></span>{#if !p.own}<span class="says" class:failed={failed(p)}>{says(p)}</span>{/if}
           </button>
         {/each}
       </div>

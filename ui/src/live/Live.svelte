@@ -46,6 +46,7 @@
   let proposed = $state.raw<core.Process[] | null>(null); // by an agent; the person still has to approve it
   let editing = $state(false); // the person changes what runs
   let rev = 0;
+  let listed = 0; // the rev of the list of projects
   let byHand = false; // the person moved the canvas: new pages must not move it again
   let active = $state(0);
   let address = $state("");
@@ -125,10 +126,36 @@
     sizes[`${p}Shut`] = !shown;
     keepLayout();
   }
+  /** Opens a terminal with the person's own shell. */
+  async function newTerminal() {
+    if (!project || busy) return;
+    if (!(await act(core.openShell(project.id)))) return;
+    panel = true;
+    await tick();
+    terminals.focus(chosen);
+  }
+  /** Without anything in it, the pane opens with a new terminal. */
+  function toggleTerminal() {
+    if (!project) return;
+    if (processes.length) showPane("bottom", !panel);
+    else newTerminal();
+  }
   function openLeft(what: Left) {
     left = what;
     showPane("left", true);
   }
+  const names = $derived<Record<Left, string>>({ files: "Files", search: "Search", images: "Images", comments: "Comments", run: "Run", settings: "Settings", git: "Source Control", canvas: home ? "No folder open" : "Pages" });
+  /** What each view says while no project is open. */
+  const nothing: Record<Left, string> = {
+    canvas: "Open a project folder. weft reads how it starts, and your agent helps where it can't tell.",
+    files: "Open a project folder to see and edit its files.",
+    search: "Open a project folder to search its files and its pages at the same time.",
+    images: "Open a project folder to see its images and where they are used.",
+    run: "Open a project folder to see what it runs, and to start or stop it.",
+    comments: "Open a project folder to leave notes on its pages.",
+    git: "Open a project folder to see its branch and what changed.",
+    settings: "",
+  };
   /** Like in other editors: the view that is open already shuts. */
   const rail = (what: Left) => (leftShown && left === what ? showPane("left", false) : openLeft(what));
 
@@ -147,7 +174,7 @@
   });
   let searches = $state(0);
   function openSearch() {
-    if (!project) return;
+    if (!project && !home) return;
     openLeft("search");
     searches++;
   }
@@ -165,7 +192,7 @@
     agentPanel?.focus();
   }
   function makeRoom() {
-    if (!code.shown && !shownDiff && processes.every((x) => x.status === "running")) panel = false;
+    if (!code.shown && !shownDiff && processes.every((x) => x.status === "running" && !x.own)) panel = false;
   }
   function openChanged(path: string, line = 0) {
     const p = git.inside(path);
@@ -266,7 +293,7 @@
     }
     before = now;
   });
-  const own = $derived(processes.filter((p) => !p.id.startsWith("x")));
+  const own = $derived(processes.filter((p) => !p.own && !p.id.startsWith("x")));
   const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
   const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
 
@@ -291,7 +318,8 @@
       else if (what === "home") goHome().catch(fail);
       else if (what === "left") showPane("left", !leftShown);
       else if (what === "right") { if (!home) showPane("right", !agentShown); }
-      else if (processes.length) showPane("bottom", !panel);
+      else if (what === "terminal") newTerminal();
+      else toggleTerminal();
     });
     core.getLayout().then((l) => { sizes = l; laid++; }, fail);
     agents.load().catch(fail);
@@ -304,11 +332,15 @@
 
   /** Shows what the core says. */
   function take(s: core.State) {
+    // Only answers have the list, and the socket can be faster than the first one.
+    if (s.projects && s.rev > listed) {
+      listed = s.rev;
+      projects = s.projects;
+    }
     if (s.rev < rev) return;
     rev = s.rev;
     ready = true;
     const wasUp = processes.some((p) => p.address === canvas.origin);
-    if (s.projects) projects = s.projects;
     const other = s.project?.id !== project?.id;
     if (project?.id !== s.project?.id) search.done = "";
     project = s.project;
@@ -332,7 +364,7 @@
     }
     // An agent that signs in through a terminal shows it by itself.
     s.processes = s.processes.filter((p) => !p.quiet);
-    const extra = s.processes.find((p) => p.id.startsWith("x") && !processes.some((x) => x.id === p.id));
+    const extra = s.processes.find((p) => (p.own || p.id.startsWith("x")) && !processes.some((x) => x.id === p.id));
     if (extra) {
       chosen = extra.id;
       panel = true;
@@ -820,22 +852,22 @@
 <div class="weft" style:grid-template-columns="48px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
   <header>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
-    <button class="icon" aria-label="Bottom pane" title="Terminal (Ctrl+J)" aria-pressed={terminalShown} disabled={!processes.length} onclick={() => showPane("bottom", !panel)}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
+    <button class="icon" aria-label="Bottom pane" title="Terminal (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Agent" title="Agent and design (Ctrl+Alt+B)" aria-pressed={agentShown} disabled={home} onclick={() => showPane("right", !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button>
   </div></header>
 
   <nav aria-label="Views">
     <button aria-label="Canvas" title="Pages and layers" aria-pressed={leftShown && left === "canvas"} onclick={() => rail("canvas")}><i aria-hidden="true" class="codicon codicon-browser"></i></button>
-    <button aria-label="Files" title="Files" aria-pressed={leftShown && left === "files"} disabled={!project} onclick={() => rail("files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
-    <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={leftShown && left === "search"} disabled={!project} onclick={() => (leftShown && left === "search" ? showPane("left", false) : openSearch())}><i aria-hidden="true" class="codicon codicon-search"></i></button>
-    <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
-    <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
-    <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={leftShown && left === "comments"} disabled={!project} onclick={() => rail("comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
-    <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={leftShown && left === "git"} disabled={!project} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
+    <button aria-label="Files" title="Files" aria-pressed={leftShown && left === "files"} disabled={!project && !home} onclick={() => rail("files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
+    <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={leftShown && left === "search"} disabled={!project && !home} onclick={() => (leftShown && left === "search" ? showPane("left", false) : openSearch())}><i aria-hidden="true" class="codicon codicon-search"></i></button>
+    <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project && !home} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
+    <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project && !home} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
+    <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={leftShown && left === "comments"} disabled={!project && !home} onclick={() => rail("comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
+    <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={leftShown && left === "settings"} onclick={() => rail("settings")}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
-  <aside class:shut={!leftShown} aria-label={{ files: "Files", search: "Search", images: "Images", comments: "Comments", run: "Run", settings: "Settings", git: "Source Control", canvas: home ? "Projects" : "Pages" }[left]}>
+  <aside class:shut={!leftShown} aria-label={names[left]}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
     {:else if left === "search" && project}
@@ -854,8 +886,8 @@
         onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
     {:else}
     {#if home}
-    <h2>No folder open</h2>
-    <p>Open a project folder. weft reads how it starts, and your agent helps where it can't tell.</p>
+    <h2>{names[left]}</h2>
+    <p>{nothing[left]}</p>
     <button class="go wide" disabled={busy} onclick={chooseFolder}>Open a folder</button>
     {#if projects.length}<h2 class="next">Recent folders</h2>{/if}
     {#each recent as p (p.id)}
@@ -994,7 +1026,7 @@
     {:else if code.shown && !reviewing}<CodePanel {code} {git} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
     {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={(s) => (notice = s)} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
     {#if processes.length && panel}
-      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onclose={() => (panel = false)} height={size("bottom")}>
+      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onclose={() => (panel = false)} height={size("bottom")}>
         {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => (panel = !shut)} ondone={keepLayout} />{/snippet}
       </TerminalPanel>
     {/if}
@@ -1026,7 +1058,7 @@
       {:else if git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
     <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{home ? "No folder open" : "No app on the canvas"}{/if}</span>
     {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing && !shownDiff} onclick={() => { code.shown = reviewing || !!shownDiff || !code.shown; reviewing = false; shownDiff = null; }}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{code.dirty.length ? `, ${code.dirty.length} not saved` : ""}</button>{/if}
-    {#if processes.length}<button class="toggle" aria-pressed={panel} onclick={() => (panel = !panel)}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
+    {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
     {#if agents.agent}<button class="toggle" onclick={() => (settings = !settings)}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
   </footer>
