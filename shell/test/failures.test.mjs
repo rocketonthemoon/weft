@@ -124,6 +124,7 @@ async function close() {
 const again = async () => {
   await start();
   await win.getByRole("button", { name: /harbor/ }).first().click();
+  await win.getByText("Layers", { exact: true }).waitFor();
 };
 
 test("the window breaks: text that was not saved is there again", async () => {

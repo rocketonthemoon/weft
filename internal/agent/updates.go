@@ -160,16 +160,16 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
 		x.Output = end(s)
 	}
 	for _, d := range x.Diffs {
-		t.touched[d.Path] = true
+		m.touch(t, false, d.Path)
 	}
 	switch x.Kind {
 	case "edit", "delete", "move":
 		for _, f := range x.Files {
-			t.touched[f.Path] = true
+			m.touch(t, false, f.Path)
 		}
-		t.ran = t.ran || (len(x.Files) == 0 && len(x.Diffs) == 0)
+		m.touch(t, len(x.Files) == 0 && len(x.Diffs) == 0)
 	case "execute", "other":
-		t.ran = true
+		m.touch(t, true)
 	}
 	if x.Status == "completed" && x.Kind != "read" && x.Kind != "search" && x.Kind != "think" && x.Kind != "fetch" {
 		m.lookSoon(t)

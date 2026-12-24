@@ -34,22 +34,27 @@ export class Code {
   held = (path: string) => this.#held.get(path);
 
   async open(path: string, line = 0) {
-    if (!this.tabs.some((t) => t.path === path)) {
-      const project = this.#project();
-      const [f, editor] = await Promise.all([this.#post<TextFile>("file", { path }), import("./editor.ts")]);
-      if (project !== this.#project()) return;
-      if (!this.tabs.some((t) => t.path === f.path)) {
-        const model = editor.makeModel(f.path, f.text);
-        const h: Held = { model, rev: f.rev, saved: model.getAlternativeVersionId(), view: null };
-        model.onDidChangeContent(() => { this.typed++; this.#mark(f.path); });
-        this.#held.set(f.path, h);
-        this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev });
-      }
-      path = f.path;
-    }
-    this.path = path;
+    const name = await this.#tab(path);
+    if (!name) return;
+    this.path = name;
     this.shown = true;
-    if (line) this.line = { path, line };
+    if (line) this.line = { path: name, line };
+  }
+
+  /** Makes a tab for a file, if there is none. It returns "" if another project was opened meanwhile. */
+  async #tab(path: string) {
+    if (this.tabs.some((t) => t.path === path)) return path;
+    const project = this.#project();
+    const [f, editor] = await Promise.all([this.#post<TextFile>("file", { path }), import("./editor.ts")]);
+    if (project !== this.#project()) return "";
+    if (!this.tabs.some((t) => t.path === f.path)) {
+      const model = editor.makeModel(f.path, f.text);
+      const h: Held = { model, rev: f.rev, saved: model.getAlternativeVersionId(), view: null };
+      model.onDidChangeContent(() => { this.typed++; this.#mark(f.path); });
+      this.#held.set(f.path, h);
+      this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev });
+    }
+    return f.path;
   }
 
   /** What is open, with the text of what is not saved. */
@@ -63,15 +68,13 @@ export class Code {
 
   /** Opens what was open the last time. Text that was not saved is there again, and still not saved. */
   async restore(tabs: KeptTab[], path: string, shown: boolean) {
-    const project = this.#project();
     for (const k of tabs) {
       try {
-        await this.open(k.path);
+        if (!(await this.#tab(k.path))) return;
       } catch {
         if (k.text !== undefined) this.#waiting.push(k); // for the next time
         continue;
       }
-      if (project !== this.#project()) return;
       const t = this.tabs.find((x) => x.path === k.path);
       const h = this.#held.get(k.path);
       if (!t || !h) continue;
@@ -88,8 +91,10 @@ export class Code {
       }
       this.#mark(k.path);
     }
-    this.path = this.tabs.some((t) => t.path === path) ? path : (this.tabs[0]?.path ?? "");
-    this.shown = shown && !!this.tabs.length;
+    if (!this.path) { // unless the person has opened something already
+      this.path = this.tabs.some((t) => t.path === path) ? path : (this.tabs[0]?.path ?? "");
+      this.shown = shown && !!this.tabs.length;
+    }
     if (this.#waiting.length) throw new Error(`${this.#waiting.map((w) => w.path).join(", ")} can't be opened now. What you typed there is still kept, and comes back when you open this folder again.`);
   }
 

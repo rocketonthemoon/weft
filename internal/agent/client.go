@@ -102,7 +102,7 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	}
 	rel = filepath.ToSlash(rel)
 	c.m.mu.Lock()
-	c.t.touched[rel] = true
+	c.m.touch(c.t, false, rel)
 	name := c.t.head.Agent
 	c.m.mu.Unlock()
 	if a, err := c.m.Agents.Get(name); err == nil {

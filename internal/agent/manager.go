@@ -60,6 +60,7 @@ type Manager struct {
 	dirty   map[*thread]map[*Entry]bool
 	heads   map[*thread]bool
 	timer   *time.Timer
+	untidy  context.CancelFunc // stops tidying the snapshots
 	turns   sync.WaitGroup
 }
 
@@ -88,6 +89,8 @@ type thread struct {
 	asked     map[int]chan string
 	queue     []Request
 	unsign    func()   // gives up the sign-in that waits for the browser
+	cut       *work    // the turn that never ended, until ready has looked at it
+	lost      []string // files that this turn changed and that can't be undone
 	held      *Request // waits until the person has signed in
 }
 
@@ -109,6 +112,7 @@ type body struct {
 	Pending map[string]restore.Change         `json:"pending"`
 	Tell    []string                          `json:"tell"`
 	Queue   []Request                         `json:"queue,omitempty"`
+	Work    *work                             `json:"work,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -238,7 +242,7 @@ func (m *Manager) load(t *thread) error {
 	if err := json.Unmarshal([]byte(text), &b); err != nil {
 		return err
 	}
-	t.session, t.entries, t.lastID, t.tell, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, true
+	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
 	for _, r := range b.Queue {
 		r.Kept = true
 		t.queue = append(t.queue, r)
@@ -257,7 +261,7 @@ func (m *Manager) save(t *thread) {
 	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
-	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue})
+	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work()})
 	if err == nil {
 		err = m.Store.SaveThread(context.Background(), m.Project,
 			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Body: string(b)})
@@ -269,6 +273,9 @@ func (m *Manager) save(t *thread) {
 
 // Read returns a thread with its entries.
 func (m *Manager) Read(ctx context.Context, id string) (Head, []json.RawMessage, error) {
+	if err := m.ready(ctx, id); err != nil {
+		return Head{}, nil, err
+	}
 	m.mu.Lock()
 	t, err := m.find(id)
 	m.mu.Unlock()
@@ -585,6 +592,9 @@ func (m *Manager) Ask(id string, r Request) error {
 	if strings.TrimSpace(r.Text) == "" && len(r.Images) == 0 {
 		return Refused("There is nothing to send.")
 	}
+	if err := m.ready(context.Background(), id); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, err := m.find(id)
@@ -607,6 +617,9 @@ func (m *Manager) Ask(id string, r Request) error {
 
 // Queue sends a waiting request now, or takes it out.
 func (m *Manager) Queue(id string, at int, send bool) error {
+	if err := m.ready(context.Background(), id); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, err := m.find(id)
@@ -651,6 +664,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
+	t.lost = nil
 	clear(t.touched)
 	m.entryChanged(t, e)
 	m.headChanged(t)
@@ -659,6 +673,8 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 }
 
 func (m *Manager) runTurn(t *thread, r Request) {
+	done := make(chan struct{})
+	go m.keepSaving(t, done)
 	reason, err := m.prompt(t, r)
 	if t.before != "" { // only this goroutine writes it during a turn
 		if rerr := m.look(t); rerr != nil && err == nil {
@@ -667,6 +683,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	close(done)
 	stopped := t.stopping
 	t.inTurn, t.stopping = false, false
 	t.head.Turns++
@@ -686,6 +703,9 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	if stopped {
 		err = nil
 		m.note(t, "Stopped. Changes that were already made are still there.")
+	}
+	if len(t.lost) > 0 {
+		m.note(t, "This changed too, but can't be undone, because it is over 50 MB or could not be read: "+strings.Join(t.lost, ", ")+".")
 	}
 	m.after(t, err)
 	if t.head.Status == SignIn {
@@ -919,6 +939,9 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
+	if m.untidy != nil {
+		m.untidy()
+	}
 	var all sync.WaitGroup
 	for _, t := range m.threads {
 		if t.inTurn {
@@ -962,13 +985,26 @@ func (m *Manager) snapshot(t *thread) error {
 	}
 	m.mu.Lock()
 	t.before = id
+	m.save(t)
 	m.mu.Unlock()
 	return nil
 }
 
 func (m *Manager) openUndo(ctx context.Context) (err error) {
-	if m.undo == nil {
-		m.undo, err = restore.Open(ctx, m.dir, m.UndoGit)
+	if m.undo != nil {
+		return nil
 	}
-	return err
+	undo, err := restore.Open(ctx, m.dir, m.UndoGit)
+	if err != nil {
+		return err
+	}
+	m.undo = undo
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.closed {
+		ctx, cancel := context.WithCancel(context.Background())
+		m.untidy = cancel
+		m.turns.Go(func() { _ = undo.Tidy(ctx) }) // if it does not work, there is just more on the disk
+	}
+	return nil
 }

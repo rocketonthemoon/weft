@@ -40,7 +40,7 @@ func (m *Manager) look(t *thread) error {
 	if err != nil {
 		return err
 	}
-	list, err := m.undo.Changes(ctx, before, now)
+	list, lost, err := m.undo.Changes(ctx, before, now)
 	if err != nil {
 		return err
 	}
@@ -49,6 +49,15 @@ func (m *Manager) look(t *thread) error {
 		m.mu.Unlock()
 		return nil
 	}
+	t.lost = slices.DeleteFunc(lost, func(p string) bool { return !t.touched[p] && !t.ran })
+	m.own(t, id, list)
+	m.mu.Unlock()
+	m.count(ctx, t)
+	return nil
+}
+
+// own notes what a turn changed, out of all that changed since it began. m.mu is held.
+func (m *Manager) own(t *thread, id int, list []restore.Change) {
 	turn := t.changes[id]
 	if turn == nil {
 		turn = map[string]restore.Change{}
@@ -86,9 +95,6 @@ func (m *Manager) look(t *thread) error {
 		delete(t.changes, id)
 	}
 	m.markUndo(t)
-	m.mu.Unlock()
-	m.count(ctx, t)
-	return nil
 }
 
 func (t *thread) setPending(p restore.Change) {
@@ -191,6 +197,9 @@ func (m *Manager) atRest(ctx context.Context, id string) (t *thread, now string,
 
 // Review compares the files of a thread that wait for the person, as they are now.
 func (m *Manager) Review(ctx context.Context, id string) ([]Review, error) {
+	if err := m.ready(ctx, id); err != nil {
+		return nil, err
+	}
 	m.files.Lock()
 	defer m.files.Unlock()
 	m.mu.Lock()
@@ -231,6 +240,9 @@ func (m *Manager) Review(ctx context.Context, id string) ([]Review, error) {
 
 // Keep accepts the changes of a thread to a file, or to all if path is "".
 func (m *Manager) Keep(ctx context.Context, id, path string) error {
+	if err := m.ready(ctx, id); err != nil {
+		return err
+	}
 	m.files.Lock()
 	defer m.files.Unlock()
 	m.mu.Lock()
@@ -252,6 +264,9 @@ func (m *Manager) Keep(ctx context.Context, id, path string) error {
 // Reject puts a file, or all if path is "", back to how it was before the agent changed it. Files that somebody
 // changed after the agent are left alone and returned.
 func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, err error) {
+	if err := m.ready(ctx, id); err != nil {
+		return nil, err
+	}
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -276,18 +291,21 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 		}
 		was[p], put[p] = disk, pending[p].Old
 	}
-	return left, m.put(ctx, t, was, put, "The person rejected your changes to ")
+	return left, m.put(ctx, t, was, put, "The person rejected your changes to ", nil)
 }
 
 // put writes files and keeps what is known about them right. m.files is held.
-func (m *Manager) put(ctx context.Context, t *thread, was, files map[string]restore.Entry, tell string) error {
+func (m *Manager) put(ctx context.Context, t *thread, was, files map[string]restore.Entry, tell string, done func()) error {
 	if len(files) == 0 {
 		return nil
 	}
-	if err := m.undo.Put(ctx, files); err != nil {
+	if err := m.write(ctx, was, files); err != nil {
 		return err
 	}
 	m.mu.Lock()
+	if done != nil {
+		done()
+	}
 	for path, e := range files {
 		if p, ok := t.pending[path]; ok && p.New == was[path] {
 			p.New = e
@@ -320,6 +338,9 @@ func (m *Manager) put(ctx context.Context, t *thread, was, files map[string]rest
 
 // Hunk keeps or rejects one place of a file. rev is what the person looked at.
 func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bool) error {
+	if err := m.ready(ctx, id); err != nil {
+		return err
+	}
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -377,12 +398,15 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 			return err
 		}
 	}
-	return m.put(ctx, t, map[string]restore.Entry{path: disk}, map[string]restore.Entry{path: to}, "The person rejected a part of your changes to ")
+	return m.put(ctx, t, map[string]restore.Entry{path: disk}, map[string]restore.Entry{path: to}, "The person rejected a part of your changes to ", nil)
 }
 
 // Undo takes back what the agent changed since a request, that one included. Files that somebody else changed since
 // are left alone and returned.
 func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string, err error) {
+	if err := m.ready(ctx, id); err != nil {
+		return nil, err
+	}
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -423,18 +447,17 @@ func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string
 	if len(put) == 0 {
 		return left, nil
 	}
-	m.mu.Lock()
-	for turn, set := range t.changes {
-		if turn >= entry {
-			maps.DeleteFunc(set, func(path string, _ restore.Change) bool { _, ok := put[path]; return ok })
-			if len(set) == 0 {
-				delete(t.changes, turn)
+	return left, m.put(ctx, t, was, put, "The person undid your changes to ", func() {
+		for turn, set := range t.changes {
+			if turn >= entry {
+				maps.DeleteFunc(set, func(path string, _ restore.Change) bool { _, ok := put[path]; return ok })
+				if len(set) == 0 {
+					delete(t.changes, turn)
+				}
 			}
 		}
-	}
-	m.note(t, "Undid the changes to "+files(len(put))+".")
-	m.mu.Unlock()
-	return left, m.put(ctx, t, was, put, "The person undid your changes to ")
+		m.note(t, "Undid the changes to "+files(len(put))+".")
+	})
 }
 
 func files(n int) string {

@@ -193,8 +193,15 @@ func (r *Registry) Install(ctx context.Context, source, id string) (Config, erro
 	}
 	if b != nil {
 		dir := filepath.Join(r.Dir, c.Source, c.Version+"-"+rand.Text()[:6])
-		if c.Command, err = r.download(ctx, *b, dir); err != nil {
-			_ = os.RemoveAll(dir)
+		half := filepath.Join(r.Dir, halfName+rand.Text()[:10])
+		defer func() { _ = os.RemoveAll(half) }()
+		if c.Command, err = r.download(ctx, *b, half); err == nil { // only a whole one gets its place
+			if err = os.MkdirAll(filepath.Dir(dir), 0o700); err == nil {
+				err = moveDir(half, dir)
+			}
+			c.Command = filepath.Join(dir, strings.TrimPrefix(c.Command, half))
+		}
+		if err != nil {
 			return Config{}, Refused(c.Name + " could not be installed: " + err.Error())
 		}
 	}
@@ -210,6 +217,27 @@ func (r *Registry) Install(ctx context.Context, source, id string) (Config, erro
 }
 
 const maxAgent = 1 << 30
+
+const halfName = ".half-"
+
+// moveDir renames a folder. On Windows a virus scanner may still look at the new files in it.
+func moveDir(from, to string) error {
+	for try := 0; ; try++ {
+		err := os.Rename(from, to)
+		if err == nil || try == 20 || runtime.GOOS != "windows" {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// Tidy removes downloads that were cut off. It is for when weft starts and nothing is installed yet.
+func (r *Registry) Tidy() {
+	old, _ := filepath.Glob(filepath.Join(r.Dir, halfName+"*"))
+	for _, dir := range old {
+		_ = os.RemoveAll(dir)
+	}
+}
 
 func (r *Registry) download(ctx context.Context, b binary, dir string) (string, error) {
 	u, err := url.Parse(b.Archive)
@@ -266,7 +294,7 @@ func unpack(root *os.Root, data []byte, cmd string) error {
 		if left -= n; left < 0 {
 			err = errors.New("it is too large")
 		}
-		return errors.Join(err, f.Close())
+		return errors.Join(err, f.Sync(), f.Close())
 	}
 	var stream io.Reader
 	switch {

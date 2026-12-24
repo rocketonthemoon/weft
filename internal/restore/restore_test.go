@@ -87,14 +87,14 @@ func TestUndoReturnsTheTurnAndNothingElse(t *testing.T) {
 	p.write("a.txt", "agent")
 	p.write("ü b.txt", "agent")
 	p.write("new/deep/file.txt", "agent")
-	p.write(".env", "changed, but ignored")
+	p.write(".env", "changed")
 	if err := os.Remove(filepath.Join(p.dir, "gone.txt")); err != nil {
 		t.Fatal(err)
 	}
 	after := p.take()
 
 	put := p.old(before, after)
-	want := []string{"a.txt", "gone.txt", "new/deep/file.txt", "ü b.txt"}
+	want := []string{".env", "a.txt", "gone.txt", "new/deep/file.txt", "ü b.txt"}
 	if got := slices.Sorted(maps.Keys(put)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("changes = %q", got)
 	}
@@ -103,7 +103,7 @@ func TestUndoReturnsTheTurnAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"a.txt": "one\r\ntwo\n", "gone.txt": "keep me", "ü b.txt": "x", "new": "(none)",
-		"mine.txt": "work that is not committed", "same.txt": "written by the person", ".env": "changed, but ignored"} {
+		"mine.txt": "work that is not committed", "same.txt": "written by the person", ".env": "SECRET"} {
 		if got := p.read(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
@@ -119,7 +119,7 @@ func TestUndoReturnsTheTurnAndNothingElse(t *testing.T) {
 // old is how the files that changed were before.
 func (p project) old(from, to string) map[string]Entry {
 	p.t.Helper()
-	list, err := p.r.Changes(p.t.Context(), from, to)
+	list, _, err := p.r.Changes(p.t.Context(), from, to)
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -219,5 +219,93 @@ func TestTakeLeavesOutUnreadable(t *testing.T) {
 	id := p.take()
 	if e, err := p.r.Entry(t.Context(), id, "a"); err != nil || e == "" {
 		t.Fatal(e, err)
+	}
+}
+
+func TestLargeFilesAreLeftOut(t *testing.T) {
+	p := newProject(t, map[string]string{"a": "1", "grows": "small", "b [1]*.bin": "0123456789"})
+	p.r.max = 8
+	from := p.take()
+	p.write("a", "2")
+	p.write("grows", "now it is large")
+	list, lost, err := p.r.Changes(t.Context(), from, p.take())
+	if err != nil || len(list) != 1 || list[0].Path != "a" || !slices.Equal(lost, []string{"grows"}) {
+		t.Fatal(list, lost, err)
+	}
+	// A large one that becomes small was there before: undoing must not delete it.
+	from = p.take()
+	p.write("b [1]*.bin", "1")
+	list, lost, err = p.r.Changes(t.Context(), from, p.take())
+	if err != nil || len(list) != 0 || !slices.Equal(lost, []string{"b [1]*.bin"}) {
+		t.Fatal(list, lost, err)
+	}
+}
+
+func TestSecretFiles(t *testing.T) {
+	p := newProject(t, map[string]string{".gitignore": ".env*\nnode_modules/\n", "web/.env.local": "KEY=1", ".env/bin/x": "not one", "node_modules/a/.env": "not ours"})
+	from := p.take()
+	if err := os.Remove(filepath.Join(p.dir, "web", ".env.local")); err != nil {
+		t.Fatal(err)
+	}
+	p.write(".env/bin/x", "2")
+	p.write("node_modules/a/.env", "2")
+	list, _, err := p.r.Changes(t.Context(), from, p.take())
+	if err != nil || len(list) != 1 || list[0].Path != "web/.env.local" || list[0].New != "" {
+		t.Fatal(list, err)
+	}
+	if got, err := p.r.Text(t.Context(), list[0].Old); got != "KEY=1" || err != nil {
+		t.Fatal(got, err)
+	}
+}
+
+// What a crash can leave behind in weft's own git folder.
+func TestMend(t *testing.T) {
+	p := newProject(t, map[string]string{"a": "1"})
+	from := p.take()
+	put := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(p.r.git, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() {
+		r, err := Open(t.Context(), p.dir, p.r.git)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.r = r
+	}
+	put("index.lock", "")
+	put("put-1", "")
+	open()
+	p.write("a", "2")
+	put("index", "damaged")
+	if old := p.old(from, p.take()); len(old) != 1 {
+		t.Fatal(old)
+	}
+	put("HEAD", "")
+	open()
+	p.take()
+	if aside, _ := filepath.Glob(p.r.git + ".damaged-*"); len(aside) != 1 {
+		t.Fatal("the damaged folder was not put aside", aside)
+	}
+}
+
+func TestTidyLosesNothing(t *testing.T) {
+	p := newProject(t, map[string]string{"a": "1"})
+	from := p.take()
+	loose, err := p.r.Save(t.Context(), "", "not in a snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.write("a", "2")
+	to := p.take()
+	if _, err := p.r.run(t.Context(), nil, nil, "gc", "--quiet", "--prune=never"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := p.r.Text(t.Context(), loose); err != nil || s != "not in a snapshot" {
+		t.Fatal(s, err)
+	}
+	if old := p.old(from, to); len(old) != 1 {
+		t.Fatal(old)
 	}
 }

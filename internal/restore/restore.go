@@ -2,7 +2,7 @@
 //
 // Snapshots are commits in a git folder of weft's own, outside the project, that uses the project as its work tree.
 // The person's own repository, its index and its history are never touched. Files that the project ignores
-// (node_modules, .env) are not looked at.
+// (node_modules) are not looked at, except .env files. Files that are very large or can't be read are left out.
 package restore
 
 import (
@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 type Repo struct {
 	dir  string // the project
 	git  string // weft's git folder for it
+	max  int64  // the largest file that is kept
 	lock sync.Mutex
 }
 
@@ -47,16 +49,11 @@ func Open(ctx context.Context, dir, git string) (*Repo, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, ErrNoGit
 	}
-	r := &Repo{dir: dir, git: git}
-	if _, err := os.Stat(filepath.Join(git, "HEAD")); err != nil {
-		if err := os.MkdirAll(git, 0o700); err != nil {
-			return nil, err
-		}
-		if _, err := r.run(ctx, nil, nil, "init", "--quiet"); err != nil {
-			return nil, err
-		}
+	r := &Repo{dir: dir, git: git, max: maxFile}
+	if _, err := os.Stat(git); err != nil {
+		return r, r.init(ctx)
 	}
-	return r, nil
+	return r, r.mend(ctx)
 }
 
 // run calls git on the project with weft's own folder. Nothing of the person's git settings takes part: hooks,
@@ -64,7 +61,8 @@ func Open(ctx context.Context, dir, git string) (*Repo, error) {
 func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...string) (string, error) {
 	all := append([]string{"--git-dir=" + r.git, "--work-tree=" + r.dir, "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
 		"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "gc.auto=0",
-		"-c", "core.untrackedCache=false", "-c", "core.excludesFile=" + os.DevNull, "-c", "core.longpaths=true"}, args...)
+		"-c", "core.untrackedCache=false", "-c", "core.excludesFile=" + os.DevNull, "-c", "core.longpaths=true",
+		"-c", "core.fsync=committed,reference", "-c", "core.fsyncMethod=batch"}, args...)
 	cmd := exec.CommandContext(ctx, "git", all...)
 	cmd.Dir = r.dir
 	for _, kv := range os.Environ() {
@@ -88,18 +86,20 @@ func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...s
 func (r *Repo) Take(ctx context.Context) (string, error) {
 	r.lock.Lock()
 	defer r.lock.Unlock()
-	if err := r.attributes(); err != nil {
-		return "", err
-	}
 	// A file that goes away while git looks at the folder makes it give up, with the index as it was the last time. That
 	// must never pass for how the files are now: what the person did since would count as the agent's.
+	var left map[string]string
 	for try := 1; ; try++ {
-		_, err := r.run(ctx, nil, nil, "add", "--all", "--ignore-errors", "--", ".")
-		if err == nil || onlyLeftOut(err) {
+		var err error
+		if left, err = r.add(ctx); err == nil {
 			break
 		}
-		if try == 8 {
+		if try == 8 || ctx.Err() != nil {
 			return "", err
+		}
+		if try == 4 { // git's list may be damaged. It can always be made again.
+			_ = os.Remove(filepath.Join(r.git, "index"))
+			_ = os.Remove(filepath.Join(r.git, "index.lock"))
 		}
 		time.Sleep(time.Duration(try) * 20 * time.Millisecond)
 	}
@@ -107,7 +107,11 @@ func (r *Repo) Take(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, err := r.run(ctx, nil, nil, "commit-tree", "-m", "weft", strings.TrimSpace(tree))
+	text, err := message(left)
+	if err != nil {
+		return "", err
+	}
+	id, err := r.run(ctx, nil, strings.NewReader(text), "commit-tree", strings.TrimSpace(tree))
 	if err != nil {
 		return "", err
 	}
@@ -117,45 +121,41 @@ func (r *Repo) Take(ctx context.Context) (string, error) {
 	return id, err
 }
 
-// onlyLeftOut tells whether git just left out files that it can't read, and took the others.
-func onlyLeftOut(err error) bool {
-	left := false
-	for l := range strings.Lines(err.Error()) {
-		l = strings.TrimSpace(l)
-		if i := strings.Index(l, "fatal: "); i >= 0 && l[i:] != "fatal: adding files failed" {
-			return false
+// Changes lists what differs between two snapshots. lost are files that changed and of which weft has no earlier version.
+func (r *Repo) Changes(ctx context.Context, from, to string) (list []Change, lost []string, err error) {
+	a, err := r.leftOf(ctx, from)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := r.leftOf(ctx, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	for name, stamp := range a {
+		if b[name] != stamp {
+			lost = append(lost, name)
 		}
-		left = left || strings.Contains(l, "error: unable to index file") || strings.Contains(l, "error: open(")
 	}
-	return left
-}
-
-// attributes turns off what .gitattributes of the project could do to a file on its way in or out.
-func (r *Repo) attributes() error {
-	file := filepath.Join(r.git, "info", "attributes")
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return err
+	for name := range b {
+		if a[name] == "" {
+			lost = append(lost, name)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "exclude"), []byte(exclude), 0o600); err != nil {
-		return err
-	}
-	return os.WriteFile(file, []byte("* -text -filter -ident -working-tree-encoding\n"), 0o600)
-}
-
-// Changes lists what differs between two snapshots.
-func (r *Repo) Changes(ctx context.Context, from, to string) ([]Change, error) {
+	slices.Sort(lost)
 	out, err := r.run(ctx, nil, nil, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", from, to)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	list := []Change{}
 	parts := strings.Split(out, "\x00") // :oldmode newmode oldid newid status, path
 	for i := 0; i+1 < len(parts); i += 2 {
 		f := strings.Fields(strings.TrimPrefix(parts[i], ":"))
 		if len(f) != 5 {
-			return nil, fmt.Errorf("git answered %q", parts[i])
+			return nil, nil, fmt.Errorf("git answered %q", parts[i])
 		}
 		if f[0] == "160000" || f[1] == "160000" { // another repository inside the project
+			continue
+		}
+		if a[parts[i+1]] != "" || b[parts[i+1]] != "" {
 			continue
 		}
 		c := Change{Path: parts[i+1], Old: Entry(f[0] + " " + f[2]), New: Entry(f[1] + " " + f[3])}
@@ -167,7 +167,7 @@ func (r *Repo) Changes(ctx context.Context, from, to string) ([]Change, error) {
 		}
 		list = append(list, c)
 	}
-	return list, nil
+	return list, lost, nil
 }
 
 // Entry finds a file in a snapshot.
@@ -241,10 +241,6 @@ func (r *Repo) remove(path string) error {
 	if err := root.Remove(filepath.FromSlash(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for dir := filepath.Dir(filepath.FromSlash(path)); dir != "."; dir = filepath.Dir(dir) {
-		if root.Remove(dir) != nil { // not empty
-			break
-		}
-	}
+	r.Clean(path)
 	return nil
 }
