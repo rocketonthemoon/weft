@@ -111,6 +111,13 @@ function tellHealth(now) {
   if (now !== "fine") say(`the app on the canvas: ${now}`);
   win.webContents.mainFrame.send("page", { kind: "health", name: "", now });
 }
+// All pages of the app share a process. This is the last one that was seen.
+let appProcess = 0;
+/** A page that hangs and is loaded again has no address: it waits for its process, and that never gets to it. */
+const busyForever = () => {
+  const m = app.getAppMetrics().find((x) => x.pid === appProcess);
+  return !!m && m.cpu.percentCPUUsage * os.cpus().length > 80; // it is given as a part of all processors
+};
 const pages = watch({
   every: 2000, most: 12_000,
   ask: async () => {
@@ -118,19 +125,29 @@ const pages = watch({
     if (list.some(frameGone)) return tellHealth("gone");
     // All pages of the app share a process, so the first one tells it for all.
     const f = appOrigin && list.find((x) => x.origin === appOrigin);
-    if (f) await f.executeJavaScript("1").catch((e) => { if (frameGone(f)) throw e; }); // it can also just go elsewhere
+    if (f?.url) {
+      appProcess = f.osProcessId;
+      // One question each time: a frame that goes away meanwhile never answers.
+      await Promise.race([f.executeJavaScript("1").catch((e) => { if (frameGone(f)) throw e; }), new Promise((_, no) => setTimeout(no, 1900))]);
+    } else if (list.length && busyForever()) throw new Error("no answer");
     tellHealth("fine");
   },
   gone: () => tellHealth(canvasFrames().some(frameGone) ? "gone" : "stuck"),
 });
 /** Ends the process of the app's pages. weft's own page has another one. */
-ipcMain.handle("end-pages", (e) => {
+ipcMain.handle("end-pages", async (e) => {
   if (!fromWeft(e)) return;
   const main = win.webContents.mainFrame;
-  for (const f of canvasFrames()) {
-    if (frameGone(f) || f.osProcessId === main.osProcessId || !f.osProcessId) continue;
-    try { process.kill(f.osProcessId, "SIGKILL"); } catch { /* it is gone already */ }
+  const ids = new Set(canvasFrames().filter((f) => !frameGone(f)).map((f) => f.osProcessId));
+  if (app.getAppMetrics().some((m) => m.pid === appProcess)) ids.add(appProcess);
+  for (const id of ids) {
+    if (!id || id === main.osProcessId) continue;
+    try { process.kill(id, "SIGKILL"); } catch { /* it is gone already */ }
   }
+  // A page that is loaded while its process ends goes away with it.
+  ids.delete(main.osProcessId);
+  for (let i = 0; i < 60 && app.getAppMetrics().some((m) => ids.has(m.pid)); i++) await new Promise((r) => setTimeout(r, 50));
+  appProcess = 0;
   health = "fine";
   pages.fresh();
 });

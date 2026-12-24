@@ -569,6 +569,8 @@
 
   let health = $state("fine"); // of the app's pages
   async function pagesAgain() {
+    canvas.frames = []; // first, so that nothing is loaded into a process that ends
+    await tick();
     await core.shell?.endPages();
     health = "fine";
     for (const a of [...canvas.artboards]) model.reload(canvas, a);

@@ -42,5 +42,14 @@ try {
   await browser?.close().catch(() => {});
   weft.kill();
   if (await Promise.race([over, new Promise((ok) => setTimeout(ok, 15_000, "late").unref())]) === "late") weft.kill("SIGKILL");
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  // Windows lets go of a folder a little after its programs ended. Node.js does not try again for the folder itself.
+  for (let i = 1; ; i++) {
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+      break;
+    } catch (e) {
+      if (i === 40) throw e;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
 }

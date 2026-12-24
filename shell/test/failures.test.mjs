@@ -243,21 +243,29 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
   const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
-  // What came before loads the pages again. The one that hangs must be the last.
-  const still = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("window.before"));
-  await until(async () => {
-    await inPage("window.before = 1");
-    await new Promise((r) => setTimeout(r, 1000));
-    return still();
-  }, "the page stays");
-  await inPage("setTimeout(() => { for (;;); }, 10); 1");
-  await win.getByText(/The app's pages don't answer/).waitFor({ timeout: 40000 }).catch((e) => {
-    throw new Error(`${e.message}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
-  });
-  await shoot("stuck");
-  await button("Load them again").click();
-  await win.getByText(/The app's pages don't answer/).waitFor({ state: "detached" });
-  await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("!window.before && document.readyState === 'complete'")), "the page is new");
+  const banner = win.getByText(/The app's pages don't answer/);
+  // The second time the person loads the page again before weft has noticed. That does not help while its process hangs.
+  for (const again of [false, true]) {
+    // What came before loads the pages again. The one that hangs must be the last.
+    const still = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("window.before"));
+    await until(async () => {
+      await inPage("window.before = 1");
+      await new Promise((r) => setTimeout(r, 2500));
+      return Promise.race([still(), new Promise((ok) => setTimeout(ok, 1000))]); // a page that goes away never answers
+    }, "the page stays");
+    await inPage("setTimeout(() => { for (;;); }, 10); 1");
+    if (again) {
+      await new Promise((r) => setTimeout(r, 300));
+      await win.getByRole("button", { name: /^Load .* again$/ }).first().evaluate((b) => b.click());
+    }
+    await banner.waitFor({ timeout: 40000 }).catch((e) => {
+      throw new Error(`${e.message}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
+    });
+    await shoot("stuck");
+    await button("Load them again").click();
+    await banner.waitFor({ state: "detached" });
+    await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'")), "the page is new");
+  }
 });
 
 test("a change of several files that was cut off can be finished or taken back", async () => {
