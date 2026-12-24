@@ -62,10 +62,8 @@ test("an agent is added by its command, and can be tested", async () => {
 });
 
 test("a marked area goes to the agent with its picture, page and element", async () => {
-  // Not while the canvas still glides to its place: then the mouse would mark another area.
-  let was;
-  await until(async () => was === (was = JSON.stringify(await win.locator("iframe").boundingBox())), "the canvas rests");
   await win.getByRole("button", { name: "Mark an area" }).click();
+  await win.waitForFunction(() => !document.querySelector(".world.gliding")); // from here on it holds still
   const li = await win.evaluate(() => {
     const f = document.querySelector("iframe").getBoundingClientRect();
     return { x: f.x, y: f.y, zoom: f.width / document.querySelector("iframe").offsetWidth };

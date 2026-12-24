@@ -291,6 +291,9 @@
     if (untrack(() => canvas.artboards.length)) untrack(overview);
   });
 
+  // Who aims at a place needs a canvas that holds still, also when a page arrives late.
+  $effect(() => { if (marking || comments.placing || altHeld) byHand = true; });
+
   async function overview() {
     await tick();
     if (!byHand) look(canvas.artboards);
