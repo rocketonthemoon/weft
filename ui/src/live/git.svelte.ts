@@ -28,6 +28,7 @@ export function ago(seconds: number) {
   return "just now";
 }
 
+export interface Wish { base: string; title: string; text: string; draft: boolean }
 interface On { project: () => number; watch: () => boolean; moved: () => void; changed: (when: number) => void }
 
 export class Git {
@@ -36,6 +37,7 @@ export class Git {
   tick = $state(0); // grows with every look
   message = $state("");
   doing = $state(""); // what a click started
+  requests: Record<string, Wish> = {}; // what the person wrote for a pull request, by its branch, until it is made
   behind = $state(false); // a push found commits that are not here
 
   #on: On;
@@ -70,6 +72,7 @@ export class Git {
     this.now = null;
     this.log = [];
     this.message = "";
+    this.requests = {};
     this.behind = false;
     this.#next = 0;
   }

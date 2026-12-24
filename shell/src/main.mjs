@@ -579,6 +579,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
   { label: "File", submenu: [
     { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
+    { label: "Go to File…", accelerator: "CommandOrControl+P", click: () => choose("goto") },
     { label: "Close Project", click: () => choose("home") }, { type: "separator" },
     { label: "Save", accelerator: "CommandOrControl+S", click: () => choose("save") },
     { label: "Save All", accelerator: "CommandOrControl+Shift+S", click: () => choose("save-all") },

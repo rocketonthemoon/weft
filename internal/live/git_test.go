@@ -93,6 +93,20 @@ func TestGitOverTheRoutes(t *testing.T) {
 	}
 	do("/discard/undo", none, nil, http.StatusConflict)
 
+	// Two discards one by one come back one by one.
+	do("/discard", map[string]any{"files": []string{"api/main.txt"}}, nil, 200)
+	do("/discard", map[string]any{"files": []string{"new/deep/a.txt"}}, nil, 200)
+	do("/discard/undo", none, &left, 200)
+	if do("", none, &st, 200); st.Thrown != 1 {
+		t.Errorf("%d files can come back", st.Thrown)
+	}
+	do("/discard/undo", none, &left, 200)
+	a, _ := os.ReadFile(filepath.Join(top, "new", "deep", "a.txt"))
+	if b, _ := os.ReadFile(filepath.Join(top, "api", "main.txt")); string(b) != "later\n" || string(a) != "new\n" {
+		t.Errorf("%q %q", a, b)
+	}
+	do("/discard/undo", none, nil, http.StatusConflict)
+
 	// Branches: a change in the way, and what is set aside.
 	do("/create", map[string]string{"name": "corners"}, nil, 200)
 	do("/commit", map[string]any{"message": "Three", "skip": []string{"web/.env"}}, nil, 200)

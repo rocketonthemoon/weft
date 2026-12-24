@@ -193,22 +193,53 @@ test("someone else was faster: nothing is overwritten, and conflicts are solved 
   await button("Let the agent solve them").click();
   assert.match(await win.getByRole("combobox", { name: /^Message/ }).inputValue(), /Solve the conflicts that git marked in index\.html/);
   // Nothing with marks in it gets into a commit by a slip, and the merge can be left.
-  await win.getByText("1 conflict left").waitFor();
+  await win.getByText("1 conflict left", { exact: true }).waitFor();
   assert.ok(await button("Solve 1 file first").isDisabled());
   await button("Cancel the merge").click();
   await win.getByText("The merge is cancelled.").waitFor();
   assert.equal(read("index.html"), page("Ours"));
   assert.ok(!existsSync(full(".git/MERGE_HEAD")));
   await button(/^Get /).click();
-  await win.getByText("1 conflict left").waitFor();
+  await win.getByText("1 conflict left", { exact: true }).waitFor();
   await button("Mark index.html as solved anyway").click();
   await button("Commit 1 staged file").click();
   await win.getByText("still has lines with <<<<<<<").waitFor();
   await button("Go back").click();
-  writeFileSync(full("index.html"), page("Ours and theirs"));
-  execFileSync("git", ["add", "index.html"], { cwd: project, env });
-  await back();
+  await button("Cancel the merge").click();
+  await button(/^Get /).click();
+  // A side is chosen in the text itself.
+  await win.locator(".row .file", { hasText: "index.html" }).first().click();
+  await button("Keep both, line 3").waitFor();
+  await shoot("sides");
+  await button("Keep both, line 3").click();
+  await win.getByText("No conflict is left in this file.").waitFor();
+  await button("Save, it is solved").click();
+  await until(() => read("index.html") === page("Ours").replace("<h1>Ours</h1>\n", "<h1>Ours</h1>\n<h1>Theirs</h1>\n"), "both lines");
   await button("Commit 1 staged file").click();
   await button("Push 2 commits").click();
   await until(() => execFileSync("git", ["log", "-1", "--format=%s", "round-corners"], { cwd: far, env, encoding: "utf8" }).trim() .startsWith("Merge branch 'round-corners'"), "both at the remote");
+});
+
+test("what was written for a pull request waits for the commits of others", async () => {
+  await button("Create pull request").first().click();
+  const form = win.getByRole("dialog", { name: "Create a pull request" });
+  await form.getByLabel("Title").fill("My own words");
+  // Meanwhile somebody else pushes, and an agent commits here.
+  const other = path.join(tmp, "other");
+  execFileSync("git", ["pull", "-q"], { cwd: other, env });
+  for (const [cwd, name] of [[other, "theirs.txt"], [project, "ours.txt"]]) {
+    writeFileSync(path.join(cwd, name), "x\n");
+    execFileSync("git", ["add", name], { cwd, env });
+    execFileSync("git", ["commit", "-qm", name], { cwd, env });
+  }
+  execFileSync("git", ["push", "-q"], { cwd: other, env });
+  await back();
+  await form.getByRole("button", { name: "Push and go on in the browser" }).click();
+  await form.getByText("origin has new commits. Get them first; your text stays here.").waitFor();
+  await shoot("request-late");
+  await form.getByRole("button", { name: "Get the new commits" }).click();
+  await until(() => existsSync(full("theirs.txt")), "their file is here");
+  assert.equal(await form.getByLabel("Title").inputValue(), "My own words");
+  await form.getByRole("button", { name: "Push and go on in the browser" }).click();
+  await until(() => weft.evaluate(() => /title=My\+own\+words/.test(globalThis.opened)), "the browser has it");
 });

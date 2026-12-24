@@ -394,7 +394,11 @@ func (b *Book) undo(ctx context.Context, id int64) ([]string, error) {
 		}
 		edits = append(edits, Edit{Path: f.Path, Was: f.After, To: f.Before, Perm: fs.FileMode(f.Mode)})
 	}
-	_, err = b.do(ctx, "undo", "", edits, nil)
+	what := "undo"
+	if op.What == "rename" { // so that nothing looks deleted
+		what = op.What
+	}
+	_, err = b.do(ctx, what, "", edits, nil)
 	return left, err
 }
 

@@ -68,7 +68,7 @@ export class Search {
     this.writing = true;
     try {
       const r = await this.#post<{ count: number; files: number }>("replace", { query: this.query, with: this.with, only, files: files.map(({ path, rev }) => ({ path, rev })) });
-      this.done = `Replaced ${r.count} in ${r.files === 1 ? "1 file" : `${r.files} files`}.`;
+      this.done = `${this.with ? "Replaced" : "Deleted"} ${r.count} in ${r.files === 1 ? "1 file" : `${r.files} files`}.`;
     } finally {
       this.writing = false;
       this.#on.wrote();

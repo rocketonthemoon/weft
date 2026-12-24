@@ -4,7 +4,7 @@
   import Sheet from "./Sheet.svelte";
   import type { Git, Ready } from "./git.svelte.ts";
 
-  let { git, agent, onclose, onagent, onerror }: { git: Git; agent: string; onclose: () => void; onagent: () => void; onerror: (e: unknown) => void } = $props();
+  let { git, agent, onclose, onagent, onerror, onconflict }: { git: Git; agent: string; onclose: () => void; onagent: () => void; onerror: (e: unknown) => void; onconflict: () => void } = $props();
 
   let r = $state.raw<Ready | null>(null);
   let base = $state("");
@@ -14,6 +14,14 @@
   let busy = $state("");
   let made = $state("");
   let problem = $state("");
+  let late = $state(false); // someone else pushed first
+  // What the person wrote waits in Git until the request is made, whatever closes this form.
+  const branch = git.now?.branch ?? "";
+  let written = false;
+  function keep() {
+    written = true;
+    git.requests[branch] = { base, title, text, draft };
+  }
   const failed = (e: unknown) => { problem = e instanceof Error ? e.message : String(e); };
   const first = (node: HTMLElement) => node.focus();
   const name = $derived(r?.site?.kind === "gitlab" ? "merge request" : "pull request");
@@ -22,6 +30,8 @@
   git.ask<Ready>("/request").then((x) => {
     r = x;
     base = x.base;
+    const was = git.requests[branch];
+    if (was) { written = true; ({ title, text, draft } = was); if ([x.base, ...x.bases].includes(was.base)) base = was.base; return; }
     if (x.commits.length === 1) [title, text] = [x.commits[0].title, x.commits[0].text ?? ""];
     else {
       const words = (git.now?.branch ?? "").split("/").at(-1)!.replace(/[-_]+/g, " ");
@@ -35,9 +45,10 @@
     busy = "write";
     problem = "";
     const before = title + text;
+    if (written) keep();
     try {
       const s = await git.suggest(agent, `${r!.remote}/${base}`);
-      if (title + text === before) [title, text] = [s.title, s.text];
+      if (title + text === before) { [title, text] = [s.title, s.text]; keep(); }
     } catch (e) {
       failed(e);
     } finally {
@@ -49,13 +60,27 @@
     busy = "send";
     problem = "";
     try {
-      if (unpushed && !(await git.push())) return onclose(); // Source Control says what is missing
+      if (unpushed && !(await git.push())) return void (late = true);
+      late = false;
       const x = await git.act<{ made: boolean; url: string }>("ask", "/ask", { base, title, text, draft });
+      delete git.requests[branch];
       if (x.made) made = x.url;
       else {
         await shell?.openWeb(x.url);
         onclose();
       }
+    } catch (e) {
+      failed(e);
+    } finally {
+      busy = "";
+    }
+  }
+  async function pull() {
+    busy = "pull";
+    problem = "";
+    try {
+      if (!(await git.pull())) { onclose(); return onconflict(); }
+      late = false;
     } catch (e) {
       failed(e);
     } finally {
@@ -72,7 +97,7 @@
   {:else if !r.site}
     <p>weft can prepare requests for GitHub and GitLab, and this remote is somewhere else. Push the branch and open the request on its web page.</p>
   {:else}
-    <form onsubmit={send}>
+    <form onsubmit={send} oninput={keep} onchange={keep}>
       <p class="way"><code>{git.now?.branch}</code> into <select bind:value={base} aria-label="Into the branch">{#each [...new Set([r.base, ...r.bases])] as b (b)}<option>{b}</option>{/each}</select> of {r.site.repo}, {r.commits.length} {r.commits.length === 1 ? "commit" : "commits"}</p>
       <label for="pr-title">Title</label>
       <input id="pr-title" use:first bind:value={title} required maxlength="250" />
@@ -80,10 +105,11 @@
       <textarea id="pr-text" bind:value={text} rows="8"></textarea>
       {#if r.tool === "ready"}<label class="check"><input type="checkbox" bind:checked={draft} />Draft, not ready for review</label>
       {:else}<p>{r.site.kind === "gitlab" ? "GitLab" : r.tool === "out" ? "GitHub's tool gh is not signed in, so GitHub" : "GitHub's tool gh is not installed, so GitHub"} opens in your browser with this filled in. You send it there.</p>{/if}
+      {#if late}<div class="late" role="alert"><span>{git.now?.remote} has new commits. Get them first; your text stays here.</span><button type="button" disabled={!!busy} onclick={pull}>{busy === "pull" ? "Getting them" : "Get the new commits"}</button></div>{/if}
       {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
       <div class="end">
         <button type="button" disabled={!!busy || !r.commits.length} onclick={write}><i aria-hidden="true" class="codicon codicon-{busy === 'write' ? 'loading codicon-modifier-spin' : 'sparkle'}"></i>Let the agent write it</button>
-        <button class="go" disabled={!!busy || !title.trim()}>{busy === "send" ? "One moment" : `${unpushed ? "Push and " : ""}${r.tool === "ready" ? `${unpushed ? "create" : "Create"} ${name}` : `${unpushed ? "go on" : "Go on"} in the browser`}`}</button>
+        <button class="go" disabled={!!busy || late || !title.trim()}>{busy === "send" ? "One moment" : `${unpushed ? "Push and " : ""}${r.tool === "ready" ? `${unpushed ? "create" : "Create"} ${name}` : `${unpushed ? "go on" : "Go on"} in the browser`}`}</button>
       </div>
     </form>
   {/if}
@@ -92,6 +118,10 @@
 <style>
   p { margin: 0 0 12px; color: var(--ink-3); }
   .bad { color: #ff7b72; user-select: text; }
+  .late { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 8px 12px; border-radius: 2px; background: #1d2b3a; color: var(--ink-hi); }
+  .late span { flex: 1; }
+  .late button { min-height: 26px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .late button:hover:enabled { background: var(--blue-hover); }
   code { font: 12px var(--mono); color: var(--ink); }
   label { display: block; margin: 0 0 4px; }
   .check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }

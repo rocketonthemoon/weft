@@ -5,11 +5,13 @@
   import type { Change, Git } from "./git.svelte.ts";
   import { tabRow } from "./tabs.ts";
   import History from "./History.svelte";
+  import DiffLines from "./DiffLines.svelte";
+  import { conflicts, kept } from "./conflicts.ts";
+  import type { Change as Compared } from "./history.ts";
   import type { Editor } from "./editor.ts";
 
   let { height, edge, code, git, gone, note, onwrote, onerror, onnote }: {
     height: number; edge: Snippet; code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
-  let past = $state(false); // the versions of the file, instead of its text
 
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
@@ -117,6 +119,57 @@
     return out.map(([n, w]): [number, string] => [Math.max(1, Math.min(n, most)), w]);
   }
 
+  // Where git could not merge, the person chooses a side right there.
+  let left = $state(-1); // conflicts in the open file; -1 if it is none of those files
+  let stood = ""; // the file that was brought to its first conflict
+  $effect(() => {
+    void code.typed;
+    const e = editor;
+    const path = code.path;
+    const m = e?.getModel();
+    if (!e || !m || !t || t.no || kind !== "conflict") { left = -1; stood = ""; return; }
+    const doing = git.now?.doing;
+    const list = conflicts(m.getValue(), doing);
+    left = list.length;
+    let undo: (() => void)[] = [];
+    let over = false;
+    import("./editor.ts").then(({ above, replaceLines }) => {
+      if (over || e.getModel() !== m) return;
+      undo = list.map((c, i) => {
+        const row = document.createElement("div");
+        row.className = "weft-sides";
+        for (const [what, name] of [["mine", "Keep mine"], ["theirs", "Keep theirs"], ["both", "Keep both"]] as const) {
+          const b = document.createElement("button");
+          b.textContent = name;
+          b.setAttribute("aria-label", `${name}, line ${c.from}`);
+          b.onmousedown = (x) => x.stopPropagation(); // not a click into the text
+          b.onclick = () => { replaceLines(m, c.from, c.to, kept(c, what)); e.focus(); };
+          row.append(b);
+        }
+        return above(e, c.from, row, `weft-sides-${i}`);
+      });
+      const whole = (from: number, to: number, className: string) => ({ range: { startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 }, options: { isWholeLine: true, className } });
+      const colours = e.createDecorationsCollection(list.flatMap((c) => (["first", "second"] as const).filter((s) => c.parts[s][1] >= c.parts[s][0]).map((s) => whole(...c.parts[s], s === c.mine ? "weft-mine" : "weft-theirs"))));
+      undo.push(() => colours.clear());
+      if (list.length && stood !== path && !untrack(() => code.line)) e.revealLineInCenter(list[0].from);
+      stood = path;
+    }, onerror);
+    return () => { over = true; undo.forEach((f) => f()); };
+  });
+  async function solved() {
+    const f = git.now?.conflicts.find((c) => git.inside(c.path) === code.path);
+    if (f && (await code.save())) await git.stage([f]);
+  }
+
+  // The other text, before the person decides between the two.
+  let compared = $state.raw<{ path: string; is: Compared } | null>(null);
+  const differs = $derived(t?.state === "changed" && compared?.path === t.path ? compared.is : null);
+  async function compare() {
+    if (differs) return void (compared = null);
+    const path = code.path;
+    compared = { path, is: await code.compare(path) };
+  }
+
   const act = (what: Promise<unknown> | void) => { Promise.resolve(what).catch(onerror); };
 
 </script>
@@ -136,23 +189,28 @@
     <button class="icon" aria-label="Hide the code" title="Hide. Files stay open." onclick={() => (code.shown = false)}><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
   </div>
   {#if t}
-    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={past} title="Earlier versions of this file" onclick={() => (past = !past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
+    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
         <button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
     {:else if t.state === "changed"}
       <div class="ask" role="alert"><span>This file changed outside of this tab, and you changed it here too.</span>
-        <button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button onclick={() => act(code.load(t.path))}>Take the other one</button></div>
+        <button aria-pressed={!!differs} onclick={() => act(compare())}>{differs ? "Hide the difference" : "Compare"}</button><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="What you typed goes into the history of this file" onclick={() => act(code.take(t.path).then(() => onnote("The other text is here. What you typed is in the history of this file.", true)))}>Take the other one</button></div>
+      {#if differs}<div class="differs" role="region" aria-label="What is different"><p>Red is only in the file now, green is only in what you typed.</p>{#each differs.hunks as h, i (i)}<DiffLines hunk={h} numbers />{:else}<p>The text is the same.</p>{/each}</div>{/if}
     {:else if t.state === "gone"}
       <div class="ask" role="alert"><span>This file was deleted or moved. Its text is still here.</span>
         <button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => (t.dirty ? act(code.drop(t.path)) : code.close(t.path, true))}>Close</button></div>
+    {:else if left > 0}
+      <div class="ask" role="note"><span>{left === 1 ? "1 conflict" : `${left} conflicts`} left. Choose a side above each one, or write what is right.</span></div>
+    {:else if left === 0}
+      <div class="ask" role="note"><span>No conflict is left in this file.</span><button class="go" disabled={gone || !!git.doing} onclick={() => act(solved())}>{t.dirty ? "Save, it is solved" : "It is solved"}</button></div>
     {:else if t.mixed && t.dirty}
       <div class="ask" role="note"><span>This file has different kinds of line endings. Saving gives every line {t.mixed}, so git will show more lines as changed than you typed.</span></div>
     {/if}
-    {#if past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
+    {#if t.past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
     {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
-  <div class="editor" class:away={!!t?.no} class:out={past && !!t} bind:this={box}></div>
+  <div class="editor" class:away={!!t?.no} class:out={!!t?.past} bind:this={box}></div>
 </section>
 
 <style>
@@ -185,6 +243,14 @@
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }
   .out { display: none; }
+  .differs { max-height: 45%; flex: none; overflow: auto; border-bottom: 1px solid var(--line-2); }
+  .differs p { padding: 6px 16px; }
+  .editor :global(.weft-sides) { display: flex; gap: 2px; align-items: center; height: 24px; font: 12px var(--sans, inherit); white-space: nowrap; }
+  .editor :global(.weft-sides button) { height: 20px; padding: 0 8px; border: 0; border-radius: 2px; background: none; color: #4daafc; font: inherit; cursor: pointer; }
+  .editor :global(.weft-sides button:hover) { background: rgb(90 93 94 / 45%); color: var(--ink-hi); }
+  .editor :global(.weft-sides button:focus-visible) { outline: 1px solid var(--focus); }
+  .editor :global(.weft-mine) { background: rgb(64 200 174 / 18%); }
+  .editor :global(.weft-theirs) { background: rgb(64 166 255 / 18%); }
   .past { display: flex; align-items: center; gap: 4px; }
   .past i { font-size: 14px; }
   .past[aria-pressed="true"] { background: rgb(90 93 94 / 45%); color: var(--ink-hi); }

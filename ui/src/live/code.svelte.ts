@@ -2,9 +2,10 @@
 import { call } from "./api.ts";
 import type { KeptTab } from "./drafts.svelte.ts";
 import type { Model, ViewState } from "./editor.ts";
+import type { Change } from "./history.ts";
 
 export interface TextFile { path: string; text: string; rev: string; no?: string }
-export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean; rev: string; mixed: "" | "CRLF" | "LF" }
+export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean; rev: string; mixed: "" | "CRLF" | "LF"; past?: boolean /* its versions show, instead of its text */ }
 interface Held { model: Model; rev: string; saved: number; view: ViewState }
 
 /** The line ending that every line gets on saving, if the file has several kinds now. */
@@ -44,7 +45,10 @@ export class Code {
     if (!name) return;
     this.path = name;
     this.shown = true;
-    if (line) this.line = { path: name, line };
+    if (line) {
+      this.line = { path: name, line };
+      this.tab!.past = false;
+    }
   }
 
   /** Makes a tab for a file, if there is none. It returns "" if another project was opened meanwhile. */
@@ -152,6 +156,38 @@ export class Code {
     h.saved = h.model.getAlternativeVersionId();
     t.state = "";
     this.#mark(path);
+  }
+
+  /** The person gives up what they typed. It goes into the history first. */
+  async take(path: string) {
+    const h = this.#held.get(path);
+    if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
+    await this.load(path);
+  }
+
+  /** What is different between the file and what the person typed. */
+  compare = (path: string) => this.#post<Change>("file/compare", { path, text: this.#held.get(path)?.model.getValue(undefined, true) ?? "" });
+
+  /** Renames a file or folder. Open files go along, with what is not saved in them. */
+  async move(from: string, to: string) {
+    const r = await this.#post<{ op: number; files: number }>("file/move", { from, to });
+    await this.moved(from, to);
+    return r;
+  }
+  async moved(from: string, to: string) {
+    const [was, shown] = [this.path, this.shown];
+    const now = (p: string) => (p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
+    const list = this.kept.filter((t) => now(t.path) !== t.path && this.#held.has(t.path));
+    for (const t of list) this.close(t.path, true);
+    await this.restore(list.map((t) => ({ ...t, path: now(t.path) })), "", shown);
+    if (this.tabs.some((t) => t.path === now(was))) this.path = now(was);
+    this.shown = shown && !!this.tabs.length;
+  }
+  /** Deletes a file or folder. A file with text that is not saved stays open. */
+  async remove(path: string) {
+    const r = await this.#post<{ op: number; files: number }>("file/remove", { path });
+    for (const t of [...this.tabs]) if (t.path === path || t.path.startsWith(`${path}/`)) { if (t.dirty) t.state = "gone"; else this.close(t.path, true); }
+    return r;
   }
 
   /** Looks whether open files changed elsewhere: by an agent, git or another editor. */

@@ -77,12 +77,16 @@ test("in a narrow window the page has the room", async () => {
 test("the page fits again when the window changes, until the person moves it", async () => {
   const wide = async () => (await win.locator("iframe").boundingBox()).width;
   await button("Bottom pane").click(); // so that it is the height that counts
+  const height = (h) => weft.evaluate(({ BrowserWindow }, h) => { BrowserWindow.getAllWindows()[0].setSize(1100, h); }, h);
+  await height(700);
+  await win.waitForFunction(() => innerWidth <= 1100);
+  const low = await win.evaluate(() => innerHeight);
   let was = 0;
   await until(async () => { const now = await wide(); const same = now === was; was = now; return same; }, "the page holds still");
-  await weft.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(940, 760); });
-  await win.waitForFunction(() => innerHeight > 660).catch(() => {}); // a small screen has no more
-  if (await win.evaluate(() => innerHeight > 660)) await until(async () => (await wide()) > was + 20, "the page is larger");
-  await weft.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(940, 620); });
+  await height(840);
+  const more = await win.waitForFunction((low) => innerHeight > low + 50, low, { timeout: 2000 }).catch(() => null); // a small screen has no more
+  if (more) await until(async () => (await wide()) > was + 20, "the page is larger");
+  await height(700);
   await until(async () => Math.abs((await wide()) - was) < 20, "and smaller again");
   await button("Bottom pane").click();
 });
@@ -127,7 +131,7 @@ test("one bar at a time, and the canvas and the code keep their room", async () 
   await win.getByLabel("Search in files and pages").fill("ferry");
   await button("Replace").click();
   await win.getByLabel("Replace with").fill("boat");
-  await button("Replace all").click();
+  await win.getByRole("button", { name: /^Replace \d+ in/ }).click();
   const why = win.getByText(/Save two-with-a-long-name.txt first/);
   await why.waitFor();
   // The folder goes away: that is worse, so it is in front, and the other one is a click away.

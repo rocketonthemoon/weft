@@ -1,9 +1,9 @@
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
 
-  let { code, kinds, project, fresh, onopen, onwrote, onerror }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; onwrote: () => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
+  let { code, kinds, project, fresh, onopen, ongoto, onwrote, onerror, onnote }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; ongoto: () => void; onnote: (s: string, brief?: boolean) => void; onwrote: () => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
   interface Item { name: string; dir?: boolean; ignored?: boolean }
   const known = new SvelteMap<string, Item[]>();
   const open = new SvelteMap<string, boolean>([["", true]]);
@@ -22,9 +22,9 @@
   // What was deleted here and can come back.
   let gone = $state.raw<{ path: string; sum: string }[]>([]);
   let all = $state(false);
-  const again = () => {
-    for (const [d, is] of open) if (is) read(d);
+  const again = async () => {
     code.past<{ path: string; sum: string }[]>("history/gone", {}).then((l) => (gone = l), () => {});
+    await Promise.all([...open].filter(([, is]) => is).map(([d]) => read(d)));
   };
   async function bring(f: { path: string; sum: string }) {
     try {
@@ -37,7 +37,7 @@
   }
   $effect(() => {
     void fresh;
-    untrack(again);
+    untrack(() => { again(); });
   });
 
   // The file in front is shown in its folder.
@@ -85,8 +85,94 @@
     else if (e.key === "ArrowRight" && item.dir) { if (open.get(path)) go(i + 1); else use(path, item); }
     else if (e.key === "ArrowLeft") { if (item.dir && open.get(path)) use(path, item); else go(rows.findIndex((r) => r.path === path.slice(0, path.lastIndexOf("/")))); }
     else if (e.key === "Enter" || e.key === " ") use(path, item);
+    else if (e.key === "F2") rename(path);
+    else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) remove(path);
+    else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(); choices(path, b.left + 24, b.bottom); }
     else return;
     e.preventDefault();
+  }
+
+  // What can be done with a file, by its menu or the keys.
+  let menu = $state<{ path: string; x: number; y: number } | null>(null);
+  let naming = $state(""); // the one that gets another name
+  let name = $state("");
+  let last = $state<{ says: string; op: number; back?: [string, string] } | null>(null); // it can be taken back
+  const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const folder = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
+  const row = (path: string) => document.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`);
+  const choices = (path: string, x: number, y: number) => { menu = { path, x: Math.min(x, innerWidth - 180), y: Math.min(y, innerHeight - 130) }; };
+  const what = $derived([
+    ["New File…", "", () => (making = rows.find((r) => r.path === menu!.path)?.item.dir ? `${menu!.path}/` : folder(menu!.path))],
+    ...(menu?.path ? [
+      ["Rename…", "F2", () => rename(menu!.path)],
+      ["Delete", "Del", () => remove(menu!.path)],
+      ["Copy Path", "", () => navigator.clipboard.writeText(menu!.path).catch(onerror)],
+    ] : []),
+  ] as [string, string, () => unknown][]);
+  function pick(fn: () => unknown) {
+    fn();
+    menu = null;
+  }
+  function menuKey(e: KeyboardEvent) {
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button")];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape" || e.key === "Tab") { const p = menu!.path; menu = null; row(p)?.focus(); }
+    else if (e.key === "ArrowDown") all[(at + 1) % all.length].focus();
+    else if (e.key === "ArrowUp") all[(at - 1 + all.length) % all.length].focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const firstOf = (node: HTMLElement) => node.querySelector<HTMLElement>("button")?.focus();
+  function rename(path: string) {
+    naming = path;
+    name = base(path);
+  }
+  /** Chooses the name without its ending. */
+  function chosen(node: HTMLInputElement) {
+    node.focus();
+    const dot = name.lastIndexOf(".");
+    tick().then(() => node.setSelectionRange(0, dot > 0 ? dot : name.length)); // once the name is in it
+  }
+  async function named() {
+    const from = naming;
+    const to = folder(from) + name.trim();
+    naming = "";
+    if (!from || !name.trim() || to === from) return;
+    try {
+      const r = await code.move(from, to);
+      if (open.get(from)) open.set(to, true);
+      last = r.op ? { says: `${base(from)} is now ${name.trim()}.`, op: r.op, back: [to, from] } : null;
+      onwrote();
+      await Promise.all([again(), read(folder(to).slice(0, -1))]);
+      await tick();
+      row(to)?.focus();
+    } catch (e) {
+      onerror(e);
+    }
+  }
+  async function remove(path: string) {
+    try {
+      const r = await code.remove(path);
+      last = r.op ? { says: `${base(path)} is deleted${r.files > 1 ? `, with ${r.files} files` : ""}.`, op: r.op } : null;
+      onwrote();
+      again();
+    } catch (e) {
+      onerror(e);
+    }
+  }
+  async function undo() {
+    const l = last!;
+    last = null;
+    try {
+      const { left } = await code.past<{ left: string[] }>("history/undo", { id: l.op });
+      if (l.back) await code.moved(...l.back);
+      if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`);
+      onwrote();
+      again();
+    } catch (e) {
+      onerror(e);
+    }
   }
 
   async function make() {
@@ -102,25 +188,39 @@
   }
 </script>
 
-<svelte:window onfocus={again} />
+<svelte:window onfocus={() => { again(); }} />
 
 <div class="top"><h2 title={project}>{project}</h2>
+  <button class="icon" aria-label="Go to a file" title="Go to a file (Ctrl+P)" onclick={ongoto}><i aria-hidden="true" class="codicon codicon-go-to-file"></i></button>
   <button class="icon" aria-label="New file" title="New file" onclick={() => (making = code.path.includes("/") ? code.path.slice(0, code.path.lastIndexOf("/") + 1) : "")}><i aria-hidden="true" class="codicon codicon-new-file"></i></button>
-  <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={again}><i aria-hidden="true" class="codicon codicon-refresh"></i></button></div>
+  <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={() => { again(); }}><i aria-hidden="true" class="codicon codicon-refresh"></i></button></div>
 {#if making !== null}
   <!-- svelte-ignore a11y_autofocus -->
   <input aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" autofocus spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => (making = null)} />
 {/if}
-<div role="tree" aria-label="Files">
+{#if last}<div class="note" role="status"><span>{last.says}</span><button onclick={undo}>Undo</button></div>{/if}
+<!-- svelte-ignore a11y_interactive_supports_focus -->
+<div role="tree" aria-label="Files" oncontextmenu={(e) => { e.preventDefault(); choices("", e.clientX, e.clientY); }}>
   {#each rows as r, i (r.path)}
+    {#if naming === r.path}
+      <input style:margin-left="{8 + r.depth * 12}px" style:width="calc(100% - {16 + r.depth * 12}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => row(r.path)?.focus()); } e.stopPropagation(); }} onblur={() => (naming = "")} />
+    {:else}
     <div class="row" class:on={r.path === code.path} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === code.path} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} data-file={r.path} tabindex={r.path === code.path || (!i && !rows.some((x) => x.path === code.path)) ? 0 : -1}
-      style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)}>
+      style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
       {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-file{/\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(r.item.name) ? '-media' : /\.(md|txt)$/i.test(r.item.name) ? '' : '-code'} leaf"></i>{/if}
       <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
     </div>
+    {/if}
   {/each}
 </div>
 {#if known.get("")?.length === 0}<p>This folder is empty. Make a file with the button above, or ask your agent.</p>{/if}
+{#if menu}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="behind" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+  <div class="menu" role="menu" tabindex="-1" aria-label={menu.path || project} style:left="{menu.x}px" style:top="{menu.y}px" use:firstOf onkeydown={menuKey}>
+    {#each what as [label, keys, fn] (label)}<button role="menuitem" onclick={() => pick(fn)}><span>{label}</span><small>{keys}</small></button>{/each}
+  </div>
+{/if}
 {#if gone.length}
   <h3>Deleted in weft</h3>
   {#each gone.slice(0, all ? 200 : 5) as f (f.path)}<div class="row was" title={f.path}><i aria-hidden="true" class="codicon codicon-trash leaf"></i><span>{f.path}</span><button onclick={() => bring(f)} aria-label="Bring {f.path} back">Bring back</button></div>{/each}
@@ -133,6 +233,16 @@
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   input { width: calc(100% - 16px); height: 24px; margin: 0 8px 4px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .behind { position: fixed; inset: 0; z-index: 60; }
+  .menu { position: fixed; z-index: 61; width: 172px; padding: 4px; background: #1f1f1f; border: 1px solid #454545; border-radius: 5px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
+  .menu button { display: flex; align-items: center; width: 100%; height: 24px; padding: 0 10px; border-radius: 3px; text-align: left; }
+  .menu button:is(:hover, :focus) { background: #04395e; color: var(--ink-hi); outline: 0; }
+  .menu span { flex: 1; }
+  .menu small { color: var(--ink-3); }
+  .note { display: flex; gap: 8px; margin: 0 8px 6px; padding: 6px 8px; border-radius: 2px; background: #1d2b3a; color: var(--ink-hi); }
+  .note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .note button { flex: none; color: #4daafc; }
+  .note button:hover { text-decoration: underline; }
   h3 { margin: 12px 0 0; padding: 8px 20px 4px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; }
   .row.was { height: 26px; padding-left: 20px; cursor: default; }
   .was span { flex: 1; color: var(--ink-3); text-decoration: line-through; }

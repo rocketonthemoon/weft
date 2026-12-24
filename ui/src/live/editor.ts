@@ -30,6 +30,27 @@ export const makeEditor = (el: HTMLElement) => monaco.editor.create(el, {
   wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
 });
 
+/** Puts other lines in the place of some, as one step that can be undone. */
+export function replaceLines(m: Model, from: number, to: number, lines: string[]) {
+  const last = to >= m.getLineCount();
+  const range = last ? new monaco.Range(from, 1, to, m.getLineMaxColumn(to)) : new monaco.Range(from, 1, to + 1, 1);
+  m.pushStackElement();
+  m.pushEditOperations([], [{ range, text: lines.map((l) => l + m.getEOL()).join("").slice(0, last ? -m.getEOL().length || undefined : undefined) }], () => null);
+  m.pushStackElement();
+}
+
+/** Puts a row of buttons above a line, in a place of its own. Returns how to take it away. */
+export function above(e: Editor, line: number, node: HTMLElement, id: string) {
+  let zone = "";
+  e.changeViewZones((z) => { zone = z.addZone({ afterLineNumber: line - 1, heightInPx: 26, domNode: document.createElement("div") }); });
+  const widget = { getId: () => id, getDomNode: () => node, getPosition: () => ({ position: { lineNumber: line, column: 1 }, preference: [monaco.editor.ContentWidgetPositionPreference.ABOVE] }) };
+  e.addContentWidget(widget);
+  return () => {
+    e.changeViewZones((z) => z.removeZone(zone));
+    e.removeContentWidget(widget);
+  };
+}
+
 /** Puts another text into a model as one step that can be undone. Only what differs changes, so the cursor stays. */
 export function replace(m: Model, text: string) {
   const old = m.getValue();

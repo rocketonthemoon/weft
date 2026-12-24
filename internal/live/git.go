@@ -25,8 +25,22 @@ type git struct {
 	mu     sync.Mutex // held while something changes, not while weft only looks
 	branch string     // last seen; guarded by Server.mu
 	seen   bool
-	thrown int64        // the last discard in the history
-	gone   atomic.Int32 // how many files that was; 0 if it can't come back any more
+	thrown []discarded  // since the last commit; the last one comes back first
+	gone   atomic.Int32 // how many files that was; 0 if there is none
+}
+
+type discarded struct {
+	op    int64 // in the history
+	files int
+}
+
+// keep leaves the first n, and tells the window how much can come back now.
+func (g *git) keep(n int) {
+	g.thrown = g.thrown[:n]
+	g.gone.Store(0)
+	if n > 0 {
+		g.gone.Store(int32(g.thrown[n-1].files))
+	}
 }
 
 // gitState is what the window shows of git.
@@ -234,13 +248,15 @@ func (s *Server) gitRoutes() {
 		return none{}, some(in.Files, func() error { return s.discard(ctx, ss, r, in.Files, "") })
 	})
 	inGit(s, "/discard/undo", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
-		if ss.git.thrown == 0 {
+		n := len(ss.git.thrown)
+		if n == 0 {
 			return nil, httpError{http.StatusConflict, "There is nothing to bring back."}
 		}
-		left, err := ss.book.Undo(ctx, ss.git.thrown)
-		if err == nil {
-			ss.git.thrown = 0
-			ss.git.gone.Store(0)
+		left, err := ss.book.Undo(ctx, ss.git.thrown[n-1].op)
+		if errors.Is(err, history.ErrGone) {
+			ss.git.keep(0) // the history was cleared
+		} else if err == nil {
+			ss.git.keep(n - 1)
 		}
 		for i := range left {
 			left[i] = history.To(r.Prefix, left[i])
@@ -645,7 +661,7 @@ func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, messag
 			err = errors.Join(err, r.Unstage(ctx, all))
 		}
 	} else {
-		ss.git.gone.Store(0)
+		ss.git.keep(0)
 	}
 	return errors.Join(err, wentWell(code, "The commit did not go through. The terminal shows why."))
 }
@@ -716,14 +732,15 @@ func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files
 		}
 		list = append(list, e)
 	}
-	ss.git.thrown, err = ss.book.Do(ctx, "discard", who, list, func() error {
+	op, err := ss.book.Do(ctx, "discard", who, list, func() error {
 		if len(known) == 0 {
 			return nil
 		}
 		return r.Restore(ctx, known)
 	})
-	if err == nil {
-		ss.git.gone.Store(int32(len(list)))
+	if err == nil && len(list) > 0 {
+		ss.git.thrown = append(ss.git.thrown, discarded{op, len(list)})
+		ss.git.keep(len(ss.git.thrown))
 	}
 	return err
 }

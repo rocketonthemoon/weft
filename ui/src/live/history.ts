@@ -17,7 +17,7 @@ export function cutOff(c: Cut) {
 }
 
 const did: Record<string, string> = {
-  save: "Saved", design: "Changed in Design", replace: "Replaced in Search", discard: "Changes discarded", picture: "New picture",
+  save: "Saved", design: "Changed in Design", replace: "Replaced in Search", discard: "Changes discarded", picture: "New picture", rename: "Renamed", delete: "Deleted",
   undo: "Taken back", back: "Earlier version", found: "Before that", draft: "Closed, not saved",
 };
 

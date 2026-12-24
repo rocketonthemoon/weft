@@ -109,6 +109,7 @@ func New(cfg Config) (*Server, error) {
 	s.webRoutes()
 	s.sourceRoutes()
 	s.fileRoutes()
+	s.moveRoutes()
 	s.gitRoutes()
 	s.exportRoutes()
 	s.searchRoutes()

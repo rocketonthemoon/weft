@@ -113,19 +113,23 @@ test("replacing: one, all, and back", async () => {
   await win.getByTitle("app.js, line 1").first().click();
   await win.locator(".view-lines").click();
   await win.keyboard.type("x");
-  await button("Replace all").click();
+  await button("Replace 6 in 2 files").click();
   await win.getByText("Save app.js first.").waitFor();
   assert.equal(read("index.html"), html);
   await win.locator(".view-lines").click();
   await win.keyboard.press("ControlOrMeta+z");
   await until(async () => !(await win.getByText("Not saved", { exact: true }).count()), "nothing is typed");
-  await button("Replace all").click();
+  await button("Replace 6 in 2 files").click();
   await says("Replaced 6 in 2 files.");
   assert.equal(read("index.html"), html.replace(/ferry/gi, "boat"));
   await until(async () => (await page()).evaluate(() => document.querySelector("p").textContent === "boat or fast boat"), "the page shows it");
   await win.locator(".view-line", { hasText: "boatPrice" }).waitFor(); // and the open file
   await button("Undo").click();
   await until(() => read("index.html") === html && read("app.js") === js, "all is as before");
+  // Nothing to put in their place: it is said that they go away.
+  await win.getByLabel("Replace with").fill("");
+  await button("Delete 6 in 2 files").waitFor();
+  assert.ok((await win.locator(".results del").count()) >= 6);
 });
 
 test("the pictures of the project, where they are used, and another one in their place", async () => {

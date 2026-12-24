@@ -26,6 +26,7 @@
   import BranchPicker from "./BranchPicker.svelte";
   import DiffPanel from "./DiffPanel.svelte";
   import ExportForm from "./ExportForm.svelte";
+  import GoToFile from "./GoToFile.svelte";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
   import Images from "./Images.svelte";
@@ -557,6 +558,7 @@
     core.shell?.onMark(() => { openSide("agent"); marking = !marking; });
     core.shell?.onMenu((what) => {
       if (what === "open") chooseFolder().catch(fail);
+      else if (what === "goto") goTo();
       else if (what === "home") goHome().catch(fail);
       else if (what === "ending") { keepCanvas(); drafts.now(); }
       else if (what === "save" || what === "save-all") save(what === "save-all");
@@ -650,7 +652,7 @@
       follow = false;
       git.clear();
       shownDiff = null;
-      picking = asking = editing = false;
+      picking = asking = editing = going = false;
       drafts.end();
       code.clear();
       draft = blank();
@@ -1277,12 +1279,16 @@
     view.addEventListener("lostpointercapture", stop, { once: true });
   }
 
+  let going = $state(false); // to a file
+  const goTo = () => { if (project && !home) { picking = false; going = true; } };
+
   /** Save and close, wherever the focus is. In a terminal the keys belong to what runs there. */
   function fileKeys(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement).closest(".term, dialog")) return;
     const k = e.key.toLowerCase();
     if (k === "s") save(e.shiftKey);
     else if (k === "w" && !e.shiftKey) closeFile();
+    else if (k === "p" && !e.shiftKey) goTo();
     else return;
     e.preventDefault(); // so that the menu does not do it once more
     e.stopPropagation();
@@ -1368,7 +1374,7 @@
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onwrote={wrote} onerror={fail} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "search" && project}
       {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
@@ -1530,7 +1536,7 @@
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
     {#if exporting && !settings && project}<ExportForm project={project.name} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
-    {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} />{/if}
+    {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
     {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the changes", () => (shownDiff = null))}{/snippet}</DiffPanel>
     {:else if code.shown && !reviewing}<CodePanel {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
     {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
@@ -1560,6 +1566,7 @@
   <div class="edge" style:left="{46 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => (sizes.leftShut = shut)} ondone={keepLayout} /></div>
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 2 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
+  {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => { settings = false; openFile(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
     {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</button>

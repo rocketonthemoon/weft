@@ -32,7 +32,7 @@
 {#snippet head(key: string, icon: string, name: string, more: string, count: number, f?: Found)}
   <div class="row head">
     <button class="open" aria-expanded={!closed.has(key)} title={f?.path ?? name} onclick={() => toggle(key)}><i aria-hidden="true" class="codicon codicon-chevron-{closed.has(key) ? 'right' : 'down'}"></i><i aria-hidden="true" class="codicon codicon-{icon} kind"></i><span class="name">{name}</span>{" "}<small>{more}</small></button>
-    {#if f && search.replacing}<button class="icon" aria-label="Replace all in {f.path}" title="Replace all in this file" disabled={!current} onclick={() => act(search.replace([f]))}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button>{/if}
+    {#if f && search.replacing}<button class="icon" aria-label="Replace all in {f.path}" title="{search.with ? 'Replace' : 'Delete'} all in this file" disabled={!current} onclick={() => act(search.replace([f]))}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button>{/if}
     <span class="n">{count}</span>
   </div>
 {/snippet}
@@ -46,7 +46,8 @@
         {#each ways as [way, icon, what] (way)}<button class="icon" class:active={search.query[way]} aria-label={what} title={what} aria-pressed={search.query[way]} onclick={() => (search.query[way] = !search.query[way])}><i aria-hidden="true" class="codicon codicon-{icon}"></i></button>{/each}</div>
       {#if search.replacing}
         <div class="field"><input bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
-          <button class="icon" aria-label="Replace all" title={search.more ? "There are too many. Search for something more exact." : search.query.word || search.query.regex ? "Replace all" : "Replace all in the files"} disabled={!current || search.more || !search.files.length} onclick={() => act(search.replace(search.files))}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button></div>
+</div>
+        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => act(search.replace(search.files))}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
       {/if}
     </div>
   </div>
@@ -62,8 +63,8 @@
   {#each search.files as f (f.path)}
     {@render head(f.path, "file-code", base(f.path), dir(f.path), f.count, f)}
     {#if !closed.has(f.path)}{#each f.hits as h (h.n)}
-      <div class="row"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing && search.with !== "")}</button>
-        {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="Replace this one" disabled={!current} onclick={() => act(search.replace([f], h.n))}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>
+      <div class="row"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing)}</button>
+        {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="{search.with ? 'Replace' : 'Delete'} this one" disabled={!current} onclick={() => act(search.replace([f], h.n))}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>
     {/each}{/if}
   {/each}
 </div>
@@ -82,6 +83,8 @@
   .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
   .icon.active { background: rgb(36 137 219 / 32%); box-shadow: inset 0 0 0 1px #2488db; color: var(--ink-hi); }
   button:disabled { opacity: 0.4; cursor: default; }
+  .all { min-height: 26px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .all:hover:enabled { background: var(--blue-hover); }
   .note { display: flex; gap: 8px; margin-left: 18px; padding: 6px 8px; border-radius: 2px; background: #1d2b3a; color: var(--ink-hi); }
   .note span { flex: 1; }
   .link { color: #4daafc; }

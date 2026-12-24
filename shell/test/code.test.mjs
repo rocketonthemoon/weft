@@ -1,7 +1,7 @@
 // Files, code tabs, and what happens when a file changes elsewhere, in the whole window.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -92,9 +92,20 @@ test("no text is lost when a file changes elsewhere while you type", async () =>
   await win.getByText("This file changed outside of this tab").waitFor();
   assert.equal(read("notes.txt"), "one\ntheirs\n");
   await shows("mine");
+  await win.getByRole("button", { name: "Compare" }).click();
+  const differs = win.getByRole("region", { name: "What is different" });
+  await differs.locator(".del", { hasText: "theirs" }).waitFor();
+  await differs.locator(".add", { hasText: "mine" }).waitFor();
   await shoot("changed");
   await win.getByRole("button", { name: "Take the other one" }).click();
   await shows("theirs");
+  await win.getByRole("button", { name: "History", exact: true }).click();
+  await win.getByRole("option", { name: /Closed, not saved|not saved/ }).first().waitFor(); // what was typed
+  // The versions show for this file only.
+  await win.locator(".tab", { hasText: "index.html" }).locator(".name").click();
+  await shows("Split to Brac");
+  await win.locator(".tab", { hasText: "notes.txt" }).locator(".name").click();
+  await win.getByRole("button", { name: "History", exact: true }).click();
   // What was typed can be brought back.
   await win.locator(".view-lines").click();
   await win.keyboard.press("ControlOrMeta+z");
@@ -129,6 +140,46 @@ test("a new file, by its folder and name", async () => {
   await win.keyboard.press("Enter");
   await file("a.css").waitFor();
   await until(() => read("web/new/a.css") === "", "it exists");
+});
+
+test("a file is found by its name", async () => {
+  await file("a.css").focus();
+  await win.keyboard.press("ControlOrMeta+p");
+  await win.getByLabel("Name of the file").fill("row");
+  await win.getByRole("option", { name: /Row.jsx/ }).waitFor();
+  await shoot("goto");
+  await win.keyboard.press("Enter");
+  await shows("export function Row");
+});
+
+test("files are renamed and deleted, with what is typed in them, and come back", async () => {
+  await type("// typed");
+  await file("Row.jsx").click({ button: "right" });
+  await win.getByRole("menuitem", { name: "Copy Path" }).waitFor();
+  await shoot("file-menu");
+  await win.getByRole("menuitem", { name: /^Rename/ }).click();
+  const name = win.getByLabel("New name of Row.jsx");
+  assert.equal(await name.evaluate((i) => i.value.slice(i.selectionStart, i.selectionEnd)), "Row");
+  await name.fill("Line.jsx");
+  await name.press("Enter");
+  await file("Line.jsx").waitFor();
+  await until(() => read("web/parts/Line.jsx").startsWith("export function Row") && !existsSync(full("web/parts/Row.jsx")), "it has another name");
+  await shows("// typed");
+  await win.getByText("Not saved", { exact: true }).waitFor();
+  await win.getByText("Row.jsx is now Line.jsx.").waitFor();
+  await win.getByRole("button", { name: "Undo", exact: true }).click();
+  await until(() => existsSync(full("web/parts/Row.jsx")) && !existsSync(full("web/parts/Line.jsx")), "the old name");
+  await shows("// typed");
+  // A whole folder, with the keys.
+  await file("web").focus();
+  await win.keyboard.press("Delete");
+  await until(() => !existsSync(full("web")), "the folder is deleted");
+  await win.getByText("web is deleted, with 2 files.").waitFor();
+  await win.getByText("This file was deleted or moved").waitFor(); // what was typed there is still here
+  await win.getByRole("button", { name: "Undo", exact: true }).click();
+  await until(() => read("web/parts/Row.jsx").startsWith("export function Row") && existsSync(full("web/new/a.css")), "it is back");
+  await win.getByRole("button", { name: /^Close Row.jsx/ }).click();
+  await win.getByRole("button", { name: "Don't save" }).click();
 });
 
 test("following the agent opens what it changes", async () => {

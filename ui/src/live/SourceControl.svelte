@@ -195,8 +195,8 @@
   .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file small { flex: 1 2 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
   .hint { margin: 6px 0 0; padding: 0; color: var(--ink-3); }
-  .solve { display: flex; align-items: center; gap: 12px; height: 24px; padding: 0 12px 0 40px; font-size: 12px; }
-  .solve span { flex: 1; color: var(--ink-3); }
+  .solve { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 12px 0 40px; white-space: nowrap; font-size: 12px; }
+  .solve span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
   .text { color: #4daafc; }
   .text:hover { text-decoration: underline; }
   .do { display: flex; width: 0; overflow: hidden; }

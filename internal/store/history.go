@@ -124,7 +124,8 @@ func (s *Store) GoneFiles(ctx context.Context, project int64, most int) ([]OpFil
 			SELECT f.path AS path, max(o.id) AS id FROM history_ops o JOIN history_files f ON f.op_id = o.id
 			WHERE o.project_id = ? AND o.open = 0 GROUP BY f.path
 		) last ON last.path = f.path AND last.id = f.op_id
-		WHERE f.after = '' ORDER BY f.op_id DESC, f.path LIMIT ?`, project, most)
+		JOIN history_ops o ON o.id = f.op_id
+		WHERE f.after = '' AND o.what != 'rename' ORDER BY f.op_id DESC, f.path LIMIT ?`, project, most)
 	if err != nil {
 		return nil, err
 	}
