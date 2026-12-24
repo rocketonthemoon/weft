@@ -12,6 +12,7 @@ export default defineConfig({
   build: {
     outDir: path.join(here, "..", "public"),
     emptyOutDir: true,
+    license: { fileName: "licenses.md" }, // of the packages in the interface; it goes into the installers
     cssMinify: false, // leave the CSS as written
     rolldownOptions: {
       input: { live: path.join(here, "live.html") },

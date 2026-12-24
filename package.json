@@ -16,8 +16,6 @@
     "lint": "eslint .",
     "typecheck": "tsc -p . && tsc -p test && npm run typecheck:ui",
     "typecheck:ui": "svelte-check --tsconfig ui/tsconfig.json --threshold error --output human",
-    "gen:css-properties": "go run ./cmd/gen-css-properties",
-    "fuzz:undo": "go run ./cmd/fuzz-undo",
     "test": "node --test test/*.test.ts"
   },
   "engines": {

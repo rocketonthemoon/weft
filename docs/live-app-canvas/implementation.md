@@ -4,7 +4,7 @@ How we build what [plan.md](plan.md) describes. Branch: `experiment/live-app-can
 
 Rules for the whole experiment:
 
-- `main` is not touched. The current weft keeps working on this branch until step 6.
+- `main` is not touched.
 - Each task is one commit or a few, with its tests. `go vet`, `go test -race`, lint, typecheck, build and the
   browser tests stay green after every task.
 - Each step ends with a demo and a decision to go on, change or stop.
@@ -14,7 +14,7 @@ Rules for the whole experiment:
 
 ```
 shell/            Electron: window, menus, frame rules, page helper, starts and stops the core
-cmd/weft          the Go core, as today, with a new -live mode
+cmd/weft-core     the Go core
 internal/live     HTTP and WebSocket routes for live projects
 internal/runplan  what to run, where it was found, what was approved, and the pages of the app
 internal/term     terminals and processes
@@ -414,18 +414,16 @@ error. They can be switched off in Settings.
 
 **State of the installers** (done, but not signed): `shell/electron-builder.yml`, `shell/dist.mjs`. CI makes the installer on all three systems,
 installs it on Linux and Windows, and opens a project with the finished program. The keys for signing are the owner's to get (`shell/README.md`).
-Until then weft only says that there is a newer version. The old `release.yml` still packages the old app on a version tag; that changes in step 6.
+Until then weft only says that there is a newer version. A version tag puts the installers on a draft release.
 
 ### Step 6. Clean up
 
-1. Remove in this order, one commit each: Vector Store, Design System, the MCP server and
-   `cmd/weft-stdio`, the old editor, the browser and Docker versions (server mode of `cmd/weft`, Docker files, their
-   CI job and docs; the security scan in that job is kept and pointed at the desktop app), the Wails
-   shell and `desktop/`. `cmd/weft` stays only as the core that the desktop app starts.
-2. New README, new release workflow for Electron, licences and credits.
-3. Decide about merging into `main`.
+**State** (1 and 2 done, after a clear yes to each part):
 
-Step 6 deletes working features. It starts only after a clear yes, with the list confirmed line by line.
+1. Removed, from the outside in so that every commit builds: the Wails app; the MCP relay and the plugin; the old editor and its tests; and the
+   server with the browser and Docker versions, MCP, the Vector Store and the Design System.
+2. New: README, CONTRIBUTING, `release.yml` for the Electron app, the licences of what is in the installers, and a security scan of the finished program.
+3. Open: merging into `main`. The owner decides.
 
 ## 5. Tests and CI
 
@@ -435,7 +433,6 @@ Step 6 deletes working features. It starts only after a clear yes, with the list
 - **Security:** the hostile page runs in every CI run.
 - **Speed:** a budget for start-up, pan with ten pages, and memory, measured in 1.4 and checked each step.
 
-CI today has no Electron job. It is added in 1.2. The Wails jobs stay until step 6.
 
 ## 6. Order and dependencies
 

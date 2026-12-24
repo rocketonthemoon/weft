@@ -1,6 +1,6 @@
 # Live app canvas: plan
 
-Status: design and plan only. Nothing here is built yet. How to build it: [implementation.md](implementation.md). How it looks: [design](design). All work happens on the branch
+Status: built. What is still open is at the end of the implementation plan. How to build it: [implementation.md](implementation.md). How it looks: [design](design). All work happens on the branch
 `experiment/live-app-canvas`; `main` is not touched until the experiment is approved.
 
 ## The idea
@@ -14,7 +14,7 @@ change, and git keeps track. There are no separate design files.
 - weft works on the project's own files. The agent talks to weft over ACP. No MCP.
 - No preview mode and no tool modes. Click uses the app, the tag on an element edits it, a drag asks.
 - The terminal opens at the bottom, chat is on the right.
-- The Vector Store and the Design System go away, last.
+- The Vector Store and the Design System are gone.
 - The look is VS Code's design language: title bar with a command centre, activity bar, side bar, editor
   tabs, panel, status bar, codicons and the Dark Modern colours. We use neither its name nor its logo.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.

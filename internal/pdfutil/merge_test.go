@@ -3,7 +3,6 @@ package pdfutil
 import (
 	"bytes"
 	"fmt"
-	"image/color"
 	"regexp"
 	"strings"
 	"testing"
@@ -61,13 +60,16 @@ func pagesOf(t *testing.T, pdf []byte) (pages []string, contents []string) {
 }
 
 func TestMergeKeepsPagesInOrderWithTheirContent(t *testing.T) {
-	a, err := WriteImages([]Page{
-		{PNG: pngOf(t, 4, 4, color.NRGBA{R: 255, A: 255}), Width: 100, Height: 50},
-		{PNG: pngOf(t, 4, 4, color.NRGBA{G: 255, A: 128}), Width: 200, Height: 60},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Two pages; the second has a picture with a soft mask.
+	a := classicPDF(1,
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Contents 5 0 R >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 60] /Resources << /XObject << /Im0 6 0 R >> >> >>",
+		"<< /Length 3 >>\nstream\nq Q\nendstream",
+		"<< /Type /XObject /Subtype /Image /SMask 7 0 R /Length 1 >>\nstream\nx\nendstream",
+		"<< /Type /XObject /Subtype /Image /Length 4 >>\nstream\nmask\nendstream",
+	)
 	// Quartz-style: resources and the media box inherited from the page tree, a /Length given by reference, and
 	// "endobj" inside the stream data.
 	data := "q endobj 1 0 0 1 0 0 cm Q"
@@ -92,8 +94,11 @@ func TestMergeKeepsPagesInOrderWithTheirContent(t *testing.T) {
 			t.Errorf("page %d = %s, want %s under the new page tree", i+1, pages[i], want)
 		}
 	}
-	if !strings.Contains(pages[0], "/SMask") && !strings.Contains(string(out), "/SMask") {
-		t.Error("the translucent page lost its soft mask")
+	if contents[0] != "q Q" {
+		t.Errorf("content = %q, want the first page's own", contents[0])
+	}
+	if mask := regexp.MustCompile(`/SMask (\d+) 0 R`).FindSubmatch(out); mask == nil || !regexp.MustCompile(`(?s)\n`+string(mask[1])+` 0 obj\s+[^\n]*\nstream\nmask\n`).Match(out) {
+		t.Error("the picture lost its soft mask")
 	}
 	if !regexp.MustCompile(`/Resources << /Font << /F1 \d+ 0 R >> >>`).MatchString(pages[2]) {
 		t.Errorf("inherited resources not written into the page: %s", pages[2])

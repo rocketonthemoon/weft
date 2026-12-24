@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rocketonthemoon/weft/internal/httpapi"
 	"github.com/rocketonthemoon/weft/internal/live"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
@@ -81,8 +80,8 @@ func run(uiDir, stateDir string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	defer handler.Close() // stops what runs
-	srv := &http.Server{Handler: handler}
-	httpapi.ConfigureServer(srv)
+	// ReadTimeout is for reading a request: an answer that still streams is not cut off by it.
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	done := make(chan error, 1)
 	if err := say.Encode(map[string]string{"url": origin + "/"}); err != nil {
 		_ = ln.Close()

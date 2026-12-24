@@ -3,7 +3,6 @@ package pdfutil
 import (
 	"bytes"
 	"fmt"
-	"image/color"
 	"strconv"
 	"testing"
 )
@@ -43,15 +42,18 @@ func boxes(t *testing.T, pdf []byte) [][4]float64 {
 	return out
 }
 
-func TestFitPagesCropsEachPageToItsSize(t *testing.T) {
-	in, err := WriteImages([]Page{
-		{PNG: pngOf(t, 2, 2, color.White), Width: 294, Height: 635.04},
-		{PNG: pngOf(t, 2, 2, color.White), Width: 600, Height: 450},
-		{PNG: pngOf(t, 2, 2, color.White), Width: 292.08, Height: 700},
-	})
-	if err != nil {
-		t.Fatal(err)
+// sheets is a PDF with empty pages of these sizes.
+func sheets(sizes ...Size) []byte {
+	kids, pages := "", []string{}
+	for i, s := range sizes {
+		kids += fmt.Sprintf("%d 0 R ", i+3)
+		pages = append(pages, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %g %g] >>", s.Width, s.Height))
 	}
+	return classicPDF(1, append([]string{"<< /Type /Catalog /Pages 2 0 R >>", fmt.Sprintf("<< /Type /Pages /Count %d /Kids [%s] >>", len(sizes), kids)}, pages...)...)
+}
+
+func TestFitPagesCropsEachPageToItsSize(t *testing.T) {
+	in := sheets(Size{294, 635.04}, Size{600, 450}, Size{292.08, 700})
 	out := FitPages(in, []Size{{293.25, 633.75}, {600, 450}, {293.25, 699.5}})
 	if !bytes.HasPrefix(out, in) {
 		t.Fatal("the original bytes must be kept (an incremental update appends)")
@@ -73,10 +75,7 @@ func TestFitPagesCropsEachPageToItsSize(t *testing.T) {
 }
 
 func TestFitPagesLeavesAnUnexpectedPDFAlone(t *testing.T) {
-	in, err := WriteImages([]Page{{PNG: pngOf(t, 1, 1, color.White), Width: 100, Height: 100}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	in := sheets(Size{100, 100})
 	if out := FitPages(in, []Size{{50, 50}, {50, 50}}); !bytes.Equal(out, in) {
 		t.Error("page count differs from the sizes: want it unchanged")
 	}
