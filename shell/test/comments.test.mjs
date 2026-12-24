@@ -147,7 +147,7 @@ test("what is typed is not lost, and a comment can be changed", async () => {
   await box.fill("Half a thou");
   // News of the core, such as a new terminal, does not end the writing.
   const terminal = win.locator("footer").getByRole("button", { name: "Terminal" });
-  await terminal.click();
+  if ((await terminal.getAttribute("aria-pressed")) !== "true") await terminal.click();
   await win.getByRole("button", { name: /^New terminal/ }).click();
   await win.locator(".term").waitFor();
   await win.waitForTimeout(500);
