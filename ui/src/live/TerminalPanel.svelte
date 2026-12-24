@@ -47,7 +47,7 @@
 </section>
 
 <style>
-  section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--panel); border-top: 1px solid var(--line); }
+  section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 60px; background: var(--panel); border-top: 1px solid var(--line); }
   .head { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px 0 20px; }
   h2 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }

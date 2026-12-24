@@ -8,9 +8,11 @@ import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
 import { isHidden, make, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
+import { Log } from "./log.mjs";
 import { look } from "./look.mjs";
 import { trace } from "./pick.mjs";
 import { newer, page } from "./update.mjs";
+import { watch } from "./watch.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -21,6 +23,12 @@ const uiDir = app.isPackaged ? path.join(process.resourcesPath, "ui") : path.joi
 // The browser keeps its things in a folder of its own, next to what weft-core keeps.
 const stateDir = process.env.WEFT_STATE_DIR || path.join(app.getPath("appData"), "weft");
 app.setPath("userData", path.join(stateDir, "browser"));
+
+const log = new Log(path.join(stateDir, "logs"));
+const say = (text) => { process.stderr.write(`${text}\n`); log.write("weft", text); };
+log.write("weft", `${app.getVersion()} starts on ${process.platform} ${os.release()} ${process.arch}`);
+process.on("uncaughtExceptionMonitor", (e) => log.write("weft", `broke: ${e?.stack ?? e}`)); // Electron shows it
+process.on("unhandledRejection", (e) => say(`not handled: ${e?.stack ?? e}`));
 
 // The system sandbox for every page, also in windows that the app opens. enableSandbox undoes --no-sandbox, which
 // containers need where they run as root; there each window still asks for it itself.
@@ -38,17 +46,97 @@ let core;
 let win;
 let appOrigin = "";
 
-async function start() {
-  core = await startCore({
+/** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
+async function runCore(port = 0) {
+  const c = await startCore({
     bin: coreBin,
-    args: ["-ui", uiDir, ...(process.env.WEFT_STATE_DIR ? ["-state", process.env.WEFT_STATE_DIR] : [])],
+    args: ["-ui", uiDir, "-state", stateDir, ...(port ? ["-port", String(port)] : [])],
     onApp: (origin) => { appOrigin = origin; },
-    onExit: () => {
-      const again = dialog.showMessageBoxSync({ type: "error", message: "weft stopped", detail: "The part of weft that works with your files stopped unexpectedly. Your files are as they were.", buttons: ["Start weft again", "Quit"], defaultId: 0, cancelId: 1 }) === 0;
-      if (again) app.relaunch();
-      app.quit();
-    },
+    onSay: (text) => { process.stderr.write(text); log.write("core", text); },
+    onExit: (code, signal) => { coreGone(code, signal).catch((e) => say(`restart: ${e?.stack ?? e}`)); },
   });
+  log.hide(c.secret);
+  if (core) Object.assign(core, c); // whoever has it, has the new one
+  else core = c;
+}
+
+// The core stopped by itself. The window still has everything, so a new core is enough. If that stops too, weft asks:
+// it could go on like this forever.
+let lastStop = 0;
+let quitting = false;
+async function coreGone(code, signal) {
+  log.write("weft", `the core stopped (code ${code}, signal ${signal})`);
+  if (quitting) return;
+  const often = Date.now() - lastStop < 60_000;
+  lastStop = Date.now();
+  if (often) {
+    choose("ending"); // what is not saved is kept
+    const { response } = await dialog.showMessageBox({ type: "error", message: "weft stopped again", detail: "The part of weft that works with your files stopped twice in a short time. Your files are whole, and what you did not save is kept for the next time. Help > Show the Log has the details.", buttons: ["Start again", "Show the log", "Quit"], defaultId: 0, cancelId: 2 });
+    if (response === 1) shell.showItemInFolder(log.file);
+    if (response === 2) return app.quit();
+  }
+  try {
+    await runCore(Number(new URL(core.url).port));
+    alive.fresh();
+  } catch (e) { // something else has the port now
+    say(`the core did not start again: ${e?.message ?? e}`);
+    app.relaunch();
+    app.quit();
+  }
+}
+
+// The core and the pages on the canvas can also hang.
+const alive = watch({
+  ask: async () => { if (core) await fetch(`${core.url}live/alive`, { headers: { "X-Weft-Secret": core.secret }, signal: AbortSignal.timeout(20_000) }); },
+  gone: async () => {
+    if (quitting) return;
+    say("the core does not answer");
+    const { response } = await dialog.showMessageBox({ type: "warning", message: "weft does not answer", detail: "The part of weft that works with your files is stuck. You can wait, or start it again. Your files are whole and what you typed stays, but what runs in weft's terminals ends.", buttons: ["Wait", "Start it again"], defaultId: 0, cancelId: 0 });
+    if (response === 1) {
+      lastStop = 0;
+      core.kill();
+    }
+    alive.fresh();
+  },
+});
+const canvasFrames = () => {
+  const main = win?.webContents.mainFrame;
+  return main && !main.detached ? main.frames : [];
+};
+const frameGone = (f) => { try { return !f.url && !f.name && f.detached; } catch { return true; } }; // its process ended
+let health = "fine";
+function tellHealth(now) {
+  if (now === health || !win) return;
+  health = now;
+  if (now !== "fine") say(`the app on the canvas: ${now}`);
+  win.webContents.mainFrame.send("page", { kind: "health", name: "", now });
+}
+const pages = watch({
+  every: 2000, most: 12_000,
+  ask: async () => {
+    const list = canvasFrames();
+    if (list.some(frameGone)) return tellHealth("gone");
+    // All pages of the app share a process, so the first one tells it for all.
+    const f = appOrigin && list.find((x) => x.origin === appOrigin);
+    if (f) await f.executeJavaScript("1").catch((e) => { if (frameGone(f)) throw e; }); // it can also just go elsewhere
+    tellHealth("fine");
+  },
+  gone: () => tellHealth(canvasFrames().some(frameGone) ? "gone" : "stuck"),
+});
+/** Ends the process of the app's pages. weft's own page has another one. */
+ipcMain.handle("end-pages", (e) => {
+  if (!fromWeft(e)) return;
+  const main = win.webContents.mainFrame;
+  for (const f of canvasFrames()) {
+    if (frameGone(f) || f.osProcessId === main.osProcessId || !f.osProcessId) continue;
+    try { process.kill(f.osProcessId, "SIGKILL"); } catch { /* it is gone already */ }
+  }
+  health = "fine";
+  pages.fresh();
+});
+
+async function start() {
+  await runCore();
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600, show: false, backgroundColor: "#1f1f1f", title: "weft",
     webPreferences: {
@@ -69,9 +157,22 @@ async function start() {
   let broke = 0;
   win.webContents.on("render-process-gone", (_, { reason }) => {
     if (reason === "clean-exit") return;
+    say(`the window broke: ${reason}`);
     if (Date.now() - broke > 30_000) win.reload();
     else dialog.showErrorBox("weft's window broke", "It did again right after it was loaded. Close weft and open it again.");
     broke = Date.now();
+  });
+  let asking = false;
+  win.webContents.on("unresponsive", async () => {
+    if (asking || quitting) return;
+    asking = true;
+    say("the window does not answer");
+    const { response } = await dialog.showMessageBox({ type: "warning", message: "weft's window does not answer", detail: "You can wait, or load it again. Your files are whole, and what you typed is kept.", buttons: ["Wait", "Load it again"], defaultId: 0, cancelId: 0 });
+    asking = false;
+    if (response === 1) win?.webContents.forcefullyCrashRenderer(); // then it is loaded again, as after a crash
+  });
+  win.webContents.on("console-message", (e) => {
+    if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
   });
   const follow = followFrames();
   guard({
@@ -344,7 +445,7 @@ ipcMain.handle("export", async (e, job) => {
     return { saved: exported, count: files.length };
   } catch (err) {
     if (signal.aborted) return { stopped: true };
-    if (!(err instanceof Trouble)) console.error("export:", err);
+    if (!(err instanceof Trouble)) say(`export: ${err?.stack ?? err}`);
     return { problem: err instanceof Trouble ? err.message : `The export did not work: ${String(err?.message ?? err).split("\n")[0].slice(0, 300)}` };
   } finally {
     exporting = undefined;
@@ -365,7 +466,7 @@ ipcMain.on("keep-draft-now", (e, folder, text) => {
     drafts.keepNow(folder, text);
     lost = false;
   } catch (err) {
-    console.error("draft:", err);
+    say(`draft: ${err}`);
     lost = true;
   }
   e.returnValue = !lost;
@@ -405,7 +506,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
   { role: "windowMenu" },
-  { role: "help", submenu: [{ label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+  { role: "help", submenu: [{ label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
 ]));
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -420,18 +521,27 @@ else {
       app.quit();
     });
     // Connections and files may have changed while the computer slept.
-    powerMonitor.on("resume", () => choose("woke"));
+    powerMonitor.on("resume", () => {
+      alive.fresh();
+      pages.fresh();
+      choose("woke");
+    });
     return start();
   }).catch((err) => {
-    console.error(err);
+    say(`weft could not start: ${err?.stack ?? err}`);
     dialog.showErrorBox("weft could not start", String(err?.message ?? err));
     app.exit(1);
   });
   app.on("window-all-closed", () => app.quit());
   let stopped = false;
   app.on("will-quit", (e) => {
+    quitting = true;
     if (stopped || !core) return;
     e.preventDefault();
-    core.stop(ending ? shutdownWait : undefined).finally(() => { stopped = true; app.quit(); });
+    core.stop(ending ? shutdownWait : undefined).finally(() => {
+      log.write("weft", "ends");
+      stopped = true;
+      app.quit();
+    });
   });
 }

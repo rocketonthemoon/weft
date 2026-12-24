@@ -12,6 +12,7 @@ import { _electron } from "playwright-core";
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-failures-"));
 const project = path.join(tmp, "harbor");
+const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
 const page = `<!doctype html>\n<title>Harbor</title>\n<h1>Split to Hvar</h1>\n<p class="soft">Friday 14 June</p>\n`;
 const full = (f) => path.join(project, f);
 const read = (f) => readFileSync(full(f), "utf8");
@@ -53,6 +54,7 @@ before(async () => {
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "First");
+  execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   await start();
   await win.getByRole("button", { name: "Open a folder" }).first().click();
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
@@ -200,6 +202,75 @@ test("a file that is closed without saving can still be found in its history", a
   await button("Bring this version back").click();
   await until(() => read("notes.txt").includes("thrown away by mistake"), "it is back");
   await button("History").click();
+});
+
+/** The core that this weft started. */
+function corePid() {
+  const list = process.platform === "win32"
+    ? execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${weft.process().pid}" | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`]).toString()
+    : execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((f) => f[1] === String(weft.process().pid)).map((f) => `${f[0]} ${f.slice(2).join(" ")}`).join("\n");
+  return Number(/^(\d+) .*weft-core/m.exec(list)?.[1]);
+}
+
+test("the core is killed while an agent works: weft starts it again, and nothing is lost", async () => {
+  await win.getByRole("button", { name: "Add an agent" }).click();
+  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByRole("button", { name: "Save", exact: true }).click();
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await win.getByRole("combobox", { name: /^Message/ }).fill("write web/a.txt by the agent\nwait");
+  await win.keyboard.press("Enter");
+  await until(() => read("web/a.txt") === "by the agent", "the agent wrote");
+  await type(" typed before");
+  const old = corePid();
+  assert.ok(old > 0);
+  process.kill(old, "SIGKILL");
+  await says(/A part of weft stopped, so weft started it again/);
+  assert.notEqual(corePid(), old);
+  await unsaved();
+  await editorSays("typed before");
+  await says(/weft was closed while the agent worked.*changed 1 file/);
+  await shoot("core-back");
+  await win.locator("iframe").first().waitFor();
+  await save();
+  await until(() => read("notes.txt").includes("typed before"), "saving works again");
+  await win.getByRole("button", { name: /^Undo/ }).first().click();
+  await until(() => read("web/a.txt") === "ferry a\n", "what the agent did is undone");
+  assert.match(readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8"), /the core stopped/);
+});
+
+test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
+  const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
+  await inPage("window.before = 1; setTimeout(() => { for (;;); }, 10); 1");
+  await win.getByText(/The app's pages don't answer/).waitFor({ timeout: 25000 });
+  await shoot("stuck");
+  await button("Load them again").click();
+  await win.getByText(/The app's pages don't answer/).waitFor({ state: "detached" });
+  await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("!window.before && document.readyState === 'complete'")), "the page is new");
+});
+
+test("a change of several files that was cut off can be finished or taken back", async () => {
+  await close();
+  // As if weft had been killed between the second and the third file.
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(tmp, "state", "weft.db"));
+  const sum = (text) => db.prepare("SELECT after FROM history_files WHERE path = ? AND after != '' ORDER BY op_id DESC").get(text)?.after;
+  const [a, notes] = [sum("web/a.txt"), sum("notes.txt")];
+  assert.ok(a && notes);
+  const project = db.prepare("SELECT id FROM projects").get().id;
+  const { id } = db.prepare("INSERT INTO history_ops (project_id, what, who, made_at) VALUES (?, 'replace', '', ?) RETURNING id").get(project, Date.now());
+  const add = db.prepare("INSERT INTO history_files (op_id, path, before, after, mode) VALUES (?, ?, ?, ?, 420)");
+  add.run(id, "notes.txt", a, notes); // done
+  add.run(id, "web/a.txt", a, notes); // not done
+  db.close();
+  await again();
+  await win.getByText("weft was stopped in the middle of a change").waitFor();
+  await shoot("cut-off");
+  await button("Finish it").click();
+  await until(() => read("web/a.txt") === read("notes.txt"), "the rest is done");
+  await win.getByText("The change is finished.").waitFor();
+  assert.equal(await win.getByText("weft was stopped in the middle").count(), 0);
 });
 
 test("a shutdown is never held up, not even by text that can't be kept", async () => {

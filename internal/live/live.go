@@ -6,6 +6,7 @@
 package live
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,7 @@ type Server struct {
 	mux *http.ServeMux
 
 	mu      sync.Mutex
+	launch  string // tells the window that this is another core than before
 	app     string
 	session *session
 	rev     int
@@ -67,12 +69,17 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AppChanged == nil {
 		cfg.AppChanged = func(string) {}
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), windows: map[*window]struct{}{}}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}}
 	s.mux.Handle("GET /", http.FileServerFS(cfg.UI))
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, cfg.UI, "live.html")
 	})
 	s.handle("GET /live/state", s.state)
+	s.handle("GET /live/alive", func(*http.Request) (any, error) { // the shell asks whether weft hangs
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return struct{}{}, nil
+	})
 	s.handle("POST /live/projects", s.openProject)
 	s.handle("POST /live/projects/close", s.closeProject)
 	s.handle("GET /live/home", s.home)

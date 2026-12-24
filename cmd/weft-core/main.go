@@ -24,18 +24,20 @@ import (
 
 	"github.com/rocketonthemoon/weft/internal/live"
 	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/rocketonthemoon/weft/internal/term"
 )
 
 func main() {
 	uiDir := flag.String("ui", "public", "folder of the built interface")
 	stateDir := flag.String("state", "", "folder for weft's own state (default: weft in the user's settings folder)")
+	port := flag.Int("port", 0, "port to listen on (default: a free one)")
 	flag.Parse()
-	if err := run(*uiDir, *stateDir, os.Stdin, os.Stdout); err != nil {
+	if err := run(*uiDir, *stateDir, *port, os.Stdin, os.Stdout); err != nil {
 		log.Fatalf("[weft-core] %v", err)
 	}
 }
 
-func run(uiDir, stateDir string, stdin io.Reader, stdout io.Writer) error {
+func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) error {
 	if stateDir == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
@@ -61,12 +63,13 @@ func run(uiDir, stateDir string, stdin io.Reader, stdout io.Writer) error {
 		stop()
 	}()
 
+	term.CleanUp(filepath.Join(stateDir, "running")) // what a weft that was killed left behind
 	st, err := store.Open(ctx, filepath.Join(stateDir, "weft.db"))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close() }()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		return err
 	}

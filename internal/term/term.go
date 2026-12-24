@@ -54,12 +54,14 @@ func start(command, dir string, env []string, ev Events, hangs bool) (*Term, err
 	t := &Term{tty: tty, done: make(chan struct{}), hangs: hangs}
 	t.cmd = shell(tty, command)
 	t.cmd.Dir = dir
-	t.cmd.Env = append(append([]string{}, env...), "TERM=xterm-256color", "COLORTERM=truecolor")
+	t.cmd.Env = marked(append(append([]string{}, env...), "TERM=xterm-256color", "COLORTERM=truecolor"))
 	if err := t.cmd.Start(); err != nil {
 		_ = tty.Close()
 		return nil, err
 	}
-	t.tree = newTree(t.cmd.Process.Pid)
+	pid := t.cmd.Process.Pid
+	t.tree = newTree(pid)
+	note(pid, true)
 	if u, ok := tty.(pty.UnixPty); ok {
 		_ = u.Slave().Close() // so that reading ends when the last process has gone
 	}
@@ -92,6 +94,7 @@ func start(command, dir string, env []string, ev Events, hangs bool) (*Term, err
 		_ = tty.Close()
 		<-read
 		t.tree.close()
+		note(pid, false)
 		ev.Exit(code)
 		close(t.done)
 	}()
@@ -171,15 +174,21 @@ func (t *Term) Stop() {
 }
 
 // Group is a program without a terminal, together with everything it starts.
-type Group struct{ t *tree }
+type Group struct {
+	t   *tree
+	pid int
+}
 
 // StartGroup starts cmd so that it can be ended with everything it starts.
 func StartGroup(cmd *exec.Cmd) (*Group, error) {
 	detach(cmd)
+	cmd.Env = marked(slices.Clone(cmd.Environ()))
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &Group{newTree(cmd.Process.Pid)}, nil
+	pid := cmd.Process.Pid
+	note(pid, true)
+	return &Group{newTree(pid), pid}, nil
 }
 
 // Ask asks all of it to end.
@@ -189,7 +198,10 @@ func (g *Group) Ask() { g.t.ask() }
 func (g *Group) Kill() { g.t.kill() }
 
 // Close frees what the system keeps for the group.
-func (g *Group) Close() { g.t.close() }
+func (g *Group) Close() {
+	g.t.close()
+	note(g.pid, false)
+}
 
 var (
 	envOnce sync.Once

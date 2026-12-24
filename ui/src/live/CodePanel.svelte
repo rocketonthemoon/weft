@@ -162,7 +162,7 @@
 </section>
 
 <style>
-  section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
+  section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 90px; background: var(--bg); border-top: 1px solid var(--line); }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
   .tab { display: flex; align-items: center; flex: none; padding: 0 6px 0 0; border-right: 1px solid var(--line); color: var(--ink-3); }

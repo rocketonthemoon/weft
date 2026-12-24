@@ -71,6 +71,7 @@ type proc struct {
 
 // State is what the interface shows.
 type State struct {
+	Launch    string            `json:"launch"`
 	Rev       int               `json:"rev"` // grows; an answer and the socket can overtake each other
 	App       string            `json:"app"` // origin of the running app, or ""
 	Projects  []store.Project   `json:"projects"`
@@ -95,7 +96,7 @@ func (s *Server) current(ctx context.Context) (State, error) {
 // running is the state without the list of projects. s.mu is held.
 func (s *Server) running() State {
 	s.rev++
-	st := State{Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}}
+	st := State{Launch: s.launch, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}}
 	if ss := s.session; ss != nil {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved
@@ -411,6 +412,9 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 				code = 0 // the person ended it, whatever it says about that
 			}
 			p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
+			if port, ok := term.PortTaken(p.past); ok && code != 0 {
+				p.Problem = "Another program already uses " + port + ". End that one and start again, or type its address above the canvas to work with what runs there."
+			}
 			again := next != nil && !p.stopped
 			s.changed()
 			s.mu.Unlock()

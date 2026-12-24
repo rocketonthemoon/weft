@@ -5,7 +5,7 @@ export interface Process {
 }
 export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean }
 export interface State {
-  rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
+  launch: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
 }
 
 export type PageMessage =
@@ -14,6 +14,7 @@ export type PageMessage =
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "changed"; name: string }
+  | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
   | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
   | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
@@ -34,6 +35,7 @@ export interface Exported { saved?: string; count?: number; stopped?: boolean; p
 export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   onMark(fn: () => void): void;
+  endPages(): Promise<void>; // the pages of the app on the canvas, when they hang
   chooseFolder(): Promise<string | null>;
   keepDraft(folder: string, text: string): Promise<void>;
   keepDraftNow(folder: string, text: string): boolean; // waits; only for a window that closes
@@ -67,7 +69,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   try {
     r = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   } catch {
-    throw new Error("weft's core does not answer. Close weft and open it again.");
+    throw new Error("weft's core does not answer right now. Try again in a moment.");
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error ?? `weft's core answered ${r.status}.`);

@@ -223,7 +223,11 @@ func TestTakeLeavesOutUnreadable(t *testing.T) {
 }
 
 func TestLargeFilesAreLeftOut(t *testing.T) {
-	p := newProject(t, map[string]string{"a": "1", "grows": "small", "b [1]*.bin": "0123456789"})
+	odd := "b [1]*.bin"
+	if runtime.GOOS == "windows" {
+		odd = "b [1]!.bin"
+	}
+	p := newProject(t, map[string]string{"a": "1", "grows": "small", odd: "0123456789"})
 	p.r.max = 8
 	from := p.take()
 	p.write("a", "2")
@@ -234,9 +238,9 @@ func TestLargeFilesAreLeftOut(t *testing.T) {
 	}
 	// A large one that becomes small was there before: undoing must not delete it.
 	from = p.take()
-	p.write("b [1]*.bin", "1")
+	p.write(odd, "1")
 	list, lost, err = p.r.Changes(t.Context(), from, p.take())
-	if err != nil || len(list) != 0 || !slices.Equal(lost, []string{"b [1]*.bin"}) {
+	if err != nil || len(list) != 0 || !slices.Equal(lost, []string{odd}) {
 		t.Fatal(list, lost, err)
 	}
 }

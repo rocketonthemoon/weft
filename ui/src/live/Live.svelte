@@ -49,6 +49,7 @@
   let proposed = $state.raw<core.Process[] | null>(null); // by an agent; the person still has to approve it
   let editing = $state(false); // the person changes what runs
   let rev = 0;
+  let launch = $state(""); // of the core; another one means that it stopped and was started again
   let listed = 0; // the rev of the list of projects
   let byHand = false; // the person moved the canvas: new pages must not move it again
   let active = $state(0);
@@ -199,6 +200,7 @@
   let cuts = $state.raw<Cut[]>([]);
   $effect(() => {
     const id = project?.id;
+    void launch;
     cuts = [];
     if (id) core.call<Cut[]>("POST", `/live/history/cut?project=${id}`, {}).then((l) => { if (id === project?.id) cuts = l; }, fail);
   });
@@ -352,7 +354,7 @@
 
   onMount(() => {
     core.shell?.onPage(fromPage);
-    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { comeBack().catch(fail); } });
     core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
     core.getPrefs().then(async (p) => { prefs = p; if (p.look) newer = (await core.shell?.newer()) ?? ""; }).catch(fail);
     core.shell?.onCalled((thread) => {
@@ -387,7 +389,23 @@
   }
 
   /** Shows what the core says. */
+  /** The connection to the core is there again. If that is a new one, it gets the project; the window kept the rest. */
+  async function comeBack() {
+    const s = await core.getState();
+    const other = s.launch !== launch;
+    take(other && project && !s.project ? await core.openProject(project.folder) : s);
+    if (other) notice = "A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.";
+    await agents.show(project?.id ?? 0);
+    code.check().catch(() => {});
+    git.look().catch(() => {});
+  }
+
   function take(s: core.State) {
+    if (s.launch !== launch) {
+      if (launch && project && !s.project) return; // comeBack opens the project there first
+      rev = listed = 0;
+      launch = s.launch;
+    }
     // Only answers have the list, and the socket can be faster than the first one.
     if (s.projects && s.rev > listed) {
       listed = s.rev;
@@ -535,8 +553,16 @@
     return r ? picture(r, a) : null;
   }
 
+  let health = $state("fine"); // of the app's pages
+  async function pagesAgain() {
+    await core.shell?.endPages();
+    health = "fine";
+    for (const a of [...canvas.artboards]) model.reload(canvas, a);
+  }
+
   function fromPage(m: core.PageMessage) {
     if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
+    if (m.kind === "health") return void (health = m.now);
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
     if (m.kind === "moved") {
@@ -998,6 +1024,7 @@
       {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
       {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
     {/if}
+    {#if health !== "fine" && canvas.artboards.length}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{health === "gone" ? "The app's pages broke and are gone." : "The app's pages don't answer. Something in them may never end."}</span><button class="link" onclick={() => pagesAgain().catch(fail)}>Load them again</button></p>{/if}
     {#if drafts.problem && code.dirty.length}<p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{drafts.problem}</p>{/if}
     {#each cuts as c (c.id)}<CutOff cut={c} onsettle={(finish) => settle(c, finish)} />{/each}
     {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
@@ -1159,7 +1186,7 @@
   .row span, .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.row:hover { background: var(--hover); }
   .row.on { background: var(--sel); color: var(--ink-hi); }
-  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   .bar { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
   form { display: flex; flex: 0 1 340px; gap: 6px; min-width: 120px; }
   input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }

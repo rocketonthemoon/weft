@@ -4,14 +4,15 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 
 /**
- * @param {{ bin: string, args?: string[], onApp?: (origin: string) => void, onExit?: (code: number | null) => void }} options
- * @returns {Promise<{ url: string, origin: string, secret: string, pid: number, stop: (most?: number) => Promise<void> }>}
+ * @param {{ bin: string, args?: string[], onApp?: (origin: string) => void, onExit?: (code: number | null, signal: string | null) => void, onSay?: (text: string) => void }} options
+ * @returns {Promise<{ url: string, origin: string, secret: string, pid: number, stop: (most?: number) => Promise<void>, kill: () => void }>}
  */
-export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {} }) {
+export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {}, onSay = (text) => process.stderr.write(text) }) {
   const secret = randomBytes(32).toString("hex");
-  const child = spawn(bin, args, { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let stopping = false;
-  const gone = new Promise((done) => child.once("exit", (code) => done(code)));
+  const gone = new Promise((done) => child.once("exit", (code, signal) => done({ code, signal })));
+  createInterface({ input: child.stderr }).on("line", (line) => onSay(`${line}\n`)); // what it logs, also when it crashes
   child.stdin.on("error", () => {}); // it stopped before it read everything: "exit" tells
   // Through the input, not the command line or the environment, where other programs could read it.
   child.stdin.write(`${JSON.stringify({ secret })}\n`);
@@ -27,9 +28,9 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {} 
   return new Promise((ok, fail) => {
     let started = false;
     child.once("error", fail);
-    gone.then((code) => {
+    gone.then(({ code, signal }) => {
       if (!started) fail(new Error(`weft's core stopped before it was ready (code ${code})`));
-      else if (!stopping) onExit(code);
+      else if (!stopping) onExit(code, signal);
     });
     createInterface({ input: child.stdout }).on("line", (line) => {
       let m;
@@ -40,7 +41,7 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {} 
       }
       if (m.url && !started) {
         started = true;
-        ok({ url: m.url, origin: new URL(m.url).origin, secret, pid: child.pid, stop });
+        ok({ url: m.url, origin: new URL(m.url).origin, secret, pid: child.pid, stop, kill: () => child.kill("SIGKILL") });
       } else if (typeof m.app === "string") onApp(m.app);
     });
   });
