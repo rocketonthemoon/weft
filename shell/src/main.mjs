@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
-import { film, isHidden, make, Trouble } from "./export.mjs";
+import { film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
@@ -488,7 +488,7 @@ const kinds = { png: ["Picture", "png"], pdf: ["PDF", "pdf"], video: ["Film", "w
 const between = (v, a, b, or) => (Number.isFinite(Number(v)) ? Math.min(b, Math.max(a, Number(v))) : or);
 ipcMain.handle("export", async (e, job) => {
   if (!fromWeft(e) || exporting) return { problem: "weft is still busy with another export." };
-  const pages = (Array.isArray(job?.pages) ? job.pages : []).slice(0, 200).map((p) => ({ address: String(p?.address), path: String(p?.path) })).filter((p) => originOf(p.address) === appOrigin);
+  const pages = (Array.isArray(job?.pages) ? job.pages : []).slice(0, 200).map((p) => (typeof p?.html === "string" ? { html: p.html, path: String(p.path) } : { address: String(p?.address), path: String(p?.path) })).filter((p) => p.html || originOf(p.address) === appOrigin);
   const el = job?.element;
   const clean = {
     kind: String(job?.kind), pages, whole: job?.whole === true, scale: between(job?.scale, 1, 3, 1), width: Math.round(between(job?.width, 200, 4000, 1200)), height: Math.round(between(job?.height, 200, 4000, 800)),
@@ -496,7 +496,7 @@ ipcMain.handle("export", async (e, job) => {
     element: el && Array.isArray(el.place) && el.place.every(Number.isInteger) ? { place: el.place, tag: String(el.tag) } : undefined,
   };
   const { kind } = clean;
-  if (!pages.length || !kinds[kind]) return { problem: "There is nothing to export." };
+  if (!pages.length || !kinds[kind] || (kind === "video" && pages.some((p) => p.html))) return { problem: "There is nothing to export." };
   exporting = new AbortController();
   const { signal } = exporting;
   let temp;
@@ -561,6 +561,7 @@ ipcMain.handle("export", async (e, job) => {
     if (temp) await rm(temp, { recursive: true, force: true }).catch(() => {});
   }
 });
+ipcMain.handle("draw", async (e, html, name) => (fromWeft(e) ? (await pictureOf(String(html), String(name))).toString("base64") : null));
 ipcMain.handle("stop-export", (e) => { if (fromWeft(e)) exporting?.abort(); });
 ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showItemInFolder(exported); });
 

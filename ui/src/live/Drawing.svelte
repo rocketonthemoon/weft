@@ -1,0 +1,302 @@
+<script lang="ts">
+  // The canvas of a design. The frame shows it; everything of weft lies above, so the mouse never touches the frame.
+  import { onMount } from "svelte";
+  import type { Code } from "./code.svelte.ts";
+  import { hex, type Draw, type Edge, type Guide, type Rect, type Tool } from "./draw.svelte.ts";
+
+  let { draw, code, gone, space, onerror, onnote }: { draw: Draw; code: Code; gone: boolean; space: boolean; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+
+  let root: HTMLElement;
+  let frame: HTMLIFrameElement;
+  let guides = $state.raw<Guide[]>([]);
+  let drawn = $state.raw<Rect | null>(null); // what is being drawn, or the box that chooses
+  let busy = $state(false); // something is dragged
+  let picker = $state<HTMLInputElement>();
+  const t = $derived(code.tabs.find((x) => x.path === draw.path));
+  const read = <T,>(fn: () => T) => { void draw.at; return fn(); };
+  const boxes = $derived(read(() => draw.chosen.filter((e) => e.isConnected).map((e) => draw.box(e))));
+  const around = $derived(read(() => draw.around(draw.chosen.filter((e) => e.isConnected))));
+  const hover = $derived(read(() => (draw.over?.isConnected && !draw.chosen.includes(draw.over) && !busy ? draw.box(draw.over) : null)));
+  const labels = $derived(read(() => draw.boards.map((e) => ({ e, name: draw.label(e), b: draw.box(e) }))));
+  const one = $derived(draw.one);
+  const sizes = $derived(read(() => (one?.isConnected ? `${Math.round(one.offsetWidth ?? 0)} × ${Math.round(one.offsetHeight ?? 0)}` : "")));
+  const canSize = $derived(!!one && !draw.typing && !draw.locked && one.offsetWidth !== undefined);
+
+  const tools: [Tool, string, string, string][] = [["select", "Choose and move", "V", ""], ["hand", "Move the canvas", "H", "move"], ["frame", "Artboard or frame", "F", "layout"], ["box", "Rectangle", "R", "primitive-square"], ["round", "Ellipse", "O", "circle-large"], ["text", "Text", "T", "symbol-key"]];
+
+  onMount(() => {
+    const start = () => draw.attach(frame);
+    frame.addEventListener("load", start);
+    if (frame.contentDocument?.readyState === "complete" && frame.contentDocument.URL === "about:srcdoc") start();
+    const sized = new ResizeObserver(() => draw.at++);
+    sized.observe(root);
+    return () => { sized.disconnect(); draw.detach(); };
+  });
+
+  // It is saved by itself, a moment after the last change. If the file changed elsewhere, the person decides first.
+  $effect(() => {
+    void code.typed;
+    if (!t?.dirty || t.state || t.no || gone || busy) return;
+    const path = t.path;
+    const timer = setTimeout(() => { code.save(path).catch(onerror); }, 1000);
+    return () => clearTimeout(timer);
+  });
+
+  const at = (e: MouseEvent) => { const r = root.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+
+  /** Follows the mouse until the button is let go. Esc or another window ends it too. */
+  function drag(e: PointerEvent, move: (p: { x: number; y: number }, m: PointerEvent) => void, end: (moved: boolean) => void) {
+    const from = at(e);
+    let moved = false;
+    root.setPointerCapture(e.pointerId);
+    const on = (m: PointerEvent) => {
+      const p = at(m);
+      if (!moved && Math.hypot(p.x - from.x, p.y - from.y) < 3) return;
+      moved = busy = true;
+      move(p, m);
+    };
+    root.addEventListener("pointermove", on);
+    root.addEventListener("pointerup", on, { once: true });
+    root.addEventListener("lostpointercapture", () => {
+      root.removeEventListener("pointermove", on);
+      root.removeEventListener("pointerup", on);
+      busy = false;
+      guides = [];
+      drawn = null;
+      end(moved);
+    }, { once: true });
+  }
+  const between = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
+
+  function down(e: PointerEvent) {
+    if ((e.target as HTMLElement).closest(".free")) return;
+    if (draw.typing) draw.written();
+    (document.activeElement as HTMLElement | null)?.blur?.(); // the keys are for the canvas now
+    e.preventDefault();
+    const from = at(e);
+    if (e.button === 1 || (e.button === 0 && (space || draw.tool === "hand"))) {
+      const cam = draw.cam;
+      return drag(e, (p) => draw.look({ ...cam, x: cam.x + p.x - from.x, y: cam.y + p.y - from.y }), () => {});
+    }
+    if (e.button) return;
+    if (draw.tool !== "select") {
+      const tool = draw.tool;
+      let r: Rect = { ...from, width: 0, height: 0 };
+      return drag(e, (p, m) => {
+        r = between(from, p);
+        if (m.shiftKey) r.width = r.height = Math.max(r.width, r.height);
+        drawn = r;
+      }, () => { if (!draw.make(tool, r) && !draw.locked) onnote("Start on an artboard. With F you draw a new one."); });
+    }
+    const e0 = draw.hit(from.x, from.y, e.ctrlKey || e.metaKey);
+    const had = !!e0 && draw.chosen.some((c) => c.contains(e0) && (c === e0 || !draw.isBoard(c)));
+    const board = e0 && draw.isBoard(e0);
+    if (e0 && !board && !had) draw.choose(e.shiftKey ? [...draw.chosen, e0] : [e0]);
+    if (!e0 || (board && !had)) {
+      // From an empty place: a box that chooses what it touches.
+      const kept = e.shiftKey ? draw.chosen : [];
+      return drag(e, (p) => {
+        const r = (drawn = between(from, p));
+        const all = board ? draw.inside(e0!) : draw.boards;
+        draw.choose([...kept, ...all.filter((x) => { const b = draw.box(x); return b.x < r.x + r.width && b.x + b.width > r.x && b.y < r.y + r.height && b.y + b.height > r.y; })]);
+      }, (moved) => { if (!moved) draw.choose(e0 ? [...kept, e0] : kept); });
+    }
+    let start: { e: HTMLElement; x: number; y: number }[] = [];
+    let begin: Rect | null = null;
+    let last = from;
+    drag(e, (p, m) => {
+      if (draw.locked) return;
+      if (!begin) {
+        if (m.altKey) draw.double(false);
+        start = draw.chosen.filter((x) => draw.isFree(x)).map((x) => ({ e: x, ...draw.spot(x) }));
+        begin = draw.around(start.map((s) => s.e));
+      }
+      last = p;
+      if (!start.length || !begin) { if (draw.one) draw.shift(draw.one, p.x, p.y); return; }
+      let [dx, dy] = [p.x - from.x, p.y - from.y];
+      if (m.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      const s = m.ctrlKey || m.metaKey ? { dx: 0, dy: 0, guides: [] } : draw.snap({ ...begin, x: begin.x + dx, y: begin.y + dy }, start.map((x) => x.e), "all");
+      guides = s.guides;
+      const z = draw.cam.z;
+      const whole = (n: number, by: number) => (by ? n : Math.round(n));
+      for (const x of start) draw.place(x.e, whole(x.x + (dx + s.dx) / z, s.dx), whole(x.y + (dy + s.dy) / z, s.dy));
+    }, (moved) => {
+      if (moved && begin !== null) {
+        draw.settle(start.map((s) => s.e), last.x, last.y);
+        draw.commit();
+      } else if (moved && !start.length) draw.commit();
+      else if (had && e0) draw.choose(e.shiftKey ? draw.chosen.filter((x) => x !== e0) : [e0]);
+    });
+  }
+
+  function resize(e: PointerEvent, edge: Edge) {
+    const el = draw.one;
+    if (!el || e.button) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const from = at(e);
+    const [b, free, spot, z] = [draw.box(el), draw.isFree(el), draw.spot(el), draw.cam.z];
+    drag(e, (p, m) => {
+      let [dx, dy] = [p.x - from.x, p.y - from.y];
+      const edges = () => ({ l: b.x + (edge.includes("w") ? dx : 0), r: b.x + b.width + (edge.includes("e") ? dx : 0), t: b.y + (edge.includes("n") ? dy : 0), b: b.y + b.height + (edge.includes("s") ? dy : 0) });
+      let g = edges();
+      if (!m.ctrlKey && !m.metaKey && !m.shiftKey) {
+        const s = draw.snap({ x: g.l, y: g.t, width: g.r - g.l, height: g.b - g.t }, [el], edge);
+        dx += s.dx;
+        dy += s.dy;
+        guides = s.guides;
+        g = edges();
+      }
+      let [w, h] = [Math.max(1, (g.r - g.l) / z), Math.max(1, (g.b - g.t) / z)];
+      if (m.shiftKey && edge.length === 2) { const k = Math.max(w / (b.width / z), h / (b.height / z)); w = (b.width / z) * k; h = (b.height / z) * k; }
+      [w, h] = [Math.round(w), Math.round(h)];
+      if (/[ew]/.test(edge)) draw.size(el, "width", w);
+      if (/[ns]/.test(edge)) draw.size(el, "height", h);
+      if (free) draw.place(el, edge.includes("w") ? spot.x + b.width / z - w : spot.x, edge.includes("n") ? spot.y + b.height / z - h : spot.y);
+    }, (moved) => { if (moved) draw.commit(); });
+  }
+
+  function twice(e: MouseEvent) {
+    if ((e.target as HTMLElement).closest(".free") || draw.tool !== "select") return;
+    const p = at(e);
+    const el = draw.deeper(p.x, p.y);
+    if (!el || draw.isBoard(el)) return;
+    draw.choose([el]);
+    if (draw.isText(el)) draw.write(el);
+  }
+
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (draw.typing) draw.written();
+    const unit = e.deltaMode === 1 ? 16 : 1;
+    const p = at(e);
+    if (e.ctrlKey || e.metaKey) draw.zoom(Math.exp((-e.deltaY * unit) / 300), p.x, p.y);
+    else draw.look({ ...draw.cam, x: draw.cam.x - (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, y: draw.cam.y - (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit });
+  }
+  const passive = (node: HTMLElement) => { node.addEventListener("wheel", wheel, { passive: false }); return { destroy: () => node.removeEventListener("wheel", wheel) }; };
+
+  // Words are written in a field that lies exactly above the text. The text itself stays visible; the field shows only the cursor.
+  const words = $derived(read(() => {
+    const e = draw.typing;
+    if (!e?.isConnected) return null;
+    const [b, c, z] = [draw.box(e), draw.css(e), draw.cam.z];
+    const n = (v: string) => `${(parseFloat(v) || 0) * z}px`;
+    return { b, style: `left: ${b.x}px; top: ${b.y}px; width: ${Math.max(b.width, 8) + 2}px; height: ${Math.max(b.height, parseFloat(c.fontSize) * z * 1.2)}px; padding: ${n(c.paddingTop)} ${n(c.paddingRight)} ${n(c.paddingBottom)} ${n(c.paddingLeft)}; border-width: ${n(c.borderTopWidth)}; font-family: ${c.fontFamily.replaceAll('"', "'")}; font-size: ${n(c.fontSize)}; font-weight: ${c.fontWeight}; font-style: ${c.fontStyle}; line-height: ${c.lineHeight === "normal" ? "normal" : n(c.lineHeight)}; letter-spacing: ${c.letterSpacing === "normal" ? "normal" : n(c.letterSpacing)}; text-align: ${c.textAlign}; text-transform: ${c.textTransform}; white-space: ${/pre|wrap/.test(c.whiteSpace) || c.whiteSpace === "normal" ? "pre-wrap" : c.whiteSpace}; caret-color: ${hex(c.color)};` };
+  }));
+  const begin = (node: HTMLTextAreaElement) => { node.value = draw.typing?.innerText || draw.typing?.textContent || ""; node.focus(); node.select(); };
+
+  const add = (files: Iterable<File>, x: number, y: number) => { for (const f of files) if (f.type.startsWith("image/")) draw.picture(f, x, y).catch(onerror); };
+  const middle = () => ({ x: root.clientWidth / 2, y: root.clientHeight / 2 });
+  const away = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.("input, textarea, select, .term, .monaco-editor, [contenteditable]") || !!getSelection()?.toString();
+  function copy(e: ClipboardEvent, cut = false) {
+    if (away(e) || !draw.chosen.length) return;
+    e.preventDefault();
+    e.clipboardData?.setData("text/plain", draw.copy());
+    if (cut) draw.remove();
+  }
+  function paste(e: ClipboardEvent) {
+    if (away(e)) return;
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); const m = middle(); add(files, m.x, m.y); }
+    else if (draw.paste(e.clipboardData?.getData("text/plain") ?? "")) e.preventDefault();
+  }
+  let over = $state(false);
+  const act = (p: Promise<unknown>) => { p.catch(onerror); };
+</script>
+
+<svelte:document oncopy={copy} oncut={(e) => copy(e, true)} onpaste={paste} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="drawing" role="region" aria-label="Design {draw.path}" class:hand={space || draw.tool === "hand"} class:cross={draw.tool !== "select" && draw.tool !== "hand"} class:over bind:this={root} use:passive
+  onpointerdown={(e) => { e.stopPropagation(); down(e); }} onpointermove={(e) => { if (busy) return; const p = at(e); draw.over = draw.tool === "select" && !(e.target as HTMLElement).closest(".free") ? draw.hit(p.x, p.y, e.ctrlKey || e.metaKey) : null; }} onpointerleave={() => (draw.over = null)} ondblclick={twice}
+  ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = true; } }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); over = false; const p = at(e); add([...(e.dataTransfer?.files ?? [])], p.x, p.y); }}>
+  <iframe title="Design" tabindex="-1" sandbox="allow-same-origin" srcdoc="<!doctype html>" bind:this={frame}></iframe>
+  <div class="glass"></div>
+
+  {#each labels as l (l.e)}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <button class="free name" class:on={draw.chosen.includes(l.e)} tabindex="-1" style:left="{l.b.x}px" style:top="{l.b.y - 22}px" style:max-width="{Math.max(40, l.b.width)}px" onpointerdown={(e) => {
+      if (e.button || space || draw.tool !== "select") return;
+      e.stopPropagation(); e.preventDefault();
+      if (draw.typing) draw.written();
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      draw.choose(e.shiftKey ? [...draw.chosen, l.e] : [l.e]);
+      const [from, s] = [at(e), draw.spot(l.e)];
+      const b = draw.box(l.e);
+      drag(e, (p) => { const [dx, dy] = [p.x - from.x, p.y - from.y]; const n = draw.snap({ ...b, x: b.x + dx, y: b.y + dy }, [l.e], "all"); guides = n.guides; draw.place(l.e, Math.round(s.x + (dx + n.dx) / draw.cam.z), Math.round(s.y + (dy + n.dy) / draw.cam.z)); }, (moved) => { if (moved) draw.commit(); });
+    }}>{l.name}</button>
+  {/each}
+  {#if hover}<div class="line" style:left="{hover.x}px" style:top="{hover.y}px" style:width="{hover.width}px" style:height="{hover.height}px"></div>{/if}
+  {#each boxes as b, i (i)}<div class="line on" style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px"></div>{/each}
+  {#each guides as g, i (i)}<div class="guide" style={g.x !== undefined ? `left: ${g.x}px; top: ${g.from}px; width: 1px; height: ${g.to - g.from}px` : `left: ${g.from}px; top: ${g.y}px; width: ${g.to - g.from}px; height: 1px`}></div>{/each}
+  {#if drawn}<div class="line drawn" style:left="{drawn.x}px" style:top="{drawn.y}px" style:width="{drawn.width}px" style:height="{drawn.height}px"></div>{/if}
+  {#if around && one && !draw.typing}
+    <div class="size" style:left="{around.x + around.width / 2}px" style:top="{around.y + around.height + 6}px">{sizes}</div>
+    {#if canSize}{#each ["n", "s", "e", "w", "nw", "ne", "sw", "se"] as const as g (g)}
+      <div class="free grip {g}" class:corner={g.length === 2} style:left="{around.x + (g.includes('w') ? 0 : g.includes('e') ? around.width : g.length === 1 ? 0 : around.width / 2)}px" style:top="{around.y + (g.includes('n') ? 0 : g.includes('s') ? around.height : 0)}px" style:width={g === "n" || g === "s" ? `${around.width}px` : undefined} style:height={g === "e" || g === "w" ? `${around.height}px` : undefined} onpointerdown={(e) => resize(e, g)}></div>
+    {/each}{/if}
+  {/if}
+  {#if draw.typing && words}
+    {#key draw.typing}<textarea class="free words" aria-label="Text" spellcheck="false" style={words.style} use:begin oninput={(e) => draw.words(e.currentTarget.value)} onblur={() => draw.written()} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); draw.written(); } }}></textarea>{/key}
+  {/if}
+
+  <div class="free top">
+    {#if t?.state === "changed"}
+      <div class="ask" role="alert"><span>This design changed outside of this window, and you changed it here too.</span><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="Yours goes into the history of this file" onclick={() => act(code.take(t.path))}>Take the other one</button></div>
+    {:else if t?.state === "gone"}
+      <div class="ask" role="alert"><span>This design was deleted or moved. What you see is still here.</span><button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => { const p = t.path; draw.close(); act(code.drop(p)); }}>Close</button></div>
+    {:else if t?.no}<div class="ask" role="alert"><span>{t.no}</span></div>
+    {:else if draw.left.length}<div class="ask" role="note"><span>weft does not show {draw.left.map((n) => `<${n}>`).join(", ")} in a design. If you change it here, that part goes from the file.</span></div>{/if}
+  </div>
+  {#if t && !t.no && !draw.boards.length}<div class="empty"><h2>No artboard yet</h2><p>Press F and drag, or click for one of 1440 × 900.</p></div>{/if}
+
+  <div class="free tools" role="toolbar" aria-label="Design tools">
+    {#each tools as [id, name, key, icon] (id)}
+      {#if id === "frame"}<span class="bar"></span>{/if}
+      <button aria-label={name} aria-pressed={draw.tool === id} title="{name} ({key})" disabled={draw.locked && id !== "select" && id !== "hand"} onclick={() => { draw.written(); draw.tool = id; }}>
+        {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3 2.6 13 6.7 8.8 8.4 7 12.8z" fill="none" stroke="currentColor" stroke-linejoin="round" /></svg>{/if}</button>
+    {/each}
+    <button aria-label="Picture" title="Picture. You can also drop or paste one." disabled={draw.locked} onclick={() => picker?.click()}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
+    <input class="sr" type="file" accept="image/*" multiple tabindex="-1" aria-label="Choose pictures" bind:this={picker} onchange={(e) => { const m = middle(); add([...(e.currentTarget.files ?? [])], m.x, m.y); e.currentTarget.value = ""; }} />
+  </div>
+</div>
+
+<style>
+  .drawing { position: absolute; inset: 0; z-index: 4; overflow: hidden; background: var(--bg); cursor: default; touch-action: none; }
+  .drawing.over { box-shadow: inset 0 0 0 2px var(--blue); }
+  .hand, .hand * { cursor: grab; }
+  .cross, .cross .grip, .cross .name { cursor: crosshair; }
+  iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: light; }
+  .glass { position: absolute; inset: 0; }
+  .line, .guide { position: absolute; pointer-events: none; }
+  .line { box-shadow: 0 0 0 1px var(--focus); }
+  .line.on { box-shadow: 0 0 0 1px #1a8cff, 0 0 0 2px rgb(26 140 255 / 25%); }
+  .line.drawn { background: rgb(26 140 255 / 10%); }
+  .guide { background: #ff4d8d; }
+  .name { position: absolute; height: 20px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
+  .name:hover, .name.on { color: var(--focus); }
+  .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 3px; background: #1a8cff; color: #fff; font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .grip { position: absolute; }
+  .grip.n, .grip.s { height: 8px; margin-top: -4px; cursor: ns-resize; }
+  .grip.e, .grip.w { width: 8px; margin-left: -4px; cursor: ew-resize; }
+  .corner { width: 9px; height: 9px; margin: -4.5px; border: 1px solid #1a8cff; border-radius: 2px; background: #fff; }
+  .nw, .se { cursor: nwse-resize; }
+  .ne, .sw { cursor: nesw-resize; }
+  .words { position: absolute; margin: 0; resize: none; overflow: hidden; border: 0 solid transparent; outline: 0; background: none; color: transparent; user-select: text; cursor: text; }
+  .words::selection { background: rgb(26 140 255 / 30%); color: transparent; }
+  .top { position: absolute; left: 0; right: 0; top: 0; }
+  .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: #1d2b3a; color: var(--ink-hi); }
+  .ask span { flex: 1; min-width: 200px; }
+  .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .ask button:hover { background: var(--line-2); }
+  .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+  h2 { margin: 0; font-size: 18px; font-weight: 400; color: var(--ink-hi); }
+  .empty p { margin: 4px 0 0; color: var(--ink-3); }
+  .tools { position: absolute; left: 50%; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 40%); cursor: default; }
+  .tools button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 5px; color: var(--ink-3); cursor: pointer; }
+  .tools button:hover:enabled { background: rgb(255 255 255 / 8%); color: var(--ink-hi); }
+  .tools button:disabled { opacity: 0.4; cursor: default; }
+  .tools button[aria-pressed="true"] { background: var(--blue); color: #fff; }
+  .bar { width: 1px; height: 18px; margin: 0 4px; background: #454545; }
+</style>

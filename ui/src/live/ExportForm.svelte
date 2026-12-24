@@ -6,9 +6,9 @@
 
   export interface What { pages: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string } }
 
-  let { project, page, all, element, progress, width, height, picture, away, onclose }: {
+  let { project, page, all, element, progress, width, height, picture, away, drawn, onclose }: {
     project: string; page: { address: string; path: string }; all: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string };
-    progress: { done: number; total: number } | null; width: number; height: number; picture: (element: boolean) => Promise<string | null>; away: boolean; onclose: () => void;
+    progress: { done: number; total: number } | null; width: number; height: number; picture: (element: boolean) => Promise<string | null>; away: boolean; drawn?: () => Promise<{ path: string; html: string }[]>; onclose: () => void;
   } = $props();
 
   let what = $state<"element" | "page" | "all">(untrack(() => (element ? "element" : "page")));
@@ -24,7 +24,7 @@
 
   const kinds = [["png", "Picture", "file-media"], ["pdf", "PDF", "file-pdf"], ["video", "Film", "device-camera-video"]] as const;
   const many = $derived(what === "all" && all.length > 1);
-  const canNow = $derived(as === "png" && what !== "all");
+  const canNow = $derived(!drawn && as === "png" && what !== "all");
   const file = $derived(what === "element" ? element!.label.toLowerCase() : what === "all" ? project : page.path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home");
   $effect(() => {
     if (what === "all" && as === "video") what = "page";
@@ -40,6 +40,12 @@
         kind: as, name: file, pages: what === "all" ? all : [page], element: what === "element" ? { place: [...element!.place], tag: element!.tag } : undefined,
         width, height, scale, whole, seconds, fps,
       };
+      if (drawn) {
+        // The artboards of a design are named by their number.
+        const list = await drawn();
+        job.pages = what === "all" ? list : [list[Number(page.address)]];
+        if (!job.pages[0]) throw new Error("This artboard is not in the design any more.");
+      }
       if (canNow && now) {
         const data = await picture(what === "element");
         if (!data) throw new Error("The canvas gave no picture. Show the page on the canvas and try again.");
@@ -68,30 +74,30 @@
       <div class="pick">
         {#if element}<label><input type="radio" bind:group={what} value="element" /><span>{element.label}, the chosen element</span></label>{/if}
         <label><input type="radio" bind:group={what} value="page" /><span>{page.path}</span></label>
-        {#if all.length > 1}<label class:off={as === "video"}><input type="radio" bind:group={what} value="all" disabled={as === "video"} /><span>All {all.length} pages on the canvas</span></label>{/if}
+        {#if all.length > 1}<label class:off={as === "video"}><input type="radio" bind:group={what} value="all" disabled={as === "video"} /><span>All {all.length} {drawn ? "artboards" : "pages on the canvas"}</span></label>{/if}
       </div>
     </fieldset>
     <fieldset disabled={busy}>
       <legend>As</legend>
       <div class="kinds">
-        {#each kinds as [id, name, icon] (id)}<label><input class="sr" type="radio" bind:group={as} value={id} /><i aria-hidden="true" class="codicon codicon-{icon}"></i>{name}</label>{/each}
+        {#each kinds.filter(([id]) => !drawn || id !== "video") as [id, name, icon] (id)}<label><input class="sr" type="radio" bind:group={as} value={id} /><i aria-hidden="true" class="codicon codicon-{icon}"></i>{name}</label>{/each}
       </div>
     </fieldset>
     <fieldset disabled={busy} class="options">
       <legend class="sr">Options</legend>
       {#if as === "png"}
         <div class="line"><span id="x-size">Size</span><div class="parts" role="radiogroup" aria-labelledby="x-size">{#each [1, 2, 3] as n (n)}<label class:off={canNow && now}><input class="sr" type="radio" bind:group={scale} value={n} disabled={canNow && now} />{n}x</label>{/each}</div></div>
-        {#if what !== "element"}<label class="check"><input type="checkbox" bind:checked={whole} disabled={canNow && now} />The whole page, also what is further down</label>{/if}
+        {#if what !== "element" && !drawn}<label class="check"><input type="checkbox" bind:checked={whole} disabled={canNow && now} />The whole page, also what is further down</label>{/if}
         {#if canNow}<label class="check"><input type="checkbox" bind:checked={now} />As it is on the canvas now, with open menus and typed text</label>{/if}
-        {#if many}<p>One picture for each page, in a folder that you choose.</p>{/if}
-      {:else if as === "pdf"}<p>{many ? "One sheet for each page" : "One sheet"}, as large as {what === "element" ? "the element" : "the page"}. The text can be selected.</p>
+        {#if many}<p>One picture for each {drawn ? "artboard" : "page"}, in a folder that you choose.</p>{/if}
+      {:else if as === "pdf"}<p>{many ? `One sheet for each ${drawn ? "artboard" : "page"}` : "One sheet"}, as large as {what === "element" ? "the element" : drawn ? "the artboard" : "the page"}. The text can be selected.</p>
       {:else}
         <div class="line"><span id="x-long">Length</span><div class="parts" role="radiogroup" aria-labelledby="x-long">{#each [3, 5, 10, 20] as n (n)}<label><input class="sr" type="radio" bind:group={seconds} value={n} />{n} s</label>{/each}</div></div>
         <div class="line"><span id="x-size">Size</span><div class="parts" role="radiogroup" aria-labelledby="x-size">{#each [1, 2] as n (n)}<label><input class="sr" type="radio" bind:group={scale} value={n} />{n}x</label>{/each}</div></div>
         <div class="line"><span id="x-fps">Pictures a second</span><div class="parts" role="radiogroup" aria-labelledby="x-fps">{#each [30, 60] as n (n)}<label><input class="sr" type="radio" bind:group={fps} value={n} />{n}</label>{/each}</div></div>
         <p>From the moment the page appears, with its animations (WebM).</p>
       {/if}
-      {#if !(canNow && now)}<p>The page opens again in the background, signed in as you are.</p>{/if}
+      {#if !drawn && !(canNow && now)}<p>The page opens again in the background, signed in as you are.</p>{/if}
     </fieldset>
     {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
     {#if saved}<p class="good" role="status"><i aria-hidden="true" class="codicon codicon-check"></i>{saved.count > 1 ? `${saved.count} pictures are saved` : `${saved.name} is saved`}<button type="button" onclick={() => shell!.showExport()}>Show {saved.count > 1 ? "them" : "it"}</button></p>{/if}

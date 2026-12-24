@@ -11,6 +11,8 @@ mark a part of it and ask your agent. What changes is your code.
 
 - **Your app is the design file.** The pages are the real ones, with their scripts, sign-in and data. Click a link and you move to the page
   it leads to.
+- **Draw what does not exist yet.** A design is a canvas of artboards to draw on freely: frames, shapes, text and pictures. It is saved as one file
+  in your project, `name.weft`, plain HTML and CSS that git and your agent can read. The agent can change it, or build it in the app.
 - **Any project.** weft reads the project and proposes how to run it; you approve or change the commands. If your app is already running, type
   its address. A folder with only files needs no command.
 - **Change a style, get a change in code.** Choose an element, move a slider, and weft writes it where the style is written. When one line of
@@ -23,7 +25,7 @@ mark a part of it and ask your agent. What changes is your code.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: <kbd>Ctrl+Shift+`</kbd>), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
 - **Comments** stay at their element when the page changes.
-- **Export.** Pages or one element as PNG, PDF or video.
+- **Export.** Pages, artboards or one element as PNG or PDF, and pages as video.
 
 ## Get it
 

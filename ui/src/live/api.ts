@@ -31,7 +31,7 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export interface Box extends Rect { id: number; round: string }
 
 export interface ExportJob {
-  kind: "png" | "pdf" | "video" | "canvas"; name: string; pages: { address: string; path: string }[]; element?: { place: number[]; tag: string };
+  kind: "png" | "pdf" | "video" | "canvas"; name: string; pages: { address?: string; html?: string; path: string }[]; element?: { place: number[]; tag: string };
   width: number; height: number; scale?: number; whole?: boolean; seconds?: number; fps?: number; data?: string;
 }
 export interface Exported { saved?: string; count?: number; stopped?: boolean; problem?: string }
@@ -58,6 +58,8 @@ export interface WeftShell {
   openPage(address: string): Promise<void>;
   front(): Promise<void>; // brings the window to the front
   openWeb(address: string): Promise<void>;
+  /** A picture of an artboard, drawn where nobody sees it. */
+  draw(html: string, name: string): Promise<string | null>;
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;

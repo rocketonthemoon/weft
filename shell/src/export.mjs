@@ -60,7 +60,8 @@ class Page {
   }
   call = (fn, ...args) => this.js(`(${fn})(${args.map((a) => JSON.stringify(a)).join(", ")})`);
 
-  async start(film) {
+  /** drawn: artboards of a design. They come as text and load nothing, so their own rules must hold. */
+  async start(film, drawn = false) {
     await this.contents.loadURL("about:blank");
     const d = this.contents.debugger;
     d.attach("1.3");
@@ -72,7 +73,7 @@ class Page {
     });
     await this.send("Network.enable");
     await this.send("Page.enable");
-    await this.send("Page.setBypassCSP", { enabled: true });
+    if (!drawn) await this.send("Page.setBypassCSP", { enabled: true });
     await this.send("Emulation.setScrollbarsHidden", { hidden: true });
     await this.resize(this.height);
     if (film) await this.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${clock})()` });
@@ -129,6 +130,20 @@ class Page {
     await this.quiet(film ? 50 : 200, 5000);
     await this.js(`Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => 1)${film ? "" : ", new Promise((ok) => setTimeout(ok, 5000))"}])`);
     if (!film) await this.js("for (const a of document.getAnimations()) if (a.timeline === document.timeline && a.playState === 'running' && isFinite(a.effect?.getComputedTiming().endTime)) try { a.finish() } catch {}");
+  }
+
+  /** Shows an artboard of a design, and makes the page as large as it is. */
+  async draw({ html, path: name }) {
+    await this.contents.loadURL("about:blank");
+    const { frameTree } = await this.send("Page.getFrameTree");
+    await this.send("Page.setDocumentContent", { frameId: frameTree.frame.id, html });
+    await this.quiet(50, 5000);
+    await this.js("Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => 1), new Promise((ok) => setTimeout(ok, 5000))])");
+    const r = await this.call(() => { const b = document.querySelector("[data-board]")?.getBoundingClientRect(); return b && [Math.ceil(b.width), Math.ceil(b.height)]; });
+    if (!r?.[0] || !r[1]) throw new Trouble(`${name} has no size.`);
+    this.width = Math.min(r[0], 20_000);
+    await this.resize(Math.min(r[1], 30_000));
+    return { x: 0, y: 0, width: this.width, height: this.shown };
   }
 
   /** Makes room for everything on the page, and returns its height. */
@@ -219,7 +234,7 @@ export async function make(job, on) {
     return Buffer.from(await r.arrayBuffer());
   };
   const film = job.kind === "video";
-  const page = await new Page({ width: job.width, height: job.height, scale: job.kind === "png" || film ? job.scale : 1, origin, signal }).start(film);
+  const page = await new Page({ width: job.width, height: job.height, scale: job.kind === "png" || film ? job.scale : 1, origin, signal }).start(film, job.pages.every((p) => p.html));
   const files = names(job.pages);
   const total = job.pages.length;
   try {
@@ -227,6 +242,12 @@ export async function make(job, on) {
     const sheets = [];
     for (const [i, p] of job.pages.entries()) {
       tell(i, total);
+      if (p.html) {
+        const r = await page.draw(p);
+        if (job.kind === "pdf") sheets.push(await print(page, r, r.height));
+        else await on.save(files[i], await page.picture(r));
+        continue;
+      }
       await page.open(p);
       if (job.element) await page.find(job.element); // before the page changes its size
       const height = job.element || job.kind === "pdf" || job.whole ? await page.whole() : job.height;
@@ -241,6 +262,17 @@ export async function make(job, on) {
     if (job.kind === "pdf") await on.save(null, await join("pdf", parts(sheets)));
   } finally {
     signal.removeEventListener("abort", page.close);
+    page.close();
+  }
+}
+
+/** A picture of one artboard, for an agent. */
+export async function pictureOf(html, name) {
+  const page = await new Page({ width: 1200, height: 800, scale: 1, origin: "", signal: AbortSignal.timeout(20_000) }).start(false, true);
+  try {
+    const r = await page.draw({ html, path: name });
+    return await page.picture({ ...r, width: Math.min(r.width, 4000), height: Math.min(r.height, 8000) });
+  } finally {
     page.close();
   }
 }

@@ -111,6 +111,12 @@ func TestImages(t *testing.T) {
 	if len(list) != 2 || list[0].Path != "public/a.png" {
 		t.Fatalf("%+v", list)
 	}
+	file(t, filepath.Join(dir, "design", "Home.weft"), "<!doctype html>")
+	var designs []string
+	ask(t, s, "POST", "/live/designs"+q, struct{}{}, &designs, http.StatusOK)
+	if len(designs) != 1 || designs[0] != "design/Home.weft" {
+		t.Fatal(designs)
+	}
 	get := func(name string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", s.cfg.Origin+"/live/image"+q+"&path="+name, nil)
 		r.Header.Set(SecretHeader, s.cfg.Secret)

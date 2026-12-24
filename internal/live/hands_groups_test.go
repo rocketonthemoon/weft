@@ -41,6 +41,7 @@ func TestEveryToolAsks(t *testing.T) {
 		{"weft_state", `{}`, looks},
 		{"page_read", `{}`, looks},
 		{"page_picture", `{}`, looks},
+		{"design_picture", `{"file":"design.weft"}`, looks},
 		{"page_log", `{}`, looks},
 		{"page_wait", `{}`, looks},
 		{"page_open", `{"page":"/"}`, usual},

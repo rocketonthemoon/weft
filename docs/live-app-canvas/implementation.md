@@ -580,3 +580,17 @@ What was tried first, and what came of it:
 Use the app (V), Choose an element (S), Move the canvas (H), Comment (C) and Ask about an area (A). The first three stay until another
 one is chosen; the others are over once they are used. With Comment, a click leaves a comment, and a drag puts the picture
 of that area into the message to the agent.
+
+## Designs
+
+A design is a file of the project that ends in `.weft`: an HTML page in which each `<section data-board="Name">` right in the body is an
+artboard. `left`, `top`, `width` and `height` in its style say where it lies on the canvas. All the rest is ordinary HTML and CSS.
+
+- **One text, three ways in.** The text in the code tab is the truth. The canvas (`draw.svelte.ts`) shows it, and writes back what the person
+  draws as one step that can be undone. So saving, drafts, History, the check for changes from outside and git work as for any other file.
+  An agent uses its own file tools, and `design_picture` shows it an artboard.
+- **Nothing in a design runs.** The canvas is a frame without scripts. `<script>`, `<iframe>`, `<object>`, `<embed>` and `on…` attributes are
+  left out, and the person is told, because they also go from the file at the next change there. Nothing is loaded from the internet.
+- **Pictures** that are dropped go into `images/` beside the design. weft's page fetches them and gives them to the frame.
+- **Export** (`draw` in `export.mjs`) shows each artboard in a hidden window as a page of its own, with its pictures inside and a rule that it loads nothing.
+- **Not there:** a pen for free shapes, components that are used in several places, fonts from the internet, several people at once.

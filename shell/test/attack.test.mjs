@@ -110,13 +110,22 @@ test("nor right after the person used the page", async () => {
 
 test("the person sees that a page fills the screen, and gets out", async () => {
   const frame = await show(`<title>x</title><button id="b" style="position:fixed;inset:30% 30%" onclick="document.documentElement.requestFullscreen()">b</button><script>addEventListener("keydown", (e) => e.preventDefault(), true)</script>`);
+  await weft.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    const from = Date.now();
+    globalThis.moves = [];
+    for (const n of ["enter-full-screen", "leave-full-screen", "enter-html-full-screen", "leave-html-full-screen"]) for (const [who, x] of [["window", w], ["page", w.webContents]]) x.on(n, () => globalThis.moves.push(`${Date.now() - from} ms: ${who} ${n}`));
+    w.webContents.on("before-input-event", (_, i) => globalThis.moves.push(`${Date.now() - from} ms: ${i.type} ${i.key}`));
+  });
   await click(frame, "#b");
   const says = win.getByText("fills the screen. Press Esc to leave.");
   await says.waitFor();
   assert.ok(await says.evaluate((e) => { const b = e.getBoundingClientRect(); return e.textContent.startsWith("localhost:") && b.width > 100 && b.y >= 0; }));
   if (process.env.WEFT_SHOTS) await win.screenshot({ path: path.join(process.env.WEFT_SHOTS, "full-screen.png") });
   await realKey(weft, win, "Escape");
-  await until(() => win.evaluate(() => !document.fullscreenElement), "the screen is weft's again");
+  await until(() => win.evaluate(() => !document.fullscreenElement), "the screen is weft's again").catch(async (e) => {
+    throw new Error(`${e.message}. ${await weft.evaluate(({ BrowserWindow }) => `${globalThis.moves.join("; ")}; now ${Date.now()}, the window fills the screen: ${BrowserWindow.getAllWindows()[0].isFullScreen()}`)}`);
+  });
   await until(async () => !(await says.isVisible()), "the notice is gone");
 });
 

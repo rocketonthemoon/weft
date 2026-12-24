@@ -53,6 +53,18 @@ func looksLike(kind string, b []byte) bool {
 }
 
 func (s *Server) imageRoutes() {
+	inFolder(s, "/live/designs", func(ctx context.Context, ss *session, root *os.Root, _ struct{}) (any, error) {
+		out := []string{}
+		for _, name := range s.projectFiles(ctx, ss) {
+			if !strings.EqualFold(path.Ext(name), ".weft") || len(out) >= maxImages {
+				continue
+			}
+			if info, err := root.Stat(filepath.FromSlash(name)); err == nil && info.Mode().IsRegular() {
+				out = append(out, name)
+			}
+		}
+		return out, nil
+	})
 	inFolder(s, "/live/images", func(ctx context.Context, ss *session, root *os.Root, _ struct{}) (any, error) {
 		type picture struct {
 			Path string `json:"path"`

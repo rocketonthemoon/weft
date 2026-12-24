@@ -1,0 +1,262 @@
+// Designs: artboards that the person draws freely, saved as a .weft file of the project.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright-core";
+import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
+
+const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-drawing-"));
+const project = path.join(tmp, "harbor");
+const file = path.join(project, "design.weft");
+const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
+const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+let weft, win;
+
+const until = async (fn, what) => {
+  let last;
+  for (let i = 0; i < 80; i++) {
+    try { if ((last = await fn())) return last; } catch (e) { last = e.message; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`${what} (last: ${JSON.stringify(last)}; bars: ${await win.locator(".bars").allTextContents()}; file:\n${readFileSync(file, "utf8")})`);
+};
+const button = (name) => win.getByRole("button", { name, exact: true });
+const field = (name) => win.locator(".panel").getByLabel(name, { exact: true });
+const text = () => readFileSync(file, "utf8");
+const saved = (re, what) => until(() => re.test(text()), what);
+const design = () => win.frames().find((f) => f.url() === "about:srcdoc");
+/** A place on an artboard, in pixels of the design. */
+const spot = async (x, y, board = 0) => {
+  const b = await design().locator("[data-board]").nth(board).boundingBox();
+  const z = await design().evaluate(() => new DOMMatrix(getComputedStyle(document.body).transform).a);
+  return [b.x + x * z, b.y + y * z];
+};
+const drag = async (from, to, held) => {
+  await win.mouse.move(...from);
+  await win.mouse.down();
+  if (held) await win.keyboard.down(held);
+  await win.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 4 });
+  await win.mouse.move(...to, { steps: 4 });
+  await win.mouse.up();
+  if (held) await win.keyboard.up(held);
+};
+const draw = async (key, x, y, w, h, board = 0) => {
+  await win.keyboard.press(key);
+  await drag(await spot(x, y, board), await spot(x + w, y + h, board));
+};
+const click = async (x, y, opts) => win.mouse.click(...(await spot(x, y)), opts);
+
+before(async () => {
+  execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
+  mkdirSync(project, { recursive: true });
+  writeFileSync(path.join(project, "notes.txt"), "a harbor");
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
+  win = await weft.firstWindow({ timeout: 15000 });
+  win.setDefaultTimeout(8000);
+  await withRightPane(win);
+  await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
+});
+after(async () => {
+  await shut(weft, path.join(tmp, "state"));
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("a new design starts from the home screen, and is a file of the project", async () => {
+  await shoot("home");
+  await button("New design").click();
+  await win.getByRole("region", { name: "Design design.weft" }).waitFor();
+  await saved(/data-board="Artboard 1"/, "the file has an artboard");
+  await until(() => design()?.locator("[data-board]").count(), "the artboard is on the canvas");
+  await settled(win);
+});
+
+test("shapes and text are drawn, and saved by themselves", async () => {
+  await draw("r", 100, 100, 300, 200);
+  await saved(/<div style="position: absolute; left: \d+px; top: \d+px; width: \d+px; height: \d+px; background: #d4d4d8;">/, "the rectangle is in the file");
+  for (const [name, n] of [["X", 100], ["Y", 100], ["W", 300], ["H", 200]]) {
+    await field(name).fill(String(n));
+    await field(name).press("Enter");
+  }
+  await saved(/left: 100px; top: 100px; width: 300px; height: 200px/, "the numbers are in the file");
+  await win.keyboard.press("t");
+  await click(500, 120);
+  await win.getByRole("textbox", { name: "Text", exact: true }).fill("Boats for\nthe island");
+  await shoot("typing");
+  await win.keyboard.press("Escape");
+  await saved(/pre-wrap;">Boats for\nthe island<\/div>/, "the words are in the file");
+  await field("Size").fill("48");
+  await field("Size").press("Enter");
+  await saved(/font-size: 48px/, "the size is in the file");
+  await field("Colour, as #RRGGBB").fill("#0b655e");
+  await field("Colour, as #RRGGBB").press("Enter");
+  await saved(/[ "]color: (#0b655e|rgb\(11, 101, 94\))/, "the colour is in the file");
+  await shoot("drawn");
+  await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
+});
+
+test("things are moved, resized, copied and deleted, and each step can be undone", async () => {
+  await click(700, 700);
+  await click(200, 180);
+  assert.equal(await field("X").inputValue(), "100");
+  await drag(await spot(200, 180), await spot(200, 480));
+  await until(async () => +(await field("Y").inputValue()) > 380, "it moved down");
+  await win.keyboard.press("Control+z");
+  await until(async () => (await field("Y").inputValue()) === "100", "it is back");
+  await win.keyboard.press("Control+Shift+z");
+  await until(async () => +(await field("Y").inputValue()) > 380, "it moved again");
+  await win.keyboard.press("Control+z");
+  await until(async () => (await field("Y").inputValue()) === "100", "it is back");
+  await drag(await spot(400, 300), await spot(470, 380));
+  await until(async () => +(await field("W").inputValue()) > 350 && +(await field("H").inputValue()) > 250, "it is larger");
+  await win.keyboard.press("Control+z");
+  await until(async () => (await field("W").inputValue()) === "300", "it has its old size");
+  await win.keyboard.press("Shift+ArrowRight");
+  await until(async () => (await field("X").inputValue()) === "110", "the keys move it");
+  await win.keyboard.press("Control+z");
+  await win.keyboard.press("Control+d");
+  await until(async () => (await design().locator("[data-board] > div").count()) === 3, "there is a copy");
+  await win.keyboard.press("Delete");
+  await until(async () => (await design().locator("[data-board] > div").count()) === 2, "the copy is gone");
+  await saved(/left: 100px; top: 100px; width: 300px; height: 200px/, "the first one is as it was");
+});
+
+test("a frame can keep its parts in a row", async () => {
+  await draw("f", 100, 500, 700, 200);
+  for (const x of [130, 330, 580]) await draw("r", x, 540, 120, 100);
+  await click(780, 520);
+  await win.locator(".three").getByRole("button", { name: "Row", exact: true }).click();
+  await saved(/data-frame="" style="[^"]*display: flex; flex-direction: row;/, "the frame is a row");
+  assert.equal(await design().locator("[data-frame] > div").count(), 3);
+  const place = () => design().locator("[data-frame] > div").evaluateAll((l) => l.map((e) => [e.getBoundingClientRect().x, getComputedStyle(e).position]));
+  const row = await place();
+  assert.ok(row[0][0] < row[1][0] && row[1][0] < row[2][0], "their order stays");
+  assert.ok(row.every(([, p]) => p !== "absolute"), "they stand in the row");
+  await field("Gap").fill("40");
+  await field("Gap").press("Enter");
+  await saved(/gap: 40px/, "the gap is in the file");
+  await shoot("row");
+  await win.locator(".three").getByRole("button", { name: "Free", exact: true }).click();
+  await until(async () => (await place()).every(([, p]) => p === "absolute"), "they are free again");
+});
+
+test("layers have names, and the one that is chosen there is chosen on the canvas", async () => {
+  const tree = win.getByRole("tree", { name: "Layers" });
+  await tree.getByRole("treeitem", { name: "Boats for the island" }).click();
+  await until(async () => (await field("Size").inputValue()) === "48", "the text is chosen");
+  await tree.getByRole("treeitem", { name: "Boats for the island" }).dblclick();
+  await win.getByLabel("Name of the layer").fill("Headline");
+  await win.keyboard.press("Enter");
+  await saved(/data-name="Headline"/, "the name is in the file");
+  await tree.getByRole("treeitem", { name: "Headline" }).waitFor();
+});
+
+test("a picture that is dropped goes into the project, and its name into the design", async () => {
+  const at = await spot(900, 200);
+  await win.evaluate(([x, y, data]) => {
+    const t = new DataTransfer();
+    t.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "a boat.png", { type: "image/png" }));
+    document.querySelector(".drawing").dispatchEvent(new DragEvent("drop", { dataTransfer: t, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  }, [...at, PNG.toString("base64")]);
+  await saved(/<img alt="" src="images\/a-boat.png"/, "the design names the file");
+  assert.deepEqual(readFileSync(path.join(project, "images", "a-boat.png")), PNG);
+  assert.ok(!text().includes("blob:"));
+});
+
+test("what an agent or another editor writes shows at once, and nothing in it runs", async () => {
+  await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
+  const now = text().replace("</body>", `  <section data-board="Phone" style="left: 1600px; top: 0px; width: 390px; height: 844px;">
+    <h1 onclick="parent.hit = 1" style="color: var(--sea);">Ferry</h1><img src="images/a-boat.png" width="50" height="50" onload="parent.hit = 1"><script>parent.hit = 1; document.title = "ran"</script><iframe src="https://example.com/"></iframe>
+  </section>\n</body>`).replace("<style>", "<style>\n  :root { --sea: #0a5c7a; }");
+  writeFileSync(file, now);
+  await until(async () => (await design().locator("[data-board]").count()) === 2, "the second artboard is there");
+  await win.getByText("weft does not show <script>, <iframe> in a design.").waitFor();
+  await until(() => design().locator("[data-board=Phone] img").evaluate((i) => i.naturalWidth === 1), "its picture is there");
+  assert.equal(await win.evaluate(() => window.hit), undefined);
+  assert.equal(text(), now, "looking at it changes nothing");
+  await win.getByRole("button", { name: "Show all artboards" }).click();
+  await shoot("two");
+  const tree = win.getByRole("tree", { name: "Layers" });
+  await tree.getByRole("treeitem", { name: "Ferry" }).click();
+  await win.locator(".panel .own button", { hasText: "sea" }).click();
+  await saved(/color: var\(--sea\)/, "a colour of the design keeps its name");
+});
+
+test("the code beside it is the same text, and the app comes back", async () => {
+  await button("Show the code of the design").click();
+  await win.locator(".monaco-editor").getByText("data-board").first().waitFor();
+  await button("Show the code of the design").click();
+  await field("Size").fill("30");
+  await field("Size").press("Enter");
+  await button("App").click(); // before it was saved by itself
+  await saved(/font-size: 30px/, "it is saved on the way out");
+  await win.getByRole("region", { name: "Design design.weft" }).waitFor({ state: "detached" });
+  await win.locator("aside").getByRole("button", { name: "design", exact: true }).click();
+  await until(async () => (await design()?.locator("[data-board]").count()) === 2, "the design is there again");
+});
+
+test("two changes at the same time: the person decides", async () => {
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
+  const theirs = text().replace("Ferry", "Night ferry");
+  await field("Size").fill("36");
+  writeFileSync(file, theirs); // before weft saves its own
+  await field("Size").press("Enter");
+  const bar = win.locator(".drawing [role=alert]");
+  await bar.waitFor();
+  await shoot("conflict");
+  assert.equal(text(), theirs, "nothing is written over");
+  await bar.getByRole("button").first().click();
+  await bar.waitFor({ state: "detached" });
+});
+
+test("the question to the agent has the design, the part and its picture", async () => {
+  await win.getByRole("tab", { name: "Agent" }).click();
+  await win.locator(".right").getByRole("button", { name: "Add an agent" }).click();
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Command", { exact: true }).fill(fake);
+  await win.getByRole("button", { name: "Save", exact: true }).click();
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await win.getByRole("tab", { name: "Design" }).click();
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
+  await button("Ask about it").click();
+  await until(async () => /In “Headline” \(<div>\) on the artboard “Artboard 1” of the design design\.weft/.test(await win.locator(".right textarea").inputValue()), "the message names it");
+  await win.getByAltText("Goes with your message").waitFor();
+  await shoot("ask");
+});
+
+test("an agent gets a picture of an artboard, and hears how designs are made", async () => {
+  const box = win.locator(".right textarea");
+  await win.getByLabel("Remove the picture").click();
+  await box.fill('tool design_picture {"file":"design.weft","artboard":"Phone"}');
+  await box.press("Enter");
+  await win.getByText("The artboard Phone of design.weft as it is saved. All artboards: Artboard 1, Phone.").first().waitFor();
+});
+
+test("artboards become pictures and a PDF", async () => {
+  const [png, pdf] = [path.join(tmp, "out.png"), path.join(tmp, "out.pdf")];
+  const to = (p) => weft.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, p);
+  await win.getByRole("tab", { name: "Design" }).click();
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Phone" }).click();
+  await button("Export").click();
+  const form = win.getByRole("dialog", { name: "Export" });
+  await shoot("export");
+  await to(png);
+  await form.getByRole("button", { name: "Export", exact: true }).click();
+  await form.getByText("out.png is saved").waitFor();
+  const b = readFileSync(png);
+  assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [780, 1688]);
+  await form.getByText("All 2 artboards").click();
+  await form.getByText("PDF", { exact: true }).click();
+  await to(pdf);
+  await form.getByRole("button", { name: "Export", exact: true }).click();
+  await form.getByText("out.pdf is saved").waitFor();
+  const boxes = [...readFileSync(pdf, "latin1").matchAll(/\/MediaBox\s*\[\s*([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)\s*\]/g)].slice(-2).map((m) => `${Math.round(m[3])} ${Math.round(m[4])}`); // the last ones count
+  assert.deepEqual(boxes.sort(), ["1080 676", "293 634"]);
+  if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "out.png"), b);
+});

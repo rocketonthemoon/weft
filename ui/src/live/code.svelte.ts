@@ -24,12 +24,12 @@ export class Code {
   readonly dirty = $derived(this.tabs.filter((t) => t.dirty));
 
   #project: () => number;
-  #saved: () => void;
+  #saved: (path: string) => void;
   #held = new Map<string, Held>();
   #checking = false;
   #waiting: KeptTab[] = []; // typed the last time, into files that could not be opened
 
-  constructor(on: { project: () => number; saved: () => void }) {
+  constructor(on: { project: () => number; saved: (path: string) => void }) {
     this.#project = on.project;
     this.#saved = on.saved;
     setInterval(() => { if (!document.hidden) this.check().catch(() => {}); }, 1500);
@@ -133,7 +133,7 @@ export class Code {
     h.saved = version;
     t.state = "";
     this.#mark(path);
-    this.#saved();
+    this.#saved(path);
     return true;
   }
 

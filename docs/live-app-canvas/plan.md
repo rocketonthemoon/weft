@@ -7,7 +7,8 @@ Status: built. What is still open is at the end of the implementation plan. How 
 
 Open a project folder. Ask the agent to run it. Every page of the running app shows as a live artboard
 on the canvas. Use it, edit it, or drag over a part of it and ask for a change. The files in the project
-change, and git keeps track. There are no separate design files.
+change, and git keeps track. For a
+screen that does not exist yet there are designs: artboards to draw on freely, each design one file of the project.
 
 ## Decisions already made
 
@@ -17,6 +18,7 @@ change, and git keeps track. There are no separate design files.
   earlier decision, "No MCP".) New threads ask before what is risky; the person can choose another way for each thread.
 - No preview mode and no tool modes. Click uses the app, the tag on an element edits it, a drag asks.
 - The terminal opens at the bottom, chat is on the right.
+- **Designs are files too.** A design ends in `.weft` and is plain HTML and CSS, so git, the editor and every agent can work with it.
 - The Vector Store and the Design System are gone.
 - The look is VS Code's design language: title bar with a command centre, activity bar, side bar, editor
   tabs, panel, status bar, codicons and the Dark Modern colours. We use neither its name nor its logo.
@@ -111,7 +113,7 @@ Electron window (Chromium)           weft core (Go)                   your proje
 | Canvas pan, zoom and selection (`ui/src/editor`) | Electron shell and page helper | Vector Store (`internal/illustrations`) |
 | Tabs, command menu, comments | Terminals | Design System (`internal/designsystem`, `designdocs`, `designtokens`) |
 | Snapshots (`internal/checkpoint`) | Agent link over ACP | MCP server (`internal/mcp`, `cmd/weft-stdio`) |
-| Go core, started by Electron | Page finder, source finder | Wails shell (`desktop/`), weft's own design file format |
+| Go core, started by Electron | Page finder, source finder | Wails shell (`desktop/`), the old design files (designs are plain HTML now) |
 | Desktop settings, menus and installers, redone for Electron | Project files, search, git panes | |
 
 The remove column is a list to confirm, not a decision.

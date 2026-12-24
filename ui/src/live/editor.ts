@@ -7,7 +7,7 @@ import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 
 (self as unknown as { MonacoEnvironment: object }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
-for (const [id, extensions] of [["html", [".vue", ".svelte", ".astro", ".njk", ".hbs", ".ejs", ".erb", ".tmpl", ".gohtml"]], ["css", [".pcss", ".postcss"]], ["javascript", [".mjs", ".cjs"]], ["typescript", [".mts", ".cts"]], ["ini", [".env", ".toml", ".conf"]]] as const) {
+for (const [id, extensions] of [["html", [".weft", ".vue", ".svelte", ".astro", ".njk", ".hbs", ".ejs", ".erb", ".tmpl", ".gohtml"]], ["css", [".pcss", ".postcss"]], ["javascript", [".mjs", ".cjs"]], ["typescript", [".mts", ".cts"]], ["ini", [".env", ".toml", ".conf"]]] as const) {
   monaco.languages.register({ id, extensions: [...extensions] });
 }
 monaco.editor.defineTheme("weft", {

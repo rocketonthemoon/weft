@@ -46,6 +46,7 @@ if (window === window.top) {
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
       export: (job) => ipcRenderer.invoke("export", job),
+      draw: (html, name) => ipcRenderer.invoke("draw", html, name),
       stopExport: () => ipcRenderer.invoke("stop-export"),
       showExport: () => ipcRenderer.invoke("show-export"),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),

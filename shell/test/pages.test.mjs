@@ -117,7 +117,8 @@ test("a restart on another port keeps the pages as the person left them, and so 
   await win.locator("nav").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("article").getByRole("button", { name: /^Restart / }).click();
   await until(async () => (await port()) !== was, "the app has another port");
-  await win.waitForTimeout(1000); // the links of the pages are found again
+  await pages(left);
+  await win.waitForTimeout(1000); // the links of the pages are found again, and bring back nothing else
   assert.deepEqual(await tabs(), left);
   assert.deepEqual(await spot(), place);
   await goHome();

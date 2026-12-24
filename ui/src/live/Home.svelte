@@ -2,9 +2,9 @@
   import type { Snippet } from "svelte";
   import type { About, Project } from "./api.ts";
 
-  let { projects, about, agent, busy, onopen, onstart, onchoose, onagents, running }: {
+  let { projects, about, agent, busy, onopen, onstart, onchoose, ondesign, onagents, running }: {
     projects: Project[]; about: About[]; agent: string; busy: boolean;
-    onopen: (folder: string) => void; onstart: (folder: string, text: string) => void; onchoose: () => void; onagents: () => void;
+    onopen: (folder: string) => void; onstart: (folder: string, text: string) => void; onchoose: () => void; ondesign: () => void; onagents: () => void;
     running: Snippet; // the field for the address of an app that already runs
   } = $props();
 
@@ -57,6 +57,7 @@
         <div>
           <h3>Start</h3>
           <button class="do" disabled={busy} onclick={onchoose}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>Open a folder</span></button>
+          <button class="do" disabled={busy} title="Draw freely, without an app. You choose the folder where it is saved." onclick={ondesign}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>New design</span></button>
           {#if projects.length > 1}<button class="do" aria-expanded={searching} onclick={() => { searching = !searching; query = ""; }}><i aria-hidden="true" class="codicon codicon-search"></i><span>Search projects</span></button>{/if}
           {#if !agent}<button class="do" onclick={onagents}><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>Add an agent</span></button>{/if}
           <div class="own"><i aria-hidden="true" class="codicon codicon-globe"></i>{@render running()}</div>
