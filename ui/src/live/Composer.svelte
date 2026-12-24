@@ -221,7 +221,7 @@
       {/if}
       {#each models as o (o.id)}
         <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
-          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}>{#if order(o) === 1}<i aria-hidden="true" class="codicon codicon-sparkle"></i>{/if}<span>{order(o) === 3 ? `${o.name}: ` : ""}{said(o)}</span></Pick>
+          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}>{#if order(o) === 1}<i aria-hidden="true" class="codicon codicon-sparkle"></i>{/if}<span>{order(o) === 3 || (order(o) === 2 && /^default/i.test(said(o))) ? `${o.name}: ` : ""}{said(o)}</span></Pick>
       {/each}
       </div>
       {#if t}

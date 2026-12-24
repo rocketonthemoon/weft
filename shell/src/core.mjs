@@ -29,11 +29,17 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {},
     let started = false;
     let why = ""; // in words for the person
     child.once("error", fail);
-    // Not on "exit": what it said last may still be on its way.
-    child.once("close", (code, signal) => {
+    // Not at once on "exit": what it said last may still be on its way. But "close" may never come, as another program
+    // that it started can hold its output open.
+    let ended = false;
+    const end = (code, signal) => {
+      if (ended) return;
+      ended = true;
       if (!started) fail(Object.assign(new Error(`weft's core stopped before it was ready (code ${code})`), { why }));
       else if (!stopping) onExit(code, signal);
-    });
+    };
+    child.once("close", end);
+    child.once("exit", (code, signal) => setTimeout(end, 1000, code, signal));
     createInterface({ input: child.stdout }).on("line", (line) => {
       let m;
       try {

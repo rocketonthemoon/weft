@@ -113,3 +113,24 @@ test("a full disk is said in words, and weft starts once there is room", { skip:
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a core that stopped is noticed, also while a program that it started holds its output open", async () => {
+  const file = path.join(state, "holds.mjs");
+  writeFileSync(file, `import { spawn } from "node:child_process";
+const p = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "inherit", "inherit"], detached: true });
+p.unref();
+console.log(JSON.stringify({ url: "http://127.0.0.1:1/" }));
+console.log(JSON.stringify({ app: String(p.pid) }));
+setTimeout(() => {}, 20000);`);
+  let left = 0;
+  let stopped;
+  const exit = new Promise((ok) => { stopped = ok; });
+  const core = await startCore({ bin: process.execPath, args: [file], onApp: (pid) => { left = Number(pid); }, onExit: () => stopped("noticed") });
+  try {
+    for (let i = 0; i < 100 && !left; i++) await new Promise((r) => setTimeout(r, 50));
+    core.kill();
+    assert.equal(await Promise.race([exit, new Promise((r) => setTimeout(r, 6000, "not noticed"))]), "noticed");
+  } finally {
+    if (left) process.kill(left, "SIGKILL");
+  }
+});
