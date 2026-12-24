@@ -16,7 +16,14 @@ export class Comments {
   #project: () => number;
 
   constructor(project: () => number) { this.#project = project; }
-  async #post(what: string, body: object) {
+  #turn: Promise<unknown> = Promise.resolve();
+  /** One after the other: each answer is the whole list, so an older one must not come last. */
+  #post(what: string, body: object) {
+    const mine = this.#turn.catch(() => {}).then(() => this.#send(what, body));
+    this.#turn = mine;
+    return mine;
+  }
+  async #send(what: string, body: object) {
     const project = this.#project();
     const list = await call<Comment[]>("POST", `/live/comments${what}?project=${project}`, body);
     if (project === this.#project()) this.list = list;

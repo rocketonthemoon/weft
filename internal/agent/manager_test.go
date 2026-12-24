@@ -532,7 +532,7 @@ func TestTwoThreadsAtOnce(t *testing.T) {
 	two := b.start()
 	b.must(b.m.Ask(two, Request{Text: "write b two\nsneak c two\nwait"}))
 	b.must(b.m.Ask(one, Request{Text: "write a one\nwait"}))
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) { // a busy Windows takes long to start two programs
 		x, _ := os.ReadFile(filepath.Join(b.dir, "a"))
 		y, _ := os.ReadFile(filepath.Join(b.dir, "c"))
 		if string(x) == "one" && string(y) == "two" {

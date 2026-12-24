@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-comments-"));
@@ -175,4 +175,36 @@ test("resolving, opening again, deleting, and all is there the next time", async
   await button("Comment").click();
   await win.keyboard.press("Escape");
   await until(async () => !(await win.getByText("Click on the place").count()), "Escape stops it");
+});
+
+test("the tools: move the canvas over a page, and drag with Comment to ask about an area", async () => {
+  const at = () => win.locator("iframe").first().boundingBox();
+  const drag = async (from, to) => {
+    await win.mouse.move(...from);
+    await win.mouse.down();
+    await win.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
+    await win.mouse.move(...to);
+    await win.mouse.up();
+  };
+  await win.keyboard.press("Escape");
+  await button("Show all pages").click();
+  await win.waitForFunction(() => !document.querySelector(".world.gliding"));
+  await button("Move the canvas").click();
+  await settled(win);
+  const was = await at();
+  await drag([was.x + 100, was.y + 60], [was.x + 130, was.y + 80]);
+  const now = await at();
+  assert.deepEqual([now.x - was.x, now.y - was.y].map(Math.round), [30, 20]);
+  await shoot("tools");
+  await win.locator(".tools").getByRole("button", { name: "Move the canvas" }).press("c");
+  assert.equal(await win.locator(".tools").getByRole("button", { name: "Comment" }).getAttribute("aria-pressed"), "true");
+  await settled(win);
+  await shoot("tools-comment");
+  const count = await win.locator('.right img[src^="data:"]').count();
+  await drag([now.x + 10, now.y + 10], [now.x + 130, now.y + 70]);
+  await until(async () => (await win.locator('.composer img[src^="data:"]').count()) > 0 && (await win.locator('.right img[src^="data:"]').count()) > count, "the picture is in the message");
+  await win.locator(".composer .chip", { hasText: "/" }).first().waitFor();
+  assert.equal(await win.locator("textarea[aria-label=Comment]").count(), 0); // it is not a comment
+  assert.equal(await win.locator(".tools").getByRole("button", { name: "Use the app" }).getAttribute("aria-pressed"), "true");
+  await shoot("tools-asked");
 });

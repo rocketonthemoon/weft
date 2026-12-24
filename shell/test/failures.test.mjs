@@ -260,7 +260,11 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
       await new Promise((r) => setTimeout(r, 2500));
       return Promise.race([still(), new Promise((ok) => setTimeout(ok, 1000))]); // a page that goes away never answers
     }, "the page stays");
-    await inPage("setTimeout(() => { for (;;); }, 10); 1");
+    // A frame that is just being loaded is empty and shares weft's own process, which must not hang.
+    await until(() => weft.evaluate(({ BrowserWindow }) => Promise.race([
+      BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && document.readyState === 'complete' && !!setTimeout(() => { for (;;); }, 10)").catch(() => false),
+      new Promise((ok) => setTimeout(ok, 1000, false)),
+    ])), "the page hangs");
     if (again) {
       await new Promise((r) => setTimeout(r, 300));
       await win.getByRole("button", { name: /^Load .* again$/ }).first().evaluate((b) => b.click());

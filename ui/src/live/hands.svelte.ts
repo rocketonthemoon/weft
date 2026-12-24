@@ -9,8 +9,8 @@ interface Step { do: string; element?: string; text?: string }
 interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[] }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
-/** An agent on a page. x and y are where its pointer is. */
-export interface Use { thread: string; by: string; x: number; y: number; clicks: number; taken: boolean }
+/** An agent on a page. */
+export interface Use { thread: string; by: string; taken: boolean }
 
 /** Something that the agent is told in words. */
 export class No extends Error {}
@@ -31,7 +31,7 @@ interface Weft {
   front(): string; // the page that the person used last
   open(address: string): Artboard;
   picture(name: string): Promise<string | null>;
-  show(a: Artboard): void; // if the person follows the agent
+  show(a: Artboard): void; // unless the person is busy
   /** All that is not on a page: panes, comments, export. left: nobody waits for it any more. */
   other(m: Errand, spot: (element: string) => Promise<{ frame: string; x: number; y: number }>, left: () => boolean): Promise<Seen>;
 }
@@ -157,7 +157,7 @@ export class Hands {
     const has = this.pages[name];
     if (has && has.thread !== m.thread) throw new No(`${has.by} uses this page now. Wait, or work on another page.`);
     if (has?.taken) throw new Taken(name);
-    if (!has) this.pages[name] = { thread: m.thread, by: m.by, x: -1, y: -1, clicks: 0, taken: false };
+    if (!has) this.pages[name] = { thread: m.thread, by: m.by, taken: false };
     const a = this.#weft.canvas().artboards.find((x) => x.id === this.#frame(name)?.artboard);
     if (a) this.#weft.show(a);
     return this.pages[name];
@@ -205,10 +205,7 @@ export class Hands {
       p = q;
       if (still) break;
     }
-    [use.x, use.y] = [p.x, p.y];
-    await sleep(260); // the person sees the pointer go there
     if (use.taken) throw new Taken(name);
-    use.clicks++;
     const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });
     if (s.do === "click" || s.do === "double") return note;
     await this.#act(name, { kind: "text", element: s.element, add: s.do === "add", text: s.text ?? "" });

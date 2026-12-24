@@ -292,5 +292,7 @@ test("an element is chosen with the button too, however small the page is", asyn
   await win.mouse.move(...at);
   await win.mouse.click(...at);
   await win.locator(".head").getByText("index.html:7").waitFor();
-  assert.equal(await win.getByRole("button", { name: "Choose an element" }).getAttribute("aria-pressed"), "false");
+  assert.equal(await win.getByRole("button", { name: "Choose an element" }).getAttribute("aria-pressed"), "true"); // for the next one
+  await win.getByRole("button", { name: "Use the app" }).click();
+  assert.equal(await win.locator(".view > .layer").count(), 0);
 });

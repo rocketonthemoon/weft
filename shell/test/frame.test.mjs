@@ -61,8 +61,11 @@ after(async () => {
 test("in a narrow window the page has the room", async () => {
   await until(async () => !(await win.getByRole("region", { name: "Terminal" }).count()), "the terminal shuts when the page is there");
   assert.equal(await win.locator(".weft > .right").count(), 0);
-  const [view, page] = [await win.locator(".view").boundingBox(), await win.locator("iframe").boundingBox()];
-  assert.ok(page.width > view.width * 0.7 || page.height > view.height * 0.7, `the page is ${page.width} by ${page.height} in ${view.width} by ${view.height}`);
+  // The page takes the new room in a moment, and glides there.
+  await until(async () => {
+    const [view, page] = [await win.locator(".view").boundingBox(), await win.locator("iframe").boundingBox()];
+    return page.width > view.width * 0.7 || page.height > view.height * 0.7;
+  }, "the page takes the room");
   await shoot("frame-small");
   // What the person opens stays.
   await button("Bottom pane").click();

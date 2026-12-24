@@ -108,8 +108,10 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await idle();
   await say(`write index.html ${page("08:15 Platform 3")}\nwrite notes.txt ONE\\ntwo\\nthree\\nfour\\nFIVE\\n\nsay **Done.** See \`index.html\`.`);
   await win.locator(".edits").getByText("2 files").waitFor();
+  await win.locator(".shine").waitFor(); // light runs over the page that changed
   const frame = () => win.locator("iframe").elementHandle().then((e) => e.contentFrame());
   await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15 Platform 3", "the page shows the change by itself");
+  await win.locator(".shine").waitFor({ state: "detached", timeout: 12000 });
   await idle();
   await shoot("chat");
   await win.getByRole("button", { name: "Review Changes" }).click();

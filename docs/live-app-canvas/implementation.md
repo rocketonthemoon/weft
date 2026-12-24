@@ -550,3 +550,17 @@ What was tried first, and what came of it:
   can't: then there is a way to the agent and to Search.
 - **Reject All** says how many files went back, with Undo, until something else happens in that thread.
 - If a file changed since, weft writes nothing and points to its History.
+
+## What shows that an agent works on a page
+
+- **Light runs over the page**, and the page comes to the front, while an agent uses it, while it works on something that the
+  person marked there, and for a moment after a file that it wrote changed the page. weft asks the pages themselves when they
+  last changed, as only they know which file is on which page. A page that changes all the time by itself can light up too.
+- The page does not come to the front while the person types, moves the canvas, designs or holds a tool.
+- There is no pointer: what the agent clicks is in its thread.
+
+## The tools on the canvas
+
+Use the app (V), Choose an element (S), Move the canvas (H), Comment (C) and Ask about an area (A). The first three stay until another
+one is chosen; the others are over once they are used. With Comment, a click leaves a comment, and a drag puts the picture
+of that area into the message to the agent.
