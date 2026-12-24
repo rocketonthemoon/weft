@@ -30,7 +30,7 @@ func TestGitWaitsForTrust(t *testing.T) {
 	// Any git that reads the settings fails now, and one that looks at files runs the program.
 	file(t, filepath.Join(dir, ".gitattributes"), "* filter=x\n")
 	gitIn(t, dir, "config", "filter.x.clean", "echo ran > '"+filepath.ToSlash(mark)+"'; cat")
-	file(t, filepath.Join(dir, "a.txt"), "other")
+	file(t, filepath.Join(dir, "a.txt"), "tExt") // as long as before: else git may not read it
 
 	s, _ := server(t)
 	defer s.Close()
@@ -39,7 +39,7 @@ func TestGitWaitsForTrust(t *testing.T) {
 	t.Setenv("GIT_TRACE", trace) // every git writes there, also one that runs nothing
 	ask(t, s, "POST", "/live/tree"+q, map[string]string{}, nil, 200)
 	ask(t, s, "POST", "/live/images"+q, struct{}{}, nil, 200)
-	ask(t, s, "POST", "/live/search"+q, query{Text: "other"}, nil, 200)
+	ask(t, s, "POST", "/live/search"+q, query{Text: "tExt"}, nil, 200)
 	ask(t, s, "GET", "/live/files"+q+"&q=a", nil, nil, 200)
 	var st gitState
 	ask(t, s, "POST", "/live/git"+q, struct{}{}, &st, 200)

@@ -26,6 +26,7 @@ func TestShellIsNotTheProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Chdir(dir) // also if weft itself was started there
 	x, _, err := Shell(dir, Events{Output: func([]byte) {}, Exit: func(int) {}})
 	if err != nil {
 		t.Fatal(err)

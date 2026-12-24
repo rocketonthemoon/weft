@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rocketonthemoon/weft/internal/term"
 )
 
 // Repo holds the snapshots of one project.
@@ -46,7 +48,7 @@ const exclude = "node_modules/\n.venv/\nvenv/\n__pycache__/\n.next/\n.nuxt/\n.sv
 
 // Open prepares snapshots of the project in dir, kept in the folder git.
 func Open(ctx context.Context, dir, git string) (*Repo, error) {
-	if _, err := exec.LookPath("git"); err != nil {
+	if _, err := term.Find("git", term.Env()); err != nil {
 		return nil, ErrNoGit
 	}
 	r := &Repo{dir: dir, git: git, max: maxFile}
@@ -63,7 +65,7 @@ func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...s
 		"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "gc.auto=0",
 		"-c", "core.untrackedCache=false", "-c", "core.excludesFile=" + os.DevNull, "-c", "core.longpaths=true",
 		"-c", "core.fsync=committed,reference", "-c", "core.fsyncMethod=batch"}, args...)
-	cmd := exec.CommandContext(ctx, "git", all...)
+	cmd := exec.CommandContext(ctx, term.Path("git"), all...)
 	cmd.Dir = r.dir
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {

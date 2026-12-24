@@ -115,10 +115,10 @@ func Shell(dir string, ev Events) (t *Term, name string, err error) {
 	command := ""
 	if runtime.GOOS == "windows" {
 		// With its whole path: cmd.exe looks in the project's folder first.
-		bin, err := exec.LookPath("pwsh.exe")
+		bin, err := Find("pwsh.exe", nil)
 		if name = "pwsh"; err != nil {
 			name = "powershell"
-			if bin, err = exec.LookPath("powershell.exe"); err != nil {
+			if bin, err = Find("powershell.exe", nil); err != nil {
 				return nil, name, err
 			}
 		}
@@ -239,7 +239,17 @@ func Env() []string {
 // Find finds a command on the PATH that commands of the person get, not on weft's own.
 func Find(name string, env []string) (string, error) {
 	if runtime.GOOS == "windows" || strings.ContainsRune(name, filepath.Separator) {
-		return exec.LookPath(name)
+		bin, err := exec.LookPath(name)
+		if !errors.Is(err, exec.ErrDot) {
+			return bin, err
+		}
+		// Windows looks in the folder that weft was started in first. If that is a project, the program there is not the one that is meant.
+		for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+			if bin, err := exec.LookPath(filepath.Join(d, name)); err == nil && filepath.IsAbs(bin) {
+				return bin, nil
+			}
+		}
+		return "", err
 	}
 	for _, kv := range slices.Backward(env) {
 		if dirs, ok := strings.CutPrefix(kv, "PATH="); ok {
@@ -253,6 +263,14 @@ func Find(name string, env []string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s is not installed, or not on the PATH", name)
+}
+
+// Path is what Find gives, or the name itself if there is no such command: starting that then says so.
+func Path(name string) string {
+	if bin, err := Find(name, Env()); err == nil {
+		return bin
+	}
+	return name
 }
 
 func shellPath(sh string) string {

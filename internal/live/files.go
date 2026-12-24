@@ -17,6 +17,7 @@ import (
 
 	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/safe"
+	"github.com/rocketonthemoon/weft/internal/term"
 )
 
 const (
@@ -197,7 +198,7 @@ func ignored(ctx context.Context, folder, dir string, list []entry) {
 	for _, e := range list {
 		names.WriteString(path.Join(dir, e.Name) + "\x00")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin")
+	cmd := exec.CommandContext(ctx, term.Path("git"), "-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin")
 	cmd.Dir, cmd.Stdin = folder, strings.NewReader(names.String())
 	out, _ := cmd.Output() // it fails when nothing is ignored
 	is := map[string]bool{}
