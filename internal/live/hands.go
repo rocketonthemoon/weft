@@ -305,4 +305,5 @@ func (s *Server) handTools() {
 	s.pageTools()
 	s.windowTools()
 	s.gitTools()
+	s.agentTools()
 }

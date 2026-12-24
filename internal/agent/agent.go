@@ -39,6 +39,7 @@ type Entry struct {
 	Type string `json:"type"` // user, text, thought, tool, plan, note, problem
 
 	Text   string  `json:"text,omitempty"`
+	From   string  `json:"from,omitempty"` // of a request: the agent that sent it; "" is the person
 	Images []Image `json:"images,omitempty"`
 	About  *About  `json:"about,omitempty"`
 	Undo   bool    `json:"undo,omitempty"` // this request changed files, and that can be undone
@@ -164,8 +165,9 @@ type Head struct {
 	Images   bool      `json:"images"`            // the agent can see pictures
 	Files    []File    `json:"files"`
 	Queue    []string  `json:"queue"`
-	Access   string    `json:"access"`         // what it may do with weft without a question
-	Used     int64     `json:"used,omitempty"` // of the agent's memory
+	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one
+	Access   string    `json:"access"`           // what it may do with weft without a question
+	Used     int64     `json:"used,omitempty"`   // of the agent's memory
 	Size     int64     `json:"size,omitempty"`
 }
 

@@ -221,6 +221,13 @@ func (m *Manager) SetAccess(ctx context.Context, id, access string) error {
 		return err
 	}
 	t.head.Access = access
+	for _, x := range m.helpers(t) { // none may do more than the one that started it
+		if rank(x.head.Access) > rank(access) && m.load(x) == nil {
+			x.head.Access = access
+			m.headChanged(x)
+			m.save(x)
+		}
+	}
 	m.headChanged(t)
 	m.save(t)
 	return nil

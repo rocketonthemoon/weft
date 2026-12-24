@@ -15,7 +15,7 @@ export interface Tool {
   files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string; words?: string;
 }
 export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note"; text?: string; images?: Picture[]; about?: About; undo?: boolean;
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note"; text?: string; from?: string; images?: Picture[]; about?: About; undo?: boolean;
   tool?: Tool; plan?: { text: string; status: string }[];
 }
 export interface Option { id: string; name: string; category?: string; value: string; values: { value: string; name: string; about?: string }[] }
@@ -25,7 +25,7 @@ export interface Thread {
   id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal";
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
-  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; used?: number; size?: number;
+  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; used?: number; size?: number;
 }
 interface AgentList { agents: Agent[]; default: string }
 

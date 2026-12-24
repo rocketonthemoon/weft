@@ -107,6 +107,7 @@ type Request struct {
 	Images []Image  `json:"images"`
 	About  *About   `json:"about"`
 	Files  []string `json:"files"`          // inside the project
+	From   string   `json:"from,omitempty"` // the agent that sends it; "" is the person
 	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed: only the person sends it
 }
 
@@ -121,6 +122,7 @@ type body struct {
 	Queue   []Request                         `json:"queue,omitempty"`
 	Work    *work                             `json:"work,omitempty"`
 	Access  string                            `json:"access,omitempty"`
+	Parent  string                            `json:"parent,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -255,6 +257,7 @@ func (m *Manager) load(t *thread) error {
 		r.Kept = true
 		t.queue = append(t.queue, r)
 	}
+	t.head.Parent = b.Parent
 	if b.Access != "" {
 		t.head.Access = b.Access
 	}
@@ -272,7 +275,7 @@ func (m *Manager) save(t *thread) {
 	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
-	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
+	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Parent})
 	if err == nil {
 		err = m.Store.SaveThread(context.Background(), m.Project,
 			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Body: string(b)})
@@ -666,7 +669,7 @@ func (m *Manager) nextInQueue(t *thread) {
 // begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
 func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	if e == nil {
-		e = t.add(&Entry{Type: "user", Text: r.Text, Images: r.Images, About: r.About})
+		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Images: r.Images, About: r.About})
 	}
 	if t.head.Title == "" {
 		if t.head.Title = short(r.Text); t.head.Title == "" {
@@ -764,6 +767,9 @@ func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
 	if len(t.tell) > 0 {
 		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
 	}
+	if r.From != "" {
+		blocks = append(blocks, acp.TextBlock("[This message is from "+r.From+", another agent that works in this project for the person. The person did not write it. "+r.From+" reads your answer, so say in it what you did and found.]"))
+	}
 	blocks = append(blocks, m.blocks(r, t.head.Images)...)
 	session := acp.SessionId(t.session)
 	m.mu.Unlock()
@@ -828,8 +834,24 @@ func (m *Manager) Stop(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, err := m.find(id)
-	if err != nil || !t.inTurn || t.stopping {
+	if err != nil {
 		return err
+	}
+	m.stop(t)
+	return nil
+}
+
+// stop ends what a thread does, and what the threads do that it started. m.mu is held.
+func (m *Manager) stop(t *thread) {
+	for _, x := range m.helpers(t) {
+		m.stop(x)
+	}
+	if t.head.Parent != "" { // what still waits came from the agent that started it
+		t.queue = slices.DeleteFunc(t.queue, func(r Request) bool { return r.From != "" })
+		m.headChanged(t)
+	}
+	if !t.inTurn || t.stopping {
+		return
 	}
 	t.stopping = true
 	t.endDoing()
@@ -842,7 +864,7 @@ func (m *Manager) Stop(id string) error {
 		if t.cancel != nil {
 			t.cancel()
 		}
-		return nil
+		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -857,7 +879,6 @@ func (m *Manager) Stop(id string) error {
 			p.stop()
 		}
 	})
-	return nil
 }
 
 // Answer answers what the agent asked. always remembers it for this project.

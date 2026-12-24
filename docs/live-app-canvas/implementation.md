@@ -498,3 +498,17 @@ What was tried first, and what came of it:
 - A commit leaves out files such as `.env` unless they are named, never takes what the person staged for another commit,
   and says which files have text that is only in the editor.
 - Nothing is switched or pulled while another agent works. What an agent discarded, the person can bring back.
+
+## Agents give work to other agents
+
+- **`thread_ask`** starts another agent in a thread of its own, or sends to one that this thread started. It always asks
+  (not with full access): the card names the agent, shows the task and says that it uses that agent's plan.
+- **Whose words:** a message of an agent says "From …, not from you" in the thread. The agent that gets it hears that the
+  person did not write it. What comes back is marked as content too.
+- **Limits:** a started thread begins with the access of the one that started it. If the person gives that one less, the
+  others get less too. It can't start more. At most three work at the same time. Stopping the first stops them all.
+- **Both threads show each other.** What a started one asks shows above the message field of the first, with a way there.
+  Only the person answers it.
+- `agents` and `thread_read` only look, also at the person's own threads in this project. `thread_read` can wait until the
+  agent is done, so nobody has to ask again and again.
+- Nothing starts by itself after weft was closed: a message that still waited is kept, and only the person sends it.

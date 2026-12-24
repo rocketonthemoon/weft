@@ -22,6 +22,10 @@
   let atEnd = true;
 
   const t = $derived(agents.thread);
+  // The agent of a thread can give work to others: each thread leads to the other.
+  const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
+  const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
+  const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
   const plus = $derived(t?.files.reduce((n, f) => n + f.plus, 0) ?? 0);
   const minus = $derived(t?.files.reduce((n, f) => n + f.minus, 0) ?? 0);
   const src = (p: { data: string; mime: string }) => `data:${p.mime};base64,${p.data}`;
@@ -112,6 +116,7 @@
       {/if}
     </div>
 
+    {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
     <div class="thread" bind:this={scroller} onscroll={() => { const s = scroller!; atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40; }} aria-live="polite">
       {#each agents.entries as e (e.id)}
         {#if e.type === "user"}
@@ -123,6 +128,7 @@
               <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
               <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
             {:else}
+              {#if e.from}<small class="sender"><i aria-hidden="true" class="codicon codicon-hubot"></i>From {e.from}, not from you</small>{/if}
               <span class="words">{e.text}</span>
               <div class="over">
                 {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
@@ -162,6 +168,10 @@
       {:else if !agents.entries.length}<p class="note">Say what you want changed. To show it, mark an area of a page.</p>{/if}
     </div>
 
+    {#each helpers as x (x.id)}
+      <div class="helper"><i aria-hidden="true" class="codicon codicon-hubot"></i><button class="pick" title="Open its thread" onclick={() => agents.read(x.id).catch(onerror)}><span>{agentName(x.agent)}: {x.title}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || "Done"}</small></button>
+        {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
+    {/each}
     {#each t?.queue ?? [] as q, i (i)}
       <div class="queued"><i aria-hidden="true" class="codicon codicon-clock"></i><span title={q}>{q}</span>
         {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i aria-hidden="true" class="codicon codicon-send"></i></button>{/if}
@@ -203,6 +213,13 @@
   small { font-size: 12px; color: var(--ink-3); }
   .item.on small { color: inherit; }
   small.calls { color: #e2c08d; }
+  .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; border-bottom: 1px solid var(--line); color: var(--ink-3); text-align: left; }
+  .from:hover { color: var(--ink); }
+  .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sender { display: flex; align-items: center; gap: 5px; }
+  .sender i { font-size: 14px; }
+  .helper { display: flex; align-items: center; gap: 4px; flex: none; margin: 0 12px 6px; padding: 0 4px 0 8px; border: 1px solid var(--line-2); border-radius: 4px; }
+  .helper > i { color: var(--ink-3); }
   .thread { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
   .thread > :global(*) { flex: none; }
   .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }

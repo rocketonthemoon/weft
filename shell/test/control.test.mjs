@@ -332,3 +332,25 @@ test("an action says what came of it, so the agent need not read the page again"
   await page("Book").locator("#far").evaluate((b) => { b.onclick = () => { console.error("it broke on the way"); }; });
   assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /New errors in the log:\s*error: it broke on the way/);
 });
+
+test("an agent gives work to another one, and the person sees both", async () => {
+  await win.getByLabel("What the agent may do in weft").selectOption("risky");
+  await say('tool thread_ask {"agent":"Skipper","title":"Restart it","text":"tool terminal {\\"text\\":\\"echo helped\\"}"}\nwait');
+  const asks = win.getByRole("group", { name: "The agent asks" });
+  await asks.waitFor();
+  await win.locator(".thread .card").getByText("Start Skipper on a task. This uses that agent's plan.").waitFor();
+  await asks.getByRole("button", { name: /^Allow/ }).first().click();
+  // What the other one asks shows here too, and leads there.
+  const helper = win.getByRole("button", { name: /^Skipper: Restart it/ });
+  await helper.getByText("Asks you").waitFor();
+  await shoot("helper");
+  await helper.click();
+  await win.getByText("From Skipper, not from you").waitFor();
+  await asks.getByRole("button", { name: /^Allow/ }).first().click();
+  await win.locator(".thread .says").getByText(/helped/).first().waitFor();
+  await shoot("helped");
+  await win.getByRole("button", { name: /^Started by Skipper/ }).click();
+  await helper.getByText("Done").waitFor();
+  await stop().click();
+  await idle();
+});
