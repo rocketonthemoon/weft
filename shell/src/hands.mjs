@@ -151,9 +151,11 @@ export function hands({ win, app, tell, ask }) {
       wanted = plainAddress(url);
       return true;
     },
-    /** weft's page has put the focus back: what the person typed meanwhile goes there. */
-    async returned() {
+    /** weft's page has put the focus back: what the person typed meanwhile goes there. to: the page it is in, or "" for weft's own. */
+    async returned(to = "") {
       if (!returning) return;
+      // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
+      for (let i = 0; i < 50 && focused() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
       while (queue.length) {
         const k = queue.shift();

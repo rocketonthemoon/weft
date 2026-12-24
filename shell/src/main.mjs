@@ -358,7 +358,7 @@ function askPage(frame, what, args) {
 // An agent uses a page that the person sees. weft's page decides when, and says it to the person.
 ipcMain.handle("hands", async (e, what, name, m) => {
   if (!fromWeft(e)) return null;
-  if (what === "returned") return agentHands.returned();
+  if (what === "returned") return agentHands.returned(String(name));
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name));
   const frame = frameNamed(e, name);

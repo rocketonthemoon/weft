@@ -105,7 +105,7 @@ export class Hands {
     const el = this.#home; // it stays: the next step can start before this is through
     if (el?.isConnected) el.focus({ preventScroll: true });
     else (document.activeElement as HTMLElement | null)?.blur();
-    await this.#shell?.hands("returned", "");
+    await this.#shell?.hands("returned", el?.isConnected && el instanceof HTMLIFrameElement ? el.name : "");
   }
   /** Keeps the pages of the threads that work now. */
   only(working: Set<string>) {
