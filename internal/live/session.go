@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/store"
 	"github.com/rocketonthemoon/weft/internal/term"
@@ -37,7 +38,8 @@ type session struct {
 	threads  *agent.Manager
 	code     code
 	git      git
-	written  []change // the last time, to take it back; code.mu guards it
+	book     *history.Book
+	written  int64 // what weft last did to several files or a picture, to take it back; code.mu guards it
 }
 
 // Status of a process.
@@ -123,7 +125,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s.closeSession()
-	ss := &session{project: project}
+	ss := &session{project: project, book: history.Open(s.cfg.Store, project.ID, project.Folder, filepath.Join(s.cfg.State, "history", strconv.FormatInt(project.ID, 10)))}
 	if ss.plan, err = runplan.Detect(project.Folder); err != nil {
 		return nil, httpError{http.StatusBadRequest, "That folder can't be read."}
 	}
@@ -139,7 +141,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	}
 	ss.threads, err = agent.Open(r.Context(), agent.Options{
 		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
-		Store: s.cfg.Store, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
+		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
 	})
 	if err != nil {
 		return nil, err

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/rocketonthemoon/weft/internal/history"
 )
 
 const (
@@ -139,11 +141,7 @@ func (s *Server) imageRoutes() {
 				name = stem + "-" + strconv.Itoa(n) + ext
 			}
 		}
-		before, err := root.ReadFile(filepath.FromSlash(name))
-		if err := root.MkdirAll(filepath.FromSlash(path.Dir(name)), 0o755); err != nil {
-			return nil, err
-		}
-		if err := ss.write(root, []change{{path: name, before: before, now: b, was: err == nil}}); err != nil {
+		if ss.written, _, err = ss.book.Text(r.Context(), "picture", "", name, history.Any, b); err != nil {
 			return nil, err
 		}
 		return map[string]string{"path": name}, nil

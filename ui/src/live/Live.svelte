@@ -7,6 +7,8 @@
   import AgentSettings from "./AgentSettings.svelte";
   import { Code } from "./code.svelte.ts";
   import CodePanel from "./CodePanel.svelte";
+  import CutOff from "./CutOff.svelte";
+  import type { Cut } from "./history.ts";
   import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
   import { Design } from "./design.svelte.ts";
@@ -173,6 +175,23 @@
     return all.filter((x) => x.value) as { frame: string; path: string; value: T }[];
   }
   /** weft wrote into files that may be open, or on a page. */
+  // Changes that a crash cut off.
+  let cuts = $state.raw<Cut[]>([]);
+  $effect(() => {
+    const id = project?.id;
+    cuts = [];
+    if (id) core.call<Cut[]>("POST", `/live/history/cut?project=${id}`, {}).then((l) => { if (id === project?.id) cuts = l; }, fail);
+  });
+  async function settle(c: Cut, finish: boolean) {
+    try {
+      await core.call("POST", `/live/history/settle?project=${project!.id}`, { id: c.id, finish });
+      cuts = cuts.filter((x) => x !== c);
+      notice = finish ? "The change is finished." : "The change is taken back.";
+      wrote();
+    } catch (e) {
+      fail(e);
+    }
+  }
   const wrote = () => { saves++; code.check().catch(() => {}); refresh(true); git.look().catch(() => {}); };
   const search = new Search({
     project: () => project?.id ?? 0,
@@ -878,7 +897,7 @@
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onwrote={wrote} onerror={fail} />{/key}
     {:else if left === "search" && project}
       {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
     {:else if left === "images" && project}
@@ -889,7 +908,7 @@
     {:else if left === "run" && project}
       <RunView processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; panel = true; }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
     {:else if left === "settings"}
-      <SettingsView {agents} project={project?.name ?? ""} version={core.shell?.version ?? ""} {newer} {prefs} onprefs={(p) => core.setPrefs(p).then((r) => (prefs = r), fail)} onagents={() => (settings = true)} onrun={() => openLeft("run")} onerror={fail} />
+      <SettingsView id={project?.id ?? 0} {agents} project={project?.name ?? ""} version={core.shell?.version ?? ""} {newer} {prefs} onprefs={(p) => core.setPrefs(p).then((r) => (prefs = r), fail)} onagents={() => (settings = true)} onrun={() => openLeft("run")} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
@@ -948,6 +967,7 @@
       {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
       {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
     {/if}
+    {#each cuts as c (c.id)}<CutOff cut={c} onsettle={(finish) => settle(c, finish)} />{/each}
     {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1032,7 +1052,7 @@
       {#if asking && !settings}<div class="over sheet" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} /></div>{/if}
     </div>
     {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the changes", () => (shownDiff = null))}{/snippet}</DiffPanel>
-    {:else if code.shown && !reviewing}<CodePanel {code} {git} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
+    {:else if code.shown && !reviewing}<CodePanel {code} {git} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={(s) => (notice = s)} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
     {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={(s) => (notice = s)} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
     {#if processes.length && panel}
       <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onclose={() => (panel = false)} height={size("bottom")}>

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/rocketonthemoon/weft/internal/history"
 )
 
 const (
@@ -160,7 +162,7 @@ func (s *Server) fileRoutes() {
 		return out, nil
 	})
 	// Writes a file, if it is still as the person saw it.
-	inFolder(s, "/live/file/save", func(_ context.Context, _ *session, root *os.Root, in textFile) (any, error) {
+	inFolder(s, "/live/file/save", func(ctx context.Context, ss *session, root *os.Root, in textFile) (any, error) {
 		name, err := within(in.Path)
 		if err != nil {
 			return nil, err
@@ -172,10 +174,11 @@ func (s *Server) fileRoutes() {
 		if now.Rev != in.Rev {
 			return map[string]any{"changed": true, "rev": now.Rev}, nil
 		}
-		if err := root.MkdirAll(filepath.FromSlash(path.Dir(name)), 0o755); err != nil {
-			return nil, err
-		}
-		if err := root.WriteFile(filepath.FromSlash(name), []byte(in.Text), 0o644); err != nil {
+		var other history.Changed
+		if _, _, err := ss.book.Text(ctx, "save", "", name, in.Rev, []byte(in.Text)); errors.As(err, &other) { // just now
+			now, err := readText(root, name)
+			return map[string]any{"changed": true, "rev": now.Rev}, err
+		} else if err != nil {
 			return nil, err
 		}
 		return map[string]any{"rev": revOf([]byte(in.Text))}, nil

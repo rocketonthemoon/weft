@@ -3,10 +3,12 @@
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import type { Change, Git } from "./git.svelte.ts";
+  import History from "./History.svelte";
   import type { Editor } from "./editor.ts";
 
-  let { height, edge, code, git, note, onerror }: {
-    height: number; edge: Snippet; code: Code; git: Git; note: { path: string; line: number; text: string } | null; onerror: (e: unknown) => void } = $props();
+  let { height, edge, code, git, note, onwrote, onerror, onnote }: {
+    height: number; edge: Snippet; code: Code; git: Git; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let past = $state(false); // the versions of the file, instead of its text
 
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
@@ -142,7 +144,7 @@
     <button class="icon" aria-label="Hide the code" title="Hide. Files stay open." onclick={() => (code.shown = false)}><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
   </div>
   {#if t}
-    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button onclick={() => act(code.save())}>Save</button>{/if}</div>
+    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={past} title="Earlier versions of this file" onclick={() => (past = !past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
         <button class="go" onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => code.close(t.path, true)}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
@@ -153,9 +155,10 @@
       <div class="ask" role="alert"><span>This file was deleted or moved. Its text is still here.</span>
         <button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => code.close(t.path, true)}>Close</button></div>
     {/if}
-    {#if t.no}<p>{t.no}</p>{/if}
+    {#if past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
+    {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
-  <div class="editor" class:away={!!t?.no} bind:this={box}></div>
+  <div class="editor" class:away={!!t?.no} class:out={past && !!t} bind:this={box}></div>
 </section>
 
 <style>
@@ -186,6 +189,10 @@
   p { margin: 0; padding: 16px; color: var(--ink-3); }
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }
+  .out { display: none; }
+  .past { display: flex; align-items: center; gap: 4px; }
+  .past i { font-size: 14px; }
+  .past[aria-pressed="true"] { background: rgb(90 93 94 / 45%); color: var(--ink-hi); }
   .editor :global(:is(.weft-added, .weft-changed)) { width: 3px !important; margin-left: 3px; background: #2ea043; }
   .editor :global(.weft-changed) { background: #0078d4; }
   .editor :global(.weft-gone) { width: 0 !important; height: 0 !important; margin: -4px 0 0 3px; border: 4px solid transparent; border-left-color: #f85149; }

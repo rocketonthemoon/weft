@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rocketonthemoon/weft/internal/history"
 )
 
 const (
@@ -225,7 +227,7 @@ func (s *Server) searchRoutes() {
 		}
 		return search(ctx, ss.project.Folder, root, q)
 	})
-	inFolder(s, "/live/replace", func(_ context.Context, ss *session, root *os.Root, in struct {
+	inFolder(s, "/live/replace", func(ctx context.Context, ss *session, root *os.Root, in struct {
 		Query query  `json:"query"`
 		With  string `json:"with"`
 		Only  *int   `json:"only"` // one hit, when there is one file
@@ -240,7 +242,7 @@ func (s *Server) searchRoutes() {
 		if err := in.Query.ready(); err != nil {
 			return nil, err
 		}
-		var list []change
+		var list []history.Edit
 		count := 0
 		for _, f := range in.Files {
 			name, err := within(f.Path)
@@ -254,63 +256,30 @@ func (s *Server) searchRoutes() {
 			now, n := in.Query.replace(b, in.With, in.Only)
 			count += n
 			if !bytes.Equal(now, b) {
-				list = append(list, change{path: name, before: b, now: now, was: true})
+				to, err := ss.book.KeepBytes(now)
+				if err != nil {
+					return nil, err
+				}
+				list = append(list, history.Edit{Path: name, Was: f.Rev, To: to})
 			}
 		}
-		if err := ss.write(root, list); err != nil {
+		id, err := ss.book.Do(ctx, "replace", "", list, nil)
+		if err != nil {
 			return nil, err
 		}
+		ss.written = id
 		return map[string]int{"count": count, "files": len(list)}, nil
 	})
 	// Takes back what weft last wrote into several files, or into a picture.
-	inFolder(s, "/live/unwrite", func(_ context.Context, ss *session, root *os.Root, _ struct{}) (any, error) {
-		left := []string{}
-		for _, c := range ss.written {
-			now, err := root.ReadFile(filepath.FromSlash(c.path))
-			if err != nil || !bytes.Equal(now, c.now) {
-				left = append(left, c.path) // someone went on with it
-				continue
-			}
-			if c.was {
-				err = root.WriteFile(filepath.FromSlash(c.path), c.before, 0o644)
-			} else {
-				err = root.Remove(filepath.FromSlash(c.path))
-			}
-			if err != nil {
-				return nil, err
-			}
+	inFolder(s, "/live/unwrite", func(ctx context.Context, ss *session, _ *os.Root, _ struct{}) (any, error) {
+		if ss.written == 0 {
+			return []string{}, nil
 		}
-		ss.written = nil
+		left, err := ss.book.Undo(ctx, ss.written)
+		if err != nil {
+			return nil, err
+		}
+		ss.written = 0
 		return left, nil
 	})
-}
-
-// change is what weft wrote into a file, and what was there.
-type change struct {
-	path        string
-	before, now []byte
-	was         bool // there was a file
-}
-
-// write writes files, and keeps what was there until the next time. If one can't be written, none stays changed.
-func (ss *session) write(root *os.Root, list []change) error {
-	for i, c := range list {
-		err := root.WriteFile(filepath.FromSlash(c.path), c.now, 0o644)
-		if err == nil {
-			continue
-		}
-		for _, d := range list[:i+1] {
-			if d.was {
-				_ = root.WriteFile(filepath.FromSlash(d.path), d.before, 0o644)
-			} else {
-				_ = root.Remove(filepath.FromSlash(d.path))
-			}
-		}
-		if os.IsPermission(err) {
-			return httpError{http.StatusConflict, c.path + " can't be written, so nothing was changed."}
-		}
-		return err
-	}
-	ss.written = list
-	return nil
 }

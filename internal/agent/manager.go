@@ -14,6 +14,7 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/restore"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
@@ -24,6 +25,7 @@ type Options struct {
 	UndoGit string // weft's git folder for undo
 	Project int64
 	Store   *store.Store
+	Book    *history.Book // writes the files of the project
 	Agents  *Agents
 	// Send tells the interface something: "threads" with []Head, "thread" with a Head, "entries" with Entries.
 	Send func(kind string, v any)

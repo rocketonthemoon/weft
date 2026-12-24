@@ -21,6 +21,8 @@ import (
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/gitcli"
+	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -89,6 +91,7 @@ func New(cfg Config) (*Server, error) {
 	s.exportRoutes()
 	s.searchRoutes()
 	s.imageRoutes()
+	s.historyRoutes()
 	s.commentRoutes()
 	s.prefRoutes()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
@@ -160,6 +163,9 @@ func (s *Server) handle(pattern string, fn func(r *http.Request) (any, error)) {
 				status, he.message = http.StatusConflict, string(no)
 			} else if errors.As(err, &git) {
 				status, he.message = http.StatusConflict, string(git)
+			} else if why := explain(err); why != "" {
+				log.Printf("[weft] %s: %v", pattern, err)
+				status, he.message = http.StatusConflict, why
 			} else {
 				log.Printf("[weft] %s: %v", pattern, err)
 				status, he.message = http.StatusInternalServerError, "Something went wrong in weft. The log has the details."
@@ -170,6 +176,22 @@ func (s *Server) handle(pattern string, fn func(r *http.Request) (any, error)) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
 	})
+}
+
+// explain says what a problem with a file is, "" if weft doesn't know.
+func explain(err error) string {
+	var other history.Changed
+	var file history.Failed
+	if errors.Is(err, history.ErrGone) {
+		return "That change is not known any more."
+	} else if errors.As(err, &other) {
+		return other.Error()
+	}
+	why := safe.Explain(err)
+	if why != "" && errors.As(err, &file) {
+		return file.Path + ": " + why
+	}
+	return why
 }
 
 func readJSON(r *http.Request, v any) error {

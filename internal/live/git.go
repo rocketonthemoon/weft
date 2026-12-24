@@ -3,7 +3,6 @@ package live
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/gitcli"
+	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/term"
 )
@@ -23,7 +23,7 @@ type git struct {
 	mu     sync.Mutex // held while something changes, not while weft only looks
 	branch string     // last seen; guarded by Server.mu
 	seen   bool
-	thrown *thrown
+	thrown int64 // the last discard in the history
 }
 
 // gitState is what the window shows of git.
@@ -182,14 +182,16 @@ func (s *Server) gitRoutes() {
 	inGit(s, "/discard", true, func(ctx context.Context, ss *session, r *gitcli.Repo, in files) (any, error) {
 		return none{}, some(in.Files, func() error { return s.discard(ctx, ss, r, in.Files) })
 	})
-	inGit(s, "/discard/undo", true, func(_ context.Context, ss *session, _ *gitcli.Repo, _ none) (any, error) {
-		t := ss.git.thrown
-		if t == nil {
+	inGit(s, "/discard/undo", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
+		if ss.git.thrown == 0 {
 			return nil, httpError{http.StatusConflict, "There is nothing to bring back."}
 		}
-		left, err := t.back()
+		left, err := ss.book.Undo(ctx, ss.git.thrown)
 		if err == nil {
-			ss.git.thrown = nil
+			ss.git.thrown = 0
+		}
+		for i := range left {
+			left[i] = history.To(r.Prefix, left[i])
 		}
 		return map[string][]string{"left": left}, err
 	})
@@ -474,29 +476,10 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 	return nil
 }
 
-// thrown is what was in files before the person discarded their changes.
-type thrown struct {
-	repo, dir string
-	files     []thrownFile
-}
-
-type thrownFile struct {
-	name string
-	had  bool   // there was a file; its copy is in dir
-	rev  string // of the file after that
-}
-
-const keepThrown = 20
-
-// discard puts files back to the last commit, or to how they are staged. What was in them is kept for a while.
+// discard puts files back to the last commit, or to how they are staged. What was in them stays in the history.
 func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files []string) error {
 	st, err := r.Status(ctx)
 	if err != nil {
-		return err
-	}
-	home := filepath.Join(s.cfg.State, "discarded", strconv.FormatInt(ss.project.ID, 10))
-	t := &thrown{repo: r.Dir, dir: filepath.Join(home, strconv.FormatInt(time.Now().UnixNano(), 10))}
-	if err := os.MkdirAll(t.dir, 0o700); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(r.Dir)
@@ -504,7 +487,8 @@ func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	var known, fresh []string
+	var known []string
+	var list []history.Edit
 	for _, f := range st.Changes {
 		if !slices.Contains(files, f.Path) {
 			continue
@@ -512,102 +496,21 @@ func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files
 		if strings.HasSuffix(f.Path, "/") {
 			return httpError{http.StatusConflict, f.Path + " has a git history of its own. weft leaves it alone."}
 		}
-		name := filepath.FromSlash(f.Path)
-		had := false
-		if info, err := root.Lstat(name); err == nil {
-			if !info.Mode().IsRegular() {
-				return httpError{http.StatusConflict, f.Path + " is not a normal file. weft leaves it alone."}
-			}
-			if err := copyFile(root, name, filepath.Join(t.dir, strconv.Itoa(len(t.files))), info.Mode().Perm()); err != nil {
-				return err
-			}
-			had = true
+		if info, err := root.Lstat(filepath.FromSlash(f.Path)); err == nil && !info.Mode().IsRegular() {
+			return httpError{http.StatusConflict, f.Path + " is not a normal file. weft leaves it alone."}
 		}
-		t.files = append(t.files, thrownFile{name: name, had: had})
-		if f.Kind == "new" {
-			fresh = append(fresh, name)
-		} else {
+		e := history.Edit{Path: history.From(r.Prefix, f.Path), Was: history.Any}
+		if f.Kind != "new" {
+			e.To = history.Unknown // git writes it
 			known = append(known, f.Path)
 		}
+		list = append(list, e)
 	}
-	if len(known) > 0 {
-		if err := r.Restore(ctx, known); err != nil {
-			return err
+	ss.git.thrown, err = ss.book.Do(ctx, "discard", "", list, func() error {
+		if len(known) == 0 {
+			return nil
 		}
-	}
-	for _, name := range fresh {
-		if err := root.Remove(name); err != nil {
-			return err
-		}
-		for dir := filepath.Dir(name); dir != "." && root.Remove(dir) == nil; dir = filepath.Dir(dir) { // empty folders
-		}
-	}
-	for i := range t.files {
-		if b, err := root.ReadFile(t.files[i].name); err == nil {
-			t.files[i].rev = revOf(b)
-		}
-	}
-	ss.git.thrown = t
-	if old, err := os.ReadDir(home); err == nil && len(old) > keepThrown {
-		for _, e := range old[:len(old)-keepThrown] {
-			_ = os.RemoveAll(filepath.Join(home, e.Name()))
-		}
-	}
-	return nil
-}
-
-func copyFile(from *os.Root, name, to string, mode os.FileMode) error {
-	in, err := from.Open(name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode|0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	return errors.Join(err, out.Close())
-}
-
-// back brings it back. Files that changed since then are left alone.
-func (t *thrown) back() ([]string, error) {
-	left := []string{}
-	root, err := os.OpenRoot(t.repo)
-	if err != nil {
-		return left, err
-	}
-	defer func() { _ = root.Close() }()
-	for i, f := range t.files {
-		rev := ""
-		if b, err := root.ReadFile(f.name); err == nil {
-			rev = revOf(b)
-		}
-		if rev != f.rev {
-			left = append(left, filepath.ToSlash(f.name))
-			continue
-		}
-		if !f.had {
-			if err := root.Remove(f.name); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return left, err
-			}
-			continue
-		}
-		copied := filepath.Join(t.dir, strconv.Itoa(i))
-		b, err := os.ReadFile(copied)
-		if err != nil {
-			return left, err
-		}
-		info, err := os.Stat(copied)
-		if err != nil {
-			return left, err
-		}
-		if err := root.MkdirAll(filepath.Dir(f.name), 0o755); err != nil {
-			return left, err
-		}
-		if err := root.WriteFile(f.name, b, info.Mode().Perm()); err != nil {
-			return left, err
-		}
-	}
-	return left, nil
+		return r.Restore(ctx, known)
+	})
+	return err
 }

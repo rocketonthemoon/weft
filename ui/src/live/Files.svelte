@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
 
-  let { code, kinds, project, fresh, onopen, onerror }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
+  let { code, kinds, project, fresh, onopen, onwrote, onerror }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; onwrote: () => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
   interface Item { name: string; dir?: boolean; ignored?: boolean }
   const known = new SvelteMap<string, Item[]>();
   const open = new SvelteMap<string, boolean>([["", true]]);
@@ -19,7 +19,22 @@
       if (!dir) onerror(e);
     }
   }
-  const again = () => { for (const [d, is] of open) if (is) read(d); };
+  // What was deleted here and can come back.
+  let gone = $state.raw<{ path: string; sum: string }[]>([]);
+  let all = $state(false);
+  const again = () => {
+    for (const [d, is] of open) if (is) read(d);
+    code.past<{ path: string; sum: string }[]>("history/gone", {}).then((l) => (gone = l), () => {});
+  };
+  async function bring(f: { path: string; sum: string }) {
+    try {
+      await code.past("history/bring", f);
+      onwrote();
+      again();
+    } catch (e) {
+      onerror(e);
+    }
+  }
   $effect(() => {
     void fresh;
     untrack(again);
@@ -106,6 +121,11 @@
   {/each}
 </div>
 {#if known.get("")?.length === 0}<p>This folder is empty. Make a file with the button above, or ask your agent.</p>{/if}
+{#if gone.length}
+  <h3>Deleted in weft</h3>
+  {#each gone.slice(0, all ? 200 : 5) as f (f.path)}<div class="row was" title={f.path}><i aria-hidden="true" class="codicon codicon-trash leaf"></i><span>{f.path}</span><button onclick={() => bring(f)} aria-label="Bring {f.path} back">Bring back</button></div>{/each}
+  {#if gone.length > 5 && !all}<button class="rest" onclick={() => (all = true)}>Show {gone.length - 5} more</button>{/if}
+{/if}
 
 <style>
   .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
@@ -113,6 +133,12 @@
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   input { width: calc(100% - 16px); height: 24px; margin: 0 8px 4px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  h3 { margin: 12px 0 0; padding: 8px 20px 4px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; }
+  .row.was { height: 26px; padding-left: 20px; cursor: default; }
+  .was span { flex: 1; color: var(--ink-3); text-decoration: line-through; }
+  .was button, .rest { flex: none; height: 22px; padding: 0 8px; border-radius: 2px; color: var(--ink-hi); }
+  .was button:hover, .rest:hover { background: var(--line-2); }
+  .rest { margin-left: 14px; color: var(--ink-3); }
   p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
   .row { display: flex; align-items: center; gap: 6px; height: 22px; padding-right: 8px; cursor: pointer; }
   .row:hover { background: var(--hover); }

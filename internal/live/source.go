@@ -20,14 +20,6 @@ type code struct {
 	index *source.Index
 	files []string
 	read  time.Time
-	edits []edited
-}
-
-// edited is a change that weft wrote, so that it can be taken back.
-type edited struct {
-	id            int
-	file          string
-	before, after string
 }
 
 const maxAsked = 600
@@ -162,17 +154,10 @@ func (s *Server) sourceRoutes() {
 			return no{No: "The file is being changed right now. Try again."}, nil
 		}
 		after := before[:e.From] + e.Text + before[e.To:]
-		if after != before {
-			if err := root.WriteFile(name, []byte(after), 0o644); err != nil {
-				return nil, err
-			}
+		id, _, err := ss.book.Text(ctx, "design", "", filepath.ToSlash(e.File), revOf(b), []byte(after))
+		if err != nil {
+			return nil, err
 		}
-		c := &ss.code
-		id := 1
-		if n := len(c.edits); n > 0 {
-			id = c.edits[n-1].id + 1
-		}
-		c.edits = append(c.edits[max(0, len(c.edits)-199):], edited{id, e.File, before, after})
 		line := 1
 		for _, r := range before[:e.From] {
 			if r == '\n' {
@@ -182,25 +167,19 @@ func (s *Server) sourceRoutes() {
 		return map[string]any{"id": id, "file": e.File, "line": line}, nil
 	})
 
-	inProject(s, "/live/edit/undo", func(_ context.Context, ss *session, in struct {
-		ID int `json:"id"`
+	inProject(s, "/live/edit/undo", func(ctx context.Context, ss *session, in struct {
+		ID int64 `json:"id"`
 	}) (any, error) {
-		for _, e := range ss.code.edits {
-			if e.id != in.ID {
-				continue
-			}
-			root, err := os.OpenRoot(ss.project.Folder)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = root.Close() }()
-			name := filepath.FromSlash(e.file)
-			b, err := root.ReadFile(name)
-			if err != nil || string(b) != e.after {
-				return nil, httpError{http.StatusConflict, e.file + " changed since, so weft left it alone."}
-			}
-			return map[string]bool{"ok": true}, root.WriteFile(name, []byte(e.before), 0o644)
+		if in.ID == 0 { // it was so already
+			return map[string]bool{"ok": true}, nil
 		}
-		return nil, httpError{http.StatusNotFound, "That change is not known any more."}
+		left, err := ss.book.Undo(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(left) > 0 {
+			return nil, httpError{http.StatusConflict, left[0] + " changed since, so weft left it alone."}
+		}
+		return map[string]bool{"ok": true}, nil
 	})
 }

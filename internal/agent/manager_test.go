@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent/fakeagent"
+	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/store"
 	"github.com/zalando/go-keyring"
 )
@@ -59,7 +60,7 @@ func newBench(t *testing.T, env map[string]string) *bench {
 		t.Fatal(err)
 	}
 	b.agent = c.ID
-	b.opts = Options{Dir: b.dir, UndoGit: filepath.Join(state, "undo"), Project: p.ID, Store: st, Agents: agents, Send: func(string, any) {}}
+	b.opts = Options{Dir: b.dir, UndoGit: filepath.Join(state, "undo"), Project: p.ID, Store: st, Book: history.Open(st, p.ID, b.dir, filepath.Join(state, "history")), Agents: agents, Send: func(string, any) {}}
 	b.open()
 	t.Cleanup(func() { b.m.Close(); _ = st.Close() })
 	return b

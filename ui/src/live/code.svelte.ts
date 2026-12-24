@@ -3,7 +3,7 @@ import { call } from "./api.ts";
 import type { Model, ViewState } from "./editor.ts";
 
 export interface TextFile { path: string; text: string; rev: string; no?: string }
-export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean }
+export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean; rev: string }
 interface Held { model: Model; rev: string; saved: number; view: ViewState }
 
 export class Code {
@@ -27,6 +27,7 @@ export class Code {
 
   #post = <T>(what: string, body: object) => call<T>("POST", `/live/${what}?project=${this.#project()}`, body);
   tree = (path: string) => this.#post<{ name: string; dir?: boolean; ignored?: boolean }[]>("tree", { path });
+  past = <T>(what: string, body: object) => this.#post<T>(what, body);
   held = (path: string) => this.#held.get(path);
 
   async open(path: string, line = 0) {
@@ -39,7 +40,7 @@ export class Code {
         const h: Held = { model, rev: f.rev, saved: model.getAlternativeVersionId(), view: null };
         model.onDidChangeContent(() => this.#mark(f.path));
         this.#held.set(f.path, h);
-        this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false });
+        this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev });
       }
       path = f.path;
     }
@@ -68,7 +69,7 @@ export class Code {
       t.asks = false;
       return false;
     }
-    h.rev = r.rev;
+    h.rev = t.rev = r.rev;
     h.saved = version;
     t.state = "";
     this.#mark(path);
@@ -83,13 +84,14 @@ export class Code {
     const h = this.#held.get(path);
     if (!t || !h) return;
     if (f.no) {
+      t.rev = f.rev;
       if (!f.rev) t.state = "gone";
       else t.no = f.no;
       return;
     }
     t.no = "";
     (await import("./editor.ts")).replace(h.model, f.text);
-    h.rev = f.rev;
+    h.rev = t.rev = f.rev;
     h.saved = h.model.getAlternativeVersionId();
     t.state = "";
     this.#mark(path);

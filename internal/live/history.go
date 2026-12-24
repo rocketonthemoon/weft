@@ -1,0 +1,103 @@
+package live
+
+import (
+	"context"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/history"
+)
+
+// maxCompared is how much of a version is compared line by line.
+const maxCompared = 2 << 20
+
+// historyRoutes are about what weft and agents did to files, and how to take it back.
+func (s *Server) historyRoutes() {
+	type at struct {
+		Path string `json:"path"`
+		Sum  string `json:"sum"`
+	}
+	type one struct {
+		ID     int64 `json:"id"`
+		Finish bool  `json:"finish"`
+	}
+	inProject(s, "/live/history", func(ctx context.Context, ss *session, in at) (any, error) {
+		return ss.book.Versions(ctx, in.Path)
+	})
+	// What is different between two versions. "" is no file.
+	inProject(s, "/live/history/change", func(_ context.Context, ss *session, in struct {
+		Path string `json:"path"`
+		From string `json:"from"`
+		To   string `json:"to"`
+	}) (any, error) {
+		type change struct {
+			Plus   int          `json:"plus"`
+			Minus  int          `json:"minus"`
+			Binary bool         `json:"binary,omitempty"`
+			Hunks  []agent.Hunk `json:"hunks"`
+		}
+		a, okA, err := version(ss.book, in.From)
+		if err != nil {
+			return nil, err
+		}
+		b, okB, err := version(ss.book, in.To)
+		if err != nil {
+			return nil, err
+		}
+		if !okA || !okB {
+			return change{Binary: true, Hunks: []agent.Hunk{}}, nil
+		}
+		d := agent.Compare(in.Path, a, b)
+		return change{Plus: d.Plus, Minus: d.Minus, Hunks: append([]agent.Hunk{}, d.Hunks...)}, nil
+	})
+	inProject(s, "/live/history/bring", func(ctx context.Context, ss *session, in at) (any, error) {
+		list, err := ss.book.Versions(ctx, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		// Only a file that weft wrote before, and only what was in it.
+		if in.Sum == "" || !slices.ContainsFunc(list, func(v history.Version) bool { return v.Sum == in.Sum }) {
+			return nil, history.ErrGone
+		}
+		return struct{}{}, ss.book.Bring(ctx, in.Path, in.Sum)
+	})
+	inProject(s, "/live/history/undo", func(ctx context.Context, ss *session, in one) (any, error) {
+		left, err := ss.book.Undo(ctx, in.ID)
+		return map[string][]string{"left": left}, err
+	})
+	inProject(s, "/live/history/gone", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
+		list, err := ss.book.Gone(ctx)
+		out := []at{}
+		for _, f := range list {
+			out = append(out, at{f.Path, f.Before})
+		}
+		return out, err
+	})
+	inProject(s, "/live/history/cut", func(ctx context.Context, ss *session, _ struct{}) (any, error) { return ss.book.CutOff(ctx) })
+	inProject(s, "/live/history/settle", func(ctx context.Context, ss *session, in one) (any, error) {
+		return struct{}{}, ss.book.Settle(ctx, in.ID, in.Finish)
+	})
+	inProject(s, "/live/history/size", func(_ context.Context, ss *session, _ struct{}) (any, error) {
+		return map[string]int64{"size": ss.book.Size()}, nil
+	})
+	inProject(s, "/live/history/clear", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
+		ss.written = 0
+		return struct{}{}, ss.book.Clear(ctx)
+	})
+}
+
+// version reads one as text. ok is false if it is not text, or too long.
+func version(b *history.Book, sum string) (text string, ok bool, err error) {
+	if sum == "" {
+		return "", true, nil
+	}
+	r, err := b.Read(sum)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = r.Close() }()
+	t, err := io.ReadAll(io.LimitReader(r, maxCompared+1))
+	return string(t), len(t) <= maxCompared && !strings.Contains(string(t), "\x00"), err
+}

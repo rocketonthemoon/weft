@@ -66,6 +66,26 @@ var steps = []string{
 		solved INTEGER NOT NULL DEFAULT 0
 	) STRICT;
 	CREATE INDEX comments_of_project ON comments (project_id, id);`,
+	// What weft did to files. The contents are beside this file, by their names; '' is no file, '?' is not known yet.
+	// An open one was cut off, or still goes on. A path is seen from the project's folder, with /.
+	`CREATE TABLE history_ops (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+		what TEXT NOT NULL,
+		who TEXT NOT NULL,
+		made_at INTEGER NOT NULL,
+		open INTEGER NOT NULL DEFAULT 1
+	) STRICT;
+	CREATE TABLE history_files (
+		op_id INTEGER NOT NULL REFERENCES history_ops (id) ON DELETE CASCADE,
+		path TEXT NOT NULL,
+		before TEXT NOT NULL,
+		after TEXT NOT NULL,
+		mode INTEGER NOT NULL,
+		PRIMARY KEY (op_id, path)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX history_of_project ON history_ops (project_id, id);
+	CREATE INDEX history_of_file ON history_files (path, op_id);`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.

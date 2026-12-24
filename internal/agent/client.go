@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/term"
 )
 
@@ -93,24 +94,22 @@ func (c *client) ReadTextFile(_ context.Context, r acp.ReadTextFileRequest) (acp
 	return acp.ReadTextFileResponse{Content: text}, nil
 }
 
-func (c *client) WriteTextFile(_ context.Context, r acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
+func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
 	var none acp.WriteTextFileResponse
 	rel, ok := c.m.inside(r.Path)
 	if !ok || strings.EqualFold(strings.Split(filepath.ToSlash(rel), "/")[0], ".git") {
 		return none, outside(r.Path)
 	}
-	root, err := os.OpenRoot(c.m.dir)
-	if err != nil {
-		return none, err
-	}
-	defer func() { _ = root.Close() }()
-	if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
-		return none, err
-	}
+	rel = filepath.ToSlash(rel)
 	c.m.mu.Lock()
-	c.t.touched[filepath.ToSlash(rel)] = true
+	c.t.touched[rel] = true
+	name := c.t.head.Agent
 	c.m.mu.Unlock()
-	return none, root.WriteFile(rel, []byte(r.Content), 0o644)
+	if a, err := c.m.Agents.Get(name); err == nil {
+		name = a.Name
+	}
+	_, _, err := c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
+	return none, err
 }
 
 func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {

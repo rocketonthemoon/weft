@@ -1,10 +1,17 @@
 <script lang="ts">
   import { ruleWords, type Agents } from "./agents.svelte.ts";
   import * as core from "./api.ts";
+  import { size } from "./history.ts";
 
-  let { agents, project, version, newer, prefs, onprefs, onagents, onrun, onerror }: { agents: Agents; project: string; version: string; newer: string; prefs: core.Prefs; onprefs: (p: core.Prefs) => void; onagents: () => void; onrun: () => void; onerror: (e: unknown) => void } = $props();
+  let { agents, project, version, newer, prefs, id, onprefs, onagents, onrun, onerror }: { agents: Agents; project: string; version: string; newer: string; prefs: core.Prefs; id: number; onprefs: (p: core.Prefs) => void; onagents: () => void; onrun: () => void; onerror: (e: unknown) => void } = $props();
   let rules = $state.raw<string[]>([]);
   $effect(() => { if (project) { void agents.thread?.status; agents.allowed().then((r) => (rules = r), onerror); } });
+  let kept = $state(-1);
+  let sure = $state(false);
+  const past = <T>(what: string) => core.call<T>("POST", `/live/history/${what}?project=${id}`, {});
+  const measure = () => past<{ size: number }>("size").then((r) => (kept = r.size));
+  $effect(() => { if (id) measure().catch(onerror); });
+  const clear = async () => { sure = false; await past("clear"); await measure(); };
   const forget = async (r: string) => { await agents.disallow(r); rules = await agents.allowed(); };
 </script>
 
@@ -24,6 +31,10 @@
     <p>Agents may always do this here:</p>
     {#each rules as r (r)}<div class="row"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="icon" aria-label="Ask again before: {ruleWords(r)}" title="Ask again" onclick={() => forget(r).catch(onerror)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/each}
   {/if}
+  <p>Earlier versions of files that you or agents changed in weft are kept on this computer: {kept < 0 ? "…" : size(kept)}. weft never deletes them by itself.</p>
+  {#if sure}<p class="warn">Delete all earlier versions of {project}? The files themselves stay as they are. This can't be taken back.</p>
+    <button class="plain" onclick={() => clear().catch(onerror)}>Delete them</button><button class="plain next" onclick={() => (sure = false)}>Keep them</button>
+  {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}
 {/if}
 <h3>This version</h3>
 <p>weft {version}</p>
@@ -41,6 +52,8 @@
   code { font: 12px/18px var(--mono); }
   small { font-size: 12px; color: var(--ink-3); }
   .plain { height: 26px; margin: 6px 20px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .next { margin-left: 0; }
+  .warn { color: var(--ink-hi); }
   .plain:hover { background: var(--line-2); }
   label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 20px; }
   label input { flex: none; margin: 3px 0 0; accent-color: var(--blue); }
