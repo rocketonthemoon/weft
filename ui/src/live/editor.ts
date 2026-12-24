@@ -51,8 +51,8 @@ export function above(e: Editor, line: number, node: HTMLElement, id: string) {
   };
 }
 
-/** Puts another text into a model as one step that can be undone. Only what differs changes, so the cursor stays. */
-export function replace(m: Model, text: string) {
+/** Puts another text into a model as one step that can be undone. Only what differs changes, so the cursor stays. more: the step goes on, until the next pushStackElement. */
+export function replace(m: Model, text: string, more = false) {
   const old = m.getValue();
   const now = text.replace(/\r\n?|\n/g, m.getEOL());
   let from = 0;
@@ -61,7 +61,7 @@ export function replace(m: Model, text: string) {
   while (end < old.length - from && end < now.length - from && old[old.length - 1 - end] === now[now.length - 1 - end]) end++;
   const a = m.getPositionAt(from);
   const b = m.getPositionAt(old.length - end);
-  m.pushStackElement();
+  if (!more) m.pushStackElement();
   m.pushEditOperations([], [{ range: monaco.Range.fromPositions(a, b), text: now.slice(from, now.length - end) }], () => null);
-  m.pushStackElement();
+  if (!more) m.pushStackElement();
 }

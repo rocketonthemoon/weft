@@ -590,7 +590,10 @@ artboard. `left`, `top`, `width` and `height` in its style say where it lies on 
   draws as one step that can be undone. So saving, drafts, History, the check for changes from outside and git work as for any other file.
   An agent uses its own file tools, and `design_picture` shows it an artboard.
 - **Nothing in a design runs.** The canvas is a frame without scripts. `<script>`, `<iframe>`, `<object>`, `<embed>` and `on…` attributes are
-  left out, and the person is told, because they also go from the file at the next change there. Nothing is loaded from the internet.
+  left out, and the person is told. They stay in the file. Nothing is loaded from the internet.
+- **Only what changed is written.** `designText.ts` knows where each part stands in the text, and `styleText.ts` does the same for a style, so all else
+  stays letter for letter. Before a change is written, weft reads it again and compares it with the canvas. With conflict marks of git, or code that is
+  not finished (such as an open `<script>`), the canvas is locked and says why. Words and drags are in the text at once, so a change from outside can't take them.
 - **Pictures** that are dropped go into `images/` beside the design. weft's page fetches them and gives them to the frame.
 - **Export** (`draw` in `export.mjs`) shows each artboard in a hidden window as a page of its own, with its pictures inside and a rule that it loads nothing.
 - **Not there:** a pen for free shapes, components that are used in several places, fonts from the internet, several people at once.

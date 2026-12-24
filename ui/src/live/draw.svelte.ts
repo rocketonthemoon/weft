@@ -3,15 +3,20 @@
 // The file is an HTML page: each <section data-board="…"> is an artboard. So agents read and change it like any other file,
 // git shows what changed, and a browser can open it. The text in the editor's model is the truth. The canvas shows it in a
 // frame where no script runs; what the person does there becomes text again. Undo, saving, drafts and the history come with it.
+// What nobody touched is written as it stood. If weft can't be sure of that, the canvas is locked and says why.
 import type { Code } from "./code.svelte.ts";
-import { MAX_ZOOM, MIN_ZOOM, zoomAt, type Camera } from "./canvas.ts";
+import { MIN_ZOOM, type Camera } from "./canvas.ts";
 import type { Colour } from "./design.svelte.ts";
+import { parts, tail, VOID, type Part, type Parts } from "./designText.ts";
+import { meaning, styleText } from "./styleText.ts";
 
 export type Tool = "select" | "hand" | "frame" | "box" | "round" | "text";
 export interface Rect { x: number; y: number; width: number; height: number }
 export type Edge = "" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 export interface Guide { x?: number; y?: number; from: number; to: number }
 type El = HTMLElement;
+const MAX_ZOOM = 8; // small things are drawn close up
+const HOME: Camera = { x: 48, y: 48, z: 0.5 };
 
 export const isDesign = (path: string) => /\.weft$/i.test(path);
 export const FONTS = ["system-ui", "Arial", "Helvetica Neue", "Georgia", "Times New Roman", "Verdana", "Courier New", "monospace", "serif", "sans-serif"];
@@ -52,6 +57,12 @@ function fileOf(url: string, path: string) {
   for (const s of p.split("/")) if (s === "..") parts.pop(); else if (s && s !== ".") parts.push(s);
   return parts.join("/");
 }
+/** What the file says for an element or a text of the canvas. was: how it was on the canvas then. */
+interface Source { part: Part; was: string; has: Map<string, string>; whole?: string } // whole: the inside too, if its parts can't be told
+const PLACE = "weft-left-out"; // a comment on the canvas, where the file has something that weft does not show
+const said = (name: string, value: string) => ` ${name}="${value.replace(/[&"\u00a0]/g, (c) => (c === "&" ? "&amp;" : c === '"' ? "&quot;" : "&nbsp;"))}"`;
+const tagOf = (e: Element) => (e.namespaceURI === "http://www.w3.org/1999/xhtml" ? e.localName : e.tagName);
+const nodes = (root: Node) => { const w = root.ownerDocument!.createTreeWalker(root); const out: Node[] = [root]; while (w.nextNode()) out.push(w.currentNode); return out; };
 const round = (n: number) => Math.round(n * 10) / 10;
 export const px = (n: number) => `${round(n)}px`;
 
@@ -65,12 +76,15 @@ export function hex(colour: string): string {
 export class Draw {
   path = $state(""); // the design on the canvas; "" while the app is there
   tool = $state<Tool>("select");
-  cam = $state.raw<Camera>({ x: 48, y: 48, z: 0.5 });
+  cam = $state.raw<Camera>(HOME);
   chosen = $state.raw<El[]>([]);
   over = $state.raw<El | null>(null);
   typing = $state.raw<El | null>(null); // its words are being written
   at = $state(0); // grows with everything that moves or changes on the canvas
+  made = $state(0); // grows when the layers change, and not when the canvas moves
   boards = $state.raw<El[]>([]);
+  why = $state.raw<{ text: string; line: number } | null>(null); // why nothing can be changed on the canvas
+  refused = $state(false); // the last change was not written, as it would have changed other parts too
   left = $state.raw<string[]>([]); // what the file has and weft does not show
   readonly one = $derived(this.chosen.length === 1 ? this.chosen[0] : null);
 
@@ -78,15 +92,22 @@ export class Draw {
   #project: () => number;
   #frame: HTMLIFrameElement | null = null;
   #rule: CSSStyleDeclaration | null = null;
-  #front = "<!doctype html>\n"; // what stands before <html>
+  #parts: Parts = parts("");
+  #from = new WeakMap<Node, Source>();
+  #styles = new WeakMap<Element, string>(); // as they stand in the text, not as the browser would write them
   #writing = false;
+  #open = false; // a step goes on, such as a drag or words being typed
+  onchanged: ((boards: number[]) => void) | null = null; // the file changed elsewhere, and with it these artboards
+  stop: (() => void) | null = null; // ends a drag when the text changes elsewhere
   #off: (() => void) | null = null;
   #replace: typeof import("./editor.ts").replace | null = null;
-  #pictures = new Map<string, string>(); // file -> address in this window
-  #files = new Map<string, string>(); // address in this window -> as the design names it
+  #pictures = new Map<string, string>(); // as the design names it -> address in this window
+  #files = new Map<string, string>(); // the other way round
   #asked = new Set<string>();
   #cams = new Map<string, Camera>();
   #fresh = false; // the design was just opened, so all of it is shown
+  #whole = false; // all of it shows, and that stays so when the canvas gets another size, until the person moves or zooms
+  #size = { w: 0, h: 0 };
 
   constructor(on: { code: Code; project: () => number }) {
     this.#code = on.code;
@@ -95,7 +116,7 @@ export class Draw {
 
   get doc(): Document | null { return this.#frame?.contentDocument ?? null; }
   get #model() { return this.#code.held(this.path)?.model; }
-  get locked() { const t = this.#code.tabs.find((x) => x.path === this.path); return !t || !!t.no; }
+  get locked() { const t = this.#code.tabs.find((x) => x.path === this.path); return !t || !!t.no || !!this.why; }
 
   /** Shows a design on the canvas. */
   async open(path: string) {
@@ -109,11 +130,13 @@ export class Draw {
     this.close();
     this.path = path;
     this.#fresh = !this.#cams.has(path);
-    if (!this.#fresh) this.look(this.#cams.get(path)!);
+    this.look(this.#cams.get(path) ?? HOME);
     this.read();
   }
   /** The app is on the canvas again. The design stays open as a file. */
   close() {
+    this.stop?.();
+    this.written();
     if (this.path) {
       this.#cams.set(this.path, this.cam);
       const t = this.#code.tabs.find((x) => x.path === this.path);
@@ -125,6 +148,8 @@ export class Draw {
     this.tool = "select";
     this.typing = this.over = null;
     this.chosen = this.boards = [];
+    this.why = null;
+    this.refused = false;
     for (const url of this.#pictures.values()) URL.revokeObjectURL(url);
     this.#pictures.clear();
     this.#files.clear();
@@ -145,14 +170,29 @@ export class Draw {
     this.look(this.cam);
     this.read();
   }
-  detach() { this.#frame = this.#rule = null; }
+  detach() { this.#frame = this.#rule = null; this.#size = { w: 0, h: 0 }; }
+  /** The canvas has another size, such as beside the code. All of the design still shows, or what was in the middle stays there. */
+  resized(w: number, h: number) {
+    const was = this.#size;
+    if (!w || !h) return;
+    this.#size = { w, h };
+    if (this.#whole || (this.#fresh && this.boards.length)) { this.#fresh = false; this.fit(); }
+    else if (was.w) this.look({ ...this.cam, x: this.cam.x + (w - was.w) / 2, y: this.cam.y + (h - was.h) / 2 });
+    else this.at++;
+  }
 
   look(cam: Camera) {
     this.cam = cam;
+    this.#whole = false;
     this.#rule?.setProperty("transform", `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, "important");
     this.at++;
   }
-  zoom(factor: number, x: number, y: number) { this.look(zoomAt(this.cam, factor, x, y)); }
+  /** Zooms and keeps the point (x, y) of the view where it is. */
+  zoom(factor: number, x: number, y: number) {
+    const c = this.cam;
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, c.z * factor));
+    this.look({ z, x: x - ((x - c.x) * z) / c.z, y: y - ((y - c.y) * z) / c.z });
+  }
   /** Shows these elements, or all of the design. */
   fit(list: El[] = this.boards) {
     const f = this.#frame;
@@ -160,35 +200,65 @@ export class Draw {
     if (!f || !f.clientWidth || !all) return;
     const c = this.cam;
     const [x, y, w, h] = [(all.x - c.x) / c.z, (all.y - c.y) / c.z, all.width / c.z, all.height / c.z];
-    const m = Math.min(f.clientWidth, f.clientHeight) < 500 ? 24 : 56;
-    const z = Math.min(MAX_ZOOM, 1, Math.max(MIN_ZOOM, Math.min((f.clientWidth - 2 * m) / w, (f.clientHeight - 2 * m - 24) / h)));
-    this.look({ z, x: (f.clientWidth - w * z) / 2 - x * z, y: (f.clientHeight - 24 - h * z) / 2 - y * z });
+    const [W, H] = [f.clientWidth, f.clientHeight];
+    const m = Math.min(W, H) < 500 ? 24 : 56;
+    const [top, low] = [Math.max(m, 34), H < 170 ? 12 : m < 56 ? 58 : 80]; // room for the names above, and for the tools below
+    const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((W - 2 * m) / w, (H - top - low) / h)));
+    this.look({ z, x: (W - w * z) / 2 - x * z, y: (H + top - low - h * z) / 2 - y * z });
+    this.#whole = list === this.boards;
   }
 
   // Between the text and the canvas.
 
   /** Shows the text as it is now. What was chosen stays chosen. */
-  read() {
+  read(other = false) {
     const d = this.doc;
     const model = this.#model;
     if (!d || !model || !this.#rule) return;
     if (!this.#off) {
-      const s = model.onDidChangeContent(() => { if (!this.#writing) this.read(); });
+      const s = model.onDidChangeContent((e) => { if (!this.#writing) this.read(!e.isUndoing && !e.isRedoing); });
       this.#off = () => s.dispose();
     }
+    this.stop?.();
+    this.#open = false;
+    this.refused = false;
     const ways = this.chosen.map((e) => this.#way(e));
+    const typing = this.typing;
+    const typed = typing && { way: this.#way(typing), into: this.#way(typing.parentElement ?? typing), text: typing.innerHTML, all: typing.outerHTML };
     const text = model.getValue();
-    const start = text.search(/<html[\s>]/i);
-    this.#front = start > 0 ? text.slice(0, start) : "<!doctype html>\n";
-    const page = new DOMParser().parseFromString(text, "text/html");
-    const never = [...page.querySelectorAll(NEVER)];
-    this.left = [...new Set(never.map((e) => e.localName))];
-    for (const e of never) e.remove();
+    const { page, from, parts: p, never } = this.#parse(text);
+    this.#parts = p;
+    const mark = text.split("\n").findIndex((l) => /^(<{7}|>{7}) /.test(l)) + 1; // of a conflict in git, also of one that is solved halfway
+    this.why = mark ? { text: "Solve the conflict in the code first. Until then nothing can be changed here.", line: mark }
+      : p.no ? { text: `The code is not finished, so nothing can be changed here. ${p.no}, line ${p.line}.`, line: p.line } : null;
+    this.left = [...new Set(never)];
     this.#fill(page);
+    const looks = (h: Element, l: Element[]) => l.map((b) => h.outerHTML + this.#plain(b).outerHTML.replace(/>\s+</g, "><"));
+    const before = other && this.onchanged ? new Set(looks(d.head, this.boards)) : null;
     this.typing = this.over = null;
-    d.documentElement.replaceWith(d.importNode(page.documentElement, true));
+    const now = d.importNode(page.documentElement, true);
+    this.#from = new WeakMap();
+    const [a, b] = [nodes(page.documentElement), nodes(now)];
+    a.forEach((n, i) => { const s = from.get(n); if (s) this.#from.set(b[i], s); });
+    d.documentElement.replaceWith(now);
     this.#survey();
+    if (before?.size) { const touched = looks(d.head, this.boards).flatMap((h, i) => (before.has(h) ? [] : [i])); if (touched.length) this.onchanged?.(touched); }
     this.chosen = ways.map((w) => this.#there(w)).filter((e): e is El => !!e);
+    // The words that are being written: the field stays open, if what it is about is still there.
+    const same = typed && this.#there(typed.way);
+    if (typed && !this.locked) {
+      const into = this.#there(typed.into);
+      if (typed.text && same?.innerHTML === typed.text) { this.typing = same; this.chosen = [same]; }
+      else if (!typed.text && this.#new && into) {
+        const pen = d.createElement("div");
+        pen.innerHTML = typed.all;
+        const e = pen.firstElementChild as El;
+        this.#insert(e, into);
+        this.typing = e;
+        this.chosen = [e];
+      }
+      if (this.typing) this.begin();
+    }
     if (this.#fresh && this.boards.length && this.#frame!.clientWidth) {
       this.#fresh = false;
       this.fit();
@@ -197,6 +267,7 @@ export class Draw {
   #survey() {
     this.boards = [...(this.doc?.body?.children ?? [])].filter((e) => e.hasAttribute("data-board")) as El[];
     this.at++;
+    this.made++;
   }
   #way(e: Element) {
     const way: number[] = [];
@@ -209,23 +280,158 @@ export class Draw {
     return e?.localName === tag && way.length ? (e as El) : null;
   }
 
-  /** The design as text, with pictures named as files again. */
-  text(): string {
-    const d = this.doc!;
-    const open = (e: Element) => (e.cloneNode() as Element).outerHTML.replace(/<\/\w+>$/, "");
-    const s = `${this.#front}${open(d.documentElement)}\n${d.head.outerHTML}\n${open(d.body)}${d.body.innerHTML.trimEnd()}\n</body>\n</html>\n`;
-    return this.#names(s);
+  /** Reads a text, and finds for all that is in it where it stands there. */
+  #parse(text: string) {
+    const p = parts(text);
+    const page = new DOMParser().parseFromString(text, "text/html");
+    const from = new Map<Node, Source>();
+    const never = [...page.querySelectorAll(NEVER)];
+    const names = never.map((e) => e.localName);
+    // The white space behind the body came into it.
+    const last = page.body.lastChild;
+    const more = tail(p.after);
+    if (!p.no && more && last?.nodeType === 3 && last.nodeValue!.endsWith(more)) { last.nodeValue = last.nodeValue!.slice(0, -more.length); if (!last.nodeValue) last.remove(); }
+    const pair = (kids: Part[], into: Node): boolean => {
+      const all = [...into.childNodes];
+      if (all.length !== kids.length || !kids.every((k, i) => (k.kind === "element" ? all[i].nodeType === 1 && tagOf(all[i] as Element).toLowerCase() === k.name : all[i].nodeType === (k.kind === "text" ? 3 : 8)))) return false;
+      kids.forEach((part, i) => {
+        const n = all[i];
+        if (n.nodeType !== 1) return void from.set(n, { part, was: n.nodeValue!, has: new Map() });
+        const s: Source = { part, was: "", has: new Map([...(n as Element).attributes].map((a) => [a.name, a.value])) };
+        if (!pair(part.kids, n)) s.whole = (n as Element).innerHTML;
+        from.set(n, s);
+      });
+      return true;
+    };
+    if (!p.no && !pair(p.kids, page.body)) Object.assign(p, { no: "weft does not understand how its parts belong together", line: 1 });
+    for (const e of never) {
+      if (!e.closest("body")) { e.remove(); continue; }
+      const c = page.createComment(PLACE);
+      from.set(c, from.get(e) ?? { part: { kind: "comment", raw: e.outerHTML, name: "", open: "", inner: "", close: "", kids: [], has: [] }, was: PLACE, has: new Map() });
+      e.replaceWith(c);
+    }
+    for (const s of from.values()) if (s.whole !== undefined) s.whole = s.whole && this.#bare(s.whole);
+    return { page, from, parts: p, never: names };
   }
-  #names(s: string) {
-    return s.replace(/blob:[^\s"'()<>&]+/g, (url) => this.#files.get(url) ?? url);
+  /** HTML without what weft does not show. */
+  #bare(html: string) {
+    const t = new DOMParser().parseFromString(`<template>${html}</template>`, "text/html").querySelector("template")!;
+    for (const e of t.content.querySelectorAll(NEVER)) e.replaceWith(t.ownerDocument.createComment(PLACE));
+    return t.innerHTML;
+  }
+
+  /** The design as text. What is as it was read is written as it stood there. */
+  text(): string {
+    const model = this.#model;
+    if (this.why || !this.doc) return model?.getValue() ?? "";
+    return this.#parts.before + this.#kids(this.doc.body) + this.#parts.after;
+  }
+  #kids(e: Node): string { return [...e.childNodes].map((n) => this.#write(n)).join(""); }
+  #write(n: Node): string {
+    const s = this.#from.get(n);
+    if (n.nodeType === 8) return s ? s.part.raw : n.nodeValue === PLACE ? "" : `<!--${n.nodeValue}-->`;
+    if (n.nodeType === 3) {
+      const words = this.#names(n.nodeValue!);
+      if (s && s.was === words) return s.part.raw;
+      return /^(style|script)$/.test((n.parentNode as Element).localName) ? words : words.replace(/[&<>\u00a0]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] ?? "&nbsp;");
+    }
+    const e = n as Element;
+    const [name, open] = [tagOf(e), this.#tag(e, s)];
+    const same = s?.part.open === open;
+    if (same && s.part.raw === s.part.open) return s.part.raw; // it has no inside and no end
+    const alone = !!s && s.part.raw === s.part.open; // such as <path />
+    if (VOID.test(name) || alone && !e.childNodes.length) return open;
+    const inner = e.localName === "template" ? this.#names(e.innerHTML, true) : null;
+    const inside = s?.whole !== undefined && s.whole === this.#names(e.innerHTML, true) ? s.part.inner : inner ?? this.#kids(e);
+    return open + inside + (s && !alone ? s.part.close : `</${name}>`);
+  }
+  /** The start of an element. Only the attributes that changed are new. */
+  #tag(e: Element, s?: Source) {
+    const now = new Map([...e.attributes].map((a) => [a.name, this.#names(a.value)]));
+    const style = now.get("style");
+    if (style !== undefined) {
+      const text = styleText(this.#styles.get(e) ?? s?.has.get("style") ?? "", style, hex);
+      this.#styles.set(e, text);
+      now.set("style", text);
+    }
+    if (!s) return `<${tagOf(e)}${[...now].map(([n, v]) => said(n, v)).join("")}>`;
+    let [out, from] = ["", 0];
+    const { open, has } = s.part;
+    for (const a of has) {
+      const name = [...s.has.keys()].find((n) => n.toLowerCase() === a.name) ?? a.name;
+      out += open.slice(from, a.from);
+      const v = now.get(name);
+      if (v !== undefined) out += v === s.has.get(name) ? open.slice(a.from, a.to) : said(name, v);
+      now.delete(name);
+      from = a.to;
+    }
+    return out + [...now].map(([n, v]) => said(n, v)).join("") + open.slice(from);
+  }
+  /** Pictures are named as files again. html: it is written with entities already. */
+  #names(s: string, html = false) {
+    return s.replace(/(["']|&quot;)?(blob:[^\s"'()<>&]+)/g, (all, q = "", url) => {
+      const name = this.#files.get(url);
+      if (name === undefined) return all;
+      return q + (html ? name.replace(/&/g, "&amp;").replace(/"/g, "&quot;") : name);
+    });
+  }
+  /** Whether a text says exactly what the canvas shows. */
+  #says(text: string) {
+    const { page, parts: p } = this.#parse(text);
+    const plain = (e: Element) => this.#plain(e).innerHTML.replaceAll(`<!--${PLACE}-->`, "");
+    return !p.no && plain(page.body) === plain(this.doc!.body);
+  }
+  /** A copy in which all that means the same is written the same. */
+  #plain(e: Element) {
+    const copy = document.implementation.createHTMLDocument("").importNode(e, true); // nothing loads there
+    for (const n of nodes(copy)) {
+      if (n.nodeType === 3 && n.nodeValue!.includes("blob:")) n.nodeValue = this.#names(n.nodeValue!);
+      if (n.nodeType === 1) for (const a of (n as Element).attributes) {
+        const v = this.#names(a.value);
+        const m = a.name === "style" ? meaning(v) : v;
+        if (m !== a.value) a.value = m;
+      }
+    }
+    return copy;
   }
   /** What the person did becomes text, as one step that can be undone. */
   commit() {
     const model = this.#model;
     if (!model || !this.doc || !this.#replace || this.locked) return;
-    this.#writing = true;
-    try { this.#replace(model, this.text()); } finally { this.#writing = false; }
+    this.refused = false;
+    const text = this.text();
+    const was = model.getValue();
+    if (text.replace(/\r\n/g, "\n") !== was.replace(/\r\n/g, "\n")) {
+      if (!this.#says(text)) {
+        this.read();
+        this.refused = true;
+        return;
+      }
+      this.#writing = true;
+      try { this.#replace(model, text, this.#open); } finally { this.#writing = false; }
+    }
     this.#survey();
+  }
+  /** From here on all changes are one step, until end(). So they are in the text at once, and nothing that changes the file elsewhere can take them. */
+  begin() {
+    this.#model?.pushStackElement();
+    this.#open = true;
+  }
+  end() {
+    this.commit();
+    this.#model?.pushStackElement();
+    this.#open = false;
+  }
+  /** Keeps how it is now. What it gives back puts everything there again, if the person breaks off. */
+  hold() {
+    const [ways, at] = [this.chosen.map((e) => this.#way(e)), this.#model?.getAlternativeVersionId()];
+    return () => {
+      this.#model?.pushStackElement();
+      this.#open = false;
+      if (this.#model?.getAlternativeVersionId() !== at) this.#model?.undo(); // reads it again
+      else this.read();
+      this.chosen = ways.map((w) => this.#there(w)).filter((e): e is El => !!e);
+    };
   }
   undo() { this.#model?.undo(); }
   redo() { this.#model?.redo(); }
@@ -233,14 +439,8 @@ export class Draw {
   // Pictures: the frame may not ask weft's core for files, so weft's page does and hands them over.
 
   #fill(page: Document) {
-    const get = (url: string) => {
-      const file = fileOf(url, this.path);
-      const have = this.#pictures.get(file);
-      if (!have) this.#fetch(file);
-      else if (!this.#files.has(have)) this.#files.set(have, url);
-      return have;
-    };
-    const styles = (s: string) => s.replace(inStyle, (all, _q, url) => { const u = own(url) ? get(url) : ""; return u ? `url(${u})` : all; });
+    const get = (url: string) => { const have = this.#pictures.get(url); if (!have) this.#fetch(url); return have; };
+    const styles = (s: string) => s.replace(inStyle, (all, _q, url) => { const u = own(url) ? get(url) : ""; return u ? all.replace(url, () => u) : all; });
     for (const e of page.querySelectorAll("img[src], source[src], image[href], input[src]")) {
       const at = e.hasAttribute("src") ? "src" : "href";
       const u = own(e.getAttribute(at)!) ? get(e.getAttribute(at)!) : "";
@@ -249,24 +449,27 @@ export class Draw {
     for (const e of page.querySelectorAll('[style*="url("]')) { const s = e.getAttribute("style")!; const n = styles(s); if (n !== s) e.setAttribute("style", n); }
     for (const e of page.querySelectorAll("style")) if (e.textContent?.includes("url(")) { const n = styles(e.textContent); if (n !== e.textContent) e.textContent = n; }
   }
-  #fetch(file: string) {
-    if (!file || this.#asked.has(file)) return;
-    this.#asked.add(file);
+  #fetch(url: string) {
+    const file = fileOf(url, this.path);
+    if (!file || this.#asked.has(url)) return;
+    this.#asked.add(url);
     const path = this.path;
     fetch(`/live/image?project=${this.#project()}&path=${encodeURIComponent(file)}`).then(async (r) => {
       if (!r.ok || this.path !== path) return;
-      this.#keep(file, await r.blob());
+      this.#keep(url, await r.blob());
       if (this.doc) this.#fill(this.doc);
       this.at++;
     }).catch(() => {});
   }
-  #keep(file: string, b: Blob) {
+  #keep(name: string, b: Blob) {
     const url = URL.createObjectURL(b);
-    this.#pictures.set(file, url);
+    this.#pictures.set(name, url);
+    this.#files.set(url, name);
     return url;
   }
   /** Puts a picture into the project, beside the design, and onto the canvas. */
   async picture(f: File, x: number, y: number) {
+    if (this.locked) throw new Error("This design can't be changed now, so the picture was not added.");
     const dir = this.path.includes("/") ? this.path.slice(0, this.path.lastIndexOf("/") + 1) : "";
     const file = (f.name || "picture.png").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+/, "") || "picture.png";
     const path = this.path;
@@ -274,9 +477,7 @@ export class Draw {
     const said = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(said.error ?? "The picture could not be added.");
     if (this.path !== path || !this.doc) return;
-    const url = this.#keep(said.path, f);
-    const as = (said.path as string).slice(dir.length).split("/").map(encodeURIComponent).join("/");
-    this.#files.set(url, as);
+    const url = this.#keep((said.path as string).slice(dir.length).split("/").map(encodeURIComponent).join("/"), f);
     const size = await createImageBitmap(f).catch(() => ({ width: 300, height: 200 }));
     const img = this.doc.createElement("img");
     img.alt = "";
@@ -309,10 +510,11 @@ export class Draw {
   label(e: Element): string {
     const named = e.getAttribute("data-board") ?? e.getAttribute("data-name");
     if (named) return named;
-    if (this.isText(e)) return e.textContent!.trim().replace(/\s+/g, " ").slice(0, 40);
-    return ({ img: "Picture", svg: "Drawing", button: "Button", a: "Link", input: "Field", video: "Film" } as Record<string, string>)[e.localName] ?? (this.isFrame(e) ? "Frame" : e.localName !== "div" ? e.localName : (e as El).style.borderRadius === "50%" ? "Ellipse" : "Rectangle");
+    if (this.isText(e)) return e.textContent!.trim().replace(/\s+/g, " ").slice(0, 80);
+    return ({ img: "Picture", svg: "Drawing", button: "Button", a: "Link", input: "Field", video: "Film" } as Record<string, string>)[e.localName] ?? (this.isFrame(e) ? "Frame" : e.localName !== "div" ? e.localName : this.#isRound(e) ? "Ellipse" : "Rectangle");
   }
-  icon(e: Element) { return this.isBoard(e) ? "window" : this.isText(e) ? "symbol-key" : e.localName === "img" ? "file-media" : this.isFrame(e) ? "layout" : e.localName === "svg" ? "edit" : "primitive-square"; }
+  #isRound(e: Element) { return (e as El).style.borderRadius === "50%"; }
+  icon(e: Element) { return this.isBoard(e) ? "window" : this.isText(e) ? "case-sensitive" : e.localName === "img" ? "file-media" : this.isFrame(e) ? "layout" : e.localName === "svg" ? "edit" : this.#isRound(e) ? "circle-large" : "chrome-maximize"; }
   /** What a layer can be opened to. The parts of a drawing are one thing. */
   inside(e: Element): El[] { return e.localName === "svg" || this.isText(e) ? [] : ([...e.children].filter((c) => !c.matches("style, title, template, br")) as El[]); }
   #outer(e: Element | null): El | null {
@@ -345,6 +547,15 @@ export class Draw {
     return null;
   }
 
+  /** The innermost frame that has room for all of r. A few pixels over its edge, or in its round corner, still count. */
+  #around(r: Rect) {
+    for (let e = this.holder(r.x + r.width / 2, r.y + r.height / 2); e; e = e.parentElement?.closest<El>("[data-board], [data-frame]") ?? null) {
+      const b = this.box(e);
+      if (r.x > b.x - 4 && r.y > b.y - 4 && r.x + r.width < b.x + b.width + 4 && r.y + r.height < b.y + b.height + 4) return e;
+    }
+    return null;
+  }
+
   choose(list: El[]) { this.chosen = list.filter((e) => !list.some((o) => o !== e && o.contains(e))); }
 
   // Changes. Each one ends with commit().
@@ -354,6 +565,7 @@ export class Draw {
     else e.style.removeProperty(p);
     if (!e.getAttribute("style")) e.removeAttribute("style");
     this.at++;
+    if (/^(position|display|border-radius)$/.test(p)) this.made++;
   }
   style(p: string, v: string, save = true) {
     for (const e of this.chosen) {
@@ -377,6 +589,7 @@ export class Draw {
     this.set(e, "top", px(y));
   }
   nudge(dx: number, dy: number) {
+    if (this.locked) return;
     const free = this.chosen.filter((e) => this.isFree(e));
     if (!free.length) {
       // In a row or a column, the arrows change the order.
@@ -416,7 +629,7 @@ export class Draw {
     if (!d || this.locked) return null;
     const z = this.cam.z;
     const none = r.width < 4 && r.height < 4;
-    const into = this.holder(r.x, r.y);
+    const into = this.#around(r) ?? this.holder(r.x, r.y);
     let e: El;
     if (!into) {
       if (tool !== "frame") return null; // everything else stands on an artboard
@@ -451,21 +664,23 @@ export class Draw {
     return e;
   }
 
-  #was: string | null = null; // the words before
   #new = false;
+  #typed = false;
   write(e: El, fresh = false) {
     if (this.locked) return;
-    this.#was = e.innerHTML;
     this.#new = fresh;
+    this.#typed = false;
     this.chosen = [e];
     this.typing = e;
+    this.begin();
   }
   words(text: string) {
     const e = this.typing;
     if (!e) return;
     if (text.includes("\n") && !/pre/.test(this.css(e).whiteSpace)) this.set(e, "white-space", "pre-wrap");
     e.textContent = text;
-    this.at++;
+    this.#typed = true;
+    this.commit(); // so the words are safe, whatever comes
   }
   /** The words are done. A text without words goes. */
   written() {
@@ -475,9 +690,12 @@ export class Draw {
     if (!e.textContent?.trim()) {
       this.chosen = [];
       this.#take(e);
-      if (this.#new) return void this.#survey();
-    } else if (e.innerHTML === this.#was) return;
-    this.commit();
+      if (this.#new && !this.#typed) { // it was never in the text
+        this.#open = false;
+        return void this.#survey();
+      }
+    }
+    this.end();
   }
 
   remove() {
@@ -487,10 +705,12 @@ export class Draw {
     this.over = null;
     this.commit();
   }
-  copy(): string { return this.#names(this.#sorted().map((e) => e.outerHTML).join("\n")); }
+  copy(): string { return this.#sorted().map((e) => this.#write(e)).join("\n"); }
   #sorted() { return [...this.chosen].sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)); }
   #double(e: El) {
     const c = e.cloneNode(true) as El;
+    const [from, to] = [nodes(e), nodes(c)];
+    from.forEach((n, i) => { const s = n.nodeType === 1 && (this.#styles.get(n as Element) ?? this.#from.get(n)?.has.get("style")); if (s) this.#styles.set(to[i] as Element, s); });
     for (const x of [c, ...c.querySelectorAll("[id]")]) x.removeAttribute("id"); // two may not have the same one
     this.#insert(c, e.parentElement!, e.nextElementSibling);
     if (this.isBoard(c)) this.#name(c);
@@ -510,7 +730,7 @@ export class Draw {
       return c;
     });
     if (move) this.commit();
-    else this.at++;
+    else this.#survey();
   }
   /** An artboard goes to the right of all others. */
   #beside(b: El) {
@@ -570,6 +790,7 @@ export class Draw {
       this.#take(e);
       this.#insert(e, p, after ? o.nextElementSibling : o);
       this.at++;
+      this.made++;
       return;
     }
   }
@@ -590,6 +811,7 @@ export class Draw {
     }
   }
   rename(e: El, to: string) {
+    if (this.locked) return;
     to = to.trim();
     if (this.isBoard(e)) { if (!to) return; e.dataset.board = to; } else if (to) e.dataset.name = to;
     else delete e.dataset.name;
@@ -600,7 +822,7 @@ export class Draw {
   /** Whether what is inside stands freely, or in a row or a column that keeps its own order and gaps. Nothing jumps more than it must. */
   arrange(to: "free" | "row" | "column") {
     const e = this.one;
-    if (!e || to === this.layout) return;
+    if (!e || to === this.layout || this.locked) return;
     const kids = this.inside(e);
     const was = kids.map((k) => ({ k, b: this.box(k) }));
     const [z, b, c] = [this.cam.z, this.box(e), this.css(e)];
@@ -658,9 +880,7 @@ export class Draw {
   }
 
   /** Where a dragged rectangle meets the edges and middles of others, and how far it is off. */
-  snap(r: Rect, but: El[], edge: Edge | "all"): { dx: number; dy: number; guides: Guide[] } {
-    const first = but[0];
-    const p = first?.parentElement;
+  snap(r: Rect, but: El[], edge: Edge | "all", p: Element | null | undefined = but[0]?.parentElement): { dx: number; dy: number; guides: Guide[] } {
     const others = [...(p?.children ?? [])].filter((e) => !but.includes(e as El) && e.localName !== "style" && this.box(e).width).slice(0, 200).map((e) => this.box(e));
     if (p && p !== this.doc?.body) others.push(this.box(p));
     const near = 6;

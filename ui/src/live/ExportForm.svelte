@@ -6,9 +6,9 @@
 
   export interface What { pages: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string } }
 
-  let { project, page, all, element, progress, width, height, picture, away, drawn, onclose }: {
+  let { project, page, all, element, progress, width, height, picture, away, drawn, part = false, onclose }: {
     project: string; page: { address: string; path: string }; all: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string };
-    progress: { done: number; total: number } | null; width: number; height: number; picture: (element: boolean) => Promise<string | null>; away: boolean; drawn?: () => Promise<{ path: string; html: string }[]>; onclose: () => void;
+    progress: { done: number; total: number } | null; width: number; height: number; picture: (element: boolean) => Promise<string | null>; away: boolean; drawn?: () => Promise<{ path: string; html: string }[]>; part?: boolean; onclose: () => void;
   } = $props();
 
   let what = $state<"element" | "page" | "all">(untrack(() => (element ? "element" : "page")));
@@ -73,7 +73,7 @@
       <legend>What</legend>
       <div class="pick">
         {#if element}<label><input type="radio" bind:group={what} value="element" /><span>{element.label}, the chosen element</span></label>{/if}
-        <label><input type="radio" bind:group={what} value="page" /><span title={page.path}>{drawn ? page.path : `This page, ${page.path}`}</span></label>
+        <label><input type="radio" bind:group={what} value="page" /><span title={page.path}>{drawn ? page.path : `This page, ${page.path}`}{part ? ", the artboard of what you chose" : ""}</span></label>
         {#if all.length > 1}<label class:off={as === "video"}><input type="radio" bind:group={what} value="all" disabled={as === "video"} /><span>All {all.length} {drawn ? "artboards" : "pages on the canvas"}</span></label>{/if}
       </div>
     </fieldset>
@@ -118,7 +118,7 @@
   .pick label, .check { display: flex; align-items: center; gap: 8px; min-height: 26px; }
   .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   input { margin: 0; accent-color: var(--blue); }
-  .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .kinds { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
   .kinds label { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--field); }
   .kinds i { font-size: 20px; }
   .kinds label:has(:checked), .parts label:has(:checked) { border-color: var(--blue); background: var(--sel); color: var(--ink-hi); }

@@ -130,7 +130,7 @@ test("a frame can keep its parts in a row", async () => {
   await draw("f", 100, 500, 700, 200);
   for (const x of [130, 330, 580]) await draw("r", x, 540, 120, 100);
   await click(780, 520);
-  await win.locator(".three").getByRole("button", { name: "Row", exact: true }).click();
+  await win.locator(".several").getByRole("button", { name: "Row", exact: true }).click();
   await saved(/data-frame="" style="[^"]*display: flex; flex-direction: row;/, "the frame is a row");
   assert.equal(await design().locator("[data-frame] > div").count(), 3);
   const place = () => design().locator("[data-frame] > div").evaluateAll((l) => l.map((e) => [e.getBoundingClientRect().x, getComputedStyle(e).position]));
@@ -141,8 +141,41 @@ test("a frame can keep its parts in a row", async () => {
   await field("Gap").press("Enter");
   await saved(/gap: 40px/, "the gap is in the file");
   await shoot("row");
-  await win.locator(".three").getByRole("button", { name: "Free", exact: true }).click();
+  await win.locator(".several").getByRole("button", { name: "Free", exact: true }).click();
   await until(async () => (await place()).every(([, p]) => p === "absolute"), "they are free again");
+});
+
+test("the tools draw over what is chosen, and all shows in every size until the person moves the canvas", async () => {
+  // The frame is chosen, and the new one starts at its corner: that is no grip now.
+  await click(780, 520);
+  const width = await field("W").inputValue();
+  await win.keyboard.press("r");
+  await drag(await spot(101, 501), await spot(161, 531), "Control"); // Ctrl: it does not snap
+  assert.equal(await field("W").inputValue(), "60");
+  assert.equal(await design().locator("[data-frame] > div").count(), 4, "it stands in the frame");
+  await win.keyboard.press("Control+z");
+  await click(780, 520);
+  assert.equal(await field("W").inputValue(), width);
+  // From an empty place of a chosen artboard: a box that chooses, and the artboard stays.
+  await click(1300, 850);
+  await drag(await spot(1300, 850), await spot(1000, 750));
+  await click(1300, 850);
+  assert.equal(await field("X").inputValue(), "0");
+  await button("Show all artboards").click();
+  const wide = async () => Math.round((await design().locator("[data-board]").first().boundingBox()).width);
+  const before = await wide();
+  const inView = async () => { const [b, v] = [await design().locator("[data-board]").first().boundingBox(), await win.locator(".drawing").boundingBox()]; return b.y >= v.y && b.y + b.height <= v.y + v.height - 56; };
+  await button("Show the code of the design").click();
+  await until(inView, "all of it shows beside the code, above the tools");
+  await button("Show the code of the design").click();
+  await until(async () => (await wide()) === before, "it is as large as before");
+  await win.locator(".bar .percent").click();
+  const mine = await win.locator(".bar .percent").textContent();
+  await button("Show the code of the design").click();
+  await win.locator(".monaco-editor").first().waitFor();
+  assert.equal(await win.locator(".bar .percent").textContent(), mine, "the person zoomed, so it stays");
+  await button("Show the code of the design").click();
+  await button("Show all artboards").click();
 });
 
 test("layers have names, and the one that is chosen there is chosen on the canvas", async () => {
@@ -193,11 +226,123 @@ test("the code beside it is the same text, and the app comes back", async () => 
   await button("Show the code of the design").click();
   await field("Size").fill("30");
   await field("Size").press("Enter");
-  await button("App").click(); // before it was saved by itself
+  await button("Close").click(); // before it was saved by itself
   await saved(/font-size: 30px/, "it is saved on the way out");
   await win.getByRole("region", { name: "Design design.weft" }).waitFor({ state: "detached" });
   await win.locator("aside").getByRole("button", { name: "design", exact: true }).click();
   await until(async () => (await design()?.locator("[data-board]").count()) === 2, "the design is there again");
+});
+
+test("words that are being typed are safe when the file changes elsewhere", async () => {
+  const before = text();
+  const tree = win.getByRole("tree", { name: "Layers" });
+  await win.keyboard.press("t");
+  await click(700, 760);
+  const words = win.getByRole("textbox", { name: "Text", exact: true });
+  await words.waitFor();
+  // Nothing is typed yet, so the other change comes in, and the field stays.
+  writeFileSync(file, before.replace("Ferry", "Evening ferry"));
+  await tree.getByRole("treeitem", { name: "Evening ferry" }).waitFor();
+  await win.keyboard.type("Fares and");
+  writeFileSync(file, before.replace("Ferry", "Late ferry"));
+  const bar = win.locator(".drawing [role=alert]");
+  await bar.getByText("changed outside").waitFor();
+  await win.keyboard.type(" times");
+  assert.equal(await words.inputValue(), "Fares and times");
+  assert.match(text(), /Late ferry/);
+  await bar.getByRole("button", { name: "Keep mine" }).click();
+  await saved(/>Fares and times<\/div>/, "the words are in the file");
+  await win.keyboard.press("Control+z");
+  await saved(/^(?![^]*Fares)[^]*Evening ferry/, "all the words are one step");
+});
+
+test("a drag is safe when the file changes elsewhere", async () => {
+  const now = text();
+  const [a, b] = [await spot(200, 180), await spot(200, 480)];
+  await win.mouse.move(...a);
+  await win.mouse.down();
+  await win.mouse.move(a[0], a[1] + 40, { steps: 4 });
+  writeFileSync(file, now.replace("Evening ferry", "Ferry"));
+  const bar = win.locator(".drawing [role=alert]");
+  await bar.getByText("changed outside").waitFor();
+  await win.mouse.move(...b, { steps: 4 });
+  await win.mouse.up();
+  assert.ok(+(await field("Y").inputValue()) > 380);
+  await bar.getByRole("button", { name: "Take the other one" }).click();
+  await until(async () => (await field("Y").inputValue()) === "100", "the other one shows");
+  assert.equal(text(), now.replace("Evening ferry", "Ferry"));
+  await win.keyboard.press("Escape");
+  // Esc breaks a drag off.
+  await win.mouse.move(...a);
+  await win.mouse.down();
+  await win.mouse.move(...b, { steps: 4 });
+  await win.keyboard.press("Escape");
+  await win.mouse.up();
+  await until(async () => (await field("Y").inputValue()) === "100", "it is back");
+});
+
+test("a design that git could not merge, or whose code is not finished, can't be changed on the canvas", async () => {
+  const good = text();
+  const bar = win.locator(".drawing [role=alert]");
+  for (const [bad, says] of [
+    [good.replace(/^( *<h1.*)$/m, "<<<<<<< HEAD\n$1\n=======\n<h1>Theirs</h1>\n>>>>>>> other"), /Solve the conflict in the code first/],
+    [good.replace("</section>", "<script>a()</section>"), /<script> is not closed, line \d+/],
+    [good.replace("</style>", ""), /<style> is not closed/],
+    [good.replace("</section>", "<!-- later</section>"), /A comment is not closed/],
+  ]) {
+    assert.notEqual(bad, good);
+    writeFileSync(file, bad);
+    await bar.getByText(says).waitFor();
+    const headline = win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" });
+    if (await headline.count()) {
+      await headline.click();
+      await drag(await spot(200, 180), await spot(300, 400));
+      for (const k of ["ArrowRight", "Delete", "Control+d", "r"]) await win.keyboard.press(k);
+    }
+    await win.waitForTimeout(1300);
+    assert.equal(text(), bad, "nothing is written");
+  }
+  await shoot("locked");
+  await bar.getByRole("button", { name: "Show the code" }).click();
+  await win.locator(".monaco-editor").first().waitFor();
+  await button("Show the code of the design").click();
+  writeFileSync(file, good);
+  await bar.waitFor({ state: "detached" });
+});
+
+test("what nobody touched stays in the file as it was", async () => {
+  const good = text();
+  const rough = `<!DOCTYPE html>\n<!-- one -->\n<html lang=en>\n<head><meta charset=utf-8><style>[data-board] { position: absolute; background: #fff }</style></head>\n<!-- two -->\n<body class='page'>
+  <!-- three -->
+  <section data-board='Rough' style='left: 0; top: 0; width: 800px; height: 600px'>
+    <div style="position:absolute; left:20px; top:20px; width:90px; height:90px; background:url('images/a-boat.png')"></div>
+    <ul><li>one<li>two</ul><script>if (a < b) go("&")</script><input disabled><svg viewBox="0 0 9 9"><path d='M0 0h9'/></svg>
+    <P data-name=Words style="position:absolute; left:200px; top:20px">Fish &amp; chips&nbsp;&copy;</P>
+    <div data-name="Box" style="position: absolute; left: 400px; top: 20px; width: 80px; height: 80px; border: 1px solid teal; background: #E0F2F1; font: 600 14px/1.5 Georgia; color: var(--none, RED)"></div>
+  </section>
+</body>\n<!-- four -->\n</html>\n`;
+  writeFileSync(file, rough);
+  const tree = win.getByRole("tree", { name: "Layers" });
+  await tree.getByRole("treeitem", { name: "Box" }).click();
+  await field("X").fill("410");
+  await field("X").press("Enter");
+  await saved(/left: 410px/, "it moved");
+  assert.equal(text().replace("left: 410px; top: 20px; width: 80px; height: 80px; border: 1px solid teal; background: #E0F2F1; font: 600 14px/1.5 Georgia; color: var(--none, RED)", "left: 400px; top: 20px; width: 80px; height: 80px; border: 1px solid teal; background: #E0F2F1; font: 600 14px/1.5 Georgia; color: var(--none, RED)"), rough);
+  // The picture still has its name, with the element itself changed.
+  await until(() => design().evaluate(() => /blob:/.test(document.querySelector("[data-board] > div").style.backgroundImage)), "the picture shows");
+  await tree.getByRole("treeitem", { name: "Rectangle" }).click();
+  await field("X").fill("30");
+  await field("X").press("Enter");
+  await saved(/"position:absolute; left:30px; top:20px; width:90px; height:90px; background:url\('images\/a-boat.png'\)"/, "it keeps its picture");
+  await tree.getByRole("treeitem", { name: "Box" }).click();
+  await field("Fill, as #RRGGBB").fill("#abcdef");
+  await field("Fill, as #RRGGBB").press("Enter");
+  await field("Thickness").fill("3");
+  await field("Thickness").press("Enter");
+  await saved(/height: 80px; border: 3px solid teal; background: #abcdef; font: 600 14px\/1.5 Georgia; color: var\(--none, RED\)"/, "only what changed is new");
+  await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
+  writeFileSync(file, good);
+  await tree.getByRole("treeitem", { name: "Headline" }).waitFor();
 });
 
 test("two changes at the same time: the person decides", async () => {
@@ -224,7 +369,7 @@ test("the question to the agent has the design, the part and its picture", async
   await win.getByRole("button", { name: "Close the settings" }).click();
   await win.getByRole("tab", { name: "Design" }).click();
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
-  await button("Ask about it").click();
+  await button("Ask agent").click();
   await until(async () => /In “Headline” \(<div>\) on the artboard “Artboard 1” of the design design\.weft/.test(await win.locator(".right textarea").inputValue()), "the message names it");
   await win.getByAltText("Goes with your message").waitFor();
   await shoot("ask");
@@ -255,13 +400,27 @@ test("an agent gets a picture of an artboard, and hears how designs are made", a
   await win.getByText("The artboard Phone of design.weft as it is saved. All artboards: Artboard 1, Phone.").first().waitFor();
 });
 
+test("light runs over the artboard that an agent changed, and over no other", async () => {
+  const box = win.locator(".right textarea");
+  await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
+  await box.fill(`write design.weft ${text().replace("Ferry", "Ferry today").replaceAll("\n", "\\n")}`);
+  await box.press("Enter");
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Ferry today" }).waitFor();
+  await until(async () => (await win.locator(".drawing .light").count()) === 1, "the light is there");
+  const [light, phone] = [await win.locator(".drawing .light .shine").boundingBox(), await design().locator("[data-board=Phone]").boundingBox()];
+  assert.ok(Math.abs(light.x - phone.x) < 2 && Math.abs(light.width - phone.width) < 2);
+  await shoot("light");
+  await until(async () => (await win.locator(".drawing .light").count()) === 0, "it goes again");
+});
+
 test("artboards become pictures and a PDF", async () => {
   const [png, pdf] = [path.join(tmp, "out.png"), path.join(tmp, "out.pdf")];
   const to = (p) => weft.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, p);
   await win.getByRole("tab", { name: "Design" }).click();
-  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Phone" }).click();
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Ferry today" }).click();
   await button("Export").click();
   const form = win.getByRole("dialog", { name: "Export" });
+  await form.getByText("Phone, the artboard of what you chose").waitFor();
   await shoot("export");
   await to(png);
   await form.getByRole("button", { name: "Export", exact: true }).click();

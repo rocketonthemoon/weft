@@ -1,16 +1,20 @@
 <script lang="ts">
   // The canvas of a design. The frame shows it; everything of weft lies above, so the mouse never touches the frame.
   import { onMount } from "svelte";
+  import { wheelZoom, type Canvas } from "./canvas.ts";
   import type { Code } from "./code.svelte.ts";
+  import Light from "./Shine.svelte";
+  import { Shine } from "./shine.svelte.ts";
   import { hex, type Draw, type Edge, type Guide, type Rect, type Tool } from "./draw.svelte.ts";
 
-  let { draw, code, gone, space, onerror, onnote }: { draw: Draw; code: Code; gone: boolean; space: boolean; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { draw, code, gone, space, worked, oncode, onerror, onnote }: { draw: Draw; code: Code; gone: boolean; space: boolean; worked: () => boolean; oncode: (line: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
 
   let root: HTMLElement;
   let frame: HTMLIFrameElement;
   let guides = $state.raw<Guide[]>([]);
   let drawn = $state.raw<Rect | null>(null); // what is being drawn, or the box that chooses
   let busy = $state(false); // something is dragged
+  let held = $state(false); // the canvas is moved
   let picker = $state<HTMLInputElement>();
   const t = $derived(code.tabs.find((x) => x.path === draw.path));
   const read = <T,>(fn: () => T) => { void draw.at; return fn(); };
@@ -19,24 +23,41 @@
   const hover = $derived(read(() => (draw.over?.isConnected && !draw.chosen.includes(draw.over) && !busy ? draw.box(draw.over) : null)));
   const labels = $derived(read(() => draw.boards.map((e) => ({ e, name: draw.label(e), b: draw.box(e) }))));
   const one = $derived(draw.one);
-  const sizes = $derived(read(() => (one?.isConnected ? `${Math.round(one.offsetWidth ?? 0)} × ${Math.round(one.offsetHeight ?? 0)}` : "")));
-  const canSize = $derived(!!one && !draw.typing && !draw.locked && one.offsetWidth !== undefined);
+  const bare = $derived.by(() => { void draw.made; return draw.boards.length > 0 && draw.boards.every((b) => !b.childElementCount && !b.textContent?.trim()); }); // nothing is drawn yet
+  const size = (r: Rect) => `${Math.round(r.width / draw.cam.z)} × ${Math.round(r.height / draw.cam.z)}`;
+  const sizes = $derived(read(() => (one?.isConnected ? `${Math.round(one.offsetWidth ?? 0)} × ${Math.round(one.offsetHeight ?? 0)}` : around ? size(around) : "")));
+  // The size stands below, or as low as it can still be seen above the tools.
+  const low = $derived(read(() => (around && root ? Math.min(around.y + around.height + 6, Math.max(around.y + 6, root.clientHeight - 76)) : 0)));
+  const canSize = $derived(!!one && draw.tool === "select" && !space && !draw.typing && !draw.locked && one.offsetWidth !== undefined);
 
-  const tools: [Tool, string, string, string][] = [["select", "Choose and move", "V", ""], ["hand", "Move the canvas", "H", "move"], ["frame", "Artboard or frame", "F", "layout"], ["box", "Rectangle", "R", "primitive-square"], ["round", "Ellipse", "O", "circle-large"], ["text", "Text", "T", "symbol-key"]];
+  const tools: [Tool, string, string, string][] = [["select", "Choose and move", "V", ""], ["hand", "Move the canvas", "H", "move"], ["frame", "Artboard or frame", "F", "layout"], ["box", "Rectangle", "R", "chrome-maximize"], ["round", "Ellipse", "O", "circle-large"], ["text", "Text", "T", "case-sensitive"]];
+
+  // The same light as over the pages of the app, over the artboards that an agent changed.
+  let changed: Record<string, number> = {};
+  const shine = new Shine({
+    canvas: () => ({ frames: draw.boards.map((_, i) => ({ name: String(i) })) }) as unknown as Canvas,
+    since: async (i) => (changed[i] ? Math.max(0, Date.now() - changed[i]) : Infinity),
+    path: () => "", one: () => {},
+  });
+  draw.onchanged = (l) => {
+    if (!worked() || document.activeElement?.closest(".monaco-editor")) return;
+    void shine.wrote();
+    for (const i of l) changed[i] = Date.now() + 1;
+  };
 
   onMount(() => {
     const start = () => draw.attach(frame);
     frame.addEventListener("load", start);
     if (frame.contentDocument?.readyState === "complete" && frame.contentDocument.URL === "about:srcdoc") start();
-    const sized = new ResizeObserver(() => draw.at++);
+    const sized = new ResizeObserver(() => draw.resized(root.clientWidth, root.clientHeight));
     sized.observe(root);
-    return () => { sized.disconnect(); draw.detach(); };
+    return () => { sized.disconnect(); draw.onchanged = null; draw.detach(); };
   });
 
   // It is saved by itself, a moment after the last change. If the file changed elsewhere, the person decides first.
   $effect(() => {
     void code.typed;
-    if (!t?.dirty || t.state || t.no || gone || busy) return;
+    if (!t?.dirty || t.state || t.no || gone || busy || draw.typing) return;
     const path = t.path;
     const timer = setTimeout(() => { code.save(path).catch(onerror); }, 1000);
     return () => clearTimeout(timer);
@@ -44,59 +65,84 @@
 
   const at = (e: MouseEvent) => { const r = root.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
-  /** Follows the mouse until the button is let go. Esc or another window ends it too. */
-  function drag(e: PointerEvent, move: (p: { x: number; y: number }, m: PointerEvent) => void, end: (moved: boolean) => void) {
+  /** Follows the mouse until the button is let go, or another window comes. Esc breaks off, and all is as before. edits: it changes the design. */
+  function drag(e: PointerEvent, move: (p: { x: number; y: number }, m: PointerEvent) => void, end: (moved: boolean) => void, edits = false) {
     const from = at(e);
     let moved = false;
+    let off: "" | "esc" | "gone" = "";
+    const back = edits ? draw.hold() : () => {};
+    const leave = (why: "esc" | "gone") => { off = why; root.releasePointerCapture(e.pointerId); };
+    if (edits) draw.stop = () => leave("gone"); // what is dragged is not there any more
+    const keys = (k: KeyboardEvent) => {
+      if (/^(Shift|Control|Alt|Meta)$/.test(k.key)) return;
+      k.preventDefault();
+      k.stopImmediatePropagation();
+      if (k.key === "Escape") leave("esc");
+    };
+    addEventListener("keydown", keys, true);
     root.setPointerCapture(e.pointerId);
     const on = (m: PointerEvent) => {
       const p = at(m);
       if (!moved && Math.hypot(p.x - from.x, p.y - from.y) < 3) return;
+      if (off) return;
+      const first = !moved;
       moved = busy = true;
+      if (first && edits) draw.begin();
       move(p, m);
+      if (first && edits) draw.commit();
     };
     root.addEventListener("pointermove", on);
     root.addEventListener("pointerup", on, { once: true });
     root.addEventListener("lostpointercapture", () => {
       root.removeEventListener("pointermove", on);
       root.removeEventListener("pointerup", on);
+      removeEventListener("keydown", keys, true);
+      if (edits) draw.stop = null;
       busy = false;
       guides = [];
       drawn = null;
-      end(moved);
+      if (!off) end(moved);
+      else if (off === "esc" && moved) back();
     }, { once: true });
   }
   const between = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
 
   function down(e: PointerEvent) {
-    if ((e.target as HTMLElement).closest(".free")) return;
+    if ((e.target as HTMLElement).closest(".free:not(.name)")) return;
     if (draw.typing) draw.written();
     (document.activeElement as HTMLElement | null)?.blur?.(); // the keys are for the canvas now
     e.preventDefault();
     const from = at(e);
     if (e.button === 1 || (e.button === 0 && (space || draw.tool === "hand"))) {
       const cam = draw.cam;
-      return drag(e, (p) => draw.look({ ...cam, x: cam.x + p.x - from.x, y: cam.y + p.y - from.y }), () => {});
+      held = true;
+      return drag(e, (p) => draw.look({ ...cam, x: cam.x + p.x - from.x, y: cam.y + p.y - from.y }), () => (held = false));
     }
     if (e.button) return;
     if (draw.tool !== "select") {
       const tool = draw.tool;
       let r: Rect = { ...from, width: 0, height: 0 };
       return drag(e, (p, m) => {
-        r = between(from, p);
-        if (m.shiftKey) r.width = r.height = Math.max(r.width, r.height);
-        drawn = r;
+        const [x, y] = [p.x < from.x ? -1 : 1, p.y < from.y ? -1 : 1];
+        if (m.shiftKey) { const s = Math.max(Math.abs(p.x - from.x), Math.abs(p.y - from.y)); p = { x: from.x + x * s, y: from.y + y * s }; }
+        else if (!m.ctrlKey && !m.metaKey) {
+          const s = draw.snap(between(from, p), [], `${y < 0 ? "n" : "s"}${x < 0 ? "w" : "e"}`, draw.holder(from.x, from.y) ?? draw.doc?.body);
+          p = { x: p.x + s.dx, y: p.y + s.dy };
+          guides = s.guides;
+        }
+        drawn = r = between(from, p);
       }, () => { if (!draw.make(tool, r) && !draw.locked) onnote("Start on an artboard. With F you draw a new one."); });
     }
     const e0 = draw.hit(from.x, from.y, e.ctrlKey || e.metaKey);
     const had = !!e0 && draw.chosen.some((c) => c.contains(e0) && (c === e0 || !draw.isBoard(c)));
     const board = e0 && draw.isBoard(e0);
     if (e0 && !board && !had) draw.choose(e.shiftKey ? [...draw.chosen, e0] : [e0]);
-    if (!e0 || (board && !had)) {
-      // From an empty place: a box that chooses what it touches.
+    if (!e0 || (board && (!had || draw.inside(e0).length))) {
+      // From an empty place: a box that chooses what it touches. An artboard with something on it is moved by its name.
       const kept = e.shiftKey ? draw.chosen : [];
       return drag(e, (p) => {
         const r = (drawn = between(from, p));
+        if (board && !e0!.isConnected) return;
         const all = board ? draw.inside(e0!) : draw.boards;
         draw.choose([...kept, ...all.filter((x) => { const b = draw.box(x); return b.x < r.x + r.width && b.x + b.width > r.x && b.y < r.y + r.height && b.y + b.height > r.y; })]);
       }, (moved) => { if (!moved) draw.choose(e0 ? [...kept, e0] : kept); });
@@ -116,17 +162,17 @@
       let [dx, dy] = [p.x - from.x, p.y - from.y];
       if (m.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       const s = m.ctrlKey || m.metaKey ? { dx: 0, dy: 0, guides: [] } : draw.snap({ ...begin, x: begin.x + dx, y: begin.y + dy }, start.map((x) => x.e), "all");
+      if (m.shiftKey) { if (dx) s.dy = 0; else s.dx = 0; s.guides = s.guides.filter((g) => (dx ? g.x : g.y) !== undefined); } // it stays on its line
       guides = s.guides;
       const z = draw.cam.z;
-      const whole = (n: number, by: number) => (by ? n : Math.round(n));
-      for (const x of start) draw.place(x.e, whole(x.x + (dx + s.dx) / z, s.dx), whole(x.y + (dy + s.dy) / z, s.dy));
+      for (const x of start) draw.place(x.e, Math.round(x.x + (dx + s.dx) / z), Math.round(x.y + (dy + s.dy) / z));
     }, (moved) => {
       if (moved && begin !== null) {
         draw.settle(start.map((s) => s.e), last.x, last.y);
-        draw.commit();
-      } else if (moved && !start.length) draw.commit();
+        draw.end();
+      } else if (moved && !start.length) draw.end();
       else if (had && e0) draw.choose(e.shiftKey ? draw.chosen.filter((x) => x !== e0) : [e0]);
-    });
+    }, !draw.locked);
   }
 
   function resize(e: PointerEvent, edge: Edge) {
@@ -153,12 +199,17 @@
       if (/[ew]/.test(edge)) draw.size(el, "width", w);
       if (/[ns]/.test(edge)) draw.size(el, "height", h);
       if (free) draw.place(el, edge.includes("w") ? spot.x + b.width / z - w : spot.x, edge.includes("n") ? spot.y + b.height / z - h : spot.y);
-    }, (moved) => { if (moved) draw.commit(); });
+    }, (moved) => { if (moved) draw.end(); }, true);
   }
 
+  // If little of it is seen, only the grips that leave room to move it.
+  const grips = $derived((["n", "s", "e", "w", "nw", "ne", "sw", "se"] as const).filter((g) => !!around && (g.length === 2 ? g === "se" || Math.min(around.width, around.height) >= 18 : (g === "n" || g === "s" ? around.height : around.width) >= 28)));
+
   function twice(e: MouseEvent) {
-    if ((e.target as HTMLElement).closest(".free") || draw.tool !== "select") return;
+    if ((e.target as HTMLElement).closest(".free:not(.name)") || draw.tool !== "select") return;
     const p = at(e);
+    const l = labels.find(({ b }) => p.x >= b.x && p.x <= b.x + Math.max(40, b.width) && p.y >= b.y - 24 && p.y < b.y);
+    if (l) return draw.fit([l.e]);
     const el = draw.deeper(p.x, p.y);
     if (!el || draw.isBoard(el)) return;
     draw.choose([el]);
@@ -171,7 +222,7 @@
     if (draw.typing) draw.written();
     const unit = e.deltaMode === 1 ? 16 : 1;
     const p = at(e);
-    if (e.ctrlKey || e.metaKey) draw.zoom(Math.exp((-e.deltaY * unit) / 300), p.x, p.y);
+    if (e.ctrlKey || e.metaKey) draw.zoom(wheelZoom(e.deltaY * unit), p.x, p.y);
     else draw.look({ ...draw.cam, x: draw.cam.x - (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, y: draw.cam.y - (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit });
   }
   const passive = (node: HTMLElement) => { node.addEventListener("wheel", wheel, { passive: false }); return { destroy: () => node.removeEventListener("wheel", wheel) }; };
@@ -184,7 +235,7 @@
     const n = (v: string) => `${(parseFloat(v) || 0) * z}px`;
     return { b, style: `left: ${b.x}px; top: ${b.y}px; width: ${Math.max(b.width, 8) + 2}px; height: ${Math.max(b.height, parseFloat(c.fontSize) * z * 1.2)}px; padding: ${n(c.paddingTop)} ${n(c.paddingRight)} ${n(c.paddingBottom)} ${n(c.paddingLeft)}; border-width: ${n(c.borderTopWidth)}; font-family: ${c.fontFamily.replaceAll('"', "'")}; font-size: ${n(c.fontSize)}; font-weight: ${c.fontWeight}; font-style: ${c.fontStyle}; line-height: ${c.lineHeight === "normal" ? "normal" : n(c.lineHeight)}; letter-spacing: ${c.letterSpacing === "normal" ? "normal" : n(c.letterSpacing)}; text-align: ${c.textAlign}; text-transform: ${c.textTransform}; white-space: ${/pre|wrap/.test(c.whiteSpace) || c.whiteSpace === "normal" ? "pre-wrap" : c.whiteSpace}; caret-color: ${hex(c.color)};` };
   }));
-  const begin = (node: HTMLTextAreaElement) => { node.value = draw.typing?.innerText || draw.typing?.textContent || ""; node.focus(); node.select(); };
+  const begin = (node: HTMLTextAreaElement) => { node.value = draw.typing?.innerText || draw.typing?.textContent || ""; node.focus(); node.select(); const e = draw.typing; node.addEventListener("blur", () => { if (draw.typing === e) draw.written(); }); };
 
   const add = (files: Iterable<File>, x: number, y: number) => { for (const f of files) if (f.type.startsWith("image/")) draw.picture(f, x, y).catch(onerror); };
   const middle = () => ({ x: root.clientWidth / 2, y: root.clientHeight / 2 });
@@ -208,15 +259,14 @@
 <svelte:document oncopy={copy} oncut={(e) => copy(e, true)} onpaste={paste} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="drawing" role="region" aria-label="Design {draw.path}" class:hand={space || draw.tool === "hand"} class:cross={draw.tool !== "select" && draw.tool !== "hand"} class:over bind:this={root} use:passive
+<div class="drawing" role="region" aria-label="Design {draw.path}" class:hand={space || draw.tool === "hand"} class:held class:cross={draw.tool !== "select" && draw.tool !== "hand"} class:over bind:this={root} use:passive
   onpointerdown={(e) => { e.stopPropagation(); down(e); }} onpointermove={(e) => { if (busy) return; const p = at(e); draw.over = draw.tool === "select" && !(e.target as HTMLElement).closest(".free") ? draw.hit(p.x, p.y, e.ctrlKey || e.metaKey) : null; }} onpointerleave={() => (draw.over = null)} ondblclick={twice}
   ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = true; } }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); over = false; const p = at(e); add([...(e.dataTransfer?.files ?? [])], p.x, p.y); }}>
   <iframe title="Design" tabindex="-1" sandbox="allow-same-origin" srcdoc="<!doctype html>" bind:this={frame}></iframe>
   <div class="glass"></div>
 
   {#each labels as l (l.e)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <button class="free name" class:on={draw.chosen.includes(l.e)} tabindex="-1" style:left="{l.b.x}px" style:top="{l.b.y - 22}px" style:max-width="{Math.max(40, l.b.width)}px" onpointerdown={(e) => {
+    <button class="free name" title="{l.name}. Drag to move it, double-click to show it." class:on={draw.chosen.includes(l.e)} tabindex="-1" style:left="{l.b.x}px" style:top="{l.b.y - 24}px" style:max-width="{Math.max(40, l.b.width)}px" onpointerdown={(e) => {
       if (e.button || space || draw.tool !== "select") return;
       e.stopPropagation(); e.preventDefault();
       if (draw.typing) draw.written();
@@ -224,21 +274,25 @@
       draw.choose(e.shiftKey ? [...draw.chosen, l.e] : [l.e]);
       const [from, s] = [at(e), draw.spot(l.e)];
       const b = draw.box(l.e);
-      drag(e, (p) => { const [dx, dy] = [p.x - from.x, p.y - from.y]; const n = draw.snap({ ...b, x: b.x + dx, y: b.y + dy }, [l.e], "all"); guides = n.guides; draw.place(l.e, Math.round(s.x + (dx + n.dx) / draw.cam.z), Math.round(s.y + (dy + n.dy) / draw.cam.z)); }, (moved) => { if (moved) draw.commit(); });
+      if (draw.locked) return;
+      drag(e, (p) => { const [dx, dy] = [p.x - from.x, p.y - from.y]; const n = draw.snap({ ...b, x: b.x + dx, y: b.y + dy }, [l.e], "all"); guides = n.guides; draw.place(l.e, Math.round(s.x + (dx + n.dx) / draw.cam.z), Math.round(s.y + (dy + n.dy) / draw.cam.z)); }, (moved) => { if (moved) draw.end(); }, true);
     }}>{l.name}</button>
   {/each}
+  {#each labels as l, i (l.e)}{#if shine.pages[i]}<div class="light" style:left="{l.b.x}px" style:top="{l.b.y}px"><Light width={l.b.width} height={l.b.height} /></div>{/if}{/each}
   {#if hover}<div class="line" style:left="{hover.x}px" style:top="{hover.y}px" style:width="{hover.width}px" style:height="{hover.height}px"></div>{/if}
   {#each boxes as b, i (i)}<div class="line on" style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px"></div>{/each}
   {#each guides as g, i (i)}<div class="guide" style={g.x !== undefined ? `left: ${g.x}px; top: ${g.from}px; width: 1px; height: ${g.to - g.from}px` : `left: ${g.from}px; top: ${g.y}px; width: ${g.to - g.from}px; height: 1px`}></div>{/each}
   {#if drawn}<div class="line drawn" style:left="{drawn.x}px" style:top="{drawn.y}px" style:width="{drawn.width}px" style:height="{drawn.height}px"></div>{/if}
-  {#if around && one && !draw.typing}
-    <div class="size" style:left="{around.x + around.width / 2}px" style:top="{around.y + around.height + 6}px">{sizes}</div>
-    {#if canSize}{#each ["n", "s", "e", "w", "nw", "ne", "sw", "se"] as const as g (g)}
+  {#if drawn && draw.tool !== "select"}<div class="size" style:left="{drawn.x + drawn.width / 2}px" style:top="{drawn.y + drawn.height + 6}px">{size(drawn)}</div>{/if}
+  {#if around && !one && !drawn}<div class="line" style:left="{around.x}px" style:top="{around.y}px" style:width="{around.width}px" style:height="{around.height}px"></div>{/if}
+  {#if around && !draw.typing && !drawn}
+    <div class="size" style:left="{around.x + around.width / 2}px" style:top="{low}px">{sizes}</div>
+    {#if canSize}{#each grips as g (g)}
       <div class="free grip {g}" class:corner={g.length === 2} style:left="{around.x + (g.includes('w') ? 0 : g.includes('e') ? around.width : g.length === 1 ? 0 : around.width / 2)}px" style:top="{around.y + (g.includes('n') ? 0 : g.includes('s') ? around.height : 0)}px" style:width={g === "n" || g === "s" ? `${around.width}px` : undefined} style:height={g === "e" || g === "w" ? `${around.height}px` : undefined} onpointerdown={(e) => resize(e, g)}></div>
     {/each}{/if}
   {/if}
   {#if draw.typing && words}
-    {#key draw.typing}<textarea class="free words" aria-label="Text" spellcheck="false" style={words.style} use:begin oninput={(e) => draw.words(e.currentTarget.value)} onblur={() => draw.written()} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); draw.written(); } }}></textarea>{/key}
+    {#key draw.typing}<textarea class="free words" aria-label="Text" spellcheck="false" style={words.style} use:begin oninput={(e) => draw.words(e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); draw.written(); } }}></textarea>{/key}
   {/if}
 
   <div class="free top">
@@ -247,9 +301,13 @@
     {:else if t?.state === "gone"}
       <div class="ask" role="alert"><span>This design was deleted or moved. What you see is still here.</span><button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => { const p = t.path; draw.close(); act(code.drop(p)); }}>Close</button></div>
     {:else if t?.no}<div class="ask" role="alert"><span>{t.no}</span></div>
-    {:else if draw.left.length}<div class="ask" role="note"><span>weft does not show {draw.left.map((n) => `<${n}>`).join(", ")} in a design. If you change it here, that part goes from the file.</span></div>{/if}
+    {:else if draw.why}{@const why = draw.why}<div class="ask" role="alert"><span>{why.text}</span><button onclick={() => oncode(why.line)}>Show the code</button></div>
+    {:else if draw.refused}<div class="ask" role="alert"><span>This change would have changed other parts of the file too, so weft did not make it.</span><button onclick={() => (draw.refused = false)}>Close</button></div>
+    {:else if draw.left.length}<div class="ask" role="note"><span>weft does not show {draw.left.map((n) => `<${n}>`).join(", ")} in a design. It stays in the file.</span></div>{/if}
   </div>
-  {#if t && !t.no && !draw.boards.length}<div class="empty"><h2>No artboard yet</h2><p>Press F and drag, or click for one of 1440 × 900.</p></div>{/if}
+  {#if t && !t.no && !draw.boards.length}<div class="empty"><h2>No artboard yet</h2><p>An artboard is one screen. All that you draw stands on one.</p>
+    <button class="free" onclick={() => { draw.make("frame", { ...middle(), width: 0, height: 0 }); draw.fit(); }}>New artboard</button><p>Or press F and drag.</p></div>{/if}
+  {#if bare && !draw.locked && !drawn && !draw.typing}<p class="hint">{draw.tool === "text" ? "Click on the artboard and write." : /box|round|frame/.test(draw.tool) ? "Drag on the artboard." : "Press R for a rectangle, O for an ellipse or T for text, then drag on the artboard."}</p>{/if}
 
   <div class="free tools" role="toolbar" aria-label="Design tools">
     {#each tools as [id, name, key, icon] (id)}
@@ -266,21 +324,31 @@
   .drawing { position: absolute; inset: 0; z-index: 4; overflow: hidden; background: var(--bg); cursor: default; touch-action: none; }
   .drawing.over { box-shadow: inset 0 0 0 2px var(--blue); }
   .hand, .hand * { cursor: grab; }
+  .held, .held * { cursor: grabbing; }
+  .hand .tools, .hand .tools * { cursor: pointer; }
   .cross, .cross .grip, .cross .name { cursor: crosshair; }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: light; }
   .glass { position: absolute; inset: 0; }
-  .line, .guide { position: absolute; pointer-events: none; }
+  .light, .line, .guide { position: absolute; pointer-events: none; }
   .line { box-shadow: 0 0 0 1px var(--focus); }
   .line.on { box-shadow: 0 0 0 1px #1a8cff, 0 0 0 2px rgb(26 140 255 / 25%); }
   .line.drawn { background: rgb(26 140 255 / 10%); }
   .guide { background: #ff4d8d; }
-  .name { position: absolute; height: 20px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
+  .name { position: absolute; height: 24px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
   .name:hover, .name.on { color: var(--focus); }
   .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 3px; background: #1a8cff; color: #fff; font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
   .grip { position: absolute; }
-  .grip.n, .grip.s { height: 8px; margin-top: -4px; cursor: ns-resize; }
-  .grip.e, .grip.w { width: 8px; margin-left: -4px; cursor: ew-resize; }
+  /* More of a grip lies outside, so that what is small can still be moved. */
+  .grip.n, .grip.s { height: 11px; margin-top: -8px; cursor: ns-resize; }
+  .grip.s { margin-top: -3px; }
+  .grip.e, .grip.w { width: 11px; margin-left: -8px; cursor: ew-resize; }
+  .grip.e { margin-left: -3px; }
   .corner { width: 9px; height: 9px; margin: -4.5px; border: 1px solid #1a8cff; border-radius: 2px; background: #fff; }
+  .corner::after { content: ""; position: absolute; inset: -8px; }
+  .nw::after { right: 0; bottom: 0; }
+  .ne::after { left: 0; bottom: 0; }
+  .sw::after { right: 0; top: 0; }
+  .se::after { left: 0; top: 0; }
   .nw, .se { cursor: nwse-resize; }
   .ne, .sw { cursor: nesw-resize; }
   .words { position: absolute; margin: 0; resize: none; overflow: hidden; border: 0 solid transparent; outline: 0; background: none; color: transparent; user-select: text; cursor: text; }
@@ -292,7 +360,10 @@
   .ask button:hover { background: var(--line-2); }
   .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
   h2 { margin: 0; font-size: 18px; font-weight: 400; color: var(--ink-hi); }
-  .empty p { margin: 4px 0 0; color: var(--ink-3); }
+  .empty p { margin: 8px 0 0; color: var(--ink-3); }
+  .empty button { justify-self: center; height: 26px; margin-top: 16px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: #fff; pointer-events: auto; }
+  .empty button:hover { background: var(--blue-hover); }
+  .hint { position: absolute; left: 50%; bottom: 62px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; text-align: center; pointer-events: none; }
   .tools { position: absolute; left: 50%; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 40%); cursor: default; }
   .tools button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 5px; color: var(--ink-3); cursor: pointer; }
   .tools button:hover:enabled { background: rgb(255 255 255 / 8%); color: var(--ink-hi); }

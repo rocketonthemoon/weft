@@ -269,6 +269,7 @@
   // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
   const draw = new Draw({ code, project: () => project?.id ?? 0 });
   let designs = $state.raw<string[]>([]);
+  const unsaved = $derived(code.dirty.filter((t) => t.path !== draw.path || t.state || t.no).length); // a design saves itself, and says so above the canvas
   const inOrder = (l: string[]) => l.map((p) => p.replace(/\.weft$/i, "")).map((p, i) => ({ p, was: l[i] })).sort((a, b) => a.p.localeCompare(b.p, undefined, { numeric: true })).map((x) => x.was);
   $effect(() => {
     void [saves, agents.thread?.files, agents.busy];
@@ -603,7 +604,8 @@
   setContext("file", openFile);
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
-  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => shine.wrote(given[agents.news!.thread])); });
+  let agentWrote = 0;
+  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => { agentWrote = Date.now(); shine.wrote(given[agents.news!.thread]); }); });
   let followed = { thread: "", id: 0, key: "" };
   $effect(() => {
     const news = agents.news;
@@ -671,7 +673,7 @@
   $effect(() => {
     const ended = agents.threads.filter((t) => t.turns > (turns[t.id] ?? Infinity));
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
-    if (ended.some((t) => t.files.length)) untrack(() => { refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -707,7 +709,7 @@
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
     }, { capture: true });
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
-    core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
+    core.shell?.onComment(() => { if (draw.path) say("Comments are for the pages of the app."); else if (canvas.artboards.length && project) startComment(); });
     core.getPrefs().then(async (p) => { prefs = p; if (p.look) newer = (await core.shell?.newer()) ?? ""; }).catch(fail);
     core.shell?.onCalled((thread) => {
       if (!thread) return void openLeft("run");
@@ -729,6 +731,7 @@
         git.look().catch(() => {});
         agents.show(project?.id ?? 0).catch(fail);
       }
+      else if (draw.path && /^(zoom|pages?)$/.test(what)) { if (what === "zoom") draw.zoom(1 / draw.cam.z, view.clientWidth / 2, view.clientHeight / 2); else draw.fit(what === "page" && draw.chosen.length ? draw.chosen : undefined); }
       else if (what === "zoom") zooms[0][2]();
       else if (what === "page") zooms[1][2]();
       else if (what === "pages") zooms[2][2]();
@@ -1760,7 +1763,7 @@
 
   <main>
     {#if draw.path}<div class="bar">
-      <button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>
+      {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
       <span class="space"></span>
       <button class="icon" aria-label="Show the code of the design" title="Show the code" aria-pressed={code.shown && code.path === draw.path} onclick={() => { if (code.shown && code.path === draw.path) code.shown = false; else { reviewing = false; shownDiff = null; code.path = draw.path; code.shown = true; } }}><i aria-hidden="true" class="codicon codicon-code"></i></button>
@@ -1880,14 +1883,14 @@
       {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onsolved={() => say("Resolved. You can open it again in Comments.", true)} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
-      {#if draw.path}<div class="design" class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
+      {#if draw.path}<div class="design" class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { reviewing = false; shownDiff = null; code.open(draw.path, line).catch(fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}{#if hint}<p class="hint" role="status">{hint}</p>{/if}<ToolBar {way} onway={setWay} />{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onstart={(id) => { settings = false; openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onclose={() => (settings = false)} /></div>{/if}
       {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
-    {#if exporting && !settings && project}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : project.name} drawn={exporting.drawn} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
+    {#if exporting && !settings && project}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : project.name} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
     {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
     {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the changes", () => (shownDiff = null))}{/snippet}</DiffPanel>
     {:else if code.shown && !reviewing}<CodePanel {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
@@ -1926,8 +1929,8 @@
     {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
       {#if git.count}<button class="toggle" onclick={() => openLeft("git")}><i aria-hidden="true" class="codicon codicon-edit"></i>{git.count === 1 ? "1 file" : `${git.count} files`} changed</button>
       {:else if git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
-    <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{home ? "No folder open" : "No app on the canvas"}{/if}</span>
-    {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing && !shownDiff} onclick={() => { code.shown = reviewing || !!shownDiff || !code.shown; reviewing = false; shownDiff = null; }}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{code.dirty.length ? `, ${code.dirty.length} not saved` : ""}</button>{/if}
+    <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}{/if}</span>
+    {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing && !shownDiff} onclick={() => { code.shown = reviewing || !!shownDiff || !code.shown; reviewing = false; shownDiff = null; }}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
     {#if agents.calls.length}<button class="toggle calls" onclick={answer}><i aria-hidden="true" class="codicon codicon-bell-dot"></i>{callers}</button>{/if}
