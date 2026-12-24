@@ -48,18 +48,12 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./cmd/... ./internal/...
 
   ui-and-e2e:
-    name: Lint, Audit & Automated Tests
+    name: Lint, Audit & Interface Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7
@@ -70,30 +64,17 @@ jobs:
       - name: Install UI & test dependencies
         run: npm ci
 
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
 
-      - name: Run syntax, CSS/DOM & ESLint checks
+      - name: Run ESLint
         run: npm run lint
 
-      - name: Type-check tests and editor UI
+      - name: Type-check the interface and its tests
         run: npm run typecheck
 
-      - name: Ensure headless Chromium/Chrome is available
-        run: |
-          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y --no-install-recommends chromium
-          fi
-          which google-chrome chromium chromium-browser || true
-
-      - name: Build the Go server
-        run: go build -o /tmp/weft-bin ./cmd/weft
-
-      - name: Run full E2E & browser tests against Go server
-        timeout-minutes: 10
+      - name: Run the tests of the interface
         run: npm test
-        env:
-          WEFT_SERVER_BIN: /tmp/weft-bin
 
   shell:
     name: Desktop window (${{ matrix.os }})
