@@ -227,3 +227,52 @@ test("a start that fails goes to the agent with its output", async () => {
   for (const want of ["ended with code 3", "missing thing", "weft-run"]) assert.ok(text.includes(want), `${want} in ${text}`);
   await shoot("fix");
 });
+
+test("an agent with a subscription signs in, in the person's browser", async () => {
+  await weft.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (a) => { globalThis.opened.push(a); }; });
+  await win.getByRole("button", { name: "More", exact: true }).click();
+  await win.getByRole("button", { name: "Agent settings" }).click();
+  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await win.getByLabel("Name", { exact: true }).fill("Purser");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByLabel("Variables, one per line").fill(`FAKE_SIGNIN=${path.join(tmp, "signed-in")}\nFAKE_LATE=1`);
+  await win.getByRole("button", { name: "Save" }).click();
+  await win.locator(".mine", { hasText: "Purser" }).waitFor();
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await win.getByRole("button", { name: "New thread" }).click();
+  await win.locator(".menu .item", { hasText: "Purser" }).click();
+  await idle();
+  await win.getByLabel("Message Purser").fill("say welcome aboard");
+  await win.keyboard.press("Enter");
+  await win.getByText("Purser wants you to sign in").waitFor();
+  await shoot("signin");
+  await win.getByRole("button", { name: "My subscription" }).click();
+  await win.getByText("Finish it on the page that opens in your browser.").waitFor();
+  const terminal = win.getByRole("region", { name: "Terminal" });
+  await until(async () => (await terminal.locator(".xterm-rows").textContent()).includes("Paste"), "the terminal asks");
+  await shoot("signing-in");
+  // Its link opens outside of weft.
+  const at = await terminal.locator(".xterm-rows > div").evaluateAll((rows) => {
+    const row = rows.find((r) => r.textContent.includes("https://ex"));
+    const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const i = n.data.indexOf("https://");
+      if (i < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, i + 2);
+      r.setEnd(n, i + 3);
+      const b = r.getBoundingClientRect();
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    }
+  });
+  await win.mouse.move(at[0] + 20, at[1]);
+  await win.mouse.move(...at);
+  await until(async () => (await terminal.locator(".xterm").getAttribute("title"))?.startsWith("https://example.com"), "it says where the link goes");
+  await win.mouse.click(...at);
+  await until(async () => (await weft.evaluate(() => globalThis.opened))[0]?.startsWith("https://example.com/sign-in?for="), "the link opens in the browser");
+  assert.ok(!(await weft.evaluate(() => globalThis.opened))[0].includes("none"), "nothing keeps the browser shut");
+  await win.keyboard.type("open-sesame");
+  await win.keyboard.press("Enter");
+  // What was asked before goes on by itself.
+  await win.locator(".thread > .says", { hasText: "welcome aboard" }).waitFor();
+});

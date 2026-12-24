@@ -501,6 +501,74 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
+// A subscription: the agent says only at the first request that it wants a sign-in, and that happens in a terminal.
+func TestSignInWithTerminal(t *testing.T) {
+	t.Setenv("BROWSER", "")
+	in := filepath.Join(t.TempDir(), "in")
+	b := newBench(t, map[string]string{"FAKE_SIGNIN": in, "FAKE_LATE": "1"})
+	b.m.Close()
+	code, ran := 1, make(chan []string, 2)
+	b.opts.Terminal = func(name, command string, args, env []string, done func(int)) error {
+		if name != "Sign in to Fake" || slices.Contains(env, "BROWSER=none") {
+			t.Errorf("%s, with a browser: %v", name, !slices.Contains(env, "BROWSER=none"))
+		}
+		if h, _, _ := b.m.Read(t.Context(), b.thread); h.Signing != "terminal" {
+			t.Errorf("signing in: %q", h.Signing)
+		}
+		if code == 0 {
+			b.must(os.WriteFile(in, nil, 0o600))
+		}
+		ran <- args
+		go done(code)
+		return nil
+	}
+	b.open()
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	b.until(Idle)
+	b.must(b.m.Ask(b.thread, Request{Text: "say hello"}))
+	b.until(SignIn)
+	b.must(b.m.SignIn(b.thread, "term"))
+	if args := <-ran; !slices.Equal(args, []string{"--login"}) {
+		t.Errorf("args %q", args)
+	}
+	if h, _ = b.until(SignIn); h.Problem == "" || h.Signing != "" {
+		t.Errorf("after a sign-in that did not finish: %+v", h)
+	}
+	code = 0
+	b.must(b.m.SignIn(b.thread, "term"))
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, list := b.until(Idle)
+		if len(list) == 2 && list[1].Text == "hello" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the request that waited: %+v", list)
+		}
+	}
+}
+
+// Nobody comes back from the browser: the person can give up, and try again.
+func TestSignInGivenUp(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, map[string]string{"FAKE_SIGNIN": filepath.Join(t.TempDir(), "in"), "FAKE_SLOW": "1"})
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	b.until(SignIn)
+	for range 2 {
+		b.must(b.m.SignIn(b.thread, "easy"))
+		if h, _, _ := b.m.Read(t.Context(), b.thread); h.Signing != "browser" {
+			t.Errorf("signing in: %+v", h)
+		}
+		b.must(b.m.SignIn(b.thread, ""))
+		if h, _ := b.until(SignIn); h.Signing != "" || h.Problem != "" {
+			t.Errorf("after giving up: %+v", h)
+		}
+	}
+}
+
 func TestAgentSettings(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, nil)

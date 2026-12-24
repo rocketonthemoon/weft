@@ -157,8 +157,9 @@ type Head struct {
 	Options  []Option  `json:"options"`
 	Commands []Command `json:"commands"`
 	Ways     []Way     `json:"ways,omitempty"`
-	Turns    int       `json:"turns"`  // how many ended since the project was opened
-	Images   bool      `json:"images"` // the agent can see pictures
+	Signing  string    `json:"signing,omitempty"` // where the person signs in now: browser or terminal
+	Turns    int       `json:"turns"`             // how many ended since the project was opened
+	Images   bool      `json:"images"`            // the agent can see pictures
 	Files    []File    `json:"files"`
 	Queue    []string  `json:"queue"`
 	Used     int64     `json:"used,omitempty"` // of the agent's memory

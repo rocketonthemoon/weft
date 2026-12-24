@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +29,7 @@ type process struct {
 const startWait = 90 * time.Second // the first start may download it
 
 func environment(c Config, secret func(id, name string) (string, error)) ([]string, error) {
-	env := slices.Clone(term.Env())
+	env := term.BrowserEnv() // it opens the page where the person signs in
 	for k, v := range c.Env {
 		env = append(env, k+"="+v)
 	}

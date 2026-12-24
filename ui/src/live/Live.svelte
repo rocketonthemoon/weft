@@ -140,6 +140,14 @@
     if (processes.length) showPane("bottom", !panel);
     else newTerminal();
   }
+  // Who has signed in, in the browser, comes back here.
+  let signing = "";
+  $effect(() => {
+    const t = agents.thread;
+    if (signing && signing === t?.id && !t.signing && t.status !== "signin" && !t.problem) core.shell?.front();
+    signing = t?.signing ? t.id : "";
+  });
+
   function openLeft(what: Left) {
     left = what;
     showPane("left", true);
@@ -192,7 +200,7 @@
     agentPanel?.focus();
   }
   function makeRoom() {
-    if (!code.shown && !shownDiff && processes.every((x) => x.status === "running" && !x.own)) panel = false;
+    if (!code.shown && !shownDiff && processes.every((x) => x.status === "running" && !x.own && !x.id.startsWith("x"))) panel = false;
   }
   function openChanged(path: string, line = 0) {
     const p = git.inside(path);
@@ -368,6 +376,7 @@
     if (extra) {
       chosen = extra.id;
       panel = true;
+      if (extra.name.startsWith("Sign in to ")) tick().then(() => terminals.focus(extra.id)); // a code can be pasted at once
     }
     if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;

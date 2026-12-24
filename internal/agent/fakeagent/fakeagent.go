@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,8 +40,16 @@ type Agent struct {
 }
 
 // Run answers on the standard streams. FAKE_MEMORY names a file that makes it remember sessions; FAKE_SIGNIN one that
-// has to be there before it works.
+// has to be there before it works. With FAKE_LATE it says so only when it gets a request, and signs in with a terminal.
 func Run() {
+	if f := os.Getenv("FAKE_SIGNIN"); f != "" && slices.Contains(os.Args, "--login") {
+		fmt.Printf("Sign in here:\nhttps://example.com/sign-in?for=%s\nPaste the code: ", os.Getenv("BROWSER"))
+		var code string
+		if _, _ = fmt.Scanln(&code); code != "open-sesame" || os.WriteFile(f, nil, 0o600) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	a := &Agent{model: "small"}
 	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
 	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
@@ -53,13 +62,21 @@ func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.Initiali
 		AgentCapabilities: acp.AgentCapabilities{PromptCapabilities: acp.PromptCapabilities{Image: true}}, AuthMethods: []acp.AuthMethod{}}
 	r.AgentCapabilities.LoadSession = os.Getenv("FAKE_MEMORY") != ""
 	if os.Getenv("FAKE_SIGNIN") != "" {
+		if os.Getenv("FAKE_LATE") != "" {
+			r.AuthMethods = append(r.AuthMethods, acp.AuthMethod{Terminal: &acp.AuthMethodTerminalInline{Id: "term", Name: "My subscription", Args: []string{"--login"}}})
+			return r, nil
+		}
 		r.AuthMethods = append(r.AuthMethods, acp.AuthMethod{Agent: &acp.AuthMethodAgent{Id: "easy", Name: "Sign in"}})
 	}
 	return r, nil
 }
 
 // Authenticate implements acp.Agent.
-func (a *Agent) Authenticate(context.Context, acp.AuthenticateRequest) (acp.AuthenticateResponse, error) {
+func (a *Agent) Authenticate(ctx context.Context, _ acp.AuthenticateRequest) (acp.AuthenticateResponse, error) {
+	if os.Getenv("FAKE_SLOW") != "" { // nobody comes back from the browser
+		<-ctx.Done()
+		return acp.AuthenticateResponse{}, ctx.Err()
+	}
 	return acp.AuthenticateResponse{}, os.WriteFile(os.Getenv("FAKE_SIGNIN"), nil, 0o600)
 }
 
@@ -69,12 +86,19 @@ func (a *Agent) options() []acp.SessionConfigOption {
 		CurrentValue: acp.SessionConfigValueId(a.model), Options: acp.SessionConfigSelectOptions{Ungrouped: &list}}}}
 }
 
+func signedIn() bool {
+	f := os.Getenv("FAKE_SIGNIN")
+	if f == "" {
+		return true
+	}
+	_, err := os.Stat(f)
+	return err == nil
+}
+
 // NewSession implements acp.Agent.
 func (a *Agent) NewSession(ctx context.Context, r acp.NewSessionRequest) (acp.NewSessionResponse, error) {
-	if f := os.Getenv("FAKE_SIGNIN"); f != "" {
-		if _, err := os.Stat(f); err != nil {
-			return acp.NewSessionResponse{}, acp.NewAuthRequired(nil)
-		}
+	if os.Getenv("FAKE_LATE") == "" && !signedIn() {
+		return acp.NewSessionResponse{}, acp.NewAuthRequired(nil)
 	}
 	a.dir = r.Cwd
 	id := strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -124,6 +148,9 @@ func (a *Agent) Cancel(context.Context, acp.CancelNotification) error {
 
 // Prompt implements acp.Agent.
 func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResponse, error) {
+	if !signedIn() {
+		return acp.PromptResponse{}, acp.NewAuthRequired(nil)
+	}
 	ctx, a.stop = context.WithCancel(ctx)
 	defer a.stop()
 	send := func(u acp.SessionUpdate) {

@@ -85,6 +85,7 @@ type thread struct {
 	terminals map[string]*terminal
 	asked     map[int]chan string
 	queue     []Request
+	unsign    func()   // gives up the sign-in that waits for the browser
 	held      *Request // waits until the person has signed in
 }
 
@@ -442,7 +443,7 @@ func (m *Manager) connect(t *thread) error {
 		}
 		modes, opts = r.Modes, r.ConfigOptions
 		m.mu.Lock()
-		if session != "" {
+		if session != "" && slices.ContainsFunc(t.entries, func(e *Entry) bool { return e.Type != "user" && e.Type != "note" }) {
 			m.note(t, "The agent does not remember this thread. It starts again from here, without what was said above.")
 		}
 		t.session = string(r.SessionId)
@@ -484,7 +485,7 @@ func ways(list []acp.AuthMethod) []Way {
 	return out
 }
 
-// SignIn signs in the way that the person chose, then goes on.
+// SignIn signs in the way that the person chose, then goes on. No way gives up the one that waits for the browser.
 func (m *Manager) SignIn(id, way string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -492,13 +493,17 @@ func (m *Manager) SignIn(id, way string) error {
 	if err != nil {
 		return err
 	}
+	if way == "" {
+		if t.unsign != nil {
+			t.unsign()
+		}
+		return nil
+	}
 	i := slices.IndexFunc(t.head.Ways, func(w Way) bool { return w.ID == way })
-	if i < 0 || t.proc == nil || t.inTurn {
+	if i < 0 || t.proc == nil || t.inTurn || t.head.Signing != "" || t.head.Status == Starting {
 		return Refused("The agent does not offer that now.")
 	}
 	w, p := t.head.Ways[i], t.proc
-	t.head.Status, t.head.Problem = Starting, ""
-	m.headChanged(t)
 	if w.term {
 		c, err := m.Agents.Get(t.head.Agent)
 		if err != nil {
@@ -511,13 +516,19 @@ func (m *Manager) SignIn(id, way string) error {
 		for k, v := range w.env {
 			env = append(env, k+"="+v)
 		}
+		was := t.head.Status
+		t.head.Status, t.head.Problem, t.head.Signing = Starting, "", "terminal"
+		m.headChanged(t)
 		m.turns.Go(func() {
 			err := m.Terminal("Sign in to "+c.Name, c.Command, append(slices.Clone(c.Args), w.args...), env, func(code int) {
+				m.mu.Lock()
+				t.head.Signing = ""
 				if code != 0 {
-					m.mu.Lock()
-					t.head.Status, t.head.Problem = SignIn, "Signing in did not finish."
-					m.headChanged(t)
-					m.mu.Unlock()
+					t.head.Status, t.head.Problem = was, "Signing in did not finish."
+				}
+				m.headChanged(t)
+				m.mu.Unlock()
+				if code != 0 {
 					return
 				}
 				p.stop() // it reads the new sign-in when it starts again
@@ -525,23 +536,38 @@ func (m *Manager) SignIn(id, way string) error {
 			})
 			if err != nil {
 				m.mu.Lock()
+				t.head.Signing = ""
 				m.after(t, err)
 				m.mu.Unlock()
 			}
 		})
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	was := t.head.Status
+	t.head.Status, t.head.Problem, t.head.Signing, t.unsign = Starting, "", "browser", cancel
+	m.headChanged(t)
 	m.turns.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		if _, err := p.conn.Authenticate(ctx, acp.AuthenticateRequest{MethodId: acp.AuthMethodId(w.ID)}); err != nil {
-			m.mu.Lock()
-			t.head.Status, t.head.Problem = SignIn, plain(p.explain(err))
-			m.headChanged(t)
-			m.mu.Unlock()
-			return
+		_, err := p.conn.Authenticate(ctx, acp.AuthenticateRequest{MethodId: acp.AuthMethodId(w.ID)})
+		over := ctx.Err()
+		cancel()
+		if over != nil {
+			p.stop() // it still waits for the browser: the next try gets a new one
 		}
-		m.start(t)
+		m.mu.Lock()
+		t.head.Signing, t.unsign = "", nil
+		switch {
+		case over != nil:
+			err = nil
+		case err != nil:
+			t.head.Status, t.head.Problem = was, plain(p.explain(err))
+		}
+		failed := t.head.Problem != ""
+		m.headChanged(t)
+		m.mu.Unlock()
+		if !failed {
+			m.start(t) // a new session says by itself whether it still wants a sign-in
+		}
 	})
 	return nil
 }

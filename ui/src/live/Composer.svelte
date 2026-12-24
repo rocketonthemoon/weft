@@ -147,7 +147,7 @@
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
     <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
-    <span class="space"></span>
+    <div class="options">
     {#each t?.options ?? [] as o (o.id)}
       {#if o.values?.length > 1}
         <label class="option" title={o.name}><span class="sr">{o.name}</span>
@@ -157,6 +157,7 @@
         </label>
       {/if}
     {/each}
+    </div>
     {#if agents.busy && empty}
       <button class="icon" aria-label="Stop" title="Stop (Esc)" onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
@@ -171,18 +172,18 @@
   .composer:focus-within { border-color: var(--blue); }
   textarea { width: 100%; min-height: 54px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
-  .foot { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .space { flex: 1; }
+  .foot { display: flex; align-items: flex-end; gap: 4px; min-width: 0; }
+  .options { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
   .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }
   .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
   .icon.on { background: var(--blue); color: #fff; }
   .icon:disabled { color: #6e6e6e; cursor: default; }
-  .option { position: relative; display: flex; align-items: center; min-width: 0; color: var(--ink-3); }
+  .option { position: relative; display: flex; align-items: center; flex: none; max-width: 100%; color: var(--ink-3); }
   .option:hover { color: var(--ink); }
   .option i { position: absolute; right: 2px; font-size: 12px; pointer-events: none; }
   select { appearance: none; min-width: 0; max-width: 110px; height: 22px; padding: 0 18px 0 4px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer; }
   select option { background: #252526; color: var(--ink); }
-  .full { color: var(--ink-3); font-size: 12px; }
+  .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
   .picture { position: relative; }
   .picture img { display: block; max-width: 100%; max-height: 120px; border-radius: 2px; background: #fff; }
   .picture .icon { position: absolute; top: 4px; left: 4px; background: #1f1f1f; }

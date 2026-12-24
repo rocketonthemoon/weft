@@ -105,6 +105,7 @@
               </div>
             {:else}<p>No threads in this project yet.</p>{/each}
           {:else}
+            {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>Sign in: {w.name}</span></button>{/each}{/if}
             <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
           {/if}
         </div>
@@ -141,7 +142,12 @@
           <ToolCard tool={e.tool} onanswer={(choice) => act("answer", { entry: e.id, choice })} />
         {:else}<p class="note">{e.text}</p>{/if}
       {/each}
-      {#if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
+      {#if t?.signing}
+        <div class="trouble"><strong>Sign in to {agentName(t.agent)}</strong>
+          {#if t.signing === "browser"}<span>The page is open in your browser. When you are done there, weft goes on by itself.</span><button class="choose" onclick={() => act("signin", { way: "" })}>Cancel</button>
+          {:else}<span>Finish it on the page that opens in your browser. Did none open, or do you get a code? Then use the terminal below: click its link, or paste the code there.</span>{/if}
+        </div>
+      {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
       {:else if t?.status === "working"}<p class="note busy">Working</p>
       {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span><span>Send your request again, or look at its settings.</span></div>
       {:else if t?.status === "signin"}

@@ -207,8 +207,14 @@ const box = (r) => {
   return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
 };
 
-// Opens a page of the web in the person's browser.
 // Something needs the person while they do something else.
+function toFront() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  app.focus({ steal: true });
+  win.focus();
+}
 const told = new Set(); // a notification that nobody holds loses its click
 ipcMain.handle("notify", (e, m) => {
   if (!fromWeft(e) || win.isFocused() || !Notification.isSupported()) return;
@@ -218,9 +224,7 @@ ipcMain.handle("notify", (e, m) => {
   n.on("click", () => {
     told.delete(n);
     if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    toFront();
     win.webContents.mainFrame.send("called", String(m?.thread ?? ""));
   });
   n.show();
@@ -237,6 +241,9 @@ ipcMain.handle("open-page", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && appOrigin && originOf(address) === appOrigin) openWindow(address);
 });
 
+// The person was in the browser, to sign in: weft comes back to the front.
+ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
+// Opens a page of the web in the person's browser.
 ipcMain.handle("open-web", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
 });

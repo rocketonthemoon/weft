@@ -54,7 +54,7 @@
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .body { position: relative; display: flex; flex: 1; min-height: 0; }
   .term { flex: 1; min-width: 0; padding: 0 8px 8px 20px; user-select: text; }
-  .list { width: 240px; flex: none; border-left: 1px solid var(--line); overflow: auto; }
+  .list { width: min(240px, 35%); flex: none; border-left: 1px solid var(--line); overflow: auto; }
   .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; }
   .row:hover { background: var(--hover); }
   .row.on { background: var(--sel); color: var(--ink-hi); }

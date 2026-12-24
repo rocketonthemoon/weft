@@ -1,7 +1,9 @@
 // One terminal for each process. They live outside of the components, so that output is kept while none is shown.
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { shell } from "./api.ts";
 
 interface Entry { term: Terminal; fit: FitAddon }
 
@@ -27,6 +29,13 @@ function keys(e: KeyboardEvent, term: Terminal) {
   return true;
 }
 
+/** A link opens in the person's own browser, where they are signed in: some sign-in pages refuse to work elsewhere. */
+function follow(e: MouseEvent, address: string) {
+  if (e.button) return;
+  if (shell?.openWeb && URL.parse(address)?.protocol === "https:") shell.openWeb(address);
+  else window.open(address, "_blank", "noopener");
+}
+
 export class Terminals {
   #all = new Map<string, Entry>();
   #input: (id: string, text: string) => void;
@@ -44,6 +53,10 @@ export class Terminals {
         convertEol: false, scrollback: 5000, fontSize: 12, lineHeight: 1.3, fontFamily: 'Menlo, Monaco, Consolas, "Courier New", monospace',
         theme: { background: "#181818", foreground: "#cccccc", cursor: "#cccccc", selectionBackground: "#264f78" },
       });
+      const says = (address = "") => { if (term.element) term.element.title = address; }; // the text of a link can say something else
+      const hints = { hover: (_: MouseEvent, address: string) => says(address), leave: () => says() };
+      term.options.linkHandler = { activate: follow, ...hints };
+      term.loadAddon(new WebLinksAddon(follow, hints));
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.attachCustomKeyEventHandler((e) => keys(e, term));

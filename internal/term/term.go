@@ -98,6 +98,15 @@ func start(command, dir string, env []string, ev Events, hangs bool) (*Term, err
 	return t, nil
 }
 
+// BrowserEnv is Env for what may open the person's browser, such as a sign-in.
+func BrowserEnv() []string {
+	env := slices.DeleteFunc(slices.Clone(Env()), func(kv string) bool { return kv == "BROWSER=none" })
+	if b := os.Getenv("BROWSER"); b != "" {
+		env = append(env, "BROWSER="+b)
+	}
+	return env
+}
+
 // Shell starts the person's own shell in dir. name is what they call it.
 func Shell(dir string, ev Events) (t *Term, name string, err error) {
 	command := ""
@@ -119,17 +128,7 @@ func Shell(dir string, ev Events) (t *Term, name string, err error) {
 			command += " -l" // as terminals do there; otherwise it misses what the person set up
 		}
 	}
-	// Here a command may open the browser: the person typed it.
-	var env []string
-	for _, kv := range Env() {
-		if kv != "BROWSER=none" {
-			env = append(env, kv)
-		}
-	}
-	if b := os.Getenv("BROWSER"); b != "" {
-		env = append(env, "BROWSER="+b)
-	}
-	t, err = start(command, dir, env, ev, true)
+	t, err = start(command, dir, BrowserEnv(), ev, true) // the person typed it, so it may open the browser
 	return t, name, err
 }
 
