@@ -88,12 +88,24 @@ export async function realKey(weft, win, k) {
       await new Promise((ok) => setTimeout(ok, 50));
     }
     const keyCode = k === " " ? "Space" : k;
-    const frame = wc.focusedFrame;
+    let frame;
     let kept = false;
-    const look = (e) => { kept = e.defaultPrevented; };
-    wc.on("before-input-event", look); // after weft's own
-    wc.sendInputEvent({ type: "keyDown", keyCode });
-    wc.off("before-input-event", look);
+    let came = false;
+    const look = (e) => { came = true; kept = e.defaultPrevented; };
+    // Windows can call a window focused and still drop its made keys. So this looks whether weft got the key at all.
+    for (let i = 0; !came; i++) {
+      if (i > 5) throw new Error(`weft gets no made keys: window ${w.isFocused()}, page ${wc.isFocused()}, frame ${JSON.stringify(wc.focusedFrame?.name)}`);
+      if (i) {
+        w.blur();
+        w.focus();
+        wc.focus();
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      frame = wc.focusedFrame;
+      wc.on("before-input-event", look); // after weft's own
+      wc.sendInputEvent({ type: "keyDown", keyCode });
+      wc.off("before-input-event", look);
+    }
     if (kept) return;
     if (k.length > 1) return wc.sendInputEvent({ type: "keyUp", keyCode });
     if (frame && frame !== wc.mainFrame) await frame.executeJavaScript(`document.execCommand("insertText", false, ${JSON.stringify(k)})`);
