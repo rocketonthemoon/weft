@@ -87,6 +87,8 @@ var steps = []string{
 	CREATE INDEX history_of_project ON history_ops (project_id, id);
 	CREATE INDEX history_of_file ON history_files (path, op_id);`,
 	`ALTER TABLE comments ADD COLUMN made_by TEXT NOT NULL DEFAULT ''`,
+	// The thread whose agent started this one.
+	`ALTER TABLE threads ADD COLUMN parent TEXT NOT NULL DEFAULT ''`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
@@ -285,13 +287,14 @@ func (s *Store) RemoveAgent(ctx context.Context, id string) error {
 // Thread is a conversation with an agent. Body is JSON that only package agent reads.
 type Thread struct {
 	ID, Agent, Title string
-	Updated          int64 // Unix milliseconds
+	Parent           string // the thread whose agent started it, or ""
+	Updated          int64  // Unix milliseconds
 	Body             string
 }
 
 // Threads lists the threads of a project without their bodies, the last used first.
 func (s *Store) Threads(ctx context.Context, project int64) ([]Thread, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, agent, title, updated_at FROM threads WHERE project_id = ? ORDER BY updated_at DESC, id", project)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, agent, title, updated_at, parent FROM threads WHERE project_id = ? ORDER BY updated_at DESC, id", project)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +302,7 @@ func (s *Store) Threads(ctx context.Context, project int64) ([]Thread, error) {
 	var list []Thread
 	for rows.Next() {
 		var t Thread
-		if err := rows.Scan(&t.ID, &t.Agent, &t.Title, &t.Updated); err != nil {
+		if err := rows.Scan(&t.ID, &t.Agent, &t.Title, &t.Updated, &t.Parent); err != nil {
 			return nil, err
 		}
 		list = append(list, t)
@@ -315,9 +318,9 @@ func (s *Store) ThreadBody(ctx context.Context, id string) (body string, err err
 
 // SaveThread saves a thread of a project.
 func (s *Store) SaveThread(ctx context.Context, project int64, t Thread) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, project_id, agent, title, updated_at, body) VALUES (?, ?, ?, ?, ?, ?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, project_id, agent, title, updated_at, body, parent) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at, body = excluded.body`,
-		t.ID, project, t.Agent, t.Title, t.Updated, t.Body)
+		t.ID, project, t.Agent, t.Title, t.Updated, t.Body, t.Parent)
 	return err
 }
 

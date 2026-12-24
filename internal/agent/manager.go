@@ -123,7 +123,6 @@ type body struct {
 	Queue   []Request                         `json:"queue,omitempty"`
 	Work    *work                             `json:"work,omitempty"`
 	Access  string                            `json:"access,omitempty"`
-	Parent  string                            `json:"parent,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -141,7 +140,7 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 	}
 	for _, x := range list {
 		t := newThread(x.ID, x.Agent)
-		t.head.Title, t.head.Updated = x.Title, x.Updated
+		t.head.Title, t.head.Updated, t.head.Parent = x.Title, x.Updated, x.Parent
 		m.threads = append(m.threads, t)
 	}
 	return m, nil
@@ -258,7 +257,6 @@ func (m *Manager) load(t *thread) error {
 		r.Kept = true
 		t.queue = append(t.queue, r)
 	}
-	t.head.Parent = b.Parent
 	if b.Access != "" {
 		t.head.Access = b.Access
 	}
@@ -276,10 +274,10 @@ func (m *Manager) save(t *thread) {
 	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
-	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Parent})
+	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
 	if err == nil {
 		err = m.Store.SaveThread(context.Background(), m.Project,
-			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Body: string(b)})
+			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Parent: t.head.Parent, Body: string(b)})
 	}
 	if err != nil {
 		t.head.Problem = "This thread could not be saved: " + err.Error()
