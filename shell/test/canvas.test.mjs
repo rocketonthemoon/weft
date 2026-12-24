@@ -34,7 +34,7 @@ const open = async (address) => {
 const tabs = () => win.locator(".tab .name span").allTextContents();
 /** The live page on the artboard of this path. */
 async function board(p) {
-  const el = await win.waitForSelector(`iframe[title]:not([title=""])[src]`, { state: "attached" }).then(() => win.evaluateHandle((name) => {
+  const el = await win.waitForSelector(`iframe[aria-label]:not([aria-label=""])[src]`, { state: "attached" }).then(() => win.evaluateHandle((name) => {
     const tab = [...document.querySelectorAll(".tab")].find((t) => t.querySelector(".name span").textContent === name);
     return [...document.querySelectorAll("iframe")].find((f) => tab && f.style.left === tab.style.left && f.style.top === tab.style.top);
   }, p));

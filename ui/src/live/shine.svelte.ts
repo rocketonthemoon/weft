@@ -4,8 +4,9 @@ import { ROUND } from "./shine.ts";
 
 interface Weft {
   canvas(): Canvas;
-  /** How many milliseconds ago a page changed. */
+  /** How many milliseconds ago a page changed. Infinity if it does so all the time, by itself. */
   since(frame: string): Promise<number>;
+  path(f: Frame): string;
   /** An agent changed this page, and no other one. */
   one(f: Frame): void;
 }
@@ -15,15 +16,18 @@ export class Shine {
   #weft: Weft;
   #from = 0; // when an agent last wrote
   #looks = false;
+  #about = new Set<string>(); // the pages that the agent was asked about
   #off = new Map<string, number>();
 
   constructor(weft: Weft) { this.#weft = weft; }
 
-  /** An agent wrote into a file. Which pages show that, only the pages can tell: tools take a moment to build them again. */
-  async wrote() {
+  /** An agent wrote into a file. The person looks at the page that they asked about, and nothing takes them away from it. Which other pages show that, only the pages can tell: tools take a moment to build them again. */
+  async wrote(about = "") {
     this.#from = Date.now();
+    if (about) this.#about.add(about);
     if (this.#looks) return;
     this.#looks = true;
+    let held = false;
     try {
       while (Date.now() - this.#from < 5000) {
         const from = this.#from;
@@ -33,9 +37,16 @@ export class Shine {
           const ago = await Promise.race([this.#weft.since(f.name).catch(() => Infinity), new Promise<number>((ok) => setTimeout(ok, 1000, Infinity))]);
           if (asked - ago > from) seen.push(f);
         }));
-        const fresh = seen.filter((f) => !this.pages[f.name]);
+        // Once each: whoever goes somewhere else meanwhile is not brought back.
+        const asked = this.#weft.canvas().frames.filter((f) => this.#about.has(this.#weft.path(f)));
+        this.#about.clear();
+        held ||= asked.length > 0;
+        for (const f of asked) {
+          if (!seen.includes(f)) seen.push(f);
+          this.#weft.one(f);
+        }
+        if (!held && seen.length === 1 && !this.pages[seen[0].name]) this.#weft.one(seen[0]);
         for (const f of seen) this.#on(f.name);
-        if (fresh.length === 1 && seen.length === 1) this.#weft.one(fresh[0]);
         await new Promise((ok) => setTimeout(ok, 300));
       }
     } finally {

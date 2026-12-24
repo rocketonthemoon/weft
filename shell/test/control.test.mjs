@@ -106,7 +106,7 @@ const press = async (k) => {
 };
 /** A click of the person into a field of a page, wherever the canvas shows it. */
 const clickIn = async (title, name) => {
-  const frame = await win.locator(`iframe[title="${title}"]`).boundingBox();
+  const frame = await win.locator(`iframe[aria-label="${title}"]`).boundingBox();
   const at = await page(title).getByLabel(name).evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
   const zoom = frame.width / 1200;
   await win.mouse.click(frame.x + at[0] * zoom, frame.y + at[1] * zoom);
@@ -117,7 +117,7 @@ const names = async (page) => {
   return { text, of: (what) => text.split("\n").find((l) => l.includes(what))?.match(/\[(\w+)\]/)?.[1] };
 };
 const steps = (page, ...list) => ask(`tool page_do ${JSON.stringify({ page, steps: list })}`);
-const page = (path) => win.frameLocator(`iframe[title="${path}"]`);
+const page = (path) => win.frameLocator(`iframe[aria-label="${path}"]`);
 
 test("the agent reads a page, fills in its form in one go and sees what came of it", async () => {
   await access(win, "Ask for risky");

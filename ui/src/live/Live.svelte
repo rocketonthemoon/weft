@@ -171,7 +171,11 @@
   }
   const shine = new Shine({
     canvas: () => canvas,
-    since: async (frame) => ((await core.shell?.ask(frame, "calm")) as { since: number } | null)?.since ?? Infinity,
+    since: async (frame) => {
+      const c = (await core.shell?.ask(frame, "calm")) as { since: number; restless: boolean } | null;
+      return !c || c.restless ? Infinity : c.since;
+    },
+    path: (f) => place(f.name)?.path ?? "",
     one(f) { const a = place(f.name); if (a) turnTo(a); },
   });
   // What an agent was asked about a page, it does there.
@@ -466,7 +470,7 @@
   setContext("file", openFile);
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
-  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => shine.wrote()); });
+  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => shine.wrote(given[agents.news!.thread])); });
   let followed = { thread: "", id: 0, key: "" };
   $effect(() => {
     const news = agents.news;
@@ -532,7 +536,7 @@
   $effect(() => {
     const ended = agents.threads.filter((t) => t.turns > (turns[t.id] ?? Infinity));
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
-    if (ended.some((t) => t.files.length)) untrack(() => { refresh(); shine.wrote(); });
+    if (ended.some((t) => t.files.length)) untrack(() => { refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -1584,7 +1588,7 @@
         {#each canvas.frames as f (f.name)}
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}
-            <iframe name={f.name} src={f.src} title={a.title || a.path} class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation"></iframe>
+            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation"></iframe>
           {/if}
         {/each}
         {#if design.id && design.boxes.length && !marking && !altHeld && !taking}

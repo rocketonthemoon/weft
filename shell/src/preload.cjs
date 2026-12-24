@@ -156,7 +156,23 @@ function reader() {
   let changed = performance.now();
   let focus = null;
   addEventListener("focusin", (e) => { focus = e.composedPath()[0]; }, { capture: true, passive: true });
-  const watch = () => new MutationObserver(() => { changed = performance.now(); }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+  // A clock or a song changes its page all the time. Then a change says nothing about what an agent did.
+  const seconds = new Set();
+  const now = () => {
+    changed = performance.now();
+    seconds.add(Math.floor(changed / 1000));
+    if (seconds.size > 20) seconds.delete(seconds.values().next().value);
+  };
+  const restless = () => { const s = Math.floor(performance.now() / 1000); return [2, 3, 4, 5].filter((n) => seconds.has(s - n)).length >= 3; };
+  // Some tools put a new style sheet beside the page, where no element tells of it.
+  let sheets = [];
+  const styles = () => {
+    const list = [...document.styleSheets, ...document.adoptedStyleSheets].filter((x) => !x.disabled);
+    if (list.length !== sheets.length || list.some((x, i) => x !== sheets[i])) now();
+    sheets = list;
+  };
+  setInterval(styles, 500);
+  const watch = () => new MutationObserver(now).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
   watch();
 
   const line = (t, n = 300) => {
@@ -404,7 +420,7 @@ function reader() {
       s.scrollTo({ top, behavior: "instant" });
       return Math.abs(s.scrollTop - was) < 1 ? { note: "It could not scroll any further." } : {};
     },
-    calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: performance.now() - changed, title: line(document.title) }),
+    calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: performance.now() - changed, restless: restless(), title: line(document.title) }),
     has: (text) => ({ is: (document.body?.innerText ?? "").replace(/\s+/g, " ").toLowerCase().includes(line(text, 1000).toLowerCase()) }),
   };
 }

@@ -1,16 +1,18 @@
 // React tells where each element was written. weft uses it when nothing speaks against it, in the whole window.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { settled, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-made-"));
 const project = path.join(tmp, "notes");
+const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
 // Nothing on the page tells these two apart.
 const view = `export const First = ({ text }) => <p className="note">{text}</p>;
 export const Second = ({ text }) => <p className="note">{text}</p>;
@@ -39,7 +41,7 @@ const s = createServer((q, r) => {
   // The script of the other page is another one each time, as after a change.
   if (q.url === "/app.js" || q.url === "/other.js") return send("text/javascript", (q.url === "/other.js" ? "/*" + "x".repeat(asked++) + "*/" : "") + lines.join("\\n") + "\\n//# sourceMappingURL=/map.json\\n");
   if (q.url !== "/" && q.url !== "/other") return r.writeHead(404).end();
-  send("text/html; charset=utf-8", '<!doctype html><title>Notes</title><link rel="stylesheet" href="/site.css"><body><a href="/other">Other</a><script src="' + (q.url === "/" ? "/app.js" : "/other.js") + '"></script>');
+  send("text/html; charset=utf-8", '<!doctype html><title>Notes</title><link rel="stylesheet" href="/site.css"><body><a href="/other">Other</a><script src="' + (q.url === "/" ? "/app.js" : "/other.js") + '"></script>' + (q.url === "/other" ? '<time></time><script>setInterval(() => { document.querySelector("time").textContent = Date.now(); }, 250)</script>' : ""));
 });
 s.listen(0, () => console.log("http://localhost:" + s.address().port));
 `,
@@ -47,6 +49,7 @@ s.listen(0, () => console.log("http://localhost:" + s.address().port));
 let weft, win;
 
 before(async () => {
+  execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   mkdirSync(path.join(project, "src"), { recursive: true });
   for (const [f, text] of Object.entries(files)) writeFileSync(path.join(project, f), text);
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
@@ -102,4 +105,36 @@ test("a script that is not the one of the page tells nothing", async () => {
   await choose("/other", 1);
   await win.getByText("can't tell where").or(win.getByText("Probably here")).first().waitFor();
   assert.equal(await head().getByText(/view\.jsx:2/).count(), 0);
+});
+
+test("the page that an agent was asked about stays in front, whatever other pages do by themselves", async () => {
+  await win.getByRole("tab", { name: "Agent" }).click();
+  await win.getByRole("button", { name: "Add an agent" }).click();
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByRole("button", { name: "Save", exact: true }).click();
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await win.locator("aside button.row", { has: win.getByText("/", { exact: true }) }).first().click();
+  await win.waitForFunction(() => !document.querySelector(".world.gliding"));
+  await win.locator(".tools").getByRole("button", { name: "Comment" }).click();
+  await settled(win);
+  const b = await win.locator("iframe.on").boundingBox();
+  await win.mouse.move(b.x + 20, b.y + 20);
+  await win.mouse.down();
+  await win.mouse.move(b.x + 80, b.y + 50);
+  await win.mouse.move(b.x + 160, b.y + 90);
+  await win.mouse.up();
+  await win.locator(".composer .chip").first().waitFor();
+  await win.waitForTimeout(4500); // the person is not busy any more: only then weft shows another page
+  await win.locator(".composer textarea").fill("write site.css body { margin: 41px; }");
+  await win.keyboard.press("Enter");
+  await win.locator(".edits").waitFor();
+  await win.locator(".shine").first().waitFor();
+  const front = () => win.locator("iframe.on").evaluate((f) => new URL(f.src).pathname);
+  for (let i = 0; i < 12; i++) {
+    assert.equal(await front(), "/");
+    assert.equal(await win.locator(".shine").count() <= 1, true); // not over the clock
+    await win.waitForTimeout(500);
+  }
 });

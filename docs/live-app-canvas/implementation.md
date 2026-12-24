@@ -566,7 +566,9 @@ What was tried first, and what came of it:
 
 - **Light runs over the page**, and the page comes to the front, while an agent uses it, while it works on something that the
   person marked there, and for a moment after a file that it wrote changed the page. weft asks the pages themselves when they
-  last changed, as only they know which file is on which page. A page that changes all the time by itself can light up too.
+  last changed, as only they know which file is on which page. A page that changes all the time by itself, such as one with a
+  clock or a song, does not count.
+- **The page that the agent was asked about stays in front**, also when its change shows on others.
 - The page does not come to the front while the person types, moves the canvas, designs or holds a tool.
 - There is no pointer: what the agent clicks is in its thread.
 

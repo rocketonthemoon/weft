@@ -25,13 +25,13 @@ const until = async (fn, what) => {
   assert.fail(`${what} (last: ${JSON.stringify(last) ?? last}; weft says: ${await win.locator(".problem").allTextContents()})`);
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
-const page = async () => (await win.locator('iframe[title="Harbor"]').elementHandle()).contentFrame();
+const page = async () => (await win.locator('iframe[aria-label="Harbor"]').elementHandle()).contentFrame();
 const pin = (n) => win.getByRole("button", { name: `Comment ${n}:` });
 const html = (more = "") => `<!doctype html>\n<title>Harbor</title>\n<style>body { margin: 40px } .far { margin-top: 1400px }</style>\n${more}<h1>Split to Hvar</h1>\n<p>The ferry leaves at 08:15.</p>\n<a href="/prices.html">Prices</a>\n<p class="far">Bring your ticket.</p>\n`;
 
 /** Where an element of the page is on the screen. */
 async function where(selector) {
-  const [f, el, i] = [await win.locator('iframe[title="Harbor"]').boundingBox(), await (await page()).evaluate(([css, n]) => { const r = document.querySelectorAll(css)[n].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }, [selector.split(" ")[0], Number(selector.split(" ")[1] ?? 0)]), 1200];
+  const [f, el, i] = [await win.locator('iframe[aria-label="Harbor"]').boundingBox(), await (await page()).evaluate(([css, n]) => { const r = document.querySelectorAll(css)[n].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }, [selector.split(" ")[0], Number(selector.split(" ")[1] ?? 0)]), 1200];
   const [x, y, width, height] = el.map((v) => (v * f.width) / i);
   return { x: f.x + x, y: f.y + y, width, height };
 }
