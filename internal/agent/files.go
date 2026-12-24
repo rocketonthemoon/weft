@@ -28,8 +28,11 @@ func (m *Manager) look(t *thread) error {
 	defer m.files.Unlock()
 	ctx := context.Background()
 	m.mu.Lock()
-	id, before := t.turn, t.before
+	id, before, over := t.turn, t.before, !t.inTurn
 	m.mu.Unlock()
+	if over { // a look that comes late: what changed since then is the person's
+		return nil
+	}
 	if before == "" {
 		return nil // the next turn has begun, and has not changed anything yet
 	}

@@ -63,6 +63,17 @@ func (s *Server) historyRoutes() {
 		}
 		return struct{}{}, ss.book.Bring(ctx, in.Path, in.Sum)
 	})
+	// What was typed into a file that the person closed without saving.
+	inProject(s, "/live/history/draft", func(ctx context.Context, ss *session, in struct {
+		Path string `json:"path"`
+		Text string `json:"text"`
+	}) (any, error) {
+		name, err := within(in.Path)
+		if err != nil {
+			return nil, err
+		}
+		return struct{}{}, ss.book.Note(ctx, "draft", name, []byte(in.Text))
+	})
 	inProject(s, "/live/history/undo", func(ctx context.Context, ss *session, in one) (any, error) {
 		left, err := ss.book.Undo(ctx, in.ID)
 		return map[string][]string{"left": left}, err

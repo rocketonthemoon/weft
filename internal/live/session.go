@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
@@ -288,8 +289,11 @@ func (s *Server) closeSession() {
 	s.session = nil
 	s.mu.Unlock()
 	if ss != nil {
-		s.stopAll(ss, true)
-		ss.threads.Close()
+		// At the same time: when the computer shuts down there is not much of it.
+		var both sync.WaitGroup
+		both.Go(func() { s.stopAll(ss, true) })
+		both.Go(ss.threads.Close)
+		both.Wait()
 	}
 	s.setApp("")
 }

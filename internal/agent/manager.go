@@ -96,7 +96,8 @@ type Request struct {
 	Text   string   `json:"text"`
 	Images []Image  `json:"images"`
 	About  *About   `json:"about"`
-	Files  []string `json:"files"` // inside the project
+	Files  []string `json:"files"`          // inside the project
+	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed: only the person sends it
 }
 
 // body is what is saved of a thread.
@@ -107,6 +108,7 @@ type body struct {
 	Changes map[int]map[string]restore.Change `json:"changes"`
 	Pending map[string]restore.Change         `json:"pending"`
 	Tell    []string                          `json:"tell"`
+	Queue   []Request                         `json:"queue,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -237,6 +239,10 @@ func (m *Manager) load(t *thread) error {
 		return err
 	}
 	t.session, t.entries, t.lastID, t.tell, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, true
+	for _, r := range b.Queue {
+		r.Kept = true
+		t.queue = append(t.queue, r)
+	}
 	if b.Changes != nil {
 		t.changes = b.Changes
 	}
@@ -248,10 +254,10 @@ func (m *Manager) load(t *thread) error {
 
 // save keeps a thread. m.mu is held.
 func (m *Manager) save(t *thread) {
-	if !t.loaded || len(t.entries) == 0 {
+	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
-	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell})
+	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue})
 	if err == nil {
 		err = m.Store.SaveThread(context.Background(), m.Project,
 			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Body: string(b)})
@@ -589,8 +595,10 @@ func (m *Manager) Ask(id string, r Request) error {
 		return Refused("Another project is open now.")
 	}
 	if t.inTurn || t.head.Status == Starting || t.head.Status == SignIn {
+		r.Kept = false
 		t.queue = append(t.queue, r)
 		m.headChanged(t)
+		m.save(t)
 		return nil
 	}
 	m.begin(t, r, nil)
@@ -614,6 +622,7 @@ func (m *Manager) Queue(id string, at int, send bool) error {
 	r := t.queue[at]
 	t.queue = slices.Delete(t.queue, at, at+1)
 	m.headChanged(t)
+	m.save(t)
 	if send {
 		m.begin(t, r, nil)
 	}
@@ -621,9 +630,10 @@ func (m *Manager) Queue(id string, at int, send bool) error {
 }
 
 func (m *Manager) nextInQueue(t *thread) {
-	if len(t.queue) > 0 && !m.closed {
-		r := t.queue[0]
-		t.queue = t.queue[1:]
+	at := slices.IndexFunc(t.queue, func(r Request) bool { return !r.Kept })
+	if at >= 0 && !m.closed {
+		r := t.queue[at]
+		t.queue = slices.Delete(t.queue, at, at+1)
 		m.begin(t, r, nil)
 	}
 }

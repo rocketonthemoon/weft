@@ -147,7 +147,7 @@
     <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={past} title="Earlier versions of this file" onclick={() => (past = !past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
-        <button class="go" onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => code.close(t.path, true)}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
+        <button class="go" onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
     {:else if t.state === "changed"}
       <div class="ask" role="alert"><span>This file changed outside of this tab, and you changed it here too.</span>
         <button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button onclick={() => act(code.load(t.path))}>Take the other one</button></div>

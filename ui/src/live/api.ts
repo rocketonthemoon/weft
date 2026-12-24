@@ -35,12 +35,15 @@ export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
+  keepDraft(folder: string, text: string): Promise<void>;
+  keepDraftNow(folder: string, text: string): boolean; // waits; only for a window that closes
+  readDraft(folder: string): Promise<unknown>;
   onExport(fn: () => void): void;
   onComment(fn: () => void): void;
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "left" | "right" | "bottom" | "open" | "home" | "terminal") => void): void;
+  onMenu(fn: (what: "woke" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;

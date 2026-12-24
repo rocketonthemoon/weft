@@ -8,7 +8,7 @@ export interface Cut { id: number; what: string; who: string; made: number; done
 
 const did: Record<string, string> = {
   save: "Saved", design: "Changed in Design", replace: "Replaced in Search", discard: "Changes discarded", picture: "New picture",
-  undo: "Taken back", back: "Earlier version", found: "Before that", draft: "Not saved, closed",
+  undo: "Taken back", back: "Earlier version", found: "Before that", draft: "Closed, not saved",
 };
 
 export function words(v: { what: string; who: string; files: number }) {

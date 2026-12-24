@@ -634,3 +634,50 @@ func TestOnce(t *testing.T) {
 		t.Error("an agent that ended gave an answer")
 	}
 }
+
+// A look that was started during a turn and comes after its end must not take what the person does then for the agent's.
+func TestLateLook(t *testing.T) {
+	b := newBench(t, nil)
+	b.write("b", "old")
+	b.start()
+	b.ask("write b agent")
+	b.write("b", "the person's")
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+	b.must(b.m.look(x))
+	left, err := b.m.Undo(t.Context(), b.thread, 1)
+	if err != nil || !reflect.DeepEqual(left, []string{"b"}) {
+		t.Fatal(left, err)
+	}
+	b.is("b", "the person's")
+}
+
+// Requests that wait when weft is closed are there again, but only the person sends them.
+func TestQueueIsKept(t *testing.T) {
+	b := newBench(t, nil)
+	b.start()
+	b.ask("tell")
+	b.must(b.m.Ask(b.thread, Request{Text: "wait"}))
+	b.must(b.m.Ask(b.thread, Request{Text: "write a later"}))
+	b.m.Close()
+	b.open()
+	h, _, err := b.m.Read(t.Context(), b.thread)
+	b.must(err)
+	if !reflect.DeepEqual(h.Queue, []string{"write a later"}) {
+		t.Fatalf("%q", h.Queue)
+	}
+	b.ask("write b now") // another request does not take the old one along
+	b.is("a", "(none)")
+	b.is("b", "now")
+	b.must(b.m.Queue(b.thread, 0, true))
+	for range 200 {
+		if _, err := os.Stat(filepath.Join(b.dir, "a")); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	b.until(Idle)
+	b.is("a", "later")
+}

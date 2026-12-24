@@ -31,6 +31,9 @@ if (window === window.top) {
       onExport(fn) {
         ipcRenderer.on("export", () => fn());
       },
+      keepDraft: (folder, text) => ipcRenderer.invoke("keep-draft", folder, text),
+      keepDraftNow: (folder, text) => ipcRenderer.sendSync("keep-draft-now", folder, text),
+      readDraft: (folder) => ipcRenderer.invoke("read-draft", folder),
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
       newer: () => ipcRenderer.invoke("newer"),
       getNewer: () => ipcRenderer.invoke("get-newer"),

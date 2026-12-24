@@ -1,5 +1,6 @@
 // The files that are open in weft. What is typed stays in the window until it is saved, and is never lost to a change made elsewhere.
 import { call } from "./api.ts";
+import type { KeptTab } from "./drafts.svelte.ts";
 import type { Model, ViewState } from "./editor.ts";
 
 export interface TextFile { path: string; text: string; rev: string; no?: string }
@@ -12,12 +13,14 @@ export class Code {
   shown = $state(false); // the panel
   line = $state.raw<{ path: string; line: number } | null>(null); // a place to go to
   readonly tab = $derived(this.tabs.find((t) => t.path === this.path));
+  typed = $state(0); // grows with every change of a text
   readonly dirty = $derived(this.tabs.filter((t) => t.dirty));
 
   #project: () => number;
   #saved: () => void;
   #held = new Map<string, Held>();
   #checking = false;
+  #waiting: KeptTab[] = []; // typed the last time, into files that could not be opened
 
   constructor(on: { project: () => number; saved: () => void }) {
     this.#project = on.project;
@@ -38,7 +41,7 @@ export class Code {
       if (!this.tabs.some((t) => t.path === f.path)) {
         const model = editor.makeModel(f.path, f.text);
         const h: Held = { model, rev: f.rev, saved: model.getAlternativeVersionId(), view: null };
-        model.onDidChangeContent(() => this.#mark(f.path));
+        model.onDidChangeContent(() => { this.typed++; this.#mark(f.path); });
         this.#held.set(f.path, h);
         this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev });
       }
@@ -47,6 +50,47 @@ export class Code {
     this.path = path;
     this.shown = true;
     if (line) this.line = { path, line };
+  }
+
+  /** What is open, with the text of what is not saved. */
+  get kept(): KeptTab[] {
+    const open = this.tabs.map((t) => {
+      const h = this.#held.get(t.path);
+      return t.dirty && h ? { path: t.path, rev: h.rev, text: h.model.getValue(undefined, true) } : { path: t.path };
+    });
+    return [...open, ...this.#waiting.filter((w) => !open.some((t) => t.path === w.path))];
+  }
+
+  /** Opens what was open the last time. Text that was not saved is there again, and still not saved. */
+  async restore(tabs: KeptTab[], path: string, shown: boolean) {
+    const project = this.#project();
+    for (const k of tabs) {
+      try {
+        await this.open(k.path);
+      } catch {
+        if (k.text !== undefined) this.#waiting.push(k); // for the next time
+        continue;
+      }
+      if (project !== this.#project()) return;
+      const t = this.tabs.find((x) => x.path === k.path);
+      const h = this.#held.get(k.path);
+      if (!t || !h) continue;
+      if (k.text === undefined) {
+        if (t.no && !t.rev) this.close(k.path, true);
+        continue;
+      }
+      t.no = "";
+      (await import("./editor.ts")).replace(h.model, k.text);
+      if (h.rev !== k.rev) {
+        t.state = h.rev ? "changed" : "gone";
+        h.rev = k.rev ?? ""; // of the file that it was typed into
+        h.saved = -1;
+      }
+      this.#mark(k.path);
+    }
+    this.path = this.tabs.some((t) => t.path === path) ? path : (this.tabs[0]?.path ?? "");
+    this.shown = shown && !!this.tabs.length;
+    if (this.#waiting.length) throw new Error(`${this.#waiting.map((w) => w.path).join(", ")} can't be opened now. What you typed there is still kept, and comes back when you open this folder again.`);
   }
 
   #mark(path: string) {
@@ -134,9 +178,17 @@ export class Code {
     this.#held.delete(path);
   }
 
+  /** Closes a file without saving. What was typed goes into its history, in case that was a mistake. */
+  async drop(path: string) {
+    const h = this.#held.get(path);
+    if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
+    this.close(path, true);
+  }
+
   /** Another project is open. */
   clear() {
     for (const t of [...this.tabs]) this.close(t.path, true);
+    this.#waiting = [];
   }
 
   async create(path: string) {

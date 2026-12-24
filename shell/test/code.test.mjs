@@ -109,21 +109,16 @@ test("a deleted file keeps its text here, and can be saved again", async () => {
   await until(() => read("notes.txt") === "one\ntwo\nmine", "it is there again");
 });
 
-test("closing asks before typed text goes away: a tab, the window", async () => {
+test("closing a tab asks before typed text goes away", async () => {
   await type("!");
   await win.getByRole("button", { name: /^Close notes.txt/ }).click();
   await win.getByText("Save your changes to notes.txt?").waitFor();
   await win.getByRole("button", { name: "Cancel" }).click();
-  const asked = await weft.evaluate(({ dialog, BrowserWindow }) => new Promise((ok) => {
-    dialog.showMessageBoxSync = (w, o) => { ok(o.message); return 1; };
-    BrowserWindow.getAllWindows()[0].close();
-  }));
-  assert.equal(asked, "Close without saving?");
   await shows("mine!");
   await win.getByRole("button", { name: /^Close notes.txt/ }).click();
   await win.getByRole("button", { name: "Don't save" }).click();
   assert.equal(read("notes.txt"), "one\ntwo\nmine");
-  assert.equal(await win.getByRole("button", { name: /^Close notes.txt/ }).count(), 0);
+  await until(async () => (await win.getByRole("button", { name: /^Close notes.txt/ }).count()) === 0, "the tab is closed");
 });
 
 test("a new file, by its folder and name", async () => {

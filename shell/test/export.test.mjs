@@ -157,7 +157,10 @@ test("a film is smooth: every picture is at its own moment", async () => {
       const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext("2d", { willReadFrequently: true });
       const at = [];
       for (const t of [0.5, 1, 1.5, 2.5]) {
+        // "seeked" can come before the new picture is there to be drawn.
+        const shown = new Promise((ok) => { const look = (_, m) => (Math.abs(m.mediaTime - t) < 0.05 ? ok() : v.requestVideoFrameCallback(look)); v.requestVideoFrameCallback(look); });
         await new Promise((ok) => { v.onseeked = ok; v.currentTime = t + 0.01; });
+        await Promise.race([shown, new Promise((ok) => setTimeout(ok, 3000))]);
         c.drawImage(v, 0, 0);
         const line = c.getImageData(0, 350, v.videoWidth, 1).data;
         let x = 0; while (x < v.videoWidth && !(line[x * 4 + 2] > 200 && line[x * 4] < 80)) x++;

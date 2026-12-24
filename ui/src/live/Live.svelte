@@ -9,6 +9,7 @@
   import CodePanel from "./CodePanel.svelte";
   import CutOff from "./CutOff.svelte";
   import type { Cut } from "./history.ts";
+  import { Drafts } from "./drafts.svelte.ts";
   import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
   import { Design } from "./design.svelte.ts";
@@ -77,6 +78,25 @@
   let saves = $state(0);
   let follow = $state(false);
   const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); git.look().catch(() => {}); } });
+
+  // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
+  const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request }));
+  $effect(() => {
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.about, draft.files]), draft.images.length];
+    untrack(() => drafts.touch());
+  });
+  let restored = Promise.resolve();
+  async function restore(folder: string, id: number) {
+    try {
+      const k = await drafts.read(folder);
+      if (id !== project?.id) return;
+      if (k?.draft && !draft.text && !draft.images.length) draft = k.draft;
+      if (k) await code.restore(k.tabs, k.path, k.shown);
+    } catch (e) {
+      fail(e); // what could not come back stays kept
+    }
+    if (id === project?.id) drafts.begin(folder);
+  }
 
   let picking = $state(false); // a branch
   let asking = $state(false); // for a pull request
@@ -264,8 +284,8 @@
     followed = { thread, id: e.id, key };
     if (inProject(f.path)) code.check().catch(() => {}).then(() => openFile(f.path, f.line));
   });
-  /** Asks before unsaved text goes away with the project. */
-  const mayLeave = (to = "Open the other project") => !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved. ${to} without saving them?`);
+  /** Unsaved text stays kept when the project closes. Only if that did not work, weft asks. */
+  const mayLeave = (to = "Open the other project") => drafts.now() || !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved and could not be kept. ${to} without saving them?`);
   const openProject = (folder: string) => mayLeave() ? act(core.openProject(folder)) : Promise.resolve(false);
 
   const goHome = async () => { if (mayLeave("Close the project")) await act(core.closeProject()); };
@@ -273,9 +293,12 @@
   async function startWith(folder: string, text: string) {
     folder ||= (await core.shell?.chooseFolder()) ?? "";
     if (!folder || !(await openProject(folder)) || !text.trim()) return;
-    draft = { text, images: [], about: null, files: [] };
+    await restored;
+    const other = draft.text; // from the last time, not sent
+    if (!other) draft = { text, images: [], about: null, files: [] };
     openSide("agent");
     if (!agents.agent) {
+      if (other) draft.text = `${other}\n${text}`;
       notice = "Add an agent. What you wrote waits for it.";
       return void (settings = true);
     }
@@ -343,6 +366,12 @@
     core.shell?.onMenu((what) => {
       if (what === "open") chooseFolder().catch(fail);
       else if (what === "home") goHome().catch(fail);
+      else if (what === "ending") drafts.now();
+      else if (what === "woke") {
+        code.check().catch(() => {});
+        git.look().catch(() => {});
+        agents.show(project?.id ?? 0).catch(fail);
+      }
       else if (what === "left") showPane("left", !leftShown);
       else if (what === "right") { if (!home) showPane("right", !agentShown); }
       else if (what === "terminal") newTerminal();
@@ -385,9 +414,11 @@
       git.clear();
       shownDiff = null;
       picking = asking = editing = false;
+      drafts.end();
       code.clear();
       draft = { text: "", images: [], about: null, files: [] };
       agents.show(project?.id ?? 0).catch(fail);
+      if (project) restored = restore(project.folder, project.id);
     }
     // An agent that signs in through a terminal shows it by itself.
     s.processes = s.processes.filter((p) => !p.quiet);
@@ -864,7 +895,7 @@
   };
 </script>
 
-<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onbeforeunload={(e) => { if (code.dirty.length) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
+<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 {#snippet where()}
   <form onsubmit={openAddress}>
@@ -967,6 +998,7 @@
       {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
       {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
     {/if}
+    {#if drafts.problem && code.dirty.length}<p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{drafts.problem}</p>{/if}
     {#each cuts as c (c.id)}<CutOff cut={c} onsettle={(finish) => settle(c, finish)} />{/each}
     {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
 

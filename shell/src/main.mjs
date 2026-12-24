@@ -1,10 +1,11 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, shell } from "electron";
 import { constants, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
+import { Drafts } from "./drafts.mjs";
 import { isHidden, make, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { look } from "./look.mjs";
@@ -18,7 +19,8 @@ const coreBin = app.isPackaged ? path.join(process.resourcesPath, `weft-core${ex
   : process.env.WEFT_CORE_BIN || path.join(root, "shell", "bin", `weft-core${exe}`);
 const uiDir = app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(root, "public");
 // The browser keeps its things in a folder of its own, next to what weft-core keeps.
-app.setPath("userData", path.join(process.env.WEFT_STATE_DIR || path.join(app.getPath("appData"), "weft"), "browser"));
+const stateDir = process.env.WEFT_STATE_DIR || path.join(app.getPath("appData"), "weft");
+app.setPath("userData", path.join(stateDir, "browser"));
 
 // The system sandbox for every page, also in windows that the app opens. enableSandbox undoes --no-sandbox, which
 // containers need where they run as root; there each window still asks for it itself.
@@ -56,10 +58,12 @@ async function start() {
       additionalArguments: [`--weft-origin=${core.origin}`, `--weft-version=${app.getVersion()}`],
     },
   });
-  // Text that is not saved, in weft or in the app on the canvas.
+  // Text that is not saved is kept for the next time, so closing asks nothing. Only if it could not be kept, weft asks.
+  // The app on the canvas can't hold up weft either.
   win.webContents.on("will-prevent-unload", (e) => {
-    const go = dialog.showMessageBoxSync(win, { type: "warning", message: "Close without saving?", detail: "There are changes that are not saved. They will be lost.", buttons: ["Close without saving", "Go back"], defaultId: 1, cancelId: 1 });
-    if (go === 0) e.preventDefault(); // here that means: leave anyway
+    if (!lost || ending) return e.preventDefault(); // here that means: leave anyway
+    const go = dialog.showMessageBoxSync(win, { type: "warning", message: "Close without saving?", detail: "There are changes that are not saved, and weft could not keep them for the next time. They will be lost.", buttons: ["Close without saving", "Go back"], defaultId: 1, cancelId: 1 });
+    if (go === 0) e.preventDefault();
   });
   // weft's own page ran out of memory or broke. The core still has the project and what runs.
   let broke = 0;
@@ -83,6 +87,9 @@ async function start() {
   // A page that is exported saves nothing by itself.
   win.webContents.session.on("will-download", (e, _, contents) => { if (isHidden(contents)) e.preventDefault(); });
   win.once("ready-to-show", () => win.show());
+  // Windows shuts down or the person logs off. There is no time for questions.
+  win.on("query-session-end", hurry);
+  win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
   win.on("closed", () => { win = undefined; });
   await win.loadURL(core.url);
 }
@@ -347,6 +354,33 @@ ipcMain.handle("export", async (e, job) => {
 ipcMain.handle("stop-export", (e) => { if (fromWeft(e)) exporting?.abort(); });
 ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showItemInFolder(exported); });
 
+// Text that is not saved.
+const drafts = new Drafts(path.join(stateDir, "drafts"));
+let lost = false; // some could not be kept
+const good = (e, folder, text) => fromWeft(e) && typeof folder === "string" && folder && typeof text === "string";
+ipcMain.handle("keep-draft", async (e, folder, text) => { if (good(e, folder, text)) await drafts.keep(folder, text); });
+ipcMain.on("keep-draft-now", (e, folder, text) => {
+  try {
+    if (!good(e, folder, text)) throw new Error("not from weft");
+    drafts.keepNow(folder, text);
+    lost = false;
+  } catch (err) {
+    console.error("draft:", err);
+    lost = true;
+  }
+  e.returnValue = !lost;
+});
+ipcMain.handle("read-draft", (e, folder) => (fromWeft(e) && typeof folder === "string" ? drafts.read(folder) : null));
+
+// The computer shuts down, restarts, or the person logs off: weft asks nothing and stops soon.
+const shutdownWait = 4000;
+let ending = false;
+function hurry() {
+  ending = true;
+  choose("ending"); // the window keeps what was typed last
+  setTimeout(() => { ending = false; }, 60_000); // another program can stop a shutdown
+}
+
 ipcMain.handle("choose-folder", async (e) => {
   if (!fromWeft(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: "Open a project folder", properties: ["openDirectory"] });
@@ -377,7 +411,18 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { win?.show(); win?.focus(); });
-  app.whenReady().then(start).catch((err) => {
+  app.whenReady().then(() => {
+    // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.
+    for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => { hurry(); app.quit(); });
+    powerMonitor.on("shutdown", (e) => { // not on Windows
+      e?.preventDefault?.();
+      hurry();
+      app.quit();
+    });
+    // Connections and files may have changed while the computer slept.
+    powerMonitor.on("resume", () => choose("woke"));
+    return start();
+  }).catch((err) => {
     console.error(err);
     dialog.showErrorBox("weft could not start", String(err?.message ?? err));
     app.exit(1);
@@ -387,6 +432,6 @@ else {
   app.on("will-quit", (e) => {
     if (stopped || !core) return;
     e.preventDefault();
-    core.stop().finally(() => { stopped = true; app.quit(); });
+    core.stop(ending ? shutdownWait : undefined).finally(() => { stopped = true; app.quit(); });
   });
 }

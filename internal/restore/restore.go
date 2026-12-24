@@ -40,7 +40,7 @@ type Change struct {
 var ErrNoGit = errors.New("weft needs git to undo changes, and it is not installed")
 
 // Folders that tools fill by themselves. Projects usually ignore them, but not always.
-const exclude = "node_modules/\n.venv/\nvenv/\n__pycache__/\n.next/\n.nuxt/\n.svelte-kit/\n.turbo/\n.DS_Store\n"
+const exclude = "node_modules/\n.venv/\nvenv/\n__pycache__/\n.next/\n.nuxt/\n.svelte-kit/\n.turbo/\n.DS_Store\n.weft-*.tmp\n"
 
 // Open prepares snapshots of the project in dir, kept in the folder git.
 func Open(ctx context.Context, dir, git string) (*Repo, error) {
@@ -72,7 +72,7 @@ func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...s
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0",
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0",
 		"GIT_AUTHOR_NAME=weft", "GIT_AUTHOR_EMAIL=weft@localhost", "GIT_COMMITTER_NAME=weft", "GIT_COMMITTER_EMAIL=weft@localhost")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdin = stdin
@@ -91,11 +91,17 @@ func (r *Repo) Take(ctx context.Context) (string, error) {
 	if err := r.attributes(); err != nil {
 		return "", err
 	}
-	if _, err := r.run(ctx, nil, nil, "add", "--all", "--ignore-errors", "--", "."); err != nil {
-		// A file that can't be read is left out. Without an index there is nothing to go back to.
-		if _, serr := os.Stat(filepath.Join(r.git, "index")); serr != nil {
+	// A file that goes away while git looks at the folder makes it give up, with the index as it was the last time. That
+	// must never pass for how the files are now: what the person did since would count as the agent's.
+	for try := 1; ; try++ {
+		_, err := r.run(ctx, nil, nil, "add", "--all", "--ignore-errors", "--", ".")
+		if err == nil || onlyLeftOut(err) {
+			break
+		}
+		if try == 8 {
 			return "", err
 		}
+		time.Sleep(time.Duration(try) * 20 * time.Millisecond)
 	}
 	tree, err := r.run(ctx, nil, nil, "write-tree")
 	if err != nil {
@@ -109,6 +115,19 @@ func (r *Repo) Take(ctx context.Context) (string, error) {
 	// A name keeps git from ever clearing it away.
 	_, err = r.run(ctx, nil, nil, "update-ref", "refs/weft/"+id, id)
 	return id, err
+}
+
+// onlyLeftOut tells whether git just left out files that it can't read, and took the others.
+func onlyLeftOut(err error) bool {
+	left := false
+	for l := range strings.Lines(err.Error()) {
+		l = strings.TrimSpace(l)
+		if i := strings.Index(l, "fatal: "); i >= 0 && l[i:] != "fatal: adding files failed" {
+			return false
+		}
+		left = left || strings.Contains(l, "error: unable to index file") || strings.Contains(l, "error: open(")
+	}
+	return left
 }
 
 // attributes turns off what .gitattributes of the project could do to a file on its way in or out.

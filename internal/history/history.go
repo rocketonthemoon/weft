@@ -340,6 +340,26 @@ func (b *Book) Text(ctx context.Context, what, who, p, was string, text []byte) 
 	return id, sum, err
 }
 
+// Note keeps a text that was never in the file, such as what the person typed and did not save.
+func (b *Book) Note(ctx context.Context, what, p string, text []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sum, err := b.KeepBytes(text)
+	if err != nil {
+		return err
+	}
+	was, mode, err := b.copy(p)
+	if err != nil || was == sum {
+		return err
+	}
+	file := []store.OpFile{{Path: p, Before: was, After: sum, Mode: uint32(mode)}}
+	id, err := b.store.BeginOp(ctx, b.project, store.Op{What: what, Files: file})
+	if err != nil {
+		return err
+	}
+	return b.store.EndOp(ctx, id, file)
+}
+
 // ErrGone means that the history does not know this any more.
 var ErrGone = errors.New("the history does not have that any more")
 

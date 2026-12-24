@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 
 /**
  * @param {{ bin: string, args?: string[], onApp?: (origin: string) => void, onExit?: (code: number | null) => void }} options
- * @returns {Promise<{ url: string, origin: string, secret: string, pid: number, stop: () => Promise<void> }>}
+ * @returns {Promise<{ url: string, origin: string, secret: string, pid: number, stop: (most?: number) => Promise<void> }>}
  */
 export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {} }) {
   const secret = randomBytes(32).toString("hex");
@@ -16,10 +16,10 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {} 
   // Through the input, not the command line or the environment, where other programs could read it.
   child.stdin.write(`${JSON.stringify({ secret })}\n`);
 
-  const stop = async () => {
+  const stop = async (most = 12_000) => { // it first lets the app of the project end
     stopping = true;
     child.stdin.end(); // the core stops when its input closes, also when this process crashes
-    const timer = setTimeout(() => child.kill("SIGKILL"), 12000) /* it first lets the app of the project end */;
+    const timer = setTimeout(() => child.kill("SIGKILL"), most);
     await gone;
     clearTimeout(timer);
   };

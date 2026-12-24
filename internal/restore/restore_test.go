@@ -1,11 +1,13 @@
 package restore
 
 import (
+	"bytes"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -164,5 +166,58 @@ func TestEmptyProjectAndReopen(t *testing.T) {
 	}
 	if err := again.Put(t.Context(), put); err != nil || p.read("a") != "(none)" {
 		t.Fatal("undo after opening again", err, p.read("a"))
+	}
+}
+
+// git gives up when a file goes away while it looks, and leaves its index as it was. A snapshot of that would be the
+// one before under a new name.
+func TestTakeWhenGitGivesUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newProject(t, map[string]string{"a": "old"})
+	p.take()
+	bin := t.TempDir()
+	fails := filepath.Join(bin, "fails")
+	script := "#!/bin/sh\ncase \" $* \" in *\" add \"*)\n  if [ -s '" + fails + "' ]; then sed -i.bak 1d '" + fails + "'; echo \"fatal: unable to stat 'tmp': No such file or directory\" >&2; exit 128; fi;;\nesac\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(fails, []byte("1\n2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.write("a", "new")
+	e, err := p.r.Entry(t.Context(), p.take(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.r.Text(t.Context(), e); err != nil || got != "new" {
+		t.Fatalf("the snapshot has %q, %v", got, err)
+	}
+	// If it never works, weft has to say so.
+	if err := os.WriteFile(fails, bytes.Repeat([]byte("1\n"), 50), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.r.Take(t.Context()); err == nil {
+		t.Fatal("a snapshot without the files as they are")
+	}
+}
+
+func TestTakeLeavesOutUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("everything can be read")
+	}
+	p := newProject(t, map[string]string{"a": "1", "secret": "x"})
+	if err := os.Chmod(filepath.Join(p.dir, "secret"), 0); err != nil {
+		t.Fatal(err)
+	}
+	id := p.take()
+	if e, err := p.r.Entry(t.Context(), id, "a"); err != nil || e == "" {
+		t.Fatal(e, err)
 	}
 }
