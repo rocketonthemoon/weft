@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from "electron";
 import { constants, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +33,8 @@ async function start() {
     args: ["-ui", uiDir, ...(process.env.WEFT_STATE_DIR ? ["-state", process.env.WEFT_STATE_DIR] : [])],
     onApp: (origin) => { appOrigin = origin; },
     onExit: () => {
-      dialog.showErrorBox("weft stopped", "The part of weft that works with your files stopped unexpectedly. Your files are as they were. Start weft again to go on.");
+      const again = dialog.showMessageBoxSync({ type: "error", message: "weft stopped", detail: "The part of weft that works with your files stopped unexpectedly. Your files are as they were.", buttons: ["Start weft again", "Quit"], defaultId: 0, cancelId: 1 }) === 0;
+      if (again) app.relaunch();
       app.quit();
     },
   });
@@ -43,13 +44,21 @@ async function start() {
       preload: path.join(here, "preload.cjs"),
       nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
-      additionalArguments: [`--weft-origin=${core.origin}`],
+      additionalArguments: [`--weft-origin=${core.origin}`, `--weft-version=${app.getVersion()}`],
     },
   });
   // Text that is not saved, in weft or in the app on the canvas.
   win.webContents.on("will-prevent-unload", (e) => {
     const go = dialog.showMessageBoxSync(win, { type: "warning", message: "Close without saving?", detail: "There are changes that are not saved. They will be lost.", buttons: ["Close without saving", "Go back"], defaultId: 1, cancelId: 1 });
     if (go === 0) e.preventDefault(); // here that means: leave anyway
+  });
+  // weft's own page ran out of memory or broke. The core still has the project and what runs.
+  let broke = 0;
+  win.webContents.on("render-process-gone", (_, { reason }) => {
+    if (reason === "clean-exit") return;
+    if (Date.now() - broke > 30_000) win.reload();
+    else dialog.showErrorBox("weft's window broke", "It did again right after it was loaded. Close weft and open it again.");
+    broke = Date.now();
   });
   const follow = followFrames();
   guard({
@@ -190,6 +199,26 @@ const box = (r) => {
 };
 
 // Opens a page of the web in the person's browser.
+// Something needs the person while they do something else.
+const told = new Set(); // a notification that nobody holds loses its click
+ipcMain.handle("notify", (e, m) => {
+  if (!fromWeft(e) || win.isFocused() || !Notification.isSupported()) return;
+  const n = new Notification({ title: String(m?.title ?? "").slice(0, 100), body: String(m?.body ?? "").slice(0, 200) });
+  told.add(n);
+  n.on("close", () => told.delete(n));
+  n.on("click", () => {
+    told.delete(n);
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    win.webContents.mainFrame.send("called", String(m?.thread ?? ""));
+  });
+  n.show();
+  win.flashFrame(true);
+  win.once("focus", () => win?.flashFrame(false));
+});
+
 ipcMain.handle("open-web", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
 });

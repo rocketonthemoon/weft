@@ -404,6 +404,11 @@ waits; updates and signing for the installers.
 and its text, so its pin moves along when the page scrolls or changes. "Ask agent" puts it into the message, with its place and a picture. Comments are on this
 computer only; there are no accounts, so they have no names.
 
+**State of Run, Settings, crashes and notifications** (done): Run shows each command, where it comes from, its address and why it stopped, and
+changes the commands. A crash of the app is said on the canvas, with "Start again" and "Let the agent fix it". If weft's core or its page breaks, weft offers to
+start again. Notifications of the system come only while weft is not in front: when an agent asks, is done or stops, and when the app stops with an
+error. They can be switched off in Settings.
+
 ### Step 6. Clean up
 
 1. Remove in this order, one commit each: Vector Store, Design System, the MCP server and

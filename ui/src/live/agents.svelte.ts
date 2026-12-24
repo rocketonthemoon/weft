@@ -37,6 +37,8 @@ export class Agents {
   threads = $state.raw<Thread[]>([]);
   open = $state("");
   entries = $state.raw<Entry[]>([]);
+  /** What the agent just did in the open thread. Entries that are only read again are not news. */
+  news = $state.raw<{ thread: string; entry: Entry } | null>(null);
   #project = 0;
   #coming = $state(""); // the agent of a thread that is being made
   #started: Promise<Thread> | null = null;
@@ -92,7 +94,10 @@ export class Agents {
     } else if (type === "thread") this.#head(value as Thread);
     else {
       const v = value as { thread: string; entries: Entry[] };
-      if (v.thread === this.open) this.#merge(v.entries);
+      if (v.thread !== this.open) return;
+      this.#merge(v.entries);
+      const entry = v.entries.findLast((e) => e.tool && (e.tool.diffs?.length || e.tool.files?.length));
+      if (entry) this.news = { thread: v.thread, entry };
     }
   }
 

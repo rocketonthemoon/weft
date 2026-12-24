@@ -38,6 +38,8 @@ export interface WeftShell {
   chooseFolder(): Promise<string | null>;
   onExport(fn: () => void): void;
   onComment(fn: () => void): void;
+  onCalled(fn: (thread: string) => void): void;
+  notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
@@ -48,6 +50,7 @@ export interface WeftShell {
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
   trace(name: string, places: number[][]): Promise<{ nodes: { up: number }[]; ask: number[] } | null>;
   platform: string;
+  version: string;
 }
 
 export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
@@ -64,6 +67,9 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   return data as T;
 }
 
+export interface Prefs { tell: boolean }
+export const getPrefs = () => call<Prefs>("GET", "/live/prefs");
+export const setPrefs = (p: Prefs) => call<Prefs>("POST", "/live/prefs", p);
 export const getState = () => call<State>("GET", "/live/state");
 export const openProject = (folder: string) => call<State>("POST", "/live/projects", { folder });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });

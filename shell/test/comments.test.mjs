@@ -72,7 +72,7 @@ before(async () => {
   await open();
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await button("Open a folder").first().click();
-  await button("Run").click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").first().waitFor();
   await until(async () => (await page()).evaluate(() => !!document.querySelector(".far")), "the page is there");
   await win.locator("iframe").nth(1).waitFor(); // the page that it links to

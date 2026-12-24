@@ -21,6 +21,10 @@ if (window === window.top) {
       onComment(fn) {
         ipcRenderer.on("comment", () => fn());
       },
+      onCalled(fn) {
+        ipcRenderer.on("called", (_, thread) => fn(thread));
+      },
+      notify: (m) => ipcRenderer.invoke("notify", m),
       onExport(fn) {
         ipcRenderer.on("export", () => fn());
       },
@@ -34,6 +38,7 @@ if (window === window.top) {
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       trace: (name, places) => ipcRenderer.invoke("trace", name, places),
       platform: process.platform,
+      version: process.argv.find((a) => a.startsWith("--weft-version="))?.slice("--weft-version=".length) ?? "",
     });
   }
 } else if (window.parent === window.top) {

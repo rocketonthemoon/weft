@@ -36,3 +36,15 @@ func TestComments(t *testing.T) {
 		t.Fatal(kept, err)
 	}
 }
+
+func TestPrefs(t *testing.T) {
+	s, _ := server(t)
+	var p prefs
+	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); !p.Tell {
+		t.Fatal("weft tells unless the person says otherwise")
+	}
+	ask(t, s, "POST", "/live/prefs", prefs{}, nil, http.StatusOK)
+	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); p.Tell {
+		t.Fatal("the choice was not kept")
+	}
+}

@@ -2,7 +2,7 @@
   // What would run, for the person to read, change and approve. Nothing runs before that.
   import type { Process } from "./api.ts";
 
-  let { name, plan, busy, from = "weft", onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent"; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
+  let { name, plan, busy, from = "weft", onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent" | "you"; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
 
   const blank = (): Process => ({ id: "", name: "App", command: "", dir: "", pages: true });
   // svelte-ignore state_referenced_locally
@@ -22,8 +22,8 @@
 </script>
 
 <form class="card" onsubmit={submit} aria-label="Run {name}">
-  <h2>{known ? `Run ${name}` : `How does ${name} start?`}</h2>
-  <p>{known ? from === "agent" ? "Your agent proposes this. Read it before you run it." : "weft read the project and found this. Change it if it is wrong." : "weft could not tell from the files. Type what you type in a terminal."}</p>
+  <h2>{from === "you" ? `What ${name} runs` : known ? `Run ${name}` : `How does ${name} start?`}</h2>
+  <p>{known ? from === "agent" ? "Your agent proposes this. Read it before you run it." : from === "you" ? "What runs now stops first." : "weft read the project and found this. Change it if it is wrong." : "weft could not tell from the files. Type what you type in a terminal."}</p>
   {#each list as p, i (p)}
     <div class="process">
       <div class="top">
@@ -47,14 +47,16 @@
   <footer>
     <button type="button" class="second" onclick={() => list.push({ ...blank(), name: "Command", pages: list.length === 0 })}>Add a command</button>
     <span class="gap"></span>
-    {#if oncancel}<button type="button" class="second" onclick={oncancel}>Cancel</button>{/if}
-    <button class="go" disabled={!ready || busy}>{busy ? "Starting" : "Run"}</button>
+    <div class="end">
+      {#if oncancel}<button type="button" class="second" onclick={oncancel}>Cancel</button>{/if}
+      <button class="go" disabled={!ready || busy}>{busy ? "Starting" : "Run"}</button>
+    </div>
   </footer>
   <p class="note">These commands run on your computer with your rights. weft asks again when they change.</p>
 </form>
 
 <style>
-  .card { width: min(520px, 100%); padding: 20px; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); text-align: left; }
+  .card { box-sizing: border-box; width: min(520px, 100%); padding: 20px; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); text-align: left; }
   h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); }
   p { margin: 4px 0 0; color: var(--ink-3); }
   .process { margin-top: 16px; }
@@ -69,7 +71,8 @@
   .link { margin-top: 10px; color: #4daafc; }
   .link:hover { text-decoration: underline; }
   .gap { flex: 1; }
-  footer { display: flex; gap: 8px; margin-top: 20px; }
+  footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .end { display: flex; gap: 8px; margin-left: auto; }
   footer button { height: 26px; padding: 0 14px; border-radius: 2px; }
   .second { background: var(--field); border: 1px solid var(--line-2); }
   .second:hover { background: var(--line-2); }

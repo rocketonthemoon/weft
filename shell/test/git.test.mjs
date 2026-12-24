@@ -53,7 +53,7 @@ before(async () => {
     shell.openExternal = async (url) => { globalThis.opened = url; };
   }, project);
   await button("Open a folder").first().click();
-  await button("Run").click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").waitFor();
 });
 after(async () => {

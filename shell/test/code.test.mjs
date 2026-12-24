@@ -49,7 +49,7 @@ before(async () => {
   win.on("dialog", (d) => d.dismiss().catch(() => {})); // weft's own shell answers this one
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await win.getByRole("button", { name: "Open a folder" }).first().click();
-  await win.getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").waitFor();
   await win.getByRole("button", { name: "Files", exact: true }).click();
 });

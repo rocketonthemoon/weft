@@ -395,6 +395,9 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 				s.mu.Unlock()
 				return
 			}
+			if p.stopped {
+				code = 0 // the person ended it, whatever it says about that
+			}
 			p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
 			again := next != nil && !p.stopped
 			s.changed()

@@ -86,6 +86,7 @@ func New(cfg Config) (*Server, error) {
 	s.searchRoutes()
 	s.imageRoutes()
 	s.commentRoutes()
+	s.prefRoutes()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }

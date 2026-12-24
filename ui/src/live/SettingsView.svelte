@@ -1,0 +1,48 @@
+<script lang="ts">
+  import { ruleWords, type Agents } from "./agents.svelte.ts";
+  import * as core from "./api.ts";
+
+  let { agents, project, version, prefs, onprefs, onagents, onrun, onerror }: { agents: Agents; project: string; version: string; prefs: core.Prefs; onprefs: (p: core.Prefs) => void; onagents: () => void; onrun: () => void; onerror: (e: unknown) => void } = $props();
+  let rules = $state.raw<string[]>([]);
+  $effect(() => { if (project) { void agents.thread?.status; agents.allowed().then((r) => (rules = r), onerror); } });
+  const forget = async (r: string) => { await agents.disallow(r); rules = await agents.allowed(); };
+</script>
+
+<h2>Settings</h2>
+<h3>Agents</h3>
+{#each agents.list as a (a.id)}<div class="row"><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>{a.name}</span>{#if agents.list.length > 1 && a.id === agents.first}<small>For new threads</small>{/if}</div>
+{:else}<p>No agent is added yet.</p>{/each}
+<button class="plain" onclick={onagents}>{agents.list.length ? "Add or edit agents" : "Add an agent"}</button>
+
+<h3>Notifications</h3>
+<label><input type="checkbox" checked={prefs.tell} onchange={(e) => onprefs({ ...prefs, tell: e.currentTarget.checked })} /><span>Tell me when an agent asks something or is done, or when the app stops<small>Only while weft is not in front.</small></span></label>
+
+{#if project}
+  <h3>{project}</h3>
+  <button class="plain" onclick={onrun}>What weft runs</button>
+  {#if rules.length}
+    <p>Agents may always do this here:</p>
+    {#each rules as r (r)}<div class="row"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="icon" aria-label="Ask again before: {ruleWords(r)}" title="Ask again" onclick={() => forget(r).catch(onerror)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/each}
+  {/if}
+{/if}
+{#if version}<p class="end">weft {version}</p>{/if}
+
+<style>
+  h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
+  h3 { margin: 10px 0 0; padding: 8px 20px 4px; border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; }
+  h2 + h3 { margin-top: 0; border-top: 0; padding-top: 0; }
+  p { margin: 0; padding: 4px 20px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 12px 0 20px; }
+  .row i { font-size: 14px; }
+  .row > span, code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  code { font: 12px/18px var(--mono); }
+  small { font-size: 12px; color: var(--ink-3); }
+  .plain { height: 26px; margin: 6px 20px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .plain:hover { background: var(--line-2); }
+  label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 20px; }
+  label input { flex: none; margin: 3px 0 0; accent-color: var(--blue); }
+  label small { display: block; }
+  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .end { margin-top: 16px; }
+</style>

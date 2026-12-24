@@ -57,7 +57,7 @@ before(async () => {
   win.setDefaultTimeout(6000);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await button("Open a folder").first().click();
-  await button("Run").click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").waitFor();
   await until(async () => (await page()).evaluate(() => !!document.querySelector("img")?.naturalWidth), "the page is there");
 });

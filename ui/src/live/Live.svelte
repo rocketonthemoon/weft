@@ -22,6 +22,8 @@
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
   import Images from "./Images.svelte";
+  import RunView from "./RunView.svelte";
+  import SettingsView from "./SettingsView.svelte";
   import SearchView from "./SearchView.svelte";
   import { Comments, type Comment, type Spot } from "./comments.svelte.ts";
   import CommentsView from "./CommentsView.svelte";
@@ -40,6 +42,7 @@
   let panel = $state(true);
   let busy = $state(false);
   let proposed = $state.raw<core.Process[] | null>(null); // by an agent; the person still has to approve it
+  let editing = $state(false); // the person changes what runs
   let rev = 0;
   let byHand = false; // the person moved the canvas: new pages must not move it again
   let active = $state(0);
@@ -64,7 +67,7 @@
   const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
-  let left = $state<"canvas" | "files" | "search" | "images" | "comments" | "git">("canvas"); // the view beside the canvas
+  let left = $state<"canvas" | "files" | "search" | "images" | "run" | "git" | "comments" | "settings">("canvas"); // the view beside the canvas
   let saves = $state(0);
   let follow = $state(false);
   const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); git.look().catch(() => {}); } });
@@ -147,15 +150,19 @@
   }
   setContext("file", openFile);
   // While the person follows the agent, the file it works on is in front.
-  let followed = "";
+  // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
+  let followed = { thread: "", id: 0, key: "" };
   $effect(() => {
-    if (!follow || !agents.busy) return;
-    const e = agents.entries.findLast((x) => x.tool && (x.tool.diffs?.length || x.tool.files?.length));
-    const d = e?.tool?.diffs?.at(-1);
-    const f = d ? { path: d.path, line: d.hunks[0] ? d.hunks[0].newLine + Math.max(0, d.hunks[0].lines.findIndex((l) => l.op.trim())) : 0 } : e?.tool?.files?.at(-1);
-    const key = f && e ? `${e.id} ${f.path} ${f.line} ${e.tool!.status}` : "";
-    if (!f || key === followed) return;
-    followed = key;
+    const news = agents.news;
+    if (!untrack(() => follow) || !news || news.entry.tool!.status === "rejected") return;
+    const { thread, entry: e } = news;
+    if (thread === followed.thread && e.id < followed.id) return; // an old one that changed, such as by an undo
+    const d = e.tool!.diffs?.at(-1);
+    const f = d ? { path: d.path, line: d.hunks[0] ? d.hunks[0].newLine + Math.max(0, d.hunks[0].lines.findIndex((l) => l.op.trim())) : 0 } : e.tool!.files?.at(-1);
+    if (!f) return;
+    const key = `${f.path} ${f.line} ${e.tool!.status}`;
+    if (thread === followed.thread && e.id === followed.id && key === followed.key) return;
+    followed = { thread, id: e.id, key };
     if (inProject(f.path)) code.check().catch(() => {}).then(() => openFile(f.path, f.line));
   });
   /** Asks before unsaved text goes away with the project. */
@@ -163,6 +170,31 @@
   const openProject = (folder: string) => mayLeave() ? act(core.openProject(folder)) : Promise.resolve(false);
 
   /** What the project runs, without a sign-in or git. */
+  const failed = (p: core.Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
+  let prefs = $state.raw<core.Prefs>({ tell: true });
+  const tell = (title: string, body: string, thread = "") => { if (prefs.tell) core.shell?.notify({ title, body, thread }); };
+  // While weft is not in front, the person hears when something needs them.
+  let before: Record<string, string> = {};
+  $effect(() => {
+    const now: Record<string, string> = {};
+    for (const t of agents.threads) {
+      const was = before[t.id];
+      now[t.id] = t.status;
+      if (!was || was === t.status) continue;
+      const name = agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent";
+      const about = t.title || "New thread";
+      if (t.status === "asking") tell(`${name} asks you something`, about, t.id);
+      else if (t.status === "signin") tell(`${name} needs you to sign in`, about, t.id);
+      else if (t.status === "broken") tell(`${name} stopped`, t.problem || about, t.id);
+      else if (t.status === "idle" && (was === "working" || was === "asking")) tell(`${name} is done`, about, t.id);
+    }
+    for (const p of processes) {
+      const key = `process ${p.id}`;
+      now[key] = failed(p) ? "failed" : p.status;
+      if (now[key] === "failed" && before[key] && before[key] !== "failed") tell(`${p.name} stopped with an error`, project?.name ?? "");
+    }
+    before = now;
+  });
   const own = $derived(processes.filter((p) => !p.id.startsWith("x")));
   const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
   const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
@@ -174,6 +206,12 @@
     core.shell?.onPage(fromPage);
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
     core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
+    core.getPrefs().then((p) => (prefs = p), fail);
+    core.shell?.onCalled((thread) => {
+      if (!thread) return void (left = "run");
+      openSide("agent");
+      if (agents.threads.some((t) => t.id === thread)) agents.read(thread).catch(fail);
+    });
     core.shell?.onSearch(openSearch);
     core.shell?.onExport(() => { openExport().catch(fail); });
     core.shell?.onMark(() => { openSide("agent"); marking = !marking; });
@@ -207,7 +245,7 @@
       follow = false;
       git.clear();
       shownDiff = null;
-      picking = asking = false;
+      picking = asking = editing = false;
       code.clear();
       draft = { text: "", images: [], about: null, files: [] };
       agents.show(project?.id ?? 0).catch(fail);
@@ -219,7 +257,7 @@
       chosen = extra.id;
       panel = true;
     }
-    if (s.approved && !approved) proposed = null;
+    if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;
     approved = s.approved;
     processes = s.processes;
@@ -698,10 +736,13 @@
     <button aria-label="Files" title="Files" aria-pressed={left === "files"} disabled={!project} onclick={() => (left = "files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
     <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={left === "search"} disabled={!project} onclick={openSearch}><i aria-hidden="true" class="codicon codicon-search"></i></button>
     <button aria-label="Images" title="Images" aria-pressed={left === "images"} disabled={!project} onclick={() => (left = "images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
+    <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={left === "run"} disabled={!project} onclick={() => (left = "run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
     <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={left === "comments"} disabled={!project} onclick={() => (left = "comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={left === "git"} disabled={!project} onclick={() => (left = "git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
+    <span class="space"></span>
+    <button aria-label="Settings" title="Settings" aria-pressed={left === "settings"} onclick={() => (left = "settings")}><i aria-hidden="true" class="codicon codicon-settings-gear"></i></button>
   </nav>
-  <aside aria-label={{ files: "Files", search: "Search", images: "Images", comments: "Comments", git: "Source Control", canvas: "Pages" }[left]}>
+  <aside aria-label={{ files: "Files", search: "Search", images: "Images", comments: "Comments", run: "Run", settings: "Settings", git: "Source Control", canvas: "Pages" }[left]}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
     {:else if left === "search" && project}
@@ -711,6 +752,10 @@
         onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={(s) => (notice = s)} />{/key}
     {:else if left === "comments" && project}
       <CommentsView {comments} ready={!!canvas.artboards.length} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
+    {:else if left === "run" && project}
+      <RunView processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; panel = true; }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
+    {:else if left === "settings"}
+      <SettingsView {agents} project={project?.name ?? ""} version={core.shell?.version ?? ""} {prefs} onprefs={(p) => core.setPrefs(p).then((r) => (prefs = r), fail)} onagents={() => (settings = true)} onrun={() => (left = "run")} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
@@ -744,7 +789,7 @@
       <form onsubmit={openAddress}>
         <label class="sr" for="address">Address of your running app</label>
         <input id="address" bind:value={address} placeholder={app || "localhost:3000"} spellcheck="false" autocomplete="off" />
-        <button class="go" disabled={!address.trim()}>{canvas.artboards.length ? "Add page" : "Open"}</button>
+        <button class="go" class:gone={!address.trim() && canvas.artboards.length > 0} disabled={!address.trim()}>{canvas.artboards.length ? "Add page" : "Open"}</button>
       </form>
       <span class="space"></span>
       <button class="icon" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
@@ -758,12 +803,17 @@
       <p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{problem}<button class="icon" aria-label="Dismiss" onclick={() => (problem = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>
     {/if}
 
+    {#if approved && canvas.artboards.length && own.length}
+      {@const bad = own.find(failed)}
+      {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
+      {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
+    {/if}
     {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld} class:panning bind:this={view} onwheel={wheel} onpointerdown={pan}>
-      {#if project && (!approved || proposed)}
-        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => (proposed = null) : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) proposed = null; }} />{/key}</div>
+      {#if project && (!approved || proposed || editing)}
+        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty">
           {#if own.some((p) => p.status === "ended" && (p.code > 0 || p.problem))}
@@ -949,6 +999,13 @@
   .icon:disabled { opacity: 0.4; cursor: default; }
   .plain { margin-top: 8px; color: #4daafc; }
   .plain:hover { text-decoration: underline; }
+  .problem.wraps { flex-wrap: wrap; }
+  .wraps span { flex: 1 1 200px; }
+  .go.gone { display: none; }
+  .problem .link { flex: none; color: #4daafc; }
+  .problem .link:hover { text-decoration: underline; }
+  nav .space { flex: 1; }
+  .badge.bad { background: #c72e0f; }
   .row.more { color: var(--ink-3); }
   .row:disabled { opacity: 0.5; cursor: default; }
   .toggle { display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 6px; margin-left: 8px; }

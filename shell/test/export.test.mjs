@@ -91,7 +91,7 @@ before(async () => {
   win.setDefaultTimeout(8000);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await win.getByRole("button", { name: "Open a folder" }).first().click();
-  await win.getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await until(async () => (await win.locator("iframe").count()) === 2, "both pages are on the canvas");
 });
 // One that fails must not stand in the way of the next.

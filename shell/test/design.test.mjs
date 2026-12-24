@@ -86,7 +86,7 @@ before(async () => {
   win.setDefaultTimeout(6000);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await win.getByRole("button", { name: "Open a folder" }).first().click();
-  await win.getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").waitFor();
   await win.getByRole("tree", { name: "Layers" }).waitFor();
 });
