@@ -58,7 +58,7 @@ func TestGitTools(t *testing.T) {
 	d.has(d.ask(`tool git_change {"do":"push"}`), "no remote to push to")
 	gitIn(t, dir, "remote", "add", "origin", far)
 	d.send(`tool git_change {"do":"push"}`)
-	if w := d.answer("yes"); w != "Push the new branch main to origin/main:\nOnly a\nFirst" {
+	if w := d.answer("yes"); w != "Push the new branch main to origin/main ("+far+"):\nOnly a\nFirst" {
 		t.Errorf("%q", w)
 	}
 	d.has(d.said(d.until(d.thread, agent.Idle)), "Pushed.")
@@ -69,7 +69,7 @@ func TestGitTools(t *testing.T) {
 	d.send(`tool git_change {"do":"push"}`)
 	d.card()
 	gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "Another")
-	if w := d.answer("yes"); w != "Push 1 commit to origin/main:\nThen b" {
+	if w := d.answer("yes"); w != "Push 1 commit to origin/main ("+far+"):\nThen b" {
 		t.Errorf("%q", w)
 	}
 	d.has(d.said(d.until(d.thread, agent.Idle)), "Meanwhile something changed")
@@ -77,7 +77,7 @@ func TestGitTools(t *testing.T) {
 		t.Error("it was pushed all the same")
 	}
 	d.send(`tool git_change {"do":"push"}`)
-	if w := d.answer("weft:always"); w != "Push 2 commits to origin/main:\nAnother\nThen b" {
+	if w := d.answer("weft:always"); w != "Push 2 commits to origin/main ("+far+"):\nAnother\nThen b" {
 		t.Errorf("%q", w)
 	}
 	d.has(d.said(d.until(d.thread, agent.Idle)), "Pushed.")

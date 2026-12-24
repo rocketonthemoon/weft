@@ -32,6 +32,7 @@ func TestSearchAndReplace(t *testing.T) {
 	file(t, filepath.Join(dir, "pic.png"), "\x89PNG\x00price")
 	s, _ := server(t)
 	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	ask(t, s, "POST", "/live/git/trust"+q, struct{}{}, nil, http.StatusOK)
 	look := func(in query) (r searched) {
 		t.Helper()
 		ask(t, s, "POST", "/live/search"+q, in, &r, http.StatusOK)

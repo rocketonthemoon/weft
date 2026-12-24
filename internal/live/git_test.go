@@ -36,6 +36,7 @@ func TestGitOverTheRoutes(t *testing.T) {
 	file(t, filepath.Join(dir, "index.html"), "<h1>one</h1>\n")
 	file(t, filepath.Join(top, "api", "main.txt"), "x\n")
 	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	ask(t, s, "POST", "/live/git/trust"+q, struct{}{}, nil, http.StatusOK)
 	do := func(path string, in, into any, want int) {
 		t.Helper()
 		ask(t, s, "POST", "/live/git"+path+q, in, into, want)
@@ -232,6 +233,7 @@ func TestPlanAfterABranch(t *testing.T) {
 	gitIn(t, dir, "switch", "-q", "main")
 	st := post2(t, s, dir)
 	q := "?project=" + strconv.FormatInt(st.Project.ID, 10)
+	ask(t, s, "POST", "/live/git/trust"+q, struct{}{}, nil, http.StatusOK)
 	ask(t, s, "POST", "/live/git"+q, map[string]string{}, nil, 200)
 	st = post(t, s, "/live/run", map[string]any{"project": st.Project.ID, "processes": st.Plan}, 200)
 	if !st.Approved {

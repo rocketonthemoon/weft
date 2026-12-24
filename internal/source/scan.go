@@ -15,6 +15,15 @@ type scanner struct {
 	vue    bool
 	braces bool // { } holds code: Svelte, Astro
 	depth  int
+	left   int // how much work is left; a file made to go round and round has none in the end
+}
+
+// on reports whether there is more to read, and counts the work.
+func (s *scanner) on() bool {
+	if s.left--; s.left < 0 {
+		s.at = len(s.text)
+	}
+	return s.at < len(s.text)
 }
 
 func (s *scanner) rest(with string) bool { return strings.HasPrefix(s.text[s.at:], with) }
@@ -85,7 +94,7 @@ func (s *scanner) code(inside bool) {
 		return
 	}
 	start, deep := s.at, 0
-	for s.more() {
+	for s.on() {
 		c := s.text[s.at]
 		switch {
 		case s.rest("//"):
@@ -156,7 +165,7 @@ func (s *scanner) tree() {
 	depth := len(s.open)
 	from, had := s.at, len(s.tags)
 	for first := true; first || len(s.open) > depth; first = false {
-		if !s.more() {
+		if !s.on() {
 			s.open = s.open[:depth]
 			return
 		}
@@ -222,7 +231,7 @@ func (s *scanner) jsxTag() bool {
 	for {
 		s.space()
 		switch {
-		case !s.more():
+		case !s.on():
 			return false
 		case s.rest("/>"):
 			s.at += 2
@@ -317,7 +326,7 @@ func (s *scanner) mark() (found, shows bool) {
 var flow = regexp.MustCompile(`^-?\s*(?:if|elif|elsif|else|end\w*|for|empty|block|extends|load|with|include|csrf_token|comment|set|macro|import|from|call|unless|case|when|autoescape|spaceless|verbatim)\b`)
 
 func (s *scanner) markup() {
-	for s.more() {
+	for s.on() {
 		if found, shows := s.mark(); found {
 			if shows {
 				s.works()
@@ -339,6 +348,7 @@ func (s *scanner) markup() {
 			name := s.name()
 			s.past(">")
 			for i := len(s.open) - 1; i >= 0; i-- {
+				s.left--
 				if strings.EqualFold(s.open[i].Name, name) {
 					s.open = s.open[:i]
 					break

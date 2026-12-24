@@ -169,14 +169,15 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		own = true
 		e = t.add(&Entry{Type: "tool", Tool: &Tool{ID: "weft:" + rand.Text(), Kind: "other", Status: "in_progress"}})
 	}
-	e.Tool.Words, e.Tool.Weft = w.Words, w.Tool
+	e.Tool.Words, e.Tool.Weft = Plain(w.Words), w.Tool
 	if !ask {
 		m.entryChanged(t, e)
 		return nil
 	}
+	e.Tool.Diffs = nil // the words say it, and nothing stands in front of them
 	e.Tool.Choices = []Choice{{ID: "yes", Name: "Allow", Kind: "allow_once"}}
 	if w.Rule != "" {
-		e.Tool.Always = w.Always
+		e.Tool.Always = Plain(w.Always)
 		e.Tool.Choices = append(e.Tool.Choices, Choice{ID: alwaysID, Name: "Always allow", Kind: "allow_always"})
 	}
 	e.Tool.Choices = append(e.Tool.Choices, Choice{ID: "no", Name: "Reject", Kind: "reject_once"})
@@ -246,7 +247,7 @@ func (m *Manager) SetAccess(ctx context.Context, id, access string) error {
 	}
 	t.head.Access = access
 	for _, x := range m.helpers(t) { // none may do more than the one that started it
-		if rank(x.head.Access) > rank(access) && m.load(x) == nil {
+		if m.load(x) == nil && rank(x.head.Access) > rank(access) {
 			x.head.Access = access
 			m.headChanged(x)
 			m.save(x)

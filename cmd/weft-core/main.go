@@ -150,12 +150,17 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	var copying sync.WaitGroup
 	defer func() { stop(); copying.Wait(); _ = st.Close() }()
 	copying.Go(func() { backUp(ctx, st, file) })
-	ln, err := listen(port)
+	lines, err := listen(port)
 	if err != nil {
 		return err
 	}
+	hangUp := func() {
+		for _, ln := range lines {
+			_ = ln.Close()
+		}
+	}
 	// The name matters: see live.AppOrigin.
-	origin := "http://localhost:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	origin := "http://localhost:" + strconv.Itoa(lines[0].Addr().(*net.TCPAddr).Port)
 	say := json.NewEncoder(stdout)
 	program, err := os.Executable()
 	if err != nil {
@@ -164,18 +169,20 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	handler, err := live.New(live.Config{Program: program, Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, Mended: mended(m), UI: os.DirFS(uiDir),
 		AppChanged: func(app string) { _ = say.Encode(map[string]string{"app": app}) }})
 	if err != nil {
-		_ = ln.Close()
+		hangUp()
 		return err
 	}
 	defer handler.Close() // stops what runs
 	// ReadTimeout is for reading a request: an answer that still streams is not cut off by it.
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
-	done := make(chan error, 1)
+	done := make(chan error, len(lines))
 	if err := say.Encode(map[string]string{"url": origin + "/"}); err != nil {
-		_ = ln.Close()
+		hangUp()
 		return err
 	}
-	go func() { done <- srv.Serve(ln) }()
+	for _, ln := range lines {
+		go func() { done <- srv.Serve(ln) }()
+	}
 	select {
 	case err := <-done:
 		return err
@@ -190,11 +197,29 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 }
 
 // listen takes a port. The core before may have ended just now, and then the system needs a moment to let go of its port.
-func listen(port int) (net.Listener, error) {
+// It takes it for both addresses of this computer: "localhost" can mean either, and another program must not get what is
+// meant for weft.
+func listen(port int) ([]net.Listener, error) {
+	six, err := net.Listen("tcp6", "[::1]:0")
+	if err == nil {
+		_ = six.Close()
+	}
+	both := err == nil // not every computer has the second one
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-		if err == nil || port == 0 || time.Now().After(end) {
-			return ln, err
+		list := []net.Listener{ln}
+		if err == nil && both {
+			var six net.Listener
+			if six, err = net.Listen("tcp6", "[::1]:"+strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)); err != nil {
+				_ = ln.Close()
+			} else {
+				list = append(list, six)
+			}
+		}
+		if err == nil {
+			return list, nil
+		} else if time.Now().After(end) {
+			return nil, err
 		}
 	}
 }

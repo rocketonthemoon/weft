@@ -2,7 +2,6 @@ package runplan
 
 import (
 	"encoding/json"
-	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -16,7 +15,9 @@ var frameworks = [][2]string{{"next", "Next.js"}, {"nuxt", "Nuxt"}, {"astro", "A
 	{"vite", "Vite"}}
 
 // Kinds says in a few words what the parts of a project are made with, the part with the pages first.
-func Kinds(fsys fs.FS, p Plan) []string {
+func Kinds(folder string, p Plan) []string {
+	fsys, done := inside(folder)
+	defer done()
 	var pages, rest []string
 	d := detector{fsys: fsys}
 	for _, x := range p.Processes {

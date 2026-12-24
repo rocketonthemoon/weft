@@ -10,7 +10,13 @@ import (
 
 // Pages lists the routes that the files of a process show, such as /trips/[id]. Frameworks that keep their routes in
 // code give none: their pages are found through links.
-func Pages(fsys fs.FS, p Process) []string {
+func Pages(folder string, p Process) []string {
+	fsys, done := inside(folder)
+	defer done()
+	return pages(fsys, p)
+}
+
+func pages(fsys fs.FS, p Process) []string {
 	dir := p.Dir
 	if dir == "" {
 		dir = "."

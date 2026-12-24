@@ -24,6 +24,7 @@ export async function maps(scripts) {
 
 const kept = new Map(); // the maps of the last scripts: after a change a server often has no more than the newest
 const most = 60;
+const mostText = 60 << 20; // of one look; reading a map holds up weft
 
 /** Turns the places in scripts that a page told into places in the project's files. Nothing in nodes is trusted. */
 export async function unravel(nodes, scripts, ask) {
@@ -33,8 +34,9 @@ export async function unravel(nodes, scripts, ask) {
   const missing = [...known.values()].filter((s) => !kept.has(key(s)));
   if (missing.length) {
     const texts = await ask(missing);
+    let left = mostText;
     missing.forEach((s, i) => {
-      if (typeof texts?.[i] !== "string") return;
+      if (typeof texts?.[i] !== "string" || (left -= texts[i].length) < 0) return;
       try {
         const text = JSON.parse(texts[i]);
         // Some tools split a map into one for each file.

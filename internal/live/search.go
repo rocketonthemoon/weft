@@ -114,13 +114,13 @@ func readPlain(root *os.Root, name string) ([]byte, bool) {
 }
 
 // search looks through the project's own files.
-func search(ctx context.Context, folder string, root *os.Root, q query) (any, error) {
+func (s *Server) search(ctx context.Context, ss *session, root *os.Root, q query) (any, error) {
 	if err := q.ready(); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchTime)
 	defer cancel()
-	names := projectFiles(ctx, folder)
+	names := s.projectFiles(ctx, ss)
 	found := make([]foundFile, len(names))
 	next := make(chan int)
 	var work sync.WaitGroup
@@ -226,7 +226,7 @@ func (s *Server) searchRoutes() {
 		if q.Text == "" {
 			return nil, httpError{http.StatusBadRequest, "Type what to look for."}
 		}
-		return search(ctx, ss.project.Folder, root, q)
+		return s.search(ctx, ss, root, q)
 	})
 	inFolder(s, "/live/replace", func(ctx context.Context, ss *session, root *os.Root, in struct {
 		Query query  `json:"query"`

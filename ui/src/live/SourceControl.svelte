@@ -98,6 +98,10 @@
 <h2>Source Control</h2>
 {#if !s}<p>Reading the history…</p>
 {:else if s.has === "nogit"}<p>git is not installed, or weft can't find it. Install it to keep a history of your project.</p>
+{:else if s.has === "untrusted"}
+  <div class="pad"><p class="flat">Do you trust this project? Its git settings can start programs on your computer, so weft waits for you before it uses git here.</p>
+    <button class="go" disabled={!!git.doing} onclick={() => act(git.act("trust", "/trust"))}>Trust this project</button>
+    <p class="flat">Press Run on the canvas and weft trusts it too.</p></div>
 {:else if s.has === "no"}
   <div class="pad"><p class="flat">This project has no history yet. With one you can save steps, go back, and work on branches.</p>
     <button class="go" disabled={!!git.doing} onclick={() => act(git.act("start", "/start"))}>Start a history</button></div>

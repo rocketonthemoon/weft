@@ -68,13 +68,13 @@ func inProject[T any](s *Server, path string, fn func(context.Context, *session,
 }
 
 // source gives the index of the project's code. The list of files is read again after a few seconds.
-func (ss *session) source(ctx context.Context) *source.Index {
+func (s *Server) source(ctx context.Context, ss *session) *source.Index {
 	c := &ss.code
 	if c.index == nil {
 		c.index = &source.Index{Dir: ss.project.Folder, Files: func() ([]string, error) { return c.files, nil }}
 	}
 	if time.Since(c.read) > 3*time.Second {
-		c.files, c.read = slices.DeleteFunc(projectFiles(ctx, ss.project.Folder), made), time.Now()
+		c.files, c.read = slices.DeleteFunc(s.projectFiles(ctx, ss), made), time.Now()
 	}
 	return c.index
 }
@@ -95,7 +95,7 @@ func (s *Server) sourceRoutes() {
 		Ask   []int    `json:"ask"`
 		Codes []string `json:"codes"`
 	}) (any, error) {
-		tags, err := ss.source(ctx).Tags()
+		tags, err := s.source(ctx, ss).Tags()
 		if err != nil {
 			return nil, err
 		}
@@ -127,7 +127,7 @@ func (s *Server) sourceRoutes() {
 		Codes []string    `json:"codes"`
 		Want  source.Want `json:"want"`
 	}) (any, error) {
-		x := ss.source(ctx)
+		x := s.source(ctx, ss)
 		tags, err := x.Tags()
 		if err != nil {
 			return nil, err

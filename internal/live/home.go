@@ -57,7 +57,7 @@ func tellAbout(folder, user string) about {
 		return a
 	}
 	a.Branch = gitcli.BranchOf(folder)
-	a.Kinds = append(a.Kinds, runplan.Kinds(os.DirFS(folder), plan)...)
+	a.Kinds = append(a.Kinds, runplan.Kinds(folder, plan)...)
 	for _, p := range plan.Processes {
 		if p.Command != "" {
 			a.Commands = append(a.Commands, p.Command)

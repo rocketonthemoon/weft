@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 )
 
 const (
@@ -44,7 +45,7 @@ func revOf(b []byte) string {
 // within cleans the name of a file of the project. Git's own files are not for editing.
 func within(name string) (string, error) {
 	clean := path.Clean("/" + strings.ReplaceAll(name, "\\", "/"))[1:]
-	if clean == "" || !filepath.IsLocal(filepath.FromSlash(clean)) || strings.EqualFold(strings.Split(clean, "/")[0], ".git") {
+	if clean == "" || !filepath.IsLocal(filepath.FromSlash(clean)) || safe.InGit(clean) {
 		return "", httpError{http.StatusBadRequest, "weft can't open that."}
 	}
 	return clean, nil
@@ -131,7 +132,9 @@ func (s *Server) fileRoutes() {
 			}
 			out = append(out, entry{Name: e.Name(), Dir: isDir})
 		}
-		ignored(ctx, ss.project.Folder, dir, out)
+		if s.trusts(ss) {
+			ignored(ctx, ss.project.Folder, dir, out)
+		}
 		slices.SortFunc(out, func(a, b entry) int {
 			if a.Dir != b.Dir {
 				if a.Dir {
@@ -194,7 +197,7 @@ func ignored(ctx context.Context, folder, dir string, list []entry) {
 	for _, e := range list {
 		names.WriteString(path.Join(dir, e.Name) + "\x00")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin")
+	cmd := exec.CommandContext(ctx, "git", "-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin")
 	cmd.Dir, cmd.Stdin = folder, strings.NewReader(names.String())
 	out, _ := cmd.Output() // it fails when nothing is ignored
 	is := map[string]bool{}

@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -29,6 +30,28 @@ var (
 
 // busyWait is how long to wait for another program, such as a virus scanner, to let go of a file.
 const busyWait = time.Second
+
+// ErrGit is the answer when a write would go into git's own files. Their settings can name programs that git runs.
+var ErrGit = errors.New("that belongs to git, and weft leaves it alone")
+
+var shortGit = regexp.MustCompile(`^git~\d+$`)
+
+// InGit reports whether a path leads into a folder of git, in any way that a system reads such a name.
+func InGit(name string) bool {
+	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
+		part, _, _ = strings.Cut(part, ":") // Windows: a stream of it
+		part = strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Cf, r) { // a Mac does not see these
+				return -1
+			}
+			return unicode.ToLower(r)
+		}, part)
+		if part = strings.TrimRight(part, ". "); part == ".git" || shortGit.MatchString(part) {
+			return true
+		}
+	}
+	return false
+}
 
 // step is called between the parts of a write. Tests stop there.
 var step = func(string) {}
@@ -67,6 +90,9 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 	name, err := follow(root, name)
 	if err != nil {
 		return err
+	}
+	if InGit(name) {
+		return ErrGit
 	}
 	dir := filepath.Dir(name)
 	old, err := root.Stat(name)
@@ -170,6 +196,11 @@ func over(root *os.Root, name string, from io.Reader, was string) error {
 
 // Remove deletes a file that is still as the caller saw it, and the folders that are empty without it.
 func Remove(root *os.Root, name, was string) error {
+	if at, err := follow(root, filepath.Dir(name)); err != nil {
+		return err
+	} else if InGit(filepath.Join(at, filepath.Base(name))) {
+		return ErrGit
+	}
 	if now, err := Sum(root, name); err != nil {
 		return err
 	} else if now != was {
@@ -267,6 +298,8 @@ func Explain(err error) string {
 		return ""
 	case errors.Is(err, ErrChanged):
 		return "The file changed in the meantime, so weft left it alone."
+	case errors.Is(err, ErrGit):
+		return "That belongs to git, so weft left it alone."
 	case errors.Is(err, ErrNotFile):
 		return "That is not a normal file, so weft left it alone."
 	case Full(err):

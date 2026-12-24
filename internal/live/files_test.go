@@ -21,6 +21,7 @@ func TestFiles(t *testing.T) {
 	}
 	s, _ := server(t)
 	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	ask(t, s, "POST", "/live/git/trust"+q, struct{}{}, nil, http.StatusOK)
 	var list []entry
 	ask(t, s, "POST", "/live/tree"+q, map[string]string{}, &list, http.StatusOK)
 	if len(list) != 5 || list[0] != (entry{"out", true, true}) || list[1] != (entry{"web", true, false}) || list[2].Name != ".gitignore" {

@@ -3,6 +3,7 @@ package runplan
 
 import (
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -46,7 +47,13 @@ var runsScript = regexp.MustCompile(`^(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?
 
 // Explain fills in what a command stands for now: the script that a package manager would run, with the scripts
 // before and after it.
-func Explain(fsys fs.FS, p *Process) {
+func Explain(folder string, p *Process) {
+	fsys, done := inside(folder)
+	defer done()
+	explain(fsys, p)
+}
+
+func explain(fsys fs.FS, p *Process) {
 	p.Means = ""
 	m := runsScript.FindStringSubmatch(p.Command)
 	d := detector{fsys: fsys}
@@ -74,7 +81,9 @@ func Detect(dir string) (Plan, error) {
 	if _, err := os.ReadDir(dir); err != nil {
 		return Plan{}, err
 	}
-	d := detector{fsys: os.DirFS(dir)}
+	fsys, done := inside(dir)
+	defer done()
+	d := detector{fsys: fsys}
 	_ = fs.WalkDir(d.fsys, ".", func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			if e != nil && e.IsDir() {
@@ -94,6 +103,21 @@ func Detect(dir string) (Plan, error) {
 	return d.plan(), nil
 }
 
+// inside is the project's folder. A link that leads out of it, such as to a device or another computer, is refused.
+func inside(dir string) (fsys fs.FS, done func()) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nothing{}, func() {}
+	}
+	return root.FS(), func() { _ = root.Close() }
+}
+
+type nothing struct{}
+
+func (nothing) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+}
+
 type detector struct {
 	fsys    fs.FS
 	found   []Process
@@ -102,10 +126,15 @@ type detector struct {
 
 func (d *detector) read(p ...string) string {
 	name := path.Join(p...)
-	if i, err := fs.Stat(d.fsys, name); err != nil || i.Size() > 1<<20 {
+	if i, err := fs.Stat(d.fsys, name); err != nil || !i.Mode().IsRegular() || i.Size() > 1<<20 {
 		return ""
 	}
-	b, _ := fs.ReadFile(d.fsys, name)
+	f, err := d.fsys.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(f, 1<<20))
 	return string(b)
 }
 
@@ -143,6 +172,23 @@ type packageJSON struct {
 	Dependencies    map[string]string `json:"dependencies"`
 	DevDependencies map[string]string `json:"devDependencies"`
 	PackageManager  string            `json:"packageManager"`
+}
+
+// UnmarshalJSON takes the names exactly. Go would also take "Scripts", which package managers do not know, and weft
+// would show another command than the one that runs.
+func (p *packageJSON) UnmarshalJSON(b []byte) error {
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(b, &all); err != nil {
+		return err
+	}
+	for name, to := range map[string]any{"scripts": &p.Scripts, "dependencies": &p.Dependencies, "devDependencies": &p.DevDependencies, "packageManager": &p.PackageManager} {
+		if v, ok := all[name]; ok {
+			if err := json.Unmarshal(v, to); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 var frontends = []string{"next", "nuxt", "vite", "astro", "@sveltejs/kit", "@remix-run/dev", "@react-router/dev", "react-scripts",
@@ -190,7 +236,7 @@ func (d *detector) node(dir string) {
 		setup = tool + " install"
 	}
 	proc := Process{Name: name, Command: tool + " run " + script, Dir: dir, Setup: setup, FoundIn: path.Join(dir, "package.json"), Pages: pages}
-	Explain(d.fsys, &proc)
+	explain(d.fsys, &proc)
 	d.add(proc)
 }
 

@@ -5,8 +5,11 @@ package gitcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
+	"net/url"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -81,7 +84,7 @@ func (r *Repo) Env() []string { return append(slices.Clone(r.env), "LANGUAGE=en"
 
 // run runs git where nobody can answer a question.
 func (r *Repo) run(ctx context.Context, in io.Reader, args ...string) ([]byte, error) {
-	return r.program(ctx, "git", in, append([]string{"-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "color.ui=false"}, args...)...)
+	return r.program(ctx, "git", in, append([]string{"-c", "safe.bareRepository=explicit", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "color.ui=false"}, args...)...)
 }
 
 func (r *Repo) program(ctx context.Context, name string, in io.Reader, args ...string) ([]byte, error) {
@@ -363,6 +366,24 @@ func (r *Repo) Remote(ctx context.Context, branch string) (string, error) {
 		return "origin", nil
 	}
 	return list[0], nil
+}
+
+// Goes says where a push to a remote really goes, for the person, and names it so that a change of it is noticed. The
+// name of a remote says nothing: the settings can give it another address at any time.
+func (r *Repo) Goes(ctx context.Context, remote string) (where, id string) {
+	out, err := r.run(ctx, nil, "remote", "get-url", "--push", "--all", remote)
+	if err != nil {
+		return "", ""
+	}
+	sum := sha256.Sum256(out)
+	list := strings.Fields(string(out))
+	for i, a := range list {
+		if u, err := url.Parse(a); err == nil && u.User != nil && u.Host != "" { // it can hold a password
+			u.User = nil
+			list[i] = u.String()
+		}
+	}
+	return " (" + strings.Join(list, ", ") + ")", hex.EncodeToString(sum[:12])
 }
 
 // Switch checks out a branch. Changes that are not committed come along; git refuses if they would be lost.

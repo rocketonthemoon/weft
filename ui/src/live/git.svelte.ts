@@ -7,7 +7,7 @@ export interface Change extends File { plus: number; minus: number; binary?: boo
 export interface Branch { name: string; remote?: string; when: number; title: string; here?: boolean }
 export interface Commit { id: string; title: string; text?: string; who: string; when: number; there: boolean }
 export interface Status {
-  has: "yes" | "no" | "nogit"; branch: string; commit: string; upstream: string; gone?: boolean; ahead: number; behind: number; doing?: string;
+  has: "yes" | "no" | "nogit" | "untrusted"; branch: string; commit: string; upstream: string; gone?: boolean; ahead: number; behind: number; doing?: string;
   staged: File[]; changes: File[]; conflicts: File[]; more?: number; aside: { id: string; branch: string; when: number }[];
   prefix: string; doubtful: string[]; canAsk: boolean; remote: string; locked: boolean; thrown: number; marks: Record<string, number> | null; stamps: Record<string, string>;
 }

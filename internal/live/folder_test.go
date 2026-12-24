@@ -61,6 +61,7 @@ func TestGitTakesNothingUnseen(t *testing.T) {
 	file(t, filepath.Join(dir, "a.txt"), "not committed\n")
 
 	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	ask(t, s, "POST", "/live/git/trust"+q, struct{}{}, nil, http.StatusOK)
 	ask(t, s, "POST", "/live/git/switch"+q, map[string]any{"branch": map[string]string{"name": "other"}}, nil, 200)
 	if b, _ := os.ReadFile(filepath.Join(dir, ".env")); string(b) != "of the branch" {
 		t.Fatalf("%s", b)

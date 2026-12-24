@@ -158,8 +158,8 @@ func (s *Server) agentRoutes() {
 		}
 		return m.Review(ctx, in.Thread)
 	})
-	s.handle("GET /live/files", s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
-		return findFiles(r.Context(), m.Dir, r.URL.Query().Get("q")), nil
+	s.handle("GET /live/files", s.withSession(func(r *http.Request, ss *session) (any, error) {
+		return findFiles(s.projectFiles(r.Context(), ss), r.URL.Query().Get("q")), nil
 	}))
 	s.handle("GET /live/output", s.lastOutput)
 }
@@ -194,6 +194,10 @@ func threads[T any](s *Server, path string, fn func(context.Context, *agent.Mana
 // withThreads answers a request about the open project's threads. The window names the project it means, so that a
 // late click never reaches another one.
 func (s *Server) withThreads(fn func(*http.Request, *agent.Manager) (any, error)) func(*http.Request) (any, error) {
+	return s.withSession(func(r *http.Request, ss *session) (any, error) { return fn(r, ss.threads) })
+}
+
+func (s *Server) withSession(fn func(*http.Request, *session) (any, error)) func(*http.Request) (any, error) {
 	return func(r *http.Request) (any, error) {
 		s.mu.Lock()
 		ss := s.session
@@ -201,7 +205,7 @@ func (s *Server) withThreads(fn func(*http.Request, *agent.Manager) (any, error)
 		if ss == nil || strconv.FormatInt(ss.project.ID, 10) != r.URL.Query().Get("project") {
 			return nil, httpError{http.StatusConflict, "Another project is open now."}
 		}
-		return fn(r, ss.threads)
+		return fn(r, ss)
 	}
 }
 
@@ -243,14 +247,18 @@ func (s *Server) extra(ss *session, name, dir string, env []string, known func(o
 		line += " " + quote(a)
 	}
 	line = line[1:]
+	shown := line
+	if bin, err := term.Find(args[0], env); err == nil && runtime.GOOS == "windows" { // there a program in the project's folder would come first
+		line = quote(bin) + strings.TrimPrefix(line, quote(args[0]))
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.session != ss {
 		return agent.Refused("Another project is open now.")
 	}
 	p := &proc{Status: running, extra: true, Quiet: known != nil}
-	p.ID, p.Name, p.Command = "x"+strconv.FormatInt(time.Now().UnixNano(), 36), name, line
-	p.past = []byte("\x1b[1m$ " + line + "\x1b[0m\r\n")
+	p.ID, p.Name, p.Command = "x"+strconv.FormatInt(time.Now().UnixNano(), 36), name, shown
+	p.past = []byte("\x1b[1m$ " + shown + "\x1b[0m\r\n")
 	t, err := term.Start(line, dir, env, term.Events{
 		Output: func(b []byte) {
 			s.mu.Lock()
@@ -315,21 +323,34 @@ func (s *Server) lastOutput(r *http.Request) (any, error) {
 	return nil, httpError{http.StatusNotFound, "That does not run any more."}
 }
 
-// projectFiles lists the project's own files: not what git ignores, and no installed packages.
-func projectFiles(ctx context.Context, dir string) []string {
+// projectFiles lists the project's own files: not what git ignores, and no installed packages. git is only asked if the
+// person trusts the project, as it runs what the project's settings name.
+func (s *Server) projectFiles(ctx context.Context, ss *session) []string {
+	return listFiles(ctx, ss.project.Folder, s.trusts(ss))
+}
+
+// madeIn are the folders of what is made or installed. git would say so, but it is not asked yet.
+var madeIn = map[string]bool{"dist": true, "build": true, "out": true, "target": true, "vendor": true, "coverage": true, "venv": true, "__pycache__": true}
+
+func listFiles(ctx context.Context, dir string, withGit bool) []string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var all []string
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	cmd := exec.CommandContext(ctx, "git", "-c", "safe.bareRepository=explicit", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	cmd.Dir = dir
-	if out, err := cmd.Output(); err == nil {
+	var out []byte
+	err := error(errNoHistory)
+	if withGit {
+		out, err = cmd.Output()
+	}
+	if err == nil {
 		all = strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	} else {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || ctx.Err() != nil || len(all) > 50_000 {
 				return fs.SkipAll
 			}
-			if d.IsDir() && p != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
+			if d.IsDir() && p != dir && (strings.HasPrefix(d.Name(), ".") || !withGit && madeIn[d.Name()] || d.Name() == "node_modules") {
 				return fs.SkipDir
 			}
 			if rel, err := filepath.Rel(dir, p); err == nil && d.Type().IsRegular() {
@@ -342,8 +363,7 @@ func projectFiles(ctx context.Context, dir string) []string {
 }
 
 // findFiles looks for files of the project by parts of their path, the shortest first.
-func findFiles(ctx context.Context, dir, q string) []string {
-	all := projectFiles(ctx, dir)
+func findFiles(all []string, q string) []string {
 	words := strings.Fields(strings.ToLower(q))
 	all = slices.DeleteFunc(all, func(f string) bool {
 		f2 := strings.ToLower(f)

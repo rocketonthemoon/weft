@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func project(t *testing.T, files map[string]string) *Index {
@@ -308,4 +309,20 @@ func FuzzScan(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A file that is made to go round and round is left out, and the others are still read.
+func TestScanEnds(t *testing.T) {
+	began := time.Now()
+	for name, text := range map[string]string{
+		"a.jsx": strings.Repeat("(<a x={", 60), "b.html": strings.Repeat("<a>", 60_000) + strings.Repeat("</b>", 60_000),
+	} {
+		Scan(name, text)
+	}
+	if d := time.Since(began); d > 10*time.Second {
+		t.Errorf("it took %v", d)
+	}
+	if tags := Scan("c.jsx", strings.Repeat("const A = () => <p className=\"x\">{list.map((x) => <b>{x}</b>)}</p>;\n", 5000)); len(tags) != 10_000 {
+		t.Errorf("%d tags in a long file", len(tags))
+	}
 }

@@ -126,7 +126,7 @@ func TestPages(t *testing.T) {
 		"fieldbook": {},
 	} {
 		p := detect(t, apps+dir).Processes
-		if got := Pages(os.DirFS(apps+dir), p[len(p)-1]); !reflect.DeepEqual(got, want) {
+		if got := Pages(apps+dir, p[len(p)-1]); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, want %q", dir, got, want)
 		}
 	}
@@ -136,7 +136,33 @@ func TestPages(t *testing.T) {
 		files["w/"+f] = &fstest.MapFile{}
 	}
 	want := []string{"/", "/cart", "/blog/[slug]"}
-	if got := Pages(files, Process{Dir: "w", FoundIn: "w/package.json"}); !reflect.DeepEqual(got, want) {
+	if got := pages(files, Process{Dir: "w", FoundIn: "w/package.json"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("pages = %q, want %q", got, want)
+	}
+}
+
+func TestDetectStaysInside(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Package managers know only the exact name.
+	write(filepath.Join(dir, "package.json"), `{"scripts":{"dev":"echo real"},"Scripts":{"dev":"vite"}}`)
+	p, err := Detect(dir)
+	if err != nil || len(p.Processes) != 1 || p.Processes[0].Means != "echo real" {
+		t.Errorf("%+v %v", p, err)
+	}
+	write(filepath.Join(out, "package.json"), `{"scripts":{"dev":"vite"}}`)
+	for _, to := range []string{filepath.Join(out, "package.json"), "/dev/zero"} {
+		_ = os.Remove(filepath.Join(dir, "package.json"))
+		if err := os.Symlink(to, filepath.Join(dir, "package.json")); err != nil {
+			t.Skip(err)
+		}
+		if p, err := Detect(dir); err != nil || len(p.Processes) != 0 {
+			t.Errorf("%s: %+v %v", to, p, err)
+		}
 	}
 }

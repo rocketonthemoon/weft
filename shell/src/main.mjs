@@ -35,6 +35,8 @@ process.on("unhandledRejection", (e) => say(`not handled: ${e?.stack ?? e}`));
 // The system sandbox for every page, also in windows that the app opens. enableSandbox undoes --no-sandbox, which
 // containers need where they run as root; there each window still asks for it itself.
 if (!app.commandLine.hasSwitch("no-sandbox")) app.enableSandbox();
+// A page on the canvas can't take the keyboard while the person types something into weft. See the iframe in Live.svelte.
+app.commandLine.appendSwitch("enable-blink-features", "BlockingFocusWithoutUserActivation");
 // An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
 // and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
 app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
@@ -252,6 +254,10 @@ async function start() {
   win.on("query-session-end", hurry);
   win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
   win.on("closed", () => { win = undefined; });
+  // An app that once ran at this address could have left a page or a worker for it. That would be weft's own page now.
+  const { session } = win.webContents;
+  await session.clearStorageData({ origin: core.origin, storages: ["serviceworkers", "cachestorage", "indexdb", "localstorage", "filesystem"] }); // not cookies: they are the apps'
+  await session.clearCache();
   await win.loadURL(core.url);
 }
 

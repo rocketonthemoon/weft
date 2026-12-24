@@ -105,7 +105,16 @@ func (r *Registry) get(ctx context.Context, from string, limit int64) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	res, err := r.Client.Do(req)
+	client := *r.Client
+	client.CheckRedirect = func(to *http.Request, via []*http.Request) error {
+		if to.URL.Scheme != "https" && via[0].URL.Scheme == "https" {
+			return errors.New("it leads to an address that is not safe")
+		} else if len(via) >= 10 {
+			return errors.New("it leads from one address to the next")
+		}
+		return nil
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		var u *url.Error
 		if errors.As(err, &u) {
@@ -154,6 +163,15 @@ func (a listed) way() (b *binary, c Config) {
 	return nil, c
 }
 
+// settings is an environment as one would write it before a command.
+func settings(env map[string]string) []string {
+	out := []string{}
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		out = append(out, k+"="+env[k])
+	}
+	return out
+}
+
 // Offers lists the agents that can be added.
 func (r *Registry) Offers(ctx context.Context) ([]Offer, error) {
 	list, err := r.load(ctx)
@@ -164,7 +182,7 @@ func (r *Registry) Offers(ctx context.Context) ([]Offer, error) {
 	for _, a := range list {
 		b, c := a.way()
 		o := Offer{ID: a.ID, Name: a.Name, Version: a.Version, About: a.Description, Website: a.Website, License: a.License,
-			Runs: strings.Join(append([]string{c.Command}, c.Args...), " "), Checked: true}
+			Runs: strings.Join(append(append(settings(c.Env), c.Command), c.Args...), " "), Checked: true}
 		if o.Website == "" {
 			o.Website = a.Repository
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/tools"
@@ -23,6 +24,9 @@ func (s *Server) terminalTools() {
 			if in.Stop == (strings.TrimSpace(in.Text) != "") {
 				return words{}, tools.Mistake("Give a text, or stop.")
 			}
+			if strings.ContainsFunc(in.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+				return words{}, tools.Mistake("A text can't hold control characters. For Ctrl+C there is stop.")
+			}
 			if in.Stop && in.ID == "" {
 				return words{}, tools.Mistake("Which terminal should stop? Give its id.")
 			}
@@ -40,7 +44,7 @@ func (s *Server) terminalTools() {
 			w := words{text: "Type in " + its + ":\n" + in.Text}
 			if in.ID == "" { // in one that is open the same text can be an answer to anything
 				w.text = "Run in a terminal:\n" + in.Text
-				w.rule, w.always = in.Text, oneLine(in.Text)
+				w.rule, w.always = in.Text, begins(in.Text)
 			}
 			return w, nil
 		},
@@ -171,7 +175,7 @@ func (s *Server) windowTools() {
 			if in.Element == "" || strings.TrimSpace(in.Text) == "" {
 				return words{}, tools.Mistake("A new comment needs an element and a text.")
 			}
-			return words{text: "Comment: " + oneLine(in.Text)}, nil
+			return words{text: "Comment: " + begins(in.Text)}, nil
 		},
 		func(ctx context.Context, u use, in remark) (tools.Result, error) {
 			return window("comment")(ctx, u, in)
@@ -186,7 +190,7 @@ func (s *Server) windowTools() {
 			if in.As == "video" && len(in.Pages) != 1 {
 				return words{}, tools.Mistake("A video shows one page.")
 			}
-			return words{text: "Export " + oneLine(strings.Join(in.Pages, ", ")) + " as " + in.As}, nil
+			return words{text: "Export " + begins(strings.Join(in.Pages, ", ")) + " as " + in.As}, nil
 		},
 		func(ctx context.Context, u use, in export) (tools.Result, error) { return window("export")(ctx, u, in) })
 }

@@ -38,7 +38,7 @@ export function originOf(url) {
 export const mayOpen = (url) => url === "" || url === "about:blank" || /^(https?|blob):/i.test(url);
 
 // What a browser tab gets without a question, and what it has to ask for. Anything else is refused.
-const FREE = new Set(["fullscreen", "pointerLock", "keyboardLock", "clipboard-sanitized-write", "background-sync"]);
+const FREE = new Set(["fullscreen", "pointerLock", "clipboard-sanitized-write", "background-sync"]);
 const ASK = {
   media: "use the camera or microphone",
   geolocation: "know your location",
@@ -67,8 +67,9 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   const { session } = wc;
 
   session.webRequest.onBeforeSendHeaders({ urls: [`${core.origin}/*`, `${core.origin.replace("http", "ws")}/*`] }, (d, done) => {
+    // Cookies hold for every port of this computer. weft has none, and too many from an app would shut the person out.
     const headers = { ...d.requestHeaders };
-    for (const k of Object.keys(headers)) if (k.toLowerCase() === "x-weft-secret") delete headers[k];
+    for (const k of Object.keys(headers)) if (["x-weft-secret", "cookie"].includes(k.toLowerCase())) delete headers[k];
     // Only weft's own page carries the secret: the window itself, never a page inside it or another window.
     const own = d.webContentsId === wc.id && (d.resourceType === "mainFrame" || (d.frame && d.frame === wc.mainFrame));
     if (own) headers["X-Weft-Secret"] = core.secret;
@@ -122,9 +123,14 @@ export function guardWindows(contents, stops = () => false) {
         action: "allow",
         overrideBrowserWindowOptions: {
           autoHideMenuBar: true,
+          // The page can ask for these, and could then look like a dialog of weft or of the system.
+          frame: true, titleBarStyle: "default", transparent: false, alwaysOnTop: false, kiosk: false, fullscreen: false, skipTaskbar: false, opacity: 1,
           webPreferences: { preload: undefined, nodeIntegrationInSubFrames: false, nodeIntegration: false, contextIsolation: true, sandbox: true },
         },
       }
     : { action: "deny" });
   contents.on("will-attach-webview", (e) => e.preventDefault());
+  // Without an answer Electron would take the first one by itself.
+  contents.on("select-client-certificate", (e, _url, _list, answer) => { e.preventDefault(); answer(); });
+  contents.on("select-bluetooth-device", (e, _list, answer) => { e.preventDefault(); answer(""); });
 }

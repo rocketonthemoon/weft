@@ -114,10 +114,15 @@ func BrowserEnv() []string {
 func Shell(dir string, ev Events) (t *Term, name string, err error) {
 	command := ""
 	if runtime.GOOS == "windows" {
-		name, command = "powershell", "powershell.exe -NoLogo"
-		if _, err := exec.LookPath("pwsh.exe"); err == nil {
-			name, command = "pwsh", "pwsh.exe -NoLogo"
+		// With its whole path: cmd.exe looks in the project's folder first.
+		bin, err := exec.LookPath("pwsh.exe")
+		if name = "pwsh"; err != nil {
+			name = "powershell"
+			if bin, err = exec.LookPath("powershell.exe"); err != nil {
+				return nil, name, err
+			}
 		}
+		command = `"` + bin + `" -NoLogo`
 	} else {
 		sh := ""
 		for _, p := range []string{os.Getenv("SHELL"), "/bin/zsh", "/bin/bash", "/bin/sh"} {

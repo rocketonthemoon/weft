@@ -60,7 +60,7 @@ func (s *Server) imageRoutes() {
 			Rev  string `json:"rev"` // changes when the file does
 		}
 		out := []picture{}
-		for _, name := range projectFiles(ctx, ss.project.Folder) {
+		for _, name := range s.projectFiles(ctx, ss) {
 			if pictureKind(name) == "" || len(out) >= maxImages {
 				continue
 			}

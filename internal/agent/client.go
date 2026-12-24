@@ -18,6 +18,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/term"
 )
 
@@ -94,14 +95,21 @@ func (c *client) ReadTextFile(_ context.Context, r acp.ReadTextFileRequest) (acp
 	return acp.ReadTextFileResponse{Content: text}, nil
 }
 
+// notNow is the answer to an agent that goes on after its turn, or after the person stopped it. Nobody would see it.
+var notNow = acp.NewInvalidRequest(map[string]string{"error": "there is no request to work on, or the person stopped it"})
+
 func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
 	var none acp.WriteTextFileResponse
 	rel, ok := c.m.inside(r.Path)
-	if !ok || strings.EqualFold(strings.Split(filepath.ToSlash(rel), "/")[0], ".git") {
+	if !ok || safe.InGit(rel) {
 		return none, outside(r.Path)
 	}
 	rel = filepath.ToSlash(rel)
 	c.m.mu.Lock()
+	if !c.t.inTurn || c.t.stopping {
+		c.m.mu.Unlock()
+		return none, notNow
+	}
 	c.m.touch(c.t, false, rel)
 	name := c.t.head.Agent
 	c.m.mu.Unlock()
@@ -121,11 +129,15 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		return no, nil
 	}
 	e := t.tool(string(r.ToolCall.ToolCallId))
+	if t.asked[e.ID] != nil { // the answer to one question must not count for another
+		m.mu.Unlock()
+		return no, nil
+	}
 	m.patch(t, e, r.ToolCall)
 	rule, words := ruleFor(e.Tool, r.ToolCall)
 	once, never, plainOnes := standard(r.Options)
 	// A tool of weft asks by itself, if it has to.
-	if plainOnes && (t.head.Access == Full || e.Tool.weft != "" || rule != "" && m.allowed(rule)) {
+	if plainOnes && (t.head.Access == Full || e.Tool.weft != "" && !runs(r.ToolCall) || rule != "" && m.allowed(rule)) {
 		m.entryChanged(t, e)
 		m.mu.Unlock()
 		return selected(once), nil
@@ -133,7 +145,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	if plainOnes {
 		e.Tool.Choices = []Choice{{ID: once, Name: "Allow", Kind: "allow_once"}}
 		if rule != "" {
-			e.Tool.Always = words
+			e.Tool.Always = Plain(words)
 			e.Tool.Choices = append(e.Tool.Choices, Choice{ID: alwaysID, Name: "Always allow", Kind: "allow_always"})
 		}
 		e.Tool.Choices = append(e.Tool.Choices, Choice{ID: never, Name: "Reject", Kind: "reject_once"})
@@ -211,13 +223,30 @@ func standard(list []acp.PermissionOption) (once, never string, ok bool) {
 	return once, never, once != "" && never != ""
 }
 
+// runs reports whether a tool call holds a command. None of weft's own tools takes one by such a name.
+func runs(u acp.ToolCallUpdate) bool {
+	raw, _ := u.RawInput.Value()
+	var in map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &in)
+	for _, k := range []string{"command", "cmd", "script"} {
+		if in[k] != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Rule is something that agents may always do in this project.
 type Rule struct {
 	Kind    string   `json:"kind"`
 	Command string   `json:"command,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
 	Files   []string `json:"files,omitempty"`
+	More    string   `json:"more,omitempty"` // what else was asked for, such as an environment
 }
+
+// These say nothing about what a command does, and differ each time.
+var idle = []string{"command", "args", "cwd", "workdir", "description", "reason", "justification", "timeout", "timeout_ms", "call_id", "turn_id", "id", "title", "parsed_cmd"}
 
 // ruleFor is what "always" covers: this very command, or changes to these files. "" if the agent does not say exactly
 // what it wants to do. Its title is not enough: it can be shortened, so that two commands look the same.
@@ -253,6 +282,16 @@ func ruleFor(x *Tool, u acp.ToolCallUpdate) (rule, words string) {
 			return "", ""
 		}
 		r.Command, r.Dir = line, in.Cwd+in.Workdir
+		var all map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &all)
+		for _, k := range idle {
+			delete(all, k)
+		}
+		if len(all) > 0 {
+			b, _ := json.Marshal(all)
+			r.More = string(b)
+			words += " with " + r.More
+		}
 	case "edit":
 		for _, f := range x.Files {
 			r.Files = append(r.Files, f.Path)
@@ -366,6 +405,10 @@ func (c *client) CreateTerminal(_ context.Context, r acp.CreateTerminalRequest) 
 		x.limit = int(*r.OutputByteLimit)
 	}
 	c.m.mu.Lock()
+	if !c.t.inTurn || c.t.stopping {
+		c.m.mu.Unlock()
+		return none, notNow
+	}
 	c.m.next++
 	id := "t" + strconv.Itoa(c.m.next)
 	c.m.mu.Unlock()

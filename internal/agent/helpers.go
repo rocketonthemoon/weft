@@ -103,6 +103,11 @@ func (h *Hand) Say(id, text string) error {
 	if err == nil {
 		err = h.room(t)
 	}
+	if err == nil && rank(t.head.Access) > rank(h.t.head.Access) { // it never does more than the one that sends it
+		t.head.Access = h.t.head.Access
+		h.m.headChanged(t)
+		h.m.save(t)
+	}
 	h.m.mu.Unlock()
 	if err != nil {
 		return err

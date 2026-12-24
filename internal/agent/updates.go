@@ -121,8 +121,14 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 // patch puts what the agent said about a tool call into its entry.
 func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
 	x := e.Tool
+	if len(x.Choices) > 0 { // what the person reads stays until they answered
+		was := *x
+		defer func() {
+			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
+		}()
+	}
 	if v, ok := u.Title.Value(); ok {
-		x.Title = v
+		x.Title = Plain(v)
 	}
 	if v, ok := u.Kind.Value(); ok {
 		x.Kind = string(v)

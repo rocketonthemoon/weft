@@ -195,17 +195,18 @@ func (s *Server) gitTools() {
 					return w, err
 				}
 				to := remote + "/" + r.There(ctx, st)
+				where, id := r.Goes(ctx, remote)
 				if st.Upstream == to && !st.Gone {
 					if st.Ahead == 0 {
 						return w, tools.Mistake("There is nothing to push.")
 					}
-					w.text = "Push " + count(st.Ahead, "commit") + " to " + to + ":" + titles(ctx, r, to)
+					w.text = "Push " + count(st.Ahead, "commit") + " to " + to + where + ":" + titles(ctx, r, to)
 				} else if list := titles(ctx, r, ""); list != "" {
-					w.text = "Push the new branch " + st.Branch + " to " + to + ":" + list
+					w.text = "Push the new branch " + st.Branch + " to " + to + where + ":" + list
 				} else {
-					w.text = "Push the new branch " + st.Branch + " to " + to + ". It has no new commits."
+					w.text = "Push the new branch " + st.Branch + " to " + to + where + ". It has no new commits."
 				}
-				w.rule, w.always = "push "+to, "Push to "+to
+				w.rule, w.always = "push "+to+" "+id, "Push to "+to+where
 			case "discard":
 				files, err := changed(st, inRepo(u.ss, r, in.Files))
 				if err != nil {

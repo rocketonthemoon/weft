@@ -35,6 +35,7 @@ type session struct {
 	project  store.Project
 	plan     runplan.Plan
 	approved bool
+	trusted  bool // git may run here; guarded by Server.mu
 	routes   []string
 	procs    []*proc
 	threads  *agent.Manager
@@ -163,6 +164,11 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	trusted, _, err := s.cfg.Store.Setting(r.Context(), trustKey(project.ID))
+	if err != nil {
+		return nil, err
+	}
+	ss.trusted = saved != "" || trusted != ""
 	var approved runplan.Plan
 	if saved != "" && json.Unmarshal([]byte(saved), &approved) == nil && len(approved.Processes) > 0 {
 		now := refresh(project.Folder, approved, ss.plan)
@@ -191,7 +197,7 @@ func refresh(folder string, approved, found runplan.Plan) runplan.Plan {
 	now := runplan.Plan{Processes: append([]runplan.Process(nil), approved.Processes...)}
 	for i := range now.Processes {
 		p := &now.Processes[i]
-		runplan.Explain(os.DirFS(folder), p)
+		runplan.Explain(folder, p)
 		p.Setup = ""
 		for _, f := range found.Processes {
 			if f.Dir == p.Dir && f.FoundIn == p.FoundIn && f.FoundIn != "" {
@@ -236,7 +242,7 @@ func (s *Server) run(r *http.Request) (any, error) {
 			return nil, httpError{http.StatusBadRequest, "A command has to fit on one line."}
 		}
 		seen := p.Means
-		runplan.Explain(os.DirFS(ss.project.Folder), p)
+		runplan.Explain(ss.project.Folder, p)
 		if seen != "" && p.Means != seen {
 			return nil, httpError{http.StatusConflict, "The project's scripts changed while you were looking. Open the project again to see what would run."}
 		}
@@ -251,7 +257,7 @@ func (s *Server) run(r *http.Request) (any, error) {
 	}
 	s.stopAll(ss, false)
 	s.mu.Lock()
-	ss.plan, ss.approved = plan, true
+	ss.plan, ss.approved, ss.trusted = plan, true, true
 	s.mu.Unlock()
 	s.setApp("") // what is on the canvas came from the commands of before
 	s.startAll(ss)
@@ -364,7 +370,7 @@ func (s *Server) startAll(ss *session) {
 	for _, p := range ss.plan.Processes {
 		ss.procs = append(ss.procs, &proc{Process: p})
 		if p.Pages {
-			ss.routes = append(ss.routes, runplan.Pages(os.DirFS(ss.project.Folder), p)...)
+			ss.routes = append(ss.routes, runplan.Pages(ss.project.Folder, p)...)
 		}
 	}
 	list := slices.Clone(ss.procs)

@@ -43,7 +43,16 @@ jobs:
         with:
           node-version: "22"
 
+      # What others wrote runs here, such as the install scripts of packages. So no key is in its environment.
+      - name: Install and build
+        run: |
+          npm ci
+          npm run build
+          cd shell
+          npm ci
+
       - name: Make the installer
+        working-directory: shell
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -55,10 +64,6 @@ jobs:
         run: |
           # Signed when the keys are there (shell/README.md lists them). A secret that is not there arrives as an empty text.
           for k in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do [ -n "${!k}" ] || unset "$k"; done
-          npm ci
-          npm run build
-          cd shell
-          npm ci
           npm run dist
 
       - name: Keep the installer

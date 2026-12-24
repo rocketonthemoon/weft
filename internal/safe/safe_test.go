@@ -215,3 +215,32 @@ func TestLinks(t *testing.T) {
 	}
 	is(t, dir, "g2", "x") // still one file with two names
 }
+
+func TestGitIsLeftAlone(t *testing.T) {
+	for name, want := range map[string]bool{
+		".git/config": true, "a/.GIT/x": true, `a\.git\x`: true, ".git./x": true, ".git /x": true, "GIT~1/x": true, ".git::$INDEX_ALLOCATION/x": true, ".g\u200cit/x": true, ".git": true,
+		".gitignore": false, ".github/x": false, "a.git/x": false, "git/x": false, "git~x/a": false,
+	} {
+		if InGit(name) != want {
+			t.Errorf("%q", name)
+		}
+	}
+	dir, root := room(t)
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, ".git/config", "old")
+	names := []string{".git/config"}
+	if os.Symlink(".git", filepath.Join(dir, "link")) == nil {
+		names = append(names, "link/config")
+	}
+	for _, name := range names {
+		if err := Write(root, name, strings.NewReader("new"), sum(t, root, name), 0o600); !errors.Is(err, ErrGit) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := Remove(root, name, sum(t, root, name)); !errors.Is(err, ErrGit) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	is(t, dir, ".git/config", "old")
+}

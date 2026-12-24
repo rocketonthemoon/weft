@@ -73,11 +73,37 @@ func lockSoon(ctx context.Context, mu *sync.Mutex, wait time.Duration) bool {
 
 var errNoHistory = httpError{http.StatusConflict, "This project has no git history."}
 
+var errNoTrust = httpError{http.StatusConflict, "weft does not use git here yet, as the person has not said that they trust this project. They do that in Source Control, or with Run."}
+
+func trustKey(project int64) string { return "trust:" + strconv.FormatInt(project, 10) }
+
+// trusts says whether the person trusts the project. A repository's own settings can name programs, and git runs them
+// even when it only looks. So weft does not start git before.
+func (s *Server) trusts(ss *session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ss.trusted
+}
+
+// trust is the person's click for a project whose commands they did not run yet.
+func (s *Server) trust(ctx context.Context, ss *session) error {
+	if err := s.cfg.Store.SetSetting(ctx, trustKey(ss.project.ID), "yes"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	ss.trusted = true
+	s.mu.Unlock()
+	return nil
+}
+
 // openGit opens the project's repository. done is never nil: for a change the repository is held until it is called.
 func (s *Server) openGit(ctx context.Context, ss *session, change bool) (r *gitcli.Repo, done func(), err error) {
 	done = func() {}
 	if err := ss.book.Here(); err != nil {
 		return nil, done, err
+	}
+	if !s.trusts(ss) {
+		return nil, done, errNoTrust
 	}
 	if change {
 		if !lockSoon(ctx, &ss.git.mu, gitWait) {
@@ -110,9 +136,12 @@ func inGit[T any](s *Server, path string, change bool, fn func(context.Context, 
 			return nil, httpError{http.StatusConflict, "Another project is open now."}
 		}
 		ctx := r.Context()
+		if path == "/trust" {
+			return struct{}{}, s.trust(ctx, ss)
+		}
 		repo, done, err := s.openGit(ctx, ss, change)
 		defer done()
-		if err != nil && (!errors.Is(err, errNoHistory) || path != "" && path != "/start") {
+		if err != nil && (!errors.Is(err, errNoHistory) || path != "" && path != "/start") && (!errors.Is(err, errNoTrust) || path != "") {
 			return nil, err
 		}
 		if change {
@@ -133,6 +162,8 @@ func (s *Server) gitRoutes() {
 			st.Has = "no"
 			if _, err := term.Find("git", term.Env()); err != nil {
 				st.Has = "nogit"
+			} else if !s.trusts(ss) {
+				st.Has = "untrusted"
 			}
 			st.Staged, st.Changes, st.Conflicts, st.Aside = []gitcli.File{}, []gitcli.File{}, []gitcli.File{}, []gitcli.Aside{}
 			return st, nil
@@ -166,6 +197,7 @@ func (s *Server) gitRoutes() {
 		}
 		return st, nil
 	})
+	inGit(s, "/trust", false, func(context.Context, *session, *gitcli.Repo, none) (any, error) { return none{}, nil })
 	inGit(s, "/start", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
 		if r != nil {
 			return none{}, nil
@@ -692,7 +724,7 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 	routes := []string{}
 	for _, p := range now.Processes {
 		if p.Pages {
-			routes = append(routes, runplan.Pages(os.DirFS(ss.project.Folder), p)...)
+			routes = append(routes, runplan.Pages(ss.project.Folder, p)...)
 		}
 	}
 	s.mu.Lock()

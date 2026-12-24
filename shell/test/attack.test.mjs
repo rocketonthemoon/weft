@@ -1,0 +1,120 @@
+// What a page that means harm can try. Each of these worked once.
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { ownAgent, shut } from "./panes.mjs";
+
+const { _electron } = createRequire(import.meta.url)("playwright-core");
+const shellDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-attack-"));
+const state = path.join(tmp, "state");
+let page = "";
+let server;
+let app;
+let weft;
+let win;
+
+const start = async (env = {}) => {
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: state, ...env } });
+  win = await weft.firstWindow();
+  win.setDefaultTimeout(8000);
+};
+const until = async (is, what) => {
+  for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await is()) return;
+  assert.fail(`waited in vain: ${what}`);
+};
+/** Shows the page, and gives the frame it is in. */
+const show = async (html) => {
+  page = html;
+  await win.locator("form input").first().fill(app);
+  await win.keyboard.press("Enter");
+  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  await frame.waitForLoadState();
+  return frame;
+};
+const says = (frame, title) => until(async () => (await frame.title()) === title, title);
+
+before(async () => {
+  server = createServer((q, r) => {
+    if (q.url === "/worker.js") return r.setHeader("content-type", "text/javascript").end(`oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim());
+      onfetch = (e) => { if (e.request.mode === "navigate") e.respondWith(new Response("<title>not weft</title>", { headers: { "content-type": "text/html" } })); };`);
+    r.setHeader("content-type", "text/html");
+    r.end(page);
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  app = `http://localhost:${server.address().port}`;
+  await start();
+});
+after(async () => {
+  await shut(weft, state);
+  server.closeAllConnections();
+  server.close();
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("a page can't take what the person types into weft", async () => {
+  // Not frame.evaluate before the keys: for the browser that is a click of the person.
+  const frame = await show(`<title>x</title><input id="trap"><script>addEventListener("load", () => setInterval(() => document.querySelector("#trap").focus(), 20));</script>`);
+  await win.getByRole("button", { name: "Settings" }).first().click();
+  await win.getByRole("button", { name: "Add an agent" }).first().click();
+  await ownAgent(win);
+  const field = win.getByLabel("Command");
+  await field.click();
+  await win.keyboard.type("MYSECRET", { delay: 40 });
+  assert.equal(await frame.evaluate(() => document.querySelector("#trap").value), "");
+  assert.equal(await field.inputValue(), "MYSECRET");
+});
+
+test("a window that a page opens looks like a window", async () => {
+  await weft.evaluate(({ app: a }) => { globalThis.made = []; a.on("browser-window-created", (_, w) => globalThis.made.push(w)); });
+  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  await frame.evaluate(() => { open("about:blank", "", "frame=no,alwaysOnTop=yes,transparent=yes,kiosk=yes,skipTaskbar=yes,width=300,height=200"); });
+  await until(() => weft.evaluate(() => globalThis.made.length === 1), "the window");
+  const is = await weft.evaluate(() => {
+    const [w] = globalThis.made;
+    const outer = w.getBounds(), inner = w.getContentBounds();
+    const now = { top: w.isAlwaysOnTop(), kiosk: w.isKiosk(), framed: outer.height > inner.height };
+    w.destroy();
+    return now;
+  });
+  assert.equal(is.top || is.kiosk, false);
+  if (process.platform !== "linux") assert.ok(is.framed); // without a window manager there is no frame to measure
+});
+
+test("an app that sets a lot of cookies does not shut the person out", async () => {
+  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  const n = await frame.evaluate(() => {
+    for (let i = 0; i < 100; i++) document.cookie = `c${i}=${"x".repeat(3500)}; max-age=99999; path=/`;
+    return document.cookie.length;
+  });
+  assert.ok(n > 100_000);
+  assert.equal(await win.evaluate(async () => (await fetch("/live/state")).status), 200);
+});
+
+// The same code runs on Windows; only the small program in between is a script of a shell.
+test("what an app left at an address never becomes weft's own page", { skip: process.platform === "win32" && "needs a shell script" }, async () => {
+  await win.evaluate(async () => { await fetch("/live/state"); });
+  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  await weft.evaluate(({ session }) => session.defaultSession.clearStorageData({ storages: ["cookies"] })); // the app's own server does not take so many
+  await frame.evaluate(() => navigator.serviceWorker.register("/worker.js").then(() => navigator.serviceWorker.ready));
+  await frame.evaluate(() => location.reload()).catch(() => {});
+  await says(await (await win.locator("iframe").first().elementHandle()).contentFrame(), "not weft"); // it works
+  await shut(weft, state);
+  server.closeAllConnections();
+  const { port } = server.address();
+  await new Promise((ok) => server.close(ok));
+  const real = path.join(shellDir, "bin", "weft-core");
+  assert.ok(existsSync(real));
+  const between = path.join(tmp, "core");
+  writeFileSync(between, `#!/bin/sh\nexec "${real}" "$@" -port ${port}\n`);
+  chmodSync(between, 0o755);
+  await start({ WEFT_CORE_BIN: between });
+  await win.waitForSelector("footer");
+  assert.equal(new URL(win.url()).port, String(port));
+  assert.equal(await win.title(), "weft");
+});

@@ -116,7 +116,7 @@ func (s *Server) webTools() {
 		},
 		func(ctx context.Context, u use, in looking) (tools.Result, error) {
 			if in.Search != "" {
-				text, err := s.askWeb(ctx, "web_search_exa", map[string]any{"query": in.Search, "objective": in.Search, "numResults": 6})
+				text, err := s.askWeb(ctx, "web_search_exa", map[string]any{"query": in.Search, "objective": in.Search, "numResults": mostOfOne})
 				if err != nil {
 					return tools.Result{}, err
 				}
@@ -133,9 +133,12 @@ func (s *Server) webTools() {
 	h.Outside = true
 }
 
-var resultLine = regexp.MustCompile(`(?m)^URL: (https?://\S+)$`)
+var resultLine = regexp.MustCompile(`(?m)^(?:Title: .*\n)?URL: (https?://\S+)$`)
 
-const mostFound = 500
+const (
+	mostFound = 500
+	mostOfOne = 6 // as many as a search asks for; the text of a page can hold lines that look the same
+)
 
 // find remembers which addresses the searches of a thread gave.
 func (s *Server) find(thread, text string) {
@@ -145,7 +148,7 @@ func (s *Server) find(thread, text string) {
 		s.webFound = map[string][]string{}
 	}
 	list := s.webFound[thread]
-	for _, m := range resultLine.FindAllStringSubmatch(text, -1) {
+	for _, m := range resultLine.FindAllStringSubmatch(text, mostOfOne) {
 		if !slices.Contains(list, m[1]) {
 			list = append(list, m[1])
 		}

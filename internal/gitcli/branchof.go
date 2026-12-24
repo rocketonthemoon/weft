@@ -20,7 +20,7 @@ func BranchOf(folder string) string {
 		}
 		if !info.IsDir() { // a worktree or submodule: the file says where the rest is
 			to, ok := strings.CutPrefix(small(at), "gitdir: ")
-			if !ok {
+			if !ok || strings.HasPrefix(to, "//") || strings.HasPrefix(to, `\\`) { // no other computer is asked
 				return ""
 			}
 			if at = filepath.FromSlash(to); !filepath.IsAbs(at) {

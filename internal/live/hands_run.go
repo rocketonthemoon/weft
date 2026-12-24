@@ -48,6 +48,11 @@ func (s *Server) runTools() {
 			return words{text: strings.ToUpper(in.Do[:1]) + in.Do[1:] + " " + strings.Join(names, ", ")}, nil
 		},
 		func(ctx context.Context, u use, in program) (tools.Result, error) {
+			if in.Do != "stop" { // the agent may have changed what the approved commands stand for
+				if err := s.checkPlan(ctx, u.ss); err != nil {
+					return tools.Result{}, err
+				}
+			}
 			s.opening.Lock()
 			defer s.opening.Unlock()
 			if ctx.Err() != nil {

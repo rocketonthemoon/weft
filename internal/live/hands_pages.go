@@ -64,13 +64,13 @@ func (p step) words(name string) string {
 		if p.Text == "" {
 			return "Empty " + name
 		}
-		return "Type “" + oneLine(p.Text) + "” into " + name
+		return "Type “" + begins(p.Text) + "” into " + name
 	case "add":
-		return "Add “" + oneLine(p.Text) + "” to " + name
+		return "Add “" + begins(p.Text) + "” to " + name
 	case "keys":
-		return "Press " + oneLine(p.Text)
+		return "Press " + begins(p.Text)
 	case "choose":
-		return "Choose “" + oneLine(p.Text) + "” in " + name
+		return "Choose “" + begins(p.Text) + "” in " + name
 	}
 	if p.Element != "" {
 		return "Scroll to " + name
@@ -167,6 +167,15 @@ func (s *Server) onPage(ctx context.Context, u use, what string, in any) (tools.
 		out.Text = strings.TrimSpace(out.Text + "\n" + quoted("from the page "+got.Page, got.Says))
 	}
 	return out, nil
+}
+
+// begins is oneLine for a question: it says if there is more.
+func begins(text string) string {
+	all, r := strings.Join(strings.Fields(text), " "), []rune(oneLine(text))
+	if more := len([]rune(all)) - len(r) + 1; more > 1 {
+		return fmt.Sprintf("%s (and %d more characters)", string(r), more)
+	}
+	return all
 }
 
 // oneLine makes a text fit into one line.

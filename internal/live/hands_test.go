@@ -69,6 +69,7 @@ func newDeck(t *testing.T, env map[string]string) *deck {
 	var state State
 	d.call("POST", "/live/projects", map[string]string{"folder": d.dir}, &state, 200)
 	d.project = strconv.FormatInt(state.Project.ID, 10)
+	d.call("POST", "/live/git/trust", struct{}{}, nil, 200)
 	all := map[string]string{"FAKE_AGENT": "1"}
 	for k, v := range env {
 		all[k] = v

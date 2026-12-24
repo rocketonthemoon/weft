@@ -134,7 +134,7 @@ func (x *Index) Tags() ([]*Tag, error) {
 
 // Scan reads the tags of one file. The name tells the language.
 func Scan(name, text string) []*Tag {
-	s := &scanner{file: name, text: text}
+	s := &scanner{file: name, text: text, left: 100_000 + 40*len(text)}
 	switch kinds[strings.ToLower(filepath.Ext(name))] {
 	case "jsx":
 		s.code(false)
@@ -142,6 +142,9 @@ func Scan(name, text string) []*Tag {
 		s.vue = strings.HasSuffix(name, ".vue")
 		s.braces = strings.HasSuffix(name, ".svelte") || strings.HasSuffix(name, ".astro") || strings.HasSuffix(name, ".mdx")
 		s.markup()
+	}
+	if s.left < 0 {
+		return nil
 	}
 	line, start, at := 1, 0, 0
 	for _, t := range s.tags {

@@ -99,6 +99,23 @@ design but has no test of its own.
 | An agent that another one started asks for more | It starts with the same access, can't start others, and stops with the first | `TestAgentTools` |
 | The web search is offline, used up or refuses a key | The agent hears which it is, in words, and works on without it | `TestWebTool` |
 
+## Someone means harm
+
+| What | What weft does | Test |
+| --- | --- | --- |
+| A project that was cloned or unpacked names a program in its git settings | weft starts no git there until the person presses Run or "Trust this project" in Source Control | `TestGitWaitsForTrust` |
+| A project holds its own `powershell.exe` or `git.exe` (Windows) | Terminals and git start by their whole path | `TestShellIsNotTheProjects` |
+| `package.json` is a link to a device, or names two scripts alike | Only normal files inside the project are read, by their exact names | `TestDetectStaysInside` |
+| A file of code is made to keep weft busy for ever | Reading it ends after a fixed amount of work, and that file is left out | `TestScanEnds` |
+| An agent writes into git's settings, also through a link or in a folder below | Refused | `TestAgentCantReachGitsSettings`, `TestGitIsLeftAlone` |
+| An agent changes the script behind an approved command, and starts it | The app stops, and the person approves it again | `TestAgentCantChangeWhatRuns` |
+| An agent hides something in a question, or changes it while the person reads | Invisible characters show, empty space is shortened, and a question stays as it is | `TestQuestionsHideNothing`, `TestQuestionsStayAsTheyAre` |
+| An agent goes on after Stop | Its files and commands are refused | `TestQuestionsStayAsTheyAre` |
+| A page left something at the address that weft gets later | It is cleared before weft's own page loads | `attack.test.mjs` |
+| A page takes the keyboard while the person types into weft | The browser refuses it. See the limits below | `attack.test.mjs` |
+| A page sets so many cookies that nothing on this computer answers | weft gets no cookies | `attack.test.mjs` |
+| A page opens a window that looks like a dialog of weft | It always has a normal frame, and is never always on top | `attack.test.mjs` |
+
 ## What weft can't promise
 
 - **The last moments of typing** before a power cut: up to 2 seconds.
@@ -113,6 +130,10 @@ design but has no test of its own.
 - **What a click does in your app.** Clicks are real: they can send a mail or change data there. weft can't take that back.
 - **What an agent searches for.** It goes to a search service on the web. weft tells agents to put no secrets or code into it, but can't
   check that. Turn "The web" off in Settings if that is not all right for a project.
+- **The first seconds after a click in a page.** For about 5 seconds the browser lets that page take the keyboard, as in any browser. Wait a
+  moment before you type a password into weft, if you don't trust the page.
+- **A page in full screen** fills the whole screen after a click in it, without a notice. Esc ends it.
+- **What an approved command loads.** An agent can change files that the running app reads, such as its configuration, and these run with it.
 - **A thread's key.** Programs that run as you could read it while the agent runs. It gives them no more than what that
   thread may do in weft.
 
