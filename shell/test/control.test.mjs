@@ -232,6 +232,7 @@ test("a click of the person takes the page over, until they let the agent go on"
   const [go, view] = [await win.getByRole("button", { name: "Let it go on" }).boundingBox(), await win.locator(".view").boundingBox()];
   assert.ok(go.x >= view.x && go.x + go.width <= view.x + view.width && go.y + go.height <= view.y + view.height, JSON.stringify([go, view]));
   for (const k of " and me") await press(k);
+  assert.equal(await win.getByRole("button", { name: "Use the app" }).getAttribute("aria-pressed"), "true"); // letters in a page choose no tool
   await win.waitForTimeout(5000); // its next step is due, and waits
   assert.equal(await page("Book").getByLabel("Name").inputValue(), "agent and me");
   assert.equal(await stop().count(), 1);

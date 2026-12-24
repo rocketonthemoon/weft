@@ -1393,7 +1393,8 @@
       tick().then(() => { const f = document.querySelector<HTMLTextAreaElement>("#words"); f?.focus(); f?.select(); });
       return;
     }
-    const letter = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment", a: "area" } as Record<string, Way>)[e.key];
+    // What the person types into a page is never a tool. weft can see such keys when it hands them on.
+    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment", a: "area" } as Record<string, Way>)[e.key];
     if (letter && !settings && !code.shown && !reviewing) {
       if (letter !== way) setWay(letter);
       return;

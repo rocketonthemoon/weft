@@ -9,12 +9,12 @@
 <div class="shine" aria-hidden="true" style:width="{width}px" style:height="{height}px" style:--round="{ROUND}ms" transition:fade={{ duration: 250 }}><i></i></div>
 
 <style>
+  /* One soft band that glides over the page and then rests. Its light grey brightens a dark page and barely shades a white one. */
   .shine { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; }
-  /* The dark edges show it on a light page, the light in the middle on a dark one. */
-  i { position: absolute; inset: 0 auto 0 0; width: 55%; background: linear-gradient(90deg, transparent, rgb(0 100 200 / 7%) 25%, rgb(40 150 255 / 20%) 42%, rgb(255 255 255 / 55%) 50%, rgb(40 150 255 / 20%) 58%, rgb(0 100 200 / 7%) 75%, transparent); transform: translateX(-130%) skewX(-16deg); animation: sweep var(--round) cubic-bezier(0.4, 0.1, 0.5, 0.95) infinite; will-change: transform; }
-  @keyframes sweep { 92%, 100% { transform: translateX(205%) skewX(-16deg); } }
+  i { position: absolute; inset: -20% auto -20% 0; width: 45%; background: linear-gradient(90deg, transparent, rgb(188 192 200 / 17%), transparent); transform: translateX(-160%) skewX(-18deg); animation: sweep var(--round) infinite; will-change: transform; }
+  @keyframes sweep { 0% { animation-timing-function: cubic-bezier(0.645, 0.045, 0.355, 1); } 58%, 100% { transform: translateX(320%) skewX(-18deg); } }
   @media (prefers-reduced-motion: reduce) {
-    i { width: 100%; background: rgb(0 120 212 / 10%); transform: none; animation: breathe var(--round) ease-in-out infinite; }
+    i { width: 100%; background: rgb(188 192 200 / 14%); transform: none; animation: breathe var(--round) ease-in-out infinite; }
     @keyframes breathe { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
   }
 </style>
