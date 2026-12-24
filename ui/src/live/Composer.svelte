@@ -32,6 +32,7 @@
     draft = { text: "", images: [], about: null, files: [] };
     onclearmark();
     found = [];
+    onerror(""); // what went wrong before is over
     try {
       await agents.send(r);
     } catch (e) {

@@ -67,6 +67,7 @@
     const text = again!.text;
     again = null;
     atEnd = true;
+    onerror("");
     await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: [] }).catch(onerror);
   }
 

@@ -211,8 +211,12 @@ test("what is typed while a message is being sent stays", async () => {
   await win.route("**/live/threads/ask*", (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":"it did not work"}' }));
   await say("three");
   await win.waitForFunction(() => document.querySelector(".composer textarea").value === "three");
+  const wrong = win.getByRole("alert").filter({ hasText: "it did not work" });
+  await wrong.waitFor();
   await win.unroute("**/live/threads/ask*");
-  await box.fill("");
+  await say("three");
+  await wrong.waitFor({ state: "detached" }); // it is over once it works
+  await idle();
 });
 
 test("a click of the person takes the page over, until they let the agent go on", async () => {
