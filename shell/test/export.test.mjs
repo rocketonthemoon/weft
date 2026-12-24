@@ -121,7 +121,7 @@ test("a long page comes out whole and sharp, also behind the sign-in", async () 
 
 test("all pages: a picture of each, and no file is replaced", async () => {
   await openExport();
-  await choose("All 2 pages", "1x");
+  await choose("All 2 pages on the canvas", "1x");
   writeFileSync(path.join(out, "all", "home.png"), "mine");
   await save("all");
   assert.deepEqual(readdirSync(path.join(out, "all")).sort(), ["home 2.png", "home.png", "trips.png"]);
@@ -133,7 +133,7 @@ test("all pages: a picture of each, and no file is replaced", async () => {
 
 test("a PDF has one sheet for each page, as large as the page, with real text", async () => {
   await openExport();
-  await choose("All 2 pages", "PDF");
+  await choose("All 2 pages on the canvas", "PDF");
   const pdf = readFileSync(await save("harbor.pdf")).toString("latin1");
   assert.equal(pdf.match(/\/Type\s*\/Page\b/g).length >= 2, true);
   const boxes = [...pdf.matchAll(/\/MediaBox\s*\[\s*([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)\s*\]/g)].slice(-2).map((m) => [m[3] - m[1], m[4] - m[2]].map(Math.round)); // the last ones count

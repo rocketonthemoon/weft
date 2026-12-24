@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-control-"));
@@ -47,21 +47,14 @@ far.onclick = () => { out.textContent = "far was clicked"; }; console.error("a b
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
   win = await weft.firstWindow({ timeout: 15000 });
   win.setDefaultTimeout(10000);
-  await withRightPane(win);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await win.getByRole("button", { name: "Open a folder" }).first().click();
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").first().waitFor();
-  // The form below did not open twice, in some hundred starts, and nobody knows why. This tells where the clicks went.
-  await win.evaluate(() => {
-    window.hits = [];
-    for (const type of ["pointerdown", "pointerup", "click", "blur"]) addEventListener(type, (e) => window.hits.push(`${Math.round(e.timeStamp)} ${type} ${e.clientX},${e.clientY} ${e.target.tagName} ${e.target.className}`), true);
-  });
+  await withRightPane(win);
   await win.getByRole("button", { name: "Add an agent" }).click();
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
-  await win.getByLabel("Name", { exact: true }).fill("Skipper").catch(async (e) => {
-    throw new Error(`${e.message}\nClicks: ${(await win.evaluate(() => window.hits)).join("; ")}\nThe window shows: ${await win.locator("body").innerText()}`);
-  });
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();

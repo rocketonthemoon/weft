@@ -48,7 +48,7 @@ if (window === window.top) {
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       hands: (what, name, m) => ipcRenderer.invoke("hands", what, name, m),
-      trace: (name, places) => ipcRenderer.invoke("trace", name, places),
+      trace: (name, places, words) => ipcRenderer.invoke("trace", name, places, words),
       platform: process.platform,
       version: process.argv.find((a) => a.startsWith("--weft-version="))?.slice("--weft-version=".length) ?? "",
     });
@@ -428,7 +428,10 @@ function editor(say) {
     for (let e = el; e.parentElement; e = e.parentElement) way.unshift([...e.parentElement.children].indexOf(e));
     return way;
   };
-  const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(" ").replace(/\s+/g, " ").trim();
+  // Words that are tried: text node -> what the page itself says there. Everything that looks for an element goes by that.
+  const said = new WeakMap();
+  const texts = (el) => [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+  const own = (el) => texts(el).map((n) => said.get(n) ?? n.data).join(" ").replace(/\s+/g, " ").trim();
   // Text of its own, or in parts that flow with it, as in <h1><span>.
   const words = (el) => !!own(el) || (!!el.textContent.trim() && [...el.children].every((c) => getComputedStyle(c).display.startsWith("inline") || getComputedStyle(c).display === "contents"));
   const kinds = { a: "Link", button: "Button", img: "Image", picture: "Image", svg: "Icon", video: "Video", input: "Field", textarea: "Field", select: "Choice", label: "Label", form: "Form", ul: "List", ol: "List", li: "Item", table: "Table", tr: "Row", td: "Cell", th: "Cell", nav: "Navigation", header: "Header", footer: "Footer", main: "Main", section: "Section", article: "Article", aside: "Side", p: "Text", dialog: "Dialog", canvas: "Drawing", body: "Page" };
@@ -544,7 +547,9 @@ function editor(say) {
     style(n, properties, alike) {
       const el = element(n);
       const s = getComputedStyle(el);
-      const out = { values: {}, rules: {}, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, layout: { display: s.display, text: words(el) } };
+      const out = { values: {}, rules: {}, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, layout: { display: s.display, text: words(el) }, tried: [...(tried.get(n)?.keys() ?? [])], picture: /^(img|video)$/.test(el.localName) ? el.currentSrc || el.src || "" : "" };
+      const parts = texts(el);
+      out.words = { parts: parts.length, now: parts.map((t) => t.data.trim()).join(" "), was: own(el) };
       const same = new Set(alike.map(element));
       for (const p of properties) {
         out.values[p] = /colou?r$/.test(p) ? hex(value(s, p)) : value(s, p);
@@ -575,6 +580,35 @@ function editor(say) {
       }
       return true;
     },
+    // Shows other words, or with null the page's own again. Only the text itself changes, so frameworks go on with it.
+    say(list, text) {
+      for (const n of list) {
+        const el = element(n);
+        const parts = el ? texts(el) : [];
+        if (parts.length !== 1) continue;
+        const was = said.get(parts[0]);
+        if (text === null) {
+          if (was !== undefined) parts[0].data = was;
+          said.delete(parts[0]);
+          continue;
+        }
+        if (!text.trim()) continue;
+        if (was === undefined) said.set(parts[0], parts[0].data);
+        const [, before, after] = parts[0].data.match(/^(\s*)[^]*?(\s*)$/);
+        parts[0].data = before + text + after;
+      }
+      return true;
+    },
+    // The words that were shown are in the code now.
+    said(list) {
+      for (const n of list) for (const t of element(n) ? texts(element(n)) : []) said.delete(t);
+      return true;
+    },
+    // What else a rule styles.
+    touched(selector, alike) {
+      const same = new Set(alike.map(element));
+      return [...document.querySelectorAll(selector)].filter((x) => !same.has(x)).slice(0, 200).map(number);
+    },
     // Takes a tried style away, if the page now looks the same without it. "gone": the element is.
     settle(list, property) {
       const el = element(list[0]);
@@ -591,6 +625,10 @@ function editor(say) {
       el.style.setProperty("transition", ...still);
       if (!el.getAttribute("style")) el.removeAttribute("style");
       return same;
+    },
+    under(x, y) {
+      const el = outer(document.elementFromPoint(x, y));
+      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), box: box(el) } : null;
     },
     // What is at a point, said so that it can be found again after the page changed.
     spot(x, y) {
@@ -667,7 +705,7 @@ function editor(say) {
     const sides = (a, b = "") => ["top", "right", "bottom", "left"].map((x) => `${a}-${x}${b}`);
     const parts = {
       "border-radius": ["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
-      "border-width": sides("border", "-width"), "border-color": sides("border", "-color"), "border-style": sides("border", "-style"), padding: sides("padding"), gap: ["row-gap", "column-gap"],
+      "border-width": sides("border", "-width"), "border-color": sides("border", "-color"), "border-style": sides("border", "-style"), padding: sides("padding"), "padding-inline": ["padding-left", "padding-right"], "padding-block": ["padding-top", "padding-bottom"], gap: ["row-gap", "column-gap"],
     }[p] ?? [p];
     const all = parts.map((x) => s.getPropertyValue(x));
     return all.every((v) => v === all[0]) ? all[0] : "mixed";
@@ -687,7 +725,7 @@ function editor(say) {
 
   /** The rule that decides a property of an element now. */
   function decides(el, property) {
-    const spelled = { "border-radius": ["border-top-left-radius"], "border-width": ["border-top-width", "border"], "border-color": ["border-top-color", "border"], "border-style": ["border-top-style", "border"], padding: ["padding-top", "padding-left"], gap: ["row-gap", "column-gap", "grid-gap"], "background-color": ["background"], "font-size": ["font"], "font-weight": ["font"] }[property] ?? [];
+    const spelled = { "border-radius": ["border-top-left-radius"], "border-width": ["border-top-width", "border"], "border-color": ["border-top-color", "border"], "border-style": ["border-top-style", "border"], padding: ["padding-top", "padding-left"], "padding-inline": ["padding-left", "padding-right", "padding-inline-start", "padding"], "padding-block": ["padding-top", "padding-bottom", "padding-block-start", "padding"], gap: ["row-gap", "column-gap", "grid-gap"], "background-color": ["background"], "font-size": ["font"], "font-weight": ["font"] }[property] ?? [];
     const of = (style) => {
       for (const p of [property, ...spelled]) {
         const v = style.getPropertyValue(p);

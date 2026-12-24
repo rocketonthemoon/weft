@@ -231,7 +231,7 @@
       </div>
     {/if}
     <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} onnone={none} {onerror}
-      onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; await agents.act("answer", { entry: agents.question!.id, choice, instead }); }} />
+      onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 

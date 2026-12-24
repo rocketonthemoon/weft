@@ -14,7 +14,7 @@
   import { Drafts } from "./drafts.svelte.ts";
   import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
-  import { Design } from "./design.svelte.ts";
+  import { Design, type Shown as OnlyShown } from "./design.svelte.ts";
   import Layers from "./Layers.svelte";
   import Review from "./Review.svelte";
   import RunCard from "./RunCard.svelte";
@@ -86,7 +86,7 @@
     },
     async picture(name) {
       // The canvas moves for a picture, so it waits until the person's hands are off it.
-      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || marking || altHeld || comments.placing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
+      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || marking || altHeld || comments.placing || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
@@ -644,9 +644,7 @@
       proposed = null;
       reviewing = false;
       mark = null;
-      design.none();
-      design.frame = "";
-      design.layers = [];
+      design.forget();
       side = "agent";
       left = "canvas";
       follow = false;
@@ -713,7 +711,7 @@
   });
 
   // Who aims at a place needs a canvas that holds still, also when a page arrives late.
-  $effect(() => { if (marking || comments.placing || altHeld) byHand = true; });
+  $effect(() => { if (marking || comments.placing || choosing || altHeld) byHand = true; });
 
   async function overview() {
     await tick();
@@ -961,6 +959,28 @@
     else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
   }
 
+  let picture0 = $state(""); // to show in Images
+  let choosing = $state(false); // the next click on a page chooses the element there
+  function startChoosing() {
+    marking = false;
+    comments.placing = false;
+    choosing = !choosing;
+  }
+  /** What is under the pointer, while the next click chooses it. */
+  async function under(e: PointerEvent, take = false) {
+    const r = view.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left - cam.x) / cam.z, (e.clientY - r.top - cam.y) / cam.z];
+    const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return void (design.over = null);
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect } | null;
+    if (!o || !choosing) return;
+    if (!take) return void (design.over = { frame: frame.name, ...o });
+    choosing = false;
+    byHand = true;
+    await pick(frame.name, o.id);
+  }
+
   async function pick(frame: string, id: number) {
     onTag = false;
     const a = place(frame);
@@ -974,21 +994,30 @@
     showPane("right", true);
   }
 
-  /** Puts a change that weft does not make by itself into the message to the agent. The person sends it. */
+  /** Puts changes that weft does not make by itself into the message to the agent. The person sends it. */
   async function askForChange() {
-    const s = design.saving;
     const l = design.layer;
-    if (s?.state !== "asks" || !l) return;
+    if (!design.waiting.length || !l) return;
     const n = design.same.length;
     const what = l.from.name || l.label.toLowerCase();
     const which = n < 2 ? `the ${what}` : design.scope === "all" ? `all ${n} of the ${what}` : `only one ${what}, number ${design.same.indexOf(design.id) + 1} of ${n}. The others must stay as they are`;
-    const text = `On ${shown(design.frame)}, change \`${s.want.property}\`${s.was ? ` from ${s.was}` : ""} to ${s.want.variable ? `the project's variable ${s.want.variable} (${s.want.value})` : s.want.value} for ${which}.${l.text ? ` Its text: "${l.text}".` : ""}`;
+    const says = design.look?.words.was || l.text;
+    const one = (w: OnlyShown) => (w.want.property === "words" ? `the words from “${w.was}” to “${w.want.value}”` : `\`${w.want.property}\`${w.was && w.was !== "mixed" ? ` from ${w.was}` : ""} to ${w.want.variable ? `the project's variable ${w.want.variable} (${w.want.value})` : w.want.value}`);
+    const all = design.waiting.map(one);
+    const its = says && !design.waiting.some((w) => w.want.property === "words") ? ` Its text: "${says.slice(0, 200)}".` : "";
+    const text = all.length < 2 ? `On ${shown(design.frame)}, change ${all[0]} for ${which}.${its}` : `On ${shown(design.frame)}, change this for ${which}.${its}\n${all.map((x) => `- ${x}`).join("\n")}`;
+    await design.drop();
+    await askOfElement(text);
+  }
+  /** Words that come from data or code. */
+  const askForWords = () => askOfElement(`On ${shown(design.frame)}, the ${design.layer?.from.name || design.layer?.label.toLowerCase()} says “${design.look?.words.now ?? ""}”. Change its words to: `);
+  async function askOfElement(text: string) {
+    const l = design.layer;
     const a = place(design.frame);
     if (draft.about?.element) draft.images.splice(0, 1);
     mark = null;
-    draft.about = { page: a?.path ?? shown(design.frame), source: l.from.file ? `${l.from.file}:${l.from.line}` : undefined };
+    draft.about = { page: a?.path ?? shown(design.frame), source: l?.from.file ? `${l.from.file}:${l.from.line}` : undefined };
     draft.text = draft.text.trim() ? `${draft.text.trimEnd()}\n${text}` : text;
-    design.drop();
     openSide("agent");
     await tick();
     agentPanel?.focus();
@@ -1073,8 +1102,9 @@
   });
   function startComment() {
     marking = false;
+    choosing = false;
     comments.open = 0;
-    comments.fresh = null;
+    comments.leave();
     comments.placing = !comments.placing;
   }
   async function placeComment(e: PointerEvent) {
@@ -1090,7 +1120,8 @@
     const spot = (await core.shell?.ask(frame.name, "spot", x - a.x, y - a.y)) as Spot | null;
     if (!spot) return void (problem = "That page does not answer. Load it again.");
     comments.placing = false;
-    comments.fresh = { frame: frame.name, page: frame.path, spot, x: x - a.x, y: y - a.y, text: "" };
+    comments.fresh = { frame: frame.name, page: frame.path, spot, x: x - a.x, y: y - a.y, text: comments.unsent };
+    comments.unsent = "";
   }
   /** Brings the place of a comment into view, on the canvas and on its page. */
   async function showComment(c: Comment) {
@@ -1114,17 +1145,21 @@
     }
     return null;
   }
+  const askedOf = new Map<number, string>(); // what the message says of a comment, until it is sent
   /** Puts a comment into the message to the agent, with its place and its picture. The person sends it. */
   async function askAbout(c: Comment) {
     const at = await showComment(c);
     const box = at && ((await core.shell?.ask(at.frame, "box", at.id)) as core.Rect | null);
     comments.open = 0;
     const a = at && place(at.frame);
-    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${c.text}`;
+    const says = `On ${c.page}, ${c.spot.label}${c.spot.text ? ` “${c.spot.text}”` : ""}: ${c.text}`;
+    askedOf.set(c.id, says);
+    if (!draft.text.includes(says)) draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${says}`;
     if (!at || !a || !box) return void pageToo(c.page), openSide("agent");
     const [x, y] = [Math.max(0, box.x - 24), Math.max(0, box.y - 24)]; // with a little of what is around it
-    await describe({ frame: at.frame, x, y, width: Math.max(1, Math.min(model.WIDTH, box.x + box.width + 24) - x), height: Math.max(1, Math.min(model.HEIGHT, box.y + box.height + 24) - y) }, a);
+    await describe({ frame: at.frame, x, y, width: Math.max(1, Math.min(model.WIDTH, box.x + box.width + 24) - x), height: Math.max(1, Math.min(model.HEIGHT, box.y + box.height + 24) - y) }, a, true);
   }
+  const showThread = (id: string) => { openSide("agent"); agents.read(id).catch(fail); };
 
   let closeUp = $state(false);
   let taking = $state(false); // a picture: only the page belongs in it
@@ -1153,7 +1188,7 @@
     return (await core.shell?.capture(box).finally(() => ([cam, closeUp, taking] = [was, false, false]))) ?? null;
   }
 
-  async function describe(m: NonNullable<typeof mark>, a: model.Artboard) {
+  async function describe(m: NonNullable<typeof mark>, a: model.Artboard, too = false) {
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
     const has = await core.shell?.describe(m.frame, area);
     mark = null;
@@ -1165,9 +1200,9 @@
       const files = await agents.files(has.component).catch(() => []);
       source = files.find((f) => f.split("/").at(-1)!.replace(/\.\w+$/, "") === has.component) ?? has.component;
     }
-    // A mark replaces the one before; other pictures stay.
-    if (draft.about?.element) draft.images.splice(0, 1);
-    if (data) draft.images.unshift({ data, mime: "image/png" });
+    // A mark replaces the one before; other pictures stay. Of several comments, each keeps its own.
+    if (draft.about?.element && !too) draft.images.splice(0, 1);
+    if (data) draft.images[too ? "push" : "unshift"]({ data, mime: "image/png" });
     draft.about = { page: a.path, address: shows && shows !== a.path ? shows : undefined, element: has?.element || `an area of ${Math.round(m.width)} by ${Math.round(m.height)} pixels at ${Math.round(m.x)}, ${Math.round(m.y)}`, source: source || undefined };
     openSide("agent");
     await tick();
@@ -1190,7 +1225,15 @@
     if (fixing) agents.read(fixing.thread).catch(fail);
   }
   const startAgain = (id?: string) => { fixing = null; return act(core.restart(id)); };
-  agents.sent = (thread, r) => { if (notice.endsWith("waits for it.")) notice = ""; if (wants && r.text.includes(wants)) { fixing = { thread }; wants = ""; } };
+  agents.sent = (thread, r) => { if (notice.endsWith("waits for it.")) notice = ""; if (wants && r.text.includes(wants)) { fixing = { thread }; wants = ""; }
+    for (const [id, says] of [...askedOf]) {
+      if (!r.text.includes(says)) continue;
+      askedOf.delete(id);
+      const c = comments.list.find((x) => x.id === id);
+      const by = agents.list.find((x) => x.id === agents.threads.find((t) => t.id === thread)?.agent)?.name ?? agents.agent?.name ?? "the agent";
+      if (c) comments.save(c, { asked: { agent: by, thread, when: Date.now() } }).catch(fail);
+    }
+  };
 
   // What waited for an agent can be sent now.
   $effect(() => { if (agents.list.length && untrack(() => notice.startsWith("Add an agent."))) notice = ""; });
@@ -1298,8 +1341,19 @@
     if (e.key === "Escape") {
       if (marking) marking = false;
       else if (comments.placing) comments.placing = false;
-      else if (comments.open || comments.fresh) { comments.open = 0; comments.fresh = null; }
+      else if (choosing) choosing = false;
+      else if (comments.open || comments.fresh) { comments.open = 0; comments.leave(); }
       else design.none();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (/^z$/i.test(e.key) || /^y$/i.test(e.key) && !mac) && project && !home) {
+      e.preventDefault();
+      (e.shiftKey || /^y$/i.test(e.key) ? design.redo() : design.undo()).then((s) => { if (s) say(s, true); }, fail);
+      return;
+    }
+    if (e.key === "F2" && design.id && agentShown) {
+      side = "design";
+      tick().then(() => { const f = document.querySelector<HTMLTextAreaElement>("#words"); f?.focus(); f?.select(); });
       return;
     }
     if (e.code === "Space" && !(e.target as HTMLElement).closest("button")) {
@@ -1378,10 +1432,10 @@
     {:else if left === "search" && project}
       {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
-      {#key project.id}<Images project={project.id} fresh={[saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
+      {#key project.id}<Images project={project.id} first={picture0} fresh={[saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
         onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "comments" && project}
-      <CommentsView {comments} ready={!!canvas.artboards.length} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
+      <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "run" && project}
       <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
     {:else if left === "settings"}
@@ -1437,6 +1491,7 @@
           <p>Hold Space and drag to move.<br />{mac ? "⌘" : "Ctrl"} and the wheel to zoom.</p></div>{/if}</div>
       <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
       <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Choose an element" title="Choose an element to change" aria-pressed={choosing} disabled={!canvas.artboards.length || !project} onclick={startChoosing}><i aria-hidden="true" class="codicon codicon-inspect"></i></button>
       <button class="icon" aria-label="Comment" title="Comment (Ctrl+Shift+M)" aria-pressed={comments.placing} disabled={!canvas.artboards.length || !project} onclick={startComment}><i aria-hidden="true" class="codicon codicon-comment"></i></button>
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
@@ -1495,7 +1550,7 @@
           {@const a = place(design.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
-              {#each design.boxes as b (b.id)}<div class="same" class:one={b.id === design.id} class:off={design.scope === "one" && b.id !== design.id} style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px" style:border-radius={b.round}></div>{/each}
+              {#each design.boxes as b (b.id)}<div class="same" class:one={b.id === design.id} class:off={design.scope === "one" && b.id !== design.id} class:others={design.touched.includes(b.id)} style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px" style:border-radius={b.round}></div>{/each}
             </div>
             {@const b = design.boxes.find((x) => x.id === design.id)}
             {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
@@ -1507,7 +1562,7 @@
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
             <!-- Shown small, the tag lies over other parts of the page. It only takes their clicks from who is designing. -->
-            {#if cam.z >= 0.5 || (side === "design" && agentShown)}
+            {#if !choosing && (cam.z >= 0.5 || (side === "design" && agentShown))}
               <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
             {:else}
               <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{design.layers.find((l) => l.id === o.id)?.from.name || o.label}</span>
@@ -1528,7 +1583,8 @@
         {/if}
       </div>
       {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{#if marking}<p class="hint">Drag over what you want to talk about. Esc to stop.</p>{/if}{/if}
-      {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
+      {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
+      {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div><p class="hint">Click what you want to change. Esc to stop.</p>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); placeComment(e).catch(fail); }}></div><p class="hint">Click on the place that the comment is about. Esc to stop.</p>{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
       {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
@@ -1559,7 +1615,8 @@
             onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => (settings = true)} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
       </div>
-      {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} onask={askForChange} onopen={openFile} onerror={fail} /></div>{/if}
+      {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.thread?.files, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
+        onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
     </div>
   {/if}
 
@@ -1653,6 +1710,7 @@
   .same { position: absolute; border: calc(1px * var(--u)) solid color-mix(in srgb, var(--blue) 60%, transparent); }
   .same.one { border: calc(2px * var(--u)) solid var(--blue); }
   .same.off { border-color: transparent; }
+  .same.others { border: calc(1px * var(--u)) dashed #cca700; }
   .tag { position: absolute; display: flex; align-items: center; gap: 4px; height: 18px; margin-top: -18px; padding: 0 6px; background: var(--blue); color: #fff; font-size: 12px; white-space: nowrap; transform: scale(var(--u)); transform-origin: 0 100%; }
   .tag i { font-size: 12px !important; }
   .tag.fixed { pointer-events: none; }

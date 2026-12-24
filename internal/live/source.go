@@ -46,6 +46,7 @@ type place struct {
 	Name  string      `json:"name,omitempty"` // the component, if this is the outermost tag of one
 	Also  int         `json:"also,omitempty"`
 	Class string      `json:"class,omitempty"`
+	Words string      `json:"words,omitempty"` // whether weft can change what it says
 }
 
 func inProject[T any](s *Server, path string, fn func(context.Context, *session, T) (any, error)) {
@@ -102,7 +103,7 @@ func (s *Server) sourceRoutes() {
 			f := source.Find(tags, in.Page, around(in.Nodes, p))
 			l := place{Sure: f.Sure, Also: f.Also}
 			if t := f.Tag; t != nil {
-				l.File, l.Line, l.Col = t.File, t.Line, t.Col
+				l.File, l.Line, l.Col, l.Words = t.File, t.Line, t.Col, t.Words()
 				if t.Up == nil {
 					l.Name = t.Owner
 				}
@@ -133,7 +134,12 @@ func (s *Server) sourceRoutes() {
 		if f.Sure != source.Exact {
 			return no{No: "weft is not sure where this is in the code."}, nil
 		}
-		e, err := x.Plan(f.Tag, in.Want)
+		var e source.Edit
+		if in.Want.Property == "words" {
+			e, err = x.Say(f.Tag, in.Nodes[len(in.Nodes)-1].Text, in.Want.Value)
+		} else {
+			e, err = x.Plan(f.Tag, in.Want)
+		}
 		if n, ok := err.(source.No); ok {
 			return no{No: n.Why, Others: n.Others}, nil
 		} else if err != nil {
@@ -167,19 +173,20 @@ func (s *Server) sourceRoutes() {
 		return map[string]any{"id": id, "file": e.File, "line": line}, nil
 	})
 
+	// Takes a change back. The answer is the change that this made, which can be taken back in the same way.
 	inProject(s, "/live/edit/undo", func(ctx context.Context, ss *session, in struct {
 		ID int64 `json:"id"`
 	}) (any, error) {
 		if in.ID == 0 { // it was so already
-			return map[string]bool{"ok": true}, nil
+			return map[string]int64{"id": 0}, nil
 		}
-		left, err := ss.book.Undo(ctx, in.ID)
+		back, left, err := ss.book.Turn(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
 		if len(left) > 0 {
-			return nil, httpError{http.StatusConflict, left[0] + " changed since, so weft left it alone."}
+			return nil, httpError{http.StatusConflict, left[0] + " changed since then, so weft can't take this back. Earlier versions are in its History."}
 		}
-		return map[string]bool{"ok": true}, nil
+		return map[string]int64{"id": back}, nil
 	})
 }

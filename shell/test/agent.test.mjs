@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, settled, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-agent-"));
@@ -53,7 +53,7 @@ after(async () => {
 test("an agent is added by its command, and can be tested", async () => {
   await win.getByRole("button", { name: "Add an agent" }).click();
   await shoot("settings");
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Skipper");
   await win.getByLabel("Command").fill(fake);
   await win.getByLabel("Variables, one per line").fill("NOTHING=1");
@@ -65,6 +65,7 @@ test("an agent is added by its command, and can be tested", async () => {
 
 test("a marked area goes to the agent with its picture, page and element", async () => {
   await win.getByRole("button", { name: "Mark an area" }).click();
+  await settled(win);
   await win.waitForFunction(() => !document.querySelector(".world.gliding")); // from here on it holds still
   const li = await win.evaluate(() => {
     const f = document.querySelector("iframe").getBoundingClientRect();
@@ -195,7 +196,7 @@ test("threads side by side, and after opening the project again", async () => {
 test("with several agents, none is first until the person says so", async () => {
   await win.getByRole("button", { name: "More", exact: true }).click();
   await win.getByRole("button", { name: "Agent settings" }).click();
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Bosun");
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
@@ -235,7 +236,7 @@ test("an agent with a subscription signs in, in the person's browser", async () 
   await weft.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (a) => { globalThis.opened.push(a); }; });
   await win.getByRole("button", { name: "More", exact: true }).click();
   await win.getByRole("button", { name: "Agent settings" }).click();
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Purser");
   await win.getByLabel("Command").fill(fake);
   await win.getByLabel("Variables, one per line").fill(`FAKE_SIGNIN=${path.join(tmp, "signed-in")}\nFAKE_LATE=1`);

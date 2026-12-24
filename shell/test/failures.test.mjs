@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-failures-"));
@@ -222,7 +222,7 @@ async function corePid() {
 
 test("the core is killed while an agent works: weft starts it again, and nothing is lost", async () => {
   await win.getByRole("button", { name: "Add an agent" }).click();
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Skipper");
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();

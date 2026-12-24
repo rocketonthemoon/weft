@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-run-"));
@@ -113,7 +113,7 @@ test("the commands can be changed while they run", async () => {
 
 test("the person hears of the agent only while weft is not in front, and only if they want", async () => {
   await win.getByRole("button", { name: "Add an agent" }).click();
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Skipper");
   await win.getByLabel("Command").fill(fake);
   await button("Save").click();

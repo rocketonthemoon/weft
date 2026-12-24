@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-pages-"));
@@ -148,7 +148,7 @@ const restart = async () => {
   await win.locator("article").getByRole("button", { name: /^(Restart|Start) / }).click();
 };
 const addAgent = async (name) => {
-  await button("Add your own by its command").click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill(name);
   await win.getByLabel("Command").fill(fake);
   await button("Save").click();

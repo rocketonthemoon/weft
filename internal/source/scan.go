@@ -55,10 +55,10 @@ func (s *scanner) space() {
 	}
 }
 
-func (s *scanner) say(text string) {
+func (s *scanner) say(from, to int, quote byte) {
 	if t := s.up(); t != nil {
-		if c := clean(text); letters.MatchString(c) {
-			t.Texts = append(t.Texts, c)
+		if c := clean(s.text[from:to]); letters.MatchString(c) {
+			t.Texts, t.Runs = append(t.Texts, c), append(t.Runs, Run{from, to, quote})
 		}
 	}
 }
@@ -184,7 +184,7 @@ func (s *scanner) tree() {
 			if i < 0 {
 				i = len(s.text) - s.at
 			}
-			s.say(s.text[s.at : s.at+i])
+			s.say(s.at, s.at+i, 0)
 			s.at += i
 		}
 	}
@@ -194,9 +194,13 @@ var onlyText = regexp.MustCompile("^\\s*(?:\"([^\"\\\\{}]*)\"|'([^'\\\\{}]*)'|`(
 
 // braced reads what stands between { and } among the children of a tag.
 func (s *scanner) braced() {
-	if m := onlyText.FindStringSubmatch(s.text[s.at:min(len(s.text), s.at+500)]); m != nil {
-		s.say(m[1] + m[2] + m[3])
-		s.at += len(m[0])
+	if m := onlyText.FindStringSubmatchIndex(s.text[s.at:min(len(s.text), s.at+500)]); m != nil {
+		for i := 2; i < 8; i += 2 {
+			if m[i] >= 0 {
+				s.say(s.at+m[i], s.at+m[i+1], s.text[s.at+m[i]-1])
+			}
+		}
+		s.at += m[1]
 		return
 	}
 	from, had := s.at, len(s.tags)
@@ -361,7 +365,7 @@ func (s *scanner) markup() {
 			if i < 0 {
 				i = len(s.text) - s.at - 1
 			}
-			s.say(s.text[s.at : s.at+1+i])
+			s.say(s.at, s.at+1+i, 0)
 			s.at += 1 + i
 		}
 	}
@@ -517,6 +521,6 @@ func (s *scanner) raw(name string) {
 		s.at = len(s.text)
 	}
 	if name == "title" {
-		s.say(s.text[from:s.at])
+		s.say(from, s.at, 0)
 	}
 }

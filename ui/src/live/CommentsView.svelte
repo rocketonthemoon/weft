@@ -2,7 +2,7 @@
   import { ago } from "./git.svelte.ts";
   import type { Comment, Comments } from "./comments.svelte.ts";
 
-  let { comments, ready, onshow, onask, onerror }: { comments: Comments; ready: boolean; onshow: (c: Comment) => void; onask: (c: Comment) => void; onerror: (e: unknown) => void } = $props();
+  let { comments, ready, onshow, onask, onthread, onerror }: { onthread: (id: string) => void; comments: Comments; ready: boolean; onshow: (c: Comment) => void; onask: (c: Comment) => void; onerror: (e: unknown) => void } = $props();
   const act = (what: Promise<unknown>) => { what.catch(onerror); };
   const pages = $derived([...new Set(comments.todo.map((c) => c.page))].map((page) => ({ page, list: comments.todo.filter((c) => c.page === page) })));
 </script>
@@ -16,8 +16,9 @@
   <h3><i aria-hidden="true" class="codicon codicon-browser"></i><span>{page}</span><span class="n">{list.length}</span></h3>
   {#each list as c (c.id)}
     <article class:on={comments.open === c.id} aria-label="Comment {comments.number(c.id)}">
-      <button class="show" title="Show it on the page" onclick={() => onshow(c)}><b>{comments.number(c.id)}</b><span class="what">{c.spot.text || c.spot.label}</span><small>{ago(c.made / 1000)}</small><span class="text">{c.text}</span></button>
-      <div class="do"><button class="plain" onclick={() => onask(c)}>Ask agent</button><button class="plain" onclick={() => act(comments.save(c, { solved: true }))}>Resolve</button></div>
+      <button class="show" title="Show it on the page" onclick={() => onshow(c)}><b>{comments.number(c.id)}</b><span class="what">{c.spot.text || c.spot.label}</span><small>{c.asked ? "" : ago(c.made / 1000)}</small><span class="text">{c.text}</span></button>
+      {#if c.asked}<button class="asked" title="Show the thread" onclick={() => onthread(c.asked!.thread)}>Asked {c.asked.agent}, {ago(c.asked.when / 1000)}</button>{/if}
+      <div class="do"><button class="plain" onclick={() => onask(c)}>{c.asked ? "Ask again" : "Ask agent"}</button><button class="plain" onclick={() => act(comments.save(c, { solved: true }))}>Resolve</button></div>
     </article>
   {/each}
 {/each}
@@ -37,6 +38,8 @@
   h3 { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0; padding: 0 12px 0 20px; font-size: 12px; font-weight: 600; }
   h3 i { font-size: 14px; color: #519aba; }
   h3 span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .asked { max-width: 100%; margin: 4px 0 0 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #4daafc; }
+  .asked:hover { text-decoration: underline; }
   .done { margin-top: 8px; border-top: 1px solid var(--line); }
   .n { min-width: 18px; padding: 0 5px; border-radius: 9px; background: #616161; color: #f8f8f8; font-size: 11px; font-weight: 400; line-height: 16px; text-align: center; }
   article { padding: 6px 12px 10px 20px; }

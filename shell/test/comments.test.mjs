@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-comments-"));
@@ -62,7 +62,9 @@ async function place(selector, text) {
   }, "the canvas is still");
   const el = JSON.parse(was);
   await win.mouse.click(el.x + Math.min(20, el.width / 2), el.y + el.height / 2);
-  await win.getByLabel("Comment", { exact: true }).and(win.locator("textarea")).fill(text);
+  await win.getByLabel("Comment", { exact: true }).and(win.locator("textarea")).waitFor();
+  if (text === undefined) return;
+  await win.locator("textarea[aria-label=Comment]").fill(text);
   await win.keyboard.press("Enter");
 }
 
@@ -117,16 +119,44 @@ test("the list brings a comment into view, also on a page that is not on the can
 
 test("a comment goes to the agent as a message with its place and picture", async () => {
   await win.getByRole("button", { name: "Add an agent" }).click();
-  await win.getByRole("button", { name: "Add your own by its command" }).click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Skipper");
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
   await win.getByRole("article", { name: "Comment 1" }).getByRole("button", { name: "Ask agent" }).click();
-  await until(async () => (await win.getByRole("combobox", { name: /^Message/ }).inputValue()) === "Say the day too.", "the message has its text");
+  await until(async () => (await win.getByRole("combobox", { name: /^Message/ }).inputValue()) === "On /, Heading “Split to Hvar”: Say the day too.", "the message has its text");
+  await win.locator('.right img[src^="data:"]').first().waitFor();
   const data = await win.locator('.right img[src^="data:"]').first().getAttribute("src");
   if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "asked.png"), Buffer.from(data.split(",")[1], "base64"));
+  // A second one keeps the place and the picture of the first.
+  await win.getByRole("article", { name: "Comment 2" }).getByRole("button", { name: "Ask agent" }).click();
+  await until(async () => (await win.getByRole("combobox", { name: /^Message/ }).inputValue()).endsWith("\nOn /, Text “Bring your ticket.”: Which ticket?"), "both are in the message");
+  await until(async () => (await win.locator('.right img[src^="data:"]').count()) === 2, "two pictures");
   await shoot("asked-window");
+  await win.getByRole("combobox", { name: /^Message/ }).press("Enter");
+  await win.getByRole("article", { name: "Comment 1" }).getByRole("button", { name: /^Asked Skipper/ }).waitFor();
+  await win.getByRole("article", { name: "Comment 2" }).getByRole("button", { name: "Ask again" }).waitFor();
+  await shoot("asked-list");
+});
+
+test("what is typed is not lost, and a comment can be changed", async () => {
+  await (await page()).evaluate(() => scrollTo(0, 0));
+  await place("p", undefined);
+  const box = win.getByLabel("Comment", { exact: true }).and(win.locator("textarea"));
+  await box.fill("Half a thou");
+  await win.keyboard.press("Escape");
+  await box.waitFor({ state: "detached" });
+  await place("p", undefined);
+  assert.equal(await box.inputValue(), "Half a thou");
+  await win.keyboard.press("Escape");
+  await win.getByRole("article", { name: "Comment 1" }).getByTitle("Show it on the page").click();
+  const card = win.getByRole("dialog", { name: "Comment 1" });
+  await card.getByRole("button", { name: "Edit" }).click();
+  await box.fill("Say the date too.");
+  await win.keyboard.press("Enter");
+  await card.getByText("Say the date too.").waitFor();
+  await win.getByRole("article", { name: "Comment 1" }).getByText(/^Asked Skipper/).waitFor();
 });
 
 test("resolving, opening again, deleting, and all is there the next time", async () => {

@@ -23,6 +23,13 @@ type Attr struct {
 	To    int
 }
 
+// Run is a piece of text in the code, without its quotes.
+type Run struct {
+	From  int
+	To    int
+	Quote byte // 0 in markup
+}
+
 // Tag is an opening tag in the code.
 type Tag struct {
 	File  string
@@ -37,6 +44,7 @@ type Tag struct {
 	Kids  []*Tag
 	Nth   int // how many tags of the same name stand before it in Up
 	Texts []string
+	Runs  []Run  // where the Texts stand
 	Says  bool   // it also shows text that is worked out
 	Vary  bool   // conditions or loops decide which tags are in it
 	Owner string // the function that it is in, if that can be a component

@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-asks-"));
@@ -51,7 +51,7 @@ before(async () => {
   await win.locator("iframe").first().waitFor();
   await button("Add an agent").click();
   for (const name of ["Skipper", "Bosun"]) {
-    await button("Add your own by its command").click();
+    await ownAgent(win);
     await win.getByLabel("Name", { exact: true }).fill(name);
     await win.getByLabel("Command").fill(fake);
     await button("Save").click();
@@ -176,6 +176,7 @@ test("each thread keeps its own unsent text, also over a restart", async () => {
 test("stopping says that it was heard", async () => {
   await box().fill("");
   await say("hang");
+  await win.locator(".thread .says", { hasText: "Hanging" }).waitFor(); // before that, stopping is done at once
   await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click();
   await win.locator(".thread").getByText("Stopping").waitFor();
   assert.equal(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).isDisabled(), true);

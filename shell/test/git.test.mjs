@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { ownAgent, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-git-"));
@@ -119,7 +119,7 @@ test("only what is staged is committed, and the rest can be discarded and come b
 
 test("the agent writes a message, and the person can change it", async () => {
   await button("Add an agent").click();
-  await button("Add your own by its command").click();
+  await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill("Skipper");
   await win.getByLabel("Command", { exact: true }).fill(fake);
   await button("Save").click();

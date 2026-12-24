@@ -384,11 +384,13 @@ ipcMain.handle("hands", async (e, what, name, m) => {
 });
 
 // What the app's frameworks and markup tell of some elements. It runs among the page's own scripts, so nothing in the answer is trusted.
-ipcMain.handle("trace", async (e, name, places) => {
+ipcMain.handle("trace", async (e, name, places, words) => {
   const frame = frameNamed(e, name);
+  // Words that are only tried: the code is found by the ones that the page had.
+  const had = Array.isArray(words) ? words.slice(0, 500).filter((w) => Array.isArray(w?.place) && w.place.every(Number.isInteger)).map((w) => ({ place: w.place, text: String(w.text) })) : [];
   if (!frame || !Array.isArray(places) || !places.every((p) => Array.isArray(p) && p.every(Number.isInteger))) return null;
   const late = new Promise((ok) => setTimeout(ok, 4000, null));
-  return plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))})`).catch(() => null), late]));
+  return plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
 });
 
 const fromWeft = (e) => win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin;

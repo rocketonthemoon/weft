@@ -61,12 +61,12 @@ export interface WeftShell {
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
   hands(what: "act" | "run" | "log" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
-  trace(name: string, places: number[][]): Promise<{ nodes: { up: number }[]; ask: number[] } | null>;
+  trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[] } | null>;
   platform: string;
   version: string;
 }
 
-export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
+export const shell = (globalThis as unknown as { weftShell?: WeftShell }).weftShell;
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;

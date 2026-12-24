@@ -3,7 +3,9 @@
  * from <html> to an element, by number. It has to work alone, because its text is sent there. The core finds the
  * code with it (internal/source).
  */
-export function trace(places) {
+export function trace(places, had = []) {
+  const at = (place) => { let e = document.documentElement; for (const i of place) e = e?.children[i]; return e; };
+  const texts = new Map(had.map((h) => [at(h.place), h.text]));
   const nodes = [];
   const known = new Map();
   const list = (first, next, max = 40) => {
@@ -21,7 +23,7 @@ export function trace(places) {
     for (let p = e.previousElementSibling; p; p = p.previousElementSibling) if (p.tagName === e.tagName) nth++;
     let text = "";
     for (const n of e.childNodes) if (n.nodeType === 3 && text.length < 2000) text += n.data;
-    const node = { up, tag: e.localName, classes: [...e.classList], attrs, text: text.slice(0, 2000), kids: [...e.children].slice(0, 60).map((k) => k.localName), nth, at: "", files: [], owners: [] };
+    const node = { up, tag: e.localName, classes: [...e.classList], attrs, text: (texts.get(e) ?? text).slice(0, 2000), kids: [...e.children].slice(0, 60).map((k) => k.localName), nth, at: "", files: [], owners: [] };
     // What frameworks tell in development. They may keep it elsewhere tomorrow; then the core does without.
     try {
       const at = e.__svelte_meta?.loc;
@@ -37,10 +39,6 @@ export function trace(places) {
     known.set(e, nodes.length - 1);
     return nodes.length - 1;
   };
-  const ask = places.map((place) => {
-    let e = document.documentElement;
-    for (const i of place) e = e?.children[i];
-    return add(e);
-  });
+  const ask = places.map((place) => add(at(place)));
   return { nodes, ask };
 }

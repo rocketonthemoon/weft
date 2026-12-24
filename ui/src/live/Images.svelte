@@ -1,13 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { call } from "./api.ts";
+  import { pictureAddress, putPicture, readPictures, type Picture } from "./pictures.ts";
   import type { Found } from "./search.svelte.ts";
 
-  interface Picture { path: string; size: number; rev: string }
   interface Shows { frame: string; path: string; id: number }
-  let { project, fresh, pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { project, fresh, first = "", pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; first?: string; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
   let list = $state.raw<Picture[] | null>(null);
-  let chosen = $state("");
+  let chosen = $state(untrack(() => first));
+  $effect(() => { if (first) chosen = first; });
   let filter = $state("");
   let done = $state("");
   let over = $state<string | null>(null); // a folder that files are dragged over
@@ -20,7 +21,7 @@
   const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
   const ext = (p: string) => p.slice(p.lastIndexOf(".")).toLowerCase();
   const act = (what: Promise<unknown>) => { what.catch(onerror); };
-  const address = (p: Picture) => `/live/image?project=${project}&path=${encodeURIComponent(p.path)}&rev=${p.rev}`;
+  const address = (p: Picture) => pictureAddress(project, p);
   const weight = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1000)} KB` : `${(n / 1e6).toFixed(1)} MB`);
   const one = $derived(list?.find((p) => p.path === chosen));
   const folders = $derived.by(() => {
@@ -33,7 +34,7 @@
     return [...out].sort(([a], [b]) => a.localeCompare(b));
   });
 
-  const read = async () => { list = await call<Picture[]>("POST", `/live/images?project=${project}`, {}); };
+  const read = async () => { list = await readPictures(project); };
   const again = () => act(read());
   $effect(() => { void fresh; untrack(again); });
   // Where the chosen picture is used: in the code by its name, and on the pages as they are now.
@@ -46,12 +47,7 @@
       .then(([a, p]) => { if (chosen === path) used = { name, files: a.files, pages: p }; }).catch(onerror);
   });
 
-  async function put(path: string, file: File, instead = false) {
-    const r = await fetch(`/live/image?project=${project}&path=${encodeURIComponent(path)}${instead ? "&over=1" : ""}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
-    const a = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(a.error ?? `${file.name} could not be added.`);
-    return a.path as string;
-  }
+  const put = (path: string, file: File, instead = false) => putPicture(project, path, file, instead);
   async function add(folder: string, files: File[]) {
     try {
       let last = "";

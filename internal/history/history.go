@@ -373,18 +373,24 @@ var ErrGone = errors.New("the history does not have that any more")
 
 // Undo takes back one thing that was done. Files that changed since are left alone and returned.
 func (b *Book) Undo(ctx context.Context, id int64) (left []string, err error) {
+	_, left, err = b.Turn(ctx, id)
+	return left, err
+}
+
+// Turn is Undo that also gives the change it made, so that this can be taken back too.
+func (b *Book) Turn(ctx context.Context, id int64) (back int64, left []string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.undo(ctx, id)
 }
 
-func (b *Book) undo(ctx context.Context, id int64) ([]string, error) {
+func (b *Book) undo(ctx context.Context, id int64) (int64, []string, error) {
 	left := []string{}
 	op, ok, err := b.store.Op(ctx, b.project, id)
 	if err != nil {
-		return left, err
+		return 0, left, err
 	} else if !ok || op.Open {
-		return left, ErrGone
+		return 0, left, ErrGone
 	}
 	var edits []Edit
 	for _, f := range op.Files {
@@ -398,8 +404,8 @@ func (b *Book) undo(ctx context.Context, id int64) ([]string, error) {
 	if op.What == "rename" { // so that nothing looks deleted
 		what = op.What
 	}
-	_, err = b.do(ctx, what, "", edits, nil)
-	return left, err
+	back, err := b.do(ctx, what, "", edits, nil)
+	return back, left, err
 }
 
 // Version is what a file held at some time.

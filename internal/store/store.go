@@ -89,6 +89,8 @@ var steps = []string{
 	`ALTER TABLE comments ADD COLUMN made_by TEXT NOT NULL DEFAULT ''`,
 	// The thread whose agent started this one.
 	`ALTER TABLE threads ADD COLUMN parent TEXT NOT NULL DEFAULT ''`,
+	// JSON: which agent has the comment, in which thread, and since when.
+	`ALTER TABLE comments ADD COLUMN asked TEXT NOT NULL DEFAULT ''`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
@@ -339,11 +341,19 @@ type Comment struct {
 	Made   int64           `json:"made"` // Unix milliseconds
 	Solved bool            `json:"solved"`
 	By     string          `json:"by,omitempty"` // the agent that wrote it; "" is the person
+	Asked  *Asked          `json:"asked,omitempty"`
+}
+
+// Asked says that a comment went to an agent.
+type Asked struct {
+	Agent  string `json:"agent"`
+	Thread string `json:"thread"`
+	When   int64  `json:"when"`
 }
 
 // Comments lists the comments of a project, the oldest first.
 func (s *Store) Comments(ctx context.Context, project int64) ([]Comment, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, page, spot, text, made_at, solved, made_by FROM comments WHERE project_id = ? ORDER BY id", project)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, page, spot, text, made_at, solved, made_by, asked FROM comments WHERE project_id = ? ORDER BY id", project)
 	if err != nil {
 		return nil, err
 	}
@@ -351,23 +361,34 @@ func (s *Store) Comments(ctx context.Context, project int64) ([]Comment, error) 
 	list := []Comment{}
 	for rows.Next() {
 		var c Comment
-		var spot string
-		if err := rows.Scan(&c.ID, &c.Page, &spot, &c.Text, &c.Made, &c.Solved, &c.By); err != nil {
+		var spot, asked string
+		if err := rows.Scan(&c.ID, &c.Page, &spot, &c.Text, &c.Made, &c.Solved, &c.By, &asked); err != nil {
 			return nil, err
 		}
 		c.Spot = json.RawMessage(spot)
+		if asked != "" && json.Unmarshal([]byte(asked), &c.Asked) != nil {
+			c.Asked = nil
+		}
 		list = append(list, c)
 	}
 	return list, rows.Err()
 }
 
-// SaveComment adds a comment, or changes the one with its ID. Only its text and whether it is solved can change.
+// SaveComment adds a comment, or changes the one with its ID. Its page, place and writer stay.
 func (s *Store) SaveComment(ctx context.Context, project int64, c Comment) error {
+	asked := ""
+	if c.Asked != nil {
+		b, err := json.Marshal(c.Asked)
+		if err != nil {
+			return err
+		}
+		asked = string(b)
+	}
 	var err error
 	if c.ID == 0 {
 		_, err = s.db.ExecContext(ctx, "INSERT INTO comments (project_id, page, spot, text, made_at, made_by) VALUES (?, ?, ?, ?, ?, ?)", project, c.Page, string(c.Spot), c.Text, c.Made, c.By)
 	} else {
-		_, err = s.db.ExecContext(ctx, "UPDATE comments SET text = ?, solved = ? WHERE id = ? AND project_id = ?", c.Text, c.Solved, c.ID, project)
+		_, err = s.db.ExecContext(ctx, "UPDATE comments SET text = ?, solved = ?, asked = ? WHERE id = ? AND project_id = ?", c.Text, c.Solved, asked, c.ID, project)
 	}
 	return err
 }

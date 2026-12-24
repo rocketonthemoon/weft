@@ -135,9 +135,11 @@ func TestPlan(t *testing.T) {
 }
 @media (min-width: 600px) { .trip { gap: 20px; } }
 .tall { height: 3rem; }
+.pad { padding: 1rem 20px 2px !important }
+.odd { padding: 4px; padding-left: 9px }
 .card { .title { font: 600 20px/1.2 serif; } &:hover { color: blue } }
 `
-	plain := project(t, map[string]string{"app.css": css, "a.jsx": `const A = () => <div className="trip" style={{ width: 20, height: "3em" }}><p className="wide">x</p><i style={z} /></div>;`, "b.html": `<p style="color: red; width: 10px">x</p>`, "c.vue": "<template><div><h3 class=\"t\">x</h3></div></template><style scoped>h3 { gap: 1px }</style>", "d.vue": "<template><h3>y</h3></template><style scoped>h3 { gap: 5px }</style>", "a.module.css": ".row { gap: 2px }"})
+	plain := project(t, map[string]string{"app.css": css, "a.jsx": `const A = () => <div className="trip" style={{ width: 20, height: "3em" }}><p className="wide">x</p><i style={z} /></div>;`, "e.jsx": `const E = () => <p style={{ padding: "0 20px" }}><b style={{ padding: 20, gap: 1 }}>x</b></p>;`, "b.html": `<p style="color: red; width: 10px">x</p>`, "c.vue": "<template><div><h3 class=\"t\">x</h3></div></template><style scoped>h3 { gap: 1px }</style>", "d.vue": "<template><h3>y</h3></template><style scoped>h3 { gap: 5px }</style>", "a.module.css": ".row { gap: 2px }"})
 	tail := project(t, map[string]string{"app.css": `@import "tailwindcss"; .mine { gap: 3px }`, "a.jsx": "const A = () => <div className=\"flex rounded-xl px-5 bg-surface/50 h-[68px]\"><p>x</p><b className={`gap-2 ${y}`} /><Box /></div>;"})
 	for _, c := range []struct {
 		x    *Index
@@ -164,6 +166,15 @@ func TestPlan(t *testing.T) {
 		{plain, "a.jsx", 0, Want{Property: "width", Value: "40px", Inline: true}, `width: 40, height`},
 		{plain, "a.jsx", 0, Want{Property: "height", Value: "40px", Inline: true}, `height: "40px"`},
 		{plain, "a.jsx", 2, Want{Property: "height", Value: "40px", Inline: true}, "worked out in the code"},
+		{plain, "a.jsx", 0, Want{Property: "padding-inline", Value: "16px", Selector: ".trip"}, "padding: 0 16px;"},
+		{plain, "a.jsx", 0, Want{Property: "padding-block", Value: "20px", Selector: ".trip"}, "padding: 20px;"},
+		{plain, "a.jsx", 0, Want{Property: "padding-block", Value: "8px", Selector: ".pad", Rem: 16}, "padding: 0.5rem 20px !important"},
+		{plain, "a.jsx", 0, Want{Property: "padding-inline", Value: "8px", Selector: ".pad", Rem: 16}, "padding: 1rem 8px 2px !important"},
+		{plain, "a.jsx", 0, Want{Property: "padding-inline", Value: "8px", Selector: ".odd"}, "one by one"},
+		{plain, "a.jsx", 0, Want{Property: "width", Value: "auto", Inline: true}, `width: "auto", height`},
+		{plain, "a.jsx", 0, Want{Property: "background-color", Value: "transparent", Selector: ".wide"}, `no-repeat transparent;`},
+		{plain, "e.jsx", 0, Want{Property: "padding-inline", Value: "8px", Inline: true}, `padding: "0 8px" }`},
+		{plain, "e.jsx", 1, Want{Property: "padding-block", Value: "8px", Inline: true}, `padding: "8px 20px", gap`},
 		{plain, "c.vue", 2, Want{Property: "gap", Value: "4px", Selector: "h3[data-v-e17ea971]"}, "<style scoped>h3 { gap: 4px }"},
 		{plain, "d.vue", 1, Want{Property: "gap", Value: "4px", Selector: "h3[data-v-e17ea971]"}, "several files: "},
 		{plain, "b.html", 0, Want{Property: "width", Value: "40px", Inline: true}, `style="color: red; width: 40px"`},
@@ -174,6 +185,8 @@ func TestPlan(t *testing.T) {
 		{tail, "a.jsx", 0, Want{Property: "height", Value: "80px", Selector: `.h-\[68px\]`}, `h-20"`},
 		{tail, "a.jsx", 0, Want{Property: "background-color", Variable: "--color-brand", Selector: `.bg-surface\/50`}, "px-5 bg-brand h-"},
 		{tail, "a.jsx", 1, Want{Property: "padding", Value: "10px", Selector: "*, ::before"}, `<p className="p-[10px]">`},
+		{tail, "a.jsx", 0, Want{Property: "padding-inline", Value: "16px", Selector: ".px-5"}, "rounded-xl px-4 bg"},
+		{tail, "a.jsx", 0, Want{Property: "height", Value: "auto", Selector: `.h-\[68px\]`}, `h-auto"`},
 		{tail, "a.jsx", 0, Want{Property: "gap", Value: "14px"}, `h-[68px] gap-[14px]"`},
 		{tail, "a.jsx", 1, Want{Property: "color", Value: "#fff"}, `<p className="text-[#fff]">`},
 		{tail, "a.jsx", 2, Want{Property: "gap", Value: "8px", Selector: ".gap-2"}, "worked out in the code"},
@@ -204,6 +217,65 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestSay(t *testing.T) {
+	x := project(t, map[string]string{
+		"a.html":   "<h1>\n  Split to Hvar\n</h1><p>Tom &amp; Jo</p><p>a&nbsp;b</p><h2>Split to <em>Hvar</em></h2><p>one<b>two</b>three</p>{% for t in l %}<li>Book</li>{% endfor %}<i>{{ t.x }} now</i><s>{% trans \"a\" %}</s>",
+		"b.jsx":    "const B = ({title}) => <div><button><svg/>Book</button><p>{\"Fixed\"}</p><p>{`It's`}</p><b>{title}</b><i>{t(\"a\")}</i></div>;",
+		"c.vue":    "<template><p>Hi</p><p>{{ a }}</p></template>",
+		"d.svelte": "<p>Hi</p><p>{a}</p>",
+	})
+	for _, c := range []struct {
+		file      string
+		tag       int
+		now, says string
+		want      string
+	}{
+		{"a.html", 0, "Split to Hvar", "Split\n to  Vis ", "<h1>\n  Split to Vis\n</h1>"},
+		{"a.html", 1, "Tom & Jo", `Tom & "Jo" <3`, `<p>Tom &amp; "Jo" &lt;3</p>`},
+		{"a.html", 2, "a\u00a0b", "c", "special spaces"},
+		{"a.html", 3, "Split to", "Off to", "<h2>Off to <em>Hvar</em></h2>"},
+		{"a.html", 4, "Hvar", "Vis", "<em>Vis</em>"},
+		{"a.html", 5, "one three", "x", "several parts"},
+		{"a.html", 7, "Book", "Buy", "<li>Buy</li>"},
+		{"a.html", 7, "Else", "Buy", "something else than the code"},
+		{"a.html", 7, "Book", " ", "without words"},
+		{"a.html", 7, "Book", "a {b}", "{ and }"},
+		{"a.html", 8, "5 now", "x", "data or code"},
+		{"a.html", 9, "a", "x", "data or code"},
+		{"b.jsx", 1, "Book", "Buy", "<svg/>Buy</button>"},
+		{"b.jsx", 3, "Fixed", `a "b" \ & c`, `{"a \"b\" \\ & c"}`},
+		{"b.jsx", 4, "It's", "a `b`", "{`a \\`b\\``}"},
+		{"b.jsx", 5, "x", "y", "data or code"},
+		{"b.jsx", 6, "x", "y", "data or code"},
+		{"c.vue", 1, "Hi", "Ho", "<p>Ho</p><p>{{"},
+		{"c.vue", 2, "x", "Ho", "data or code"},
+		{"d.svelte", 0, "Hi", "Ho", "<p>Ho</p>"},
+		{"d.svelte", 1, "x", "Ho", "data or code"},
+	} {
+		all, err := x.Tags()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mine []*Tag
+		for _, tag := range all {
+			if tag.File == c.file {
+				mine = append(mine, tag)
+			}
+		}
+		e, err := x.Say(mine[c.tag], c.now, c.says)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		} else {
+			text, _ := x.read(e.File)
+			got = text[:e.From] + e.Text + text[e.To:]
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s %d %s\n got %s\nwant %s", c.file, c.tag, words(mine[c.tag:c.tag+1]), got, c.want)
+		}
+	}
+}
+
 func FuzzScan(f *testing.F) {
 	f.Add("a.tsx", "const a = <b c={`${<d/>}`}>{x}</b>")
 	f.Add("a.html", `<p class="{% if a %}b">{{ c }}<li>`)
@@ -214,6 +286,11 @@ func FuzzScan(f *testing.F) {
 			for _, a := range tag.Attrs {
 				if a.From > a.To || a.To > len(text) || a.From > 0 && text[a.From:a.To] != a.Value {
 					t.Fatalf("%+v", a)
+				}
+			}
+			for i, r := range tag.Runs {
+				if clean(text[r.From:r.To]) != tag.Texts[i] {
+					t.Fatalf("%+v", tag)
 				}
 			}
 			if tag.From >= len(text) || text[tag.From] != '<' {

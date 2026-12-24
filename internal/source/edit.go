@@ -82,6 +82,7 @@ var (
 
 // Properties that weft changes by itself.
 var known = map[string]string{
+	"padding-inline": "length", "padding-block": "length",
 	"width": "length", "height": "length", "border-radius": "length", "gap": "length", "padding": "length", "font-size": "length", "border-width": "length",
 	"font-weight": "number", "background-color": "colour", "color": "colour", "border-color": "colour", "text-align": "word", "border-style": "word",
 }
@@ -92,6 +93,9 @@ func (w Want) value() (string, error) {
 		return "var(" + w.Variable + ")", nil
 	}
 	if kind == "length" && length.MatchString(w.Value) || kind == "colour" && hex.MatchString(w.Value) || kind == "number" && length.MatchString(w.Value) || kind == "word" && word.MatchString(w.Value) {
+		return w.Value, nil
+	}
+	if w.Value == "auto" && (w.Property == "width" || w.Property == "height") || w.Value == "transparent" && kind == "colour" {
 		return w.Value, nil
 	}
 	return "", No{Why: "weft can't write this value by itself."}
@@ -113,6 +117,21 @@ func (x *Index) inline(tag *Tag, w Want, value string) (Edit, error) {
 		// style={{ width: 20, color: "red" }}
 		key := camel(w.Property)
 		m := regexp.MustCompile(`(?:^|[{,\s])["']?`+key+`["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|(-?\d+(?:\.\d+)?))\s*(?:[,}]|$)`).FindAllStringSubmatchIndex(a.Value, -1)
+		if len(m) == 0 && paddings[w.Property] != nil {
+			// padding: "0 20px", or padding: 20
+			m = regexp.MustCompile(`(?:^|[{,\s])["']?padding["']?\s*:\s*("[^"]*"|'[^']*'|\d+(?:\.\d+)?)\s*(?:[,}]|$)`).FindAllStringSubmatchIndex(a.Value, -1)
+			if len(m) == 1 {
+				old := a.Value[m[0][2]:m[0][3]]
+				if quoted := strings.Trim(old, `"'`); quoted != old {
+					old = quoted
+				} else {
+					old += "px"
+				}
+				if all, ok := w.side(old, value); ok {
+					return Edit{tag.File, a.From + m[0][2], a.From + m[0][3], strconv.Quote(all)}, nil
+				}
+			}
+		}
 		if len(m) != 1 {
 			return Edit{}, No{Why: "The style is worked out in the code."}
 		}
@@ -165,6 +184,22 @@ func pick(list []decl, text string, base int, w Want, value string) (Edit, error
 			}
 			return Edit{d.file, from, to, w.unit(text[from-base:to-base], value)}, nil
 		}
+		if own := paddings[w.Property]; own != nil {
+			if slices.Contains(own, d.prop) {
+				return Edit{}, No{Why: "The sides are set one by one."}
+			}
+			if d.prop != "padding" {
+				continue
+			}
+			from, to := d.from, d.to
+			if j := strings.Index(text[from-base:to-base], "!important"); j >= 0 {
+				to = from + len(strings.TrimRight(text[from-base:from-base+j], " "))
+			}
+			if all, ok := w.side(text[from-base:to-base], value); ok {
+				return Edit{d.file, from, to, all}, nil
+			}
+			return Edit{}, No{Why: "“padding: " + text[from-base:to-base] + "” is worked out in the code."}
+		}
 		if !slices.Contains(short[w.Property], d.prop) {
 			// border-top-width decides a part of it.
 			if sides.MatchString(d.prop) && strings.HasPrefix(w.Property, "border-") && w.Property != "border-radius" || strings.HasPrefix(d.prop, w.Property+"-") && w.Property != "font-size" || strings.HasPrefix(d.prop, "border-") && strings.HasSuffix(w.Property, d.prop[strings.LastIndexByte(d.prop, '-'):]) && strings.HasPrefix(w.Property, "border-") {
@@ -185,6 +220,37 @@ func pick(list []decl, text string, base int, w Want, value string) (Edit, error
 		return Edit{d.file, d.from + fits[0][0], d.from + fits[0][1], w.unit(old[fits[0][0]:fits[0][1]], value)}, nil
 	}
 	return Edit{}, No{Why: "weft did not find where it is set."}
+}
+
+var paddings = map[string][]string{
+	"padding-inline": {"padding-left", "padding-right", "padding-inline-start", "padding-inline-end"},
+	"padding-block":  {"padding-top", "padding-bottom", "padding-block-start", "padding-block-end"},
+}
+
+// side changes two sides that face each other in the short form: top, right, bottom, left. The others stay as they are written.
+func (w Want) side(old, value string) (string, bool) {
+	p := token.FindAllString(old, -1)
+	if len(p) == 0 || len(p) > 4 || strings.Join(p, " ") != strings.Join(strings.Fields(old), " ") || len(p) == 1 && strings.HasPrefix(p[0], "var(") {
+		return "", false // one variable can hold several sides
+	}
+	for i := len(p); i < 4; i++ {
+		p = append(p, p[max(0, i-2)])
+	}
+	at := 0
+	if w.Property == "padding-inline" {
+		at = 1
+	}
+	p[at] = w.unit(p[at], value)
+	p[at+2] = p[at]
+	switch {
+	case p[1] == p[3] && p[0] == p[2] && p[0] == p[1]:
+		p = p[:1]
+	case p[1] == p[3] && p[0] == p[2]:
+		p = p[:2]
+	case p[1] == p[3]:
+		p = p[:3]
+	}
+	return strings.Join(p, " "), true
 }
 
 // unit writes a size as the code did it before: in rem, if it was one.
@@ -375,15 +441,17 @@ var steps = `(?:\d+(?:\.\d+)?|px|\d+/\d+|full|screen|auto|fit|min|max|\[[^\]]+\]
 var tone = `(?:[a-z]+-\d{2,3}|black|white|transparent|current|inherit|[a-z][a-z0-9-]*|\[[^\]]+\]|\([^)]+\))(?:/[\w.\[\]%]+)?`
 
 var families = map[string]family{
-	"width":            {start: "w-", own: regexp.MustCompile(`^w-` + steps + `$`)},
-	"height":           {start: "h-", own: regexp.MustCompile(`^h-` + steps + `$`)},
+	"width":            {start: "w-", own: regexp.MustCompile(`^w-` + steps + `$`), exact: map[string]string{"auto": "w-auto"}},
+	"height":           {start: "h-", own: regexp.MustCompile(`^h-` + steps + `$`), exact: map[string]string{"auto": "h-auto"}},
+	"padding-inline":   {start: "px-", own: regexp.MustCompile(`^px-` + steps + `$`)},
+	"padding-block":    {start: "py-", own: regexp.MustCompile(`^py-` + steps + `$`)},
 	"gap":              {start: "gap-", own: regexp.MustCompile(`^gap-` + steps + `$`)},
 	"padding":          {start: "p-", own: regexp.MustCompile(`^p-` + steps + `$`)},
 	"border-radius":    {start: "rounded-", own: regexp.MustCompile(`^rounded(?:-(?:none|xs|sm|md|lg|xl|2xl|3xl|4xl|full|\[[^\]]+\]|\([^)]+\)))?$`), exact: map[string]string{"0px": "rounded-none"}},
 	"font-size":        {start: "text-", own: regexp.MustCompile(`^text-(?:xs|sm|base|lg|xl|\dxl|\[[^\]]+\]|\([^)]+\))(?:/\S+)?$`)},
 	"font-weight":      {start: "font-", own: regexp.MustCompile(`^font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black|\[\d+\])$`), exact: map[string]string{"400": "font-normal", "500": "font-medium", "600": "font-semibold", "700": "font-bold", "300": "font-light", "800": "font-extrabold"}},
 	"text-align":       {start: "text-", own: regexp.MustCompile(`^text-(?:left|center|right|justify|start|end)$`), exact: map[string]string{"left": "text-left", "center": "text-center", "right": "text-right", "justify": "text-justify"}},
-	"background-color": {start: "bg-", own: regexp.MustCompile(`^bg-` + tone + `$`)},
+	"background-color": {start: "bg-", own: regexp.MustCompile(`^bg-` + tone + `$`), exact: map[string]string{"transparent": "bg-transparent"}},
 	"color":            {start: "text-", own: regexp.MustCompile(`^text-` + tone + `$`)},
 	"border-color":     {start: "border-", own: regexp.MustCompile(`^border-` + tone + `$`)},
 	"border-width":     {start: "border-", own: regexp.MustCompile(`^border(?:-(?:\d+|\[[^\]]+\]))?$`), exact: map[string]string{"1px": "border", "0px": "border-0", "2px": "border-2", "4px": "border-4"}},
@@ -404,7 +472,7 @@ func (f family) write(w Want) string {
 		return f.start + "[length:var(" + w.Variable + ")]"
 	}
 	// The usual steps are 4 px each, and quarters of them.
-	if px, ok := strings.CutSuffix(w.Value, "px"); ok && (w.Property == "width" || w.Property == "height" || w.Property == "gap" || w.Property == "padding") {
+	if px, ok := strings.CutSuffix(w.Value, "px"); ok && (w.Property == "width" || w.Property == "height" || w.Property == "gap" || strings.HasPrefix(w.Property, "padding")) {
 		if n, err := strconv.ParseFloat(px, 64); err == nil && math.Mod(n, 4) == 0 && n >= 0 && n <= 96 {
 			return f.start + strconv.Itoa(int(n/4))
 		}

@@ -25,6 +25,12 @@ func TestComments(t *testing.T) {
 	if len(list) != 1 || list[0].Text != "Smaller" || !list[0].Solved || list[0].Page != "/" || list[0].Made != c.Made {
 		t.Fatalf("%+v", list)
 	}
+	// Who was asked about it stays, also when its words change.
+	asked := &store.Asked{Agent: "Skipper", Thread: "t1", When: 5}
+	ask(t, s, "POST", "/live/comments/save"+first, store.Comment{ID: c.ID, Spot: spot, Text: "Smaller", Asked: asked}, &list, http.StatusOK)
+	if len(list) != 1 || list[0].Asked == nil || *list[0].Asked != *asked {
+		t.Fatalf("%+v", list)
+	}
 	// Another project neither sees nor changes it.
 	other := "?project=" + strconv.FormatInt(post2(t, s, t.TempDir()).Project.ID, 10)
 	ask(t, s, "POST", "/live/comments/remove"+other, map[string]int64{"id": c.ID}, &list, http.StatusOK)

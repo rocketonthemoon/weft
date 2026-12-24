@@ -265,6 +265,7 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 		case "wait":
 			<-ctx.Done()
 		case "hang":
+			say("Hanging")
 			select {}
 		case "die":
 			fmt.Fprintln(os.Stderr, "out of memory")
