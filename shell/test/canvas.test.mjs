@@ -136,6 +136,22 @@ test("Ctrl and the wheel over a live page zoom the canvas, not the page", async 
   assert.equal(await win.evaluate("visualViewport.scale"), 1);
 });
 
+test("a page that scrolls to something moves itself, never the canvas", async () => {
+  const path = (await tabs())[0];
+  const page = await board(path);
+  const view = await win.locator(".view").boundingBox();
+  await win.locator(".tools").getByRole("button", { name: "Move the canvas" }).click();
+  await win.mouse.move(view.x + view.width / 2, view.y + 20);
+  await win.mouse.down();
+  await win.mouse.move(view.x + view.width / 2, view.y + view.height - 20, { steps: 3 });
+  await win.mouse.up();
+  await win.locator(".tools").getByRole("button", { name: "Use the app" }).click();
+  await page.evaluate(() => { const at = document.createElement("i"); at.style.cssText = "position:absolute;top:1150px"; document.body.append(at); at.scrollIntoView({ block: "end" }); });
+  await win.waitForTimeout(400);
+  assert.deepEqual(await win.locator(".view").evaluate((v) => [v.scrollLeft, v.scrollTop]), [0, 0]);
+  await win.getByRole("button", { name: "Show all pages" }).click();
+});
+
 test("a hostile page gets nothing of weft", async () => {
   await open(`${origin}/hostile`);
   const page = await until(async () => { const f = await board("/hostile"); return (await f.evaluate("window.finished")) && f; }, "the attempts finish");

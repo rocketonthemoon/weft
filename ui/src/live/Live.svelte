@@ -1744,7 +1744,7 @@
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .notes { flex: none; }
-  .view { position: relative; flex: 1; min-height: 120px; overflow: hidden; background: var(--bg); }
+  .view { position: relative; flex: 1; min-height: 120px; overflow: clip; background: var(--bg); }
   .view.closeUp { position: fixed; inset: 0; z-index: 50; }
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
   .view.grab { cursor: grab; }
