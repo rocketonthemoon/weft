@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import type { Change, Git } from "./git.svelte.ts";
+  import { fileIcon } from "./icons.ts";
   import { tabRow } from "./tabs.ts";
   import History from "./History.svelte";
   import DiffLines from "./DiffLines.svelte";
@@ -181,7 +182,7 @@
       {#each code.tabs as f (f.path)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="tab" class:on={f.path === code.path} title={f.path} onauxclick={(e) => e.button === 1 && code.close(f.path)}>
-          <button class="name" aria-current={f.path === code.path} class:gone={f.state === "gone"} onclick={() => (code.path = f.path)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
+          <button class="name" aria-current={f.path === code.path} class:gone={f.state === "gone"} onclick={() => (code.path = f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
           <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => code.close(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
         </div>
       {/each}
@@ -192,14 +193,14 @@
     <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
-        <button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
+        <div class="acts"><button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div></div>
     {:else if t.state === "changed"}
       <div class="ask" role="alert"><span>This file changed outside of this tab, and you changed it here too.</span>
-        <button aria-pressed={!!differs} onclick={() => act(compare())}>{differs ? "Hide the difference" : "Compare"}</button><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="What you typed goes into the history of this file" onclick={() => act(code.take(t.path).then(() => onnote("The other text is here. What you typed is in the history of this file.", true)))}>Take the other one</button></div>
+        <div class="acts"><button aria-pressed={!!differs} onclick={() => act(compare())}>{differs ? "Hide the difference" : "Compare"}</button><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="What you typed goes into the history of this file" onclick={() => act(code.take(t.path).then(() => onnote("The other text is here. What you typed is in the history of this file.", true)))}>Take the other one</button></div></div>
       {#if differs}<div class="differs" role="region" aria-label="What is different"><p>Red is only in the file now, green is only in what you typed.</p>{#each differs.hunks as h, i (i)}<DiffLines hunk={h} numbers />{:else}<p>The text is the same.</p>{/each}</div>{/if}
     {:else if t.state === "gone"}
       <div class="ask" role="alert"><span>This file was deleted or moved. Its text is still here.</span>
-        <button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => (t.dirty ? act(code.drop(t.path)) : code.close(t.path, true))}>Close</button></div>
+        <div class="acts"><button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => (t.dirty ? act(code.drop(t.path)) : code.close(t.path, true))}>Close</button></div></div>
     {:else if left > 0}
       <div class="ask" role="note"><span>{left === 1 ? "1 conflict" : `${left} conflicts`} left. Choose a side above each one, or write what is right.</span></div>
     {:else if left === 0}
@@ -208,6 +209,7 @@
       <div class="ask" role="note"><span>This file has different kinds of line endings. Saving gives every line {t.mixed}, so git will show more lines as changed than you typed.</span></div>
     {/if}
     {#if t.past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
+    {:else if t.no && t.rev && fileIcon(t.path) === "file-media"}<div class="picture"><img src={code.address(t.path, t.rev)} alt={short(t.path)} /></div>
     {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
   <div class="editor" class:away={!!t?.no} class:out={!!t?.past} bind:this={box}></div>
@@ -223,23 +225,26 @@
   .name i { font-size: 14px; color: #519aba; }
   .name.gone { text-decoration: line-through; }
   small { font-size: 12px; color: var(--ink-3); }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .tab .icon { opacity: 0; }
   .tab.on .icon, .tab:hover .icon, .tab .icon:focus-visible, .icon.dirty { opacity: 1; }
   .icon.dirty:not(:hover) i::before { content: "\ea71"; }
-  .bar { display: flex; align-items: center; gap: 8px; flex: none; height: 24px; padding: 0 12px 0 16px; color: var(--ink-3); }
+  .bar { display: flex; align-items: center; gap: 8px; flex: none; height: 28px; padding: 0 12px 0 16px; color: var(--ink-3); }
   .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar button { height: 20px; padding: 0 8px; border-radius: 2px; color: var(--ink); }
+  .bar button { height: 24px; padding: 0 8px; border-radius: 2px; color: var(--ink); }
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .bar button:hover:enabled { background: rgb(90 93 94 / 31%); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 5px 12px 5px 16px; background: #1d2b3a; color: var(--ink-hi); }
   .ask span { flex: 1; min-width: 200px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; }
   .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
   .ask button:hover { background: var(--line-2); }
   .ask .go { background: var(--blue); border-color: var(--blue); color: #fff; }
   .ask .go:hover { background: var(--blue-hover); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
+  .picture { position: absolute; inset: 64px 0 0; display: grid; place-items: center; padding: 16px; }
+  .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(#3a3a3a 0 25%, #2c2c2c 0 50%) 0 0 / 12px 12px; }
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }
   .out { display: none; }

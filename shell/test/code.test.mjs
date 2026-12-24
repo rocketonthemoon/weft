@@ -136,7 +136,9 @@ test("closing a tab asks before typed text goes away", async () => {
 
 test("a new file, by its folder and name", async () => {
   await win.getByRole("button", { name: "New file" }).click();
-  await win.getByLabel("Name of the new file, with its folder").fill("web/new/a.css");
+  const name = win.getByLabel("Name of the new file, with its folder");
+  await until(() => name.evaluate((i) => i === document.activeElement), "the keyboard is in the field");
+  await name.fill("web/new/a.css");
   await win.keyboard.press("Enter");
   await file("a.css").waitFor();
   await until(() => read("web/new/a.css") === "", "it exists");
@@ -155,7 +157,7 @@ test("a file is found by its name", async () => {
 test("files are renamed and deleted, with what is typed in them, and come back", async () => {
   await type("// typed");
   await file("Row.jsx").click({ button: "right" });
-  await win.getByRole("menuitem", { name: "Copy Path" }).waitFor();
+  await win.getByRole("menuitem", { name: "Copy path" }).waitFor();
   await shoot("file-menu");
   await win.getByRole("menuitem", { name: /^Rename/ }).click();
   const name = win.getByLabel("New name of Row.jsx");
@@ -180,6 +182,28 @@ test("files are renamed and deleted, with what is typed in them, and come back",
   await until(() => read("web/parts/Row.jsx").startsWith("export function Row") && existsSync(full("web/new/a.css")), "it is back");
   await win.getByRole("button", { name: /^Close Row.jsx/ }).click();
   await win.getByRole("button", { name: "Don't save" }).click();
+});
+
+test("a design stays on the canvas when it gets another name, and comes back when its deletion is undone", async () => {
+  const design = (name) => win.getByRole("region", { name: `Design ${name}` });
+  writeFileSync(full("plan.weft"), '<!doctype html>\n<html><head></head><body>\n<section data-board="One" style="position: absolute; width: 300px; height: 200px"></section>\n</body></html>\n');
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("plan.weft").click();
+  await design("plan.weft").waitFor();
+  await file("plan.weft").focus();
+  await win.keyboard.press("F2");
+  await win.getByLabel("New name of plan.weft").fill("trip.weft");
+  await win.keyboard.press("Enter");
+  await design("trip.weft").waitFor();
+  await win.getByRole("button", { name: "Undo", exact: true }).click();
+  await design("plan.weft").waitFor();
+  await file("plan.weft").focus();
+  await win.keyboard.press("Delete");
+  await design("plan.weft").waitFor({ state: "detached" });
+  await win.getByRole("button", { name: "Undo", exact: true }).click();
+  await design("plan.weft").waitFor();
+  await win.getByRole("button", { name: "App", exact: true }).click();
+  await win.getByRole("tab", { name: "Agent" }).click();
 });
 
 test("following the agent opens what it changes", async () => {

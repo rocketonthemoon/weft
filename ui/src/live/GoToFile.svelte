@@ -1,6 +1,7 @@
 <script lang="ts">
   // Opens a file by a part of its name.
   import { call } from "./api.ts";
+  import { fileIcon } from "./icons.ts";
 
   let { project, open, onopen, onclose, onerror }: { project: number; open: string[]; onopen: (path: string) => void; onclose: () => void; onerror: (e: unknown) => void } = $props();
   let text = $state("");
@@ -46,7 +47,7 @@
   <input use:focused role="combobox" aria-expanded="true" aria-controls="goto" aria-activedescendant="goto-{at}" aria-label="Name of the file" placeholder="Go to a file by its name" spellcheck="false" bind:value={text} />
   <div id="goto" role="listbox" aria-label="Files">
     {#each list ?? [] as p, i (p)}
-      <button id="goto-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} title={p} onclick={() => { onclose(); onopen(p); }} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{base(p)}</span><small>{dir(p)}</small>{#if open.includes(p)}<em>open</em>{/if}</button>
+      <button id="goto-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} title={p} onclick={() => { onclose(); onopen(p); }} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{fileIcon(p)}"></i><span>{base(p)}</span><small>{dir(p)}</small>{#if open.includes(p)}<em>open</em>{/if}</button>
     {/each}
     {#if list && !list.length}<p>No file has this in its name.</p>{/if}
   </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { fileIcon } from "./icons.ts";
   import { ago, letter, meaning, type Commit, type File, type Git, type Shown } from "./git.svelte.ts";
 
   let { git, agent, unsaved, shown, typing, onshow, onopen, onrequest, onsolve, onagent, onerror, onnote }: {
@@ -80,7 +81,7 @@
 {#snippet row(f: File, staged: boolean, conflict = false)}
   <div class="row" class:on={is(f, staged)}>
     <button class="file" title="{f.from ? `${f.from} → ` : ''}{f.path}: {meaning[f.kind].toLowerCase()}" onclick={() => (conflict ? onopen(f.path) : onshow({ path: f.path, staged }))}>
-      <i aria-hidden="true" class="codicon codicon-file-code"></i><span class={f.kind}>{base(f.path)}</span>{" "}<small>{dir(f.path)}</small>
+      <i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span class={f.kind}>{base(f.path)}</span>{" "}<small>{dir(f.path)}</small>
     </button>
     <span class="do">
       {#if f.kind !== "deleted"}<button class="icon" aria-label="Open {f.path}" title="Open the file" onclick={() => onopen(f.path)}><i aria-hidden="true" class="codicon codicon-go-to-file"></i></button>{/if}
@@ -91,7 +92,7 @@
     <b class={f.kind} title={meaning[f.kind]}>{letter[f.kind]}</b>
   </div>
   {#if conflict}{@const m = s?.marks?.[f.path] ?? 0}
-    <div class="solve">{#if m}<span>{m === 1 ? "1 conflict" : `${m} conflicts`} left</span><button class="text" title="The lines with <<<<<<< and >>>>>>> stay in the file" aria-label="Mark {f.path} as solved anyway" onclick={() => act(git.stage([f], true))}>Solved anyway</button>
+    <div class="solve">{#if m}<span>{m === 1 ? "1 conflict" : `${m} conflicts`}</span><button class="text" title="The lines with <<<<<<< and >>>>>>> stay in the file" aria-label="Mark {f.path} as solved anyway" onclick={() => act(git.stage([f], true))}>Solved anyway</button>
       {:else}<span>Nothing marked</span><button class="text" aria-label="{f.path} is solved" onclick={() => act(git.stage([f]))}>Solved</button>{/if}</div>{/if}
 {/snippet}
 
@@ -115,7 +116,7 @@
       <button class="go" onclick={() => (marked = "")}>Go back</button><button class="plain" onclick={() => act(s.doing === "rebase" ? goOn(true) : commit([], true))}>They belong there</button></div>{/if}
     {#if s.doing !== "rebase"}
       <div class="message">
-        <textarea bind:this={box} bind:value={git.message} aria-label="Commit message" placeholder="Message" spellcheck="true" rows="1"
+        <textarea bind:this={box} bind:value={git.message} aria-label="Commit message" placeholder="Commit message" spellcheck="true" rows="1"
           onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready) { e.preventDefault(); act(commit()); } }}></textarea>
         <button class="icon" aria-label="Let the agent write the message" title="Let the agent write the message" disabled={writing || !n} onclick={write}><i aria-hidden="true" class="codicon codicon-{writing ? 'loading codicon-modifier-spin' : 'sparkle'}"></i></button>
       </div>
@@ -182,8 +183,8 @@
   .message { position: relative; }
   textarea { display: block; width: 100%; min-height: 28px; padding: 4px 28px 4px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; line-height: 18px; resize: none; overflow: auto hidden; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--blue); }
-  .message .icon { position: absolute; right: 3px; top: 3px; }
-  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 3px 10px; border-radius: 2px; }
+  .message .icon { position: absolute; right: 2px; top: 2px; height: 24px; }
+  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 3px 10px; border-radius: 2px; white-space: normal; }
   .go { background: var(--blue); color: #fff; }
   .go:hover:enabled { background: var(--blue-hover); }
   .go.second, .plain { background: var(--field); border: 1px solid var(--line-2); color: var(--ink); }
@@ -198,14 +199,14 @@
   .file i { flex: none; font-size: 14px; color: #519aba; }
   .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file small { flex: 1 2 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
-  .hint { margin: 6px 0 0; padding: 0; color: var(--ink-3); }
-  .solve { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 12px 0 40px; white-space: nowrap; font-size: 12px; }
-  .solve span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
-  .text { color: #4daafc; }
+  .hint { margin: 0; padding: 0; color: var(--ink-3); }
+  .solve { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; padding: 0 12px 0 40px; white-space: nowrap; font-size: 12px; }
+  .solve span { flex: 1 0 auto; color: var(--ink-3); }
+  .text { min-height: 24px; color: #4daafc; }
   .text:hover { text-decoration: underline; }
   .do { display: flex; width: 0; overflow: hidden; }
   .row:hover .do, .row:focus-within .do { width: auto; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
   b { flex: none; width: 16px; margin-left: 4px; font-weight: 400; text-align: center; }
   .changed, .renamed { color: #e2c08d; }

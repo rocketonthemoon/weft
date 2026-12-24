@@ -279,7 +279,8 @@
   $effect(() => { if (draw.path && !code.tabs.some((t) => t.path === draw.path)) untrack(() => draw.close()); }); // the file was closed
   function openDesign(path: string) {
     settings = false;
-    return draw.open(path).then(() => { if (draw.path === path) side = "design"; }, fail);
+    const beside = code.shown && isDesign(code.path); // the text of a design goes along with the canvas
+    return draw.open(path).then(() => { if (draw.path !== path) return; side = "design"; if (beside) code.path = path; }, fail);
   }
   let beginning = false; // a new design is on its way
   /** A folder with designs and no app that weft can start opens with a design, not with a question about commands. */
@@ -589,8 +590,9 @@
     makeRoom();
     reviewing = false;
     shownDiff = null;
-    if (isDesign(p) && !line) return openDesign(p);
-    code.open(p, line).catch(fail);
+    // A conflict is solved in the text. The canvas can't show it.
+    if (!isDesign(p) || git.kinds.get(p) === "conflict") return void code.open(p, line).catch(fail);
+    openDesign(p).then(() => (line ? code.open(p, line) : undefined)).catch(fail);
   }
   function inProject(path: string) {
     const [p, folder] = [path, project?.folder ?? ""].map((x) => x.replaceAll("\\", "/"));
@@ -1651,7 +1653,7 @@
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "search" && project}
       {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
@@ -1871,7 +1873,7 @@
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => { settings = false; openFile(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
-    {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</button>
+    {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
       {#if git.count}<button class="toggle" onclick={() => openLeft("git")}><i aria-hidden="true" class="codicon codicon-edit"></i>{git.count === 1 ? "1 file" : `${git.count} files`} changed</button>
       {:else if git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
     <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{home ? "No folder open" : "No app on the canvas"}{/if}</span>
@@ -1885,8 +1887,9 @@
 
 <style>
   .weft { position: relative; display: grid; height: 100%; grid-template-rows: 35px minmax(0, 1fr) 22px; }
-  .at { position: absolute; left: 13px; }
+  .at { position: absolute; left: 12px; }
   .panes { position: absolute; right: 8px; display: flex; gap: 4px; }
+  header .icon { width: 24px; height: 24px; }
   .edge { position: absolute; top: 0; bottom: 0; width: 4px; pointer-events: none; }
   .edge > :global(*) { pointer-events: auto; }
   aside.shut { visibility: hidden; border: 0; }
@@ -1992,6 +1995,7 @@
   .row:disabled { opacity: 0.5; cursor: default; }
   .toggle { display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 6px; margin-left: 8px; }
   .toggle.first { margin-left: 0; margin-right: 8px; }
+  .toggle b { max-width: min(240px, 22vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
   .toggle.first + .toggle { margin: 0 8px 0 0; }
   .toggle.blue { background: var(--blue); color: #fff; }
   .toggle.blue:hover { background: var(--blue-hover); }

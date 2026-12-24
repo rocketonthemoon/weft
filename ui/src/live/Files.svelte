@@ -2,8 +2,9 @@
   import { SvelteMap } from "svelte/reactivity";
   import { tick, untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
+  import { fileIcon, focused } from "./icons.ts";
 
-  let { code, kinds, project, fresh, onopen, ongoto, onwrote, onerror, onnote }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; ongoto: () => void; onnote: (s: string, brief?: boolean) => void; onwrote: () => void; project: string; fresh: unknown; onerror: (e: unknown) => void } = $props();
+  let { code, kinds, project, drawn, fresh, onopen, ongoto, onwrote, onerror, onnote }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; ongoto: () => void; onnote: (s: string, brief?: boolean) => void; onwrote: () => void; project: string; drawn: string /* the design on the canvas */; fresh: unknown; onerror: (e: unknown) => void } = $props();
   interface Item { name: string; dir?: boolean; ignored?: boolean }
   const known = new SvelteMap<string, Item[]>();
   const open = new SvelteMap<string, boolean>([["", true]]);
@@ -42,7 +43,7 @@
 
   // The file in front is shown in its folder.
   $effect(() => {
-    const parts = code.path.split("/").slice(0, -1);
+    const parts = front.split("/").slice(0, -1);
     untrack(() => {
       parts.forEach((_, i) => {
         const d = parts.slice(0, i + 1).join("/");
@@ -54,6 +55,7 @@
     });
   });
 
+  const front = $derived(drawn && !code.shown ? drawn : code.path);
   const rows = $derived.by(() => {
     const out: { path: string; depth: number; item: Item }[] = [];
     const add = (dir: string, depth: number) => {
@@ -96,17 +98,17 @@
   let menu = $state<{ path: string; x: number; y: number } | null>(null);
   let naming = $state(""); // the one that gets another name
   let name = $state("");
-  let last = $state<{ says: string; op: number; back?: [string, string] } | null>(null); // it can be taken back
+  let last = $state<{ says: string; op: number; back?: [string, string]; drawn?: string } | null>(null); // it can be taken back
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const folder = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
   const row = (path: string) => document.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`);
   const choices = (path: string, x: number, y: number) => { menu = { path, x: Math.min(x, innerWidth - 180), y: Math.min(y, innerHeight - 130) }; };
   const what = $derived([
-    ["New File…", "", () => (making = rows.find((r) => r.path === menu!.path)?.item.dir ? `${menu!.path}/` : folder(menu!.path))],
+    ["New file", "", () => (making = rows.find((r) => r.path === menu!.path)?.item.dir ? `${menu!.path}/` : folder(menu!.path))],
     ...(menu?.path ? [
-      ["Rename…", "F2", () => rename(menu!.path)],
+      ["Rename", "F2", () => rename(menu!.path)],
       ["Delete", "Del", () => remove(menu!.path)],
-      ["Copy Path", "", () => navigator.clipboard.writeText(menu!.path).catch(onerror)],
+      ["Copy path", "", () => navigator.clipboard.writeText(menu!.path).then(() => onnote("The path is copied.", true), onerror)],
     ] : []),
   ] as [string, string, () => unknown][]);
   function pick(fn: () => unknown) {
@@ -134,13 +136,17 @@
     const dot = name.lastIndexOf(".");
     tick().then(() => node.setSelectionRange(0, dot > 0 ? dot : name.length)); // once the name is in it
   }
+  /** A design that is on the canvas stays there under its other name. */
+  const follow = (was: string, from: string, to: string) => { if (was === from || was.startsWith(`${from}/`)) onopen(to + was.slice(from.length)); };
   async function named() {
     const from = naming;
     const to = folder(from) + name.trim();
     naming = "";
     if (!from || !name.trim() || to === from) return;
+    const was = drawn;
     try {
       const r = await code.move(from, to);
+      follow(was, from, to);
       if (open.get(from)) open.set(to, true);
       last = r.op ? { says: `${base(from)} is now ${name.trim()}.`, op: r.op, back: [to, from] } : null;
       onwrote();
@@ -152,11 +158,16 @@
     }
   }
   async function remove(path: string) {
+    const was = drawn === path || drawn.startsWith(`${path}/`) ? drawn : "";
+    const at = rows.findIndex((r) => r.path === path);
+    const next = rows.slice(at + 1).find((r) => !r.path.startsWith(`${path}/`)) ?? rows[at - 1];
     try {
       const r = await code.remove(path);
-      last = r.op ? { says: `${base(path)} is deleted${r.files > 1 ? `, with ${r.files} files` : ""}.`, op: r.op } : null;
+      last = r.op ? { says: `${base(path)} is deleted${r.files > 1 ? `, with ${r.files} files` : ""}.`, op: r.op, drawn: was } : null;
       onwrote();
-      again();
+      await again();
+      await tick();
+      if (next) row(next.path)?.focus();
     } catch (e) {
       onerror(e);
     }
@@ -166,7 +177,9 @@
     last = null;
     try {
       const { left } = await code.past<{ left: string[] }>("history/undo", { id: l.op });
-      if (l.back) await code.moved(...l.back);
+      const was = drawn;
+      if (l.back) { await code.moved(...l.back); follow(was, ...l.back); }
+      if (l.drawn && !left.length) onopen(l.drawn);
       if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`);
       onwrote();
       again();
@@ -195,8 +208,7 @@
   <button class="icon" aria-label="New file" title="New file" onclick={() => (making = code.path.includes("/") ? code.path.slice(0, code.path.lastIndexOf("/") + 1) : "")}><i aria-hidden="true" class="codicon codicon-new-file"></i></button>
   <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={() => { again(); }}><i aria-hidden="true" class="codicon codicon-refresh"></i></button></div>
 {#if making !== null}
-  <!-- svelte-ignore a11y_autofocus -->
-  <input aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" autofocus spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => (making = null)} />
+  <input use:focused aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => (making = null)} />
 {/if}
 {#if last}<div class="note" role="status"><span>{last.says}</span><button onclick={undo}>Undo</button></div>{/if}
 <!-- svelte-ignore a11y_interactive_supports_focus -->
@@ -205,9 +217,9 @@
     {#if naming === r.path}
       <input style:margin-left="{8 + r.depth * 12}px" style:width="calc(100% - {16 + r.depth * 12}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => row(r.path)?.focus()); } e.stopPropagation(); }} onblur={() => (naming = "")} />
     {:else}
-    <div class="row" class:on={r.path === code.path} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === code.path} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} data-file={r.path} tabindex={r.path === code.path || (!i && !rows.some((x) => x.path === code.path)) ? 0 : -1}
+    <div class="row" class:on={r.path === front} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === front} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} data-file={r.path} tabindex={r.path === front || (!i && !rows.some((x) => x.path === front)) ? 0 : -1}
       style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
-      {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-file{/\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(r.item.name) ? '-media' : /\.(md|txt)$/i.test(r.item.name) ? '' : '-code'} leaf"></i>{/if}
+      {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-{fileIcon(r.path)} leaf"></i>{/if}
       <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
     </div>
     {/if}
@@ -230,7 +242,7 @@
 <style>
   .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
   h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; white-space: nowrap; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   input { width: calc(100% - 16px); height: 24px; margin: 0 8px 4px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .behind { position: fixed; inset: 0; z-index: 60; }

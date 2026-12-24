@@ -51,13 +51,13 @@
   section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 60px; background: var(--panel); border-top: 1px solid var(--line); }
   .head { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px 0 20px; }
   h2 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .body { position: relative; display: flex; flex: 1; min-height: 0; }
   .pad { flex: 1; min-width: 0; padding: 0 8px 8px 20px; }
   .term { height: 100%; user-select: text; }
   .list { width: min(240px, 35%); flex: none; border-left: 1px solid var(--line); overflow: auto; }
-  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; }
+  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 8px; text-align: left; }
   .row:hover { background: var(--hover); }
   .row.on { background: var(--sel); color: var(--ink-hi); }
   .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

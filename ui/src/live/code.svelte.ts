@@ -3,6 +3,7 @@ import { call } from "./api.ts";
 import type { KeptTab } from "./drafts.svelte.ts";
 import type { Model, ViewState } from "./editor.ts";
 import type { Change } from "./history.ts";
+import { pictureAddress } from "./pictures.ts";
 
 export interface TextFile { path: string; text: string; rev: string; no?: string }
 export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean; rev: string; mixed: "" | "CRLF" | "LF"; past?: boolean /* its versions show, instead of its text */ }
@@ -39,6 +40,7 @@ export class Code {
   tree = (path: string) => this.#post<{ name: string; dir?: boolean; ignored?: boolean }[]>("tree", { path });
   past = <T>(what: string, body: object) => this.#post<T>(what, body);
   held = (path: string) => this.#held.get(path);
+  address = (path: string, rev: string) => pictureAddress(this.#project(), { path, rev, size: 0 });
 
   async open(path: string, line = 0) {
     const name = await this.#tab(path);
@@ -139,10 +141,12 @@ export class Code {
 
   /** Takes the file as it is on disk. What was typed can still be brought back with undo. */
   async load(path: string) {
+    const typed = this.#held.get(path)?.model.getAlternativeVersionId();
     const f = await this.#post<TextFile>("file", { path });
     const t = this.tabs.find((x) => x.path === path);
     const h = this.#held.get(path);
     if (!t || !h) return;
+    if (h.model.getAlternativeVersionId() !== typed) return void (t.state = f.rev ? "changed" : "gone"); // typed meanwhile: the person decides
     if (f.no) {
       t.rev = f.rev;
       if (!f.rev) t.state = "gone";

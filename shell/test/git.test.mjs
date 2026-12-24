@@ -86,7 +86,9 @@ test("a history starts, and what looks like a secret is asked about", async () =
 
 test("a new branch, and its changes line by line", async () => {
   await branchButton().click();
-  await win.getByRole("combobox", { name: "Find or create a branch" }).fill("round corners");
+  const find = win.getByRole("combobox", { name: "Find or create a branch" });
+  await until(() => find.evaluate((i) => i === document.activeElement), "the keyboard is in the field");
+  await find.fill("round corners");
   await win.getByRole("option", { name: /Create round-corners/ }).waitFor();
   await win.keyboard.press("Enter");
   await branchIs("round-corners");
@@ -193,14 +195,14 @@ test("someone else was faster: nothing is overwritten, and conflicts are solved 
   await button("Let the agent solve them").click();
   assert.match(await win.getByRole("combobox", { name: /^Message/ }).inputValue(), /Solve the conflicts that git marked in index\.html/);
   // Nothing with marks in it gets into a commit by a slip, and the merge can be left.
-  await win.getByText("1 conflict left", { exact: true }).waitFor();
+  await win.getByText("1 conflict", { exact: true }).waitFor();
   assert.ok(await button("Solve 1 file first").isDisabled());
   await button("Cancel the merge").click();
   await win.getByText("The merge is cancelled.").waitFor();
   assert.equal(read("index.html"), page("Ours"));
   assert.ok(!existsSync(full(".git/MERGE_HEAD")));
   await button(/^Get /).click();
-  await win.getByText("1 conflict left", { exact: true }).waitFor();
+  await win.getByText("1 conflict", { exact: true }).waitFor();
   await button("Mark index.html as solved anyway").click();
   await button("Commit 1 staged file").click();
   await win.getByText("still has lines with <<<<<<<").waitFor();

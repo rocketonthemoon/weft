@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import { fileIcon } from "./icons.ts";
   import type { Found, Search } from "./search.svelte.ts";
 
   let { search, fresh, focus, onopen, onpage, onerror, onnote }: { search: Search; fresh: unknown; focus: number; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
@@ -8,6 +9,8 @@
   const closed = new SvelteSet<string>();
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
+  /** What was found must be in sight, also in a narrow pane. */
+  const near = (s: string) => (s.length > 16 ? `…${s.replace(/^…/, "").slice(-14)}` : s);
   const act = (what: Promise<unknown>) => { what.catch(onerror); };
   // Not while weft only looks again: a click in that moment would be lost. The core refuses a file that changed since.
   const current = $derived(search.asked === search.now && !search.writing);
@@ -28,7 +31,7 @@
   const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); };
 </script>
 
-{#snippet text(h: { before: string; text: string; after: string }, swap: boolean)}<span class="line"><span>{h.before}</span>{#if swap}<del>{h.text}</del>{#if !search.query.regex}<ins>{search.with}</ins>{/if}{:else}<mark>{h.text}</mark>{/if}<span>{h.after}</span></span>{/snippet}
+{#snippet text(h: { before: string; text: string; after: string }, swap: boolean)}<span class="line"><span>{near(h.before)}</span>{#if swap}<del>{h.text}</del>{#if !search.query.regex}<ins>{search.with}</ins>{/if}{:else}<mark>{h.text}</mark>{/if}<span>{h.after}</span></span>{/snippet}
 {#snippet head(key: string, icon: string, name: string, more: string, count: number, f?: Found)}
   <div class="row head">
     <button class="open" aria-expanded={!closed.has(key)} title={f?.path ?? name} onclick={() => toggle(key)}><i aria-hidden="true" class="codicon codicon-chevron-{closed.has(key) ? 'right' : 'down'}"></i><i aria-hidden="true" class="codicon codicon-{icon} kind"></i><span class="name">{name}</span>{" "}<small>{more}</small></button>
@@ -61,7 +64,7 @@
     {#if !closed.has(`page ${p.frame}`)}{#each p.hits as h, i (i)}<button class="row hit" title="Show it on the page" onclick={() => onpage(p.frame, h.id)}>{@render text(h, false)}</button>{/each}{/if}
   {/each}
   {#each search.files as f (f.path)}
-    {@render head(f.path, "file-code", base(f.path), dir(f.path), f.count, f)}
+    {@render head(f.path, fileIcon(f.path), base(f.path), dir(f.path), f.count, f)}
     {#if !closed.has(f.path)}{#each f.hits as h (h.n)}
       <div class="row"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing)}</button>
         {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="{search.with ? 'Replace' : 'Delete'} this one" disabled={!current} onclick={() => act(search.replace([f], h.n))}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>

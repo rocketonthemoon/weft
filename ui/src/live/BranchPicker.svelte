@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { focused } from "./icons.ts";
   import { ago, type Branch, type Git } from "./git.svelte.ts";
 
   let { git, onclose, oncommit, onerror, onnote }: { git: Git; onclose: () => void; oncommit: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
 
+  const from = document.activeElement as HTMLElement | null;
+  const leave = () => { onclose(); from?.focus(); };
   let list = $state.raw<Branch[] | null>(null);
   let text = $state("");
   let at = $state(0);
@@ -58,7 +61,8 @@
   }
   const use = (i: number) => (i < found.length ? to(found[i]) : canMake ? make() : undefined);
   function key(e: KeyboardEvent) {
-    if (e.key === "Escape") onclose();
+    if (e.key === "Escape") leave();
+    else if (e.key === "Tab" && !way) { /* there is nothing else to go to */ }
     else if (way) return;
     else if (e.key === "ArrowDown") at = Math.min(rows - 1, at + 1);
     else if (e.key === "ArrowUp") at = Math.max(0, at - 1);
@@ -70,20 +74,18 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="behind" onclick={onclose}></div>
+<div class="behind" onclick={leave}></div>
 <div class="picker" role="dialog" aria-label="Branches" tabindex="-1" onkeydown={key} bind:this={box}>
   {#if way}
     <div class="way" role="alert">
       <h2>Your changes are in the way</h2>
       <p>{way.name} has other versions of files that you changed here. Nothing was switched, and nothing is lost.</p>
-      <!-- svelte-ignore a11y_autofocus -->
-      <button class="go" autofocus disabled={busy} onclick={() => to(way!, true)}>Set my changes aside and switch</button>
+      <button class="go" use:focused disabled={busy} onclick={() => to(way!, true)}>Set my changes aside and switch</button>
       <button disabled={busy} onclick={() => { onclose(); oncommit(); }}>Commit them first</button>
-      <button disabled={busy} onclick={onclose}>Stay on {now}</button>
+      <button disabled={busy} onclick={leave}>Stay on {now}</button>
     </div>
   {:else}
-    <!-- svelte-ignore a11y_autofocus -->
-    <input autofocus role="combobox" aria-expanded="true" aria-controls="branches" aria-activedescendant="branch-{at}" aria-label="Find or create a branch" placeholder="Find a branch, or name a new one" spellcheck="false" bind:value={text} />
+    <input use:focused role="combobox" aria-expanded="true" aria-controls="branches" aria-activedescendant="branch-{at}" aria-label="Find or create a branch" placeholder="Find a branch, or name a new one" spellcheck="false" bind:value={text} />
     <div id="branches" role="listbox" aria-label="Branches">
       {#each found as b, i (`${b.remote ?? ""}/${b.name}`)}
         <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em>{b.title}</em></button>
