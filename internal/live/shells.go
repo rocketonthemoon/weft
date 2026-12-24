@@ -23,18 +23,19 @@ func (s *Server) openShell(r *http.Request) (any, error) {
 	s.opening.Lock()
 	defer s.opening.Unlock()
 	term.Env() // the first time this asks the person's shell, which can take a moment
-	if err := s.startShell(in.Project); err != nil {
+	if _, err := s.startShell(in.Project, "", ""); err != nil {
 		return nil, err
 	}
 	return s.current(r.Context())
 }
 
-func (s *Server) startShell(project int64) error {
+// startShell opens a terminal for the person, or for a thread of an agent.
+func (s *Server) startShell(project int64, thread, by string) (*proc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss := s.session
 	if ss == nil || ss.project.ID != project {
-		return httpError{http.StatusConflict, "Another project is open now."}
+		return nil, httpError{http.StatusConflict, "Another project is open now."}
 	}
 	n := 0
 	for _, p := range ss.procs {
@@ -43,9 +44,9 @@ func (s *Server) startShell(project int64) error {
 		}
 	}
 	if n >= maxShells {
-		return httpError{http.StatusConflict, "There are many terminals open already. Close one first."}
+		return nil, httpError{http.StatusConflict, "There are many terminals open already. Close one first."}
 	}
-	p := &proc{Status: running, Own: true, extra: true}
+	p := &proc{Status: running, Own: true, extra: true, by: thread, By: by}
 	p.ID = "t" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	t, name, err := term.Shell(ss.project.Folder, term.Events{
 		Output: func(b []byte) {
@@ -62,7 +63,7 @@ func (s *Server) startShell(project int64) error {
 		},
 	})
 	if err != nil {
-		return httpError{http.StatusInternalServerError, "The terminal could not open: " + err.Error()}
+		return nil, httpError{http.StatusInternalServerError, "The terminal could not open: " + err.Error()}
 	}
 	p.Name, p.term, p.halt = name, t, t.Stop
 	taken := func(n string) bool {
@@ -72,7 +73,7 @@ func (s *Server) startShell(project int64) error {
 		p.Name = name + " " + strconv.Itoa(i)
 	}
 	ss.procs = append(ss.procs, p)
-	return nil
+	return p, nil
 }
 
 // closeShell ends a terminal that the person opened, with what still runs in it.

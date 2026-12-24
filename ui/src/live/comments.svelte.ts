@@ -2,7 +2,7 @@
 import { call } from "./api.ts";
 
 export interface Spot { place: number[]; tag: string; label: string; text: string; fx: number; fy: number; x: number; y: number }
-export interface Comment { id: number; page: string; spot: Spot; text: string; made: number; solved: boolean }
+export interface Comment { id: number; page: string; spot: Spot; text: string; made: number; solved: boolean; by?: string }
 
 export class Comments {
   list = $state.raw<Comment[]>([]);
@@ -36,6 +36,8 @@ export class Comments {
     await this.#post("/save", { page: f.page, spot: f.spot, text: f.text });
     this.fresh = null;
   }
+  /** A comment of an agent, or one that it dealt with. What the person has open stays. */
+  put = (c: Partial<Comment>) => this.#post("/save", c);
   save = (c: Comment, change: Partial<Pick<Comment, "text" | "solved">>) => this.#post("/save", { ...c, ...change });
   remove = (c: Comment) => this.#post("/remove", { id: c.id });
 }

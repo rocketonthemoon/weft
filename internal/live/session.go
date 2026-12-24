@@ -61,11 +61,15 @@ type proc struct {
 
 	Own bool `json:"own,omitempty"` // a terminal that the person opened
 
-	extra   bool // not from the plan: an agent's sign-in, git, or the person's own
-	run     int  // counts starts; events of an earlier start are ignored
+	By string `json:"by,omitempty"` // the agent that opened it, by its name
+
+	by      string // and its thread; only that one can type in it and read it
+	extra   bool   // not from the plan: an agent's sign-in, git, or the person's own
+	run     int    // counts starts; events of an earlier start are ignored
 	stopped bool
 	halt    func()
 	past    []byte
+	printed int // how much in all
 	term    *term.Term
 }
 
@@ -104,7 +108,7 @@ func (s *Server) running() State {
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
 		for _, p := range ss.procs {
-			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own})
+			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own, By: p.By})
 		}
 	}
 	return st
@@ -542,6 +546,7 @@ func (s *Server) serveFolder(ss *session, p *proc, run int) {
 // output keeps and sends what a process printed. s.mu is held.
 func (s *Server) output(p *proc, b []byte) {
 	p.past = append(p.past, b...)
+	p.printed += len(b)
 	if len(p.past) > keepOutput+keepOutput/4 {
 		p.past = append([]byte(nil), p.past[len(p.past)-keepOutput:]...)
 	}

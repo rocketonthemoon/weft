@@ -16,7 +16,7 @@ type program struct {
 
 // runTools starts and stops the programs of the project. An agent only gets to those that the person approved.
 func (s *Server) runTools() {
-	add(s, "app_output", "Read what a program printed", looks, "Gives the last lines that a program of the project printed, such as errors of its server.", nil,
+	add(s, "app_output", "Read what a program printed", looks, "Gives the last lines that a program of the project, or a terminal of yours, printed.", nil,
 		func(_ context.Context, u use, in struct {
 			ID    string `json:"id" about:"which program, from weft_state"`
 			Lines int    `json:"lines,omitempty" about:"how many lines, 80 if left out, at most 1000"`
@@ -24,10 +24,11 @@ func (s *Server) runTools() {
 			if in.Lines <= 0 {
 				in.Lines = 80
 			}
+			me, _ := u.Thread()
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			for _, p := range u.ss.procs {
-				if p.ID == in.ID && !p.extra && !p.Own {
+				if p.ID == in.ID && (!p.extra && !p.Own || p.by != "" && p.by == me) {
 					return tools.Result{Text: quoted("what "+p.Name+" printed", lastLines(p.past, min(in.Lines, 1000)))}, nil
 				}
 			}

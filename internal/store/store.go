@@ -86,6 +86,7 @@ var steps = []string{
 	) STRICT, WITHOUT ROWID;
 	CREATE INDEX history_of_project ON history_ops (project_id, id);
 	CREATE INDEX history_of_file ON history_files (path, op_id);`,
+	`ALTER TABLE comments ADD COLUMN made_by TEXT NOT NULL DEFAULT ''`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
@@ -334,11 +335,12 @@ type Comment struct {
 	Text   string          `json:"text"`
 	Made   int64           `json:"made"` // Unix milliseconds
 	Solved bool            `json:"solved"`
+	By     string          `json:"by,omitempty"` // the agent that wrote it; "" is the person
 }
 
 // Comments lists the comments of a project, the oldest first.
 func (s *Store) Comments(ctx context.Context, project int64) ([]Comment, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, page, spot, text, made_at, solved FROM comments WHERE project_id = ? ORDER BY id", project)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, page, spot, text, made_at, solved, made_by FROM comments WHERE project_id = ? ORDER BY id", project)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +349,7 @@ func (s *Store) Comments(ctx context.Context, project int64) ([]Comment, error) 
 	for rows.Next() {
 		var c Comment
 		var spot string
-		if err := rows.Scan(&c.ID, &c.Page, &spot, &c.Text, &c.Made, &c.Solved); err != nil {
+		if err := rows.Scan(&c.ID, &c.Page, &spot, &c.Text, &c.Made, &c.Solved, &c.By); err != nil {
 			return nil, err
 		}
 		c.Spot = json.RawMessage(spot)
@@ -360,7 +362,7 @@ func (s *Store) Comments(ctx context.Context, project int64) ([]Comment, error) 
 func (s *Store) SaveComment(ctx context.Context, project int64, c Comment) error {
 	var err error
 	if c.ID == 0 {
-		_, err = s.db.ExecContext(ctx, "INSERT INTO comments (project_id, page, spot, text, made_at) VALUES (?, ?, ?, ?, ?)", project, c.Page, string(c.Spot), c.Text, c.Made)
+		_, err = s.db.ExecContext(ctx, "INSERT INTO comments (project_id, page, spot, text, made_at, made_by) VALUES (?, ?, ?, ?, ?, ?)", project, c.Page, string(c.Spot), c.Text, c.Made, c.By)
 	} else {
 		_, err = s.db.ExecContext(ctx, "UPDATE comments SET text = ?, solved = ? WHERE id = ? AND project_id = ?", c.Text, c.Solved, c.ID, project)
 	}

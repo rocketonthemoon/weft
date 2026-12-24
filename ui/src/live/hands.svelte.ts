@@ -6,13 +6,14 @@ import { pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string }
+interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[] }
+export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[] }
 /** An agent on a page. x and y are where its pointer is. */
 export interface Use { thread: string; by: string; x: number; y: number; clicks: number; taken: boolean }
 
 /** Something that the agent is told in words. */
-class No extends Error {}
+export class No extends Error {}
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 interface Weft {
@@ -21,6 +22,8 @@ interface Weft {
   open(address: string): Artboard;
   picture(name: string): Promise<string | null>;
   show(a: Artboard): void; // if the person follows the agent
+  /** All that is not on a page: panes, comments, export. left: nobody waits for it any more. */
+  other(m: Errand, spot: (element: string) => Promise<{ frame: string; x: number; y: number }>, left: () => boolean): Promise<Seen>;
 }
 
 export class Hands {
@@ -46,6 +49,13 @@ export class Hands {
         if (this.#left.has(id)) throw new No("The person stopped this.");
       };
       if (!this.#shell) throw new No("There are no pages here.");
+      if (/^(show|canvas|comments|comment|export)$/.test(m.what)) {
+        return { is: await this.#weft.other(m, async (element) => {
+          const frame = this.#find(m);
+          const { x, y } = await this.#ask<{ x: number; y: number }>(frame, "point", element, "mark");
+          return { frame, x, y };
+        }, () => this.#left.has(id)) };
+      }
       if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_start.");
       // Uses of pages wait for each other; looking does not have to.
       if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };

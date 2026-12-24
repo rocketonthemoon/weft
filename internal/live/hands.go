@@ -40,7 +40,11 @@ type use struct {
 }
 
 // words is what a tool will do, for the person. always and rule are for "Always allow"; "" if there is no such choice.
-type words struct{ text, rule, always string }
+// mild: this use is not risky, though the tool can be.
+type words struct {
+	text, rule, always string
+	mild               bool
+}
 
 type hand struct {
 	tools.Tool
@@ -70,7 +74,7 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 		if w.always != "" {
 			w.rule = agent.ToolRule(name, w.rule)
 		}
-		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger, Rule: w.rule, Always: w.always}); err != nil {
+		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild, Rule: w.rule, Always: w.always}); err != nil {
 			return tools.Result{}, err
 		}
 		if ctx.Err() != nil {
@@ -251,6 +255,7 @@ func (s *Server) handTools() {
 		})
 	add(s, "weft_state", "Look at what is open and runs", looks, "Tells what is open in weft now: the project, the address of its running app, its pages, and the programs that run with their ids.", nil,
 		func(_ context.Context, u use, _ nothing) (tools.Result, error) {
+			me, _ := u.Thread()
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			type program struct {
@@ -271,7 +276,7 @@ func (s *Server) handTools() {
 				Access   string    `json:"access"`
 			}{u.ss.project.Folder, s.app, append([]string{}, u.ss.routes...), u.ss.approved, []program{}, u.Access()}
 			for _, p := range u.ss.procs {
-				if !p.extra && !p.Own {
+				if !p.extra && !p.Own || p.by != "" && p.by == me {
 					out.Programs = append(out.Programs, program{p.ID, p.Name, p.Command, p.Status, p.Code, p.Address, p.Problem})
 				}
 			}
@@ -280,4 +285,5 @@ func (s *Server) handTools() {
 		})
 	s.runTools()
 	s.pageTools()
+	s.windowTools()
 }

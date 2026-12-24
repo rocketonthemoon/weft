@@ -34,7 +34,7 @@
   import CommentsView from "./CommentsView.svelte";
   import CommentCard from "./CommentCard.svelte";
   import HandsOnPage from "./Hands.svelte";
-  import { Hands, type Errand } from "./hands.svelte.ts";
+  import { Hands, No, type Errand } from "./hands.svelte.ts";
   import Pins from "./Pins.svelte";
   import { Search, type OnPage } from "./search.svelte.ts";
 
@@ -85,8 +85,89 @@
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
+    async other(m, spot, left) {
+      const i = m.in;
+      const board = (page: string) => {
+        const u = URL.parse(page, canvas.origin || "http://none");
+        const path = u && u.origin === canvas.origin ? model.pagePath(u.href, canvas.routes) : "";
+        return { path, a: canvas.artboards.find((x) => x.path === path) };
+      };
+      if (m.what === "comments") {
+        const list = comments.todo.map((c) => `#${comments.number(c.id)} ${c.page}, ${c.spot.label}${c.spot.text ? ` “${c.spot.text}”` : ""}, from ${c.by || "the person"}: ${c.text}`);
+        return list.length ? { text: `${list.length} not resolved.`, says: list.join("\n") } : { text: "There are no open comments." };
+      }
+      if (m.what === "comment") {
+        if (i.resolve) {
+          const c = comments.list[i.resolve - 1];
+          if (!c || c.solved) throw new No("There is no open comment with that number. The tool comments lists them.");
+          await comments.put({ ...c, solved: true });
+          return { text: "Resolved." };
+        }
+        const at = await spot(i.element ?? "");
+        const page = canvas.frames.find((f) => f.name === at.frame)?.path;
+        const where = await core.shell?.ask(at.frame, "spot", at.x, at.y);
+        if (!where || !page) throw new No("That page does not answer.");
+        await comments.put({ page, spot: where as Spot, text: i.text, by: m.by });
+        return { text: `The comment is on ${page}.` };
+      }
+      if (m.what === "canvas") {
+        if (!canvas.origin) throw new No("The app does not run, so it has no pages.");
+        const add = (i.add ?? []).map((p) => ({ p, ...board(p) }));
+        const remove = (i.remove ?? []).map((p) => ({ p, ...board(p) }));
+        const wrong = [...add.filter((x) => !x.path), ...remove.filter((x) => !x.a)].map((x) => x.p);
+        if (wrong.length) throw new No(`Not ${wrong.length === 1 ? "a page" : "pages"} of the app that can be used here: ${wrong.join(", ")}`);
+        for (const x of add) if (!x.a) model.addPage(canvas, new URL(x.p, canvas.origin).href);
+        for (const x of remove) {
+          if (hands.pages[canvas.frames.find((f) => f.artboard === x.a!.id)?.name ?? ""]?.taken) throw new No(`The person is using ${x.path}.`);
+          model.removeArtboard(canvas, x.a!.id);
+        }
+        const go = () => look(canvas.artboards);
+        return { text: `On the canvas: ${canvas.artboards.map((a) => a.path).join(", ")}. ${offer(m.by, "all pages", go)}` };
+      }
+      if (m.what === "export") {
+        const list = (i.pages ?? []).map((p) => ({ p, ...board(p) }));
+        const wrong = list.filter((x) => !x.a).map((x) => x.p);
+        if (wrong.length) throw new No(`Not on the canvas: ${wrong.join(", ")}. Open them with page_open.`);
+        const pages = list.map((x) => showing(x.a!));
+        notice = `${m.by} exports ${pages.map((p) => p.path).join(", ")}. Choose where it goes.`;
+        const watch = setInterval(() => { if (left()) core.shell?.stopExport(); }, 300);
+        const r = await core.shell!.export({ kind: i.as!, name: pages.length > 1 ? project!.name : pages[0].path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home", pages, width: model.WIDTH, height: model.HEIGHT, scale: 2, whole: true, seconds: i.seconds || 5, fps: 30 }).finally(() => { clearInterval(watch); notice = ""; });
+        if (r.problem) throw new No(r.problem);
+        return { text: r.saved ? `Saved as ${r.saved}.` : "The person did not choose a place, so nothing was exported." };
+      }
+      if (i.file) {
+        const p = inProject(i.file);
+        if (!p) throw new No("That file is not in this project.");
+        await core.call("POST", `/live/file?project=${project!.id}`, { path: p }).catch((e) => { throw new No(e.message); });
+        return { text: offer(m.by, p, () => openFile(p, i.line ?? 0)) };
+      }
+      if (i.page) {
+        const { a } = board(i.page);
+        if (!a) throw new No(`${i.page} is not on the canvas. Open it with page_open.`);
+        return { text: offer(m.by, a.path, () => { byHand = true; show(a); }) };
+      }
+      const view = i.view!;
+      return { text: offer(m.by, view === "changes" ? "its changes" : view, () => {
+        if (view === "terminal") panel = processes.length > 0;
+        else if (view === "changes") { openSide("agent"); if (agents.open !== m.thread) agents.read(m.thread).catch(fail); reviewing = true; }
+        else openLeft(view === "pages" ? "canvas" : view as Left);
+      }) };
+    },
     show(a) { if (follow && active !== a.id && Date.now() - touched > 3000) show(a); },
   });
+  // Whoever writes is not taken somewhere else: they get a button for it.
+  let typedAt = 0;
+  let wish = $state.raw<{ by: string; what: string; go: () => void } | null>(null);
+  const writes = () => Date.now() - typedAt < 4000 && !!document.activeElement?.closest("input, textarea, [contenteditable], .term, .monaco-editor");
+  function offer(by: string, what: string, go: () => void) {
+    if (writes()) {
+      wish = { by, what, go };
+      return `The person is writing right now, so weft offers them ${what} with a button.`;
+    }
+    wish = null;
+    go();
+    return `The person sees ${what} now.`;
+  }
   $effect(() => {
     const working = new Set(agents.threads.filter((t) => t.status === "working" || t.status === "asking").map((t) => t.id));
     void canvas.frames;
@@ -386,6 +467,9 @@
 
   onMount(() => {
     core.shell?.onPage(fromPage);
+    addEventListener("keydown", (e) => { // Sending is the end of writing.
+      if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
+    }, { capture: true });
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
     core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
     core.getPrefs().then(async (p) => { prefs = p; if (p.look) newer = (await core.shell?.newer()) ?? ""; }).catch(fail);
@@ -452,6 +536,7 @@
     if (project?.id !== s.project?.id) search.done = "";
     project = s.project;
     if (other) {
+      wish = null;
       chosen = "";
       proposed = null;
       reviewing = false;
@@ -474,7 +559,8 @@
     // An agent that signs in through a terminal shows it by itself.
     s.processes = s.processes.filter((p) => !p.quiet);
     const extra = s.processes.find((p) => (p.own || p.id.startsWith("x")) && !processes.some((x) => x.id === p.id));
-    if (extra) {
+    if (extra?.by && writes()) panel = true; // the person writes, maybe in another terminal
+    else if (extra) {
       chosen = extra.id;
       panel = true;
       if (extra.name.startsWith("Sign in to ")) tick().then(() => terminals.focus(extra.id)); // a code can be pasted at once
@@ -1086,6 +1172,7 @@
     {#if health !== "fine" && canvas.artboards.length}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{health === "gone" ? "The app's pages broke and are gone." : "The app's pages don't answer. Something in them may never end."}</span><button class="link" onclick={() => pagesAgain().catch(fail)}>Load them again</button></p>{/if}
     {#if drafts.problem && code.dirty.length}<p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{drafts.problem}</p>{/if}
     {#each cuts as c (c.id)}<CutOff cut={c} onsettle={(finish) => settle(c, finish)} />{/each}
+    {#if wish}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-hubot"></i><span>{wish.by} wants to show you {wish.what}.</span><button class="link" onclick={() => { wish!.go(); wish = null; }}>Show</button><button class="icon" aria-label="Dismiss" onclick={() => (wish = null)}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
     {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->

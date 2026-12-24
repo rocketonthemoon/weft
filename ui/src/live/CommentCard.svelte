@@ -27,7 +27,7 @@
     {:else if c}
       <div role="dialog" aria-label="Comment {comments.number(c.id)}">
         <p>{c.text}</p>
-        <div class="do"><small>{ago(c.made / 1000)}</small><button class="plain" onclick={() => onask(c)}>Ask agent</button><button class="plain" onclick={() => act(comments.save(c, { solved: true }).then(() => (comments.open = 0)))}>Resolve</button></div>
+        <div class="do"><small>{c.by ? `${c.by}, ` : ""}{ago(c.made / 1000)}</small><button class="plain" onclick={() => onask(c)}>Ask agent</button><button class="plain" onclick={() => act(comments.save(c, { solved: true }).then(() => (comments.open = 0)))}>Resolve</button></div>
       </div>
     {/if}
   </div>

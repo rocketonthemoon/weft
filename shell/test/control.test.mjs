@@ -1,7 +1,7 @@
 // An agent that uses weft: the app's programs and pages, terminals, git and other agents, in the whole window.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -80,7 +80,14 @@ test("the agent sees what runs, and the person chooses when weft asks", async ()
 /** A key of the person. Made keys only go to weft's own page, so a real one's way into a page of the app is taken by hand. */
 const press = async (k) => {
   await weft.evaluate(async ({ BrowserWindow }, k) => {
-    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    const w = BrowserWindow.getAllWindows()[0];
+    const wc = w.webContents;
+    // Made keys are lost if another window is in front.
+    for (let i = 0; process.platform === "win32" && !w.isFocused(); i++) {
+      if (i > 20) throw new Error("weft's window does not get the focus, so this test can't type");
+      w.focus();
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
     const keyCode = k === " " ? "Space" : k;
     const frame = wc.focusedFrame;
     let kept = false;
@@ -228,4 +235,59 @@ test("a click of the person takes the page over, until they let the agent go on"
   await stop().click();
   await idle();
   await win.getByText("Skipper uses this page").waitFor({ state: "detached" });
+});
+
+test("the agent shows files, arranges the canvas and comments", async () => {
+  writeFileSync(path.join(project, "plan.md"), "one\ntwo\nthree\n");
+  assert.match(await ask('tool show {"file":"plan.md","line":2}'), /The person sees plan.md now/);
+  await win.locator(".monaco-editor").getByText("three").waitFor();
+  assert.match(await ask('tool show {"file":"../secret"}'), /not in this project|no such|not/i);
+  assert.match(await ask('tool show {"view":"git"}'), /The person sees git now/);
+  await win.getByRole("heading", { name: "Source Control" }).waitFor();
+  await ask('tool show {"view":"pages"}');
+  assert.match(await ask('tool canvas {"remove":["/"]}'), /On the canvas: \/book.html\./);
+  assert.match(await ask('tool canvas {"add":["/"]}'), /On the canvas: \/book.html, \/\./);
+  assert.match(await ask('tool canvas {"remove":["/none"]}'), /can be used here: \/none/);
+  const { of } = await names("/book.html");
+  assert.match(await ask(`tool comment {"page":"/book.html","element":"${of("button “Send")}","text":"Make this blue"}`), /The comment is on \/book.html/);
+  assert.match(await ask("tool comments"), /#1 \/book.html, Button “Send”, from Skipper: Make this blue/);
+  await win.locator(".pin").click();
+  await win.getByRole("dialog", { name: "Comment 1" }).getByText("Skipper, ").waitFor();
+  assert.match(await ask('tool comment {"resolve":1}'), /Resolved/);
+  assert.match(await ask("tool comments"), /no open comments/);
+});
+
+test("who is writing is not taken somewhere else", async () => {
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await say('tool page_wait {"text":"never there","seconds":2}\ntool show {"view":"search"}');
+  for (let i = 0; i < 14; i++) { await box.press("a"); await win.waitForTimeout(200); }
+  await win.getByText("Skipper wants to show you search.").waitFor();
+  assert.equal(await win.getByRole("textbox", { name: /^Search/ }).count(), 0);
+  assert.equal(await box.inputValue(), "a".repeat(14));
+  await shoot("offers");
+  await box.fill("");
+  await win.getByRole("button", { name: "Show", exact: true }).click();
+  await win.getByRole("textbox", { name: /^Search/ }).first().waitFor();
+  await idle();
+});
+
+test("the agent runs a command in a terminal that the person sees", async () => {
+  await say('tool terminal {"text":"echo hello from the agent"}');
+  const asks = win.getByRole("group", { name: "The agent asks" });
+  await asks.waitFor();
+  await win.locator(".thread .card").getByText("echo hello from the agent").last().waitFor();
+  await asks.getByRole("button", { name: /^Allow/ }).first().click();
+  await win.locator(".body .list").getByText(/^Skipper: /).waitFor();
+  await win.locator(".thread .says").last().getByText(/hello from the agent/).waitFor();
+  await idle();
+  await shoot("terminal");
+});
+
+test("the person chooses where an export of the agent goes", async () => {
+  await weft.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true }); });
+  assert.match(await ask('tool export {"as":"png","pages":["/book.html"]}'), /did not choose a place/);
+  const to = path.join(tmp, "book.png");
+  await weft.evaluate(({ dialog }, to) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: to }); }, to);
+  assert.match(await ask('tool export {"as":"png","pages":["/book.html"]}'), /Saved as .*book\.png/);
+  assert.equal(readFileSync(to).subarray(1, 4).toString(), "PNG");
 });

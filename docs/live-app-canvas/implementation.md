@@ -471,3 +471,15 @@ What was tried first, and what came of it:
   first step that does not work and says which were done. Every agent carries the list of tools through its whole talk, so
   a test keeps it small (`TestToolListIsSmall`).
 - **Limits:** a file to upload is only chosen by the person. Pages of other companies inside a page can't be read.
+
+## Agents use terminals and the window
+
+- **`terminal`** is one tool: a new terminal, an answer to what one asks, or Ctrl+C. It gives what was printed once the
+  terminal is quiet. It is for programs that stay open; agents have their own tool for a single command. weft asks before
+  something is typed. "Always allow" covers that exact command in a new terminal, never text for one that is open, as
+  there it could answer anything.
+- A terminal belongs to the thread that opened it. The person's own terminals are not listed and can't be read or typed in.
+- **`show`** opens a file, a page or a view. Whoever typed in the last four seconds is not taken somewhere else: they get
+  "… wants to show you …" with a button. The same holds for `canvas` and for a terminal that an agent opens.
+- **`comments`, `comment`, `export`** do what the buttons do. A comment names the agent that wrote it. The person chooses
+  where an export goes.

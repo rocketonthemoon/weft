@@ -28,6 +28,11 @@ const until = async (fn, what) => {
   assert.fail(`${what} (last: ${last})`);
 };
 const file = (name) => win.getByRole("treeitem", { name, exact: true });
+/** Opens a file, and waits until it is in front: what is typed before that goes into the file that was. */
+async function openFile(name) {
+  await file(name).click();
+  await win.waitForFunction((n) => document.querySelector('.tab [aria-current="true"]')?.textContent.includes(n), name);
+}
 const button = (name) => win.getByRole("button", { name, exact: true });
 const says = (text) => win.getByText(text).first().waitFor();
 const git = (...args) => execFileSync("git", ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args], { cwd: project });
@@ -67,7 +72,7 @@ after(async () => {
 });
 
 test("an earlier version of a file comes back from its history", async () => {
-  await file("notes.txt").click();
+  await openFile("notes.txt");
   await type("two\n");
   await save();
   await until(() => read("notes.txt") === "one\ntwo\n", "it is saved");
@@ -103,7 +108,7 @@ test("a file that was discarded comes back", async () => {
 
 test("a file that is protected stays as it is, and weft says why", { skip: process.getuid?.() === 0 && "root may write everything" }, async () => {
   const { chmodSync } = await import("node:fs");
-  await file("notes.txt").click();
+  await openFile("notes.txt");
   chmodSync(full("notes.txt"), 0o444);
   await type("more");
   await save();
@@ -158,7 +163,7 @@ test("only if the text can't be kept, closing asks", { skip: process.platform ==
   renameSync(drafts, `${drafts}-away`);
   writeFileSync(drafts, "in the way");
   await button("Files").click();
-  await file("notes.txt").click();
+  await openFile("notes.txt");
   await type("?");
   await says(/weft can't keep what you did not save/);
   const asked = await weft.evaluate(({ dialog, BrowserWindow }) => new Promise((ok) => {
@@ -191,12 +196,12 @@ test("the file changed while weft was closed: the person decides", async () => {
 
 test("a file that is closed without saving can still be found in its history", async () => {
   await button("Files").click();
-  await file("notes.txt").click();
+  await openFile("notes.txt");
   await type("thrown away by mistake");
   await win.getByRole("button", { name: /^Close notes.txt/ }).click();
   await button("Don't save").click();
   await until(async () => (await win.getByRole("button", { name: /^Close notes.txt/ }).count()) === 0, "the tab is closed");
-  await file("notes.txt").click();
+  await openFile("notes.txt");
   await button("History").click();
   await win.getByRole("option", { name: /Closed, not saved/ }).click();
   await button("Bring this version back").click();
@@ -295,13 +300,13 @@ test("a file with different line endings: weft says what saving does", async () 
   await button("Files").click();
   writeFileSync(full("mixed.txt"), "a\nb\nc\r\nd\n");
   await button("Read the folders again").click();
-  await file("mixed.txt").click();
+  await openFile("mixed.txt");
   await type("!");
   await win.getByText("This file has different kinds of line endings. Saving gives every line LF").waitFor();
   await save();
   await until(() => read("mixed.txt") === "a\nb\nc\nd\n!", "every line has the same");
   await win.getByText("different kinds of line endings").waitFor({ state: "detached" });
-  await file("notes.txt").click();
+  await openFile("notes.txt");
 });
 
 test("the folder of the project goes away and comes back", async (t) => {
