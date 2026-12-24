@@ -15,6 +15,9 @@ if (window === window.top) {
       onMark(fn) {
         ipcRenderer.on("mark", () => fn());
       },
+      onSearch(fn) {
+        ipcRenderer.on("search", () => fn());
+      },
       onExport(fn) {
         ipcRenderer.on("export", () => fn());
       },
@@ -258,6 +261,34 @@ function editor(say) {
       el.style.setProperty("transition", ...still);
       if (!el.getAttribute("style")) el.removeAttribute("style");
       return same;
+    },
+    // Text that can be seen on the page.
+    find(text, { case: exact, word }) {
+      const re = new RegExp(`${word ? "(?<![\\p{L}\\p{N}_])" : ""}${text.slice(0, 500).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${word ? "(?![\\p{L}\\p{N}_])" : ""}`, exact ? "gu" : "giu");
+      const out = { count: 0, hits: [] };
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && out.count < 1000; n = walk.nextNode()) {
+        const el = n.parentElement;
+        const all = n.data.replace(/\s+/g, " ");
+        const found = [...all.matchAll(re)];
+        if (!found.length || /^(script|style|template|noscript|title)$/.test(el.localName) || !el.checkVisibility({ visibilityProperty: true })) continue;
+        out.count += found.length;
+        for (const m of found) if (out.hits.length < 50) out.hits.push({ id: number(el), before: all.slice(Math.max(0, m.index - 30), m.index).trimStart(), text: m[0], after: all.slice(m.index + m[0].length, m.index + m[0].length + 100) });
+      }
+      return out;
+    },
+    // Where the page shows a picture of this name. Tools add letters to the name: hvar-Bq2x9TkL.jpg.
+    pictures(name) {
+      const dot = name.lastIndexOf(".");
+      const plain = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+      const re = new RegExp(`(^|[/"(])${plain(name.slice(0, dot))}([.-][\\w-]{6,})?${plain(name.slice(dot))}($|[?#&")])`);
+      const is = (u) => { try { return re.test(decodeURIComponent(u)); } catch { return re.test(u); } };
+      const out = [];
+      for (const el of document.querySelectorAll("*")) {
+        if (out.length >= 20) break;
+        if (is(el.currentSrc || el.getAttribute("src") || el.getAttribute("href") || "") && /^(img|image|video|source)$/.test(el.localName) || is(getComputedStyle(el).backgroundImage)) out.push(number(el));
+      }
+      return out;
     },
     // The colours that the project gives a name.
     colours() {

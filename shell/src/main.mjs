@@ -307,6 +307,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   { role: "editMenu" },
   { label: "View", submenu: [
     { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
+    { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { role: "windowMenu" },

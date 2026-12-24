@@ -21,6 +21,9 @@
   import ExportForm from "./ExportForm.svelte";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
+  import Images from "./Images.svelte";
+  import SearchView from "./SearchView.svelte";
+  import { Search, type OnPage } from "./search.svelte.ts";
 
   let canvas = $state(model.emptyCanvas());
   let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
@@ -57,7 +60,7 @@
   const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
-  let left = $state<"canvas" | "files" | "git">("canvas"); // the view beside the canvas
+  let left = $state<"canvas" | "files" | "search" | "images" | "git">("canvas"); // the view beside the canvas
   let saves = $state(0);
   let follow = $state(false);
   const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); git.look().catch(() => {}); } });
@@ -77,6 +80,38 @@
   $effect(() => {
     if (project && (approved || left === "git")) untrack(() => git.look().catch(left === "git" ? fail : () => {}));
   });
+  /** Asks every page on the canvas the same thing. */
+  async function everyPage<T>(what: string, ...args: unknown[]) {
+    const all = await Promise.all(canvas.frames.map(async (f) => ({ frame: f.name, path: f.path, value: (await core.shell?.ask(f.name, what, ...args)) as T | null })));
+    return all.filter((x) => x.value) as { frame: string; path: string; value: T }[];
+  }
+  /** weft wrote into files that may be open, or on a page. */
+  const wrote = () => { saves++; code.check().catch(() => {}); refresh(true); git.look().catch(() => {}); };
+  const search = new Search({
+    project: () => project?.id ?? 0,
+    pages: async (q) => (await everyPage<Pick<OnPage, "count" | "hits">>("find", q.text, { case: q.case, word: q.word })).filter((x) => x.value.count).map(({ frame, path, value }) => ({ frame, path, ...value })),
+    unsaved: () => code.dirty.map((t) => t.path),
+    wrote,
+  });
+  let searches = $state(0);
+  function openSearch() {
+    if (!project) return;
+    left = "search";
+    searches++;
+  }
+  async function showOnPage(frame: string, id: number) {
+    const a = place(frame);
+    if (!a) return;
+    await show(a);
+    await core.shell?.ask(frame, "show", id);
+    await pick(frame, id);
+  }
+  async function askAboutFile(path: string) {
+    if (!draft.files.includes(path)) draft.files.push(path);
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
+  }
   function makeRoom() {
     if (!code.shown && !shownDiff && processes.every((x) => x.status === "running")) panel = false;
   }
@@ -134,6 +169,7 @@
   onMount(() => {
     core.shell?.onPage(fromPage);
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
+    core.shell?.onSearch(openSearch);
     core.shell?.onExport(() => { openExport().catch(fail); });
     core.shell?.onMark(() => { openSide("agent"); marking = !marking; });
     agents.load().catch(fail);
@@ -151,6 +187,7 @@
     const wasUp = processes.some((p) => p.address === canvas.origin);
     if (s.projects) projects = s.projects;
     const other = s.project?.id !== project?.id;
+    if (project?.id !== s.project?.id) search.done = "";
     project = s.project;
     if (other) {
       chosen = "";
@@ -575,11 +612,18 @@
   <nav aria-label="Views">
     <button aria-label="Canvas" title="Pages and layers" aria-pressed={left === "canvas"} onclick={() => (left = "canvas")}><i aria-hidden="true" class="codicon codicon-browser"></i></button>
     <button aria-label="Files" title="Files" aria-pressed={left === "files"} disabled={!project} onclick={() => (left = "files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
+    <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={left === "search"} disabled={!project} onclick={openSearch}><i aria-hidden="true" class="codicon codicon-search"></i></button>
+    <button aria-label="Images" title="Images" aria-pressed={left === "images"} disabled={!project} onclick={() => (left = "images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={left === "git"} disabled={!project} onclick={() => (left = "git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
   </nav>
-  <aside aria-label={{ files: "Files", git: "Source Control", canvas: "Pages" }[left]}>
+  <aside aria-label={{ files: "Files", search: "Search", images: "Images", git: "Source Control", canvas: "Pages" }[left]}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
+    {:else if left === "search" && project}
+      {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
+    {:else if left === "images" && project}
+      {#key project.id}<Images project={project.id} fresh={[saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
+        onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={(s) => (notice = s)} />{/key}
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}

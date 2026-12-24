@@ -391,6 +391,15 @@ Never without a click: commit, push, pull request. Never at all: force push, dis
 Search, Images, Comments and Settings; crash and restart states for processes; notifications when the agent
 waits; updates and signing for the installers.
 
+**State of Search and Images** (done, `internal/live/search.go`, `internal/live/images.go`):
+
+- One search looks in the project's own files (what git ignores is left out) and in the text that the pages show now. A hit in a file opens
+  its line; a hit on a page selects the element.
+- Replacing works for one hit, one file or all, and only in files that are still as they were found. It can be taken back
+  until the next time; files that changed since are left alone.
+- Images lists the pictures of the project, where the code names them and which pages show them. Another picture takes the place of one only if it is of the
+  same kind. New ones never replace a file. Pictures are served without the right to run scripts.
+
 ### Step 6. Clean up
 
 1. Remove in this order, one commit each: Vector Store, Design System, the MCP server and

@@ -83,6 +83,8 @@ func New(cfg Config) (*Server, error) {
 	s.fileRoutes()
 	s.gitRoutes()
 	s.exportRoutes()
+	s.searchRoutes()
+	s.imageRoutes()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }
@@ -107,6 +109,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		limit = maxAsk
 	} else if strings.HasPrefix(r.URL.Path, "/live/export/") {
 		limit = maxExport
+	} else if r.URL.Path == "/live/image" {
+		limit = maxImage
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	s.mux.ServeHTTP(w, r)

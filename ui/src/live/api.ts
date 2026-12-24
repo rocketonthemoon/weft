@@ -36,6 +36,7 @@ export interface WeftShell {
   onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
   onExport(fn: () => void): void;
+  onSearch(fn: () => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;

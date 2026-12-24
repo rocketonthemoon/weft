@@ -36,6 +36,7 @@ type session struct {
 	threads  *agent.Manager
 	code     code
 	git      git
+	written  []change // the last time, to take it back; code.mu guards it
 }
 
 // Status of a process.

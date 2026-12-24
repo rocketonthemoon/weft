@@ -38,6 +38,18 @@ type gitState struct {
 	Stamps map[string]string `json:"stamps"`
 }
 
+// gitWait is how long one thing waits for the one before. Only what asks something in the terminal takes longer.
+const gitWait = 15 * time.Second
+
+func lockSoon(ctx context.Context, mu *sync.Mutex, wait time.Duration) bool {
+	for end := time.Now().Add(wait); !mu.TryLock(); time.Sleep(25 * time.Millisecond) {
+		if ctx.Err() != nil || time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
 // inGit answers a request about the project's repository.
 func inGit[T any](s *Server, path string, change bool, fn func(context.Context, *session, *gitcli.Repo, T) (any, error)) {
 	s.handle("POST /live/git"+path, func(r *http.Request) (any, error) {
@@ -52,7 +64,7 @@ func inGit[T any](s *Server, path string, change bool, fn func(context.Context, 
 			return nil, httpError{http.StatusConflict, "Another project is open now."}
 		}
 		if change {
-			if !ss.git.mu.TryLock() {
+			if !lockSoon(r.Context(), &ss.git.mu, gitWait) {
 				return nil, httpError{http.StatusConflict, "git is still busy. If it asks something, the terminal shows it."}
 			}
 			defer ss.git.mu.Unlock()
