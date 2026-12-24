@@ -193,6 +193,7 @@ test("with two agents the question waits until one is chosen, and goes there", a
   await addAgent("Bosun");
   await button("Threads").click();
   await win.locator(".menu .item .icon").first().click(); // no thread is open, so weft can't tell which agent is meant
+  await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
   await until(async () => (await win.locator(".menu .pick").count()) === 0, "the thread is deleted");
   await win.keyboard.press("Escape");
   writeFileSync(broken, "");

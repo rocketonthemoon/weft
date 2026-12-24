@@ -206,7 +206,7 @@ export class Hands {
       if (still) break;
     }
     [use.x, use.y] = [p.x, p.y];
-    await sleep(180); // the person sees the pointer go there
+    await sleep(260); // the person sees the pointer go there
     if (use.taken) throw new Taken(name);
     use.clicks++;
     const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });

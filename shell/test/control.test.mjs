@@ -222,8 +222,10 @@ test("a click of the person takes the page over, until they let the agent go on"
   await win.getByText("Skipper uses this page").waitFor();
   await win.waitForTimeout(1200);
   await shoot("uses");
+  assert.equal(await win.locator(".pointer .who").textContent(), "Skipper");
   await clickIn("Book", "Name");
   await win.getByText("Skipper waits for you").waitFor();
+  await win.locator(".pointer").waitFor({ state: "detached" });
   await shoot("taken");
   // What the person can press is never outside of the canvas.
   const [go, view] = [await win.getByRole("button", { name: "Let it go on" }).boundingBox(), await win.locator(".view").boundingBox()];

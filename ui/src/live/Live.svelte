@@ -1532,8 +1532,8 @@
       {/if}
       <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--u={1 / cam.z}>
         {#each canvas.artboards as a (a.id)}
-          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:max-width="{model.WIDTH * cam.z}px">
-            <button class="name" title={a.title || a.path} onclick={() => show(a)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{a.path}</span>{#if elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
+          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px">
+            <button class="name" title={a.title || a.path} onclick={() => show(a)}><span>{a.path}</span>{#if elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
             <div class="acts">
               <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
               <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
@@ -1744,15 +1744,17 @@
   .hands { position: absolute; }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
-  iframe { position: absolute; border: 0; background: #fff; }
+  iframe { position: absolute; border: 0; background: #fff; outline: calc(1px * var(--u)) solid var(--line-2); }
   iframe.on { outline: calc(1px * var(--u)) solid var(--blue); }
-  /* Drawn at the size of the interface at every zoom. */
-  .tab { position: absolute; display: flex; align-items: center; height: 26px; margin-top: -26px; padding: 0 8px; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; color: var(--ink-3); transform: scale(var(--u)); transform-origin: 0 100%; }
-  .tab.on { color: var(--ink-hi); }
-  .name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
+     Drawn at the size of the interface at every zoom. */
+  .tab { position: absolute; display: flex; align-items: center; height: 28px; margin-top: -28px; color: var(--ink-3); font-size: 12px; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab.on, .tab:hover { color: var(--ink-hi); }
+  .name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; }
+  .tab .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   em { font-style: normal; color: #e2c08d; white-space: nowrap; }
   /* Over the name, which needs the room more. */
-  .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 2px; background: var(--panel); opacity: 0; }
+  .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding-left: 6px; background: var(--bg); opacity: 0; }
   .tab:hover .acts, .tab:focus-within .acts { opacity: 1; }
   footer { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; }
   footer span { display: inline-flex; align-items: center; gap: 4px; }
