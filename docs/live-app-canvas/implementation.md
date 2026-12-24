@@ -492,7 +492,7 @@ What was tried first, and what came of it:
 
 - The buttons and the tools call the same functions in `internal/live/git.go`, so History, "Before switching to X" and the
   lock hold for both. `git_status` looks, `git_commit` is usual, `git_change` asks: switch, create, pull, push, discard, request.
-- The card says what will happen, such as "Push 2 commits to origin/main". After the answer weft looks again: if it would
+- The card says what will happen, such as "Push 2 commits to origin/main" with their titles. After the answer weft looks again: if it would
   be something else by then, nothing is done and the agent hears so.
 - A push is never forced. "Always allow" is for pushes to that one branch.
 - A commit leaves out files such as `.env` unless they are named, never takes what the person staged for another commit,
@@ -536,7 +536,17 @@ What was tried first, and what came of it:
   every choice, and fails for a tool that is not in its table.
 - **No tool exists for:** changing this choice, answering a question, Keep and Undo, deleting history, adding or changing agents,
   secrets, signing in, opening or closing a project.
-- Settings has five switches for each project: pages, running and terminals, weft and git, the web, other agents. What is off is not
+- Settings has six switches for each project: pages, running and terminals, showing and comments, git, the web, other agents. What is off is not
   offered, and refused if an agent still knows it. Full access does not change that. An agent's own ways to work with files
   and commands are not weft's tools, so they stay.
 - Programs outside of weft can't connect to these tools, and the tools don't reach the rest of the computer.
+
+## What can be taken back
+
+- **Design:** each saved change is a step. Ctrl+Z takes back the last one, on whichever element; Ctrl+Shift+Z does it again.
+  A change that weft can't write (an exception for one of several, for example) only shows on the page, says so, and goes to
+  the agent together with the others that wait.
+- **Words of an element** are changed in the Design panel when they stand in the code. Words that come from data or code
+  can't: then there is a way to the agent and to Search.
+- **Reject All** says how many files went back, with Undo, until something else happens in that thread.
+- If a file changed since, weft writes nothing and points to its History.

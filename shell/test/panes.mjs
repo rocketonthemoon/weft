@@ -40,3 +40,10 @@ export async function ownAgent(win) {
   await settled(win);
   await button.click();
 }
+
+/** Chooses when weft asks before the agent uses it: "Ask always", "Ask for risky" or "Full access". */
+export async function access(win, name) {
+  await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
+  await win.getByRole("menuitemradio", { name }).click();
+  await win.getByRole("button", { name: `What the agent may do in weft: ${name}` }).waitFor();
+}

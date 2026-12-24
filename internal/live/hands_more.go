@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -25,15 +26,18 @@ func (s *Server) terminalTools() {
 			if in.Stop && in.ID == "" {
 				return words{}, tools.Mistake("Which terminal should stop? Give its id.")
 			}
+			its := ""
 			if in.ID != "" {
-				if _, err := s.agentTerm(u, in.ID); err != nil {
+				p, err := s.agentTerm(u, in.ID)
+				if err != nil {
 					return words{}, err
 				}
+				its = p.By + "'s terminal " + p.Name
 			}
 			if in.Stop {
-				return words{text: "Press Ctrl+C in its terminal", mild: true}, nil
+				return words{text: "Press Ctrl+C in " + its, mild: true}, nil
 			}
-			w := words{text: "Type in its terminal:\n" + in.Text}
+			w := words{text: "Type in " + its + ":\n" + in.Text}
 			if in.ID == "" { // in one that is open the same text can be an answer to anything
 				w.text = "Run in a terminal:\n" + in.Text
 				w.rule, w.always = in.Text, oneLine(in.Text)
@@ -156,9 +160,13 @@ func (s *Server) windowTools() {
 		Text    string `json:"text,omitempty"`
 	}
 	add(s, "comment", "Comment on a page", usual, "Leaves a comment at an element of a page, or resolves one.",
-		func(_ context.Context, _ use, in remark) (words, error) {
+		func(ctx context.Context, u use, in remark) (words, error) {
 			if in.Resolve > 0 {
-				return words{text: "Resolve a comment"}, nil
+				text := fmt.Sprintf("Resolve comment %d", in.Resolve)
+				if list, err := s.cfg.Store.Comments(ctx, u.ss.project.ID); err == nil && in.Resolve <= len(list) {
+					text += ": " + oneLine(list[in.Resolve-1].Text)
+				}
+				return words{text: text}, nil
 			}
 			if in.Element == "" || strings.TrimSpace(in.Text) == "" {
 				return words{}, tools.Mistake("A new comment needs an element and a text.")

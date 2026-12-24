@@ -2,9 +2,9 @@
   import { tick, untrack } from "svelte";
   import type { Agents, Request, Picture } from "./agents.svelte.ts";
 
-  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onnone, onsent, onanswer, onerror }: {
+  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onpowers, onnone, onsent, onanswer, onerror }: {
     agents: Agents; draft: Request; pages: string[]; marking: boolean;
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -146,9 +146,33 @@
     tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
   }
 
+  // When weft asks before the agent uses it. The agent's own choices are its own.
+  const ways = $derived([
+    { id: "ask", name: "Ask always", about: "Before everything except looking" },
+    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal command" },
+    { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
+  ]);
+  let choosing = $state(false);
+  let list: HTMLElement | undefined = $state();
+  async function choose() {
+    choosing = !choosing;
+    await tick();
+    list?.querySelector<HTMLElement>("[aria-checked=true]")?.focus();
+  }
+  function steer(e: KeyboardEvent) {
+    const all = [...list!.querySelectorAll<HTMLElement>("button")];
+    const step = { ArrowDown: 1, ArrowUp: all.length - 1 }[e.key];
+    if (step) all[(all.indexOf(document.activeElement as HTMLElement) + step) % all.length].focus();
+    else if (e.key === "Escape") { choosing = false; list!.parentElement!.querySelector("button")!.focus(); }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
   const set = (option: string, value: string) => agents.act("option", { option, value }).catch(onerror);
 </script>
+
+<svelte:window onpointerdown={(e) => { if (choosing && !(e.target as HTMLElement).closest(".weft")) choosing = false; }} />
 
 <div class="composer">
   {#if found.length}
@@ -178,23 +202,25 @@
   {#if asks.length && !empty}
     <div class="words"><button class:first={!instead} title={instead ? "" : "Enter"} onclick={send}>Send later</button>{#if no}<button class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>Reject and say this</button>{/if}</div>
   {/if}
+  {#if t}
+    <div class="weft">
+      <button class="option" class:open={t.access === "full"} aria-haspopup="menu" aria-expanded={choosing} aria-label="What the agent may do in weft: {ways.find((w) => w.id === t.access)?.name}" title="When weft asks you before {name} uses your app, terminals, git or other agents" onclick={choose}><i aria-hidden="true" class="codicon codicon-shield"></i>weft: {ways.find((w) => w.id === t.access)?.name}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
+      {#if choosing}
+        <div class="ways" role="menu" tabindex="-1" aria-label="When weft asks you" bind:this={list} onkeydown={steer}>
+          {#each ways as w (w.id)}<button role="menuitemradio" aria-checked={w.id === t.access} onclick={() => { choosing = false; agents.act("access", { access: w.id }).catch(onerror); box.focus(); }}><i aria-hidden="true" class="codicon codicon-check"></i><span>{w.name}<small>{w.about}</small></span></button>{/each}
+          <button role="menuitem" class="last" onclick={() => { choosing = false; onpowers(); }}><span>Turn powers off for this project</span></button>
+        </div>
+      {/if}
+    </div>
+  {/if}
   <div class="foot">
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
     <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
     <div class="options">
-    {#if t}
-      <label class="option" class:open={t.access === "full"} title="When weft asks you before the agent uses your app, terminals, git or other agents"><span class="sr">What the agent may do in weft</span><i aria-hidden="true" class="codicon codicon-shield shield"></i>
-        <select value={t.access} onchange={(e) => agents.act("access", { access: e.currentTarget.value }).catch(onerror)}>
-          <option value="ask" title="Before everything except looking">Ask always</option>
-          <option value="risky" title="Before things such as a push, another branch or a terminal command">Ask for risky</option>
-          <option value="full" title="Never. weft also says yes when the agent itself asks to go on">Full access</option>
-        </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-      </label>
-    {/if}
     {#each t?.options ?? [] as o (o.id)}
       {#if o.values?.length > 1}
-        <label class="option" title={o.name}><span class="sr">{o.name}</span>
+        <label class="option" title={o.category === "mode" && t?.access === "full" ? "weft answers yes for you now" : o.name}><span class="sr">{o.name}</span>{#if o.category === "mode"}<span class="whose" aria-hidden="true">{name}:</span>{/if}
           <select value={o.value} disabled={t?.status === "starting"} onchange={(e) => set(o.id, e.currentTarget.value)}>
             {#each o.values as v (v.value)}<option value={v.value} title={v.about}>{v.name}</option>{/each}
           </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i>
@@ -229,11 +255,23 @@
   .icon.on { background: var(--blue); color: #fff; }
   .icon:disabled { color: #6e6e6e; cursor: default; }
   .option { position: relative; display: flex; align-items: center; flex: none; max-width: 100%; color: var(--ink-3); }
-  .option .shield { position: static; font-size: 14px; }
-  .option.open { color: #e2c08d; }
   .option:hover { color: var(--ink); }
+  .whose { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .weft { position: relative; display: flex; margin: 0 0 -2px; }
+  .weft .option { gap: 5px; height: 22px; padding: 0 4px; border-radius: 3px; }
+  .weft .option i { position: static; }
+  .weft .option i:first-child { font-size: 14px; }
+  .weft .option.open { color: #e2c08d; }
+  .ways { position: absolute; left: -1px; bottom: calc(100% + 4px); z-index: 6; width: 310px; max-width: 100%; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 5px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 4px 8px 4px 6px; border-radius: 3px; text-align: left; white-space: normal; }
+  .ways span { min-width: 0; }
+  .ways button:hover, .ways button:focus-visible { background: var(--hover); }
+  .ways i { flex: none; width: 16px; font-size: 14px; line-height: 18px; }
+  .ways button[aria-checked="false"] i { visibility: hidden; }
+  .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+  .ways .last { margin-top: 4px; padding-left: 28px; border-top: 1px solid var(--line-2); border-radius: 0; }
   .option i { position: absolute; right: 2px; font-size: 12px; pointer-events: none; }
-  select { appearance: none; min-width: 0; max-width: 110px; height: 22px; padding: 0 18px 0 4px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer; }
+  select { appearance: none; min-width: 0; max-width: 170px; height: 22px; padding: 0 18px 0 4px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer; }
   select option { background: #252526; color: var(--ink); }
   .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
   .picture { position: relative; }

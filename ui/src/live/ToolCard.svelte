@@ -2,6 +2,7 @@
   // Something the agent did or wants to do. Looking around is a line; what changes something is a card.
   import { getContext } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
+  import { isQuiet } from "./steps.ts";
   import DiffLines from "./DiffLines.svelte";
 
   let { tool, onanswer }: { tool: Tool; onanswer: (choice: string) => void } = $props();
@@ -9,13 +10,19 @@
   let open = $state<Record<string, boolean>>({});
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
-  const icon = $derived(tool.words ? "layout" : icons[tool.kind] ?? "tools");
+  const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
+  const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[tool.status] ?? "");
   const title = $derived(tool.words || tool.title);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
   const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
-  const quiet = $derived(["read", "search", "fetch", "think"].includes(tool.kind) && !tool.choices);
+  const quiet = $derived(isQuiet(tool));
+  // A title that does not fit opens too.
+  let name: HTMLElement | undefined = $state();
+  let wide = $state(0);
+  const cut = $derived(!!name && wide > 0 && (title.includes("\n") || name.scrollWidth > wide + 1));
+  const opens = $derived(!tool.choices && (!!tool.output || cut || open.out));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
 </script>
@@ -41,10 +48,10 @@
       </div>
     {:else}
       <div class="card">
-        <button class="head" aria-expanded={!!open.out} disabled={!tool.output} title={title} onclick={() => (open.out = !open.out)}>
-          <i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={!!tool.choices}>{title}</span>
+        <button class="head" aria-expanded={!!open.out} disabled={!opens} title={title} onclick={() => (open.out = !open.out)}>
+          <i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={!!tool.choices || open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>
           {#if says}<span class="says" class:bad={!["in_progress", "completed"].includes(tool.status)}>{says}</span>{/if}
-          {#if tool.output}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'}"></i>{/if}
+          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'}"></i>{/if}
         </button>
         {#if open.out && tool.output}<pre class="more">{tool.output}</pre>{/if}
       </div>
@@ -74,6 +81,8 @@
   .head:disabled { cursor: default; }
   .head i { flex: none; color: var(--ink-3); font-size: 14px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head:has(.whole) { align-items: flex-start; }
+  .head:has(.whole) i { line-height: 18px; }
   .name.whole { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .mono { font: 12px/18px var(--mono); }
   .says { color: var(--ink-3); }

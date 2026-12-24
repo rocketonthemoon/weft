@@ -208,7 +208,8 @@
   let mended = $state(""); // what became of weft's own data
   let toast = $state.raw({ text: "" }); // a new one each time, so that its time starts again
   /** Says something. What only confirms goes by itself; the rest waits for the person. */
-  const say = (text: string, brief = false) => { if (brief) toast = { text }; else notice = text; };
+  const say = (text: string, brief = false, acts?: Bar["acts"]) => { if (brief) { toast = { text }; if (told) notice = ""; told = null; } else { notice = text; told = acts ? { text, acts: acts.map((a) => ({ ...a, go: () => { notice = ""; told = null; return a.go(); } })) } : null; } };
+  let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
   let marking = $state(false); // the next drag marks an area
   let altHeld = $state(false);
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
@@ -881,7 +882,7 @@
     if (bad) list.push({ key: "bad", kind: "bad", text: helping ? `${bad.name} stopped with an error. ${fixer} is looking at why.` : fixing ? `${bad.name} stopped with an error. ${fixer} is done.` : `${bad.name} stopped with an error. The pages show what they had.`, acts: helping ? [{ name: "Show", go: showFix }, { name: "Stop", go: () => agents.stop(fixing!.thread).catch(fail) }] : [{ name: "Start again", first: !!fixing, go: () => startAgain(bad.id) }, ...(fixing ? [] : [{ name: "Let the agent fix it", go: () => askToRun(bad) }])] });
     if (project && ownApp && canvas.origin && canvas.origin !== ownApp) list.push({ key: "other", kind: "calm", text: `This is ${hostOf(canvas.origin)}, not ${project.name}.`, acts: [{ name: `Back to ${project.name}`, go: () => act(core.openApp(ownApp)) }] });
     if (wish) list.push({ key: "wish", kind: "calm", icon: "hubot", text: `${wish.by} wants to show you ${wish.what}.`, acts: [{ name: "Show", go: () => { wish!.go(); wish = null; } }], shut: () => (wish = null) });
-    if (notice && !waiting) list.push({ key: "notice", kind: "calm", text: notice, shut: () => (notice = "") });
+    if (notice && !waiting) list.push({ key: "notice", kind: "calm", text: notice, acts: told?.text === notice ? told.acts : undefined, shut: () => (notice = "") });
     if (!bad && approved && live && own.length && own.every((p) => p.status === "ended")) list.push({ key: "stopped", kind: "calm", icon: "debug-stop", text: `${project?.name} is stopped, so its pages don't answer.`, acts: [{ name: "Start", go: () => act(core.restart()) }] });
     return list;
   });
@@ -1586,7 +1587,7 @@
       {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div><p class="hint">Click what you want to change. Esc to stop.</p>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); placeComment(e).catch(fail); }}></div><p class="hint">Click on the place that the comment is about. Esc to stop.</p>{/if}
-      {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
+      {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onstart={(id) => { settings = false; openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onclose={() => (settings = false)} /></div>{/if}
       {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
@@ -1612,7 +1613,7 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => (settings = true)} onerror={fail} onnote={say} />
+            onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => (settings = true)} onpowers={() => { left = "settings"; showPane("left", true); }} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.thread?.files, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}

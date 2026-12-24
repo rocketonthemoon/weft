@@ -138,6 +138,9 @@ func (s *Server) agentRoutes() {
 	}) (any, error) {
 		return left(m.Reject(ctx, in.Thread, in.Path))
 	})
+	threads(s, "/live/threads/unreject", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
+		return done, m.Unreject(ctx, in.Thread)
+	})
 	threads(s, "/live/threads/undo", func(ctx context.Context, m *agent.Manager, in struct {
 		thread
 		Entry int

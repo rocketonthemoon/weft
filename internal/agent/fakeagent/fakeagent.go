@@ -197,7 +197,7 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			}
 		case "think":
 			send(acp.UpdateAgentThoughtText(rest))
-		case "read":
+		case "read", "look":
 			send(acp.StartReadToolCall(id, "Read "+name, path))
 			f, err := a.conn.ReadTextFile(ctx, acp.ReadTextFileRequest{SessionId: r.SessionId, Path: path})
 			if err != nil {
@@ -206,7 +206,9 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				break
 			}
 			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
-			say(f.Content)
+			if what == "read" {
+				say(f.Content)
+			}
 		case "write":
 			old, _ := os.ReadFile(path)
 			send(acp.StartToolCall(id, "Edit "+name, acp.WithStartKind(acp.ToolKindEdit), acp.WithStartStatus(acp.ToolCallStatusInProgress),

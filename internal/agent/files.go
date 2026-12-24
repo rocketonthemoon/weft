@@ -255,6 +255,7 @@ func (m *Manager) Keep(ctx context.Context, id, path string) error {
 	}
 	if err == nil {
 		maps.DeleteFunc(t.pending, func(p string, _ restore.Change) bool { return path == "" || p == path })
+		t.back = nil
 		m.save(t)
 	}
 	m.mu.Unlock()
@@ -278,6 +279,10 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 	}
 	m.mu.Lock()
 	pending := maps.Clone(t.pending)
+	back := &rejected{pending: pending, changes: map[int]map[string]restore.Change{}, tell: slices.Clone(t.tell)}
+	for turn, set := range t.changes {
+		back.changes[turn] = maps.Clone(set)
+	}
 	m.mu.Unlock()
 	was, put := map[string]restore.Entry{}, map[string]restore.Entry{}
 	for _, p := range slices.Sorted(maps.Keys(pending)) {
@@ -294,7 +299,61 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 		}
 		was[p], put[p] = disk, pending[p].Old
 	}
-	return left, m.put(ctx, t, was, put, "The person rejected your changes to ", nil)
+	back.is, back.was = put, was
+	if err := m.put(ctx, t, was, put, "The person rejected your changes to ", nil); err != nil || len(put) == 0 {
+		return left, err
+	}
+	m.mu.Lock()
+	t.back = back
+	m.mu.Unlock()
+	return left, nil
+}
+
+// rejected is what Reject did: how the files are since then, how they were, and what was known about them.
+type rejected struct {
+	is, was map[string]restore.Entry
+	pending map[string]restore.Change
+	changes map[int]map[string]restore.Change
+	tell    []string
+}
+
+// Unreject brings back what the person rejected last. They wait for review again. If somebody changed one of the files
+// since, nothing is written.
+func (m *Manager) Unreject(ctx context.Context, id string) error {
+	if err := m.ready(ctx, id); err != nil {
+		return err
+	}
+	m.files.Lock()
+	defer m.files.Unlock()
+	t, now, err := m.atRest(ctx, id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	b := t.back
+	m.mu.Unlock()
+	if b == nil {
+		return Refused("Something else happened since, so weft can't bring the changes back. Earlier versions are in the History of each file.")
+	}
+	for _, p := range slices.Sorted(maps.Keys(b.is)) {
+		disk, err := m.undo.Entry(ctx, now, p)
+		if err != nil {
+			return err
+		}
+		if disk != b.is[p] {
+			return Refused(p + " changed since then, so weft can't bring the changes back. Earlier versions are in its History.")
+		}
+	}
+	if err := m.write(ctx, b.is, b.was); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	t.pending, t.changes, t.tell, t.back = b.pending, b.changes, b.tell, nil
+	m.markUndo(t)
+	m.save(t)
+	m.mu.Unlock()
+	m.count(ctx, t)
+	return nil
 }
 
 // put writes files and keeps what is known about them right. m.files is held.
@@ -306,6 +365,7 @@ func (m *Manager) put(ctx context.Context, t *thread, was, files map[string]rest
 		return err
 	}
 	m.mu.Lock()
+	t.back = nil
 	if done != nil {
 		done()
 	}
@@ -386,6 +446,7 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 			p.New = disk
 		}
 		t.setPending(p)
+		t.back = nil
 		m.save(t)
 		m.mu.Unlock()
 		m.count(ctx, t)

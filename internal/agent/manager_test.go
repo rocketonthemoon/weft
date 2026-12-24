@@ -371,6 +371,50 @@ func TestKeepRejectUndo(t *testing.T) {
 	}
 }
 
+func TestBringBackWhatWasRejected(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	ctx := t.Context()
+	b.write("a", "1")
+	b.start()
+	b.ask("write a 2\nwrite new/file hello")
+	before := b.files()
+	reject := func() {
+		t.Helper()
+		if left, err := b.m.Reject(ctx, b.thread, ""); err != nil || left != nil {
+			t.Fatal(left, err)
+		}
+		b.is("a", "1")
+		b.is("new/file", "(none)")
+	}
+	reject()
+	b.must(b.m.Unreject(ctx, b.thread))
+	b.is("a", "2")
+	b.is("new/file", "hello")
+	if got := b.files(); got != before {
+		t.Errorf("files %q, were %q", got, before)
+	}
+	if b.m.Unreject(ctx, b.thread) == nil {
+		t.Error("brought back twice")
+	}
+	if got := b.ask("tell"); strings.Contains(got, "rejected") {
+		t.Errorf("the agent was told: %s", got)
+	}
+	// It can still be undone, and rejected again.
+	reject()
+	b.write("a", "mine")
+	if b.m.Unreject(ctx, b.thread) == nil {
+		t.Error("the person's text was written over")
+	}
+	b.is("a", "mine")
+	b.is("new/file", "(none)")
+	b.write("a", "1")
+	b.ask("say on")
+	if b.m.Unreject(ctx, b.thread) == nil {
+		t.Error("brought back after another request")
+	}
+}
+
 func TestKeepOnePlace(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, nil)

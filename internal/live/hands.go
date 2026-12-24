@@ -328,7 +328,8 @@ var groups = []struct {
 }{
 	{"pages", "Your app's pages", "Open pages, click, type and take pictures", (*Server).pageTools},
 	{"run", "Running and terminals", "Start and stop your app, use terminals", func(s *Server) { s.runTools(); s.terminalTools() }},
-	{"weft", "weft and git", "Show files, comment, export, commit, push", func(s *Server) { s.windowTools(); s.gitTools() }},
+	{"weft", "Showing and comments", "Show files, comment, export", (*Server).windowTools},
+	{"git", "Git", "Commit, push, switch branches", (*Server).gitTools},
 	{"web", "The web", "Search, and read pages", (*Server).webTools},
 	{"agents", "Other agents", "Give them work and read their threads", (*Server).agentTools},
 }
@@ -340,11 +341,22 @@ type group struct {
 	On    bool   `json:"on"`
 }
 
-func offKey(ss *session) string { return "hands off " + strconv.FormatInt(ss.project.ID, 10) }
+func offKey(ss *session) string {
+	return "hands off, git apart " + strconv.FormatInt(ss.project.ID, 10)
+}
 
 func (s *Server) groupsOff(ctx context.Context, ss *session) ([]string, error) {
-	text, _, err := s.cfg.Store.Setting(ctx, offKey(ss))
-	return strings.Fields(text), err
+	text, there, err := s.cfg.Store.Setting(ctx, offKey(ss))
+	if err != nil || there {
+		return strings.Fields(text), err
+	}
+	// "weft" was one with git before. Who turned that off wants both off.
+	text, _, err = s.cfg.Store.Setting(ctx, "hands off "+strconv.FormatInt(ss.project.ID, 10))
+	off := strings.Fields(text)
+	if slices.Contains(off, "weft") {
+		off = append(off, "git")
+	}
+	return off, err
 }
 
 func (s *Server) groupRoutes() {

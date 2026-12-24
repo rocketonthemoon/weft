@@ -110,8 +110,8 @@ func TestToolsTurnedOff(t *testing.T) {
 		}
 	}
 	d.has(offered(), "git_status", "page_read", "terminal", "thread_ask")
-	turn("weft", false)
-	if list := turn("agents", false); list[0].On != true || list[2].On || !list[3].On || list[4].On {
+	turn("git", false)
+	if list := turn("agents", false); !list[0].On || !list[2].On || list[3].On || !list[4].On || list[5].On {
 		t.Errorf("%+v", list)
 	}
 	if got := offered(); strings.Contains(got, `"git_status"`) || strings.Contains(got, `"thread_ask"`) || !strings.Contains(got, `"page_read"`) {
@@ -120,10 +120,37 @@ func TestToolsTurnedOff(t *testing.T) {
 	d.access(agent.Full) // full access does not turn it on again
 	d.has(d.ask("tool git_status"), "The person turned this off in this project.")
 	d.has(d.ask("tool weft_state"), "programs")
-	turn("weft", true)
+	turn("git", true)
 	d.has(offered(), "git_status")
+	turn("weft", false)
+	if got := offered(); !strings.Contains(got, `"git_status"`) || strings.Contains(got, `"comment"`) {
+		t.Errorf("offered: %s", got)
+	}
 	turn("nothing", false)
 	d.has(offered(), "git_status")
+}
+
+// Showing and git were one choice before.
+func TestOldChoiceOfTools(t *testing.T) {
+	d := newDeck(t, nil)
+	if err := d.s.cfg.Store.SetSetting(t.Context(), "hands off "+d.project, "weft agents"); err != nil {
+		t.Fatal(err)
+	}
+	on := func(list []group) (ids string) {
+		for _, g := range list {
+			if g.On {
+				ids += g.ID + " "
+			}
+		}
+		return ids
+	}
+	var list []group
+	if d.call("GET", "/live/hands", nil, &list, 200); on(list) != "pages run web " {
+		t.Errorf("%+v", list)
+	}
+	if d.call("POST", "/live/hands", map[string]any{"id": "weft", "on": true}, &list, 200); on(list) != "pages run weft web " {
+		t.Errorf("%+v", list)
+	}
 }
 
 func TestManyUses(t *testing.T) {

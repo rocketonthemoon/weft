@@ -1,0 +1,27 @@
+// What the core tells about agents and their threads.
+export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
+export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
+export interface Picture { data: string; mime: string }
+export interface About { page: string; address?: string; element?: string; source?: string }
+export interface Request { text: string; images: Picture[]; about: About | null; files: string[] }
+export interface Line { op: " " | "+" | "-"; text: string }
+export interface Hunk { oldLine: number; newLine: number; lines: Line[] }
+export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
+export interface Choice { id: string; name: string; kind: string }
+export interface Tool {
+  id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
+  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string; words?: string; weft?: string;
+}
+export interface Entry {
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note"; text?: string; from?: string; images?: Picture[]; about?: About; undo?: boolean;
+  tool?: Tool; plan?: { text: string; status: string }[];
+}
+export interface Option { id: string; name: string; category?: string; value: string; values: { value: string; name: string; about?: string }[] }
+export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
+export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
+export interface Thread {
+  id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
+  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
+  turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
+  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
+}

@@ -39,7 +39,7 @@
       <div class="list">
         {#each processes as p (p.id)}
           <button class="row" class:on={p.id === shown?.id} onclick={() => (chosen = p.id)}>
-            <i aria-hidden="true" class="codicon codicon-{p.by ? "hubot" : "terminal"}"></i><span class="what" title={p.by ? `${p.by} opened this terminal` : undefined}>{p.by ? `${p.by}: ` : ""}{p.name} <small>{port(p)}</small></span>{#if !p.own}<span class="says" class:failed={failed(p)}>{says(p)}</span>{/if}
+            <i aria-hidden="true" class="codicon codicon-{p.by ? "hubot" : "terminal"}"></i><span class="what" title={p.by ? `${p.by} opened this terminal` : undefined}>{p.name} <small>{p.by ?? port(p)}</small></span>{#if !p.own}<span class="says" class:failed={failed(p)}>{says(p)}</span>{/if}
           </button>
         {/each}
       </div>

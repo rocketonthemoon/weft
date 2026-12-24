@@ -472,6 +472,24 @@ func (r *Repo) Log(ctx context.Context, n int) ([]Commit, error) {
 	return list, nil
 }
 
+// New is how many commits are here and not in base, and the titles of the newest n. base "" is every remote.
+func (r *Repo) New(ctx context.Context, base string, n int) (titles []string, all int, err error) {
+	if base == "" {
+		base = "--remotes"
+	}
+	out, err := r.run(ctx, nil, "rev-list", "--count", "HEAD", "--not", base)
+	if err != nil {
+		return nil, 0, err
+	}
+	if all, err = strconv.Atoi(strings.TrimSpace(string(out))); err != nil || all == 0 {
+		return nil, all, err
+	}
+	if out, err = r.run(ctx, nil, "log", "-z", "-n", strconv.Itoa(n), "--format=%s", "HEAD", "--not", base); err != nil {
+		return nil, all, err
+	}
+	return strings.Split(strings.TrimRight(string(out), "\x00"), "\x00"), all, nil
+}
+
 // Doubtful tells files that rarely belong in a commit: they hold secrets, or were installed.
 func Doubtful(name string) bool {
 	parts := strings.Split(strings.ToLower(name), "/")

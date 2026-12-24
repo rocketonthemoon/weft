@@ -82,6 +82,7 @@ type Tool struct {
 	Choices  []Choice `json:"choices,omitempty"` // set while the agent waits for an answer
 	Always   string   `json:"always,omitempty"`  // what "always" would cover, in words
 	Words    string   `json:"words,omitempty"`   // what a tool of weft does, in weft's words
+	Weft     string   `json:"weft,omitempty"`    // the name of that tool
 	weft     string   // which one it is
 }
 

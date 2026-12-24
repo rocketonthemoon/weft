@@ -169,7 +169,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		own = true
 		e = t.add(&Entry{Type: "tool", Tool: &Tool{ID: "weft:" + rand.Text(), Kind: "other", Status: "in_progress"}})
 	}
-	e.Tool.Words = w.Words
+	e.Tool.Words, e.Tool.Weft = w.Words, w.Tool
 	if !ask {
 		m.entryChanged(t, e)
 		return nil

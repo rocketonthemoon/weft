@@ -77,6 +77,7 @@ type thread struct {
 	changes map[int]map[string]restore.Change // by request: what the turn changed
 	pending map[string]restore.Change         // not kept or rejected yet; Old is what rejecting goes back to
 	tell    []string                          // what the agent should hear with the next request
+	back    *rejected                         // what the person rejected last, as long as nothing else happened
 
 	link      sync.Mutex // held while connecting
 	proc      *process
@@ -685,7 +686,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
 	t.head.Stopping = false
-	t.lost = nil
+	t.lost, t.back = nil, nil
 	t.uses, t.head.Uses = 0, 0
 	t.doing, t.endDoing = context.WithCancel(context.Background())
 	clear(t.touched)

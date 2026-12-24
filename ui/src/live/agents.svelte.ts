@@ -1,32 +1,9 @@
 // What weft knows about agents and their threads, kept up to date by the core.
 import { call } from "./api.ts";
 
-export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
-export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
-export interface Picture { data: string; mime: string }
-export interface About { page: string; address?: string; element?: string; source?: string }
-export interface Request { text: string; images: Picture[]; about: About | null; files: string[] }
-export interface Line { op: " " | "+" | "-"; text: string }
-export interface Hunk { oldLine: number; newLine: number; lines: Line[] }
-export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
-export interface Choice { id: string; name: string; kind: string }
-export interface Tool {
-  id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
-  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string; words?: string;
-}
-export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note"; text?: string; from?: string; images?: Picture[]; about?: About; undo?: boolean;
-  tool?: Tool; plan?: { text: string; status: string }[];
-}
-export interface Option { id: string; name: string; category?: string; value: string; values: { value: string; name: string; about?: string }[] }
-export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
-export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
-export interface Thread {
-  id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
-  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
-  turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
-  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
-}
+import type { Agent, Offer, Request, Entry, Review, Thread } from "./agentTypes.ts";
+export type * from "./agentTypes.ts";
+
 interface AgentList { agents: Agent[]; default: string }
 
 export interface HandGroup { id: string; name: string; about: string; on: boolean }
@@ -172,6 +149,13 @@ export class Agents {
   }
   /** Stops a thread that is not the open one, too. */
   stop = (thread: string) => this.ask("POST", "/live/threads/stop", { thread });
+  /** Takes back all changes that wait for review. again() brings them back, as long as nothing else happened. */
+  async rejectAll() {
+    const thread = this.open;
+    const all = this.thread?.files.length ?? 0;
+    const left = (await this.act("reject", { path: "" })).left ?? [];
+    return { n: all - left.length, left, again: async () => { await this.ask("POST", "/live/threads/unreject", { thread }); this.restored(); } };
+  }
   review = () => this.ask<Review[]>("GET", `/live/review?id=${this.open}`);
   async hunk(path: string, rev: string, at: number, keep: boolean) {
     const r = await this.ask<Review[]>("POST", "/live/threads/hunk", { thread: this.open, path, rev, at, keep });
@@ -190,19 +174,3 @@ export class Agents {
 /** The person's own key for the web search. weft only says whether there is one. */
 export const webKey = () => call<{ key: boolean }>("GET", "/live/web");
 export const setWebKey = (key: string) => call<{ key: boolean }>("POST", "/live/web", { key });
-
-/** What a rule that the person allowed covers, in words. */
-export function ruleWords(rule: string): string {
-  const r = JSON.parse(rule) as { kind: string; command?: string; dir?: string; files?: string[] };
-  if (r.files) return `Changes to ${r.files.join(", ")}`;
-  if (r.kind.startsWith("weft:")) return `${r.kind.slice(5).replaceAll("_", " ")}${r.command ? `: ${r.command}` : ""}`;
-  let c = r.command ?? "";
-  if (c.startsWith("[")) {
-    try {
-      c = (JSON.parse(c) as string[]).join(" ");
-    } catch {
-      // a command that starts with a bracket
-    }
-  }
-  return r.dir ? `${c} (in ${r.dir})` : c;
-}

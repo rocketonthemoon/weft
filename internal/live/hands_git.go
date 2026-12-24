@@ -199,9 +199,11 @@ func (s *Server) gitTools() {
 					if st.Ahead == 0 {
 						return w, tools.Mistake("There is nothing to push.")
 					}
-					w.text = "Push " + count(st.Ahead, "commit") + " to " + to
+					w.text = "Push " + count(st.Ahead, "commit") + " to " + to + ":" + titles(ctx, r, to)
+				} else if list := titles(ctx, r, ""); list != "" {
+					w.text = "Push the new branch " + st.Branch + " to " + to + ":" + list
 				} else {
-					w.text = "Push the branch " + st.Branch + " to " + to + " for the first time"
+					w.text = "Push the new branch " + st.Branch + " to " + to + ". It has no new commits."
 				}
 				w.rule, w.always = "push "+to, "Push to "+to
 			case "discard":
@@ -209,7 +211,7 @@ func (s *Server) gitTools() {
 				if err != nil {
 					return w, err
 				}
-				w.text = "Discard the changes in " + count(len(files), "file") + ":\n" + listed(r, files)
+				w.text = "Discard the changes in " + count(len(files), "file") + ":\n" + listed(r, files) + "\nYou can bring them back."
 			case "request":
 				q, err := s.canRequest(ctx, r, st, in.Branch, in.Title, in.Text)
 				if err != nil {
@@ -311,6 +313,23 @@ func count(n int, what string) string {
 		what += "s"
 	}
 	return fmt.Sprintf("%d %s", n, what)
+}
+
+// titles lists the newest five commits that are not in base, or on no remote if base is "".
+func titles(ctx context.Context, r *gitcli.Repo, base string) string {
+	const most = 5
+	list, all, err := r.New(ctx, base, most)
+	if err != nil {
+		return "\nweft can't read which ones."
+	}
+	var b strings.Builder
+	for _, t := range list {
+		b.WriteString("\n" + oneLine(t))
+	}
+	if all > most {
+		fmt.Fprintf(&b, "\nand %d more", all-most)
+	}
+	return b.String()
 }
 
 func branchOr(st gitcli.Status) string {

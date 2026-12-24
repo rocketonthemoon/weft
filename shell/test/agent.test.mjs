@@ -119,11 +119,35 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await win.getByRole("button", { name: "Reject the change at line 1" }).click();
   await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nFIVE\n", "only one change is taken back");
   await win.getByRole("button", { name: "Close the review" }).click();
+  // All of it goes back, and comes again.
+  await win.getByRole("button", { name: "Reject All" }).click();
+  await win.getByText("Took back the changes to 2 files.").waitFor();
+  assert.equal(read("notes.txt"), "one\ntwo\nthree\nfour\nfive\n");
+  assert.equal(read("index.html"), page("08:15"));
+  await win.locator(".edits").waitFor({ state: "detached" });
+  await shoot("rejected");
+  await win.getByRole("button", { name: "Undo", exact: true }).click();
+  await win.locator(".edits").getByText("2 files").waitFor();
+  assert.equal(read("notes.txt"), "one\ntwo\nthree\nfour\nFIVE\n");
+  assert.equal(read("index.html"), page("08:15 Platform 3"));
   await win.locator(".request").last().hover();
   await win.getByRole("button", { name: "Undo the changes from here" }).click();
   await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nfive\n" && read("index.html") === page("08:15"), "the turn is undone");
   await win.locator(".edits").waitFor({ state: "detached" });
   await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15", "the page shows the undone file");
+});
+
+test("what the agent only looked at is one line, once it is done", async () => {
+  await idle();
+  await say("think Where is it?\nlook index.html\nlook notes.txt\nsay Found it.");
+  await win.locator(".thread > .says", { hasText: "Found it." }).waitFor();
+  await idle();
+  const fold = win.getByRole("button", { name: /^Read 2 files, thought once/ });
+  await fold.click();
+  await win.locator(".fold").last().getByRole("button", { name: "notes.txt" }).waitFor();
+  await shoot("fold");
+  await fold.click();
+  await win.locator(".fold").last().getByRole("button", { name: "notes.txt" }).waitFor({ state: "detached" });
 });
 
 test("a command waits for an answer, and always means that command", async () => {
@@ -203,10 +227,23 @@ test("with several agents, none is first until the person says so", async () => 
   await win.locator(".mine", { hasText: "Bosun" }).waitFor();
   assert.equal(await win.getByRole("radio", { checked: true }).count(), 0);
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await win.getByRole("button", { name: "New thread" }).click();
+  await win.locator(".menu .item", { hasText: "Bosun" }).click();
+  await say("write late.txt x\nsay done with it");
+  await win.locator(".thread > .says", { hasText: "done with it" }).waitFor();
+  await idle();
   await win.getByRole("button", { name: "Threads" }).click();
+  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).hover();
+  await shoot("threads-two");
+  await win.locator(".menu .item.on .icon").click();
+  await win.getByText("1 file is not reviewed. It stays as it is.").waitFor();
+  await shoot("delete-thread");
+  await win.getByRole("button", { name: "Cancel" }).click();
+  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).waitFor();
   while (await win.locator(".menu .pick").count()) {
     const n = await win.locator(".menu .pick").count();
     await win.locator(".menu .item .icon").first().click();
+    await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
     await until(async () => (await win.locator(".menu .pick").count()) < n, "a thread is deleted");
   }
   await win.getByText("Which agent should work on this?").waitFor();
@@ -241,16 +278,17 @@ test("an agent with a subscription signs in, in the person's browser", async () 
   await win.getByLabel("Command").fill(fake);
   await win.getByLabel("Variables, one per line").fill(`FAKE_SIGNIN=${path.join(tmp, "signed-in")}\nFAKE_LATE=1`);
   await win.getByRole("button", { name: "Save" }).click();
-  await win.locator(".mine", { hasText: "Purser" }).waitFor();
-  await win.getByRole("button", { name: "Close the settings" }).click();
-  await win.getByRole("button", { name: "New thread" }).click();
-  await win.locator(".menu .item", { hasText: "Purser" }).click();
+  await win.locator(".mine", { hasText: "Purser" }).getByText("Added.").waitFor();
+  await shoot("added");
+  await win.getByRole("button", { name: "Start a thread" }).click();
+  await win.locator(".settings").waitFor({ state: "detached" });
   await idle();
   await win.getByLabel("Message Purser").fill("say welcome aboard");
   await win.keyboard.press("Enter");
   await win.getByText("Purser wants you to sign in").waitFor();
+  await win.getByText("Your message is sent after that.").waitFor();
   await shoot("signin");
-  await win.getByRole("button", { name: "My subscription" }).click();
+  await win.getByRole("button", { name: "Sign in: My subscription" }).click();
   await win.getByText("Finish it on the page that opens in your browser.").waitFor();
   const terminal = win.getByRole("region", { name: "Terminal" });
   await until(async () => (await terminal.locator(".xterm-rows").textContent()).includes("Paste"), "the terminal asks");

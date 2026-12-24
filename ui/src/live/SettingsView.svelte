@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ruleWords, setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
+  import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
+  import { ruleWords } from "./steps.ts";
   import * as core from "./api.ts";
   import { size } from "./history.ts";
 

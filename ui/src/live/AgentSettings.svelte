@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { offers, ruleWords, tryAgent, type Agent, type Agents, type Offer } from "./agents.svelte.ts";
+  import { onMount, tick } from "svelte";
+  import { offers, tryAgent, type Agent, type Agents, type Offer } from "./agents.svelte.ts";
+  import { ruleWords } from "./steps.ts";
 
-  let { agents, project, onclose }: { agents: Agents; project: boolean; onclose: () => void } = $props();
+  let { agents, project, onstart, onclose }: { agents: Agents; project: boolean; onstart: (agent: string) => void; onclose: () => void } = $props();
 
   let list = $state.raw<Offer[] | null>(null);
   let listProblem = $state("");
@@ -56,27 +57,45 @@
     const env: Record<string, string> = {};
     for (const l of f.env.split("\n")) if (l.trim()) env[l.split("=")[0].trim()] = l.includes("=") ? l.slice(l.indexOf("=") + 1) : "";
     const secrets = f.secrets.filter((s) => s.name.trim());
-    const ok = await act("save", () => agents.save({ id: f.id, name: f.name, command: f.command, args: words(f.args), env, secrets: secrets.map((s) => s.name.trim()), source: f.source, version: f.version }, Object.fromEntries(secrets.map((s) => [s.name.trim(), s.value]))));
+    const ok = await adding("save", () => agents.save({ id: f.id, name: f.name, command: f.command, args: words(f.args), env, secrets: secrets.map((s) => s.name.trim()), source: f.source, version: f.version }, Object.fromEntries(secrets.map((s) => [s.name.trim(), s.value]))));
     if (ok) form = null;
   }
 
-  const install = (o: Offer) => act(o.id, () => agents.install(o.id)).then((ok) => ok && (chosen = ""));
+  let added = $state(""); // the newest one: it is shown, and leads on
+  let page: HTMLElement;
+  /** Does what adds an agent, and then goes to it. */
+  async function adding(what: string, fn: () => Promise<unknown>) {
+    const before = agents.list.map((a) => a.id);
+    if (!(await act(what, fn))) return false;
+    const id = agents.list.find((a) => !before.includes(a.id))?.id;
+    if (id) {
+      added = id;
+      form = null;
+      await tick();
+      const row = page.querySelector<HTMLElement>(".mine.new")!;
+      row.scrollIntoView({ block: "center" });
+      (row.querySelector<HTMLElement>(".start") ?? row.querySelector<HTMLElement>("button"))?.focus();
+    }
+    return true;
+  }
+  const install = (o: Offer) => adding(o.id, () => agents.install(o.id)).then((ok) => ok && (chosen = ""));
   const test = (a: Agent) => act(`try${a.id}`, async () => { said[a.id] = ""; said[a.id] = `Works. It calls itself ${(await tryAgent(a.id)).name}.`; });
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && !form && !chosen && onclose()} />
 
 <section class="settings" aria-label="Agent settings">
-  <div class="page">
+  <div class="page" bind:this={page}>
     <header><h1>Agents</h1><button class="icon" aria-label="Close the settings" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></header>
     <p>weft works with any agent that speaks the Agent Client Protocol. It adds none by itself, and a project can't add one either.</p>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
     {#each agents.list as a (a.id)}
       {@const up = newer(a)}
-      <div class="mine">
-        <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{/if}</div>
+      <div class="mine" class:new={a.id === added}>
+        <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added.</span>{/if}</div>
         <div class="does">
+          {#if a.id === added && project}<button class="start" onclick={() => onstart(a.id)}>Start a thread</button>{/if}
           {#if agents.list.length > 1}<label><input type="radio" name="first" checked={a.id === agents.first} onchange={() => act("first", () => agents.setFirst(a.id))} /> For new threads</label>{/if}
           {#if up}<button disabled={!!busy} onclick={() => act(a.id, () => agents.install(a.source!, a.id))}>{busy === a.id ? "Updating" : `Update to ${up.version}`}</button>{/if}
           <button disabled={!!busy} onclick={() => test(a)}>{busy === `try${a.id}` ? "Testing" : "Test"}</button>
@@ -110,7 +129,7 @@
       <ul>
         {#each shown as o (o.id)}
           <li class:open={chosen === o.id}>
-            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><strong>{o.name}</strong><span>{o.missing ?? o.about}</span></button>
+            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
               <div class="detail">
                 <span>{o.version}{o.license ? `, ${o.license}` : ""}{#if o.website}, <a href={o.website} target="_blank" rel="noreferrer">{o.website.replace(/^https?:\/\/(www\.)?/, "")}</a>{/if}</span>
@@ -174,6 +193,8 @@
   .offer { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 32px; padding: 6px 4px; text-align: left; }
   .offer:hover:enabled { background: var(--hover); }
   .offer strong { flex: none; width: 160px; font-weight: 400; }
+  .has { margin-left: 8px; color: #73c991; }
+  .start { color: #4daafc; }
   .offer span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .open .offer span { white-space: normal; }
   .detail { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 2px 4px 14px 176px; color: var(--ink-3); }
