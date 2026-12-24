@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, shut, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-pages-"));
@@ -221,9 +221,12 @@ test("closing the project asks while an agent works", async () => {
   const ask = win.getByRole("dialog", { name: "Close harbor?" });
   await ask.waitFor();
   await shoot("close");
+  await settled(win);
   await ask.getByRole("button", { name: "Stay" }).click();
   await win.getByText("Working", { exact: true }).waitFor();
   await goHome();
+  await ask.waitFor();
+  await settled(win);
   await ask.getByRole("button", { name: "Close", exact: true }).last().click();
   await win.waitForSelector(".home");
 });

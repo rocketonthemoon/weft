@@ -67,6 +67,7 @@ test("model, effort and permission are chosen under the message, before the firs
   const button = (name) => win.locator(".composer").getByRole("button", { name });
   await button("Model").click(); // starts the agent, and then shows its models
   await win.getByRole("menu", { name: "Model" }).waitFor();
+  await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys go to the menu");
   await win.keyboard.press("ArrowDown");
   await win.keyboard.press("Enter");
   await button("Model: Large").waitFor();
