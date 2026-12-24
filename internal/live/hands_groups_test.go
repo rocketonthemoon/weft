@@ -57,6 +57,8 @@ func TestEveryToolAsks(t *testing.T) {
 		{"git_status", `{}`, looks},
 		{"git_commit", `{"message":"Change"}`, usual},
 		{"git_change", `{"do":"create","branch":"other"}`, danger},
+		{"web", `{"search":"runes"}`, usual},
+		{"web", `{"pages":["https://other.example.com/?a=b"]}`, danger},
 		{"agents", `{}`, looks},
 		{"thread_read", `{"thread":"` + helper + `"}`, looks},
 		{"thread_stop", `{"thread":"` + helper + `"}`, usual},
@@ -109,7 +111,7 @@ func TestToolsTurnedOff(t *testing.T) {
 	}
 	d.has(offered(), "git_status", "page_read", "terminal", "thread_ask")
 	turn("weft", false)
-	if list := turn("agents", false); list[0].On != true || list[2].On || list[3].On {
+	if list := turn("agents", false); list[0].On != true || list[2].On || !list[3].On || list[4].On {
 		t.Errorf("%+v", list)
 	}
 	if got := offered(); strings.Contains(got, `"git_status"`) || strings.Contains(got, `"thread_ask"`) || !strings.Contains(got, `"page_read"`) {

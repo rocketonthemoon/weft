@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ruleWords, type Agents, type HandGroup } from "./agents.svelte.ts";
+  import { ruleWords, setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
   import * as core from "./api.ts";
   import { size } from "./history.ts";
 
@@ -9,6 +9,10 @@
   let can = $state.raw<HandGroup[]>([]);
   $effect(() => { if (project) agents.hands().then((g) => (can = g), onerror); });
   const turn = async (id: string, on: boolean) => { try { can = await agents.setHands(id, on); } catch (e) { can = [...can]; onerror(e); } };
+  let hasKey = $state(false);
+  let key = $state("");
+  $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
+  const saveKey = async (value: string) => { hasKey = (await setWebKey(value)).key; key = ""; };
   let kept = $state(-1);
   let sure = $state(false);
   const past = <T>(what: string) => core.call<T>("POST", `/live/history/${what}?project=${id}`, {});
@@ -26,6 +30,11 @@
 
 <h3>Notifications</h3>
 <label><input type="checkbox" checked={prefs.tell} onchange={(e) => onprefs({ ...prefs, tell: e.currentTarget.checked })} /><span>Tell me when an agent asks something or is done, or when the app stops<small>Only while weft is not in front.</small></span></label>
+
+<h3>Web search for agents</h3>
+<p>What an agent searches or reads on the web with weft goes to Exa (exa.ai), a search service, and nothing else about you or your project. It is free up to a limit. An agent's own web search does not go through weft.</p>
+{#if hasKey}<p>Your own key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
+{:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Your own Exa key, if you have one" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
 
 {#if project}
   <h3>{project}</h3>
@@ -59,6 +68,10 @@
   small { font-size: 12px; color: var(--ink-3); }
   .plain { height: 26px; margin: 6px 20px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
   .next { margin-left: 0; }
+  form { display: flex; align-items: center; padding: 6px 12px 0 20px; gap: 6px; }
+  form input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
+  form .plain { margin: 0; }
+  .plain:disabled { opacity: 0.5; }
   .warn { color: var(--ink-hi); }
   .plain:hover { background: var(--line-2); }
   label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 20px; }

@@ -17,8 +17,8 @@ mark a part of it and ask your agent. What changes is your code.
   code makes several elements, you decide: all, or only this one. Where weft isn't sure of the place, it leaves the change to the agent.
 - **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com). Drag over a part of a
   page and it gets the picture, the page and the element. You see every change, keep it or reject it, and can undo a whole turn.
-- **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, or give work to
-  another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
+- **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
+  work to another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
 - **An editor underneath.** Files, code tabs, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: <kbd>Ctrl+Shift+`</kbd>), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.

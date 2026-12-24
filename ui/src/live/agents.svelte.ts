@@ -167,6 +167,10 @@ export class Agents {
   disallow = (rule: string) => this.ask("POST", "/live/disallow", { rule });
 }
 
+/** The person's own key for the web search. weft only says whether there is one. */
+export const webKey = () => call<{ key: boolean }>("GET", "/live/web");
+export const setWebKey = (key: string) => call<{ key: boolean }>("POST", "/live/web", { key });
+
 /** What a rule that the person allowed covers, in words. */
 export function ruleWords(rule: string): string {
   const r = JSON.parse(rule) as { kind: string; command?: string; dir?: string; files?: string[] };

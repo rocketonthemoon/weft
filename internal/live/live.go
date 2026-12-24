@@ -41,6 +41,7 @@ type Config struct {
 	Program string // this program, which agents may start to reach weft's tools
 	Mended  string // what happened to a damaged state file, for the person
 	UI      fs.FS
+	Web     string // the service that searches the web; "" for the usual one
 	// AppChanged is told the origin of the project's app, or "" for none. The shell lets only that one in.
 	AppChanged func(origin string)
 }
@@ -61,10 +62,12 @@ type Server struct {
 	agents   *agent.Agents
 	registry *agent.Registry
 
-	hands   []*hand // what agents can do in weft
-	group   string  // of the tools that are being added
-	groupMu sync.Mutex
-	jobs    jobs
+	hands    []*hand // what agents can do in weft
+	group    string  // of the tools that are being added
+	groupMu  sync.Mutex
+	webMu    sync.Mutex
+	webFound map[string][]string // by thread: addresses that its searches gave
+	jobs     jobs
 
 	opening sync.Mutex // one project opens, runs or stops at a time
 }
@@ -102,6 +105,7 @@ func New(cfg Config) (*Server, error) {
 	s.registry.Tidy()
 	s.agentRoutes()
 	s.groupRoutes()
+	s.webRoutes()
 	s.sourceRoutes()
 	s.fileRoutes()
 	s.gitRoutes()
@@ -111,6 +115,9 @@ func New(cfg Config) (*Server, error) {
 	s.historyRoutes()
 	s.commentRoutes()
 	s.prefRoutes()
+	if s.cfg.Web == "" {
+		s.cfg.Web = WebSearch
+	}
 	s.handTools()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil

@@ -97,6 +97,7 @@ design but has no test of its own.
 | Something changed between the question and your answer, such as one more commit to push | Nothing is done, and the agent looks again | `TestGitTools` |
 | weft's core breaks or starts again | The keys from before open nothing. A new one comes with the next request | `TestKeysEndWithTheCore` |
 | An agent that another one started asks for more | It starts with the same access, can't start others, and stops with the first | `TestAgentTools` |
+| The web search is offline, used up or refuses a key | The agent hears which it is, in words, and works on without it | `TestWebTool` |
 
 ## What weft can't promise
 
@@ -110,6 +111,8 @@ design but has no test of its own.
 - **What a page tells an agent.** A page can hold text that tries to mislead it. weft marks such text as content, but an agent
   can still fall for it. Use full access only for apps and agents that you trust.
 - **What a click does in your app.** Clicks are real: they can send a mail or change data there. weft can't take that back.
+- **What an agent searches for.** It goes to a search service on the web. weft tells agents to put no secrets or code into it, but can't
+  check that. Turn "The web" off in Settings if that is not all right for a project.
 - **A thread's key.** Programs that run as you could read it while the agent runs. It gives them no more than what that
   thread may do in weft.
 

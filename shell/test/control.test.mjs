@@ -50,10 +50,15 @@ far.onclick = () => { out.textContent = "far was clicked"; }; console.error("a b
   await win.getByRole("button", { name: "Open a folder" }).first().click();
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").first().waitFor();
+  // The form below did not open twice, in some hundred starts, and nobody knows why. This tells where the clicks went.
+  await win.evaluate(() => {
+    window.hits = [];
+    for (const type of ["pointerdown", "pointerup", "click", "blur"]) addEventListener(type, (e) => window.hits.push(`${Math.round(e.timeStamp)} ${type} ${e.clientX},${e.clientY} ${e.target.tagName} ${e.target.className}`), true);
+  });
   await win.getByRole("button", { name: "Add an agent" }).click();
   await win.getByRole("button", { name: "Add your own by its command" }).click();
   await win.getByLabel("Name", { exact: true }).fill("Skipper").catch(async (e) => {
-    throw new Error(`${e.message}\nThe window shows: ${await win.locator("body").innerText()}`);
+    throw new Error(`${e.message}\nClicks: ${(await win.evaluate(() => window.hits)).join("; ")}\nThe window shows: ${await win.locator("body").innerText()}`);
   });
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
@@ -373,5 +378,9 @@ test("the person turns off what agents can do in this project", async () => {
   await shoot("settings");
   assert.match(await ask("tool page_read"), /The person turned this off in this project/);
   await box.check();
+  // Where searches go is said, and a key is not needed.
+  await win.getByText(/goes to Exa \(exa\.ai\)/).waitFor();
+  assert.equal(await win.getByRole("textbox", { name: "Your own Exa key" }).or(win.getByLabel("Your own Exa key")).first().inputValue(), "");
+  await win.getByRole("checkbox", { name: /^The web/ }).waitFor();
   assert.doesNotMatch(await ask("tool page_read"), /turned this off/);
 });

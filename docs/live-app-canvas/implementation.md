@@ -513,19 +513,30 @@ What was tried first, and what came of it:
   agent is done, so nobody has to ask again and again.
 - Nothing starts by itself after weft was closed: a message that still waited is kept, and only the person sends it.
 
+## Agents search the web
+
+- **`web`** searches, or reads up to five pages. Many agents can do that by themselves; this is for all others, too.
+- Searches go to a search service (Exa), which allows them without a key up to a limit that it does not publish. The person can add
+  their own key; it is kept in the key store of the computer and never shown again. Asking a search engine's own page was tried
+  first: it wants proof that a person is there, and weft does not get around that.
+- **An address can carry something out of the project.** So only addresses that a search gave to this thread are read without a
+  question. "Always allow" is for one site. Addresses of this computer and its network are refused.
+- What comes back is marked as content, not as an instruction.
+- Without a key the service only answers a direct IPv4 connection. In other networks weft says that it needs a key.
+
 ## What agents may do without a question
 
 | | Ask always | Ask for risky (new threads) | Full access |
 | --- | --- | --- | --- |
-| Look: state, pages, pictures, logs, git status, comments, threads | no question | no question | no question |
-| Usual: use pages, start and stop the app, show, canvas, comment, export, commit, stop an own thread, Ctrl+C | asks | no question | no question |
-| Risky: code in a page, terminals, switch, create, pull, push, discard, pull request, give work to an agent | asks | asks | no question |
+| Look: state, pages, pictures, logs, git status, comments, threads, waiting | no question | no question | no question |
+| Usual: use pages, start and stop the app, show, canvas, comment, export, commit, stop an own thread, Ctrl+C, search the web, read a page that a search gave | asks | no question | no question |
+| Risky: code in a page, terminals, switch, create, pull, push, discard, pull request, give work to an agent, read any other address on the web | asks | asks | no question |
 
 - weft decides this in its core (`Hand.May`), whatever the agent does. `TestEveryToolAsks` goes through every tool with
   every choice, and fails for a tool that is not in its table.
 - **No tool exists for:** changing this choice, answering a question, Keep and Undo, deleting history, adding or changing agents,
   secrets, signing in, opening or closing a project.
-- Settings has four switches for each project: pages, running and terminals, weft and git, other agents. What is off is not
+- Settings has five switches for each project: pages, running and terminals, weft and git, the web, other agents. What is off is not
   offered, and refused if an agent still knows it. Full access does not change that. An agent's own ways to work with files
   and commands are not weft's tools, so they stay.
 - Programs outside of weft can't connect to these tools, and the tools don't reach the rest of the computer.

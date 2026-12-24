@@ -20,13 +20,14 @@ import (
 
 // Tool is something that an agent can do in weft.
 type Tool struct {
-	Name  string
-	About string // for the agent
-	Looks bool   // it changes nothing, so an agent can use several at the same time
-	Risky bool
-	Off   bool // the person turned it off: it is not offered
-	Input map[string]any
-	Do    func(ctx context.Context, input json.RawMessage) (Result, error)
+	Name    string
+	About   string // for the agent
+	Looks   bool   // it changes nothing, so an agent can use several at the same time
+	Risky   bool
+	Outside bool // it only looks, but out of this computer
+	Off     bool // the person turned it off: it is not offered
+	Input   map[string]any
+	Do      func(ctx context.Context, input json.RawMessage) (Result, error)
 }
 
 // Result is what the agent gets back.
@@ -92,7 +93,7 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 				continue
 			}
 			out = append(out, map[string]any{"name": t.Name, "description": t.About, "inputSchema": t.Input,
-				"annotations": map[string]any{"readOnlyHint": t.Looks, "destructiveHint": t.Risky, "openWorldHint": false}})
+				"annotations": map[string]any{"readOnlyHint": t.Looks || t.Outside, "destructiveHint": t.Risky && !t.Outside, "openWorldHint": t.Outside}})
 		}
 		return reply(r.ID, "result", map[string]any{"tools": out})
 	case "tools/call":
