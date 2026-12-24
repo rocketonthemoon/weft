@@ -31,7 +31,7 @@ func written(tags []*Tag, e Element, codes []string) *Tag {
 		if len(now) == 0 {
 			continue // of a library
 		}
-		t := now[0]
+		var t *Tag
 		if m.Code >= 0 {
 			if m.Code >= len(codes) {
 				return nil
