@@ -10,7 +10,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXE = process.platform === "win32" ? ".exe" : "";
 
 let builtServerBin: string | null = null;
-let builtStdioBin: string | null = null;
 
 function buildTmpDir(): string {
   const fromEnv = process.env.GOTMPDIR?.trim();
@@ -34,13 +33,6 @@ export function resolveServerBin(): string {
   if (env) return env;
   if (!builtServerBin) builtServerBin = buildGoBin("./cmd/weft", "weft-test-server");
   return builtServerBin;
-}
-
-export function resolveStdioBin(): string {
-  const env = process.env.WEFT_STDIO_BIN?.trim();
-  if (env) return env;
-  if (!builtStdioBin) builtStdioBin = buildGoBin("./cmd/weft-stdio", "weft-test-stdio");
-  return builtStdioBin;
 }
 
 async function freePort() {

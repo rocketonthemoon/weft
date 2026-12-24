@@ -5,8 +5,6 @@ data/
 public/
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
-# Bundled plugin skills ship their own data folders.
-!plugins/**/data/
 # Test projects install their own dependencies
 test/fixtures/apps/**/node_modules/
 test/fixtures/apps/**/.next/

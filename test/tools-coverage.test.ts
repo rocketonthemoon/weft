@@ -1,4 +1,4 @@
-// End-to-end coverage for every MCP tool, export safety, and the stdio relay.
+// End-to-end coverage for every MCP tool, and export safety.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -8,7 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveServerBin, resolveStdioBin } from "./helpers.ts";
+import { resolveServerBin } from "./helpers.ts";
 import zlib from "node:zlib";
 
 const WEFT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1965,50 +1965,4 @@ test("browser UI escapes hostile project, page, layer and text names", { skip: !
   assert.equal(await ui.evalJs(`document.querySelectorAll('img[src="x"]').length`), 0, "no injected <img> in the DOM");
   assert.ok((await ui.evalJs("document.body.innerText")).includes('<img src=x'), "hostile names are shown as text");
   assert.deepEqual(ui.errors, [], "no runtime errors in the UI");
-});
-
-test("stdio relay forwards MCP traffic to the HTTP server", { timeout: 60_000 }, async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
-
-  const runRelay = async (url, messages) => {
-    const relay = spawn(resolveStdioBin(), [], { cwd: WEFT_ROOT, env: { ...process.env, WEFT_URL: url }, stdio: ["pipe", "pipe", "pipe"] });
-    let out = "";
-    relay.stdout.on("data", (d) => { out += d.toString(); });
-    for (const m of messages) relay.stdin.write(`${JSON.stringify(m)}\n`);
-    const want = messages.filter((m) => m.id !== undefined).length;
-    for (let i = 0; i < 300; i++) {
-      if (out.split("\n").filter(Boolean).length >= want) break;
-      await sleep(50);
-    }
-    relay.stdin.end();
-    relay.kill();
-    return out.split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  };
-
-  const replies = await runRelay(`${srv.baseUrl}/mcp`, [
-    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "relay-test", version: "1" } } },
-    { jsonrpc: "2.0", method: "notifications/initialized" },
-    { jsonrpc: "2.0", id: 2, method: "tools/list" },
-    // bugs.md #5: quoted / JSON-looking strings must arrive as strings through the stdio relay too.
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "icons", arguments: { action: "register", name: "relay-dot", svg: `<svg viewBox="0 0 24 24" fill='none'><circle cx="12" cy="12" r="4" stroke="#000"/></svg>` } } },
-    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "root_css", arguments: { action: "update", css: `.relay-q { font-family: "Geist", 'Geist Mono', sans-serif; }` } } },
-    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "projects", arguments: { action: "create", name: `{"a":1} it's "quoted"` } } },
-  ]);
-  assert.equal(replies.find((r) => r.id === 1)?.result?.serverInfo?.name, "weft");
-  assert.equal(replies.find((r) => r.id === 2)?.result?.tools?.length, EXPECTED_TOOLS.length);
-  assert.deepEqual(replies.find((r) => r.id === 2)?.result?.tools?.map((t) => t.name).sort(), EXPECTED_TOOLS);
-  const toolResult = (id) => {
-    const r = replies.find((x) => x.id === id);
-    assert.ok(r?.result && !r.result.isError, `call ${id}: ${JSON.stringify(r)}`);
-    return JSON.parse(r.result.content[0].text);
-  };
-  assert.deepEqual(toolResult(3).registered, ["relay-dot"]);
-  assert.ok(toolResult(4).addedClasses.includes("relay-q"));
-  const proj = toolResult(5);
-  assert.equal(proj.name ?? proj.project?.name, `{"a":1} it's "quoted"`, JSON.stringify(proj));
-
-  const port = await freePort();
-  const offline = await runRelay(`http://127.0.0.1:${port}/mcp`, [{ jsonrpc: "2.0", id: 7, method: "tools/list" }]);
-  assert.match(offline.find((r) => r.id === 7)?.error?.message || "", /unreachable/);
 });

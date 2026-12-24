@@ -86,17 +86,14 @@ jobs:
           fi
           which google-chrome chromium chromium-browser || true
 
-      - name: Build Go server & stdio binaries
-        run: |
-          go build -o /tmp/weft-bin ./cmd/weft
-          go build -o /tmp/weft-stdio-bin ./cmd/weft-stdio
+      - name: Build the Go server
+        run: go build -o /tmp/weft-bin ./cmd/weft
 
       - name: Run full E2E & browser tests against Go server
         timeout-minutes: 10
         run: npm test
         env:
           WEFT_SERVER_BIN: /tmp/weft-bin
-          WEFT_STDIO_BIN: /tmp/weft-stdio-bin
 
   shell:
     name: Desktop window (${{ matrix.os }})
