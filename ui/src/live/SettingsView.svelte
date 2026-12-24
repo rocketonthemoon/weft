@@ -34,7 +34,7 @@
 <h3>Web search for agents</h3>
 <p>What an agent searches or reads on the web with weft goes to Exa (exa.ai), a search service, and nothing else about you or your project. It is free up to a limit. An agent's own web search does not go through weft.</p>
 {#if hasKey}<p>Your own key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
-{:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Your own Exa key, if you have one" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
+{:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
 
 {#if project}
   <h3>{project}</h3>
