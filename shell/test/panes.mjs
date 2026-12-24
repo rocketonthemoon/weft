@@ -7,7 +7,10 @@ export async function withRightPane(win) {
   const pane = win.locator("header").getByRole("button", { name: "Agent", exact: true });
   if (await pane.isEnabled()) {
     await win.waitForTimeout(300); // the sizes of the last time have come
-    if ((await pane.getAttribute("aria-pressed")) === "false") await pane.click();
+    if ((await pane.getAttribute("aria-pressed")) === "false") {
+      await pane.click();
+      await settled(win); // it may lie over a page
+    }
     return;
   }
   // No project is open. Windows gives a window that loaded again no made keys any more, so a test that makes them opens its project first.
