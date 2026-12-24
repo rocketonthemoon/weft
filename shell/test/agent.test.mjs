@@ -146,6 +146,15 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await win.getByRole("button", { name: "Reject the change at line 1" }).click();
   await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nFIVE\n", "only one change is taken back");
   await win.getByRole("button", { name: "Close the review" }).click();
+  // The person writes over the agent's line: Review says that rejecting takes both.
+  writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nmine\n");
+  await win.getByRole("button", { name: "Review changes" }).click();
+  await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();
+  await win.getByText("you changed this too").waitFor();
+  await win.getByRole("button", { name: "Reject the change at line 5, with your own" }).waitFor();
+  await shoot("review-mine");
+  await win.getByRole("button", { name: "Close the review" }).click();
+  writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nFIVE\n");
   // All of it goes back, and comes again.
   await win.getByRole("button", { name: "Reject all" }).click();
   await win.getByText("Took back the changes to 2 files.").waitFor();
@@ -162,6 +171,19 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nfive\n" && read("index.html") === page("08:15"), "the turn is undone");
   await win.locator(".edits").waitFor({ state: "detached" });
   await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15", "the page shows the undone file");
+});
+
+test("an agent that broke off gets the same request again", async () => {
+  await idle();
+  const asked = win.locator(".request");
+  const n = await asked.count();
+  await say("say Off it goes.\ndie");
+  const trouble = win.locator(".trouble");
+  await trouble.getByRole("button", { name: "Send again" }).click();
+  await until(async () => (await asked.count()) === n + 2, "the request is sent a second time");
+  await trouble.getByRole("button", { name: "Agent settings" }).waitFor();
+  await say("say Here again.");
+  await win.locator(".thread > .says", { hasText: "Here again." }).waitFor();
 });
 
 test("what the agent only looked at is one line, once it is done", async () => {
