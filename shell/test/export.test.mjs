@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withRightPane } from "./panes.mjs";
+import { shut, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-export-test-"));
@@ -98,7 +98,7 @@ before(async () => {
 // One that fails must not stand in the way of the next.
 afterEach(async () => { if (await dialog().count()) await close(); });
 after(async () => {
-  await weft?.close();
+  await shut(weft, path.join(tmp, "state"));
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 

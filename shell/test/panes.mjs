@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 // In a narrow window, such as on a small test machine, weft starts with only the pages. These tests are about what is in the panes.
 
 /** The right pane is open, as if the person had opened it the last time. */
@@ -49,4 +52,26 @@ export async function access(win, name) {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await win.getByRole("menuitemradio", { name }).click();
   await win.getByRole("button", { name: `What the agent may do in weft: ${name}` }).waitFor();
+}
+
+/** Ends weft. If it does not end, the test fails and says what weft did last, instead of waiting for ever. */
+export async function shut(weft, state) {
+  if (!weft) return;
+  const within = (what, ms, late) => {
+    let timer;
+    return Promise.race([what, new Promise((ok) => { timer = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(timer));
+  };
+  if ((await within(weft.close().then(() => "ended", (e) => `failed: ${e.message}`), 45_000, "late")) !== "late") return;
+  const now = await within(weft.evaluate(({ app, BrowserWindow }) => JSON.stringify({
+    windows: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL(), w.isVisible(), w.webContents.isLoading(), w.webContents.isCrashed(), w.webContents.isWaitingForResponse()]),
+    programs: app.getAppMetrics().map((m) => [m.pid, m.type]),
+  })).catch((e) => e.message), 5000, "its main program does not answer: a dialog of the system may be open");
+  let log = "";
+  try { log = readFileSync(path.join(state, "logs", "weft.log"), "utf8").slice(-3000); } catch (e) { log = e.message; }
+  const pid = weft.process().pid;
+  try {
+    if (process.platform === "win32") execFileSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
+    else process.kill(pid, "SIGKILL");
+  } catch { /* it is gone */ }
+  throw new Error(`weft did not end.\nIt says: ${now}\n${log}`);
 }

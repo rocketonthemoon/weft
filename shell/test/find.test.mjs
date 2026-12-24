@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { deflateSync, crc32 } from "node:zlib";
 import { _electron } from "playwright-core";
+import { shut } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-find-"));
@@ -62,7 +63,7 @@ before(async () => {
   await until(async () => (await page()).evaluate(() => !!document.querySelector("img")?.naturalWidth), "the page is there");
 });
 after(async () => {
-  await weft?.close();
+  await shut(weft, path.join(tmp, "state"));
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 const field = () => win.getByLabel("Search in files and pages");

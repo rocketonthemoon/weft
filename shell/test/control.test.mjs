@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { access, ownAgent, withRightPane } from "./panes.mjs";
+import { access, ownAgent, shut, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-control-"));
@@ -60,7 +60,7 @@ far.onclick = () => { out.textContent = "far was clicked"; }; console.error("a b
   await win.getByRole("button", { name: "Close the settings" }).click();
 });
 after(async () => {
-  await weft?.close();
+  await shut(weft, path.join(tmp, "state"));
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 

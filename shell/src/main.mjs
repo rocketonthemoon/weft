@@ -44,6 +44,15 @@ app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
 });
 app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url)));
 
+// A question of weft holds everything up until it is answered. The log says which one it was.
+for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
+  const show = dialog[kind].bind(dialog);
+  dialog[kind] = (...a) => {
+    log.write("weft", `asks: ${typeof a[0] === "string" ? a[0] : a.at(-1).message}`);
+    return show(...a);
+  };
+}
+
 let core;
 let win;
 let agentHands;

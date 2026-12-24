@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { withTerminal } from "./panes.mjs";
+import { shut, withTerminal } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const state = mkdtempSync(path.join(os.tmpdir(), "weft-canvas-"));
@@ -22,7 +22,7 @@ before(async () => {
   await win.waitForSelector("#address");
 });
 after(async () => {
-  await weft?.close();
+  await shut(weft, state);
   checks?.kill();
   rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });

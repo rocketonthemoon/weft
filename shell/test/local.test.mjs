@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
+import { shut } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-local-"));
@@ -46,7 +47,7 @@ before(async () => {
   await win.keyboard.press("Enter");
 });
 after(async () => {
-  await weft?.close();
+  await shut(weft, path.join(tmp, "state"));
   for (const s of servers) { s.closeAllConnections(); s.close(); }
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
