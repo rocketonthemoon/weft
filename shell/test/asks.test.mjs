@@ -194,7 +194,7 @@ test("stopping says that it was heard", async () => {
   await until(() => win.evaluate(() => window.wasRead), "the thread is read");
   assert.equal(await win.evaluate(() => window.wasRead), "idle");
   await say("hang");
-  await win.locator(".thread .says", { hasText: "Hanging" }).waitFor(); // before that, stopping is done at once
+  await win.locator(".thread > .says", { hasText: "Hanging" }).waitFor(); // before that, stopping is done at once
   await until(() => win.evaluate(() => window.cameLate), "the late answer");
   const stop = win.locator(".composer").getByRole("button", { name: "Stop", exact: true });
   await until(() => stop.count(), `it can be stopped, with "${await box().inputValue()}" in the box and ${await win.locator(".composer").getByRole("button").evaluateAll((l) => l.map((b) => b.ariaLabel ?? b.innerText).join(", "))}`);

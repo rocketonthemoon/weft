@@ -23,11 +23,11 @@ const stop = () => win.locator(".composer").getByRole("button", { name: "Stop", 
 const idle = () => stop().waitFor({ state: "detached" });
 /** Asks the agent and gives what it said to that. */
 const ask = async (text) => {
-  const n = await win.locator(".thread .says").count();
+  const n = await win.locator(".thread > .says").count();
   await say(text);
-  await win.waitForFunction((n) => document.querySelectorAll(".thread .says").length > n, n);
+  await win.waitForFunction((n) => document.querySelectorAll(".thread > .says").length > n, n);
   await idle();
-  return win.locator(".thread .says").last().textContent();
+  return win.locator(".thread > .says").last().textContent();
 };
 const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
 
@@ -168,7 +168,7 @@ test("weft asks before code runs in a page", async () => {
   await asks.waitFor();
   await win.locator(".thread .card").getByText("return document.title + 1").last().waitFor();
   await asks.getByRole("button", { name: /^Allow/ }).first().click();
-  await win.locator(".thread .says").last().getByText(/"Book1"/).waitFor();
+  await win.locator(".thread > .says").last().getByText(/"Book1"/).waitFor();
   await idle();
 });
 
@@ -239,7 +239,7 @@ test("a click of the person takes the page over, until they let the agent go on"
   await win.getByRole("button", { name: "Let it go on" }).click();
   await idle();
   assert.equal(await page("Book").getByLabel("Name").inputValue(), "agent");
-  assert.doesNotMatch(await win.locator(".thread .says").last().textContent(), /person/);
+  assert.doesNotMatch(await win.locator(".thread > .says").last().textContent(), /person/);
   await win.getByText("uses this page").waitFor({ state: "detached" }); // the turn is over
   await say([type, wait, wait, type].join("\n"));
   await win.getByText("Skipper uses this page").waitFor();
@@ -294,7 +294,7 @@ test("the agent runs a command in a terminal that the person sees", async () => 
   await asks.getByRole("button", { name: /^Allow/ }).first().click();
   await win.locator(".body .list").getByText("Skipper", { exact: true }).waitFor();
   assert.equal(await win.locator(".thread .card .codicon-terminal").count(), 1);
-  await win.locator(".thread .says").last().getByText(/hello from the agent/).waitFor();
+  await win.locator(".thread > .says").last().getByText(/hello from the agent/).waitFor();
   await idle();
   await shoot("terminal");
 });
@@ -366,7 +366,7 @@ test("an agent gives work to another one, and the person sees both", async () =>
   await helper.click();
   await win.getByText("From Skipper, not from you").waitFor();
   await asks.getByRole("button", { name: /^Allow/ }).first().click();
-  await win.locator(".thread .says").getByText(/helped/).first().waitFor();
+  await win.locator(".thread > .says").getByText(/helped/).first().waitFor();
   await shoot("helped");
   await win.getByRole("button", { name: /^Started by Skipper/ }).click();
   await helper.getByText("Done").waitFor();
