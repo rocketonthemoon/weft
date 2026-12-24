@@ -64,7 +64,8 @@ type Book struct {
 	store   *store.Store
 	project int64
 	folder  string
-	dir     string // of the contents
+	dir     string      // of the contents
+	was     fs.FileInfo // the folder when it was opened
 	mu      sync.Mutex
 	step    func(string) // tests stop there
 }
@@ -74,11 +75,15 @@ func Open(st *store.Store, project int64, folder, dir string) *Book {
 	if real, err := filepath.EvalSymlinks(folder); err == nil {
 		folder = real // ../ must lead to the same place for everyone
 	}
-	return &Book{store: st, project: project, folder: folder, dir: dir, step: func(string) {}}
+	was, _ := os.Stat(folder)
+	return &Book{store: st, project: project, folder: folder, was: was, dir: dir, step: func(string) {}}
 }
 
 // at opens the folder that a path is in, and names the file there.
 func (b *Book) at(p string) (*os.Root, string, error) {
+	if err := b.Here(); err != nil {
+		return nil, "", err
+	}
 	folder := b.folder
 	for strings.HasPrefix(p, "../") {
 		folder, p = filepath.Dir(folder), p[3:]
@@ -409,7 +414,7 @@ func (b *Book) Versions(ctx context.Context, p string) ([]Version, error) {
 	list := []Version{}
 	for _, o := range ops {
 		f := o.Files[0]
-		if n := len(list); f.Before != "" && (n == 0 || list[n-1].Sum != f.Before) {
+		if n := len(list); f.Before != "" && f.Before != f.After && (n == 0 || list[n-1].Sum != f.Before) {
 			list = append(list, Version{Op: o.ID, Sum: f.Before, What: "found", Made: o.Made, Files: 1})
 		}
 		n, err := b.store.OpFiles(ctx, o.ID)

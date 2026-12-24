@@ -153,7 +153,9 @@
         <button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button onclick={() => act(code.load(t.path))}>Take the other one</button></div>
     {:else if t.state === "gone"}
       <div class="ask" role="alert"><span>This file was deleted or moved. Its text is still here.</span>
-        <button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => code.close(t.path, true)}>Close</button></div>
+        <button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => (t.dirty ? act(code.drop(t.path)) : code.close(t.path, true))}>Close</button></div>
+    {:else if t.mixed && t.dirty}
+      <div class="ask" role="note"><span>This file has different kinds of line endings. Saving gives every line {t.mixed}, so git will show more lines as changed than you typed.</span></div>
     {/if}
     {#if past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
     {:else if t.no}<p>{t.no}</p>{/if}

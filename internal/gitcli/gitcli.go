@@ -100,7 +100,9 @@ func (r *Repo) program(ctx context.Context, name string, in io.Reader, args ...s
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if s := Said(said.String()); s != "" {
+		if s := Said(said.String()); strings.Contains(s, "index.lock': File exists") {
+			return out, Error("Another git works in this repository, or one was cut off and left its lock. Nothing was changed. Try again in a minute. If the lock is still there then, Source Control can remove it.")
+		} else if s != "" {
 			return out, Error(s)
 		}
 		return out, Error(name + " " + args[len(args)-1] + ": " + err.Error())

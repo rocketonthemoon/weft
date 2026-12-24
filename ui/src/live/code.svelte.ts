@@ -4,8 +4,14 @@ import type { KeptTab } from "./drafts.svelte.ts";
 import type { Model, ViewState } from "./editor.ts";
 
 export interface TextFile { path: string; text: string; rev: string; no?: string }
-export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean; rev: string }
+export interface Tab { path: string; dirty: boolean; state: "" | "changed" | "gone"; no: string; asks: boolean; rev: string; mixed: "" | "CRLF" | "LF" }
 interface Held { model: Model; rev: string; saved: number; view: ViewState }
+
+/** The line ending that every line gets on saving, if the file has several kinds now. */
+function mixed(text: string, eol: string) {
+  const all = text.match(/\r\n?|\n/g);
+  return all?.some((e) => e !== eol) ? (eol === "\n" ? "LF" : "CRLF") : "";
+}
 
 export class Code {
   tabs = $state<Tab[]>([]);
@@ -52,7 +58,7 @@ export class Code {
       const h: Held = { model, rev: f.rev, saved: model.getAlternativeVersionId(), view: null };
       model.onDidChangeContent(() => { this.typed++; this.#mark(f.path); });
       this.#held.set(f.path, h);
-      this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev });
+      this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev, mixed: mixed(f.text, model.getEOL()) });
     }
     return f.path;
   }
@@ -119,6 +125,7 @@ export class Code {
       return false;
     }
     h.rev = t.rev = r.rev;
+    t.mixed = "";
     h.saved = version;
     t.state = "";
     this.#mark(path);
@@ -141,6 +148,7 @@ export class Code {
     t.no = "";
     (await import("./editor.ts")).replace(h.model, f.text);
     h.rev = t.rev = f.rev;
+    t.mixed = mixed(f.text, h.model.getEOL());
     h.saved = h.model.getAlternativeVersionId();
     t.state = "";
     this.#mark(path);

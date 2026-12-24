@@ -12,6 +12,7 @@ const did: Record<string, string> = {
 };
 
 export function words(v: { what: string; who: string; files: number }) {
+  if (v.what === "before") return `Before ${v.who}`;
   const s = v.what === "agent" ? `${v.who} changed it` : (did[v.what] ?? "Changed");
   return v.files > 1 ? `${s}, ${v.files} files` : s;
 }

@@ -72,7 +72,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
     throw new Error("weft's core does not answer right now. Try again in a moment.");
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error ?? `weft's core answered ${r.status}.`);
+  if (!r.ok) throw Object.assign(new Error(data.error ?? `weft's core answered ${r.status}.`), { sure: r.status === 428 });
   return data as T;
 }
 
@@ -88,7 +88,11 @@ export interface About { id: number; place: string; gone: boolean; branch: strin
 export const home = () => call<About[]>("GET", "/live/home");
 export const closeProject = () => call<State>("POST", "/live/projects/close", {});
 export const getState = () => call<State>("GET", "/live/state");
-export const openProject = (folder: string) => call<State>("POST", "/live/projects", { folder });
+/** Opens a folder. For one that is rarely meant as a project, the person is asked first. */
+export const openProject = (folder: string, sure = false): Promise<State> => call<State>("POST", "/live/projects", { folder, sure }).catch((e) => {
+  if (e.sure && !sure && confirm(`${e.message}\n\nOpen ${folder} all the same?`)) return openProject(folder, true);
+  throw e.sure ? new Error("The folder was not opened. Choose the folder of one project.") : e;
+});
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
 export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
 export const openShell = (project: number) => call<State>("POST", "/live/shells", { project });

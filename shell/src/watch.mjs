@@ -14,11 +14,9 @@ export function watch({ ask, gone, back = () => {}, every = 5000, most = 30_000,
   const fresh = () => { round++; waits = told = false; answered = last = now(); };
   const timer = setInterval(() => {
     const t = now();
-    if (t - last > 3 * every) { // asleep, or this program was held up itself
-      waits = false;
-      round++;
-      answered = t;
-    }
+    // Asleep, or this program was held up itself. Some systems slow down the timers of a window in the back all the
+    // time, so what came before still counts.
+    answered += Math.max(0, t - last - 3 * every);
     last = t;
     if (!told && t - answered >= most) {
       told = true;

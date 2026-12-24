@@ -36,6 +36,9 @@ func (m *Manager) look(t *thread) error {
 	if before == "" {
 		return nil // the next turn has begun, and has not changed anything yet
 	}
+	if m.looking != nil {
+		m.looking()
+	}
 	now, err := m.undo.Take(ctx)
 	if err != nil {
 		return err
@@ -45,7 +48,7 @@ func (m *Manager) look(t *thread) error {
 		return err
 	}
 	m.mu.Lock()
-	if t.turn != id { // this turn is over, and looked by itself at its end
+	if t.turn != id || !t.inTurn { // the turn ended meanwhile, and looked by itself at its end
 		m.mu.Unlock()
 		return nil
 	}

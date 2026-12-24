@@ -114,12 +114,25 @@ func (s *Server) running() State {
 func (s *Server) openProject(r *http.Request) (any, error) {
 	var in struct {
 		Folder string `json:"folder"`
+		Sure   bool   `json:"sure"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
 	if info, err := os.Stat(in.Folder); in.Folder == "" || err != nil || !info.IsDir() {
 		return nil, httpError{http.StatusBadRequest, "There is no folder at that place."}
+	}
+	if why := wide(in.Folder, s.cfg.State); why != "" {
+		key := "wide:" + real(in.Folder)
+		if in.Sure {
+			if err := s.cfg.Store.SetSetting(r.Context(), key, "yes"); err != nil {
+				return nil, err
+			}
+		} else if _, ok, err := s.cfg.Store.Setting(r.Context(), key); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, httpError{http.StatusPreconditionRequired, why + " Agents could change all of it, and weft would keep copies of it, which can take long and need a lot of room. A folder with one project is safer."}
+		}
 	}
 	s.opening.Lock()
 	defer s.opening.Unlock()

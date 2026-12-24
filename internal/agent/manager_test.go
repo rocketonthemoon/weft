@@ -648,9 +648,17 @@ func TestLateLook(t *testing.T) {
 	b.m.mu.Unlock()
 	b.must(err)
 	b.must(b.m.look(x))
+	// The same if the turn ends only while it looks.
+	b.m.mu.Lock()
+	x.inTurn = true
+	b.m.mu.Unlock()
+	b.m.looking = func() { b.m.mu.Lock(); x.inTurn = false; b.m.mu.Unlock() }
+	b.must(b.m.look(x))
+	b.m.looking = nil
 	left, err := b.m.Undo(t.Context(), b.thread, 1)
 	if err != nil || !reflect.DeepEqual(left, []string{"b"}) {
-		t.Fatal(left, err)
+		now, _ := os.ReadFile(filepath.Join(b.dir, "b"))
+		t.Fatalf("%v %v, it holds %q; the turn changed %+v, lost %v", left, err, now, x.changes, x.lost)
 	}
 	b.is("b", "the person's")
 }

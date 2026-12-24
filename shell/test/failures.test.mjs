@@ -205,10 +205,11 @@ test("a file that is closed without saving can still be found in its history", a
 });
 
 /** The core that this weft started. */
-function corePid() {
+async function corePid() {
+  const me = await weft.evaluate(() => process.pid); // on Windows a shell can be in between
   const list = process.platform === "win32"
-    ? execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${weft.process().pid}" | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`]).toString()
-    : execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((f) => f[1] === String(weft.process().pid)).map((f) => `${f[0]} ${f.slice(2).join(" ")}`).join("\n");
+    ? execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${me}" | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`]).toString()
+    : execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((f) => f[1] === String(me)).map((f) => `${f[0]} ${f.slice(2).join(" ")}`).join("\n");
   return Number(/^(\d+) .*weft-core/m.exec(list)?.[1]);
 }
 
@@ -223,11 +224,11 @@ test("the core is killed while an agent works: weft starts it again, and nothing
   await win.keyboard.press("Enter");
   await until(() => read("web/a.txt") === "by the agent", "the agent wrote");
   await type(" typed before");
-  const old = corePid();
+  const old = await corePid();
   assert.ok(old > 0);
   process.kill(old, "SIGKILL");
   await says(/A part of weft stopped, so weft started it again/);
-  assert.notEqual(corePid(), old);
+  assert.notEqual(await corePid(), old);
   await unsaved();
   await editorSays("typed before");
   await says(/weft was closed while the agent worked.*changed 1 file/);
@@ -243,7 +244,9 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
   const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
   await inPage("window.before = 1; setTimeout(() => { for (;;); }, 10); 1");
-  await win.getByText(/The app's pages don't answer/).waitFor({ timeout: 25000 });
+  await win.getByText(/The app's pages don't answer/).waitFor({ timeout: 40000 }).catch((e) => {
+    throw new Error(`${e.message}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
+  });
   await shoot("stuck");
   await button("Load them again").click();
   await win.getByText(/The app's pages don't answer/).waitFor({ state: "detached" });
@@ -271,6 +274,39 @@ test("a change of several files that was cut off can be finished or taken back",
   await until(() => read("web/a.txt") === read("notes.txt"), "the rest is done");
   await win.getByText("The change is finished.").waitFor();
   assert.equal(await win.getByText("weft was stopped in the middle").count(), 0);
+});
+
+test("a file with different line endings: weft says what saving does", async () => {
+  await button("Files").click();
+  writeFileSync(full("mixed.txt"), "a\nb\nc\r\nd\n");
+  await button("Read the folders again").click();
+  await file("mixed.txt").click();
+  await type("!");
+  await win.getByText("This file has different kinds of line endings. Saving gives every line LF").waitFor();
+  await save();
+  await until(() => read("mixed.txt") === "a\nb\nc\nd\n!", "every line has the same");
+  await win.getByText("different kinds of line endings").waitFor({ state: "detached" });
+  await file("notes.txt").click();
+});
+
+test("the folder of the project goes away and comes back", async (t) => {
+  await type(" while it was away");
+  try {
+    renameSync(project, `${project}-away`);
+  } catch (e) {
+    if (process.platform === "win32") return t.skip(`Windows itself keeps the folder: ${e.code}`);
+    throw e;
+  }
+  await win.getByText(/The folder of harbor is gone/).waitFor();
+  await shoot("folder-gone");
+  await button("Save").click();
+  await says(/The folder of this project is gone, so nothing was changed/);
+  assert.equal(existsSync(project), false);
+  await editorSays("while it was away");
+  renameSync(`${project}-away`, project);
+  await win.getByText(/The folder of harbor is gone/).waitFor({ state: "detached" });
+  await save();
+  await until(() => read("notes.txt").includes("while it was away"), "it is saved when the folder is back");
 });
 
 test("a shutdown is never held up, not even by text that can't be kept", async () => {

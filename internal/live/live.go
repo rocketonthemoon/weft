@@ -196,6 +196,9 @@ func explain(err error) string {
 	} else if errors.As(err, &other) {
 		return other.Error()
 	}
+	if why := noFolder(err); why != "" {
+		return why
+	}
 	if store.Full(err) {
 		return "The disk is full, so weft can't remember this. Make some room and try again."
 	} else if store.Damaged(err) {

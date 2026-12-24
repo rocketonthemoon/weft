@@ -34,6 +34,7 @@ type gitState struct {
 	Doubtful []string `json:"doubtful"` // files that would be new in the history and rarely belong there
 	CanAsk   bool     `json:"canAsk"`   // a pull request can be made of this branch
 	Remote   string   `json:"remote"`
+	Locked   bool     `json:"locked"` // a git that was cut off left its lock
 	// When changed files were last written, so that the window notices when they change again.
 	Stamps map[string]string `json:"stamps"`
 }
@@ -62,6 +63,9 @@ func inGit[T any](s *Server, path string, change bool, fn func(context.Context, 
 		s.mu.Unlock()
 		if ss == nil || strconv.FormatInt(ss.project.ID, 10) != r.URL.Query().Get("project") {
 			return nil, httpError{http.StatusConflict, "Another project is open now."}
+		}
+		if err := ss.book.Here(); err != nil {
+			return nil, err
 		}
 		if change {
 			if !lockSoon(r.Context(), &ss.git.mu, gitWait) {
@@ -109,7 +113,7 @@ func (s *Server) gitRoutes() {
 		if st.Status, err = r.Status(ctx); err != nil {
 			return nil, err
 		}
-		st.Prefix = r.Prefix
+		st.Prefix, st.Locked = r.Prefix, r.Locked(ctx)
 		for _, f := range append(slices.Clone(st.Changes), st.Staged...)[:min(300, len(st.Changes)+len(st.Staged))] {
 			if info, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(f.Path))); err == nil {
 				st.Stamps[f.Path] = strconv.FormatInt(info.ModTime().UnixMilli(), 10) + "." + strconv.FormatInt(info.Size(), 36)
@@ -148,6 +152,9 @@ func (s *Server) gitRoutes() {
 			return none{}, nil
 		}
 		return none{}, gitcli.Start(ctx, ss.project.Folder, term.Env())
+	})
+	inGit(s, "/unlock", true, func(ctx context.Context, _ *session, r *gitcli.Repo, _ none) (any, error) {
+		return none{}, r.Unlock(ctx)
 	})
 	inGit(s, "/branches", false, func(ctx context.Context, _ *session, r *gitcli.Repo, _ none) (any, error) { return r.Branches(ctx) })
 	inGit(s, "/log", false, func(ctx context.Context, _ *session, r *gitcli.Repo, _ none) (any, error) { return r.Log(ctx, 50) })
@@ -203,6 +210,13 @@ func (s *Server) gitRoutes() {
 		if err := still(ss); err != nil {
 			return nil, err
 		}
+		to := in.Branch.Name
+		if in.Branch.Remote != "" {
+			to = in.Branch.Remote + "/" + to
+		}
+		if err := remember(ctx, ss, r, "switching to "+in.Branch.Name, to); err != nil {
+			return nil, err
+		}
 		if in.Aside {
 			st, err := r.Status(ctx)
 			if err != nil {
@@ -236,6 +250,9 @@ func (s *Server) gitRoutes() {
 		if err := still(ss); err != nil {
 			return nil, err
 		}
+		if err := remember(ctx, ss, r, "bringing work back", in.ID); err != nil {
+			return nil, err
+		}
 		return none{}, r.BringBack(ctx, in.ID)
 	})
 
@@ -261,6 +278,9 @@ func (s *Server) gitRoutes() {
 	})
 	inGit(s, "/pull", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
 		if err := still(ss); err != nil {
+			return nil, err
+		}
+		if err := remember(ctx, ss, r, "getting changes", "@{upstream}"); err != nil {
 			return nil, err
 		}
 		code, _, err := s.inTerminal(ss, r, "Pull", gitcli.Conflict, r.PullArgs(ctx)...)
@@ -332,6 +352,20 @@ func (s *Server) gitRoutes() {
 		u, err := r.Ask(ctx, *q.Site, in.Base, r.There(ctx, st), in.Title, in.Text, in.Draft)
 		return map[string]any{"made": true, "url": u}, err
 	})
+}
+
+// remember keeps what git may change and has no copy of itself.
+func remember(ctx context.Context, ss *session, r *gitcli.Repo, before, to string) error {
+	files, over, err := r.Risk(ctx, to)
+	if err != nil {
+		return err
+	}
+	for _, l := range [][]string{files, over} {
+		for i := range l {
+			l[i] = history.From(r.Prefix, l[i])
+		}
+	}
+	return ss.book.Remember(ctx, before, files, over)
 }
 
 func some(files []string, fn func() error) error {

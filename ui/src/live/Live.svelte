@@ -554,12 +554,16 @@
     return r ? picture(r, a) : null;
   }
 
-  let room = $state.raw({ free: "", low: false, none: false }); // on the disk
+  let room = $state.raw({ free: "", low: false, none: false, gone: "" }); // on the disk, and whether the project is there
   $effect(() => {
     void project?.id;
-    const look = () => core.call<typeof room>("GET", "/live/room").then((r) => { room = r; }, () => {});
+    const look = () => core.call<typeof room>("GET", "/live/room").then((r) => {
+      const back = room.gone && !r.gone;
+      if (JSON.stringify(r) !== JSON.stringify(room)) room = r;
+      if (back) wrote();
+    }, () => {});
     look();
-    const timer = setInterval(look, 30_000);
+    const timer = setInterval(() => { if (!document.hidden) look(); }, 4000);
     return () => clearInterval(timer);
   });
 
@@ -1034,6 +1038,8 @@
       {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
       {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
     {/if}
+    {#if room.gone && project}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{room.gone === "gone" ? `The folder of ${project.name} is gone. Was it moved, or its drive unplugged? weft writes nothing and keeps what you did not save, until it is back.` : `Another folder is in the place of ${project.name} now, so weft writes nothing into it. What you did not save is kept.`}</span>
+      {#if room.gone === "other"}<button class="link" disabled={busy} onclick={() => openProject(project!.folder)}>Open it again</button>{/if}<button class="link" disabled={busy} onclick={chooseFolder}>Open another folder</button></p>{/if}
     {#if room.low}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>Only {room.free} is free on this disk. {room.none ? "Agents can't start, because weft could not undo what they change." : "Make some room, so that weft can go on keeping earlier versions."}</span></p>{/if}
     {#if health !== "fine" && canvas.artboards.length}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{health === "gone" ? "The app's pages broke and are gone." : "The app's pages don't answer. Something in them may never end."}</span><button class="link" onclick={() => pagesAgain().catch(fail)}>Load them again</button></p>{/if}
     {#if drafts.problem && code.dirty.length}<p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{drafts.problem}</p>{/if}

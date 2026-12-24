@@ -83,6 +83,9 @@ func readText(root *os.Root, name string) (textFile, error) {
 
 func inFolder[T any](s *Server, path string, fn func(context.Context, *session, *os.Root, T) (any, error)) {
 	inProject(s, path, func(ctx context.Context, ss *session, in T) (any, error) {
+		if err := ss.book.Here(); err != nil {
+			return nil, err
+		}
 		root, err := os.OpenRoot(ss.project.Folder) // links that lead outside are refused
 		if err != nil {
 			return nil, err

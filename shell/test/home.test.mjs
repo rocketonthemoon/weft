@@ -17,7 +17,8 @@ const until = async (fn, what) => {
     try { if ((last = await fn())) return last; } catch (e) { last = e; }
     await new Promise((r) => setTimeout(r, 100));
   }
-  assert.fail(`${what} (last: ${String(last)})`);
+  const seen = await win.evaluate(() => window.seen?.join("; ")).catch(() => ""); // of the last pull
+  assert.fail(`${what} (last: ${String(last)})${seen ? `. The window saw: ${seen}` : ""}`);
 };
 async function start() {
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
@@ -30,6 +31,10 @@ const edge = (name) => win.getByRole("separator", { name: `Size of ${name}` });
 const width = async (selector) => { const b = await win.locator(selector).boundingBox(); return Math.round(b?.width ?? 0); };
 const menu = (label) => weft.evaluate(({ Menu }, l) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === l)?.click(); }, label);
 async function pull(name, dx, dy) {
+  await win.evaluate(() => {
+    if (!window.seen) for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture", "gotpointercapture", "blur"]) addEventListener(t, (e) => window.seen.push(`${t} ${e.clientX},${e.clientY} on ${e.target.className ?? "window"}`), true);
+    window.seen = [];
+  });
   const b = await edge(name).boundingBox();
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await win.mouse.move(x, y);

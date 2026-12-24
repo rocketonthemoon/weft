@@ -78,6 +78,8 @@
     <button class="go" disabled={!!git.doing} onclick={() => act(git.act("start", "/start"))}>Start a history</button></div>
 {:else}
   <div class="pad">
+    {#if s.locked}<p class="calm" role="alert">A git was cut off here and left its lock, so git refuses every change. If no other program uses git in this folder right now, the lock can go.
+      <button class="go" disabled={!!git.doing} onclick={() => act(git.act("unlock", "/unlock"))}>Remove the lock</button></p>{/if}
     {#if s.doing}<p class="calm">A {s.doing} is not finished. {s.conflicts.length ? "Solve the conflicts below, then commit." : s.doing === "rebase" ? "Go on with git rebase --continue in a terminal." : "Commit to finish it."}</p>{/if}
     {#if s.doing !== "rebase"}
       <div class="message">

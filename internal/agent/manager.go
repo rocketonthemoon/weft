@@ -52,6 +52,8 @@ type Manager struct {
 	roots []string // names of the project's folder that an agent may use
 	undo  *restore.Repo
 
+	looking func() // tests come in between there
+
 	files sync.Mutex // held while files are looked at or put back; taken before mu
 
 	mu      sync.Mutex
@@ -977,6 +979,9 @@ func (m *Manager) snapshot(t *thread) error {
 	m.files.Lock()
 	defer m.files.Unlock()
 	ctx := context.Background()
+	if err := m.Book.Here(); err != nil {
+		return Refused("The folder of this project is not there any more, so the agent did not start.")
+	}
 	if n, ok := disk.Least(m.UndoGit, m.dir); ok && n < disk.None {
 		return Refused("Only " + disk.Words(n) + " is free on this disk. weft could not undo what the agent changes, so it did not let it start. Make some room and send it again.")
 	}
