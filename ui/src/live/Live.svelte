@@ -508,8 +508,10 @@
       mark = { frame: frame.name, x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
     };
     layer.addEventListener("pointermove", move);
+    layer.addEventListener("pointerup", move, { once: true }); // a quick drag can end where no move was reported
     layer.addEventListener("lostpointercapture", () => {
       layer.removeEventListener("pointermove", move);
+      layer.removeEventListener("pointerup", move);
       marking = false;
       altHeld = false;
       if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) describe(mark, a).catch(fail);
