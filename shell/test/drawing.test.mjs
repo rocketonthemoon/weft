@@ -230,6 +230,17 @@ test("the question to the agent has the design, the part and its picture", async
   await shoot("ask");
 });
 
+test("Build it in the app gives the agent the whole artboard and says what to do with it", async () => {
+  await win.getByLabel("Remove the picture").click();
+  await win.locator(".right textarea").fill("");
+  await win.getByRole("tab", { name: "Design" }).click();
+  await button("Build it in the app").click();
+  await until(async () => /^Build .*“Artboard 1” of the design design\.weft as a page of this app/.test(await win.locator(".right textarea").inputValue()), "the message says what to build");
+  await win.getByAltText("Goes with your message").waitFor();
+  const { w, h } = await win.getByAltText("Goes with your message").evaluate((i) => ({ w: i.naturalWidth, h: i.naturalHeight }));
+  assert.ok(Math.abs(w / h - 1440 / 900) < 0.1, `the picture is of the artboard: ${w} x ${h}`);
+});
+
 test("an agent gets a picture of an artboard, and hears how designs are made", async () => {
   const box = win.locator(".right textarea");
   await win.getByLabel("Remove the picture").click();

@@ -79,7 +79,7 @@ export async function shut(weft, state) {
 /** A key of the person. Made keys only go to weft's own page, so a real one's way into a page of the app is taken by hand. */
 export async function realKey(weft, win, k) {
   await weft.evaluate(async ({ BrowserWindow }, k) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = BrowserWindow.fromId(1); // the first that was made. The list of all windows has no fixed order
     const wc = w.webContents;
     // Made keys are lost if another window is in front.
     for (let i = 0; process.platform === "win32" && !w.isFocused(); i++) {
@@ -117,6 +117,6 @@ export async function realKey(weft, win, k) {
 
 /** What became of the last keys, for the message of a test that misses some. */
 export const lastKeys = (weft) => weft.evaluate(({ BrowserWindow }) => {
-  const all = BrowserWindow.getAllWindows();
+  const all = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id); // weft's own is the first that was made
   return `the keys: ${(globalThis.keys ?? []).slice(-12).join(" | ")}; now in ${JSON.stringify(all[0].webContents.focusedFrame?.name)}; ${all[0].webContents.listenerCount("before-input-event")} listeners; windows: ${all.map((w) => `${w.webContents.getURL()} focused=${w.isFocused()} ${w.webContents.isFocused()}`).join(" | ")}`;
 });

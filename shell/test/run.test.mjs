@@ -53,7 +53,7 @@ createServer((q, r) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
     globalThis.shown = [];
     globalThis.front = false;
-    BrowserWindow.getAllWindows()[0].isFocused = () => globalThis.front;
+    BrowserWindow.fromId(1).isFocused = () => globalThis.front;
     Notification.isSupported = () => true;
     Notification.prototype.show = function () { globalThis.shown.push(this); globalThis.last = this; };
   }, project);

@@ -95,7 +95,19 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   wc.on("render-process-gone", () => { full = false; });
   let there = false;
   win.on("enter-full-screen", () => { there = true; });
-  win.on("leave-full-screen", () => { there = false; });
+  // While macOS moves the window, Chromium does not tell the page that the full screen is over, and nobody does so later.
+  // A new size makes it tell the page again.
+  const tell = async () => {
+    for (let i = 0; process.platform === "darwin" && full && i < 5; i++) {
+      await new Promise((ok) => setTimeout(ok, 150));
+      if (!full || win.isDestroyed() || win.isFullScreen()) return;
+      const b = win.getBounds();
+      win.setBounds({ ...b, height: b.height - 1 });
+      await new Promise((ok) => setTimeout(ok, 50));
+      if (!win.isDestroyed()) win.setBounds(b);
+    }
+  };
+  win.on("leave-full-screen", () => { there = false; tell(); });
   let leaving = false;
   const leave = async () => {
     if (leaving) return;

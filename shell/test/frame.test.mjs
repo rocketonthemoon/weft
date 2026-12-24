@@ -43,11 +43,11 @@ before(async () => {
   win.setDefaultTimeout(6000);
   // It can't be made so small that the panes and the pages get in each other's way. Only a small screen makes it smaller.
   const [size, room] = await weft.evaluate(({ BrowserWindow, screen }) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = BrowserWindow.fromId(1);
     return [w.getMinimumSize(), screen.getDisplayMatching(w.getBounds()).workArea];
   });
   assert.deepEqual(size, [Math.min(1100, room.width), Math.min(700, room.height)]);
-  await weft.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setMinimumSize(1, 1); w.setSize(940, 620); });
+  await weft.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.fromId(1); w.unmaximize(); w.setMinimumSize(1, 1); w.setSize(940, 620); });
   await win.waitForFunction(() => innerWidth < 1000);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await button("Open a folder").first().click();
@@ -70,8 +70,10 @@ test("in a narrow window the page has the room", async () => {
   await shoot("frame-small");
   // What the person opens stays.
   await button("Bottom pane").click();
+  const kept = win.waitForResponse((r) => r.url().endsWith("/live/layout") && r.request().method() === "POST");
   await button("Agent").click();
   await win.locator(".weft > .right").waitFor();
+  await kept;
   await win.reload();
   await win.locator("iframe").waitFor();
   await win.locator(".weft > .right").waitFor();
@@ -81,7 +83,7 @@ test("in a narrow window the page has the room", async () => {
 test("the page fits again when the window changes, until the person moves it", async () => {
   const wide = async () => (await win.locator("iframe").boundingBox()).width;
   await button("Bottom pane").click(); // so that it is the height that counts
-  const height = (h) => weft.evaluate(({ BrowserWindow }, h) => { BrowserWindow.getAllWindows()[0].setSize(1100, h); }, h);
+  const height = (h) => weft.evaluate(({ BrowserWindow }, h) => { BrowserWindow.fromId(1).setSize(1100, h); }, h);
   await height(700);
   await win.waitForFunction(() => innerWidth <= 1100);
   const low = await win.evaluate(() => innerHeight);

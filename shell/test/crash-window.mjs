@@ -18,9 +18,9 @@ await win.keyboard.press("ControlOrMeta+End");
 await win.keyboard.type(text);
 await new Promise((r) => setTimeout(r, 900)); // it is kept a moment after the typing
 
-const js = (code) => weft.evaluate(({ BrowserWindow }, c) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(c), code);
+const js = (code) => weft.evaluate(({ BrowserWindow }, c) => BrowserWindow.fromId(1).webContents.executeJavaScript(c), code);
 await js("window.before = true");
-await weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer());
+await weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).webContents.forcefullyCrashRenderer());
 let shows = null;
 for (let i = 0; i < 100 && !shows?.text; i++) {
   await new Promise((r) => setTimeout(r, 100));

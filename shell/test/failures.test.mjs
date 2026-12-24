@@ -127,7 +127,7 @@ const editorSays = (text) => until(async () => (await win.locator(".view-lines")
 const watchDialogs = () => weft.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBoxSync = (...a) => { globalThis.asked.push(a.at(-1).message); return 1; }; });
 async function close() {
   const over = weft.waitForEvent("close");
-  await weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).close());
   await over;
 }
 const again = async () => {
@@ -170,7 +170,7 @@ test("only if the text can't be kept, closing asks", { skip: process.platform ==
   await says(/weft can't keep what you did not save/);
   const asked = await weft.evaluate(({ dialog, BrowserWindow }) => new Promise((ok) => {
     dialog.showMessageBoxSync = (w, o) => { ok(o.message); return 1; };
-    BrowserWindow.getAllWindows()[0].close();
+    BrowserWindow.fromId(1).close();
   }));
   assert.equal(asked, "Close without saving?");
   rmSync(drafts);
@@ -249,12 +249,12 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 });
 
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
-  const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
+  const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
   const banner = win.getByText(/A page of your app is stuck/);
   // The second time the person loads the page again before weft has noticed. That does not help while its process hangs.
   for (const again of [false, true]) {
     // What came before loads the pages again. The one that hangs must be the last.
-    const still = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("window.before"));
+    const still = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("window.before"));
     await until(async () => {
       await inPage("window.before = 1");
       await new Promise((r) => setTimeout(r, 2500));
@@ -262,7 +262,7 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
     }, "the page stays");
     // A frame that is just being loaded is empty and shares weft's own process, which must not hang.
     await until(() => weft.evaluate(({ BrowserWindow }) => Promise.race([
-      BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && document.readyState === 'complete' && !!setTimeout(() => { for (;;); }, 10)").catch(() => false),
+      BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && document.readyState === 'complete' && !!setTimeout(() => { for (;;); }, 10)").catch(() => false),
       new Promise((ok) => setTimeout(ok, 1000, false)),
     ])), "the page hangs");
     if (again) {
@@ -270,13 +270,13 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
       await win.getByRole("button", { name: /^Load .* again$/ }).first().evaluate((b) => b.click());
     }
     await banner.waitFor({ timeout: 40000 }).catch(async (e) => {
-      const now = await weft.evaluate(({ app, BrowserWindow }) => JSON.stringify([BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames.map((f) => [f.url, f.osProcessId]), app.getAppMetrics().map((m) => [m.pid, m.type, m.cpu.percentCPUUsage])]));
+      const now = await weft.evaluate(({ app, BrowserWindow }) => JSON.stringify([BrowserWindow.fromId(1).webContents.mainFrame.frames.map((f) => [f.url, f.osProcessId]), app.getAppMetrics().map((m) => [m.pid, m.type, m.cpu.percentCPUUsage])]));
       throw new Error(`${e.message}\nThe pages and programs: ${now}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
     });
     await shoot("stuck");
     await button("Load again").click();
     await banner.waitFor({ state: "detached" });
-    await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'")), "the page is new");
+    await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'")), "the page is new");
   }
 });
 
@@ -344,7 +344,7 @@ test("a shutdown is never held up, not even by text that can't be kept", async (
   await says(/weft can't keep what you did not save/);
   const began = Date.now();
   const over = weft.waitForEvent("close", { timeout: 9000 });
-  if (process.platform === "win32") await weft.evaluate(({ BrowserWindow, app }) => { BrowserWindow.getAllWindows()[0].emit("query-session-end"); app.quit(); });
+  if (process.platform === "win32") await weft.evaluate(({ BrowserWindow, app }) => { BrowserWindow.fromId(1).emit("query-session-end"); app.quit(); });
   else weft.process().kill("SIGTERM");
   await over;
   assert.ok(Date.now() - began < 8000);
