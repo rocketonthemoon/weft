@@ -223,7 +223,7 @@ test("a click of the person takes the page over, until they let the agent go on"
   await win.waitForTimeout(1200);
   await shoot("uses");
   assert.equal(await win.locator(".shine").count(), 1); // the light runs over its page, and that page is in front
-  assert.equal(await win.locator("iframe.on").getAttribute("title"), "Book");
+  assert.equal(await win.locator("iframe.on").getAttribute("aria-label"), "Book");
   await clickIn("Book", "Name");
   await win.getByText("Skipper waits for you").waitFor();
   await win.locator(".shine").waitFor({ state: "detached" });

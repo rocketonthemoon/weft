@@ -260,8 +260,8 @@
         <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span>{t.files.length} {t.files.length === 1 ? "file" : "files"}</span><span class="space"></span><span class="plus">+{plus}</span><span class="minus">-{minus}</span></button>
         {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}<span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></li>{/each}</ul>{/if}
         <div class="tools">
-          <button onclick={onreview}>Review Changes</button><span class="space"></span>
-          <button disabled={agents.busy} class="apart" onclick={() => rejectAll().catch(onerror)}>Reject All</button>
+          <button aria-label="Review Changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
+          <button disabled={agents.busy} onclick={() => rejectAll().catch(onerror)}>Reject All</button>
           <button class="go" disabled={agents.busy} onclick={() => act("keep", { path: "" })}>Keep All</button>
         </div>
       </div>
@@ -311,8 +311,9 @@
   .thread { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
   .thread > :global(*) { flex: none; }
   .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }
-  .request { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1f1f1f; border: 1px solid var(--line-2); border-radius: 4px; }
-  .request:not(:first-child) { margin-top: 6px; }
+  .request { position: relative; display: flex; flex-direction: column; gap: 6px; align-self: flex-end; max-width: 88%; padding: 8px 10px; background: #262626; border-radius: 10px 10px 2px; }
+  .request:has(textarea) { align-self: stretch; max-width: none; }
+  .request:not(:first-child) { margin-top: 8px; }
   .dotted { position: relative; }
   .dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; border-radius: 50%; background: #e2c08d; }
   .dot.works { background: #4daafc; }
@@ -327,7 +328,7 @@
   .request:hover .over, .request:focus-within .over { opacity: 1; }
   .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 3px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 20px; padding: 0 6px; background: #363636; border-radius: 4px; }
   .chip i { font-size: 14px; color: var(--ink-3); }
   .thought { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); }
   .thought i { font-size: 14px; }
@@ -354,7 +355,7 @@
   .go:hover { background: var(--blue-hover); }
   .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 12px 6px; padding: 2px 4px 2px 8px; border: 1px dashed var(--line-2); border-radius: 4px; color: var(--ink-3); }
   .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .edits { flex: none; margin: 0 18px; border: 1px solid var(--line-2); border-bottom: 0; border-radius: 4px 4px 0 0; }
+  .edits { flex: none; margin: 0 12px 8px; border: 1px solid var(--line-2); border-radius: 6px; }
   .sum { display: flex; align-items: center; gap: 5px; width: 100%; height: 26px; padding: 0 8px; color: var(--ink-3); }
   .sum strong { color: var(--ink); font-weight: 600; }
   .space { flex: 1; }
@@ -365,7 +366,6 @@
   .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools { display: flex; align-items: center; gap: 4px; }
-  .edits .tools .apart { margin-right: 8px; }
   .edits .tools { padding: 2px 4px 4px; }
   .request .tools { justify-content: flex-end; }
   .tools button { min-height: 22px; padding: 0 6px; border-radius: 2px; }

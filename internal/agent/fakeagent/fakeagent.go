@@ -36,13 +36,14 @@ import (
 
 // Agent is the fake agent.
 type Agent struct {
-	conn  *acp.AgentSideConnection
-	model string
-	dir   string
-	calls int
-	weft  *acp.McpServer
-	last  string
-	stop  context.CancelFunc
+	conn   *acp.AgentSideConnection
+	model  string
+	effort string
+	dir    string
+	calls  int
+	weft   *acp.McpServer
+	last   string
+	stop   context.CancelFunc
 }
 
 // Run answers on the standard streams. FAKE_MEMORY names a file that makes it remember sessions; FAKE_SIGNIN one that
@@ -56,7 +57,7 @@ func Run() {
 		}
 		return
 	}
-	a := &Agent{model: "small"}
+	a := &Agent{model: "small", effort: "low"}
 	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
 	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
 	<-a.conn.Done()
@@ -89,8 +90,14 @@ func (a *Agent) Authenticate(ctx context.Context, _ acp.AuthenticateRequest) (ac
 
 func (a *Agent) options() []acp.SessionConfigOption {
 	list := acp.SessionConfigSelectOptionsUngrouped{{Name: "Small", Value: "small"}, {Name: "Large", Value: "large"}}
-	return []acp.SessionConfigOption{{Select: &acp.SessionConfigOptionSelect{Type: "select", Id: "model", Name: "Model",
-		CurrentValue: acp.SessionConfigValueId(a.model), Options: acp.SessionConfigSelectOptions{Ungrouped: &list}}}}
+	thinking, model := acp.SessionConfigOptionCategoryThoughtLevel, acp.SessionConfigOptionCategoryModel
+	levels := acp.SessionConfigSelectOptionsUngrouped{{Name: "Low", Value: "low"}, {Name: "High", Value: "high"}}
+	return []acp.SessionConfigOption{
+		{Select: &acp.SessionConfigOptionSelect{Type: "select", Id: "effort", Name: "Effort", Category: &thinking,
+			CurrentValue: acp.SessionConfigValueId(a.effort), Options: acp.SessionConfigSelectOptions{Ungrouped: &levels}}},
+		{Select: &acp.SessionConfigOptionSelect{Type: "select", Id: "model", Name: "Model", Category: &model,
+			CurrentValue: acp.SessionConfigValueId(a.model), Options: acp.SessionConfigSelectOptions{Ungrouped: &list}}},
+	}
 }
 
 func signedIn() bool {
@@ -138,7 +145,11 @@ func (a *Agent) LoadSession(ctx context.Context, r acp.LoadSessionRequest) (acp.
 
 // SetSessionConfigOption implements acp.Agent.
 func (a *Agent) SetSessionConfigOption(_ context.Context, r acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
-	a.model = string(r.ValueId.Value)
+	if r.ValueId.ConfigId == "effort" {
+		a.effort = string(r.ValueId.Value)
+	} else {
+		a.model = string(r.ValueId.Value)
+	}
 	return acp.SetSessionConfigOptionResponse{ConfigOptions: a.options()}, nil
 }
 

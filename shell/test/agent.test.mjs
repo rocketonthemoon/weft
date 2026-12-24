@@ -63,6 +63,30 @@ test("an agent is added by its command, and can be tested", async () => {
   await win.getByRole("button", { name: "Close the settings" }).click();
 });
 
+test("model, effort and permission are chosen under the message, before the first one too", async () => {
+  const button = (name) => win.locator(".composer").getByRole("button", { name });
+  await button("Model").click(); // starts the agent, and then shows its models
+  await win.getByRole("menu", { name: "Model" }).waitFor();
+  await win.keyboard.press("ArrowDown");
+  await win.keyboard.press("Enter");
+  await button("Model: Large").waitFor();
+  assert.equal(await win.locator(".composer textarea").evaluate((t) => t === document.activeElement), true);
+  await button("Effort: Low").click();
+  await win.getByRole("menuitemradio", { name: "High" }).click();
+  await button("Effort: High").waitFor();
+  await shoot("settings-row");
+  const x = async (name) => (await button(name).boundingBox()).x;
+  assert.equal((await x(/^Model/)) < (await x(/^Effort/)) && (await x(/^Effort/)) < (await x(/^What the agent may do/)), true);
+  // How the agent itself asks stands with when weft asks, and is not mixed up with it.
+  await button(/^What the agent may do/).click();
+  await shoot("permission");
+  await win.getByRole("menuitemradio", { name: "Just go" }).click();
+  await button("What the agent may do in weft: Ask for risky. Skipper itself: Just go").waitFor();
+  await button(/^What the agent may do/).click();
+  await win.getByRole("menuitemradio", { name: "Ask first" }).click();
+  await button(/Ask first$/).waitFor();
+});
+
 test("a marked area goes to the agent with its picture, page and element", async () => {
   await win.getByRole("button", { name: "Mark an area" }).click();
   await settled(win);

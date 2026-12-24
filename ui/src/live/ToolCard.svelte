@@ -13,6 +13,7 @@
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
   const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[tool.status] ?? "");
+  const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
   const title = $derived(tool.words || tool.title);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
@@ -29,7 +30,7 @@
 
 {#if quiet}
   <div class="line" class:bad={tool.status === "failed"}>
-    <i aria-hidden="true" class="codicon codicon-{icon}"></i>
+    {#if !read}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}
     {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
     {:else}<span class="file" title={title}>{title}</span>{/if}
     {#if tool.status === "failed"}<span class="verb">did not work</span>{/if}
@@ -37,17 +38,17 @@
 {:else}
   <div class="cards">
     {#each tool.diffs ?? [] as d, i (i)}
-      <div class="card">
+      <div class="card" class:plain={!tool.choices}>
         <button class="head" aria-expanded={!!open[`d${i}`]} title={d.path} onclick={() => (open[`d${i}`] = !open[`d${i}`])}>
-          <i aria-hidden="true" class="codicon codicon-edit"></i><span class="name">{short(d.path)}</span>
-          {#if says && tool.status !== "completed"}<span class="says" class:bad={tool.status !== "in_progress"}>{says}</span>{/if}
+          {#if tool.choices}<i aria-hidden="true" class="codicon codicon-edit"></i>{:else}<span class="did" class:busy={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span>{/if}<span class="name">{short(d.path)}</span>
+          {#if says && tool.status !== "completed" && !busy}<span class="says bad">{says}</span>{/if}
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">-{d.minus}</span>{/if}
           <i aria-hidden="true" class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'}"></i>
         </button>
         {#if open[`d${i}`] || tool.choices}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={h} />{/each}</div>{/if}
       </div>
     {:else}
-      <div class="card">
+      <div class="card" class:plain={!tool.choices}>
         <button class="head" aria-expanded={!!open.out} disabled={!opens} title={title} onclick={() => (open.out = !open.out)}>
           <i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={!!tool.choices || open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>
           {#if says}<span class="says" class:bad={!["in_progress", "completed"].includes(tool.status)}>{says}</span>{/if}
@@ -68,14 +69,24 @@
 {/if}
 
 <style>
-  .line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; padding: 0 2px; min-width: 0; }
+  .line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; min-width: 0; }
   .line i { color: var(--ink-3); font-size: 14px; margin-right: 2px; }
-  .verb { color: var(--ink-3); }
-  .file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .verb { color: var(--ink); }
+  .file { min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.file:hover { color: #4daafc; }
   .bad .file { color: var(--ink-3); }
   .cards { display: flex; flex-direction: column; gap: 8px; }
   .card { border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
+  /* What is done or under way is a line, as it needs nothing from the person. Only a question has a frame. */
+  .plain { border: 0; border-radius: 0; }
+  .plain .head { min-height: 22px; padding: 2px 4px; margin: 0 -4px; width: calc(100% + 8px); border-radius: 4px; }
+  .plain .name { flex: 0 1 auto; color: var(--ink-3); }
+  .plain .head:hover .name { color: var(--ink); }
+  .plain .more { margin-top: 4px; border: 1px solid var(--line-2); border-radius: 4px; }
+  .did { color: var(--ink); }
+  .did.busy { animation: fade 1.6s ease-in-out infinite; }
+  @keyframes fade { 50% { opacity: 0.45; } }
+  @media (prefers-reduced-motion: reduce) { .did.busy { animation: none; } }
   .head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 3px 7px; text-align: left; }
   .head:hover:enabled { background: var(--hover); }
   .head:disabled { cursor: default; }

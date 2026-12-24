@@ -568,6 +568,9 @@ What was tried first, and what came of it:
   person marked there, and for a moment after a file that it wrote changed the page. weft asks the pages themselves when they
   last changed, as only they know which file is on which page. A page that changes all the time by itself, such as one with a
   clock or a song, does not count.
+- **Under the message: model, effort and permission**, in one row. The model and the effort are what the agent offers. The
+  permission holds both when weft asks and how the agent itself asks. Before the first message, "Model" starts the agent and
+  shows its models. What the agent did is a line such as "Edited style.css"; only a question to the person has a frame.
 - **The page that the agent was asked about stays in front**, also when its change shows on others.
 - The page does not come to the front while the person types, moves the canvas, designs or holds a tool.
 - There is no pointer: what the agent clicks is in its thread.
