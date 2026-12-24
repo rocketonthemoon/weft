@@ -18,6 +18,9 @@ if (window === window.top) {
       onSearch(fn) {
         ipcRenderer.on("search", () => fn());
       },
+      onMenu(fn) {
+        ipcRenderer.on("menu", (_, what) => fn(what));
+      },
       onComment(fn) {
         ipcRenderer.on("comment", () => fn());
       },

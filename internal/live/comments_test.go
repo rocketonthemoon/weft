@@ -48,3 +48,17 @@ func TestPrefs(t *testing.T) {
 		t.Fatal("the choice was not kept")
 	}
 }
+
+func TestLayout(t *testing.T) {
+	s, _ := server(t)
+	var l layout
+	if ask(t, s, "GET", "/live/layout", nil, &l, http.StatusOK); l != (layout{}) {
+		t.Fatalf("at the start: %+v", l)
+	}
+	mine := layout{Left: 300, Bottom: 120, RightShut: true}
+	ask(t, s, "POST", "/live/layout", mine, nil, http.StatusOK)
+	ask(t, s, "POST", "/live/layout", layout{Left: -1}, nil, http.StatusBadRequest)
+	if ask(t, s, "GET", "/live/layout", nil, &l, http.StatusOK); l != mine {
+		t.Fatalf("kept: %+v", l)
+	}
+}

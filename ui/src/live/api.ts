@@ -40,6 +40,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
+  onMenu(fn: (what: "left" | "right" | "bottom" | "open" | "home") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -72,6 +73,14 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 export interface Prefs { tell: boolean; look: boolean }
 export const getPrefs = () => call<Prefs>("GET", "/live/prefs");
 export const setPrefs = (p: Prefs) => call<Prefs>("POST", "/live/prefs", p);
+/** Sizes of the panes in pixels; 0 is weft's own size. */
+export interface Layout { left: number; right: number; bottom: number; editor: number; leftShut: boolean; rightShut: boolean }
+export const getLayout = () => call<Layout>("GET", "/live/layout");
+export const setLayout = (l: Layout) => call<Layout>("POST", "/live/layout", l);
+/** What the home screen says of a project. */
+export interface About { id: number; place: string; gone: boolean; branch: string; kinds: string[]; commands: string[]; reads: string[] }
+export const home = () => call<About[]>("GET", "/live/home");
+export const closeProject = () => call<State>("POST", "/live/projects/close", {});
 export const getState = () => call<State>("GET", "/live/state");
 export const openProject = (folder: string) => call<State>("POST", "/live/projects", { folder });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });

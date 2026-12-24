@@ -15,3 +15,4 @@ button { white-space: nowrap; }
 * { scrollbar-width: thin; scrollbar-color: rgb(121 121 121 / 40%) transparent; }
 :focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sizing iframe { pointer-events: none; }

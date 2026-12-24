@@ -1,12 +1,13 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import type { Change, Git } from "./git.svelte.ts";
   import type { Editor } from "./editor.ts";
 
-  let { code, git, note, onerror }: { code: Code; git: Git; note: { path: string; line: number; text: string } | null; onerror: (e: unknown) => void } = $props();
+  let { height, edge, code, git, note, onerror }: {
+    height: number; edge: Snippet; code: Code; git: Git; note: { path: string; line: number; text: string } | null; onerror: (e: unknown) => void } = $props();
 
-  let height = $state(Math.round(innerHeight * 0.4));
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
   const t = $derived(code.tab);
@@ -123,21 +124,11 @@
     e.preventDefault();
     e.stopPropagation();
   }
-
-  function drag(e: PointerEvent) {
-    const grip = e.currentTarget as HTMLElement;
-    grip.setPointerCapture(e.pointerId);
-    const from = { y: e.clientY, height };
-    const move = (m: PointerEvent) => (height = Math.min(innerHeight - 200, Math.max(120, from.height + from.y - m.clientY)));
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("lostpointercapture", () => grip.removeEventListener("pointermove", move), { once: true });
-  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section aria-label="Code" style:height="{height}px" onkeydowncapture={key}>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" onpointerdown={drag}></div>
+  {@render edge()}
   <div class="tabs">
     <div class="files">
       {#each code.tabs as f (f.path)}
@@ -169,7 +160,6 @@
 
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
-  .grip { position: absolute; inset: -3px 0 auto; height: 6px; cursor: ns-resize; z-index: 1; }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
   .tab { display: flex; align-items: center; flex: none; padding: 0 6px 0 0; border-right: 1px solid var(--line); color: var(--ink-3); }

@@ -18,6 +18,7 @@ mark a part of it and ask your agent. What changes is your code.
 - **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com). Drag over a part of a
   page and it gets the picture, the page and the element. You see every change, keep it or reject it, and can undo a whole turn.
 - **An editor underneath.** Files, code tabs, search and replace over files and pages, images, terminals.
+- **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J`, right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
 - **Comments** stay at their element when the page changes.
 - **Export.** Pages or one element as PNG, PDF or video.

@@ -157,7 +157,7 @@ test("a project: read, approve, and its pages are there", async () => {
   cpSync(path.join(shellDir, "..", "test/fixtures/apps/checks/server.mjs"), path.join(dir, "server.mjs"));
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node server.mjs 0" } }));
   await weft.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, dir);
-  await win.click("aside button.row:has-text('Open a folder')");
+  await win.click("aside button:has-text('Open a folder')");
   await win.locator(".card h2", { hasText: "Run shop" }).waitFor();
   assert.equal(await win.inputValue(".command"), "npm run dev");
   assert.match(await win.locator(".card").textContent(), /node server\.mjs 0/);
@@ -178,10 +178,10 @@ test("a project: read, approve, and its pages are there", async () => {
   await until(async () => (await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`)) !== app && (await tabs()).length === 2, "its pages come back");
 
   // Opened again, it runs without a question. With another script it asks.
-  await win.click("aside button.row:has-text('Open a folder')");
+  await win.click("aside button:has-text('Open a folder')");
   await until(async () => (await win.locator(".says").textContent()) === "Running" && (await tabs()).length === 2, "it runs by itself");
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node other.mjs" } }));
-  await win.click("aside button.row:has-text('Open a folder')");
+  await win.click("aside button:has-text('Open a folder')");
   await win.locator(".card", { hasText: "node other.mjs" }).waitFor();
   assert.equal(await win.locator("iframe").count(), 0);
 });

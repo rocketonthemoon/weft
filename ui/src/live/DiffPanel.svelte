@@ -1,12 +1,13 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   // What is different: in the files now, or in one commit.
   import { untrack } from "svelte";
   import DiffLines from "./DiffLines.svelte";
   import { ago, letter, meaning, type Change, type File, type Git, type Shown } from "./git.svelte.ts";
 
-  let { git, shown = $bindable(), onopen, onclose, onerror }: { git: Git; shown: Shown; onopen: (path: string, line: number) => void; onclose: () => void; onerror: (e: unknown) => void } = $props();
+  let { height, edge, git, shown = $bindable(), onopen, onclose, onerror }: {
+    height: number; edge: Snippet; git: Git; shown: Shown; onopen: (path: string, line: number) => void; onclose: () => void; onerror: (e: unknown) => void } = $props();
 
-  let height = $state(Math.round(innerHeight * 0.4));
   let ofCommit = $state.raw<File[]>([]);
   let diff = $state.raw<Change | null>(null);
   let turn = 0;
@@ -36,20 +37,10 @@
       }, (e) => { if (n === turn) onerror(e); });
     });
   });
-
-  function drag(e: PointerEvent) {
-    const grip = e.currentTarget as HTMLElement;
-    grip.setPointerCapture(e.pointerId);
-    const from = { y: e.clientY, height };
-    const move = (m: PointerEvent) => (height = Math.min(innerHeight - 200, Math.max(120, from.height + from.y - m.clientY)));
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("lostpointercapture", () => grip.removeEventListener("pointermove", move), { once: true });
-  }
 </script>
 
 <section aria-label="Changes" style:height="{height}px">
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" onpointerdown={drag}></div>
+  {@render edge()}
   <div class="tabs">
     <div class="files">
       {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}><i aria-hidden="true" class="codicon codicon-file-code"></i>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
@@ -74,7 +65,6 @@
 
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
-  .grip { position: absolute; inset: -3px 0 auto; height: 6px; cursor: ns-resize; z-index: 1; }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }

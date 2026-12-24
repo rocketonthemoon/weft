@@ -1,6 +1,9 @@
 package live
 
-import "net/http"
+import (
+	"encoding/json"
+	"net/http"
+)
 
 // prefs are the person's choices for weft as a whole.
 type prefs struct {
@@ -8,7 +11,48 @@ type prefs struct {
 	Look bool `json:"look"` // for new versions, at the start
 }
 
+// layout is how wide and high the person made the panes, in pixels. 0 is weft's own size.
+type layout struct {
+	Left      int  `json:"left"`
+	Right     int  `json:"right"`
+	Bottom    int  `json:"bottom"`
+	Editor    int  `json:"editor"`
+	LeftShut  bool `json:"leftShut"`
+	RightShut bool `json:"rightShut"`
+}
+
+func (l layout) sane() bool {
+	for _, n := range []int{l.Left, l.Right, l.Bottom, l.Editor} {
+		if n < 0 || n > 10000 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) prefRoutes() {
+	s.handle("GET /live/layout", func(r *http.Request) (any, error) {
+		text, _, err := s.cfg.Store.Setting(r.Context(), "layout")
+		var l layout
+		if json.Unmarshal([]byte(text), &l) != nil || !l.sane() {
+			l = layout{}
+		}
+		return l, err
+	})
+	s.handle("POST /live/layout", func(r *http.Request) (any, error) {
+		var l layout
+		if err := readJSON(r, &l); err != nil {
+			return nil, err
+		}
+		if !l.sane() {
+			return nil, httpError{http.StatusBadRequest, "A pane can't have that size."}
+		}
+		text, err := json.Marshal(l)
+		if err != nil {
+			return nil, err
+		}
+		return l, s.cfg.Store.SetSetting(r.Context(), "layout", string(text))
+	})
 	s.handle("GET /live/prefs", func(r *http.Request) (any, error) {
 		tell, _, err := s.cfg.Store.Setting(r.Context(), "tell")
 		if err != nil {

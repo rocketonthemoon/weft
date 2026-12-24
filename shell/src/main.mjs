@@ -346,14 +346,21 @@ ipcMain.handle("choose-folder", async (e) => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+const choose = (what) => win?.webContents.mainFrame.send("menu", what);
 Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+  { label: "File", submenu: [
+    { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
+    { label: "Close Project", click: () => choose("home") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
     { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
+    { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
+    { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
+    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { role: "windowMenu" },
   { role: "help", submenu: [{ label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },

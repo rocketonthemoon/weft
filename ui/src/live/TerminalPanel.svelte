@@ -1,33 +1,24 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { Running } from "./api.ts";
   import type { Terminals } from "./terminals.ts";
 
-  let { processes, terminals, chosen = $bindable(), onrestart, onstop, onclose }: {
+  let { height, edge, processes, terminals, chosen = $bindable(), onrestart, onstop, onclose }: {
+    height: number; edge: Snippet;
     processes: Running[]; terminals: Terminals; chosen: string;
     onrestart: (id: string) => void; onstop: (id: string) => void; onclose: () => void;
   } = $props();
 
-  let height = $state(200);
   const shown = $derived(processes.find((p) => p.id === chosen) ?? processes[0]);
 
   const says = (p: Running) =>
     p.status === "running" ? "Running" : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : p.code > 0 || p.problem ? "Failed" : "Stopped";
   const failed = (p: Running) => says(p) === "Failed";
   const port = (p: Running) => p.address.replace(/^https?:\/\//, "");
-
-  function drag(e: PointerEvent) {
-    const grip = e.currentTarget as HTMLElement;
-    grip.setPointerCapture(e.pointerId);
-    const from = { y: e.clientY, height };
-    const move = (m: PointerEvent) => (height = Math.min(innerHeight - 200, Math.max(90, from.height + from.y - m.clientY)));
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("lostpointercapture", () => grip.removeEventListener("pointermove", move), { once: true });
-  }
 </script>
 
 <section aria-label="Terminal" style:height="{height}px">
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" onpointerdown={drag}></div>
+  {@render edge()}
   <div class="head">
     <h2>Terminal</h2>
     {#if shown}
@@ -53,7 +44,6 @@
 
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--panel); border-top: 1px solid var(--line); }
-  .grip { position: absolute; inset: -3px 0 auto; height: 6px; cursor: ns-resize; z-index: 1; }
   .head { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px 0 20px; }
   h2 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
