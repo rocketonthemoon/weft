@@ -264,7 +264,7 @@ ipcMain.handle("describe", async (e, name, rect) => {
 // Files made of the app's pages. One at a time; the person says where each goes.
 let exporting;
 let exported = "";
-const kinds = { png: ["Picture", "png"], pdf: ["PDF", "pdf"], video: ["Film", "webm"], zip: ["Plain files", "zip"], canvas: ["Picture", "png"] };
+const kinds = { png: ["Picture", "png"], pdf: ["PDF", "pdf"], video: ["Film", "webm"], canvas: ["Picture", "png"] };
 const between = (v, a, b, or) => (Number.isFinite(Number(v)) ? Math.min(b, Math.max(a, Number(v))) : or);
 ipcMain.handle("export", async (e, job) => {
   if (!fromWeft(e) || exporting) return { problem: "weft is still busy with another export." };
@@ -276,21 +276,18 @@ ipcMain.handle("export", async (e, job) => {
     element: el && Array.isArray(el.place) && el.place.every(Number.isInteger) ? { place: el.place, tag: String(el.tag) } : undefined,
   };
   const { kind } = clean;
-  if (!pages.length || !(kind === "code" ? clean.element : kinds[kind])) return { problem: "There is nothing to export." };
+  if (!pages.length || !kinds[kind]) return { problem: "There is nothing to export." };
   exporting = new AbortController();
   const { signal } = exporting;
   let temp;
   try {
     const name = String(job.name ?? "").replace(/[^\p{L}\p{N} ._-]+/gu, "-").replace(/^[. ]+/, "").slice(0, 80) || "page";
     const many = kind === "png" && pages.length > 1;
-    let to = "";
-    if (kind !== "code") {
-      const [label, ext] = kinds[kind];
-      const r = many ? await dialog.showOpenDialog(win, { title: "Choose a folder for the pictures", buttonLabel: "Save here", properties: ["openDirectory", "createDirectory"] })
-        : await dialog.showSaveDialog(win, { defaultPath: path.join(exported ? path.dirname(exported) : app.getPath("downloads"), `${name}.${ext}`), filters: [{ name: label, extensions: [ext] }] });
-      to = many ? r.filePaths?.[0] : r.filePath;
-      if (r.canceled || !to) return { stopped: true };
-    }
+    const [label, ext] = kinds[kind];
+    const r = many ? await dialog.showOpenDialog(win, { title: "Choose a folder for the pictures", buttonLabel: "Save here", properties: ["openDirectory", "createDirectory"] })
+      : await dialog.showSaveDialog(win, { defaultPath: path.join(exported ? path.dirname(exported) : app.getPath("downloads"), `${name}.${ext}`), filters: [{ name: label, extensions: [ext] }] });
+    const to = many ? r.filePaths?.[0] : r.filePath;
+    if (r.canceled || !to) return { stopped: true };
     if (kind === "canvas") {
       // The window has just taken this picture itself.
       const data = Buffer.from(String(job.data), "base64");
@@ -302,9 +299,8 @@ ipcMain.handle("export", async (e, job) => {
     temp = await mkdtemp(path.join(os.tmpdir(), "weft-export-"));
     const files = [];
     let told = 0;
-    const code = await make(clean, {
+    await make(clean, {
       origin: appOrigin, core, signal,
-      fetch: (url, o) => win.webContents.session.fetch(url, { ...o, credentials: "include" }),
       tell: (done, total) => {
         if (Date.now() - told < 100 && done < total) return;
         told = Date.now();
@@ -317,7 +313,6 @@ ipcMain.handle("export", async (e, job) => {
       },
     });
     signal.throwIfAborted();
-    if (kind === "code") return { code };
     if (!many) await copyFile(files[0].file, to);
     else {
       for (const f of files) {

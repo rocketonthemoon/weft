@@ -1,4 +1,4 @@
-// Turns pages of the running app into files: pictures, a PDF, a film, or plain code.
+// Turns pages of the running app into files: pictures, a PDF or a film.
 //
 // Each page is opened again in a window that nobody sees. It shares the sign-in with the canvas, so it shows the same,
 // and the canvas does not move meanwhile.
@@ -6,9 +6,7 @@ import { BrowserWindow, nativeImage } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clock } from "./clock.mjs";
-import { element, page as wholePage, tools } from "./copy.mjs";
 import { originOf } from "./guard.mjs";
-import { zip } from "./zip.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -18,6 +16,8 @@ export const isHidden = (contents) => hidden.has(contents);
 
 const TILE = 8000; // the most pixels of one picture; larger ones are put together
 const MOST = 120e6; // pixels of a whole picture
+// What development servers put on top of a page.
+const OVERLAYS = "nextjs-portal, vite-error-overlay, astro-dev-toolbar, nuxt-devtools-frame, [data-nextjs-toast], #webpack-dev-server-client-overlay";
 
 /** Says something that the person can do something about. */
 export class Trouble extends Error {}
@@ -124,7 +124,7 @@ class Page {
       }
       scrollTo({ top: 0, behavior: "instant" });
       await rest(30);
-    }, tools({}).overlays, !film);
+    }, OVERLAYS, !film);
     await this.quiet(film ? 50 : 200, 5000);
     await this.js(`Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => 1)${film ? "" : ", new Promise((ok) => setTimeout(ok, 5000))"}])`);
     if (!film) await this.js("for (const a of document.getAnimations()) if (a.timeline === document.timeline && a.playState === 'running' && isFinite(a.effect?.getComputedTiming().endTime)) try { a.finish() } catch {}");
@@ -205,10 +205,10 @@ const parts = (list) => Buffer.concat(list.flatMap((b) => {
 }));
 
 /**
- * @param {{ kind: "png" | "pdf" | "video" | "zip" | "code", pages: { address: string, path: string }[], element?: { place: number[], tag: string },
+ * @param {{ kind: "png" | "pdf" | "video", pages: { address: string, path: string }[], element?: { place: number[], tag: string },
  *           width: number, height: number, scale: number, whole: boolean, seconds: number, fps: number }} job
  * @param {{ origin: string, core: { origin: string, secret: string }, signal: AbortSignal, tell: (done: number, total: number) => void,
- *           fetch: typeof fetch, save: (name: string, data: Buffer) => Promise<void> }} on  save: called once for each file
+ *           save: (name: string, data: Buffer) => Promise<void> }} on  save: called once for each file
  */
 export async function make(job, on) {
   const { origin, core, signal, tell } = on;
@@ -222,15 +222,6 @@ export async function make(job, on) {
   const files = names(job.pages);
   const total = job.pages.length;
   try {
-    if (job.kind === "code") {
-      await page.open(job.pages[0]);
-      const texts = await sheetTexts(page, on);
-      const r = await page.js(`(${element})((${tools})(${JSON.stringify(texts)}), ${JSON.stringify(job.element.place)}, ${JSON.stringify(job.element.tag)})`);
-      if (!r) await page.find(job.element);
-      if (r?.no) throw new Trouble(r.no);
-      return r;
-    }
-    if (job.kind === "zip") return await on.save(null, await plainFiles(page, job, on, files));
     if (film) return await on.save(null, await record(page, job, on, join));
     const sheets = [];
     for (const [i, p] of job.pages.entries()) {
@@ -257,7 +248,7 @@ export async function make(job, on) {
 async function print(page, r, whole) {
   await page.send("Emulation.setEmulatedMedia", { media: "screen" });
   // On paper, "the height of the window" means the sheet. It has to stay what it was.
-  await page.js(`(${(kit) => {
+  await page.call(() => {
     const px = (v) => v.replace(/(-?[\d.]+)([dsl]?)vh\b/g, (_, n) => `${(n * innerHeight) / 100}px`);
     const fix = (style) => {
       for (const p of [...style]) {
@@ -272,9 +263,9 @@ async function print(page, r, whole) {
         else if (x.styleSheet) try { walk(x.styleSheet.cssRules); } catch { /* of another site */ }
       }
     };
-    for (const s of kit.sheets()) walk(s.rules);
+    for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) if (!s.disabled) try { walk(s.cssRules); } catch { /* of another site */ }
     for (const e of document.querySelectorAll('[style*="vh"]')) fix(e.style);
-  }})((${tools})({}))`);
+  });
   if (r.x || r.y || r.width < page.width) {
     // Only an element: the page is moved, and the sheet is cut to the part where it is.
     await page.call((x, y) => {
@@ -338,97 +329,3 @@ async function record(page, job, { signal, tell }, join) {
     stop();
   }
 }
-
-const styleText = async (get, url) => {
-  try {
-    const r = await get(url);
-    return r.ok ? await r.text() : "";
-  } catch {
-    return "";
-  }
-};
-
-/** Style sheets of other sites, which the page may use but not read. */
-async function sheetTexts(page, on) {
-  const closed = await page.call(() => [...document.styleSheets].filter((s) => {
-    try {
-      return !s.cssRules;
-    } catch {
-      return true;
-    }
-  }).map((s) => s.href).filter(Boolean));
-  return Object.fromEntries(await Promise.all(closed.map(async (u) => [u, await styleText(on.fetch, u)])));
-}
-
-/** The pages as plain files in a ZIP, with their pictures, fonts and styles. */
-async function plainFiles(page, job, on, titles) {
-  const out = new Map(); // name in the ZIP -> its bytes
-  const got = new Map(); // address -> name, or "" if it can't be had
-  let size = 0;
-  const put = (url, data, end) => {
-    const base = decodeURIComponent(new URL(url).pathname.split("/").at(-1) || "file").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^\.+/, "").slice(-80);
-    const [, stem, ext] = /^(.*?)(\.[a-z0-9]{1,8})?$/i.exec(base);
-    let name = `assets/${stem || "file"}${end || ext || ""}`;
-    for (let i = 2; out.has(name); i++) name = `assets/${stem || "file"}-${i}${end || ext || ""}`;
-    out.set(name, data);
-    size += data.length;
-    if (size > 500e6) throw new Trouble("The pages have more than 500 MB of files. Export fewer pages.");
-    return name;
-  };
-  const kinds = { "image/png": ".png", "image/jpeg": ".jpg", "image/svg+xml": ".svg", "image/webp": ".webp", "image/avif": ".avif", "image/gif": ".gif", "image/x-icon": ".ico", "font/woff2": ".woff2", "video/mp4": ".mp4", "video/webm": ".webm" };
-  const file = async (url, kind) => {
-    const clean = url.replace(/#.*$/, "");
-    if (!/^https?:/.test(clean)) return "";
-    if (got.has(clean)) return got.get(clean);
-    got.set(clean, "");
-    try {
-      const r = await on.fetch(clean, { signal: on.signal });
-      if (!r.ok) return "";
-      const type = (r.headers.get("content-type") ?? "").split(";")[0];
-      let data = Buffer.from(await r.arrayBuffer());
-      if (kind === "style") {
-        // What a sheet names is looked for from where the sheet was.
-        const text = data.toString("utf8");
-        let css = "";
-        let at = 0;
-        for (const m of text.matchAll(/(@import\s+)(?:url\(\s*)?(["']?)([^"')\s;]+)\2\s*\)?|url\(\s*(["']?)([^"')]+)\4\s*\)/g)) {
-          const inner = m[3] ?? m[5];
-          css += text.slice(at, m.index);
-          at = m.index + m[0].length;
-          if (/^(data:|#|blob:|about:)/i.test(inner)) css += m[0];
-          else {
-            const full = new URL(inner, clean).href;
-            const name = await file(full, m[1] ? "style" : "file");
-            const to = JSON.stringify(name ? `${name.slice("assets/".length)}${/#.*$/.exec(full)?.[0] ?? ""}` : full);
-            css += m[1] ? `@import ${to}` : `url(${to})`;
-          }
-        }
-        data = Buffer.from(css + text.slice(at));
-      }
-      const ext = kind === "style" ? ".css" : /\.[a-z0-9]{2,5}$/i.test(new URL(clean).pathname) ? "" : (kinds[type] ?? "");
-      got.set(clean, put(clean, data, ext));
-    } catch (e) {
-      on.signal.throwIfAborted();
-      if (e instanceof Trouble) throw e;
-    }
-    return got.get(clean);
-  };
-  const plain = (u) => u.replace(/[?#].*$/, "").replace(/(.)\/$/, "$1");
-  const homes = new Map(job.pages.map((p, i) => [plain(p.address), `${titles[i] === "home" ? "index" : titles[i]}.html`]));
-  const total = job.pages.length;
-  for (const [i, p] of job.pages.entries()) {
-    on.tell(i, total);
-    await page.open(p);
-    const texts = await sheetTexts(page, on);
-    const { html, list } = await page.js(`(${wholePage})((${tools})(${JSON.stringify(texts)}))`);
-    const to = [];
-    for (const x of list) {
-      if (x.kind === "page") to.push(homes.has(plain(x.url)) ? homes.get(plain(x.url)) + (/#.*$/.exec(x.url)?.[0] ?? "") : x.url);
-      else to.push((await file(x.url, x.kind)) ? (await file(x.url, x.kind)) + (/#.*$/.exec(x.url)?.[0] ?? "") : x.url);
-    }
-    out.set(homes.get(plain(p.address)), Buffer.from(html.replace(/\u0001(\d+)\u0001/g, (_, n) => to[n].replace(/&/g, "&amp;").replace(/"/g, "&quot;"))));
-  }
-  on.tell(total, total);
-  return zip([...out].map(([name, data]) => ({ name, data })));
-}
-

@@ -377,10 +377,9 @@ text that is not saved.
 - PDF: one sheet for each page, as it looks on the screen, with real text.
 - Film: the page's clock (`clock.mjs`) goes on one picture at a time, so a slow computer makes the same film. Animated GIFs and pages
   inside the page keep their own time. Data that is asked for while filming is waited for.
-- Code: an element as HTML or JSX with the rules that style it, compared on an empty page; what differs is written on the
-  element. Pages as a ZIP of plain files without scripts, hidden fields and passwords.
+- Code and ZIP (4.8) were built and taken out again: the code is in the project already.
 - Nothing is written before all is ready, and several pictures never replace a file that is there.
-- Not here yet: parts inside a shadow root in the code, and films of several pages.
+- Not here yet: films of several pages.
 
 Export opens the page again in a hidden window that shares the sign-in, so your canvas does not move. What exists only
 on screen, such as an open menu or typed text, is lost that way. **Try first:** capture the artboard itself for PNG of

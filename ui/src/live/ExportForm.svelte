@@ -1,7 +1,7 @@
 <script lang="ts">
   // Export: what, as what, and how large. The shell makes the files.
   import { untrack } from "svelte";
-  import { shell, type Code, type ExportJob } from "./api.ts";
+  import { shell, type ExportJob } from "./api.ts";
 
   export interface What { pages: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string } }
 
@@ -11,7 +11,7 @@
   } = $props();
 
   let what = $state<"element" | "page" | "all">(untrack(() => (element ? "element" : "page")));
-  let as = $state<"png" | "pdf" | "video" | "code">("png");
+  let as = $state<"png" | "pdf" | "video">("png");
   let scale = $state(2);
   let whole = $state(true);
   let now = $state(false); // as it is on the canvas
@@ -20,11 +20,8 @@
   let busy = $state(false);
   let problem = $state("");
   let saved = $state<{ name: string; count: number } | null>(null);
-  let code = $state.raw<Code | null>(null);
-  let part = $state<"html" | "jsx" | "css">("html");
-  let copied = $state(false);
 
-  const kinds = [["png", "Picture", "file-media"], ["pdf", "PDF", "file-pdf"], ["video", "Film", "device-camera-video"], ["code", "Code", "code"]] as const;
+  const kinds = [["png", "Picture", "file-media"], ["pdf", "PDF", "file-pdf"], ["video", "Film", "device-camera-video"]] as const;
   const many = $derived(what === "all" && all.length > 1);
   const canNow = $derived(as === "png" && what !== "all");
   const file = $derived(what === "element" ? element!.label.toLowerCase() : what === "all" ? project : page.path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home");
@@ -37,10 +34,9 @@
     busy = true;
     problem = "";
     saved = null;
-    code = null;
     try {
       const job: ExportJob = {
-        kind: as === "code" ? (what === "element" ? "code" : "zip") : as, name: file, pages: what === "all" ? all : [page], element: what === "element" ? { place: [...element!.place], tag: element!.tag } : undefined,
+        kind: as, name: file, pages: what === "all" ? all : [page], element: what === "element" ? { place: [...element!.place], tag: element!.tag } : undefined,
         width, height, scale, whole, seconds, fps,
       };
       if (canNow && now) {
@@ -50,7 +46,6 @@
       }
       const r = await shell!.export($state.snapshot(job) as ExportJob);
       if (r.problem) problem = r.problem;
-      else if (r.code) code = r.code;
       else if (r.saved) saved = { name: r.saved.split(/[\\/]/).at(-1)!, count: r.count ?? 1 };
     } catch (err) {
       onerror(err);
@@ -62,19 +57,10 @@
     if (busy) shell!.stopExport();
     onclose();
   }
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code![part]);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    } catch (e) {
-      onerror(e);
-    }
-  }
   const share = $derived(progress && progress.total ? progress.done / progress.total : 0);
 </script>
 
-<div class="card" class:wide={!!code} role="dialog" aria-label="Export" tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+<div class="card" role="dialog" aria-label="Export" tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
   <div class="top"><h2>Export</h2><button class="icon" aria-label="Close" onclick={close}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
   <form onsubmit={send}>
     <fieldset disabled={busy}>
@@ -99,13 +85,12 @@
         {#if canNow}<label class="check"><input type="checkbox" bind:checked={now} />As it is on the canvas now, with open menus and typed text</label>{/if}
         {#if many}<p>One picture for each page, in a folder that you choose.</p>{/if}
       {:else if as === "pdf"}<p>{many ? "One sheet for each page" : "One sheet"}, as large as {what === "element" ? "the element" : "the page"}. The text can be selected.</p>
-      {:else if as === "video"}
+      {:else}
         <div class="line"><span id="x-long">Length</span><div class="parts" role="radiogroup" aria-labelledby="x-long">{#each [3, 5, 10, 20] as n (n)}<label><input class="sr" type="radio" bind:group={seconds} value={n} />{n} s</label>{/each}</div></div>
         <div class="line"><span id="x-size">Size</span><div class="parts" role="radiogroup" aria-labelledby="x-size">{#each [1, 2] as n (n)}<label><input class="sr" type="radio" bind:group={scale} value={n} />{n}x</label>{/each}</div></div>
         <div class="line"><span id="x-fps">Pictures a second</span><div class="parts" role="radiogroup" aria-labelledby="x-fps">{#each [30, 60] as n (n)}<label><input class="sr" type="radio" bind:group={fps} value={n} />{n}</label>{/each}</div></div>
         <p>From the moment the page appears, with its animations (WebM).</p>
-      {:else if what === "element"}<p>HTML or JSX with only the styles that it uses.</p>
-      {:else}<p>A ZIP of plain HTML with its styles, pictures and fonts, without scripts.</p>{/if}
+      {/if}
       {#if !(canNow && now)}<p>The page opens again in the background, signed in as you are.</p>{/if}
     </fieldset>
     {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
@@ -114,22 +99,13 @@
       {#if busy}
         <div class="bar" role="progressbar" aria-label="Export" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)}><i style:width="{share * 100}%"></i></div>
         <button type="button" onclick={() => shell!.stopExport()}>Cancel</button>
-      {:else}<button class="go">{as === "code" && what === "element" ? "Get the code" : "Export"}</button>{/if}
+      {:else}<button class="go">Export</button>{/if}
     </div>
   </form>
-  {#if code}
-    <div class="code">
-      <div class="tabs">{#each [["html", "HTML"], ["jsx", "JSX"], ["css", "CSS"]] as const as [id, name] (id)}<button aria-pressed={part === id} onclick={() => (part = id)}>{name}</button>{/each}<button class="copy" onclick={copy}><i aria-hidden="true" class="codicon codicon-{copied ? 'check' : 'copy'}"></i>{copied ? "Copied" : "Copy"}</button></div>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <pre tabindex="0" aria-label="The code">{code[part]}</pre>
-      <p>{part === "css" ? "Only what this element uses." : `It was in a space ${code.width} pixels wide.`} Pictures keep the address that they have in the app.</p>
-    </div>
-  {/if}
 </div>
 
 <style>
   .card { width: min(480px, 100%); margin: 0 auto; padding: 16px 20px 20px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; }
-  .card.wide { width: min(760px, 100%); }
   .top { display: flex; align-items: center; margin-bottom: 8px; }
   h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; color: var(--ink-hi); }
   fieldset { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
@@ -139,7 +115,7 @@
   .pick label, .check { display: flex; align-items: center; gap: 8px; min-height: 26px; }
   .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   input { margin: 0; accent-color: var(--blue); }
-  .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .kinds label { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--field); }
   .kinds i { font-size: 20px; }
   .kinds label:has(:checked), .parts label:has(:checked) { border-color: var(--blue); background: var(--sel); color: var(--ink-hi); }
@@ -163,13 +139,6 @@
   .end .go:hover { background: var(--blue-hover); }
   .bar { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--field); }
   .bar i { display: block; height: 100%; min-width: 4%; background: var(--blue); transition: width 0.15s; }
-  .code { margin-top: 16px; border-top: 1px solid var(--line); }
-  .tabs { display: flex; height: 35px; }
-  .tabs button { padding: 0 12px; color: var(--ink-3); }
-  .tabs button[aria-pressed="true"] { color: var(--ink-hi); box-shadow: inset 0 -1px var(--blue); }
-  .copy { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-  .copy:hover { color: var(--ink-hi); }
-  pre { max-height: 42vh; margin: 0 0 8px; padding: 10px 12px; overflow: auto; background: var(--bg); border: 1px solid var(--line); font: 12px/18px var(--mono); user-select: text; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

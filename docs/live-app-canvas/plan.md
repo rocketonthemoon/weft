@@ -20,7 +20,7 @@ change, and git keeps track. There are no separate design files.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.
 - **weft is a desktop app** and nothing else.
 - **State in SQLite.** weft's own state is one database file on the person's computer. Nothing is added to the project.
-- **Export stays.** PNG, PDF, video, code and ZIP, now taken from the real running pages: one element, one page
+- **Export stays.** PNG, PDF and video, now taken from the real running pages: one element, one page
   or all pages.
 - **No backward compatibility.** Projects made with the current weft do not have to open in the new one.
 - **Any agent.** No agent is built in or preferred. People add agents that speak ACP, from the public ACP

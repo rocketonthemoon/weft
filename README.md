@@ -20,7 +20,7 @@ mark a part of it and ask your agent. What changes is your code.
 - **An editor underneath.** Files, code tabs, search and replace over files and pages, images, terminals.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
 - **Comments** stay at their element when the page changes.
-- **Export.** Pages or one element as PNG, PDF, video, code, or a ZIP of plain files.
+- **Export.** Pages or one element as PNG, PDF or video.
 
 ## Get it
 

@@ -26,11 +26,10 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export interface Box extends Rect { id: number; round: string }
 
 export interface ExportJob {
-  kind: "png" | "pdf" | "video" | "zip" | "code" | "canvas"; name: string; pages: { address: string; path: string }[]; element?: { place: number[]; tag: string };
+  kind: "png" | "pdf" | "video" | "canvas"; name: string; pages: { address: string; path: string }[]; element?: { place: number[]; tag: string };
   width: number; height: number; scale?: number; whole?: boolean; seconds?: number; fps?: number; data?: string;
 }
-export interface Code { name: string; html: string; jsx: string; css: string; width: number }
-export interface Exported { saved?: string; count?: number; code?: Code; stopped?: boolean; problem?: string }
+export interface Exported { saved?: string; count?: number; stopped?: boolean; problem?: string }
 
 export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;

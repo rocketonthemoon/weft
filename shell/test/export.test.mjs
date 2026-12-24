@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { inflateRawSync } from "node:zlib";
 import { _electron } from "playwright-core";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -191,7 +190,7 @@ test("a film can be stopped, and leaves no file", async () => {
   await close();
 });
 
-test("the code of an element looks the same on an empty page", async () => {
+test("only the chosen element", async () => {
   await use("/");
   await win.getByRole("tab", { name: "Design" }).click();
   const f = await (await win.locator("iframe.on").elementHandle()).contentFrame();
@@ -203,59 +202,9 @@ test("the code of an element looks the same on an empty page", async () => {
   await win.getByRole("tab", { name: "Design" }).or(win.getByRole("button", { name: "Design", exact: true })).first().waitFor();
   await until(async () => { await openExport(); return (await dialog().getByText("the chosen element").count()) || (await close(), false); }, "the element is offered");
   const picture = await save("trip.png");
-  await choose("Code");
-  await dialog().getByRole("button", { name: "Get the code" }).click();
-  const code = async (name) => { await dialog().getByRole("button", { name, exact: true }).click(); return dialog().getByLabel("The code").textContent(); };
-  const [html, jsx, css] = [await code("HTML"), await code("JSX"), await code("CSS")];
-  await shoot("export-code");
-  assert.match(html, /<b>08:15 to 09:20<\/b>/);
-  assert.match(jsx, /export function Trip\(\) \{[\s\S]*className="trip"[\s\S]*<img src="\/boat\.svg" alt="" \/>[\s\S]*Fast &amp; \{"\{"\}quiet\{"\}"\}/);
-  assert.match(css, /\.trip:hover/);
-  assert.match(css, /^\.trip b \{/m, "a rule that needs the page around it is written so that it works alone");
-  assert.match(css, /--brand: #0b655e/);
-  assert.match(css, /@media \(max-width: 600px\)/);
-  assert.doesNotMatch(css, /unused|\.long|@keyframes/);
-  // The same pixels, but for the picture, which is not there.
-  const alone = await weft.evaluate(async ({ BrowserWindow }, page) => {
-    const w = new BrowserWindow({ show: false, width: 1200, height: 400, useContentSize: true });
-    await w.loadURL("about:blank");
-    const d = w.webContents.debugger;
-    d.attach("1.3");
-    await d.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1200, height: 400, deviceScaleFactor: 2, mobile: false });
-    // Only now, because letters are placed for the size that the screen has when the page opens.
-    await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(page));
-    const { data } = await d.sendCommand("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1120, height: 68, scale: 1 } });
-    w.destroy();
-    return data;
-  }, `<!doctype html><style>${css}</style><body style="margin:0;background:#fff"><div style="width:1120px">${html}</div>`);
-  writeFileSync(path.join(out, "alone.png"), Buffer.from(alone, "base64"));
-  if (process.env.WEFT_SHOTS) for (const f of [picture, path.join(out, "alone.png")]) writeFileSync(path.join(process.env.WEFT_SHOTS, path.basename(f)), readFileSync(f));
-  const points = Array.from({ length: 4000 }, (_, i) => [100 + (i * 37) % 2100, (i * 13) % 136]);
-  const [a, b] = [await pixels(picture, points), await pixels(path.join(out, "alone.png"), points)];
-  assert.deepEqual([a.width, a.height], [2240, 136]);
-  assert.ok(new Set(a.at).size > 3, "there is something to compare");
-  assert.deepEqual(b, a);
-  await close();
-});
-
-test("the pages as plain files, that work without the app", async () => {
-  await openExport();
-  await choose("All 2 pages", "Code");
-  await shoot("export-zip");
-  const b = readFileSync(await save("harbor.zip"));
-  const got = {};
-  for (let i = 0; b.readUInt32LE(i) === 0x04034b50;) {
-    const [how, size, n] = [b.readUInt16LE(i + 8), b.readUInt32LE(i + 18), b.readUInt16LE(i + 26)];
-    const data = b.subarray(i + 30 + n, i + 30 + n + size);
-    got[b.toString("utf8", i + 30, i + 30 + n)] = (how ? inflateRawSync(data) : data).toString("utf8");
-    i += 30 + n + size;
-  }
-  assert.deepEqual(Object.keys(got).sort(), ["assets/boat.svg", "assets/colours.css", "assets/site.css", "index.html", "trips.html"]);
-  assert.match(got["assets/site.css"], /@import "colours\.css"/);
-  assert.match(got["index.html"], /Split to Brac/, "what scripts made is in it");
-  assert.match(got["index.html"], /letter-spacing: 2px/);
-  assert.match(got["index.html"], /href="trips\.html"/);
-  assert.doesNotMatch(got["index.html"], /<script|localhost/);
+  const got = await pixels(picture, [[10, 68], [2230, 68], [66, 80]]);
+  assert.deepEqual([got.width, got.height], [2240, 136], "the element and nothing around it, at 2x");
+  assert.deepEqual(got.at, ["255,255,255", "255,255,255", "11,101,94"], "with its picture");
   await close();
 });
 
