@@ -84,8 +84,8 @@ type thread struct {
 	cancel    context.CancelFunc
 	inTurn    bool
 	agreed    map[string]int // what the person said yes to in this turn, when the agent asked by itself
-	uses      int // of weft's tools in this turn
-	turn      int // the entry of the running request
+	uses      int            // of weft's tools in this turn
+	turn      int            // the entry of the running request
 	stopping  bool
 	replay    bool
 	refresh   bool
