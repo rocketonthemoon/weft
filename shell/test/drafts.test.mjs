@@ -62,9 +62,10 @@ test("a file that another program holds for a moment", { skip: process.platform 
   const file = path.join(dir, readdirSync(dir)[0]);
   const held = async (what) => {
     const other = spawn("powershell.exe", ["-NoProfile", "-Command", `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); 'held'; Start-Sleep -Milliseconds 1200; $f.Close()`]);
+    const over = once(other, "exit"); // it can end before what() does
     await once(other.stdout, "data");
     await what();
-    await once(other, "exit");
+    await over;
   };
   await held(() => d.keepNow("/p", '{"a":2}'));
   assert.deepEqual(d.read("/p"), { a: 2 });

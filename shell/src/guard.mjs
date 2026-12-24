@@ -93,11 +93,22 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   let full = false;
   wc.ipc.on("full", (e, on) => { if (e.senderFrame === wc.mainFrame) full = on === true; });
   wc.on("render-process-gone", () => { full = false; });
+  let there = false;
+  win.on("enter-full-screen", () => { there = true; });
+  win.on("leave-full-screen", () => { there = false; });
+  let leaving = false;
   const leave = async () => {
-    for (let i = 0; full && i < 20; i++) { // while macOS still moves, it does not leave
-      await wc.executeJavaScript("document.fullscreenElement && document.exitFullscreen()").catch(() => {});
-      await new Promise((ok) => setTimeout(ok, 200));
+    if (leaving) return;
+    leaving = true;
+    const wait = () => new Promise((ok) => setTimeout(ok, 100));
+    // macOS forgets a wish to leave while it still moves, and the page then waits for ever.
+    for (let i = 0; process.platform === "darwin" && full && !there && i < 40; i++) await wait();
+    for (let i = 0; full && i < 30 && !win.isDestroyed(); i++) {
+      if (i % 10 === 0) wc.executeJavaScript("if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); 0").catch(() => {});
+      if (i === 15) win.setFullScreen(false); // the page does not get out by itself
+      await wait();
     }
+    leaving = false;
   };
   wc.on("before-input-event", (e, input) => {
     if (!full || input.key !== "Escape" || input.type !== "keyDown") return;
