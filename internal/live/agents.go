@@ -105,6 +105,12 @@ func (s *Server) agentRoutes() {
 	}) (any, error) {
 		return done, m.SetOption(ctx, in.Thread, in.Option, in.Value)
 	})
+	threads(s, "/live/threads/access", func(ctx context.Context, m *agent.Manager, in struct {
+		thread
+		Access string
+	}) (any, error) {
+		return done, m.SetAccess(ctx, in.Thread, in.Access)
+	})
 	threads(s, "/live/threads/queue", func(_ context.Context, m *agent.Manager, in struct {
 		thread
 		At   int

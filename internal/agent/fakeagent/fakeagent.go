@@ -8,6 +8,10 @@
 //	run COMMAND         asks, then runs it in one of weft's terminals
 //	choose              asks a question of its own
 //	plan STEP, STEP
+//	tool NAME JSON      uses a tool of weft and answers with the result; * in JSON is the last id it was given
+//	quiet NAME JSON     the same, without telling the thread
+//	key                 answers with the key it has for weft's tools
+//	polite NAME JSON    the same, but asks for permission itself first
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -36,6 +40,8 @@ type Agent struct {
 	model string
 	dir   string
 	calls int
+	weft  *acp.McpServer
+	last  string
 	stop  context.CancelFunc
 }
 
@@ -60,6 +66,7 @@ func Run() {
 func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error) {
 	r := acp.InitializeResponse{ProtocolVersion: acp.ProtocolVersionNumber, AgentInfo: &acp.Implementation{Name: "fake", Version: "1"},
 		AgentCapabilities: acp.AgentCapabilities{PromptCapabilities: acp.PromptCapabilities{Image: true}}, AuthMethods: []acp.AuthMethod{}}
+	r.AgentCapabilities.McpCapabilities.Http = os.Getenv("FAKE_STDIO") == ""
 	r.AgentCapabilities.LoadSession = os.Getenv("FAKE_MEMORY") != ""
 	if os.Getenv("FAKE_SIGNIN") != "" {
 		if os.Getenv("FAKE_LATE") != "" {
@@ -101,6 +108,7 @@ func (a *Agent) NewSession(ctx context.Context, r acp.NewSessionRequest) (acp.Ne
 		return acp.NewSessionResponse{}, acp.NewAuthRequired(nil)
 	}
 	a.dir = r.Cwd
+	a.take(r.McpServers)
 	id := strconv.FormatInt(time.Now().UnixNano(), 36)
 	if f := os.Getenv("FAKE_MEMORY"); f != "" {
 		if err := os.WriteFile(f, []byte(id), 0o600); err != nil {
@@ -123,6 +131,7 @@ func (a *Agent) LoadSession(ctx context.Context, r acp.LoadSessionRequest) (acp.
 		return acp.LoadSessionResponse{}, acp.NewInvalidParams(nil)
 	}
 	a.dir = r.Cwd
+	a.take(r.McpServers)
 	err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: r.SessionId, Update: acp.UpdateAgentMessageText("what was said before")})
 	return acp.LoadSessionResponse{ConfigOptions: a.options()}, err
 }
@@ -220,6 +229,32 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				Options:  []acp.PermissionOption{{OptionId: "l", Name: "Left", Kind: "allow_once"}, {OptionId: "r", Name: "Right", Kind: "allow_once"}}})
 			if err == nil && res.Outcome.Selected != nil {
 				say(string(res.Outcome.Selected.OptionId))
+			}
+		case "tool", "quiet", "polite":
+			title := "mcp__weft__" + name
+			if what == "polite" {
+				res, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: r.SessionId, ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet(title)},
+					Options: []acp.PermissionOption{{OptionId: "yes", Name: "Yes", Kind: "allow_once"}, {OptionId: "no", Name: "No", Kind: "reject_once"}}})
+				if err != nil || res.Outcome.Selected == nil || res.Outcome.Selected.OptionId != "yes" {
+					say("not used")
+					break
+				}
+			}
+			if what != "quiet" {
+				send(acp.StartToolCall(id, title, acp.WithStartKind(acp.ToolKindOther), acp.WithStartStatus(acp.ToolCallStatusInProgress)))
+			}
+			text, ok := a.use(ctx, name, body)
+			if what != "quiet" {
+				status := acp.ToolCallStatusCompleted
+				if !ok {
+					status = acp.ToolCallStatusFailed
+				}
+				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
+			}
+			say(text + "\n")
+		case "key":
+			if a.weft != nil && a.weft.Http != nil {
+				say(strings.TrimPrefix(a.weft.Http.Headers[0].Value, "Bearer "))
 			}
 		case "plan":
 			var list []acp.PlanEntry

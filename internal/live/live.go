@@ -34,12 +34,13 @@ const maxBody = 1 << 20
 
 // Config is what a Server needs.
 type Config struct {
-	Origin string // weft's own origin, such as http://localhost:41234
-	Secret string
-	Store  *store.Store
-	State  string // folder for what does not belong into the store
-	Mended string // what happened to a damaged state file, for the person
-	UI     fs.FS
+	Origin  string // weft's own origin, such as http://localhost:41234
+	Secret  string
+	Store   *store.Store
+	State   string // folder for what does not belong into the store
+	Program string // this program, which agents may start to reach weft's tools
+	Mended  string // what happened to a damaged state file, for the person
+	UI      fs.FS
 	// AppChanged is told the origin of the project's app, or "" for none. The shell lets only that one in.
 	AppChanged func(origin string)
 }
@@ -58,6 +59,9 @@ type Server struct {
 
 	agents   *agent.Agents
 	registry *agent.Registry
+
+	hands []*hand // what agents can do in weft
+	jobs  jobs
 
 	opening sync.Mutex // one project opens, runs or stops at a time
 }
@@ -103,12 +107,17 @@ func New(cfg Config) (*Server, error) {
 	s.historyRoutes()
 	s.commentRoutes()
 	s.prefRoutes()
+	s.handTools()
 	s.mux.HandleFunc("GET /live/ws", s.socket)
 	return s, nil
 }
 
 // ServeHTTP checks the request, then answers it.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == handsPath {
+		s.handRequests(w, r)
+		return
+	}
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
@@ -163,28 +172,43 @@ func (s *Server) handle(pattern string, fn func(r *http.Request) (any, error)) {
 		v, err := fn(r)
 		status := http.StatusOK
 		if err != nil {
+			text, known := said(err)
+			if !known {
+				log.Printf("[weft] %s: %v", pattern, err)
+			}
+			status = http.StatusInternalServerError
 			var he httpError
-			var no agent.Refused
-			var git gitcli.Error
 			if errors.As(err, &he) {
 				status = he.status
-			} else if errors.As(err, &no) {
-				status, he.message = http.StatusConflict, string(no)
-			} else if errors.As(err, &git) {
-				status, he.message = http.StatusConflict, string(git)
-			} else if why := explain(err); why != "" {
-				log.Printf("[weft] %s: %v", pattern, err)
-				status, he.message = http.StatusConflict, why
-			} else {
-				log.Printf("[weft] %s: %v", pattern, err)
-				status, he.message = http.StatusInternalServerError, "Something went wrong in weft. The log has the details."
+			} else if known {
+				status = http.StatusConflict
 			}
-			v = map[string]string{"error": he.message}
+			v = map[string]string{"error": text}
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
 	})
+}
+
+// said is an error in words for the person. known is false if weft has no better ones than that it does not know.
+func said(err error) (text string, known bool) {
+	var he httpError
+	var no agent.Refused
+	var git gitcli.Error
+	switch {
+	case errors.As(err, &he):
+		return he.message, true
+	case errors.As(err, &no):
+		return string(no), true
+	case errors.As(err, &git):
+		return string(git), true
+	}
+	if why := explain(err); why != "" {
+		log.Printf("[weft] %v", err)
+		return why, true
+	}
+	return "Something went wrong in weft. The log has the details.", false
 }
 
 // explain says what a problem with a file is, "" if weft doesn't know.

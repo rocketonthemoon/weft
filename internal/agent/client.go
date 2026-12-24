@@ -114,7 +114,6 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 
 func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	no := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}
-	answer := make(chan string, 1)
 	m, t := c.m, c.t
 	m.mu.Lock()
 	if t.stopping || !t.inTurn {
@@ -125,7 +124,8 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	m.patch(t, e, r.ToolCall)
 	rule, words := ruleFor(e.Tool, r.ToolCall)
 	once, never, plainOnes := standard(r.Options)
-	if plainOnes && rule != "" && m.allowed(rule) {
+	// A tool of weft asks by itself, if it has to.
+	if plainOnes && (t.head.Access == Full || e.Tool.weft != "" || rule != "" && m.allowed(rule)) {
 		m.entryChanged(t, e)
 		m.mu.Unlock()
 		return selected(once), nil
@@ -142,19 +142,34 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 			e.Tool.Choices = append(e.Tool.Choices, Choice{ID: string(o.OptionId), Name: o.Name, Kind: string(o.Kind)})
 		}
 	}
+	defer m.mu.Unlock()
+	id := m.askPerson(ctx, t, e)
+	switch id {
+	case "":
+		return no, nil
+	case alwaysID:
+		if err := m.Store.Allow(context.WithoutCancel(ctx), m.Project, rule); err != nil {
+			t.head.Problem = "weft could not remember that: " + err.Error()
+		}
+		id = once
+	}
+	return selected(id), nil
+}
+
+// askPerson shows the choices of an entry and waits. It gives the chosen one, "" for none. m.mu is held, but not while
+// it waits.
+func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string) {
+	answer := make(chan string, 1)
 	t.asked[e.ID] = answer
 	t.head.Status = Asking
 	m.entryChanged(t, e)
 	m.headChanged(t)
 	m.mu.Unlock()
-
-	var id string
 	select {
 	case id = <-answer:
 	case <-ctx.Done():
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	delete(t.asked, e.ID)
 	for _, o := range e.Tool.Choices {
 		if o.ID == id && strings.HasPrefix(o.Kind, "reject") {
@@ -167,16 +182,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	}
 	m.entryChanged(t, e)
 	m.headChanged(t)
-	switch id {
-	case "":
-		return no, nil
-	case alwaysID:
-		if err := m.Store.Allow(context.WithoutCancel(ctx), m.Project, rule); err != nil {
-			t.head.Problem = "weft could not remember that: " + err.Error()
-		}
-		id = once
-	}
-	return selected(id), nil
+	return id
 }
 
 const alwaysID = "weft:always"

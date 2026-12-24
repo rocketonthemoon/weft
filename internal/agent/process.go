@@ -40,6 +40,20 @@ func environment(c Config, secret func(id, name string) (string, error)) ([]stri
 		}
 		env = append(env, name+"="+v)
 	}
+	// weft's tools are on this computer: an agent that uses a proxy must not send them there.
+	proxy, not := false, ""
+	for _, v := range env {
+		k, v, _ := strings.Cut(v, "=")
+		switch strings.ToUpper(k) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+			proxy = proxy || v != ""
+		case "NO_PROXY":
+			not = v + ","
+		}
+	}
+	if proxy {
+		env = append(env, "NO_PROXY="+not+"127.0.0.1,localhost", "no_proxy="+not+"127.0.0.1,localhost")
+	}
 	return env, nil
 }
 

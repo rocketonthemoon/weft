@@ -158,6 +158,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	ss.threads, err = agent.Open(r.Context(), agent.Options{
 		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
 		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
+		Control: &agent.Control{Address: strings.Replace(s.cfg.Origin, "localhost", "127.0.0.1", 1) + handsPath, Program: []string{s.cfg.Program, "tools"}, Known: s.knownTool},
 	})
 	if err != nil {
 		return nil, err

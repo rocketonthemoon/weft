@@ -148,6 +148,15 @@
     <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
     <div class="options">
+    {#if t}
+      <label class="option" class:open={t.access === "full"} title="When weft asks you before the agent uses your app, terminals, git or other agents"><span class="sr">What the agent may do in weft</span><i aria-hidden="true" class="codicon codicon-shield shield"></i>
+        <select value={t.access} onchange={(e) => agents.act("access", { access: e.currentTarget.value }).catch(onerror)}>
+          <option value="ask" title="Before everything except looking">Ask always</option>
+          <option value="risky" title="Before things such as a push, another branch or a terminal command">Ask for risky</option>
+          <option value="full" title="Never. weft also says yes when the agent itself asks to go on">Full access</option>
+        </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+      </label>
+    {/if}
     {#each t?.options ?? [] as o (o.id)}
       {#if o.values?.length > 1}
         <label class="option" title={o.name}><span class="sr">{o.name}</span>
@@ -179,6 +188,8 @@
   .icon.on { background: var(--blue); color: #fff; }
   .icon:disabled { color: #6e6e6e; cursor: default; }
   .option { position: relative; display: flex; align-items: center; flex: none; max-width: 100%; color: var(--ink-3); }
+  .option .shield { position: static; font-size: 14px; }
+  .option.open { color: #e2c08d; }
   .option:hover { color: var(--ink); }
   .option i { position: absolute; right: 2px; font-size: 12px; pointer-events: none; }
   select { appearance: none; min-width: 0; max-width: 110px; height: 22px; padding: 0 18px 0 4px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer; }

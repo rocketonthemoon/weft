@@ -80,6 +80,8 @@ type Tool struct {
 	Terminal string   `json:"-"`
 	Choices  []Choice `json:"choices,omitempty"` // set while the agent waits for an answer
 	Always   string   `json:"always,omitempty"`  // what "always" would cover, in words
+	Words    string   `json:"words,omitempty"`   // what a tool of weft does, in weft's words
+	weft     string   // which one it is
 }
 
 // Place is a file, inside the project with /, or as the agent named it.
@@ -162,6 +164,7 @@ type Head struct {
 	Images   bool      `json:"images"`            // the agent can see pictures
 	Files    []File    `json:"files"`
 	Queue    []string  `json:"queue"`
+	Access   string    `json:"access"`         // what it may do with weft without a question
 	Used     int64     `json:"used,omitempty"` // of the agent's memory
 	Size     int64     `json:"size,omitempty"`
 }

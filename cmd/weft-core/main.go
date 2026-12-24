@@ -33,6 +33,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "tools" {
+		if err := passTools(); err != nil {
+			log.Fatalf("[weft-core] %v", err)
+		}
+		return
+	}
 	uiDir := flag.String("ui", "public", "folder of the built interface")
 	stateDir := flag.String("state", "", "folder for weft's own state (default: weft in the user's settings folder)")
 	port := flag.Int("port", 0, "port to listen on (default: a free one)")
@@ -151,7 +157,11 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	// The name matters: see live.AppOrigin.
 	origin := "http://localhost:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	say := json.NewEncoder(stdout)
-	handler, err := live.New(live.Config{Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, Mended: mended(m), UI: os.DirFS(uiDir),
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	handler, err := live.New(live.Config{Program: program, Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, Mended: mended(m), UI: os.DirFS(uiDir),
 		AppChanged: func(app string) { _ = say.Encode(map[string]string{"app": app}) }})
 	if err != nil {
 		_ = ln.Close()

@@ -32,6 +32,7 @@ type Options struct {
 	Send func(kind string, v any)
 	// Terminal shows a command to the person, for agents that let them sign in there.
 	Terminal func(name, command string, args, env []string, done func(code int)) error
+	Control  *Control // weft's own tools; nil for none
 }
 
 // Entries are the entries of a thread that changed.
@@ -91,10 +92,13 @@ type thread struct {
 	terminals map[string]*terminal
 	asked     map[int]chan string
 	queue     []Request
-	unsign    func()   // gives up the sign-in that waits for the browser
-	cut       *work    // the turn that never ended, until ready has looked at it
-	lost      []string // files that this turn changed and that can't be undone
-	held      *Request // waits until the person has signed in
+	unsign    func()          // gives up the sign-in that waits for the browser
+	cut       *work           // the turn that never ended, until ready has looked at it
+	lost      []string        // files that this turn changed and that can't be undone
+	held      *Request        // waits until the person has signed in
+	key       string          // the running agent uses weft's tools with it
+	doing     context.Context // ends with the turn, or when it is stopped
+	endDoing  context.CancelFunc
 }
 
 // Request is what the person asks.
@@ -116,6 +120,7 @@ type body struct {
 	Tell    []string                          `json:"tell"`
 	Queue   []Request                         `json:"queue,omitempty"`
 	Work    *work                             `json:"work,omitempty"`
+	Access  string                            `json:"access,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -141,7 +146,7 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 
 func newThread(id, agent string) *thread {
 	return &thread{
-		head:    Head{ID: id, Agent: agent, Status: Idle, Options: []Option{}, Commands: []Command{}, Files: []File{}, Queue: []string{}},
+		head:    Head{ID: id, Agent: agent, Status: Idle, Options: []Option{}, Commands: []Command{}, Files: []File{}, Queue: []string{}, Access: AskRisky},
 		changes: map[int]map[string]restore.Change{}, pending: map[string]restore.Change{},
 		touched: map[string]bool{}, terminals: map[string]*terminal{}, asked: map[int]chan string{},
 	}
@@ -250,6 +255,9 @@ func (m *Manager) load(t *thread) error {
 		r.Kept = true
 		t.queue = append(t.queue, r)
 	}
+	if b.Access != "" {
+		t.head.Access = b.Access
+	}
 	if b.Changes != nil {
 		t.changes = b.Changes
 	}
@@ -264,7 +272,7 @@ func (m *Manager) save(t *thread) {
 	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
-	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work()})
+	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
 	if err == nil {
 		err = m.Store.SaveThread(context.Background(), m.Project,
 			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Body: string(b)})
@@ -417,6 +425,7 @@ func (m *Manager) connect(t *thread) error {
 		}
 		m.mu.Lock()
 		t.proc = p
+		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
 		t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
 		t.head.Ways = ways(p.init.AuthMethods)
 		over := m.closed
@@ -437,12 +446,12 @@ func (m *Manager) connect(t *thread) error {
 		switch {
 		case can.SessionCapabilities.Resume != nil:
 			var r acp.ResumeSessionResponse
-			r, err = p.conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: id, Cwd: m.dir})
+			r, err = p.conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: id, Cwd: m.dir, McpServers: m.servers(t, p)})
 			modes, opts = r.Modes, r.ConfigOptions
 		case can.LoadSession:
 			m.setReplay(t, true)
 			var r acp.LoadSessionResponse
-			r, err = p.conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: id, Cwd: m.dir, McpServers: []acp.McpServer{}})
+			r, err = p.conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: id, Cwd: m.dir, McpServers: m.servers(t, p)})
 			m.setReplay(t, false)
 			modes, opts = r.Modes, r.ConfigOptions
 		default:
@@ -455,7 +464,7 @@ func (m *Manager) connect(t *thread) error {
 		fresh = err != nil
 	}
 	if fresh {
-		r, err := p.conn.NewSession(ctx, acp.NewSessionRequest{Cwd: m.dir, McpServers: []acp.McpServer{}})
+		r, err := p.conn.NewSession(ctx, acp.NewSessionRequest{Cwd: m.dir, McpServers: m.servers(t, p)})
 		if err != nil {
 			return p.explain(err)
 		}
@@ -668,6 +677,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
 	t.lost = nil
+	t.doing, t.endDoing = context.WithCancel(context.Background())
 	clear(t.touched)
 	m.entryChanged(t, e)
 	m.headChanged(t)
@@ -687,6 +697,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	close(done)
+	t.endDoing()
 	stopped := t.stopping
 	t.inTurn, t.stopping = false, false
 	t.head.Turns++
@@ -821,6 +832,7 @@ func (m *Manager) Stop(id string) error {
 		return err
 	}
 	t.stopping = true
+	t.endDoing()
 	for id, answer := range t.asked {
 		delete(t.asked, id)
 		close(answer)
@@ -949,6 +961,7 @@ func (m *Manager) Close() {
 	for _, t := range m.threads {
 		if t.inTurn {
 			t.stopping = true
+			t.endDoing()
 		}
 		for id, answer := range t.asked {
 			delete(t.asked, id)

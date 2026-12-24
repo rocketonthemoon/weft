@@ -12,7 +12,7 @@ export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[]
 export interface Choice { id: string; name: string; kind: string }
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
-  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string;
+  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string; words?: string;
 }
 export interface Entry {
   id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note"; text?: string; images?: Picture[]; about?: About; undo?: boolean;
@@ -25,7 +25,7 @@ export interface Thread {
   id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal";
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
-  images: boolean; files: ChangedFile[]; queue: string[]; used?: number; size?: number;
+  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; used?: number; size?: number;
 }
 interface AgentList { agents: Agent[]; default: string }
 
@@ -164,6 +164,7 @@ export class Agents {
 export function ruleWords(rule: string): string {
   const r = JSON.parse(rule) as { kind: string; command?: string; dir?: string; files?: string[] };
   if (r.files) return `Changes to ${r.files.join(", ")}`;
+  if (r.kind.startsWith("weft:")) return `${r.kind.slice(5).replaceAll("_", " ")}${r.command ? `: ${r.command}` : ""}`;
   let c = r.command ?? "";
   if (c.startsWith("[")) {
     try {

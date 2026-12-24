@@ -1,0 +1,227 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+// How much an agent may do with weft's tools without a question.
+const (
+	AskAlways = "ask"
+	AskRisky  = "risky"
+	Full      = "full"
+)
+
+// Control tells the agents about weft's tools.
+type Control struct {
+	Address string   // where they are, for agents that can use HTTP
+	Program []string // passes standard input on to that address, for the others
+	// Known says what weft calls a tool, and whether it can change files of the project. "" for no tool of weft.
+	Known func(tool string) (label string, changes bool)
+}
+
+// servers is what a new session is given. m.mu is not held.
+func (m *Manager) servers(t *thread, p *process) []acp.McpServer {
+	c := m.Control
+	if c == nil {
+		return []acp.McpServer{}
+	}
+	m.mu.Lock()
+	key := t.key
+	m.mu.Unlock()
+	if p.init.AgentCapabilities.McpCapabilities.Http {
+		return []acp.McpServer{{Http: &acp.McpServerHttpInline{Type: "http", Name: "weft", Url: c.Address,
+			Headers: []acp.HttpHeader{{Name: "Authorization", Value: "Bearer " + key}}}}}
+	}
+	return []acp.McpServer{{Stdio: &acp.McpServerStdio{Name: "weft", Command: c.Program[0], Args: c.Program[1:],
+		Env: []acp.EnvVariable{{Name: "WEFT_TOOLS", Value: c.Address}, {Name: "WEFT_TOOLS_KEY", Value: key}}}}}
+}
+
+// weftTool finds out whether a tool call is one of weft's own tools. Agents put the names together in their own ways:
+// mcp__weft__git_push, weft.git_push, git_push (weft MCP Server). Anything else is not taken for one.
+func (m *Manager) weftTool(title, kind string) (name, label string, changes bool) {
+	if m.Control == nil || slices.Contains([]string{"execute", "edit", "delete", "move"}, kind) || len(title) > 80 {
+		return "", "", false
+	}
+	s := strings.ToLower(strings.TrimSpace(title))
+	if rest, ok := strings.CutSuffix(s, " (weft mcp server)"); ok {
+		name = rest
+	} else {
+		s = strings.TrimPrefix(s, "mcp__")
+		rest, ok := strings.CutPrefix(s, "weft")
+		name = strings.TrimLeft(rest, "_./:- ")
+		if !ok || name == rest {
+			return "", "", false
+		}
+	}
+	if label, changes = m.Control.Known(name); label == "" {
+		return "", "", false
+	}
+	return name, label, changes
+}
+
+// Hand is a thread whose agent uses weft's tools.
+type Hand struct {
+	m *Manager
+	t *thread
+}
+
+// Hand finds the thread that a key belongs to.
+func (m *Manager) Hand(key string) *Hand {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var found *Hand
+	for _, t := range m.threads {
+		if t.key != "" && subtle.ConstantTimeCompare([]byte(t.key), []byte(key)) == 1 && !m.closed {
+			found = &Hand{m, t}
+		}
+	}
+	return found
+}
+
+// Thread is the id of the thread, and the name of its agent.
+func (h *Hand) Thread() (id, name string) {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	name = h.t.head.Agent
+	if a, err := h.m.Agents.Get(name); err == nil {
+		name = a.Name
+	}
+	return h.t.head.ID, name
+}
+
+// Access says how much the thread may do.
+func (h *Hand) Access() string {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	return h.t.head.Access
+}
+
+// Work ends when the person stops the agent, or when its turn is over. Between turns an agent does nothing in weft.
+func (h *Hand) Work() (context.Context, error) {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	if !h.t.inTurn || h.t.stopping || h.t.doing == nil {
+		return nil, Refused("The person has not asked for anything now, so weft does nothing.")
+	}
+	return h.t.doing, nil
+}
+
+// Wish is what an agent wants to do with a tool.
+type Wish struct {
+	Tool   string
+	Words  string // exactly what will happen
+	Looks  bool   // it changes nothing
+	Risky  bool
+	Rule   string // what "always" would remember; "" if it is asked each time
+	Always string // the same in words
+}
+
+// May shows what the agent does in its thread, and asks the person if that is needed.
+func (h *Hand) May(ctx context.Context, w Wish) error {
+	m, t := h.m, h.t
+	m.mu.Lock()
+	ask := !w.Looks && (t.head.Access == AskAlways || w.Risky && t.head.Access != Full)
+	if ask && w.Rule != "" && m.allowed(w.Rule) {
+		ask = false
+	}
+	e := h.entry(w.Tool)
+	if e == nil && ask { // the agent tells its thread on another line, which can be a little later
+		m.mu.Unlock()
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		e = h.entry(w.Tool)
+	}
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		return Refused("The person stopped this.")
+	}
+	own := false
+	if e == nil {
+		if !ask {
+			return nil
+		}
+		own = true
+		e = t.add(&Entry{Type: "tool", Tool: &Tool{ID: "weft:" + rand.Text(), Kind: "other", Status: "in_progress"}})
+	}
+	e.Tool.Words = w.Words
+	if !ask {
+		m.entryChanged(t, e)
+		return nil
+	}
+	e.Tool.Choices = []Choice{{ID: "yes", Name: "Allow", Kind: "allow_once"}}
+	if w.Rule != "" {
+		e.Tool.Always = w.Always
+		e.Tool.Choices = append(e.Tool.Choices, Choice{ID: alwaysID, Name: "Always allow", Kind: "allow_always"})
+	}
+	e.Tool.Choices = append(e.Tool.Choices, Choice{ID: "no", Name: "Reject", Kind: "reject_once"})
+	id := m.askPerson(ctx, t, e)
+	if own && e.Tool.Status == "in_progress" {
+		e.Tool.Status = "completed"
+		if id == "" {
+			e.Tool.Status = "stopped"
+		}
+		m.entryChanged(t, e)
+	}
+	switch id {
+	case "yes":
+		return nil
+	case alwaysID:
+		if err := m.Store.Allow(context.WithoutCancel(ctx), m.Project, w.Rule); err != nil {
+			t.head.Problem = "weft could not remember that: " + err.Error()
+		}
+		return nil
+	case "no":
+		return Refused("The person said no to this. Do not try to do it in another way. Ask them what they want instead.")
+	}
+	return Refused("The person stopped this.")
+}
+
+// entry is the running call of a tool in the thread, if the agent told about it. m.mu is held.
+func (h *Hand) entry(tool string) *Entry {
+	for _, e := range slices.Backward(h.t.entries) {
+		if e.Type == "user" {
+			return nil
+		}
+		if e.Tool != nil && e.Tool.weft == tool && len(e.Tool.Choices) == 0 && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
+			return e
+		}
+	}
+	return nil
+}
+
+// ToolRule is what "always" remembers for a tool of weft. what narrows it, "" for every use.
+func ToolRule(tool, what string) string {
+	b, _ := json.Marshal(Rule{Kind: "weft:" + tool, Command: what})
+	return string(b)
+}
+
+// SetAccess is the person's choice of how much the agent may do with weft.
+func (m *Manager) SetAccess(ctx context.Context, id, access string) error {
+	if access != AskAlways && access != AskRisky && access != Full {
+		return Refused("weft does not know that choice.")
+	}
+	if err := m.ready(ctx, id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	t.head.Access = access
+	m.headChanged(t)
+	m.save(t)
+	return nil
+}

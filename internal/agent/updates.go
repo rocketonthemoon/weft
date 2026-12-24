@@ -127,6 +127,15 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
 	if v, ok := u.Kind.Value(); ok {
 		x.Kind = string(v)
 	}
+	changes := true
+	if name, label, writes := m.weftTool(x.Title, x.Kind); name != "" {
+		changes = writes
+		if x.weft = name; x.Words == "" {
+			x.Words = label
+		}
+	} else {
+		x.weft, x.Words = "", ""
+	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		x.Status = string(v)
 	}
@@ -161,6 +170,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
 	}
 	for _, d := range x.Diffs {
 		m.touch(t, false, d.Path)
+	}
+	if !changes {
+		return
 	}
 	switch x.Kind {
 	case "edit", "delete", "move":

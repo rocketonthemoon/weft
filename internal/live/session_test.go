@@ -17,6 +17,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/agent/fakeagent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/rocketonthemoon/weft/internal/tools"
 	"github.com/zalando/go-keyring"
 )
 
@@ -29,6 +30,10 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Printf("  Local: \x1b[36mhttp://%s/\x1b[0m\n", ln.Addr())
 		_ = http.Serve(ln, http.NotFoundHandler())
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "tools" {
+		_ = tools.Bridge(os.Stdin, os.Stdout, os.Getenv("WEFT_TOOLS"), os.Getenv("WEFT_TOOLS_KEY"))
 		return
 	}
 	if os.Getenv("FAKE_AGENT") != "" {
