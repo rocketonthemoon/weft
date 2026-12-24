@@ -21,7 +21,7 @@
   .lines { overflow-x: auto; font: 12px/18px var(--mono); user-select: text; }
   .in { min-width: max-content; }
   .in div { display: flex; white-space: pre; }
-  .n { flex: none; width: 44px; padding-right: 10px; text-align: right; color: #7d7d7d; user-select: none; }
+  .n { flex: none; width: 44px; padding-right: 10px; text-align: right; color: #a8a8a8; user-select: none; }
   .op { flex: none; width: 20px; text-align: center; user-select: none; }
   .t { padding-right: 12px; }
   .add { background: #1d3a24; }

@@ -6,6 +6,16 @@ export interface Change { plus: number; minus: number; binary?: boolean; hunks: 
 /** Something that a crash cut off with only a part of its files written. */
 export interface Cut { id: number; what: string; who: string; made: number; done: string[]; open: string[]; other: string[] }
 
+/** The question about such a change. */
+export function cutOff(c: Cut) {
+  const all = c.done.length + c.open.length + c.other.length;
+  const is = (n: number) => `${n} ${n === 1 ? "is" : "are"}`;
+  return {
+    strong: `weft was stopped in the middle of a change: ${words({ ...c, files: all }).toLowerCase()}.`,
+    text: `${is(c.done.length)} changed, ${is(c.open.length)} not.${c.other.length ? ` Something else is in ${c.other.join(", ")}.` : ""} Nothing is lost: every version is in the history.`,
+  };
+}
+
 const did: Record<string, string> = {
   save: "Saved", design: "Changed in Design", replace: "Replaced in Search", discard: "Changes discarded", picture: "New picture",
   undo: "Taken back", back: "Earlier version", found: "Before that", draft: "Closed, not saved",

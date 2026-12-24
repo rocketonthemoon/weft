@@ -2,12 +2,13 @@
   import { tick } from "svelte";
   import { ago, letter, meaning, type Commit, type File, type Git, type Shown } from "./git.svelte.ts";
 
-  let { git, agent, unsaved, shown, onshow, onopen, onrequest, onsolve, onagent, onerror, onnote }: {
-    git: Git; agent: string; unsaved: string[]; shown: Shown | null; onshow: (s: Shown) => void; onopen: (path: string) => void; onrequest: () => void;
-    onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void;
+  let { git, agent, unsaved, shown, typing, onshow, onopen, onrequest, onsolve, onagent, onerror, onnote }: {
+    git: Git; agent: string; unsaved: string[]; shown: Shown | null; typing: number; onshow: (s: Shown) => void; onopen: (path: string) => void; onrequest: () => void;
+    onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void;
   } = $props();
 
   let doubt = $state(false);
+  let marked = $state(""); // why weft does not commit: marks of a conflict
   let writing = $state(false);
   let box = $state<HTMLTextAreaElement>();
   const s = $derived(git.now);
@@ -19,11 +20,32 @@
 
   const act = (what: Promise<unknown>) => { what.catch(onerror); };
 
-  async function commit(skip?: string[]) {
+  const left = $derived(s ? s.conflicts.length : 0); // files that are not solved
+  /** Does it, and asks first if the core says that marks of a conflict would go along. */
+  async function sure(what: () => Promise<unknown>) {
+    marked = "";
+    try {
+      await what();
+    } catch (e) {
+      if (!(e as { sure?: boolean }).sure) throw e;
+      marked = (e as Error).message;
+    }
+  }
+  $effect(() => { if (typing) box?.focus(); }); // the person came to commit
+  async function goOn(anyway = false) {
+    await sure(async () => { if (await git.goOn(anyway)) onnote("The next commit changed the same lines too. Solve the conflicts, then go on."); });
+  }
+
+  async function cancel(what: string) {
+    await git.cancel();
+    onnote(`The ${what} is cancelled. What was in the files stays in their history.`, true);
+  }
+
+  async function commit(skip?: string[], anyway = false) {
     if (!git.message.trim() && !s!.doing) return box?.focus();
     if (!skip && !s!.staged.length && s!.doubtful.length) return void (doubt = true);
     doubt = false;
-    await git.commit(skip);
+    await sure(() => git.commit(skip, anyway));
   }
 
   async function write() {
@@ -62,12 +84,15 @@
     </button>
     <span class="do">
       {#if f.kind !== "deleted"}<button class="icon" aria-label="Open {f.path}" title="Open the file" onclick={() => onopen(f.path)}><i aria-hidden="true" class="codicon codicon-go-to-file"></i></button>{/if}
-      {#if conflict}<button class="icon" aria-label="{f.path} is solved" title="Solved" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-check"></i></button>
+      {#if conflict}<!-- its button is below -->
       {:else if staged}<button class="icon" aria-label="Unstage {f.path}" title="Take out of the commit" onclick={() => act(git.unstage([f]))}><i aria-hidden="true" class="codicon codicon-remove"></i></button>
       {:else}<button class="icon" aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => act(git.discard([f]))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     </span>
     <b class={f.kind} title={meaning[f.kind]}>{letter[f.kind]}</b>
   </div>
+  {#if conflict}{@const m = s?.marks?.[f.path] ?? 0}
+    <div class="solve">{#if m}<span>{m === 1 ? "1 conflict" : `${m} conflicts`} left</span><button class="text" title="The lines with <<<<<<< and >>>>>>> stay in the file" aria-label="Mark {f.path} as solved anyway" onclick={() => act(git.stage([f], true))}>Solved anyway</button>
+      {:else}<span>Nothing marked</span><button class="text" aria-label="{f.path} is solved" onclick={() => act(git.stage([f]))}>Solved</button>{/if}</div>{/if}
 {/snippet}
 
 <h2>Source Control</h2>
@@ -80,7 +105,10 @@
   <div class="pad">
     {#if s.locked}<p class="calm" role="alert">A git was cut off here and left its lock, so git refuses every change. If no other program uses git in this folder right now, the lock can go.
       <button class="go" disabled={!!git.doing} onclick={() => act(git.act("unlock", "/unlock"))}>Remove the lock</button></p>{/if}
-    {#if s.doing}<p class="calm">A {s.doing} is not finished. {s.conflicts.length ? "Solve the conflicts below, then commit." : s.doing === "rebase" ? "Go on with git rebase --continue in a terminal." : "Commit to finish it."}</p>{/if}
+    {#if s.doing}<p class="calm">A {s.doing} is not finished. {s.doing === "rebase" ? (left ? "Solve the conflicts below, then go on." : "Go on to finish it.") : left ? "Solve the conflicts below, then commit." : "Commit to finish it."}</p>{/if}
+    {#if s.doing === "rebase"}<button class="go" disabled={!!git.doing || !!left} onclick={() => act(goOn())}>{git.doing === "goon" ? "Going on" : left ? `Solve ${left === 1 ? "1 file" : `${left} files`} first` : "Go on with the rebase"}</button>{/if}
+    {#if marked}<div class="ask" role="alert"><p class="flat">{marked}</p>
+      <button class="go" onclick={() => (marked = "")}>Go back</button><button class="plain" onclick={() => act(s.doing === "rebase" ? goOn(true) : commit([], true))}>They belong there</button></div>{/if}
     {#if s.doing !== "rebase"}
       <div class="message">
         <textarea bind:this={box} bind:value={git.message} aria-label="Commit message" placeholder="Message" spellcheck="true" rows="1"
@@ -90,12 +118,15 @@
       {#if doubt}
         <div class="ask" role="alert"><p class="flat">{s.doubtful.length === 1 ? `${s.doubtful[0]} looks` : `${s.doubtful.slice(0, 3).join(", ")}${s.doubtful.length > 3 ? ` and ${s.doubtful.length - 3} more look` : " look"}`} like something that should not be in the history: a secret, or an installed package.</p>
           <button class="go" onclick={() => act(commit(s.doubtful))}>Leave {s.doubtful.length === 1 ? "it" : "them"} out</button><button class="plain" onclick={() => act(commit([]))}>Commit anyway</button><button class="plain" onclick={() => (doubt = false)}>Cancel</button></div>
-      {:else if ready || git.doing === "commit"}
+      {:else if left && !marked}
+        <button class="go" disabled>Solve {left === 1 ? "1 file" : `${left} files`} first</button>
+      {:else if (ready || git.doing === "commit") && !marked}
         <button class="go" disabled={!ready} title={git.message.trim() || s.doing ? "Ctrl+Enter" : "Write a message first"} onclick={() => act(commit())}><i aria-hidden="true" class="codicon codicon-check"></i>{git.doing === "commit" ? "Committing" : `Commit ${n} ${s.staged.length ? "staged " : ""}${n === 1 ? "file" : "files"}`}</button>
       {/if}
+      {#if n && !left && !doubt && !marked && !git.message.trim() && !s.doing}<p class="hint">Write a message first.</p>{/if}
       {#if late.length}<p class="calm">{late.map(base).join(", ")} {late.length === 1 ? "has" : "have"} text that is not saved. It would not be in the commit.</p>{/if}
     {/if}
-    {#if s.doing}<!-- first things first -->
+    {#if s.doing}<button class="plain" disabled={!!git.doing} title="Everything goes back to how it was before. What is in the files now stays in their history." onclick={() => act(cancel(s.doing!))}>Cancel the {s.doing}</button>
     {:else if git.behind || s.behind}
       <button class="go" class:second={ready} disabled={!!git.doing} onclick={() => act(pull())}><i aria-hidden="true" class="codicon codicon-arrow-down"></i>{git.doing === "pull" ? "Getting them" : s.behind ? `Get ${s.behind} ${s.behind === 1 ? "commit" : "commits"}` : "Get the new commits first"}</button>
       {#if git.behind}<p class="calm">{s.remote} has commits that are not here yet, so nothing was pushed.</p>{/if}
@@ -104,7 +135,7 @@
     {:else if s.canAsk}
       <button class="go" class:second={ready} onclick={onrequest}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>
     {/if}
-    {#if !s.branch && s.commit}<p class="calm">An old commit is checked out, not a branch. Create a branch to keep what you do here.</p>{/if}
+    {#if !s.branch && s.commit && !s.doing}<p class="calm">An old commit is checked out, not a branch. Create a branch to keep what you do here.</p>{/if}
     {#each s.aside.filter((a) => a.branch === s.branch) as a (a.id)}
       <div class="ask"><p class="flat">You set work aside on this branch, {ago(a.when)}.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.act("back", "/back", { id: a.id }))}>Bring it back</button></div>
     {/each}
@@ -163,6 +194,11 @@
   .file i { flex: none; font-size: 14px; color: #519aba; }
   .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file small { flex: 1 2 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
+  .hint { margin: 6px 0 0; padding: 0; color: var(--ink-3); }
+  .solve { display: flex; align-items: center; gap: 12px; height: 24px; padding: 0 12px 0 40px; font-size: 12px; }
+  .solve span { flex: 1; color: var(--ink-3); }
+  .text { color: #4daafc; }
+  .text:hover { text-decoration: underline; }
   .do { display: flex; width: 0; overflow: hidden; }
   .row:hover .do, .row:focus-within .do { width: auto; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }

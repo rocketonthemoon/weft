@@ -130,7 +130,7 @@ func (s *Server) gitTools() {
 				return tools.Result{}, err
 			}
 			late := s.unsaved(ctx, u, r, nil)
-			if err := s.commit(ctx, u.ss, r, in.Message, inRepo(u.ss, r, in.Files), left); err != nil {
+			if err := s.commit(ctx, u.ss, r, in.Message, inRepo(u.ss, r, in.Files), left, false); err != nil {
 				return tools.Result{}, err
 			}
 			text := "Committed."

@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,6 +39,8 @@ type gitState struct {
 	Remote   string   `json:"remote"`
 	Thrown   int      `json:"thrown"` // files whose changes were discarded, and can come back
 	Locked   bool     `json:"locked"` // a git that was cut off left its lock
+	// Marks counts the conflicts that are left in each file that git could not merge.
+	Marks map[string]int `json:"marks"`
 	// When changed files were last written, so that the window notices when they change again.
 	Stamps map[string]string `json:"stamps"`
 }
@@ -125,6 +128,7 @@ func (s *Server) gitRoutes() {
 			return nil, err
 		}
 		st.Prefix, st.Locked, st.Thrown = r.Prefix, r.Locked(ctx), int(ss.git.gone.Load())
+		st.Marks = r.Marks(st.Conflicts[:min(300, len(st.Conflicts))])
 		for _, f := range append(slices.Clone(st.Changes), st.Staged...)[:min(300, len(st.Changes)+len(st.Staged))] {
 			if info, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(f.Path))); err == nil {
 				st.Stamps[f.Path] = strconv.FormatInt(info.ModTime().UnixMilli(), 10) + "." + strconv.FormatInt(info.Size(), 36)
@@ -181,8 +185,47 @@ func (s *Server) gitRoutes() {
 		}
 		return r.Diff(ctx, in.File, with)
 	})
-	inGit(s, "/stage", true, func(ctx context.Context, _ *session, r *gitcli.Repo, in files) (any, error) {
+	inGit(s, "/stage", true, func(ctx context.Context, _ *session, r *gitcli.Repo, in struct {
+		files
+		Anyway bool `json:"anyway"`
+	}) (any, error) {
+		if !in.Anyway {
+			st, err := r.Status(ctx)
+			if err != nil {
+				return nil, err
+			}
+			left := r.Marks(slices.DeleteFunc(st.Conflicts, func(f gitcli.File) bool { return !slices.Contains(in.Files, f.Path) }))
+			if err := unsolved(slices.Sorted(maps.Keys(left))); err != nil {
+				return nil, err
+			}
+		}
 		return none{}, some(in.Files, func() error { return r.Stage(ctx, in.Files) })
+	})
+	inGit(s, "/cancel", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
+		if err := still(ss); err != nil {
+			return nil, err
+		}
+		st, err := r.Status(ctx)
+		if err != nil || st.Doing == "" {
+			return none{}, err
+		}
+		_, to := gitcli.CancelArgs(st.Doing)
+		if err := remember(ctx, ss, r, "cancelling the "+st.Doing, to); err != nil {
+			return nil, err
+		}
+		return none{}, r.Cancel(ctx, st.Doing)
+	})
+	inGit(s, "/goon", true, func(ctx context.Context, ss *session, r *gitcli.Repo, in struct {
+		Anyway bool `json:"anyway"`
+	}) (any, error) {
+		if err := still(ss); err != nil {
+			return nil, err
+		}
+		conflicts, err := s.goOn(ctx, ss, r, in.Anyway)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{"conflicts": conflicts}, nil
 	})
 	inGit(s, "/unstage", true, func(ctx context.Context, _ *session, r *gitcli.Repo, in files) (any, error) {
 		return none{}, some(in.Files, func() error { return r.Unstage(ctx, in.Files) })
@@ -238,8 +281,9 @@ func (s *Server) gitRoutes() {
 	inGit(s, "/commit", true, func(ctx context.Context, ss *session, r *gitcli.Repo, in struct {
 		Message string   `json:"message"`
 		Skip    []string `json:"skip"`
+		Anyway  bool     `json:"anyway"`
 	}) (any, error) {
-		return none{}, s.commit(ctx, ss, r, in.Message, nil, in.Skip)
+		return none{}, s.commit(ctx, ss, r, in.Message, nil, in.Skip, in.Anyway)
 	})
 	inGit(s, "/push", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
 		behind, err := s.push(ctx, ss, r)
@@ -401,6 +445,51 @@ func (s *Server) pull(ctx context.Context, ss *session, r *gitcli.Repo) (conflic
 	return false, wentWell(code, "The changes could not be fetched. The terminal shows why.")
 }
 
+// goOn continues a rebase whose conflicts are solved.
+func (s *Server) goOn(ctx context.Context, ss *session, r *gitcli.Repo, anyway bool) (conflicts bool, err error) {
+	st, err := r.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if st.Doing != "rebase" {
+		return false, httpError{http.StatusConflict, "There is no rebase to go on with."}
+	}
+	if len(st.Conflicts) > 0 {
+		return false, httpError{http.StatusConflict, "Some files still have conflicts. Solve them first."}
+	}
+	if !anyway {
+		marked, err := r.Marked(ctx)
+		if err = errors.Join(err, unsolved(marked)); err != nil {
+			return false, err
+		}
+	}
+	if err := remember(ctx, ss, r, "going on with the rebase", "ORIG_HEAD"); err != nil {
+		return false, err
+	}
+	code, _, err := s.inTerminal(ss, r.Silent(), "Rebase", gitcli.Conflict, "rebase", "--continue")
+	if err != nil {
+		return false, err
+	}
+	if code != 0 {
+		if st, err := r.Status(ctx); err == nil && len(st.Conflicts) > 0 {
+			return true, nil
+		}
+	}
+	return false, wentWell(code, "The rebase did not go on. The terminal shows why.")
+}
+
+// unsolved refuses files that still have the marks of a conflict. The person can say that they belong there.
+func unsolved(files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	has := "has"
+	if len(files) > 1 {
+		has = "have"
+	}
+	return httpError{http.StatusPreconditionRequired, strings.Join(files, ", ") + " still " + has + " lines with <<<<<<< and >>>>>>>, the marks of a conflict that is not solved."}
+}
+
 // remember keeps what git may change and has no copy of itself.
 func remember(ctx context.Context, ss *session, r *gitcli.Repo, before, to string) error {
 	files, over, err := r.Risk(ctx, to)
@@ -503,7 +592,7 @@ func toCommit(st gitcli.Status, only []string, careful bool) (files, left []stri
 }
 
 // commit saves these files, or what is staged, or everything but skip if nothing is staged.
-func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, message string, only, skip []string) error {
+func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, message string, only, skip []string, anyway bool) error {
 	st, err := r.Status(ctx)
 	if err != nil {
 		return err
@@ -525,6 +614,15 @@ func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, messag
 	}
 	if len(all) > 0 {
 		if err := r.Stage(ctx, all); err != nil {
+			return err
+		}
+	}
+	if !anyway {
+		marked, err := r.Marked(ctx)
+		if err = errors.Join(err, unsolved(marked)); err != nil {
+			if len(all) > 0 {
+				err = errors.Join(err, r.Unstage(ctx, all))
+			}
 			return err
 		}
 	}

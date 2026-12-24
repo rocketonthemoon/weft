@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
+import { withTerminal } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const state = mkdtempSync(path.join(os.tmpdir(), "weft-canvas-"));
@@ -168,6 +169,7 @@ test("a project: read, approve, and its pages are there", async () => {
   await until(async () => (await tabs()).join() === "/,/second", "a link to a file is no page");
   const app = await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`);
   assert.notEqual(app, origin);
+  await withTerminal(win);
   assert.match(await win.locator(".term").textContent(), /Checks on http/);
   assert.equal(await win.locator(".says").textContent(), "Running");
 

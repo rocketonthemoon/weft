@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, shell, webFrameMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, screen, shell, webFrameMain } from "electron";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -173,10 +173,18 @@ async function firstCore() {
   }
 }
 
+/** Smaller than this the panes and the pages get in each other's way. A screen that is smaller itself still shows all of the window. */
+const least = { width: 1100, height: 700 };
+function smallest() {
+  if (!win || win.isDestroyed()) return;
+  const { width, height } = screen.getDisplayMatching(win.getBounds()).workArea;
+  win.setMinimumSize(Math.min(least.width, width), Math.min(least.height, height));
+}
+
 async function start() {
   await firstCore();
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 900, minHeight: 600, show: false, backgroundColor: "#1f1f1f", title: "weft",
+    width: 1440, height: 900, show: false, backgroundColor: "#1f1f1f", title: "weft",
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
@@ -184,6 +192,9 @@ async function start() {
       additionalArguments: [`--weft-origin=${core.origin}`, `--weft-version=${app.getVersion()}`],
     },
   });
+  smallest();
+  win.on("moved", smallest);
+  screen.on("display-metrics-changed", smallest);
   // Text that is not saved is kept for the next time, so closing asks nothing. Only if it could not be kept, weft asks.
   // The app on the canvas can't hold up weft either.
   win.webContents.on("will-prevent-unload", (e) => {
@@ -568,7 +579,10 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
   { label: "File", submenu: [
     { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
-    { label: "Close Project", click: () => choose("home") }] },
+    { label: "Close Project", click: () => choose("home") }, { type: "separator" },
+    { label: "Save", accelerator: "CommandOrControl+S", click: () => choose("save") },
+    { label: "Save All", accelerator: "CommandOrControl+Shift+S", click: () => choose("save-all") },
+    { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
     { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
@@ -580,7 +594,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
-  { role: "windowMenu" },
+  { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
   { role: "help", submenu: [{ label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
 ]));
 

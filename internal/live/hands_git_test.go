@@ -49,6 +49,11 @@ func TestGitTools(t *testing.T) {
 	d.has(d.ask(`tool git_commit {"message":"Only a","files":["a.txt"]}`), "Committed.")
 	d.has(d.ask("tool git_status"), "Branch: main", "Not pushed yet", "changed b.txt", "Only a (Ada)")
 
+	// Marks of a conflict don't get into a commit.
+	write("a.txt", "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n")
+	d.has(d.ask(`tool git_commit {"message":"Marks","files":["a.txt"]}`), "a.txt still has lines with <<<<<<<")
+	write("a.txt", "two\n")
+
 	// Pushing asks, and says how much goes where.
 	d.has(d.ask(`tool git_change {"do":"push"}`), "no remote to push to")
 	gitIn(t, dir, "remote", "add", "origin", far)

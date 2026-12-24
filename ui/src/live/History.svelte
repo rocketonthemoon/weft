@@ -5,7 +5,7 @@
   import { words, type Change, type Version } from "./history.ts";
 
   let { path, rev, post, onchanged, onerror, onnote }: {
-    path: string; rev: string; post: <T>(what: string, body: object) => Promise<T>; onchanged: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+    path: string; rev: string; post: <T>(what: string, body: object) => Promise<T>; onchanged: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
 
   let list = $state.raw<Version[] | null>(null);
   let at = $state(0);
@@ -33,10 +33,10 @@
     busy = true;
     try { await what(); onchanged(); } catch (e) { onerror(e); } finally { busy = false; }
   }
-  const bring = (v: Version) => act(async () => { await post("history/bring", { path, sum: v.sum }); onnote("The earlier version is back. The one that was there is in the history too."); });
+  const bring = (v: Version) => act(async () => { await post("history/bring", { path, sum: v.sum }); onnote("The earlier version is back. The one that was there is in the history too.", true); });
   const undo = (v: Version) => act(async () => {
     const { left } = await post<{ left: string[] }>("history/undo", { id: v.op });
-    onnote(left.length ? `${v.files - left.length} of ${v.files} files are back. These changed since, so weft left them alone: ${left.join(", ")}` : `All ${v.files} files are back as they were.`);
+    onnote(left.length ? `${v.files - left.length} of ${v.files} files are back. These changed since, so weft left them alone: ${left.join(", ")}` : `All ${v.files} files are back as they were.`, !left.length);
   });
 </script>
 

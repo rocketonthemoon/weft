@@ -2,12 +2,13 @@
   // Export: what, as what, and how large. The shell makes the files.
   import { untrack } from "svelte";
   import { shell, type ExportJob } from "./api.ts";
+  import Sheet from "./Sheet.svelte";
 
   export interface What { pages: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string } }
 
-  let { project, page, all, element, progress, width, height, picture, onclose, onerror }: {
+  let { project, page, all, element, progress, width, height, picture, away, onclose }: {
     project: string; page: { address: string; path: string }; all: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string };
-    progress: { done: number; total: number } | null; width: number; height: number; picture: (element: boolean) => Promise<string | null>; onclose: () => void; onerror: (e: unknown) => void;
+    progress: { done: number; total: number } | null; width: number; height: number; picture: (element: boolean) => Promise<string | null>; away: boolean; onclose: () => void;
   } = $props();
 
   let what = $state<"element" | "page" | "all">(untrack(() => (element ? "element" : "page")));
@@ -48,7 +49,7 @@
       if (r.problem) problem = r.problem;
       else if (r.saved) saved = { name: r.saved.split(/[\\/]/).at(-1)!, count: r.count ?? 1 };
     } catch (err) {
-      onerror(err);
+      problem = err instanceof Error ? err.message : String(err);
     } finally {
       busy = false;
     }
@@ -60,8 +61,7 @@
   const share = $derived(progress && progress.total ? progress.done / progress.total : 0);
 </script>
 
-<div class="card" role="dialog" aria-label="Export" tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
-  <div class="top"><h2>Export</h2><button class="icon" aria-label="Close" onclick={close}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+<Sheet label="Export" wide={480} {away} onclose={close}>
   <form onsubmit={send}>
     <fieldset disabled={busy}>
       <legend>What</legend>
@@ -102,12 +102,9 @@
       {:else}<button class="go">Export</button>{/if}
     </div>
   </form>
-</div>
+</Sheet>
 
 <style>
-  .card { width: min(480px, 100%); margin: 0 auto; padding: 16px 20px 20px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; }
-  .top { display: flex; align-items: center; margin-bottom: 8px; }
-  h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; color: var(--ink-hi); }
   fieldset { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
   legend { padding: 0; margin-bottom: 6px; color: var(--ink-3); }
   p { margin: 0; color: var(--ink-3); }

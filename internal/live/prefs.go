@@ -23,6 +23,8 @@ type layout struct {
 	Editor    int  `json:"editor"`
 	LeftShut  bool `json:"leftShut"`
 	RightShut bool `json:"rightShut"`
+	// RightSet says that the person chose. Until then it depends on how wide the window is.
+	RightSet bool `json:"rightSet"`
 }
 
 func (l layout) sane() bool {

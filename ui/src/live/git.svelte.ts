@@ -9,7 +9,7 @@ export interface Commit { id: string; title: string; text?: string; who: string;
 export interface Status {
   has: "yes" | "no" | "nogit"; branch: string; commit: string; upstream: string; gone?: boolean; ahead: number; behind: number; doing?: string;
   staged: File[]; changes: File[]; conflicts: File[]; more?: number; aside: { id: string; branch: string; when: number }[];
-  prefix: string; doubtful: string[]; canAsk: boolean; remote: string; locked: boolean; thrown: number; stamps: Record<string, string>;
+  prefix: string; doubtful: string[]; canAsk: boolean; remote: string; locked: boolean; thrown: number; marks: Record<string, number> | null; stamps: Record<string, string>;
 }
 export interface Ready {
   site: { kind: "github" | "gitlab"; host: string; repo: string } | null; remote: string; tool: "ready" | "out" | "missing"; base: string; bases: string[]; commits: Commit[];
@@ -109,7 +109,7 @@ export class Git {
     }
   }
 
-  stage = (files: File[]) => this.act("", "/stage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])) });
+  stage = (files: File[], anyway = false) => this.act("", "/stage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])), anyway });
   unstage = (files: File[]) => this.act("", "/unstage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])) });
 
   discard = (files: File[]) => this.act("", "/discard", { files: files.map((f) => f.path) });
@@ -117,8 +117,8 @@ export class Git {
     return (await this.act<{ left: string[] }>("", "/discard/undo")).left;
   }
 
-  async commit(skip: string[] = []) {
-    await this.act("commit", "/commit", { message: this.message, skip });
+  async commit(skip: string[] = [], anyway = false) {
+    await this.act("commit", "/commit", { message: this.message, skip, anyway });
     this.message = "";
   }
   async push() {
@@ -130,6 +130,16 @@ export class Git {
     this.behind = false;
     this.#on.moved();
     return !r.conflicts;
+  }
+  /** Continues a rebase. Returns whether there are new conflicts. */
+  async goOn(anyway = false) {
+    const r = await this.act<{ conflicts: boolean }>("goon", "/goon", { anyway });
+    this.#on.moved();
+    return r.conflicts;
+  }
+  async cancel() {
+    await this.act("cancel", "/cancel");
+    this.#on.moved();
   }
   suggest = (agent: string, base = "") => this.ask<{ title: string; text: string }>("/suggest", { agent, base });
 }

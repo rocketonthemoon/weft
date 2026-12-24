@@ -46,7 +46,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "woke" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal") => void): void;
+  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -82,7 +82,7 @@ export interface Prefs { tell: boolean; look: boolean }
 export const getPrefs = () => call<Prefs>("GET", "/live/prefs");
 export const setPrefs = (p: Prefs) => call<Prefs>("POST", "/live/prefs", p);
 /** Sizes of the panes in pixels; 0 is weft's own size. */
-export interface Layout { left: number; right: number; bottom: number; editor: number; leftShut: boolean; rightShut: boolean }
+export interface Layout { left: number; right: number; bottom: number; editor: number; leftShut: boolean; rightShut: boolean; rightSet: boolean }
 export const getLayout = () => call<Layout>("GET", "/live/layout");
 export const setLayout = (l: Layout) => call<Layout>("POST", "/live/layout", l);
 /** What the home screen says of a project. */

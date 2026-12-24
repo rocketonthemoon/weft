@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
+import { withTerminal } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-home-"));
@@ -150,9 +151,10 @@ test("a view's own button, the menu and the title bar shut and open the panes", 
 test("the terminal can be pulled, and pulled shut", async () => {
   await win.locator(".empty").getByRole("button", { name: "Run", exact: true }).click();
   const panel = win.getByRole("region", { name: "Terminal" });
-  await panel.waitFor();
   // The page of the app comes up right where the edge is pulled. It must be there, or it takes the mouse halfway.
   await win.frameLocator("iframe").first().locator("body").waitFor();
+  await withTerminal(win);
+  await panel.waitFor();
   const before = (await panel.boundingBox()).height;
   await pull("the terminal", 0, -90);
   let now;

@@ -64,7 +64,7 @@ export class Search {
   /** Replaces in the given files, or one hit in one file. */
   async replace(files: Found[], only?: number) {
     const unsaved = files.map((f) => f.path).filter((p) => this.#on.unsaved().includes(p));
-    if (unsaved.length) throw new Error(`Save ${unsaved.join(", ")} first. ${unsaved.length === 1 ? "It has" : "They have"} text that is only in the editor.`);
+    if (unsaved.length) throw Object.assign(new Error(`Save ${unsaved.join(", ")} first. ${unsaved.length === 1 ? "It has" : "They have"} text that is only in the editor.`), { unsaved });
     this.writing = true;
     try {
       const r = await this.#post<{ count: number; files: number }>("replace", { query: this.query, with: this.with, only, files: files.map(({ path, rev }) => ({ path, rev })) });

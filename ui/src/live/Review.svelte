@@ -3,6 +3,7 @@
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
   import { getContext } from "svelte";
   import type { Agents, Review } from "./agents.svelte.ts";
+  import { tabRow } from "./tabs.ts";
   import DiffLines from "./DiffLines.svelte";
 
   let { height, edge, agents, onclose, onerror, onnote }: {
@@ -56,7 +57,7 @@
 <section aria-label="Review changes" style:height="{height}px">
   {@render edge()}
   <div class="tabs">
-    <div class="files">
+    <div class="files" use:tabRow={shown?.path}>
       {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
     </div>
     <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
@@ -79,7 +80,7 @@
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
-  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
+  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
   .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
   small { font-size: 12px; color: #e2c08d; }

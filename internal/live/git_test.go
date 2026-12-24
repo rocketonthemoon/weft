@@ -114,6 +114,64 @@ func TestGitOverTheRoutes(t *testing.T) {
 		t.Errorf("%q", b)
 	}
 
+	// Conflicts: the marks can't get into a commit by a slip, neither from a file with a conflict nor from another one.
+	gitIn(t, top, "commit", "-qam", "Mine")
+	do("/switch", map[string]any{"branch": gitcli.Branch{Name: "main"}}, nil, 200)
+	file(t, filepath.Join(top, "api", "main.txt"), "theirs\n")
+	do("/commit", map[string]any{"message": "Theirs", "skip": []string{"web/.env"}}, nil, 200)
+	merge := func(what, on string) {
+		t.Helper()
+		cmd := exec.Command("git", what, on)
+		cmd.Dir = top
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("no conflict: %s", out)
+		}
+		do("", none, &st, 200)
+		if len(st.Conflicts) != 1 || st.Marks["api/main.txt"] != 1 {
+			t.Fatalf("%+v", st)
+		}
+	}
+	one := map[string]any{"files": []string{"api/main.txt"}}
+	merge("merge", "corners")
+	do("/stage", one, nil, http.StatusPreconditionRequired)
+	do("/cancel", none, nil, 200)
+	if b, _ := os.ReadFile(filepath.Join(top, "api", "main.txt")); string(b) != "theirs\n" {
+		t.Errorf("%q", b)
+	}
+	merge("merge", "corners")
+	file(t, filepath.Join(top, "api", "main.txt"), "both\n")
+	do("/stage", one, nil, 200)
+	do("/commit", map[string]any{"message": ""}, nil, 200)
+	file(t, filepath.Join(top, "api", "main.txt"), "Title\n=======\n")
+	do("/commit", map[string]any{"message": "A line under a title", "skip": []string{"web/.env"}}, nil, 200)
+	file(t, filepath.Join(top, "api", "main.txt"), "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n")
+	do("/commit", map[string]any{"message": "Marks", "skip": []string{"web/.env"}}, nil, http.StatusPreconditionRequired)
+	do("", none, &st, 200)
+	if len(st.Staged) != 0 {
+		t.Errorf("%+v", st.Staged)
+	}
+	do("/commit", map[string]any{"message": "An example of marks", "skip": []string{"web/.env"}, "anyway": true}, nil, 200)
+	// A rebase goes on, or is cancelled.
+	do("/create", map[string]string{"name": "late"}, nil, 200)
+	file(t, filepath.Join(top, "api", "main.txt"), "late\n")
+	gitIn(t, top, "commit", "-qam", "Late")
+	do("/switch", map[string]any{"branch": gitcli.Branch{Name: "main"}}, nil, 200)
+	file(t, filepath.Join(top, "api", "main.txt"), "first\n")
+	gitIn(t, top, "commit", "-qam", "First")
+	do("/switch", map[string]any{"branch": gitcli.Branch{Name: "late"}}, nil, 200)
+	merge("rebase", "main")
+	do("/goon", none, nil, http.StatusConflict)
+	do("/cancel", none, nil, 200)
+	merge("rebase", "main")
+	file(t, filepath.Join(top, "api", "main.txt"), "both again\n")
+	do("/stage", one, nil, 200)
+	do("/goon", none, nil, 200)
+	st = gitState{}
+	do("", none, &st, 200)
+	if st.Branch != "late" || st.Doing != "" || gitIn(t, top, "log", "-2", "--format=%s") != "Late\nFirst" {
+		t.Errorf("%+v", st)
+	}
+
 	// A message from the agent.
 	var list struct{ Agents []agent.Config }
 	ask(t, s, "POST", "/live/agents/save", map[string]any{"agent": agent.Config{Name: "Fake", Command: os.Args[0], Env: map[string]string{"FAKE_AGENT": "1"}}}, &list, 200)

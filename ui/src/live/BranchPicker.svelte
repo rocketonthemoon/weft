@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ago, type Branch, type Git } from "./git.svelte.ts";
 
-  let { git, onclose, oncommit, onerror, onnote }: { git: Git; onclose: () => void; oncommit: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { git, onclose, oncommit, onerror, onnote }: { git: Git; onclose: () => void; oncommit: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
 
   let list = $state.raw<Branch[] | null>(null);
   let text = $state("");
@@ -35,7 +35,7 @@
       const waits = git.now?.aside.some((a) => a.branch === b.name);
       if (aside) onnote(`Your changes are set aside. They come back in Source Control when you are on the old branch again.`);
       else if (waits) onnote("You set work aside on this branch. Source Control brings it back.");
-      else if (had) onnote(`Your ${had === 1 ? "changed file" : `${had} changed files`} came along to ${b.name}.`);
+      else if (had) onnote(`Your ${had === 1 ? "changed file" : `${had} changed files`} came along to ${b.name}.`, true);
       onclose();
     } catch (e) {
       onerror(e);

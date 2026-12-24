@@ -181,7 +181,7 @@
 
 <style>
   .composer { position: relative; display: flex; flex-direction: column; gap: 6px; flex: none; margin: 0 12px 12px; padding: 8px; background: var(--field); border: 1px solid var(--line-2); border-radius: 4px; }
-  .composer:focus-within { border-color: var(--blue); }
+  .composer:focus-within { border-color: var(--focus); }
   textarea { width: 100%; min-height: 54px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
   .foot { display: flex; align-items: flex-end; gap: 4px; min-width: 0; }

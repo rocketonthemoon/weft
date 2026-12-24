@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
+import { withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-git-"));
@@ -50,6 +51,7 @@ before(async () => {
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...env, WEFT_STATE_DIR: path.join(tmp, "state") } });
   win = await weft.firstWindow({ timeout: 15000 });
   win.setDefaultTimeout(6000);
+  await withRightPane(win);
   await weft.evaluate(({ dialog, shell }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
     shell.openExternal = async (url) => { globalThis.opened = url; };
@@ -190,9 +192,22 @@ test("someone else was faster: nothing is overwritten, and conflicts are solved 
   await shoot("conflicts");
   await button("Let the agent solve them").click();
   assert.match(await win.getByRole("combobox", { name: /^Message/ }).inputValue(), /Solve the conflicts that git marked in index\.html/);
+  // Nothing with marks in it gets into a commit by a slip, and the merge can be left.
+  await win.getByText("1 conflict left").waitFor();
+  assert.ok(await button("Solve 1 file first").isDisabled());
+  await button("Cancel the merge").click();
+  await win.getByText("The merge is cancelled.").waitFor();
+  assert.equal(read("index.html"), page("Ours"));
+  assert.ok(!existsSync(full(".git/MERGE_HEAD")));
+  await button(/^Get /).click();
+  await win.getByText("1 conflict left").waitFor();
+  await button("Mark index.html as solved anyway").click();
+  await button("Commit 1 staged file").click();
+  await win.getByText("still has lines with <<<<<<<").waitFor();
+  await button("Go back").click();
   writeFileSync(full("index.html"), page("Ours and theirs"));
-  await button("index.html is solved").focus();
-  await win.keyboard.press("Enter");
+  execFileSync("git", ["add", "index.html"], { cwd: project, env });
+  await back();
   await button("Commit 1 staged file").click();
   await button("Push 2 commits").click();
   await until(() => execFileSync("git", ["log", "-1", "--format=%s", "round-corners"], { cwd: far, env, encoding: "utf8" }).trim() .startsWith("Merge branch 'round-corners'"), "both at the remote");

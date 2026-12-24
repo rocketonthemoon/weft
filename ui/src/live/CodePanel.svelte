@@ -3,11 +3,12 @@
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import type { Change, Git } from "./git.svelte.ts";
+  import { tabRow } from "./tabs.ts";
   import History from "./History.svelte";
   import type { Editor } from "./editor.ts";
 
-  let { height, edge, code, git, note, onwrote, onerror, onnote }: {
-    height: number; edge: Snippet; code: Code; git: Git; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { height, edge, code, git, gone, note, onwrote, onerror, onnote }: {
+    height: number; edge: Snippet; code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
   let past = $state(false); // the versions of the file, instead of its text
 
   let box: HTMLElement;
@@ -118,21 +119,12 @@
 
   const act = (what: Promise<unknown> | void) => { Promise.resolve(what).catch(onerror); };
 
-  function key(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-    if (e.key.toLowerCase() === "s") act(code.save());
-    else if (e.key.toLowerCase() === "w") code.close(code.path);
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section aria-label="Code" style:height="{height}px" onkeydowncapture={key}>
+<section aria-label="Code" style:height="{height}px">
   {@render edge()}
   <div class="tabs">
-    <div class="files">
+    <div class="files" use:tabRow={code.path}>
       {#each code.tabs as f (f.path)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="tab" class:on={f.path === code.path} title={f.path} onauxclick={(e) => e.button === 1 && code.close(f.path)}>
@@ -144,10 +136,10 @@
     <button class="icon" aria-label="Hide the code" title="Hide. Files stay open." onclick={() => (code.shown = false)}><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
   </div>
   {#if t}
-    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={past} title="Earlier versions of this file" onclick={() => (past = !past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
+    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={past} title="Earlier versions of this file" onclick={() => (past = !past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
-        <button class="go" onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
+        <button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div>
     {:else if t.state === "changed"}
       <div class="ask" role="alert"><span>This file changed outside of this tab, and you changed it here too.</span>
         <button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button onclick={() => act(code.load(t.path))}>Take the other one</button></div>
@@ -166,7 +158,7 @@
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 90px; background: var(--bg); border-top: 1px solid var(--line); }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
-  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
+  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
   .tab { display: flex; align-items: center; flex: none; padding: 0 6px 0 0; border-right: 1px solid var(--line); color: var(--ink-3); }
   .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
   .name { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 12px; }
@@ -181,7 +173,8 @@
   .bar { display: flex; align-items: center; gap: 8px; flex: none; height: 24px; padding: 0 12px 0 16px; color: var(--ink-3); }
   .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar button { height: 20px; padding: 0 8px; border-radius: 2px; color: var(--ink); }
-  .bar button:hover { background: rgb(90 93 94 / 31%); }
+  .bar button:disabled { opacity: 0.5; cursor: default; }
+  .bar button:hover:enabled { background: rgb(90 93 94 / 31%); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 5px 12px 5px 16px; background: #1d2b3a; color: var(--ink-hi); }
   .ask span { flex: 1; min-width: 200px; }
   .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }

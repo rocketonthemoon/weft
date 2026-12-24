@@ -165,12 +165,13 @@ export function zoomAt(cam: Camera, factor: number, x: number, y: number): Camer
 }
 
 /** The camera that shows these artboards in a view of this size. */
-export function fit(list: Artboard[], width: number, height: number, margin = 48): Camera {
+export function fit(list: Artboard[], width: number, height: number, margin = Math.min(width, height) < 500 ? 24 : 48): Camera {
   if (!list.length || width <= 0 || height <= 0) return { x: margin, y: margin, z: 0.5 };
+  const top = Math.max(margin, 34); // the name of a page stands above it
   const x0 = Math.min(...list.map((a) => a.x));
   const y0 = Math.min(...list.map((a) => a.y));
   const w = Math.max(...list.map((a) => a.x + WIDTH)) - x0;
   const h = Math.max(...list.map((a) => a.y + HEIGHT)) - y0;
-  const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 2 * margin) / w, (height - 2 * margin) / h)));
-  return { z, x: (width - w * z) / 2 - x0 * z, y: (height - h * z) / 2 - y0 * z };
+  const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 2 * margin) / w, (height - margin - top) / h)));
+  return { z, x: (width - w * z) / 2 - x0 * z, y: (height + top - margin - h * z) / 2 - y0 * z };
 }

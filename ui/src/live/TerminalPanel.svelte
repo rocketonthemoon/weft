@@ -3,10 +3,10 @@
   import type { Running } from "./api.ts";
   import type { Terminals } from "./terminals.ts";
 
-  let { height, edge, processes, terminals, chosen = $bindable(), onrestart, onstop, onnew, onend, onclose }: {
+  let { height, edge, processes, terminals, chosen = $bindable(), onrestart, onstop, onnew, onend, onuse, onclose }: {
     height: number; edge: Snippet;
     processes: Running[]; terminals: Terminals; chosen: string;
-    onrestart: (id: string) => void; onstop: (id: string) => void; onnew?: () => void; onend: (id: string) => void; onclose: () => void;
+    onrestart: (id: string) => void; onstop: (id: string) => void; onnew?: () => void; onend: (id: string) => void; onuse: () => void; onclose: () => void;
   } = $props();
 
   const shown = $derived(processes.find((p) => p.id === chosen) ?? processes[0]);
@@ -32,8 +32,9 @@
     {#if onnew}<button class="icon" aria-label="New terminal" title="New terminal (Ctrl+Shift+`)" onclick={onnew}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     <button class="icon" aria-label="Hide the terminal" title="Hide" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
-  <div class="body">
-    {#if shown}{#key shown.id}<div class="term" use:terminals.show={shown.id}></div>{/key}{/if}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="body" onpointerdown={onuse}>
+    {#if shown}{#key shown.id}<div class="pad"><div class="term" use:terminals.show={shown.id}></div></div>{/key}{/if}
     {#if processes.length > 1}
       <div class="list">
         {#each processes as p (p.id)}
@@ -53,7 +54,8 @@
   .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .body { position: relative; display: flex; flex: 1; min-height: 0; }
-  .term { flex: 1; min-width: 0; padding: 0 8px 8px 20px; user-select: text; }
+  .pad { flex: 1; min-width: 0; padding: 0 8px 8px 20px; }
+  .term { height: 100%; user-select: text; }
   .list { width: min(240px, 35%); flex: none; border-left: 1px solid var(--line); overflow: auto; }
   .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; }
   .row:hover { background: var(--hover); }

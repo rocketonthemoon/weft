@@ -320,8 +320,8 @@ test("the folder of the project goes away and comes back", async (t) => {
   }
   await win.getByText(/The folder of harbor is gone/).waitFor();
   await shoot("folder-gone");
-  await button("Save").click();
-  await says(/The folder of this project is gone, so nothing was changed/);
+  assert.ok(await button("Save").isDisabled());
+  await save();
   assert.equal(existsSync(project), false);
   await editorSays("while it was away");
   renameSync(`${project}-away`, project);

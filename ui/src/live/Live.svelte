@@ -7,8 +7,9 @@
   import AgentSettings from "./AgentSettings.svelte";
   import { Code } from "./code.svelte.ts";
   import CodePanel from "./CodePanel.svelte";
-  import CutOff from "./CutOff.svelte";
-  import type { Cut } from "./history.ts";
+  import Bars, { type Bar } from "./Bars.svelte";
+  import Toast from "./Toast.svelte";
+  import { cutOff, type Cut } from "./history.ts";
   import { Drafts } from "./drafts.svelte.ts";
   import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
@@ -47,6 +48,7 @@
   let processes = $state.raw<core.Running[]>([]);
   let chosen = $state("");
   let panel = $state(true);
+  let untouched = true; // nobody used the terminal since weft showed it
   let busy = $state(false);
   let proposed = $state.raw<core.Process[] | null>(null); // by an agent; the person still has to approve it
   let editing = $state(false); // the person changes what runs
@@ -149,8 +151,8 @@
       }
       const view = i.view!;
       return { text: offer(m.by, view === "changes" ? "its changes" : view, () => {
-        if (view === "terminal") panel = processes.length > 0;
-        else if (view === "changes") { openSide("agent"); if (agents.open !== m.thread) agents.read(m.thread).catch(fail); reviewing = true; }
+        if (view === "terminal") useTerminal(processes.length > 0);
+        else if (view === "changes") { openSide("agent"); if (agents.open !== m.thread) agents.read(m.thread).catch(fail); openReview(); }
         else openLeft(view === "pages" ? "canvas" : view as Left);
       }) };
     },
@@ -179,6 +181,9 @@
   let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
   let agentPanel: AgentPanel | undefined = $state();
   let notice = $state("");
+  let toast = $state.raw({ text: "" }); // a new one each time, so that its time starts again
+  /** Says something. What only confirms goes by itself; the rest waits for the person. */
+  const say = (text: string, brief = false) => { if (brief) toast = { text }; else notice = text; };
   let marking = $state(false); // the next drag marks an area
   let altHeld = $state(false);
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
@@ -213,6 +218,7 @@
     if (id === project?.id) drafts.begin(folder);
   }
 
+  let committing = $state(0); // grows when the person goes on to commit
   let picking = $state(false); // a branch
   let asking = $state(false); // for a pull request
   let shownDiff = $state<Shown | null>(null);
@@ -228,8 +234,9 @@
   $effect(() => {
     if (project && (approved || left === "git")) untrack(() => git.look().catch(left === "git" ? fail : () => {}));
   });
+  let notesHigh = $state(0);
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
-  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, editor: 0, leftShut: false, rightShut: false });
+  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, editor: 0, leftShut: false, rightShut: false, rightSet: false });
   let laid = $state(0); // counts the times that a size was settled
   let wide = $state(innerWidth);
   let high = $state(innerHeight);
@@ -239,17 +246,19 @@
   const least = { left: 170, right: 240, bottom: 90, editor: 120 };
   const between = (n: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), n));
   const leftShown = $derived(!sizes.leftShut);
-  const agentShown = $derived(!sizes.rightShut && !home);
+  // In a narrow window the pages come first, until the person wants the agent there.
+  const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide >= 1100) && !home);
   const editorShown = $derived(reviewing || !!shownDiff || code.shown);
   const terminalShown = $derived(panel && processes.length > 0);
   const most = $derived.by(() => {
     const across = wide - 48 - 300;
-    const down = high - 92 - 120;
+    const down = high - 92 - notesHigh - 120;
     const left = across - (agentShown ? least.right : 0);
-    const bottom = down - (editorShown ? least.editor : 0);
+    // The terminal gives way first.
+    const bottom = down - (editorShown ? between(sizes.editor || usual.editor, least.editor, down - least.bottom) : 0);
     return { left, bottom,
       right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0),
-      editor: down - (terminalShown ? between(sizes.bottom || usual.bottom, least.bottom, bottom) : 0) };
+      editor: down - (terminalShown ? least.bottom : 0) };
   });
   type Pane = keyof typeof least;
   const size = (p: Pane) => between(sizes[p] || usual[p], least[p], most[p]);
@@ -258,16 +267,26 @@
     core.setLayout($state.snapshot(sizes)).catch(fail);
   }
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
-    if (p === "bottom") return void (panel = shown);
-    if (sizes[`${p}Shut`] === !shown) return;
+    if (p === "bottom") return useTerminal(shown);
+    if (p === "right" ? agentShown === shown : sizes.leftShut === !shown) return;
     sizes[`${p}Shut`] = !shown;
+    if (p === "right") sizes.rightSet = true;
     keepLayout();
+  }
+  function useTerminal(shown: boolean) {
+    panel = shown;
+    untouched = false;
+  }
+  /** The app runs and its page is there: what the terminal said on the way matters less than the page. */
+  function started() {
+    if (untouched && !processes.some((p) => !p.own && failed(p)) && (wide < 1100 || editorShown)) panel = false;
+    untouched = false;
   }
   /** Opens a terminal with the person's own shell. */
   async function newTerminal() {
     if (!project || busy) return;
     if (!(await act(core.openShell(project.id)))) return;
-    panel = true;
+    useTerminal(true);
     await tick();
     terminals.focus(chosen);
   }
@@ -322,7 +341,7 @@
     try {
       await core.call("POST", `/live/history/settle?project=${project!.id}`, { id: c.id, finish });
       cuts = cuts.filter((x) => x !== c);
-      notice = finish ? "The change is finished." : "The change is taken back.";
+      say(finish ? "The change is finished." : "The change is taken back.", true);
       wrote();
     } catch (e) {
       fail(e);
@@ -354,8 +373,12 @@
     await tick();
     agentPanel?.focus();
   }
+  function openReview() {
+    makeRoom();
+    reviewing = true;
+  }
   function makeRoom() {
-    if (!code.shown && !shownDiff && processes.every((x) => x.status === "running" && !x.own && !x.id.startsWith("x"))) panel = false;
+    if (!code.shown && !shownDiff && !reviewing && processes.every((x) => x.status === "running" && !x.own && !x.id.startsWith("x"))) panel = false;
   }
   function openChanged(path: string, line = 0) {
     const p = git.inside(path);
@@ -489,6 +512,8 @@
       if (what === "open") chooseFolder().catch(fail);
       else if (what === "home") goHome().catch(fail);
       else if (what === "ending") drafts.now();
+      else if (what === "save" || what === "save-all") save(what === "save-all");
+      else if (what === "close-file") closeFile();
       else if (what === "woke") {
         code.check().catch(() => {});
         git.look().catch(() => {});
@@ -504,9 +529,26 @@
     core.getState().then(take, fail);
   });
 
+  let waits: string[] = []; // files that have to be saved before the thing that failed
   function fail(e: unknown) {
+    waits = (e as { unsaved?: string[] })?.unsaved ?? [];
     problem = e instanceof Error ? e.message : String(e);
   }
+
+  $effect(() => {
+    const dirty = code.dirty.map((t) => t.path);
+    untrack(() => {
+      if (!waits.length || waits.some((p) => dirty.includes(p))) return;
+      waits = [];
+      problem = "";
+    });
+  });
+
+  function save(all = false) {
+    if (room.gone) return; // the bar says it
+    for (const t of all ? [...code.dirty] : code.tab ? [code.tab] : []) code.save(t.path).catch(fail);
+  }
+  const closeFile = () => { if (code.shown && code.path) code.close(code.path); };
 
   /** Shows what the core says. */
   /** The connection to the core is there again. If that is a new one, it gets the project; the window kept the rest. */
@@ -541,6 +583,7 @@
     project = s.project;
     if (other) {
       wish = null;
+      untouched = true;
       chosen = "";
       proposed = null;
       reviewing = false;
@@ -594,8 +637,8 @@
 
   // Until the person moves the canvas, it fits the room that the panels leave.
   $effect(() => {
-    void [code.shown, !!shownDiff, reviewing, panel, agentShown, laid];
-    if (untrack(() => canvas.artboards.length)) untrack(overview);
+    void [viewWide, viewHigh, laid];
+    if (untrack(() => canvas.artboards.length && !taking)) untrack(overview);
   });
 
   // Who aims at a place needs a canvas that holds still, also when a page arrives late.
@@ -690,6 +733,26 @@
   });
 
   let health = $state("fine"); // of the app's pages
+
+  /** What the person should know, the most serious first. What just went wrong is an answer to the person, so it is near the top. */
+  const bars = $derived.by(() => {
+    const list: Bar[] = [];
+    const live = canvas.artboards.length > 0;
+    if (room.gone && project) list.push({ key: "gone", kind: "bad", icon: "warning",
+      text: room.gone === "gone" ? `The folder of ${project.name} is gone. Was it moved, or its drive unplugged? weft writes nothing and keeps what you did not save, until it is back.` : `Another folder is in the place of ${project.name} now, so weft writes nothing into it. What you did not save is kept.`,
+      acts: [...(room.gone === "other" ? [{ name: "Open it again", go: () => openProject(project!.folder) }] : []), { name: "Open another folder", go: chooseFolder }] });
+    if (problem) list.push({ key: "problem", kind: "bad", text: problem, shut: () => (problem = "") });
+    if (drafts.problem && code.dirty.length) list.push({ key: "drafts", kind: "bad", text: drafts.problem });
+    for (const c of cuts) list.push({ key: `cut ${c.id}`, kind: "warn", ...cutOff(c), acts: [{ name: "Take it back", go: () => settle(c, false) }, { name: "Finish it", go: () => settle(c, true), first: true }] });
+    if (room.low) list.push({ key: "low", kind: room.none ? "bad" : "warn", icon: "warning", text: `Only ${room.free} is free on this disk. ${room.none ? "Agents can't start, because weft could not undo what they change." : "Make some room, so that weft can go on keeping earlier versions."}` });
+    if (health !== "fine" && live) list.push({ key: "health", kind: "bad", icon: "warning", text: health === "gone" ? "The app's pages broke and are gone." : "The app's pages don't answer. Something in them may never end.", acts: [{ name: "Load them again", go: () => pagesAgain().catch(fail) }] });
+    const bad = approved && live && own.find(failed);
+    if (bad) list.push({ key: "bad", kind: "bad", text: `${bad.name} stopped with an error. The pages show what they had.`, acts: [{ name: "Start again", go: () => act(core.restart(bad.id)) }, { name: "Let the agent fix it", go: () => askToRun(bad) }] });
+    if (wish) list.push({ key: "wish", kind: "calm", icon: "hubot", text: `${wish.by} wants to show you ${wish.what}.`, acts: [{ name: "Show", go: () => { wish!.go(); wish = null; } }], shut: () => (wish = null) });
+    if (notice) list.push({ key: "notice", kind: "calm", text: notice, shut: () => (notice = "") });
+    if (!bad && approved && live && own.length && own.every((p) => p.status === "ended")) list.push({ key: "stopped", kind: "calm", icon: "debug-stop", text: `${project?.name} is stopped, so its pages don't answer.`, acts: [{ name: "Start", go: () => act(core.restart()) }] });
+    return list;
+  });
   async function pagesAgain() {
     canvas.frames = []; // first, so that nothing is loaded into a process that ends
     await tick();
@@ -705,6 +768,7 @@
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
     if (m.kind === "moved") {
+      started();
       loads[m.name] = (loads[m.name] ?? 0) + 1;
       const to = model.moved(canvas, m.name, m.address, m.title, m.used);
       if (to) {
@@ -1039,6 +1103,16 @@
     view.addEventListener("lostpointercapture", stop, { once: true });
   }
 
+  /** Save and close, wherever the focus is. In a terminal the keys belong to what runs there. */
+  function fileKeys(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement).closest(".term, dialog")) return;
+    const k = e.key.toLowerCase();
+    if (k === "s") save(e.shiftKey);
+    else if (k === "w" && !e.shiftKey) closeFile();
+    else return;
+    e.preventDefault(); // so that the menu does not do it once more
+    e.stopPropagation();
+  }
   function key(e: KeyboardEvent) {
     if ((e.target as HTMLElement).closest("input, textarea, select, .term, .monaco-editor")) return;
     if (e.key === "Escape") {
@@ -1067,7 +1141,7 @@
   };
 </script>
 
-<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
+<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 {#snippet where()}
   <form onsubmit={openAddress}>
@@ -1102,19 +1176,19 @@
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onwrote={wrote} onerror={fail} />{/key}
     {:else if left === "search" && project}
-      {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
+      {#key project.id}<SearchView {search} focus={searches} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
       {#key project.id}<Images project={project.id} fresh={[saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
-        onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={(s) => (notice = s)} />{/key}
+        onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "comments" && project}
       <CommentsView {comments} ready={!!canvas.artboards.length} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "run" && project}
-      <RunView processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; panel = true; }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
+      <RunView processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
     {:else if left === "settings"}
       <SettingsView id={project?.id ?? 0} {agents} project={project?.name ?? ""} version={core.shell?.version ?? ""} {newer} {prefs} onprefs={(p) => core.setPrefs(p).then((r) => (prefs = r), fail)} onagents={() => (settings = true)} onrun={() => openLeft("run")} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
-        onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
+        onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => (settings = true)} onerror={fail} onnote={say} />{/key}
     {:else}
     {#if home}
     <h2>{names[left]}</h2>
@@ -1161,28 +1235,12 @@
       <button class="icon" aria-label="Comment" title="Comment (Ctrl+Shift+M)" aria-pressed={comments.placing} disabled={!canvas.artboards.length || !project} onclick={startComment}><i aria-hidden="true" class="codicon codicon-comment"></i></button>
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
-    {#if problem}
-      <p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{problem}<button class="icon" aria-label="Dismiss" onclick={() => (problem = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>
-    {/if}
-
-    {#if approved && canvas.artboards.length && own.length}
-      {@const bad = own.find(failed)}
-      {#if bad}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{bad.name} stopped with an error. The pages show what they had.</span><button class="link" disabled={busy} onclick={() => act(core.restart(bad.id))}>Start again</button><button class="link" onclick={() => askToRun(bad)}>Let the agent fix it</button></p>
-      {:else if own.every((p) => p.status === "ended")}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-debug-stop"></i><span>{project?.name} is stopped, so its pages don't answer.</span><button class="link" disabled={busy} onclick={() => act(core.restart())}>Start</button></p>{/if}
-    {/if}
-    {#if room.gone && project}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{room.gone === "gone" ? `The folder of ${project.name} is gone. Was it moved, or its drive unplugged? weft writes nothing and keeps what you did not save, until it is back.` : `Another folder is in the place of ${project.name} now, so weft writes nothing into it. What you did not save is kept.`}</span>
-      {#if room.gone === "other"}<button class="link" disabled={busy} onclick={() => openProject(project!.folder)}>Open it again</button>{/if}<button class="link" disabled={busy} onclick={chooseFolder}>Open another folder</button></p>{/if}
-    {#if room.low}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>Only {room.free} is free on this disk. {room.none ? "Agents can't start, because weft could not undo what they change." : "Make some room, so that weft can go on keeping earlier versions."}</span></p>{/if}
-    {#if health !== "fine" && canvas.artboards.length}<p class="problem wraps" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{health === "gone" ? "The app's pages broke and are gone." : "The app's pages don't answer. Something in them may never end."}</span><button class="link" onclick={() => pagesAgain().catch(fail)}>Load them again</button></p>{/if}
-    {#if drafts.problem && code.dirty.length}<p class="problem" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i>{drafts.problem}</p>{/if}
-    {#each cuts as c (c.id)}<CutOff cut={c} onsettle={(finish) => settle(c, finish)} />{/each}
-    {#if wish}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-hubot"></i><span>{wish.by} wants to show you {wish.what}.</span><button class="link" onclick={() => { wish!.go(); wish = null; }}>Show</button><button class="icon" aria-label="Dismiss" onclick={() => (wish = null)}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
-    {#if notice}<p class="problem calm" role="status"><i aria-hidden="true" class="codicon codicon-info"></i>{notice}<button class="icon" aria-label="Dismiss" onclick={() => (notice = "")}><i aria-hidden="true" class="codicon codicon-close"></i></button></p>{/if}
+    <div class="notes" bind:clientHeight={notesHigh}><Bars {bars} {busy} /></div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
-        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { panel = true; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
+        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty">
           {#if own.some((p) => p.status === "ended" && (p.code > 0 || p.problem))}
@@ -1209,9 +1267,11 @@
         {#each canvas.artboards as a (a.id)}
           <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:max-width="{model.WIDTH * cam.z}px">
             <button class="name" title={a.title || a.path} onclick={() => show(a)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{a.path}</span>{#if elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
-            <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
-            <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
-            <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => model.removeArtboard(canvas, a.id)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+            <div class="acts">
+              <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
+              <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
+              <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => model.removeArtboard(canvas, a.id)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+            </div>
           </div>
         {/each}
         {#each canvas.frames as f (f.name)}
@@ -1260,16 +1320,16 @@
       {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); placeComment(e).catch(fail); }}></div><p class="hint">Click on the place that the comment is about. Esc to stop.</p>{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
-      {#if exporting && !settings && project}<div class="over sheet" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
-        <ExportForm project={project.name} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} onclose={() => (exporting = null)} onerror={fail} /></div>{/if}
-      {#if asking && !settings}<div class="over sheet" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} /></div>{/if}
+      {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
+    {#if exporting && !settings && project}<ExportForm project={project.name} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
+    {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} />{/if}
     {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the changes", () => (shownDiff = null))}{/snippet}</DiffPanel>
-    {:else if code.shown && !reviewing}<CodePanel {code} {git} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={(s) => (notice = s)} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
-    {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={(s) => (notice = s)} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
+    {:else if code.shown && !reviewing}<CodePanel {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
+    {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
     {#if processes.length && panel}
-      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onclose={() => (panel = false)} height={size("bottom")}>
-        {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => (panel = !shut)} ondone={keepLayout} />{/snippet}
+      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => (untouched = false)} onclose={() => useTerminal(false)} height={size("bottom")}>
+        {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => useTerminal(!shut)} ondone={keepLayout} />{/snippet}
       </TerminalPanel>
     {/if}
   </main>
@@ -1283,7 +1343,7 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} bind:draft bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => (marking = !marking)} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => (proposed = list)} onreview={() => (reviewing = true)} onsettings={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />
+            onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => (settings = true)} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} onask={askForChange} onopen={openFile} onerror={fail} /></div>{/if}
@@ -1291,9 +1351,9 @@
   {/if}
 
   <div class="edge" style:left="{46 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => (sizes.leftShut = shut)} ondone={keepLayout} /></div>
-  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 2 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => (sizes.rightShut = shut)} ondone={keepLayout} /></div>{/if}
+  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 2 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
-  {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => openLeft("git")} onerror={fail} onnote={(s) => (notice = s)} />{/if}
+  {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
     {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</button>
       {#if git.count}<button class="toggle" onclick={() => openLeft("git")}><i aria-hidden="true" class="codicon codicon-edit"></i>{git.count === 1 ? "1 file" : `${git.count} files`} changed</button>
@@ -1352,10 +1412,8 @@
   output { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
-  .problem { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 12px; flex: none; background: #3a1d1d; color: var(--ink-hi); user-select: text; }
-  .problem > i { color: var(--red); }
-  .problem .icon { margin-left: auto; }
-  .view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
+  .notes { flex: none; }
+  .view { position: relative; flex: 1; min-height: 120px; overflow: hidden; background: var(--bg); }
   .view.closeUp { position: fixed; inset: 0; z-index: 50; }
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
   .view.grab { cursor: grab; }
@@ -1371,8 +1429,6 @@
   .tag i { font-size: 12px !important; }
   .tag.fixed { pointer-events: none; }
   .over { position: absolute; inset: 0; z-index: 4; cursor: auto; }
-  .calm { background: #1d2b3a; }
-  .calm > i { color: #4daafc; }
   .two { display: flex; gap: 8px; margin-top: 16px; }
   .second { height: 24px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
   .second:hover { background: var(--line-2); }
@@ -1385,11 +1441,7 @@
   .icon:disabled { opacity: 0.4; cursor: default; }
   .plain { margin-top: 8px; color: #4daafc; }
   .plain:hover { text-decoration: underline; }
-  .problem.wraps { flex-wrap: wrap; }
-  .wraps span { flex: 1 1 200px; }
   .go.gone { display: none; }
-  .problem .link { flex: none; color: #4daafc; }
-  .problem .link:hover { text-decoration: underline; }
   nav .space { flex: 1; }
   .badge.bad { background: #c72e0f; }
   .row.more { color: var(--ink-3); }
@@ -1399,8 +1451,6 @@
   .toggle.first + .toggle { margin: 0 8px 0 0; }
   .toggle.blue { background: var(--blue); color: #fff; }
   .toggle.blue:hover { background: var(--blue-hover); }
-  .over.sheet { position: fixed; z-index: 55; padding: 64px 24px; overflow: auto; background: rgb(0 0 0 / 55%); }
-  .over.away { visibility: hidden; }
   .toggle:hover { background: rgb(255 255 255 / 12%); }
   .hands { position: absolute; }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -1408,12 +1458,13 @@
   iframe { position: absolute; border: 0; background: #fff; }
   iframe.on { outline: calc(1px * var(--u)) solid var(--blue); }
   /* Drawn at the size of the interface at every zoom. */
-  .tab { position: absolute; display: flex; align-items: center; height: 26px; margin-top: -26px; padding: 0 2px 0 8px; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; color: var(--ink-3); transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab { position: absolute; display: flex; align-items: center; height: 26px; margin-top: -26px; padding: 0 8px; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; color: var(--ink-3); transform: scale(var(--u)); transform-origin: 0 100%; }
   .tab.on { color: var(--ink-hi); }
-  .name { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 6px; }
+  .name { display: flex; align-items: center; gap: 6px; min-width: 0; }
   em { font-style: normal; color: #e2c08d; white-space: nowrap; }
-  .tab .icon { opacity: 0; }
-  .tab:hover .icon, .tab:focus-within .icon { opacity: 1; }
+  /* Over the name, which needs the room more. */
+  .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 2px; background: var(--panel); opacity: 0; }
+  .tab:hover .acts, .tab:focus-within .acts { opacity: 1; }
   footer { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; }
   footer span { display: inline-flex; align-items: center; gap: 4px; }
   footer i { font-size: 14px !important; }
