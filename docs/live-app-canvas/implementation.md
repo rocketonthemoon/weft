@@ -559,7 +559,7 @@ What was tried first, and what came of it:
   the agent together with the others that wait.
 - **Words of an element** are changed in the Design panel when they stand in the code. Words that come from data or code
   can't: then there is a way to the agent and to Search.
-- **Reject All** says how many files went back, with Undo, until something else happens in that thread.
+- **Reject all** says how many files went back, with Undo, until something else happens in that thread.
 - If a file changed since, weft writes nothing and points to its History.
 
 ## What shows that an agent works on a page

@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
+  import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
 
-  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onpowers, onnone, onsent, onanswer, onerror }: {
-    agents: Agents; draft: Request; pages: string[]; marking: boolean;
+  let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[]; marking: boolean; design: boolean; // a design is on the canvas, not the app
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
@@ -182,17 +183,17 @@
       {/each}
     </div>
   {/if}
-  {#each draft.images as p, i (i)}
-    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
-  {/each}
+  {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
+    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
+  {/each}</div>{/if}
   {#if draft.images.length && t && !t.images && t.status !== "starting"}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if draft.about || draft.files.length}
     <div class="chips">
       {#if draft.about}
-        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i>{draft.about.page}<button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
-        {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(draft.about.source)}</span>{/if}
+        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{draft.about.page}</span><button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(draft.about.source)}</span></span>{/if}
       {/if}
-      {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-file"></i>{short(f)}<button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
+      {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
     </div>
   {/if}
   <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
@@ -203,7 +204,8 @@
   {/if}
   <div class="foot">
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-    <button class="icon" class:on={marking} aria-pressed={marking} aria-label="Mark an area" title="Mark an area of a page ({/Mac/.test(navigator.platform) ? '⇧⌘A, or hold Option' : 'Ctrl+Shift+A, or hold Alt'})" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
+    {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
+    {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Mark an area" title={pages.length ? `Mark an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Mark an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>{/if}
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
@@ -261,15 +263,19 @@
   .round:hover:enabled { background: #ddd; }
   .round:disabled { background: var(--field); }
   .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
-  .picture { position: relative; }
+  .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
+  .picture { position: relative; max-width: 100%; min-width: 32px; }
+  .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
   .picture img { display: block; max-width: 100%; max-height: 120px; border-radius: 2px; background: #fff; }
-  .picture .icon { position: absolute; top: 4px; left: 4px; background: #1f1f1f; }
+  .picture .icon { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; background: #1f1f1f; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 6px; border-radius: 3px; background: #3c3c3c; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 6px; border-radius: 3px; background: #3c3c3c; }
   .chip.page { background: #0b3350; color: #9cd4ff; }
   .chip.page i { color: inherit; }
   .chip i { font-size: 14px; color: var(--ink-3); }
-  .chip button { display: grid; }
+  .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 3px; }
+  .chip button:hover { background: rgb(90 93 94 / 50%); }
   .warn { margin: 0; color: #e2c08d; font-size: 12px; }
   .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 5; max-height: 264px; overflow: auto; padding: 4px 0; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
   .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; cursor: pointer; }

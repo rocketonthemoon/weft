@@ -321,23 +321,38 @@
     }
   }
   /** What the message says of the chosen part of a design. */
-  function partOf() {
-    const e = draw.one;
-    const board = (e ?? draw.chosen[0])?.closest<HTMLElement>("[data-board]");
-    const what = draw.chosen.filter((x) => x !== board).map((x) => `“${draw.label(x)}” (<${x.localName}>)`).join(", ");
+  function partOf(whole = false) {
+    const board = draw.chosen[0]?.closest<HTMLElement>("[data-board]");
+    const what = whole ? "" : draw.chosen.filter((x) => x !== board).map((x) => `“${draw.label(x)}” (<${x.localName}>)`).join(", ");
     return `${what ? `${what} on ` : ""}the artboard “${board?.dataset.board ?? ""}” of the design ${draw.path}`;
   }
+  let askedPart = { text: "", data: "" }; // what the last question about a design put into the message
   async function askOfDesign(text: string, whole = false) {
     if (code.dirty.some((t) => t.path === draw.path)) await code.save(draw.path); // the agent reads the file
     const chosen = draw.chosen;
     const list = whole ? [chosen[0].closest<HTMLElement>("[data-board]")!] : chosen;
     const data = await designPicture(list);
+    draw.choose(chosen);
+    // Nothing was written about the part that was asked about before, so the new one takes its place.
+    if (/: $/.test(askedPart.text) && draft.text.trimEnd().endsWith(askedPart.text.trimEnd())) {
+      draft.text = draft.text.trimEnd().slice(0, -askedPart.text.trimEnd().length);
+      draft.images = draft.images.filter((p) => p.data !== askedPart.data);
+    }
+    askedPart = { text, data: data ?? "" };
     if (data) draft.images.push({ data, mime: "image/png" });
     if (!draft.files.includes(draw.path)) draft.files.push(draw.path);
     draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${text}`;
     openSide("agent");
     await tick();
     agentPanel?.focus();
+  }
+  const askOfPart = () => askOfDesign(`In ${partOf()}: `).catch(fail);
+  /** Shows the agent something: what is chosen in the design, or an area of a page. */
+  function point() {
+    openSide("agent");
+    if (!draw.path) setWay("area");
+    else if (draw.chosen.length) askOfPart();
+    else say("Choose something in the design first. Then it goes into your message, with a picture.", true);
   }
   /** A picture of a part of the design, as it is on the canvas. */
   async function designPicture(list: HTMLElement[]) {
@@ -598,7 +613,9 @@
     const key = `${f.path} ${f.line} ${e.tool!.status}`;
     if (thread === followed.thread && e.id === followed.id && key === followed.key) return;
     followed = { thread, id: e.id, key };
-    if (inProject(f.path)) code.check().catch(() => {}).then(() => openFile(f.path, f.line));
+    const p = inProject(f.path);
+    // A design shows on the canvas, not as code, and the agent's pane stays beside it.
+    if (p) code.check().catch(() => {}).then(() => (isDesign(p) ? draw.open(p).then(() => { settings = false; }, fail) : openFile(f.path, f.line)));
   });
   // Closing the project ends what runs in it. Where that is more than its app, the person is asked.
   let leaving = $state.raw<((go: boolean) => void) | null>(null);
@@ -696,7 +713,7 @@
     });
     core.shell?.onSearch(openSearch);
     core.shell?.onExport(() => { openExport().catch(fail); });
-    core.shell?.onMark(() => { openSide("agent"); setWay("area"); });
+    core.shell?.onMark(point);
     core.shell?.onMenu((what) => {
       if (what === "open") chooseFolder().catch(fail);
       else if (what === "goto") goTo();
@@ -1838,11 +1855,11 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} onmark={() => setWay("area")} onpage={pageToo} onclearmark={() => (mark = null)}
+          <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
             onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => (settings = true)} onpowers={() => { left = "settings"; showPane("left", true); }} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => (settings = true)}>Agent settings</button></div>{/if}
       </div>
-      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={() => askOfDesign(`In ${partOf()}: `).catch(fail)} onbuild={() => askOfDesign(`Build ${partOf()} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
+      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
       {:else if side === "design"}<div class="part"><DesignPanel {design} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.thread?.files, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
         onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
     </div>

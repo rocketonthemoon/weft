@@ -3,6 +3,7 @@
   import { getContext } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
   import { isQuiet } from "./steps.ts";
+  import { isDesign } from "./draw.svelte.ts";
   import DiffLines from "./DiffLines.svelte";
 
   let { tool, onanswer }: { tool: Tool; onanswer: (choice: string) => void } = $props();
@@ -45,7 +46,8 @@
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">-{d.minus}</span>{/if}
           <i aria-hidden="true" class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'}"></i>
         </button>
-        {#if open[`d${i}`] || tool.choices}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={h} />{/each}</div>{/if}
+        <!-- The lines of a design are long, so here are only those that change. -->
+        {#if open[`d${i}`] || tool.choices}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div>{/if}
       </div>
     {:else}
       <div class="card" class:plain={!tool.choices}>
@@ -63,7 +65,7 @@
           <button class:first={c.kind === "allow_once"} title={c.kind === "allow_always" && tool.always ? `Never asks again in this project for: ${tool.always}` : c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}</button>
         {/each}
       </div>
-      {#if tool.always}<p>“Always allow” covers only <code>{tool.always}</code></p>{/if}
+      {#if tool.always}<p>“Always allow” covers only {#if tool.always === title}this exact command{:else}<code>{tool.always}</code>{/if}, in this project</p>{/if}
     {/if}
   </div>
 {/if}

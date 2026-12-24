@@ -3,6 +3,7 @@
   // What is different: in the files now, or in one commit.
   import { untrack } from "svelte";
   import DiffLines from "./DiffLines.svelte";
+  import { isDesign } from "./draw.svelte.ts";
   import { ago, letter, meaning, type Change, type File, type Git, type Shown } from "./git.svelte.ts";
 
   let { height, edge, git, shown = $bindable(), onopen, onclose, onerror }: {
@@ -56,7 +57,7 @@
       {:else if diff && !diff.hunks.length}<p>{here.f.kind === "renamed" ? "Only the name changed." : "The text is the same."}</p>{/if}
       {#each diff?.hunks ?? [] as h, i (i)}
         {#if i}<div class="gap"></div>{/if}
-        <DiffLines hunk={h} numbers />
+        <DiffLines hunk={h} numbers wrap={isDesign(here.f.path)} />
       {/each}
       {#if diff?.cut}<p>The rest is too long to show here.</p>{/if}
     </div>

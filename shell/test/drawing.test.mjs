@@ -228,6 +228,12 @@ test("the question to the agent has the design, the part and its picture", async
   await until(async () => /In “Headline” \(<div>\) on the artboard “Artboard 1” of the design design\.weft/.test(await win.locator(".right textarea").inputValue()), "the message names it");
   await win.getByAltText("Goes with your message").waitFor();
   await shoot("ask");
+  // Another part takes the place of the first one, as nothing was said about that yet.
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Phone" }).click();
+  await button("Ask about what is chosen in the design").click();
+  await until(async () => /^In the artboard “Phone” of the design design\.weft: $/.test(await win.locator(".right textarea").inputValue()), "only the new part is named");
+  assert.equal(await win.getByAltText("Goes with your message").count(), 1);
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
 });
 
 test("Build it in the app gives the agent the whole artboard and says what to do with it", async () => {
@@ -235,7 +241,7 @@ test("Build it in the app gives the agent the whole artboard and says what to do
   await win.locator(".right textarea").fill("");
   await win.getByRole("tab", { name: "Design" }).click();
   await button("Build it in the app").click();
-  await until(async () => /^Build .*“Artboard 1” of the design design\.weft as a page of this app/.test(await win.locator(".right textarea").inputValue()), "the message says what to build");
+  await until(async () => /^Build the artboard “Artboard 1” of the design design\.weft as a page of this app/.test(await win.locator(".right textarea").inputValue()), "the message says what to build");
   await win.getByAltText("Goes with your message").waitFor();
   const { w, h } = await win.getByAltText("Goes with your message").evaluate((i) => ({ w: i.naturalWidth, h: i.naturalHeight }));
   assert.ok(Math.abs(w / h - 1440 / 900) < 0.1, `the picture is of the artboard: ${w} x ${h}`);

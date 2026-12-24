@@ -8,8 +8,8 @@
   import Says from "./Says.svelte";
   import ToolCard from "./ToolCard.svelte";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, onmark, onpage, onclearmark, onplan, onreview, onsettings, onpowers, onerror, onnote }: {
-    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean;
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onplan, onreview, onsettings, onpowers, onerror, onnote }: {
+    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
     onreview: () => void; onsettings: () => void; onpowers: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
@@ -82,12 +82,13 @@
     again = null;
   });
 
-  const alone = (left: string[]) => (left.length ? `Left alone, because ${left.length === 1 ? "it was" : "they were"} changed since: ${left.join(", ")}. Review the changes to decide.` : "");
-  const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left)); }).catch(onerror);
+  const alone = (left: string[]) => (left.length ? `${left.join(", ")} changed after the agent was done, so weft left ${left.length === 1 ? "it" : "them"} alone. Review the changes one by one.` : "");
+  const look: Bar["acts"] = [{ name: "Review", go: () => onreview() }];
+  const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left), false, look); }).catch(onerror);
 
   async function rejectAll() {
     const { n, left, again } = await agents.rejectAll();
-    if (!n) return onnote(alone(left));
+    if (!n) return onnote(alone(left), false, look);
     onnote(`Took back the changes to ${n} ${n === 1 ? "file" : "files"}. ${alone(left)}`.trim(), false, [{ name: "Undo", go: () => again().then(() => onnote("The changes are back, and wait for your review.", true), onerror) }]);
   }
 
@@ -128,6 +129,8 @@
     await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: [] }).catch(onerror);
   }
 
+  /** What the person asked last, for an agent that broke off. */
+  const last = $derived(agents.entries.findLast((e) => e.type === "user" && !e.from));
   /** A request that weft wrote for the person: its first line, and what is only for the agent. */
   const parts = (text: string) => { const at = text.indexOf("\n\n---\n"); return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + 6)]; };
 
@@ -146,8 +149,8 @@
 {#snippet entry(e: Entry)}
         {#if e.type === "user"}
           <div class="request">
-            {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="Part of a page" />{/each}
-            {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i>{e.about.page}</span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(e.about.source)}</span>{/if}</div>{/if}
+            {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
+            {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
             {#if again?.id === e.id}
               <!-- svelte-ignore a11y_autofocus -->
               <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
@@ -230,7 +233,8 @@
       {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
       {:else if t?.stopping}<p class="note busy">Stopping</p>
       {:else if t?.status === "working"}<p class="note busy">Working</p>
-      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span><span>Send your request again, or look at its settings.</span></div>
+      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span>
+          <div class="chips">{#if last}<button class="choose" onclick={() => { again = { id: last.id, text: last.text ?? "" }; sendAgain(last); }}>Send again</button>{/if}<button class="choose" onclick={onsettings}>Agent settings</button></div></div>
       {:else if t?.status === "signin"}
         <div class="trouble calls"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{signIn(w.name)}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
@@ -241,7 +245,7 @@
         <div class="trouble"><strong>Which agent should work on this?</strong>
           <div class="chips">{#each agents.list as a (a.id)}<button class="choose" onclick={() => choose(a.id)}>{a.name}</button>{/each}</div>
           <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
-      {:else if !agents.entries.length}<p class="note">Say what you want changed. To show it, mark an area of a page.</p>{/if}
+      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask about it." : pages.length ? "Say what you want changed. To show it, mark an area of a page." : "Say what you want changed or made."}</p>{/if}
     </div>
 
     {#if call}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>
@@ -257,26 +261,26 @@
     {/each}
     {#if t?.files.length}
       <div class="edits">
-        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span>{t.files.length} {t.files.length === 1 ? "file" : "files"}</span><span class="space"></span><span class="plus">+{plus}</span><span class="minus">-{minus}</span></button>
-        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}<span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></li>{/each}</ul>{/if}
+        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span class="which">{t.files.length === 1 ? short(t.files[0].path) : `${t.files.length} files`}</span><span class="space"></span>{#if plus}<span class="plus">+{plus}</span>{/if}{#if minus}<span class="minus">-{minus}</span>{/if}</button>
+        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">-{f.minus}</span>{/if}</li>{/each}</ul>{/if}
         <div class="tools">
-          <button aria-label="Review Changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
-          <button disabled={agents.busy} onclick={() => rejectAll().catch(onerror)}>Reject All</button>
-          <button class="go" disabled={agents.busy} onclick={() => act("keep", { path: "" })}>Keep All</button>
+          <button aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
+          <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Take back everything it changed"} onclick={() => rejectAll().catch(onerror)}>Reject all</button>
+          <button class="go" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} onclick={() => act("keep", { path: "" })}>Keep all</button>
         </div>
       </div>
     {/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} {onpowers} onnone={none} {onerror}
+    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {design} {onmark} {onpage} {onclearmark} {onpowers} onnone={none} {onerror}
       onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
 <style>
   .agent { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
-  .top { position: relative; display: flex; align-items: center; gap: 4px; height: 30px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
-  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .who { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
-  .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }
+  .top { position: relative; display: flex; align-items: center; gap: 2px; height: 30px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  .title { flex: 1 0 64px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 5px; }
   .icon:disabled { opacity: 0.4; cursor: default; }
   .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
   .icon.lit { color: #4daafc; }
@@ -328,6 +332,8 @@
   .request:hover .over, .request:focus-within .over { opacity: 1; }
   .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
+  .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 20px; padding: 0 6px; background: #363636; border-radius: 4px; }
   .chip i { font-size: 14px; color: var(--ink-3); }
   .thought { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); }
@@ -358,17 +364,18 @@
   .edits { flex: none; margin: 0 12px 8px; border: 1px solid var(--line-2); border-radius: 6px; }
   .sum { display: flex; align-items: center; gap: 5px; width: 100%; height: 26px; padding: 0 8px; color: var(--ink-3); }
   .sum strong { color: var(--ink); font-weight: 600; }
+  .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space { flex: 1; }
   .plus { color: #73c991; }
   .minus { color: #ff7b72; }
   .edits ul { margin: 0; padding: 0 8px 4px; list-style: none; max-height: 132px; overflow: auto; }
-  .edits li { display: flex; align-items: center; gap: 6px; height: 22px; }
+  .edits li { display: flex; align-items: center; gap: 6px; height: 24px; }
   .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools { display: flex; align-items: center; gap: 4px; }
   .edits .tools { padding: 2px 4px 4px; }
   .request .tools { justify-content: flex-end; }
-  .tools button { min-height: 22px; padding: 0 6px; border-radius: 2px; }
+  .tools button { min-height: 24px; padding: 0 6px; border-radius: 2px; }
   .tools button:hover:enabled:not(.go) { background: var(--hover); }
   .tools button:disabled { opacity: 0.5; cursor: default; }
   .none { padding: 24px 20px; }

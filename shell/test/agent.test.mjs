@@ -139,7 +139,7 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await win.locator(".shine").waitFor({ state: "detached", timeout: 12000 });
   await idle();
   await shoot("chat");
-  await win.getByRole("button", { name: "Review Changes" }).click();
+  await win.getByRole("button", { name: "Review changes" }).click();
   await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();
   await shoot("review");
   await win.getByRole("button", { name: "Keep the change at line 5" }).waitFor();
@@ -147,7 +147,7 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nFIVE\n", "only one change is taken back");
   await win.getByRole("button", { name: "Close the review" }).click();
   // All of it goes back, and comes again.
-  await win.getByRole("button", { name: "Reject All" }).click();
+  await win.getByRole("button", { name: "Reject all" }).click();
   await win.getByText("Took back the changes to 2 files.").waitFor();
   assert.equal(read("notes.txt"), "one\ntwo\nthree\nfour\nfive\n");
   assert.equal(read("index.html"), page("08:15"));

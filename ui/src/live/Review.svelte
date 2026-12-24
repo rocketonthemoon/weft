@@ -3,6 +3,7 @@
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
   import { getContext, tick } from "svelte";
   import type { Agents, Review } from "./agents.svelte.ts";
+  import { isDesign } from "./draw.svelte.ts";
   import { tabRow } from "./tabs.ts";
   import DiffLines from "./DiffLines.svelte";
 
@@ -19,6 +20,12 @@
 
   /** The line where the change itself begins, after the lines shown before it. */
   const line = (h: Review["hunks"][number]) => h.newLine + Math.max(0, h.lines.findIndex((l) => l.op.trim()));
+
+  /** The layers of a design that a change is about, by their names. */
+  function layers(h: Review["hunks"][number]) {
+    const names = h.lines.filter((l) => l.op.trim()).map((l) => l.text.match(/data-(?:name|board)="([^"]+)"/)?.[1] ?? l.text.match(/>([^<>]*\S[^<>]*)</)?.[1].trim());
+    return [...new Set(names.filter((n) => !!n))].slice(0, 3).map((n) => `“${n!.slice(0, 40)}”`).join(", ");
+  }
 
   async function load() {
     const n = ++turn;
@@ -76,19 +83,19 @@
   {@render edge()}
   <div class="tabs">
     <div class="files" use:tabRow={shown?.path}>
-      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-file-code"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
+      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-{isDesign(f.path) ? 'symbol-color' : 'file-code'}"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
     </div>
     <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   {#if shown}
-    <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>
-      <button disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject File</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep File</button></div>
+    <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>
+      <button disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep file</button></div>
     <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}
         <div class="hunk" tabindex="-1" role="group" aria-label="Change at line {line(h)}">
-          <div class="which"><span title="F7: next change, Shift+F7: the one before">Line {line(h)}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}" onclick={() => hunk(i, false)}>Reject</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
-          <DiffLines hunk={h} numbers />
+          <div class="which"><span title="F7: next change, Shift+F7: the one before">{#if isDesign(shown.path) && layers(h)}<b>{layers(h)}</b> · line {line(h)}{:else}Line {line(h)}{/if}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}" onclick={() => hunk(i, false)}>Reject</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+          <DiffLines hunk={h} numbers wrap={isDesign(shown.path)} />
         </div>
       {/each}
     </div>
@@ -108,7 +115,7 @@
   .icon:hover { background: rgb(90 93 94 / 31%); }
   .bar { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 8px 0 16px; }
   .path { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
-  .bar button, .which button { min-height: 22px; padding: 0 8px; border-radius: 2px; }
+  .bar button, .which button { min-height: 24px; padding: 0 8px; border-radius: 2px; }
   .bar button:hover:enabled:not(.go), .which button:hover:enabled { background: rgb(90 93 94 / 31%); }
   button:disabled { opacity: 0.5; cursor: default; }
   .go { background: var(--blue); color: #fff; }
@@ -117,7 +124,8 @@
   .hunk { border-top: 1px solid var(--line); outline: 0; }
   .hunk:focus .which { box-shadow: inset 2px 0 var(--focus); }
   .which { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 16px; background: var(--panel); color: var(--ink-3); font-size: 12px; }
-  .which span { flex: 1; }
+  .which span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .which b { font-weight: 400; color: var(--ink-hi); }
   .which button { color: var(--ink); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
 </style>
