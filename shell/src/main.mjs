@@ -105,6 +105,8 @@ function followFrames() {
       tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b });
     } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
       tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
+    } else if (m?.kind === "pins" && Array.isArray(m.pins)) {
+      tell({ kind: "pins", name: k.name, pins: m.pins.slice(0, 200).map((p) => ({ id: Number(p?.id), x: Number(p?.x), y: Number(p?.y) })).filter((p) => [p.id, p.x, p.y].every(Number.isFinite)) });
     } else if (m?.kind === "changed") tell({ kind: "changed", name: k.name });
     else if (m?.kind === "answer") {
       const a = asked.get(m.n);
@@ -307,6 +309,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   { role: "editMenu" },
   { label: "View", submenu: [
     { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
+    { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },

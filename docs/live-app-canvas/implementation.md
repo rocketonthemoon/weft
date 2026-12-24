@@ -400,6 +400,10 @@ waits; updates and signing for the installers.
 - Images lists the pictures of the project, where the code names them and which pages show them. Another picture takes the place of one only if it is of the
   same kind. New ones never replace a file. Pictures are served without the right to run scripts.
 
+**State of Comments** (done, `internal/live/comments.go`, table `comments`): a comment belongs to an element of a page and is found again by its place, its kind
+and its text, so its pin moves along when the page scrolls or changes. "Ask agent" puts it into the message, with its place and a picture. Comments are on this
+computer only; there are no accounts, so they have no names.
+
 ### Step 6. Clean up
 
 1. Remove in this order, one commit each: Vector Store, Design System, the MCP server and

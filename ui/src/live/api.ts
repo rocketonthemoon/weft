@@ -16,6 +16,7 @@ export type PageMessage =
   | { kind: "changed"; name: string }
   | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
   | { kind: "boxes"; name: string; boxes: Box[] }
+  | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name: ""; done: number; total: number }
   | { kind: "links"; name: string; links: string[] }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
@@ -36,6 +37,7 @@ export interface WeftShell {
   onMark(fn: () => void): void;
   chooseFolder(): Promise<string | null>;
   onExport(fn: () => void): void;
+  onComment(fn: () => void): void;
   onSearch(fn: () => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;

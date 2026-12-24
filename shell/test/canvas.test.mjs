@@ -173,7 +173,7 @@ test("a project: read, approve, and its pages are there", async () => {
 
   await win.click(".card .go");
   await until(async () => (await tabs()).includes("/second"), "the pages it links to are found");
-  assert.deepEqual(await tabs(), ["/", "/second"]);
+  await until(async () => (await tabs()).join() === "/,/second", "a link to a file is no page");
   const app = await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`);
   assert.notEqual(app, origin);
   assert.match(await win.locator(".term").textContent(), /Checks on http/);

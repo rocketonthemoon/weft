@@ -18,6 +18,9 @@ if (window === window.top) {
       onSearch(fn) {
         ipcRenderer.on("search", () => fn());
       },
+      onComment(fn) {
+        ipcRenderer.on("comment", () => fn());
+      },
       onExport(fn) {
         ipcRenderer.on("export", () => fn());
       },
@@ -160,6 +163,33 @@ function editor(say) {
     requestAnimationFrame(follow);
   };
 
+  let pinned = [];
+  let pinsTold = "";
+  let pinning = false;
+  const pinAt = new Map(); // id -> element, and when it was looked for
+  const find = ({ place: way, tag, text }) => {
+    let el = document.documentElement;
+    for (const i of way) el = el?.children[i];
+    if (el?.localName !== tag) el = null;
+    if (el && own(el).slice(0, 60) === text) return el;
+    return (text && [...document.getElementsByTagName(tag)].find((x) => own(x).slice(0, 60) === text)) || el;
+  };
+  const pin = () => {
+    if (!pinned.length) return void (pinning = false);
+    const now = performance.now();
+    const pins = pinned.map((p) => {
+      let was = pinAt.get(p.id);
+      if (!was || now - was.when > 1000 || (was.el && !was.el.isConnected)) pinAt.set(p.id, was = { el: find(p), when: now });
+      const r = was.el?.getBoundingClientRect();
+      // What is not shown now, such as a menu that is closed, has no place. Its pin stays where it was on the page.
+      return r?.width ? { id: p.id, x: r.x + p.fx * r.width, y: r.y + p.fy * r.height } : { id: p.id, x: p.x - scrollX, y: p.y - scrollY };
+    }).map((p) => ({ id: p.id, x: Math.round(p.x), y: Math.round(p.y) }));
+    const text = JSON.stringify(pins);
+    if (text !== pinsTold) say("pins", { pins });
+    pinsTold = text;
+    requestAnimationFrame(pin);
+  };
+
   // Styles that are tried. The page's own inline style comes back afterwards.
   const tried = new Map(); // number -> property -> what was there
   const restore = (n, property) => {
@@ -261,6 +291,29 @@ function editor(say) {
       el.style.setProperty("transition", ...still);
       if (!el.getAttribute("style")) el.removeAttribute("style");
       return same;
+    },
+    // What is at a point, said so that it can be found again after the page changed.
+    spot(x, y) {
+      const el = outer(document.elementFromPoint(x, y)) ?? document.body;
+      const r = el.getBoundingClientRect();
+      return { place: place(el), tag: el.localName, label: label(el), text: own(el).slice(0, 60), fx: r.width ? (x - r.x) / r.width : 0, fy: r.height ? (y - r.y) / r.height : 0, x: x + scrollX, y: y + scrollY };
+    },
+    // The element that a pin is on now.
+    spotted(id) {
+      const p = pinned.find((x) => x.id === id);
+      const el = p && document.readyState !== "loading" && (find(p) ?? document.body);
+      return el ? number(el) : 0;
+    },
+    box: (n) => box(element(n)),
+    // Says where these spots are, for as long as there are some.
+    pins(list) {
+      pinned = list.slice(0, 200);
+      pinsTold = "";
+      if (!pinning && pinned.length) {
+        pinning = true;
+        requestAnimationFrame(pin);
+      }
+      return true;
     },
     // Text that can be seen on the page.
     find(text, { case: exact, word }) {

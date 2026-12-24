@@ -23,6 +23,10 @@
   import SourceControl from "./SourceControl.svelte";
   import Images from "./Images.svelte";
   import SearchView from "./SearchView.svelte";
+  import { Comments, type Comment, type Spot } from "./comments.svelte.ts";
+  import CommentsView from "./CommentsView.svelte";
+  import CommentCard from "./CommentCard.svelte";
+  import Pins from "./Pins.svelte";
   import { Search, type OnPage } from "./search.svelte.ts";
 
   let canvas = $state(model.emptyCanvas());
@@ -60,7 +64,7 @@
   const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
-  let left = $state<"canvas" | "files" | "search" | "images" | "git">("canvas"); // the view beside the canvas
+  let left = $state<"canvas" | "files" | "search" | "images" | "comments" | "git">("canvas"); // the view beside the canvas
   let saves = $state(0);
   let follow = $state(false);
   const code = new Code({ project: () => project?.id ?? 0, saved: () => { saves++; refresh(); git.look().catch(() => {}); } });
@@ -169,6 +173,7 @@
   onMount(() => {
     core.shell?.onPage(fromPage);
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
+    core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
     core.shell?.onSearch(openSearch);
     core.shell?.onExport(() => { openExport().catch(fail); });
     core.shell?.onMark(() => { openSide("agent"); marking = !marking; });
@@ -323,6 +328,7 @@
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
     if (m.kind === "moved") {
+      loads[m.name] = (loads[m.name] ?? 0) + 1;
       const to = model.moved(canvas, m.name, m.address, m.title, m.used);
       if (to) {
         byHand = true;
@@ -339,6 +345,7 @@
     } else if (m.kind === "links") {
       if (model.addLinks(canvas, m.links)) overview();
     } else if (m.kind === "alt") altHeld = m.on;
+    else if (m.kind === "pins") comments.at[m.name] = m.pins;
     else if (m.kind === "press") active = frame.artboard;
     else if (m.kind === "wheel") {
       const a = canvas.artboards.find((x) => x.id === frame.artboard)!;
@@ -464,7 +471,81 @@
     }, { once: true });
   }
 
+  const comments = new Comments(() => project?.id ?? 0);
+  $effect(() => { void project?.id; untrack(() => comments.read().catch(fail)); });
+  // Each page says where the pins are. A page that loaded again has to be told again.
+  let loads = $state<Record<string, number>>({});
+  $effect(() => {
+    void loads;
+    for (const f of canvas.frames) {
+      void loads[f.name];
+      const list = comments.todo.filter((c) => c.page === f.path).map(({ id, spot }) => ({ id, place: spot.place, tag: spot.tag, text: spot.text, fx: spot.fx, fy: spot.fy, x: spot.x, y: spot.y }));
+      core.shell?.ask(f.name, "pins", list);
+    }
+  });
+  /** Where the open comment, or the new one, is in the view. */
+  const cardAt = $derived.by(() => {
+    const p = comments.fresh ?? canvas.frames.map((f) => ({ frame: f.name, ...comments.at[f.name]?.find((q) => q.id === comments.open && comments.todo.some((c) => c.id === q.id && c.page === f.path)) })).find((q) => q.x !== undefined);
+    const a = p && place(p.frame);
+    return a && p.y! >= 0 && p.y! <= model.HEIGHT ? { x: cam.x + (a.x + p.x!) * cam.z, y: cam.y + (a.y + p.y!) * cam.z } : null;
+  });
+  function startComment() {
+    marking = false;
+    comments.open = 0;
+    comments.fresh = null;
+    comments.placing = !comments.placing;
+  }
+  async function placeComment(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const r = view.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left - cam.x) / cam.z, (e.clientY - r.top - cam.y) / cam.z];
+    const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return;
+    byHand = true;
+    active = a.id;
+    const spot = (await core.shell?.ask(frame.name, "spot", x - a.x, y - a.y)) as Spot | null;
+    if (!spot) return void (problem = "That page does not answer. Load it again.");
+    comments.placing = false;
+    comments.fresh = { frame: frame.name, page: frame.path, spot, x: x - a.x, y: y - a.y, text: "" };
+  }
+  /** Brings the place of a comment into view, on the canvas and on its page. */
+  async function showComment(c: Comment) {
+    let f = canvas.frames.find((x) => x.path === c.page);
+    let a = f && place(f.name);
+    if (!a) {
+      byHand = true;
+      a = model.addPage(canvas, app + c.page);
+    }
+    await show(a);
+    comments.open = c.id;
+    for (let i = 0; i < 40; i++) { // a page that was not there has to load
+      f = canvas.frames.find((x) => x.artboard === a.id && x.path === c.page);
+      const id = f && ((await core.shell?.ask(f.name, "spotted", c.id)) as number | null);
+      if (f && id) {
+        await core.shell?.ask(f.name, "show", id);
+        await frames(3);
+        return { frame: f.name, id };
+      }
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    return null;
+  }
+  /** Puts a comment into the message to the agent, with its place and its picture. The person sends it. */
+  async function askAbout(c: Comment) {
+    const at = await showComment(c);
+    const box = at && ((await core.shell?.ask(at.frame, "box", at.id)) as core.Rect | null);
+    comments.open = 0;
+    const a = at && place(at.frame);
+    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${c.text}`;
+    if (!at || !a || !box) return void pageToo(c.page), openSide("agent");
+    const [x, y] = [Math.max(0, box.x - 24), Math.max(0, box.y - 24)]; // with a little of what is around it
+    await describe({ frame: at.frame, x, y, width: Math.max(1, Math.min(model.WIDTH, box.x + box.width + 24) - x), height: Math.max(1, Math.min(model.HEIGHT, box.y + box.height + 24) - y) }, a);
+  }
+
   let closeUp = $state(false);
+  let taking = $state(false); // a picture: only the page belongs in it
   const frames = (n: number) => new Promise<void>((ok) => { const next = () => (n-- ? requestAnimationFrame(next) : ok()); next(); });
 
   /** A picture of a part of a page, as it is now on the canvas. */
@@ -472,6 +553,7 @@
     // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
     // picture the area is really shown larger, with the whole window as its room.
     const was = cam;
+    taking = true;
     const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
     if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
       gliding = false;
@@ -486,7 +568,7 @@
     box.height = Math.min(y + r.height * cam.z, v.bottom) - box.y;
     await frames(3); // until the window shows it, without the outline
     if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
-    return (await core.shell?.capture(box).finally(() => ([cam, closeUp] = [was, false]))) ?? null;
+    return (await core.shell?.capture(box).finally(() => ([cam, closeUp, taking] = [was, false, false]))) ?? null;
   }
 
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard) {
@@ -563,7 +645,7 @@
 
   function pan(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
-    if ((e.target as HTMLElement).closest("button, form")) return;
+    if ((e.target as HTMLElement).closest("button, form, .pins")) return;
     view.setPointerCapture(e.pointerId);
     gliding = false;
     panning = true;
@@ -582,6 +664,8 @@
     if ((e.target as HTMLElement).closest("input, textarea, select, .term, .monaco-editor")) return;
     if (e.key === "Escape") {
       if (marking) marking = false;
+      else if (comments.placing) comments.placing = false;
+      else if (comments.open || comments.fresh) { comments.open = 0; comments.fresh = null; }
       else design.none();
       return;
     }
@@ -614,9 +698,10 @@
     <button aria-label="Files" title="Files" aria-pressed={left === "files"} disabled={!project} onclick={() => (left = "files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
     <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={left === "search"} disabled={!project} onclick={openSearch}><i aria-hidden="true" class="codicon codicon-search"></i></button>
     <button aria-label="Images" title="Images" aria-pressed={left === "images"} disabled={!project} onclick={() => (left = "images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
+    <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={left === "comments"} disabled={!project} onclick={() => (left = "comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={left === "git"} disabled={!project} onclick={() => (left = "git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
   </nav>
-  <aside aria-label={{ files: "Files", search: "Search", images: "Images", git: "Source Control", canvas: "Pages" }[left]}>
+  <aside aria-label={{ files: "Files", search: "Search", images: "Images", comments: "Comments", git: "Source Control", canvas: "Pages" }[left]}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} onerror={fail} />{/key}
     {:else if left === "search" && project}
@@ -624,6 +709,8 @@
     {:else if left === "images" && project}
       {#key project.id}<Images project={project.id} fresh={[saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
         onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={(s) => (notice = s)} />{/key}
+    {:else if left === "comments" && project}
+      <CommentsView {comments} ready={!!canvas.artboards.length} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
@@ -664,6 +751,7 @@
       <output>{Math.round(cam.z * 100)}%</output>
       <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
       <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Comment" title="Comment (Ctrl+Shift+M)" aria-pressed={comments.placing} disabled={!canvas.artboards.length || !project} onclick={startComment}><i aria-hidden="true" class="codicon codicon-comment"></i></button>
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>
     {#if problem}
@@ -714,7 +802,7 @@
             <iframe name={f.name} src={f.src} title={a.title || a.path} class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation"></iframe>
           {/if}
         {/each}
-        {#if design.id && design.boxes.length && !marking && !altHeld}
+        {#if design.id && design.boxes.length && !marking && !altHeld && !taking}
           {@const a = place(design.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
@@ -724,7 +812,7 @@
             {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !marking && !altHeld}
+        {#if design.over && design.over.id !== design.id && !marking && !altHeld && !taking}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
@@ -732,14 +820,20 @@
             <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
           {/if}
         {/if}
+        {#if !taking}{#each canvas.frames as f (f.name)}
+          {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
+          {#if a}<div class="pins" style:left="{a.x}px" style:top="{a.y}px"><Pins {comments} frame={f.name} page={f.path} width={model.WIDTH} height={model.HEIGHT} /></div>{/if}
+        {/each}{/if}
         {#if mark}
           {@const a = place(mark.frame)}
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
       </div>
       {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{#if marking}<p class="hint">Drag over what you want to talk about. Esc to stop.</p>{/if}{/if}
+      {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
+      {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); placeComment(e).catch(fail); }}></div><p class="hint">Click on the place that the comment is about. Esc to stop.</p>{/if}
       {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><AgentSettings {agents} project={!!project} onclose={() => (settings = false)} /></div>{/if}
-      {#if exporting && !settings && project}<div class="over sheet" class:away={closeUp} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+      {#if exporting && !settings && project}<div class="over sheet" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         <ExportForm project={project.name} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} onclose={() => (exporting = null)} onerror={fail} /></div>{/if}
       {#if asking && !settings}<div class="over sheet" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => (settings = true)} onerror={fail} /></div>{/if}
     </div>
@@ -832,6 +926,7 @@
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 16px; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; pointer-events: none; }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); pointer-events: none; }
+  .pins { position: absolute; }
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
   .same { position: absolute; border: calc(1px * var(--u)) solid color-mix(in srgb, var(--blue) 60%, transparent); }
   .same.one { border: calc(2px * var(--u)) solid var(--blue); }
@@ -862,6 +957,7 @@
   .toggle.blue { background: var(--blue); color: #fff; }
   .toggle.blue:hover { background: var(--blue-hover); }
   .over.sheet { position: fixed; z-index: 55; padding: 64px 24px; overflow: auto; background: rgb(0 0 0 / 55%); }
+  .over.away { visibility: hidden; }
   .toggle:hover { background: rgb(255 255 255 / 12%); }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
