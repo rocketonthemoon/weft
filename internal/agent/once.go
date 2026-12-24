@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -81,12 +82,12 @@ func (m *Manager) Once(ctx context.Context, agent, text string) (string, error) 
 	return strings.TrimSpace(q.text.String()), nil
 }
 
-// Busy says whether an agent works in the project now.
-func (m *Manager) Busy() bool {
+// Busy says whether an agent works in the project now, besides the one of these threads.
+func (m *Manager) Busy(besides ...string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range m.threads {
-		if t.inTurn {
+		if t.inTurn && !slices.Contains(besides, t.head.ID) {
 			return true
 		}
 	}

@@ -52,7 +52,9 @@ far.onclick = () => { out.textContent = "far was clicked"; }; console.error("a b
   await win.locator("iframe").first().waitFor();
   await win.getByRole("button", { name: "Add an agent" }).click();
   await win.getByRole("button", { name: "Add your own by its command" }).click();
-  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Name", { exact: true }).fill("Skipper").catch(async (e) => {
+    throw new Error(`${e.message}\nThe window shows: ${await win.locator("body").innerText()}`);
+  });
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
@@ -290,4 +292,29 @@ test("the person chooses where an export of the agent goes", async () => {
   await weft.evaluate(({ dialog }, to) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: to }); }, to);
   assert.match(await ask('tool export {"as":"png","pages":["/book.html"]}'), /Saved as .*book\.png/);
   assert.equal(readFileSync(to).subarray(1, 4).toString(), "PNG");
+});
+
+test("the agent commits, and the window shows it", async () => {
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args], { cwd: project, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Ada");
+  git("config", "user.email", "ada@example.com");
+  git("add", ".");
+  git("commit", "-q", "-m", "First");
+  await win.getByRole("button", { name: /^main/ }).waitFor();
+  writeFileSync(path.join(project, "book.html"), `${readFileSync(path.join(project, "book.html"), "utf8")}<!-- more -->`);
+  // Text that is only in the editor is not in a commit, and weft says so.
+  await win.locator(".view-lines").click();
+  await win.keyboard.type("not saved ");
+  await win.getByText("Not saved", { exact: true }).waitFor();
+  assert.match(await ask('tool git_commit {"message":"More"}'), /Committed\. The person has text in the editor that is not saved: plan.md/);
+  assert.match(git("log", "-1", "--format=%s"), /More/);
+  await say('tool git_change {"do":"create","branch":"trip"}');
+  const asks = win.getByRole("group", { name: "The agent asks" });
+  await asks.waitFor();
+  await win.locator(".thread .card").getByText("Create the branch trip from main and switch to it").waitFor();
+  await shoot("git");
+  await asks.getByRole("button", { name: /^Allow/ }).first().click();
+  await win.getByRole("button", { name: /^trip/ }).waitFor();
+  await idle();
 });

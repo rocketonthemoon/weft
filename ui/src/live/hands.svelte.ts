@@ -8,7 +8,7 @@ export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
 interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[] }
 export type { Input, Seen };
-interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[] }
+interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. x and y are where its pointer is. */
 export interface Use { thread: string; by: string; x: number; y: number; clicks: number; taken: boolean }
 
@@ -49,7 +49,7 @@ export class Hands {
         if (this.#left.has(id)) throw new No("The person stopped this.");
       };
       if (!this.#shell) throw new No("There are no pages here.");
-      if (/^(show|canvas|comments|comment|export)$/.test(m.what)) {
+      if (/^(show|canvas|comments|comment|export|unsaved)$/.test(m.what)) {
         return { is: await this.#weft.other(m, async (element) => {
           const frame = this.#find(m);
           const { x, y } = await this.#ask<{ x: number; y: number }>(frame, "point", element, "mark");

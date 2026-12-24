@@ -92,6 +92,7 @@
         const path = u && u.origin === canvas.origin ? model.pagePath(u.href, canvas.routes) : "";
         return { path, a: canvas.artboards.find((x) => x.path === path) };
       };
+      if (m.what === "unsaved") return { text: "", files: code.dirty.map((t) => t.path) };
       if (m.what === "comments") {
         const list = comments.todo.map((c) => `#${comments.number(c.id)} ${c.page}, ${c.spot.label}${c.spot.text ? ` “${c.spot.text}”` : ""}, from ${c.by || "the person"}: ${c.text}`);
         return list.length ? { text: `${list.length} not resolved.`, says: list.join("\n") } : { text: "There are no open comments." };

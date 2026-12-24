@@ -483,3 +483,14 @@ What was tried first, and what came of it:
   "… wants to show you …" with a button. The same holds for `canvas` and for a terminal that an agent opens.
 - **`comments`, `comment`, `export`** do what the buttons do. A comment names the agent that wrote it. The person chooses
   where an export goes.
+
+## Agents use git
+
+- The buttons and the tools call the same functions in `internal/live/git.go`, so History, "Before switching to X" and the
+  lock hold for both. `git_status` looks, `git_commit` is usual, `git_change` asks: switch, create, pull, push, discard, request.
+- The card says what will happen, such as "Push 2 commits to origin/main". After the answer weft looks again: if it would
+  be something else by then, nothing is done and the agent hears so.
+- A push is never forced. "Always allow" is for pushes to that one branch.
+- A commit leaves out files such as `.env` unless they are named, never takes what the person staged for another commit,
+  and says which files have text that is only in the editor.
+- Nothing is switched or pulled while another agent works. What an agent discarded, the person can bring back.

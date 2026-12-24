@@ -9,7 +9,7 @@ export interface Commit { id: string; title: string; text?: string; who: string;
 export interface Status {
   has: "yes" | "no" | "nogit"; branch: string; commit: string; upstream: string; gone?: boolean; ahead: number; behind: number; doing?: string;
   staged: File[]; changes: File[]; conflicts: File[]; more?: number; aside: { id: string; branch: string; when: number }[];
-  prefix: string; doubtful: string[]; canAsk: boolean; remote: string; locked: boolean; stamps: Record<string, string>;
+  prefix: string; doubtful: string[]; canAsk: boolean; remote: string; locked: boolean; thrown: number; stamps: Record<string, string>;
 }
 export interface Ready {
   site: { kind: "github" | "gitlab"; host: string; repo: string } | null; remote: string; tool: "ready" | "out" | "missing"; base: string; bases: string[]; commits: Commit[];
@@ -37,7 +37,6 @@ export class Git {
   message = $state("");
   doing = $state(""); // what a click started
   behind = $state(false); // a push found commits that are not here
-  thrown = $state(0); // files whose changes were discarded, and can come back
 
   #on: On;
   #looking: Promise<void> | null = null;
@@ -54,6 +53,8 @@ export class Git {
     });
   }
 
+  /** Files whose changes were discarded, by the person or an agent, and can come back. */
+  readonly thrown = $derived(this.now?.thrown ?? 0);
   readonly count = $derived(this.now ? new Set([...this.now.staged, ...this.now.changes, ...this.now.conflicts].map((f) => f.path)).size + (this.now.more ?? 0) : 0);
   readonly kinds = $derived(new Map([...(this.now?.staged ?? []), ...(this.now?.changes ?? []), ...(this.now?.conflicts ?? [])].map((f) => [this.inside(f.path), f.kind])));
 
@@ -70,7 +71,6 @@ export class Git {
     this.log = [];
     this.message = "";
     this.behind = false;
-    this.thrown = 0;
     this.#next = 0;
   }
 
@@ -112,20 +112,14 @@ export class Git {
   stage = (files: File[]) => this.act("", "/stage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])) });
   unstage = (files: File[]) => this.act("", "/unstage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])) });
 
-  async discard(files: File[]) {
-    await this.act("", "/discard", { files: files.map((f) => f.path) });
-    this.thrown = files.length;
-  }
+  discard = (files: File[]) => this.act("", "/discard", { files: files.map((f) => f.path) });
   async undoDiscard() {
-    const r = await this.act<{ left: string[] }>("", "/discard/undo");
-    this.thrown = 0;
-    return r.left;
+    return (await this.act<{ left: string[] }>("", "/discard/undo")).left;
   }
 
   async commit(skip: string[] = []) {
     await this.act("commit", "/commit", { message: this.message, skip });
     this.message = "";
-    this.thrown = 0;
   }
   async push() {
     this.behind = (await this.act<{ behind: boolean }>("push", "/push")).behind;

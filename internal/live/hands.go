@@ -40,10 +40,12 @@ type use struct {
 }
 
 // words is what a tool will do, for the person. always and rule are for "Always allow"; "" if there is no such choice.
-// mild: this use is not risky, though the tool can be.
+// mild: this use is not risky, though the tool can be. exact: it only does what these words say; if that is something
+// else by the time that the person has answered, it does nothing.
 type words struct {
 	text, rule, always string
 	mild               bool
+	exact              bool
 }
 
 type hand struct {
@@ -79,6 +81,15 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 		}
 		if ctx.Err() != nil {
 			return tools.Result{}, agent.Refused("The person stopped this.")
+		}
+		if w.exact {
+			now, err := say(ctx, u, in)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			if now.text != w.text {
+				return tools.Result{}, agent.Refused("Meanwhile something changed, so this would do something else than what the person was asked. Nothing was done. Look again.")
+			}
 		}
 		return do(ctx, u, in)
 	}
@@ -286,4 +297,5 @@ func (s *Server) handTools() {
 	s.runTools()
 	s.pageTools()
 	s.windowTools()
+	s.gitTools()
 }

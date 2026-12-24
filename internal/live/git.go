@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/gitcli"
@@ -23,7 +24,8 @@ type git struct {
 	mu     sync.Mutex // held while something changes, not while weft only looks
 	branch string     // last seen; guarded by Server.mu
 	seen   bool
-	thrown int64 // the last discard in the history
+	thrown int64        // the last discard in the history
+	gone   atomic.Int32 // how many files that was; 0 if it can't come back any more
 }
 
 // gitState is what the window shows of git.
@@ -34,6 +36,7 @@ type gitState struct {
 	Doubtful []string `json:"doubtful"` // files that would be new in the history and rarely belong there
 	CanAsk   bool     `json:"canAsk"`   // a pull request can be made of this branch
 	Remote   string   `json:"remote"`
+	Thrown   int      `json:"thrown"` // files whose changes were discarded, and can come back
 	Locked   bool     `json:"locked"` // a git that was cut off left its lock
 	// When changed files were last written, so that the window notices when they change again.
 	Stamps map[string]string `json:"stamps"`
@@ -51,6 +54,31 @@ func lockSoon(ctx context.Context, mu *sync.Mutex, wait time.Duration) bool {
 	return true
 }
 
+var errNoHistory = httpError{http.StatusConflict, "This project has no git history."}
+
+// openGit opens the project's repository. done is never nil: for a change the repository is held until it is called.
+func (s *Server) openGit(ctx context.Context, ss *session, change bool) (r *gitcli.Repo, done func(), err error) {
+	done = func() {}
+	if err := ss.book.Here(); err != nil {
+		return nil, done, err
+	}
+	if change {
+		if !lockSoon(ctx, &ss.git.mu, gitWait) {
+			return nil, done, httpError{http.StatusConflict, "git is still busy. If it asks something, the terminal shows it."}
+		}
+		done = ss.git.mu.Unlock
+		ctx = context.WithoutCancel(ctx)
+	}
+	r, err = gitcli.Open(ctx, ss.project.Folder, term.Env())
+	if errors.Is(err, gitcli.ErrNoGit) || errors.Is(err, gitcli.ErrNoRepo) {
+		err = errNoHistory
+	}
+	if err != nil {
+		return nil, done, err
+	}
+	return r, done, nil
+}
+
 // inGit answers a request about the project's repository.
 func inGit[T any](s *Server, path string, change bool, fn func(context.Context, *session, *gitcli.Repo, T) (any, error)) {
 	s.handle("POST /live/git"+path, func(r *http.Request) (any, error) {
@@ -64,31 +92,14 @@ func inGit[T any](s *Server, path string, change bool, fn func(context.Context, 
 		if ss == nil || strconv.FormatInt(ss.project.ID, 10) != r.URL.Query().Get("project") {
 			return nil, httpError{http.StatusConflict, "Another project is open now."}
 		}
-		if err := ss.book.Here(); err != nil {
+		ctx := r.Context()
+		repo, done, err := s.openGit(ctx, ss, change)
+		defer done()
+		if err != nil && (!errors.Is(err, errNoHistory) || path != "" && path != "/start") {
 			return nil, err
 		}
-		if change {
-			if !lockSoon(r.Context(), &ss.git.mu, gitWait) {
-				return nil, httpError{http.StatusConflict, "git is still busy. If it asks something, the terminal shows it."}
-			}
-			defer ss.git.mu.Unlock()
-		}
-		ctx := r.Context()
 		if change {
 			ctx = context.WithoutCancel(ctx) // a closed window must not leave half of it
-		}
-		repo, err := gitcli.Open(ctx, ss.project.Folder, term.Env())
-		if err != nil && path != "" && path != "/start" {
-			if errors.Is(err, gitcli.ErrNoGit) || errors.Is(err, gitcli.ErrNoRepo) {
-				return nil, httpError{http.StatusConflict, "This project has no git history."}
-			}
-			return nil, err
-		}
-		if err != nil {
-			repo = nil
-			if !errors.Is(err, gitcli.ErrNoGit) && !errors.Is(err, gitcli.ErrNoRepo) {
-				return nil, err
-			}
 		}
 		return fn(ctx, ss, repo, in)
 	})
@@ -113,7 +124,7 @@ func (s *Server) gitRoutes() {
 		if st.Status, err = r.Status(ctx); err != nil {
 			return nil, err
 		}
-		st.Prefix, st.Locked = r.Prefix, r.Locked(ctx)
+		st.Prefix, st.Locked, st.Thrown = r.Prefix, r.Locked(ctx), int(ss.git.gone.Load())
 		for _, f := range append(slices.Clone(st.Changes), st.Staged...)[:min(300, len(st.Changes)+len(st.Staged))] {
 			if info, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(f.Path))); err == nil {
 				st.Stamps[f.Path] = strconv.FormatInt(info.ModTime().UnixMilli(), 10) + "." + strconv.FormatInt(info.Size(), 36)
@@ -132,18 +143,8 @@ func (s *Server) gitRoutes() {
 				return nil, err
 			}
 		}
-		at := st.Branch
-		if at == "" {
-			at = "@" + st.Commit
-		}
-		s.mu.Lock()
-		moved := ss.git.seen && ss.git.branch != at
-		ss.git.branch, ss.git.seen = at, true
-		s.mu.Unlock()
-		if moved { // here or in a terminal
-			if err := s.checkPlan(ctx, ss); err != nil {
-				return nil, err
-			}
+		if err := s.branchIs(ctx, ss, st.Status); err != nil {
+			return nil, err
 		}
 		return st, nil
 	})
@@ -187,7 +188,7 @@ func (s *Server) gitRoutes() {
 		return none{}, some(in.Files, func() error { return r.Unstage(ctx, in.Files) })
 	})
 	inGit(s, "/discard", true, func(ctx context.Context, ss *session, r *gitcli.Repo, in files) (any, error) {
-		return none{}, some(in.Files, func() error { return s.discard(ctx, ss, r, in.Files) })
+		return none{}, some(in.Files, func() error { return s.discard(ctx, ss, r, in.Files, "") })
 	})
 	inGit(s, "/discard/undo", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
 		if ss.git.thrown == 0 {
@@ -196,6 +197,7 @@ func (s *Server) gitRoutes() {
 		left, err := ss.book.Undo(ctx, ss.git.thrown)
 		if err == nil {
 			ss.git.thrown = 0
+			ss.git.gone.Store(0)
 		}
 		for i := range left {
 			left[i] = history.To(r.Prefix, left[i])
@@ -210,34 +212,11 @@ func (s *Server) gitRoutes() {
 		if err := still(ss); err != nil {
 			return nil, err
 		}
-		to := in.Branch.Name
-		if in.Branch.Remote != "" {
-			to = in.Branch.Remote + "/" + to
-		}
-		if err := remember(ctx, ss, r, "switching to "+in.Branch.Name, to); err != nil {
+		inTheWay, err := s.switchTo(ctx, ss, r, in.Branch, in.Aside)
+		if err != nil {
 			return nil, err
 		}
-		if in.Aside {
-			st, err := r.Status(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if err := r.SetAside(ctx, st.Branch); err != nil {
-				return nil, err
-			}
-			err = r.Switch(ctx, in.Branch)
-			if err != nil {
-				if now, e := r.Status(ctx); e == nil && len(now.Aside) > 0 {
-					err = errors.Join(err, r.BringBack(ctx, now.Aside[0].ID))
-				}
-			}
-			return map[string]bool{"inTheWay": false}, err
-		}
-		err := r.Switch(ctx, in.Branch)
-		if gitcli.InTheWay(err) {
-			return map[string]bool{"inTheWay": true}, nil
-		}
-		return map[string]bool{"inTheWay": false}, err
+		return map[string]bool{"inTheWay": inTheWay}, nil
 	})
 	inGit(s, "/create", true, func(ctx context.Context, _ *session, r *gitcli.Repo, in struct {
 		Name string `json:"name"`
@@ -260,39 +239,24 @@ func (s *Server) gitRoutes() {
 		Message string   `json:"message"`
 		Skip    []string `json:"skip"`
 	}) (any, error) {
-		return none{}, s.commit(ctx, ss, r, in.Message, in.Skip)
+		return none{}, s.commit(ctx, ss, r, in.Message, nil, in.Skip)
 	})
 	inGit(s, "/push", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
-		args, err := r.PushArgs(ctx)
+		behind, err := s.push(ctx, ss, r)
 		if err != nil {
 			return nil, err
 		}
-		code, out, err := s.inTerminal(ss, r, "Push", gitcli.Behind, args...)
-		if err != nil {
-			return nil, err
-		}
-		if code != 0 && gitcli.Behind(out) {
-			return map[string]bool{"behind": true}, nil
-		}
-		return map[string]bool{"behind": false}, wentWell(code, "The push did not go through. The terminal shows why.")
+		return map[string]bool{"behind": behind}, nil
 	})
 	inGit(s, "/pull", true, func(ctx context.Context, ss *session, r *gitcli.Repo, _ none) (any, error) {
 		if err := still(ss); err != nil {
 			return nil, err
 		}
-		if err := remember(ctx, ss, r, "getting changes", "@{upstream}"); err != nil {
-			return nil, err
-		}
-		code, _, err := s.inTerminal(ss, r, "Pull", gitcli.Conflict, r.PullArgs(ctx)...)
+		conflicts, err := s.pull(ctx, ss, r)
 		if err != nil {
 			return nil, err
 		}
-		if code != 0 {
-			if st, err := r.Status(ctx); err == nil && len(st.Conflicts) > 0 {
-				return map[string]bool{"conflicts": true}, nil
-			}
-		}
-		return map[string]bool{"conflicts": false}, wentWell(code, "The changes could not be fetched. The terminal shows why.")
+		return map[string]bool{"conflicts": conflicts}, nil
 	})
 
 	inGit(s, "/suggest", false, func(ctx context.Context, ss *session, r *gitcli.Repo, in struct {
@@ -352,6 +316,89 @@ func (s *Server) gitRoutes() {
 		u, err := r.Ask(ctx, *q.Site, in.Base, r.There(ctx, st), in.Title, in.Text, in.Draft)
 		return map[string]any{"made": true, "url": u}, err
 	})
+}
+
+// moved looks which branch is checked out.
+func (s *Server) moved(ctx context.Context, ss *session, r *gitcli.Repo) error {
+	st, err := r.Status(ctx)
+	if err != nil {
+		return err
+	}
+	return s.branchIs(ctx, ss, st)
+}
+
+// branchIs reads the plan again if the branch is another one than before.
+func (s *Server) branchIs(ctx context.Context, ss *session, st gitcli.Status) error {
+	at := st.Branch
+	if at == "" {
+		at = "@" + st.Commit
+	}
+	s.mu.Lock()
+	moved := ss.git.seen && ss.git.branch != at
+	ss.git.branch, ss.git.seen = at, true
+	s.mu.Unlock()
+	if moved { // here or in a terminal
+		return s.checkPlan(ctx, ss)
+	}
+	return nil
+}
+
+// switchTo checks out another branch. aside sets work that is in the way aside first.
+func (s *Server) switchTo(ctx context.Context, ss *session, r *gitcli.Repo, to gitcli.Branch, aside bool) (inTheWay bool, err error) {
+	if err := remember(ctx, ss, r, "switching to "+to.Name, branchName(to)); err != nil {
+		return false, err
+	}
+	if !aside {
+		err := r.Switch(ctx, to)
+		if gitcli.InTheWay(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	st, err := r.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := r.SetAside(ctx, st.Branch); err != nil {
+		return false, err
+	}
+	if err = r.Switch(ctx, to); err != nil {
+		if now, e := r.Status(ctx); e == nil && len(now.Aside) > 0 {
+			err = errors.Join(err, r.BringBack(ctx, now.Aside[0].ID))
+		}
+	}
+	return false, err
+}
+
+func (s *Server) push(ctx context.Context, ss *session, r *gitcli.Repo) (behind bool, err error) {
+	args, err := r.PushArgs(ctx)
+	if err != nil {
+		return false, err
+	}
+	code, out, err := s.inTerminal(ss, r, "Push", gitcli.Behind, args...)
+	if err != nil {
+		return false, err
+	}
+	if code != 0 && gitcli.Behind(out) {
+		return true, nil
+	}
+	return false, wentWell(code, "The push did not go through. The terminal shows why.")
+}
+
+func (s *Server) pull(ctx context.Context, ss *session, r *gitcli.Repo) (conflicts bool, err error) {
+	if err := remember(ctx, ss, r, "getting changes", "@{upstream}"); err != nil {
+		return false, err
+	}
+	code, _, err := s.inTerminal(ss, r, "Pull", gitcli.Conflict, r.PullArgs(ctx)...)
+	if err != nil {
+		return false, err
+	}
+	if code != 0 {
+		if st, err := r.Status(ctx); err == nil && len(st.Conflicts) > 0 {
+			return true, nil
+		}
+	}
+	return false, wentWell(code, "The changes could not be fetched. The terminal shows why.")
 }
 
 // remember keeps what git may change and has no copy of itself.
@@ -420,8 +467,43 @@ func (s *Server) inTerminal(ss *session, r *gitcli.Repo, name string, known func
 	return e.code, e.out, nil
 }
 
-// commit saves what is staged, or everything if nothing is staged.
-func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, message string, skip []string) error {
+// toCommit picks what a commit stages first: only these files, or everything if nothing is staged. careful leaves out
+// what rarely belongs in a history.
+func toCommit(st gitcli.Status, only []string, careful bool) (files, left []string, err error) {
+	if len(only) > 0 {
+		for _, f := range st.Staged {
+			if !slices.Contains(only, f.Path) {
+				return nil, nil, httpError{http.StatusConflict, "Other files are staged: " + f.Path + ". The person may want them in a commit of their own."}
+			}
+		}
+		for _, p := range only {
+			is := func(f gitcli.File) bool { return f.Path == p }
+			if slices.ContainsFunc(st.Changes, is) {
+				files = append(files, p)
+			} else if !slices.ContainsFunc(st.Staged, is) {
+				return nil, nil, httpError{http.StatusConflict, p + " has no changes."}
+			}
+		}
+		return files, nil, nil
+	}
+	if len(st.Staged) > 0 {
+		return nil, nil, nil
+	}
+	if st.More > 0 {
+		return nil, nil, httpError{http.StatusConflict, "There are too many changed files to take all of them. Stage the ones you want, or tell git to ignore the others."}
+	}
+	for _, f := range st.Changes {
+		if careful && f.Kind == "new" && gitcli.Doubtful(f.Path) {
+			left = append(left, f.Path)
+		} else {
+			files = append(files, f.Path)
+		}
+	}
+	return files, left, nil
+}
+
+// commit saves these files, or what is staged, or everything but skip if nothing is staged.
+func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, message string, only, skip []string) error {
 	st, err := r.Status(ctx)
 	if err != nil {
 		return err
@@ -433,23 +515,17 @@ func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, messag
 	if len(st.Conflicts) > 0 {
 		return httpError{http.StatusConflict, "Some files still have conflicts. Solve them first."}
 	}
-	var all []string
-	if len(st.Staged) == 0 {
-		if st.More > 0 {
-			return httpError{http.StatusConflict, "There are too many changed files to take all of them. Stage the ones you want, or tell git to ignore the others."}
-		}
-		for _, f := range st.Changes {
-			if !slices.Contains(skip, f.Path) {
-				all = append(all, f.Path)
-			}
-		}
-		if len(all) == 0 && st.Doing == "" {
-			return httpError{http.StatusConflict, "There is nothing to commit."}
-		}
-		if len(all) > 0 {
-			if err := r.Stage(ctx, all); err != nil {
-				return err
-			}
+	all, _, err := toCommit(st, only, false)
+	if err != nil {
+		return err
+	}
+	all = slices.DeleteFunc(all, func(p string) bool { return slices.Contains(skip, p) })
+	if len(all) == 0 && len(st.Staged) == 0 && st.Doing == "" {
+		return httpError{http.StatusConflict, "There is nothing to commit."}
+	}
+	if len(all) > 0 {
+		if err := r.Stage(ctx, all); err != nil {
+			return err
 		}
 	}
 	args := []string{"commit", "--no-edit"} // with the message that git wrote for a merge
@@ -467,9 +543,11 @@ func (s *Server) commit(ctx context.Context, ss *session, r *gitcli.Repo, messag
 	}
 	code, _, err := s.inTerminal(ss, r, "Commit", nothing, args...)
 	if err != nil || code != 0 {
-		if len(all) > 0 { // nothing was staged before, so nothing is now
+		if len(all) > 0 { // they were not staged before, so they are not now
 			err = errors.Join(err, r.Unstage(ctx, all))
 		}
+	} else {
+		ss.git.gone.Store(0)
 	}
 	return errors.Join(err, wentWell(code, "The commit did not go through. The terminal shows why."))
 }
@@ -511,7 +589,7 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 }
 
 // discard puts files back to the last commit, or to how they are staged. What was in them stays in the history.
-func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files []string) error {
+func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files []string, who string) error {
 	st, err := r.Status(ctx)
 	if err != nil {
 		return err
@@ -540,11 +618,14 @@ func (s *Server) discard(ctx context.Context, ss *session, r *gitcli.Repo, files
 		}
 		list = append(list, e)
 	}
-	ss.git.thrown, err = ss.book.Do(ctx, "discard", "", list, func() error {
+	ss.git.thrown, err = ss.book.Do(ctx, "discard", who, list, func() error {
 		if len(known) == 0 {
 			return nil
 		}
 		return r.Restore(ctx, known)
 	})
+	if err == nil {
+		ss.git.gone.Store(int32(len(list)))
+	}
 	return err
 }
