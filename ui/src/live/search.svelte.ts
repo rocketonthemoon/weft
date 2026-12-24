@@ -17,7 +17,8 @@ export class Search {
   count = $state(0);
   more = $state(false);
   asked = $state(""); // what the results are for
-  busy = $state(false);
+  busy = $state(false); // looks
+  writing = $state(false);
   problem = $state("");
   done = $state(""); // what was replaced, while it can be taken back
   #turn = 0;
@@ -64,12 +65,12 @@ export class Search {
   async replace(files: Found[], only?: number) {
     const unsaved = files.map((f) => f.path).filter((p) => this.#on.unsaved().includes(p));
     if (unsaved.length) throw new Error(`Save ${unsaved.join(", ")} first. ${unsaved.length === 1 ? "It has" : "They have"} text that is only in the editor.`);
-    this.busy = true;
+    this.writing = true;
     try {
       const r = await this.#post<{ count: number; files: number }>("replace", { query: this.query, with: this.with, only, files: files.map(({ path, rev }) => ({ path, rev })) });
       this.done = `Replaced ${r.count} in ${r.files === 1 ? "1 file" : `${r.files} files`}.`;
     } finally {
-      this.busy = false;
+      this.writing = false;
       this.#on.wrote();
       await this.look();
     }
@@ -77,8 +78,14 @@ export class Search {
 
   /** Takes the last replacement back. Gives the files that changed since and were left alone. */
   async undo() {
-    const left = await this.#post<string[]>("unwrite", {});
-    this.done = "";
+    this.writing = true;
+    let left: string[];
+    try {
+      left = await this.#post<string[]>("unwrite", {});
+      this.done = "";
+    } finally {
+      this.writing = false;
+    }
     this.#on.wrote();
     await this.look();
     return left;

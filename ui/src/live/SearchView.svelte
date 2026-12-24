@@ -9,7 +9,8 @@
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
   const act = (what: Promise<unknown>) => { what.catch(onerror); };
-  const current = $derived(search.asked === search.now && !search.busy);
+  // Not while weft only looks again: a click in that moment would be lost. The core refuses a file that changed since.
+  const current = $derived(search.asked === search.now && !search.writing);
   const total = $derived(search.count + search.pages.reduce((n, p) => n + p.count, 0));
   const where = $derived([search.files.length ? `${search.files.length} ${search.files.length === 1 ? "file" : "files"}` : "", search.pages.length ? `${search.pages.length} ${search.pages.length === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" and "));
   const ways = [["case", "case-sensitive", "Match upper and lower case"], ["word", "whole-word", "Whole words only"], ["regex", "regex", "Regular expression"]] as const;
@@ -49,7 +50,7 @@
       {/if}
     </div>
   </div>
-  {#if search.done}<div class="note" role="status"><span>{search.done}</span><button class="link" disabled={search.busy} onclick={() => act(search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
+  {#if search.done}<div class="note" role="status"><span>{search.done}</span><button class="link" disabled={search.writing} onclick={() => act(search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
 </div>
 <p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked}{#if !total}Nothing found.{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
 

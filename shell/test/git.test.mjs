@@ -33,6 +33,8 @@ const until = async (fn, what) => {
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
 const heading = (text) => until(async () => (await win.frameLocator("iframe").locator("h1").textContent()) === text, `the page says ${text}`);
+/** The person comes back to weft from their editor. */
+const back = () => win.evaluate(() => { dispatchEvent(new Event("focus")); });
 const message = () => win.getByRole("textbox", { name: "Commit message" });
 const branchIs = (name) => until(() => git("branch", "--show-current") === name, `on ${name}`);
 const branchButton = () => win.locator("footer").getByRole("button").first();
@@ -75,6 +77,7 @@ test("a history starts, and what looks like a secret is asked about", async () =
   writeFileSync(full(".gitignore"), ".env\n");
   git("add", ".gitignore");
   git("commit", "-qm", "Ignore secrets");
+  await back();
   await win.getByText("Nothing changed since the last commit.").waitFor();
   await button("Ignore secrets", false).waitFor(); // in the history
 });
@@ -87,6 +90,7 @@ test("a new branch, and its changes line by line", async () => {
   await branchIs("round-corners");
   writeFileSync(full("index.html"), page("Split to Brac"));
   writeFileSync(full("src/notes.txt"), "one\n2\n");
+  await back();
   await button("Source Control, 2 changed").waitFor();
   await win.locator("aside").getByTitle("index.html: changed").click();
   const lines = win.getByRole("region", { name: "Changes" });
@@ -130,6 +134,7 @@ test("the agent writes a message, and the person can change it", async () => {
 test("changes in the way are never lost when the branch changes", async () => {
   await heading("Split to Brac");
   writeFileSync(full("index.html"), page("Mine"));
+  await back();
   await button("Source Control, 1 changed").waitFor();
   await branchButton().click();
   await win.getByRole("option", { name: /^main/ }).click();
@@ -173,6 +178,7 @@ test("someone else was faster: nothing is overwritten, and conflicts are solved 
   execFileSync("git", ["commit", "-qam", "Theirs"], { cwd: other, env });
   execFileSync("git", ["push", "-q"], { cwd: other, env });
   writeFileSync(full("index.html"), page("Ours"));
+  await back();
   await message().fill("Ours");
   await button("Commit 1 file").click();
   await button("Push 1 commit").click();

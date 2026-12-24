@@ -45,7 +45,13 @@ export class Git {
 
   constructor(on: On) {
     this.#on = on;
-    setInterval(() => { if (!document.hidden && on.project() && on.watch() && Date.now() > this.#next) this.look().catch(() => {}); }, 1000);
+    const may = () => !document.hidden && on.project() && on.watch();
+    setInterval(() => { if (may() && Date.now() > this.#next) this.look().catch(() => {}); }, 1000);
+    // Back from an editor or a terminal: what was done there shows at once.
+    addEventListener("focus", async () => {
+      await this.#looking?.catch(() => {}); // it may have begun before
+      if (may()) this.look().catch(() => {});
+    });
   }
 
   readonly count = $derived(this.now ? new Set([...this.now.staged, ...this.now.changes, ...this.now.conflicts].map((f) => f.path)).size + (this.now.more ?? 0) : 0);
