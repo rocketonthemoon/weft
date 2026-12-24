@@ -65,6 +65,7 @@ async function spot(selector, x = 10, y = 10) {
   return [f[0] + (r[0] + x) * f[2], f[1] + (r[1] + y) * f[2]];
 }
 async function choose(selector, line) {
+  await win.getByRole("tab", { name: "Design" }).click(); // shown small, a click on a name is only for who is designing
   await win.waitForFunction(() => !document.querySelector(".world.gliding"));
   await win.mouse.move(...await spot(selector, 14, 14));
   await win.mouse.move(...await spot(selector, 10, 10));

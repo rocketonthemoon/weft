@@ -193,6 +193,7 @@ test("a film can be stopped, and leaves no file", async () => {
 
 test("the code of an element looks the same on an empty page", async () => {
   await use("/");
+  await win.getByRole("tab", { name: "Design" }).click();
   const f = await (await win.locator("iframe.on").elementHandle()).contentFrame();
   const spot = await f.evaluate(() => { const b = document.querySelector(".trip").getBoundingClientRect(); return [b.x + b.width - 8, b.y + 8]; });
   const [x, y, z] = await win.evaluate(() => { const e = document.querySelector("iframe.on"); const b = e.getBoundingClientRect(); return [b.x, b.y, b.width / e.offsetWidth]; });
