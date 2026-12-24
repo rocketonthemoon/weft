@@ -83,14 +83,23 @@ if (window === window.top) {
   addEventListener("keydown", (e) => { if (e.isTrusted) hold(e.key === "Alt" && !e.ctrlKey && !e.metaKey); }, { capture: true, passive: true });
   addEventListener("keyup", (e) => { if (e.isTrusted && e.key === "Alt") hold(false); }, { capture: true, passive: true });
   // The page scrolls first. What it can't use moves the canvas; with Ctrl or Command it zooms.
-  addEventListener("wheel", (e) => {
+  const wheel = (e) => {
     if (!e.isTrusted || e.defaultPrevented) return;
     const zoom = e.ctrlKey || e.metaKey;
     if (!zoom && canScroll(e)) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : 1;
     say("wheel", { dx: e.deltaX * unit, dy: e.deltaY * unit, x: e.clientX, y: e.clientY, zoom });
-  }, { passive: false });
+  };
+  // The browser only hands on the wheel where it knows that somebody listens, and now and then it misses a listener that
+  // was there before the page: then nothing arrives until the listeners change. So this one is added again.
+  const listen = () => {
+    removeEventListener("wheel", wheel);
+    addEventListener("wheel", wheel, { passive: false });
+  };
+  listen();
+  addEventListener("load", listen);
+  addEventListener("mouseover", (e) => { if (e.isTrusted && !e.relatedTarget) listen(); }, { capture: true, passive: true });
 }
 
 let last = 0; // a scroll that reached the end of the page stays there until it stops
