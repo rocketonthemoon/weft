@@ -1576,7 +1576,7 @@
 
 <svelte:document onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
 <!-- A page can look like anything when it has the whole screen. -->
-<p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} fills the screen. Press Esc to leave.</p>
+<p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} is in full screen. Press Esc to leave.</p>
 <svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 {#snippet where()}

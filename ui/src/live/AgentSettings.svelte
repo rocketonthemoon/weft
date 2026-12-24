@@ -72,7 +72,8 @@
       added = id;
       form = null;
       await tick();
-      const row = page.querySelector<HTMLElement>(".mine.new")!;
+      const row = page?.querySelector<HTMLElement>(".mine.new"); // the settings can be closed by now
+      if (!row) return true;
       row.scrollIntoView({ block: "center" });
       (row.querySelector<HTMLElement>(".start") ?? row.querySelector<HTMLElement>("button"))?.focus();
     }

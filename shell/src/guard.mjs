@@ -91,28 +91,9 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
 
   // weft's page hears of a full screen at once.
   let full = false;
-  wc.ipc.on("full", (e, on) => { if (e.senderFrame === wc.mainFrame) { full = on === true; follow(); } });
-  wc.on("render-process-gone", () => { full = false; follow(); });
-  // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
-  // So there the page only fills weft's window (disableHtmlFullscreenWindowResize), and the window follows on its own.
-  let [ours, moving] = [false, false]; // ours: the person did not have weft on the full screen before
-  const follow = async () => {
-    if (process.platform !== "darwin" || moving) return;
-    moving = true;
-    const move = (on) => new Promise((ok) => {
-      const end = setTimeout(ok, 4000);
-      win.once(on ? "enter-full-screen" : "leave-full-screen", () => { clearTimeout(end); ok(); });
-      win.setFullScreen(on);
-    });
-    for (let i = 0; i < 4 && !win.isDestroyed(); i++) { // the page can change its mind while the window moves
-      if (full && !ours && !win.isFullScreen()) { ours = true; await move(true); }
-      else if (!full && ours) { if (win.isFullScreen()) await move(false); ours = false; }
-      else break;
-    }
-    moving = false;
-  };
+  wc.ipc.on("full", (e, on) => { if (e.senderFrame === wc.mainFrame) full = on === true; });
+  wc.on("render-process-gone", () => { full = false; });
   const out = () => wc.executeJavaScript("if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); 0").catch(() => {});
-  win.on("leave-full-screen", () => { if (full && !moving) out(); }); // the person used the green button
   let leaving = false;
   const leave = async () => {
     if (leaving) return;

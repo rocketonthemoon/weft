@@ -198,7 +198,9 @@ async function start() {
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#1f1f1f", title: "weft",
     webPreferences: {
-      disableHtmlFullscreenWindowResize: process.platform === "darwin", // guard.mjs says why
+      // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
+      // So there a page fills weft's window, and the window stays as it is.
+      disableHtmlFullscreenWindowResize: process.platform === "darwin",
       preload: path.join(here, "preload.cjs"),
       nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
