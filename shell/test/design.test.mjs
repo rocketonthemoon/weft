@@ -78,6 +78,10 @@ const set = async (name, value) => {
   await box.fill(value);
   await box.press("Enter");
 };
+const first = () => win.getByText("1 of 3 on /").waitFor().catch(async (e) => {
+  const seen = await win.evaluate(() => [document.querySelector(".head")?.innerText, ...[...document.querySelectorAll("[aria-label=Layers] .row")].map((r) => r.innerText)]);
+  throw new Error(`${e.message}\n${JSON.stringify(seen)}`);
+});
 const saved = () => win.getByText("Saved in code").waitFor();
 
 before(async () => {
@@ -100,7 +104,7 @@ after(async () => {
 
 test("the name on an element opens its design, and Layers shows it once for all it makes", async () => {
   await choose(".trip", 9);
-  await win.getByText("1 of 3 on /").waitFor();
+  await first();
   await win.locator(".row.on", { hasText: "used 3 times" }).waitFor();
   await until(async () => (await win.locator(".same").count()) === 3, "all three are outlined");
   assert.equal(await win.getByLabel("Corners in pixels").inputValue(), "12");
@@ -117,7 +121,7 @@ test("a change is saved where the style is written, for all three", async () => 
   await until(async () => (last = await seen()) === "24px null", "the page shows it from the code").catch((e) => assert.fail(`${e.message}: ${last}\nThe page asked for:\n${read("asked.txt")}`));
   // The page loaded again; the same row is still chosen.
   await until(async () => (await win.locator(".same.one").count()) === 1, "the row is chosen again");
-  await win.getByText("1 of 3 on /").waitFor();
+  await first();
   assert.equal(await win.getByText("still shows it as before").count(), 0);
   await shoot("saved");
 });

@@ -1,5 +1,6 @@
 // What weft knows about agents and their threads, kept up to date by the core.
 import { call } from "./api.ts";
+import { newest } from "./newest.ts";
 
 import type { Agent, Offer, Request, Entry, Review, Thread } from "./agentTypes.ts";
 export type * from "./agentTypes.ts";
@@ -61,7 +62,7 @@ export class Agents {
     if (!project) return;
     const list = await this.ask<Thread[]>("GET", "/live/threads");
     if (project !== this.#project) return;
-    this.threads = list;
+    this.threads = newest(this.threads, list);
     if (this.open) await this.read(this.open);
   }
 
@@ -81,7 +82,7 @@ export class Agents {
   /** Takes what the core tells. */
   told(type: "threads" | "thread" | "entries", value: unknown) {
     if (type === "threads") {
-      this.threads = value as Thread[];
+      this.threads = newest(this.threads, value as Thread[]);
       if (this.open && !this.thread) this.read("", true);
     } else if (type === "thread") this.#head(value as Thread);
     else {
@@ -93,7 +94,8 @@ export class Agents {
     }
   }
 
-  #head(t: Thread) {
+  #head(head: Thread) {
+    const [t] = newest(this.threads, [head]);
     const known = this.threads.some((x) => x.id === t.id);
     this.threads = known ? this.threads.map((x) => (x.id === t.id ? t : x)) : [t, ...this.threads];
   }

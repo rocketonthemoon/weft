@@ -175,9 +175,30 @@ test("each thread keeps its own unsent text, also over a restart", async () => {
 
 test("stopping says that it was heard", async () => {
   await box().fill("");
+  // The answer about the thread that is opened comes late: what the agent does since then must stay on the screen.
+  await win.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...a) => {
+      const r = await real(...a);
+      if (!String(a[0]).startsWith("/live/thread?")) return r;
+      const text = await r.text();
+      window.fetch = real;
+      window.wasRead = JSON.parse(text).thread.status;
+      await new Promise((ok) => setTimeout(ok, 1500));
+      setTimeout(() => (window.cameLate = true), 100);
+      return new Response(text, r);
+    };
+  });
+  await thread("made-a");
+  await box().fill("");
+  await until(() => win.evaluate(() => window.wasRead), "the thread is read");
+  assert.equal(await win.evaluate(() => window.wasRead), "idle");
   await say("hang");
   await win.locator(".thread .says", { hasText: "Hanging" }).waitFor(); // before that, stopping is done at once
-  await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click();
+  await until(() => win.evaluate(() => window.cameLate), "the late answer");
+  const stop = win.locator(".composer").getByRole("button", { name: "Stop", exact: true });
+  await until(() => stop.count(), `it can be stopped, with "${await box().inputValue()}" in the box and ${await win.locator(".composer").getByRole("button").evaluateAll((l) => l.map((b) => b.ariaLabel ?? b.innerText).join(", "))}`);
+  await stop.click();
   await win.locator(".thread").getByText("Stopping").waitFor();
   assert.equal(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).isDisabled(), true);
 });

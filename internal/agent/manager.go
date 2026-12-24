@@ -178,6 +178,9 @@ func (m *Manager) list() []Head {
 }
 
 func (t *thread) copyHead() Head {
+	if t.head.V == 0 { // read from the last time
+		t.head.V = time.Now().UnixMilli()
+	}
 	h := t.head
 	h.Queue = []string{}
 	for _, q := range t.queue {
@@ -188,6 +191,7 @@ func (t *thread) copyHead() Head {
 }
 
 func (m *Manager) headChanged(t *thread) {
+	t.head.V = max(t.head.V+1, time.Now().UnixMilli())
 	m.heads[t] = true
 	m.soon()
 }

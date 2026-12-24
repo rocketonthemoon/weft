@@ -84,18 +84,22 @@ export class Design {
   #ask = <T>(what: string, ...args: unknown[]) => shell?.ask(this.frame, what, ...args) as Promise<T | null>;
   #post = <T>(path: string, body: object) => call<T>("POST", `${path}?project=${this.#project()}`, body);
 
+  #misses = 0; // how often a page did not answer, one after the other
   /** Reads what is on a page, and where in the code each part comes from. */
   async survey(frame: string, again = true) {
     const turn = ++this.#turn;
+    const same = frame === this.frame;
     const list = (await shell?.ask(frame, "layers")) as Omit<Layer, "from">[] | null;
     if (turn !== this.#turn) return;
     // The page tells of every small change. Only other elements are worth looking for in the code.
     const seen = frame + JSON.stringify(list?.map((l) => [l.id, l.text]));
     if (!again && seen === this.#seen && !this.#lost) return;
     let places: Place[] = [];
+    let missed = false;
     if (list?.length && this.#project()) {
       const t = await shell?.trace(frame, list.map((l) => l.place), frame === this.frame ? this.#had() : []);
       if (t) places = await this.#post<Place[]>("/live/source", { page: this.#page(frame), nodes: t.nodes, ask: t.ask, codes: t.codes }).catch(() => []);
+      missed = !places.length;
     }
     if (turn !== this.#turn) return;
     // A page that loads again is a new frame. What was chosen on it is looked for there, and shown until it is found.
@@ -103,8 +107,12 @@ export class Design {
     if (frame !== this.frame && !reloaded) this.none();
     this.frame = frame;
     if (this.id && !list?.length) return this.#missing();
-    this.#seen = seen;
-    const layers: Layer[] = (list ?? []).map((l, i) => ({ ...l, from: places[i] ?? { sure: "unknown" } }));
+    this.#seen = missed ? "" : seen;
+    // A slow page may not answer in time. What was known stays, and it is asked again.
+    if (!missed) this.#misses = 0;
+    else if (this.#misses++ < 5) setTimeout(() => { if (turn === this.#turn) this.survey(frame).catch(() => {}); }, 1000);
+    const before = new Map(missed && same ? this.layers.map((l) => [l.id, l.from]) : []);
+    const layers: Layer[] = (list ?? []).map((l, i) => ({ ...l, from: places[i] ?? before.get(l.id) ?? { sure: "unknown" } }));
     if (!this.id) return void (this.layers = layers);
     let found = layers.find((l) => l.id === this.id);
     if (!found) {

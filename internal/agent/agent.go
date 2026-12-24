@@ -153,6 +153,7 @@ type Review struct {
 // Head is a thread without its entries.
 type Head struct {
 	ID       string    `json:"id"`
+	V        int64     `json:"v"` // grows with every change, also after a new start: the interface keeps the newest
 	Agent    string    `json:"agent"`
 	Title    string    `json:"title"`
 	Updated  int64     `json:"updated"`
