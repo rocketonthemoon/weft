@@ -41,8 +41,11 @@ func TestHome(t *testing.T) {
 		t.Errorf("a folder that was deleted = %+v", a)
 	}
 	home := filepath.Join(dir, "me")
-	file(t, filepath.Join(home, "code", "x", "a"), "")
+	file(t, filepath.Join(home, "code", "x", "design.weft"), "")
 	if got := tellAbout(filepath.Join(home, "code", "x"), home).Place; got != filepath.Join("~", "code", "x") {
 		t.Errorf("place = %q", got)
+	}
+	if got := tellAbout(filepath.Join(home, "code", "x"), home).Kinds; len(got) != 1 || got[0] != "Design" {
+		t.Errorf("kinds of a folder with a design = %q", got)
 	}
 }

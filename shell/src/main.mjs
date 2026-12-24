@@ -597,7 +597,7 @@ function hurry() {
 
 ipcMain.handle("choose-folder", async (e) => {
   if (!fromWeft(e)) return null;
-  const r = await dialog.showOpenDialog(win, { title: "Open a project folder", properties: ["openDirectory"] });
+  const r = await dialog.showOpenDialog(win, { title: "Choose the folder of the project", properties: ["openDirectory", "createDirectory"] });
   return r.canceled ? null : r.filePaths[0];
 });
 

@@ -24,6 +24,11 @@
 </script>
 
 <h2>Settings</h2>
+<h3>Agents</h3>
+{#each agents.list as a (a.id)}<div class="row"><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>{a.name}</span>{#if agents.list.length > 1 && a.id === agents.first}<small>For new threads</small>{/if}</div>
+{:else}<p>An agent changes the project when you ask for it. None is added yet.</p>{/each}
+<button class="plain" onclick={onagents}>{agents.list.length ? "Add or edit agents" : "Add an agent"}</button>
+
 {#if project}
   <h3>What agents can do in {project}</h3>
   {#each can as g (g.id)}<label><input type="checkbox" checked={g.on} onchange={(e) => turn(g.id, e.currentTarget.checked)} /><span>{g.name}<small>{g.about}</small></span></label>{/each}
@@ -32,25 +37,24 @@
     <p>Agents may always do this here:</p>
     {#each rules as r (r)}<div class="row"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="icon" aria-label="Ask again before: {ruleWords(r)}" title="Ask again" onclick={() => forget(r).catch(onerror)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/each}
   {/if}
-  <h3>{project} itself</h3>
-  <button class="plain" onclick={onrun}>What weft runs</button>
-  <p>Earlier versions of files that you or agents changed in weft are kept on this computer: {kept < 0 ? "…" : size(kept)}. weft never deletes them by itself.</p>
-  {#if sure}<p class="warn">Delete all earlier versions of {project}? The files themselves stay as they are. This can't be taken back.</p>
-    <button class="plain" onclick={() => clear().catch(onerror)}>Delete them</button><button class="plain next" onclick={() => (sure = false)}>Keep them</button>
-  {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}
 {/if}
-<h3>Agents</h3>
-{#each agents.list as a (a.id)}<div class="row"><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>{a.name}</span>{#if agents.list.length > 1 && a.id === agents.first}<small>For new threads</small>{/if}</div>
-{:else}<p>No agent is added yet.</p>{/each}
-<button class="plain" onclick={onagents}>{agents.list.length ? "Add or edit agents" : "Add an agent"}</button>
-
-<h3>Notifications</h3>
-<label><input type="checkbox" checked={prefs.tell} onchange={(e) => onprefs({ ...prefs, tell: e.currentTarget.checked })} /><span>Tell me when an agent asks something or is done, or when the app stops<small>Only while weft is not in front.</small></span></label>
 
 <h3>Web search for agents</h3>
 <p>Searches go to Exa (exa.ai), with nothing else about you or your project. Free up to a limit.</p>
 {#if hasKey}<p>Your own key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
 {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
+
+{#if project}
+  <h3>Files and commands of {project}</h3>
+  <button class="plain" onclick={onrun}>Show what weft runs</button>
+  <p>weft keeps earlier versions of files that you or agents changed here{kept < 0 ? "" : `: ${size(kept)} on this computer`}. It never deletes them by itself.</p>
+  {#if sure}<p class="warn">Delete all earlier versions of {project}? The files themselves stay as they are. This can't be taken back.</p>
+    <button class="plain" onclick={() => clear().catch(onerror)}>Delete them</button><button class="plain next" onclick={() => (sure = false)}>Keep them</button>
+  {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}
+{/if}
+
+<h3>Notifications</h3>
+<label><input type="checkbox" checked={prefs.tell} onchange={(e) => onprefs({ ...prefs, tell: e.currentTarget.checked })} /><span>Tell me when an agent asks something or is done, or when the app stops<small>Only while weft is not in front.</small></span></label>
 
 <h3>This version</h3>
 <p>weft {version}</p>
@@ -59,7 +63,7 @@
 
 <style>
   h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
-  h3 { margin: 10px 0 0; padding: 8px 20px 4px; border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; }
+  h3 { margin: 10px 0 0; padding: 8px 20px 4px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 11px; font-weight: 700; }
   h2 + h3 { margin-top: 0; border-top: 0; padding-top: 0; }
   p { margin: 0; padding: 4px 20px; color: var(--ink-3); }
   .row { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 12px 0 20px; }
@@ -76,8 +80,9 @@
   .warn { color: var(--ink-hi); }
   .plain:hover { background: var(--line-2); }
   label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 20px; }
+  label:hover { background: var(--hover); }
   label input { flex: none; margin: 3px 0 0; accent-color: var(--blue); }
   label small { display: block; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
 </style>

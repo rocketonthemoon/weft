@@ -46,20 +46,20 @@
         <div class="line">
           {#if at}
             <span class="which"><i aria-hidden="true" class="codicon codicon-folder"></i>
-              <select aria-label="Project" value={at.id} onchange={(e) => (picked = Number(e.currentTarget.value))}>{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select></span>
+              <select aria-label="Project" value={at.id} onchange={(e) => (picked = Number(e.currentTarget.value))}>{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
           {:else}<button type="button" class="which" disabled={busy} onclick={onchoose}><i aria-hidden="true" class="codicon codicon-folder"></i>Choose a folder</button>{/if}
           <span class="note">weft asks before it runs a new command.</span>
-          <button class="send" aria-label="Start" title="Start (Enter)" disabled={busy || now?.gone}><i aria-hidden="true" class="codicon codicon-send"></i></button>
+          <button class="send" title="Start (Enter)" disabled={busy || now?.gone}>Start</button>
         </div>
       </form>
 
       <div class="cols">
         <div>
           <h3>Start</h3>
-          <button class="do" disabled={busy} onclick={onchoose}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>Open a folder</span></button>
-          <button class="do" disabled={busy} title="Draw freely, without an app. You choose the folder where it is saved." onclick={ondesign}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>New design</span></button>
+          <div class="way"><button class="do" disabled={busy} onclick={onchoose}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>Open a folder</span></button>{#if !projects.length}<small>A project on this computer. Its files stay where they are.</small>{/if}</div>
+          <div class="way"><button class="do" disabled={busy} title="Draw freely, without an app. You choose the folder where it is saved." onclick={ondesign}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>New design</span></button>{#if !projects.length}<small>Draw screens without an app. You choose the folder where it is saved.</small>{/if}</div>
           {#if projects.length > 1}<button class="do" aria-expanded={searching} onclick={() => { searching = !searching; query = ""; }}><i aria-hidden="true" class="codicon codicon-search"></i><span>Search projects</span></button>{/if}
-          {#if !agent}<button class="do" onclick={onagents}><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>Add an agent</span></button>{/if}
+          {#if !agent}<div class="way"><button class="do" onclick={onagents}><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>Add an agent</span></button><small>It changes the project when you ask for it.</small></div>{/if}
           <div class="own"><i aria-hidden="true" class="codicon codicon-globe"></i>{@render running()}</div>
 
           {#if projects.length}
@@ -68,8 +68,8 @@
             <div class="recent">
               {#each listed as p (p.id)}
                 {@const a = facts.get(p.id)}
-                <button class="one" class:on={p.id === at?.id} disabled={busy || a?.gone} title={a?.gone ? `${p.folder} is not there now` : `Open ${p.folder}`} onclick={() => onopen(p.folder)}>
-                  <span class="name">{p.name}</span><span>{a?.place ?? p.folder}</span><span class="kind">{a?.gone ? "Not found" : a?.kinds.join(", ")}</span><span class="when">{when(p.openedAt)}</span>
+                <button class="one" class:gone={a?.gone} disabled={busy || a?.gone} title={a?.gone ? `${p.folder} is not there now` : `Open ${p.folder}`} onclick={() => onopen(p.folder)}>
+                  <span class="name">{p.name}</span><span class="path"><bdi>{a?.place ?? p.folder}</bdi></span><span class="kind">{a?.gone ? "Not found" : a?.kinds.join(", ")}</span><span class="when">{when(p.openedAt)}</span>
                 </button>
               {:else}<p class="none">No project has “{query.trim()}” in its name or folder.</p>{/each}
             </div>
@@ -80,14 +80,14 @@
         {#if at && now}
           <div class="facts">
             <h3>{at.name}</h3>
-            {#if now.gone}<p class="none">Its folder is not at {now.place} now. It was moved, renamed or deleted.</p>
+            {#if now.gone}<p class="none">Its folder is not at {now.place} now. It was moved, renamed or deleted. If you moved it, open it from its new place.</p>
             {:else}
               <dl>
                 {#if now.branch}<dt>Branch</dt><dd><i aria-hidden="true" class="codicon codicon-git-branch"></i><span>{now.branch}</span></dd>{/if}
                 {#if now.reads.length}<dt>Found in</dt>{#each now.reads.slice(0, 4) as f (f)}<dd><i aria-hidden="true" class="codicon codicon-file"></i><span title={f}>{f}</span></dd>{/each}{/if}
                 {#if now.commands.length}<dt>Starts with</dt>{#each now.commands.slice(0, 4) as c, i (i)}<dd><code title={c}>{c}</code></dd>{/each}{/if}
               </dl>
-              <p class="none">{now.reads.length ? "You see the commands before they run for the first time." : `weft found no file that says how it starts. ${agent || "Your agent"} can work it out.`}</p>
+              <p class="none">{now.reads.length ? "You see the commands before they run for the first time." : now.kinds.includes("Design") ? "It has designs. weft found no app to start in it." : `weft found no file that says how it starts. ${agent || "Your agent"} can work it out.`}</p>
             {/if}
           </div>
         {/if}
@@ -114,26 +114,31 @@
   .line { display: flex; align-items: center; gap: 10px; padding: 2px 4px 4px 10px; }
   .which { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: none; max-width: 50%; height: 24px; }
   button.which:hover { color: var(--ink-hi); }
-  select { min-width: 0; field-sizing: content; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; }
+  .which > .codicon-chevron-down { flex: none; margin-left: -20px; font-size: 14px; pointer-events: none; }
+  select { appearance: none; min-width: 0; field-sizing: content; height: 24px; padding: 0 20px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; }
   option { background: var(--field); }
   .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
-  .send { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 5px; }
-  .send:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .send { flex: none; height: 26px; padding: 0 14px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .send:hover:enabled { background: var(--blue-hover); }
   button:disabled { opacity: 0.5; cursor: default; }
 
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 268px); gap: 48px; align-items: start; }
-  .do { display: flex; align-items: center; gap: 8px; height: 24px; color: #4daafc; }
+  .way { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+  small { font-size: 12px; color: var(--ink-3); }
+  .do { display: flex; flex: none; align-items: center; gap: 8px; height: 24px; color: #4daafc; }
   .do:hover:enabled span { text-decoration: underline; }
   .own { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   .own > i { color: #4daafc; }
   .find { width: 100%; height: 26px; margin-bottom: 6px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .recent { margin: 0 -8px; }
-  .one { display: grid; grid-template-columns: minmax(72px, 1fr) minmax(0, 1.6fr) minmax(0, 88px) 78px; gap: 12px; width: 100%; height: 22px; align-items: center; padding: 0 8px; text-align: left; color: var(--ink-3); }
+  .one { display: grid; grid-template-columns: minmax(72px, 1fr) minmax(0, 1.6fr) minmax(0, 88px) 78px; gap: 12px; width: 100%; height: 26px; align-items: center; padding: 0 8px; text-align: left; color: var(--ink-3); }
   .one span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .one:hover:enabled { background: var(--hover); }
   .one .name { color: #4daafc; }
-  .one.on, .one.on:hover:enabled { background: var(--sel); color: var(--ink-hi); }
-  .one.on .name { color: inherit; }
+  .one .path { direction: rtl; text-align: left; } /* the end of a path says more than its start */
+  .one.gone { opacity: 1; }
+  .one.gone .name { color: inherit; }
+  .one.gone .kind { color: #e2c08d; }
   .when { text-align: right; }
   .none { margin: 8px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .recent .none { margin: 4px 8px; }

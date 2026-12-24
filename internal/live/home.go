@@ -58,6 +58,9 @@ func tellAbout(folder, user string) about {
 	}
 	a.Branch = gitcli.BranchOf(folder)
 	a.Kinds = append(a.Kinds, runplan.Kinds(folder, plan)...)
+	if files, _ := os.ReadDir(folder); slices.ContainsFunc(files, func(f os.DirEntry) bool { return strings.EqualFold(filepath.Ext(f.Name()), ".weft") }) {
+		a.Kinds = append(a.Kinds, "Design")
+	}
 	for _, p := range plan.Processes {
 		if p.Command != "" {
 			a.Commands = append(a.Commands, p.Command)

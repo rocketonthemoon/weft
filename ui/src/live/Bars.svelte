@@ -39,7 +39,7 @@
 
 <style>
   .bars { max-height: 40vh; overflow: auto; }
-  .problem { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 12px; color: var(--ink-hi); user-select: text; }
+  .problem { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 12px; color: var(--ink-hi); user-select: text; }
   .problem + .problem { border-top: 1px solid var(--line-2); }
   .bad { background: #3a1d1d; }
   .warn { background: #3a2d14; }
@@ -49,11 +49,11 @@
   .calm > i { color: #4daafc; }
   span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
   b { font-weight: 600; }
-  .link { flex: none; min-height: 22px; color: #4daafc; }
+  .link { flex: none; min-height: 24px; color: #4daafc; }
   .link:hover { text-decoration: underline; }
   .link:disabled { opacity: 0.5; cursor: default; }
   .link.first { font-weight: 600; }
   .more { display: flex; align-items: center; gap: 2px; color: var(--ink-hi); }
-  .icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 5px; }
+  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
 </style>

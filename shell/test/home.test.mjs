@@ -1,6 +1,6 @@
 // The home screen, and the panes around the canvas: their size, shutting them, and what is kept.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -205,4 +205,26 @@ test("sizes and shut panes are kept until the next start", async () => {
   await win.waitForSelector("iframe");
   assert.equal(await win.locator(".weft > .right").count(), 0);
   assert.equal(await button("Agent").getAttribute("aria-pressed"), "false");
+});
+
+test("a folder with only designs opens with its design, which can get another name", async () => {
+  const dir = path.join(tmp, "sketches");
+  mkdirSync(dir);
+  await button("Home").click();
+  await win.waitForSelector(".home");
+  await weft.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, dir);
+  await button("New design").click();
+  await win.getByRole("region", { name: "Design design.weft" }).waitFor();
+  const row = win.locator("aside").getByRole("button", { name: "design", exact: true });
+  await row.focus();
+  await row.press("F2");
+  await win.getByLabel("Name of the design").fill("Ferry");
+  await win.keyboard.press("Enter");
+  await win.getByRole("region", { name: "Design Ferry.weft" }).waitFor();
+  assert.deepEqual(readdirSync(dir), ["Ferry.weft"]);
+  await button("Home").click();
+  await until(async () => /Design/.test(await win.locator(".recent .one").first().textContent()), "the folder says that it has a design");
+  await win.locator(".recent .one").first().click();
+  await win.getByRole("region", { name: "Design Ferry.weft" }).waitFor();
+  assert.equal(await win.locator(".card").isVisible(), false);
 });

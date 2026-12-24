@@ -22,6 +22,8 @@
   import Layers from "./Layers.svelte";
   import Review from "./Review.svelte";
   import RunCard from "./RunCard.svelte";
+  import Starting from "./Starting.svelte";
+  import Designs from "./Designs.svelte";
   import Home from "./Home.svelte";
   import Sash from "./Sash.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
@@ -267,19 +269,39 @@
   // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
   const draw = new Draw({ code, project: () => project?.id ?? 0 });
   let designs = $state.raw<string[]>([]);
+  const inOrder = (l: string[]) => l.map((p) => p.replace(/\.weft$/i, "")).map((p, i) => ({ p, was: l[i] })).sort((a, b) => a.p.localeCompare(b.p, undefined, { numeric: true })).map((x) => x.was);
   $effect(() => {
     void [saves, agents.thread?.files, agents.busy];
     const id = project?.id;
     if (!id) return void (designs = []);
-    core.call<string[]>("POST", `/live/designs?project=${id}`, {}).then((l) => { if (id === project?.id) designs = l; }, () => {});
+    core.call<string[]>("POST", `/live/designs?project=${id}`, {}).then((l) => { if (id === project?.id) designs = inOrder(l); }, () => {});
   });
   $effect(() => { if (draw.path && !code.tabs.some((t) => t.path === draw.path)) untrack(() => draw.close()); }); // the file was closed
   function openDesign(path: string) {
     settings = false;
-    draw.open(path).then(() => { if (draw.path === path) side = "design"; }, fail);
+    return draw.open(path).then(() => { if (draw.path === path) side = "design"; }, fail);
+  }
+  let beginning = false; // a new design is on its way
+  /** A folder with designs and no app that weft can start opens with a design, not with a question about commands. */
+  async function backToDesign(id: number) {
+    const none = () => id === project?.id && !approved && !plan.length && !proposed && !draw.path && !settings && !beginning;
+    if (!none()) return;
+    const l = await core.call<string[]>("POST", `/live/designs?project=${id}`, {}).then(inOrder, () => [] as string[]);
+    if (l.length && none()) await openDesign(l.includes(code.path) ? code.path : l[0]);
+  }
+  async function renameDesign(from: string, to: string) {
+    const open = draw.path === from;
+    try {
+      await code.move(from, to);
+      saves++;
+      if (open) await openDesign(to);
+    } catch (e) {
+      fail(e);
+    }
   }
   /** Starts a design in the open project. Without one, the person chooses its folder first. */
   async function makeDesign() {
+    beginning = true;
     try {
       if (!project) await chooseFolder();
       const id = project?.id;
@@ -291,9 +313,11 @@
       if (r.changed) throw new Error(`${path} is there already.`);
       saves++;
       left = "canvas";
-      openDesign(path);
+      await openDesign(path);
     } catch (e) {
       fail(e);
+    } finally {
+      beginning = false;
     }
   }
   /** What the message says of the chosen part of a design. */
@@ -773,7 +797,7 @@
       draft = blank();
       others = {};
       threadsRead = agents.show(project?.id ?? 0).catch(fail);
-      if (project) restored = restore(project.folder, project.id);
+      if (project) { const id = project.id; restored = restore(project.folder, id).then(() => backToDesign(id)); }
     }
     // An agent that signs in through a terminal shows it by itself.
     s.processes = s.processes.filter((p) => !p.quiet);
@@ -1649,10 +1673,7 @@
       <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; draw.close(); show(model.addPage(canvas, p.address)); }}><i aria-hidden="true" class="codicon codicon-add"></i><span>{p.path}</span></button>
     {/each}
     {#if project}
-      <div class="title next"><h2>Designs</h2><button class="icon" aria-label="New design" title="New design: draw without an app" onclick={makeDesign}><i aria-hidden="true" class="codicon codicon-add"></i></button></div>
-      {#each designs as p (p)}
-        <button class="row" class:on={p === draw.path} title={p} onclick={() => openDesign(p)}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>{p.replace(/\.weft$/i, "")}</span></button>
-      {:else}<p>Draw screens freely, without an app.</p>{/each}
+      <Designs {designs} path={draw.path} onopen={openDesign} onnew={makeDesign} onrename={renameDesign} />
     {/if}
     {#if draw.path}
       <h2 class="next">Layers of {draw.path.slice(draw.path.lastIndexOf("/") + 1).replace(/\.weft$/i, "")}</h2>
@@ -1702,24 +1723,24 @@
         <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty">
-          {#if own.some((p) => p.status === "ended" && (p.code > 0 || p.problem))}
+          {#if own.some(failed)}{@const bad = own.find(failed)!}
             {#if helping}
             <h2>{fixer} is looking at why {project.name} did not start</h2>
             <p>What it finds and changes is in the agent's pane.</p>
             <div class="two"><button class="second" onclick={() => agents.stop(fixing!.thread).catch(fail)}>Stop</button></div>
             {:else}
             <h2>{fixing ? `${fixer} is done` : `${project.name} did not start`}</h2>
-            <p>{fixing ? `Read what it says, then start ${project.name} again.` : "The terminal below says why. Fix it there or in your editor, then start again."}</p>
-            <div class="two"><button class="go" disabled={busy} onclick={() => startAgain()}>Start again</button>{#if !fixing}<button class="second" onclick={() => askToRun(own.find((p) => p.status === "ended" && (p.code > 0 || p.problem)))}>Let the agent fix it</button>{/if}</div>
+            <p>{fixing ? `Read what it says, then start ${project.name} again.` : bad.problem || `${bad.name} ended with code ${bad.code}. ${terminalShown ? "The terminal below" : "Its terminal"} says why.`}</p>
+            <div class="two"><button class="go" disabled={busy} onclick={() => startAgain()}>Start again</button>{#if !fixing}<button class="second" onclick={() => askToRun(bad)}>Let the agent fix it</button>{/if}</div>
             {/if}
+            {#if !terminalShown}<button class="plain" onclick={() => { chosen = bad.id; useTerminal(true); }}>Show the terminal</button>{/if}
             <button class="plain" onclick={() => (editing = true)}>Change the commands</button>
           {:else if own.every((p) => p.status === "ended")}
             <h2>{project.name} is stopped</h2>
             <p>Its pages come back when it runs.</p>
             <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start</button>
           {:else}
-            <h2>{own.some((p) => p.status === "setup") ? `Installing what ${project.name} needs` : `Starting ${project.name}`}</h2>
-            <p>Its pages appear as soon as it gives an address. If it never says one, type it above.</p>
+            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} {busy} onstop={() => act(core.stop())} onedit={() => (editing = true)} />{/key}
           {/if}
         </div>
       {:else if home}
@@ -1910,7 +1931,6 @@
   .says { margin-left: 4px; color: var(--ink-3); }
   .bar:has(> .file) { container-type: inline-size; }
   @container (max-width: 380px) { .bar .slim { display: none; } } /* the wheel and the keys zoom as well */
-  .title.next { margin-top: 12px; border-top: 1px solid var(--line); }
   .title h2 { flex: 1; }
   .add { padding: 0 8px 4px 20px; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
@@ -1945,7 +1965,8 @@
   .empty > p { max-width: 380px; margin: 8px 0 0; color: var(--ink-3); }
   .empty > .go { margin-top: 16px; }
   .icon:disabled { opacity: 0.4; cursor: default; }
-  .plain { margin-top: 8px; color: #4daafc; }
+  .plain { min-height: 24px; margin-top: 8px; color: #4daafc; }
+  .plain + .plain { margin-top: 0; }
   .plain:hover { text-decoration: underline; }
   .go.gone { display: none; }
   nav .space { flex: 1; }

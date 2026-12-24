@@ -11,6 +11,8 @@
   let chosen = $state("");
   let busy = $state("");
   let problem = $state("");
+  let wrong = $state(""); // what went wrong: the message stands next to it
+  let removing = $state("");
   let said = $state<Record<string, string>>({});
   let rules = $state.raw<string[]>([]);
   // The agent that is being written or changed. Variables are lines, because that is how people have them.
@@ -19,13 +21,15 @@
   const shown = $derived((list ?? []).filter((o) => `${o.name} ${o.about}`.toLowerCase().includes(search.trim().toLowerCase())));
   const newer = (a: Agent) => list?.find((o) => o.id === a.source && a.version && o.version !== a.version && !o.missing);
 
+  const readList = () => { list = null; listProblem = ""; offers().then((l) => (list = l), (e) => { listProblem = e.message; list = []; }); };
   onMount(() => {
-    offers().then((l) => (list = l), (e) => { listProblem = e.message; list = []; });
+    readList();
     if (project) agents.allowed().then((r) => (rules = r), () => {});
   });
 
-  async function act(what: string, fn: () => Promise<unknown>) {
+  async function act(what: string, fn: () => Promise<unknown>, at = what) {
     busy = what;
+    wrong = at;
     problem = "";
     try {
       await fn();
@@ -80,29 +84,44 @@
     return true;
   }
   const install = (o: Offer) => adding(o.id, () => agents.install(o.id)).then((ok) => ok && (chosen = ""));
-  const test = (a: Agent) => act(`try${a.id}`, async () => { said[a.id] = ""; said[a.id] = `Works. It calls itself ${(await tryAgent(a.id)).name}.`; });
+  const test = (a: Agent) => act(`try${a.id}`, async () => { said[a.id] = ""; said[a.id] = `Works. It calls itself ${(await tryAgent(a.id)).name}.`; }, a.id);
+  /** Asks first if what was typed for it would be lost for good. */
+  function remove(a: Agent) {
+    if (removing !== a.id && (!a.source || a.secrets?.length)) return void (removing = a.id);
+    removing = "";
+    act("remove", () => agents.remove(a.id), a.id);
+  }
+  function escape(e: KeyboardEvent) {
+    if (e.key !== "Escape" || form || (search && (e.target as HTMLInputElement).type === "search")) return;
+    if (removing) removing = "";
+    else if (chosen) chosen = "";
+    else onclose();
+  }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && !form && !chosen && onclose()} />
+<svelte:window onkeydown={escape} />
+
+{#snippet oops(at: string)}{#if problem && wrong === at}<p class="problem" role="alert">{problem}</p>{/if}{/snippet}
 
 <section class="settings" aria-label="Agent settings">
   <div class="page" bind:this={page}>
     <header><h1>Agents</h1><button class="icon" aria-label="Close the settings" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></header>
-    <p>weft works with any agent that speaks the Agent Client Protocol. It adds none by itself, and a project can't add one either.</p>
-    {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+    <p>An agent reads and changes the files of your project when you ask for it. weft works with any that speaks the Agent Client Protocol. It adds none by itself, and a project can't add one either.</p>
 
     {#each agents.list as a (a.id)}
       {@const up = newer(a)}
       <div class="mine" class:new={a.id === added}>
-        <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added.</span>{/if}</div>
+        <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added. {project ? "If it needs an account, it asks you to sign in when you write to it." : "Open a project to start a thread with it."}</span>{/if}</div>
         <div class="does">
           {#if a.id === added && project}<button class="start" onclick={() => onstart(a.id)}>Start a thread</button>{/if}
-          {#if agents.list.length > 1}<label><input type="radio" name="first" checked={a.id === agents.first} onchange={() => act("first", () => agents.setFirst(a.id))} /> For new threads</label>{/if}
+          {#if agents.list.length > 1}<label><input type="radio" name="first" checked={a.id === agents.first} onchange={() => act("first", () => agents.setFirst(a.id), a.id)} /> For new threads</label>{/if}
           {#if up}<button disabled={!!busy} onclick={() => act(a.id, () => agents.install(a.source!, a.id))}>{busy === a.id ? "Updating" : `Update to ${up.version}`}</button>{/if}
           <button disabled={!!busy} onclick={() => test(a)}>{busy === `try${a.id}` ? "Testing" : "Test"}</button>
           <button onclick={() => edit(a)}>Edit</button>
-          <button disabled={!!busy} onclick={() => act("remove", () => agents.remove(a.id))}>Remove</button>
+          <button disabled={!!busy} onclick={() => remove(a)}>Remove</button>
         </div>
+        {#if removing === a.id}<div class="sure" role="alert"><span>Remove {a.name}? {a.secrets?.length ? "Its settings and secrets are deleted" : "Its settings are deleted"}.</span><button onclick={() => remove(a)}>Remove it</button><button onclick={() => (removing = "")}>Keep it</button></div>{/if}
+        {@render oops(a.id)}
       </div>
     {/each}
 
@@ -120,17 +139,18 @@
           {/each}
           <button type="button" class="link" onclick={() => form!.secrets.push({ name: "", value: "", old: false })}>Add a secret</button>
         </div>
+        {@render oops("save")}
         <div class="end"><button type="button" onclick={() => (form = null)}>Cancel</button><button class="go" disabled={!form.name.trim() || !form.command.trim() || !!busy}>Save</button></div>
       </form>
     {:else}
       <button class="own" onclick={() => edit()}><i aria-hidden="true" class="codicon codicon-add"></i>Add your own by its command</button>
       <h2>From the public list</h2>
       <input class="search" type="search" aria-label="Search agents" placeholder="Search agents" bind:value={search} />
-      {#if !list}<p>Reading the list</p>{:else if listProblem}<p role="alert">{listProblem}</p>{:else if !shown.length}<p>No agent is called that.</p>{/if}
+      {#if !list}<p role="status"><i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i> Reading the list</p>{:else if listProblem}<p role="alert">{listProblem}</p><button class="again" onclick={readList}>Try again</button>{:else if !shown.length}<p>No agent has “{search.trim()}” in its name or description. You can add your own by its command.</p>{/if}
       <ul>
         {#each shown as o (o.id)}
           <li class:open={chosen === o.id}>
-            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span>{o.missing ?? o.about}</span></button>
+            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
               <div class="detail">
                 <span>{o.version}{o.license ? `, ${o.license}` : ""}{#if o.website}, <a href={o.website} target="_blank" rel="noreferrer">{o.website.replace(/^https?:\/\/(www\.)?/, "")}</a>{/if}</span>
@@ -138,6 +158,7 @@
                 {#if !o.checked}<span class="warn">Its maker gives no checksum, so weft can't check the download.</span>{/if}
                 <span>Runs <code>{o.runs}</code> on your computer, with your rights</span>
                 <button class="go" disabled={!!busy} onclick={() => install(o)}>{busy === o.id ? "Adding" : `Add ${o.name}`}</button>
+                {@render oops(o.id)}
               </div>
             {/if}
           </li>
@@ -146,6 +167,7 @@
       {#if rules.length}
         <h2>Always allowed in this project</h2>
         <ul class="rules">{#each rules as r (r)}<li><code>{ruleWords(r)}</code><button onclick={() => act("rule", async () => { await agents.disallow(r); rules = await agents.allowed(); })}>Ask again</button></li>{/each}</ul>
+        {@render oops("rule")}
       {/if}
     {/if}
   </div>
@@ -153,31 +175,34 @@
 
 <style>
   .settings { position: absolute; inset: 0; z-index: 4; overflow: auto; background: var(--bg); }
-  .page { max-width: 720px; margin: 0 auto; padding: 24px 24px 48px; }
+  .page { container-type: inline-size; max-width: 720px; margin: 0 auto; padding: 24px 24px 48px; }
   header { display: flex; align-items: center; justify-content: space-between; }
   h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--ink-hi); }
   h2 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 6px 0 16px; color: var(--ink-3); }
-  .problem { padding: 8px 12px; background: #3a1d1d; color: var(--ink-hi); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .problem { max-height: 160px; overflow: auto; padding: 8px 12px; background: #3a1d1d; color: var(--ink-hi); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
   .icon { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
-  .mine { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-  .names { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+  .mine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .names { display: flex; flex: 1 1 240px; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
   .names code { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   strong { font-weight: 600; color: var(--ink-hi); }
   small { font-size: 12px; color: var(--ink-3); }
   code { font: 12px/18px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; }
   .mine code { color: var(--ink-3); }
   .ok { color: #73c991; }
-  .does { display: flex; align-items: center; gap: 6px; flex: none; }
+  .does { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .mine > .problem { flex-basis: 100%; margin: 0; }
+  .sure { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; background: #3a2d14; color: var(--ink-hi); }
+  .sure span { flex: 1 1 200px; }
   .does label { display: flex; align-items: center; gap: 5px; margin-right: 6px; }
   .does input { margin: 0; accent-color: var(--blue); }
-  .does button, .rules button, .end button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .does button:hover:enabled, .rules button:hover, .end button:hover:enabled { background: var(--line-2); }
+  .does button, .rules button, .end button, .sure button, .again { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .does button:hover:enabled, .rules button:hover, .end button:hover:enabled, .sure button:hover, .again:hover { background: var(--line-2); }
   button:disabled { opacity: 0.6; cursor: default; }
-  .own { display: flex; align-items: center; gap: 6px; margin-top: 16px; color: #4daafc; }
+  .own { display: flex; align-items: center; min-height: 24px; gap: 6px; margin-top: 16px; color: #4daafc; }
   .own:hover, .link:hover { text-decoration: underline; }
-  .link { align-self: flex-start; color: #4daafc; }
+  .link { align-self: flex-start; min-height: 24px; color: #4daafc; }
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
   form h2 { margin: 8px 0 0; }
   form label, .field { display: flex; flex-direction: column; gap: 4px; }
@@ -191,16 +216,21 @@
   .end .go:hover:enabled, .go:hover:enabled { background: var(--blue-hover); }
   ul { margin: 8px 0 0; padding: 0; list-style: none; }
   ul li { border-bottom: 1px solid var(--line); }
-  .offer { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 32px; padding: 6px 4px; text-align: left; }
+  .offer { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 32px; padding: 6px 4px; text-align: left; }
+  .offer:disabled { opacity: 1; }
+  .offer:disabled strong { color: var(--ink-3); }
+  .offer i { flex: none; align-self: flex-start; line-height: 18px; font-size: 14px; }
+  .offer i.none { visibility: hidden; }
   .offer:hover:enabled { background: var(--hover); }
   .offer strong { flex: none; width: 160px; font-weight: 400; }
   .has { margin-left: 8px; color: #73c991; }
   .start { color: #4daafc; }
   .offer span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .open .offer span { white-space: normal; }
-  .detail { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 2px 4px 14px 176px; color: var(--ink-3); }
+  .detail { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 2px 4px 14px 194px; color: var(--ink-3); }
   .detail .go { margin-top: 4px; }
   a { color: #4daafc; }
   .warn { color: #e2c08d; }
+  @container (max-width: 520px) { .offer { flex-wrap: wrap; row-gap: 0; } .offer strong { flex: 1; } .offer span { flex-basis: 100%; padding-left: 22px; } .detail { padding-left: 26px; } }
   .rules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 4px; }
 </style>
