@@ -3,7 +3,7 @@
   import { ago } from "./git.svelte.ts";
   import type { Comment, Comments } from "./comments.svelte.ts";
 
-  let { comments, x, y, onask, onthread, onerror }: { comments: Comments; x: number; y: number; onask: (c: Comment) => void; onthread: (id: string) => void; onerror: (e: unknown) => void } = $props();
+  let { comments, x, y, onask, onthread, onsolved, onerror }: { comments: Comments; x: number; y: number; onsolved: () => void; onask: (c: Comment) => void; onthread: (id: string) => void; onerror: (e: unknown) => void } = $props();
   const WIDTH = 252;
   let height = $state(0);
   let room = $state(0);
@@ -39,8 +39,8 @@
     {:else if c}
       <div role="dialog" aria-label="Comment {comments.number(c.id)}">
         <p>{c.text}</p>
-        <div class="about">{#if c.asked}<button class="link" title="Show the thread" onclick={() => onthread(c.asked!.thread)}>Asked {c.asked.agent}, {ago(c.asked.when / 1000)}</button>{:else}<small>{c.by ? `${c.by}, ` : ""}{ago(c.made / 1000)}</small>{/if}<button class="icon" aria-label="Edit" title="Edit" onclick={() => (editing = { id: c.id, text: c.text })}><i aria-hidden="true" class="codicon codicon-edit"></i></button></div>
-        <div class="do"><button class="plain" onclick={() => onask(c)}>{c.asked ? "Ask again" : "Ask agent"}</button><button class="plain" onclick={() => act(comments.save(c, { solved: true }).then(() => (comments.open = 0)))}>Resolve</button></div>
+        <div class="about">{#if c.asked}<button class="link" title="Show the thread" onclick={() => onthread(c.asked!.thread)}>Asked {c.asked.agent}, {ago(c.asked.when / 1000)}</button>{:else}<small>{c.by ? `${c.by}, ` : ""}{ago(c.made / 1000)}</small>{/if}<button class="icon" aria-label="Edit" title="Edit" onclick={() => (editing = { id: c.id, text: c.text })}><i aria-hidden="true" class="codicon codicon-edit"></i></button><button class="icon" aria-label="Close the comment" title="Close (Esc)" onclick={() => (comments.open = 0)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+        <div class="do"><button class="plain" onclick={() => onask(c)}>{c.asked ? "Ask again" : "Ask agent"}</button><button class="plain" onclick={() => act(comments.save(c, { solved: true }).then(() => { comments.open = 0; onsolved(); }))}>Resolve</button></div>
       </div>
     {/if}
   </div>
@@ -54,7 +54,7 @@
   .about { display: flex; align-items: center; margin-top: 6px; }
   .link { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #4daafc; }
   .link:hover { text-decoration: underline; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
   .icon:hover { background: var(--line-2); }
   .about + .do { margin-top: 6px; }
   small { flex: 1; font-size: 12px; color: var(--ink-3); }

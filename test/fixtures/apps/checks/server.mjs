@@ -41,6 +41,7 @@ const server = http.createServer((q, r) => {
     return q.on("end", () => r.writeHead(303, { location: "/thanks" }).end());
   }
   if (url.pathname === "/moved") return r.writeHead(302, { location: "/second" }).end();
+  if (url.pathname === "/dead") return q.socket.destroy();
   if (url.pathname === "/hostile") return html(page("Hostile", "", hostile));
   if (url.pathname === "/thanks") return html(page("Thanks", "", ""));
   if (url.pathname === "/second") return html(page("Second", '<p style="height:2000px">A long page.</p>', ""));

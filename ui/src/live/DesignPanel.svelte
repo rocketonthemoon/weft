@@ -6,9 +6,9 @@
   import SizeField from "./SizeField.svelte";
   import WordsField from "./WordsField.svelte";
 
-  let { design, page, project, fresh, onask, onwords, onfind, onpicture, onwrote, onopen, onnote, onerror }: {
+  let { design, page, project, fresh, onask, onwords, onfind, onpicture, onwrote, onopen, onnote, onerror, onchoose, choosing }: {
     design: Design; page: string; project: number; fresh: unknown; onask: () => void; onwords: () => void; onfind: (text: string) => void; onpicture: (path: string) => void; onwrote: () => void;
-    onopen: (file: string, line: number) => void; onnote: (s: string) => void; onerror: (e: unknown) => void;
+    onopen: (file: string, line: number) => void; onnote: (s: string) => void; onerror: (e: unknown) => void; onchoose?: () => void; choosing: boolean;
   } = $props();
 
   const l = $derived(design.layer);
@@ -57,12 +57,12 @@
 {/snippet}
 
 {#if !l || !design.look}
-  <div class="none"><p>{design.id ? "Reading" : "Move over a page and click the name that appears on an element. Then its size, colours and text are here."}</p></div>
+  <div class="none">{#if design.id}<p>Reading the element</p>{:else}<h2>Nothing chosen</h2><p>Choose an element on a page to change its size, colours and text here.</p>{#if onchoose}<button class="choose" disabled={choosing} onclick={onchoose}>{choosing ? "Click it on the page" : "Choose an element"}</button>{/if}{/if}</div>
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" onkeydown={keys} oninput={(e) => typing(e, true)} onchange={(e) => typing(e, false)} onfocusout={(e) => typing(e, false)}>
     <div class="head">
-      <div class="first"><i aria-hidden="true" class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span>{nth} of {design.same.length} on {page}</span>{/if}</div>
+      <div class="first"><i aria-hidden="true" class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
         <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft leaves changes to the agent.</p>{/if}
@@ -135,13 +135,18 @@
 {/if}
 
 <style>
-  .none { flex: 1; padding: 16px 20px; }
+  .none { flex: 1; padding: 21px 20px; }
+  h2 { margin: 0 0 6px; font-size: 15px; line-height: 22px; font-weight: 400; color: var(--ink-hi); }
+  .choose { height: 24px; margin-top: 14px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .choose:hover:enabled { background: var(--blue-hover); }
+  .choose:disabled { background: var(--field); color: var(--ink-3); cursor: default; }
   p { margin: 0; color: var(--ink-3); }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .head, section, fieldset { padding: 10px 12px; border-bottom: 1px solid var(--line); }
   .first, .file { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 22px; text-align: left; }
   .first strong { font-weight: 600; color: var(--ink-hi); }
-  .first span { margin-left: auto; color: var(--ink-3); }
+  .first strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .first span { min-width: 72px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .head i { font-size: 14px; color: var(--ink-3); }
   .head .part { color: #ee9d28; }
   .file { min-width: 0; overflow: hidden; }

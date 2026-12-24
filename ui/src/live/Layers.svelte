@@ -44,7 +44,8 @@
     if (e.key === "ArrowDown") go(i + 1);
     else if (e.key === "ArrowUp") go(i - 1);
     else if (e.key === "ArrowRight" && r.kids) shut[r.l.id] = false;
-    else if (e.key === "ArrowLeft" && r.open) shut[r.l.id] = true;
+    else if (e.key === "ArrowLeft" && r.open && (r.l.id === design.id || !line.has(r.l.id))) shut[r.l.id] = true;
+    else if (e.key === "ArrowLeft" && r.depth) go(rows.findLastIndex((x, n) => n < i && x.depth < r.depth));
     else if (e.key === "Enter" || e.key === " ") onchoose(r.l.id);
     else return;
     e.preventDefault();
@@ -67,7 +68,7 @@
   .row { display: flex; align-items: center; gap: 5px; height: 22px; padding-right: 8px; cursor: pointer; }
   .row:hover { background: var(--hover); }
   .row.on { background: var(--sel); color: #fff; }
-  .twist { flex: none; display: grid; width: 16px; height: 22px; place-items: center; }
+  .twist { flex: none; display: grid; width: 24px; height: 22px; margin: 0 -4px; place-items: center; }
   i { flex: none; font-size: 14px; color: var(--ink-3); }
   .part { color: #ee9d28; }
   .on i { color: #fff; }

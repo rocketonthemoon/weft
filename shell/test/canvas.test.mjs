@@ -108,6 +108,17 @@ test("a redirect stays on its artboard and says where it went", async () => {
   await win.locator(".tab", { hasText: "/moved" }).getByText("shows /second").waitFor();
 });
 
+test("a page that does not load says so, and can be loaded again", async () => {
+  await open(`${origin}/dead`);
+  await win.locator(".tab", { hasText: "/dead" }).getByText("did not load").waitFor();
+  await win.getByRole("heading", { name: "/dead did not load" }).waitFor();
+  await win.getByRole("button", { name: "Load again", exact: true }).click();
+  await win.getByRole("heading", { name: "/dead did not load" }).waitFor({ state: "detached" });
+  await win.getByRole("heading", { name: "/dead did not load" }).waitFor(); // it still gives no answer
+  await win.getByRole("button", { name: "Take /dead off the canvas" }).click();
+  await win.getByText("Not on the canvas").waitFor();
+});
+
 test("a page that leaves the app opens in its own window", async () => {
   const other = weft.waitForEvent("window");
   await click("/second", "#away");

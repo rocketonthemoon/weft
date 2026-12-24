@@ -73,7 +73,7 @@
       <legend>What</legend>
       <div class="pick">
         {#if element}<label><input type="radio" bind:group={what} value="element" /><span>{element.label}, the chosen element</span></label>{/if}
-        <label><input type="radio" bind:group={what} value="page" /><span>{page.path}</span></label>
+        <label><input type="radio" bind:group={what} value="page" /><span title={page.path}>{drawn ? page.path : `This page, ${page.path}`}</span></label>
         {#if all.length > 1}<label class:off={as === "video"}><input type="radio" bind:group={what} value="all" disabled={as === "video"} /><span>All {all.length} {drawn ? "artboards" : "pages on the canvas"}</span></label>{/if}
       </div>
     </fieldset>

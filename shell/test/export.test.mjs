@@ -217,7 +217,7 @@ test("the canvas as it is now, with what was typed", async () => {
   const f = await (await win.locator("iframe.on").elementHandle()).contentFrame();
   await f.evaluate(() => { document.body.style.background = "#00ff00"; });
   await openExport();
-  await choose("/", "Picture", "As it is on the canvas now, with open menus and typed text");
+  await choose("This page, /", "Picture", "As it is on the canvas now, with open menus and typed text");
   const p = await pixels(await save("now.png"), [[600, 500]]);
   assert.equal(p.at[0], "0,255,0");
   assert.ok(p.width >= 900, `${p.width}`);

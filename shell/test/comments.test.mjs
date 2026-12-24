@@ -145,6 +145,15 @@ test("what is typed is not lost, and a comment can be changed", async () => {
   await place("p", undefined);
   const box = win.getByLabel("Comment", { exact: true }).and(win.locator("textarea"));
   await box.fill("Half a thou");
+  // News of the core, such as a new terminal, does not end the writing.
+  const terminal = win.locator("footer").getByRole("button", { name: "Terminal" });
+  await terminal.click();
+  await win.getByRole("button", { name: /^New terminal/ }).click();
+  await win.locator(".term").waitFor();
+  await win.waitForTimeout(500);
+  await terminal.click();
+  assert.equal(await box.inputValue(), "Half a thou");
+  await box.focus();
   await win.keyboard.press("Escape");
   await box.waitFor({ state: "detached" });
   await place("p", undefined);

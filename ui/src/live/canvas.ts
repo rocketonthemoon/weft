@@ -7,7 +7,7 @@
 export const WIDTH = 1200;
 export const HEIGHT = 800;
 const GAP_X = 100;
-const GAP_Y = 220; // the name of a page has room above it, also when all is shown small
+export const GAP_Y = 220; // the name of a page has room above it, also when all is shown small
 const COLUMNS = 3;
 
 /** How many pages come on the canvas by themselves. Each is a live copy of the app. */
@@ -200,6 +200,9 @@ export function asPath(text: string): string {
 
 export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 2;
+
+/** How much a turn of the wheel zooms. A pinch comes as many small steps; one notch of a mouse is a large one, and must not jump. */
+export const wheelZoom = (dy: number) => Math.exp(-Math.max(-25, Math.min(25, dy)) * 0.01);
 
 /** Zooms by a factor and keeps the point (x, y) of the view where it is. */
 export function zoomAt(cam: Camera, factor: number, x: number, y: number): Camera {

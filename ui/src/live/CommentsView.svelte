@@ -56,7 +56,7 @@
   .go { height: 28px; margin-left: 20px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: #fff; }
   .go:hover:enabled { background: var(--blue-hover); }
   button:disabled { opacity: 0.4; cursor: default; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
   .icon:hover:enabled, .icon[aria-pressed="true"] { background: rgb(90 93 94 / 31%); }
   .row { display: flex; align-items: center; height: 24px; padding: 0 12px 0 20px; color: var(--ink-3); }
   .row:hover { background: var(--hover); }
