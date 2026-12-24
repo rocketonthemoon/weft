@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -112,6 +113,20 @@ func (h *Hand) Work() (context.Context, error) {
 		return nil, Refused("The person has not asked for anything now, so weft does nothing.")
 	}
 	return h.t.doing, nil
+}
+
+// manyUses is when the person hears that an agent uses weft a lot.
+const manyUses = 100
+
+// Count counts the uses in a turn. An agent can go round in circles, and that costs its plan.
+func (h *Hand) Count() {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	if h.t.uses++; h.t.uses%manyUses == 0 && h.t.inTurn {
+		h.t.head.Uses = h.t.uses
+		h.m.headChanged(h.t)
+		h.m.note(h.t, fmt.Sprintf("The agent used weft %d times for this request. If it goes round in circles, stop it.", h.t.uses))
+	}
 }
 
 // Wish is what an agent wants to do with a tool.

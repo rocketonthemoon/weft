@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { ruleWords, type Agents } from "./agents.svelte.ts";
+  import { ruleWords, type Agents, type HandGroup } from "./agents.svelte.ts";
   import * as core from "./api.ts";
   import { size } from "./history.ts";
 
   let { agents, project, version, newer, prefs, id, onprefs, onagents, onrun, onerror }: { agents: Agents; project: string; version: string; newer: string; prefs: core.Prefs; id: number; onprefs: (p: core.Prefs) => void; onagents: () => void; onrun: () => void; onerror: (e: unknown) => void } = $props();
   let rules = $state.raw<string[]>([]);
   $effect(() => { if (project) { void agents.thread?.status; agents.allowed().then((r) => (rules = r), onerror); } });
+  let can = $state.raw<HandGroup[]>([]);
+  $effect(() => { if (project) agents.hands().then((g) => (can = g), onerror); });
+  const turn = async (id: string, on: boolean) => { try { can = await agents.setHands(id, on); } catch (e) { can = [...can]; onerror(e); } };
   let kept = $state(-1);
   let sure = $state(false);
   const past = <T>(what: string) => core.call<T>("POST", `/live/history/${what}?project=${id}`, {});
@@ -27,6 +30,9 @@
 {#if project}
   <h3>{project}</h3>
   <button class="plain" onclick={onrun}>What weft runs</button>
+  <p>What agents can do in weft, in this project:</p>
+  {#each can as g (g.id)}<label><input type="checkbox" checked={g.on} onchange={(e) => turn(g.id, e.currentTarget.checked)} /><span>{g.name}<small>{g.about}</small></span></label>{/each}
+  <p>They still have their own ways to work with files and commands. How much they may do without asking you is a choice in each thread.</p>
   {#if rules.length}
     <p>Agents may always do this here:</p>
     {#each rules as r (r)}<div class="row"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="icon" aria-label="Ask again before: {ruleWords(r)}" title="Ask again" onclick={() => forget(r).catch(onerror)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/each}

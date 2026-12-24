@@ -1,0 +1,185 @@
+package live
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/runplan"
+)
+
+// Every tool, with each choice of the person. What is risky is written down here a second time, so that nothing becomes
+// free by mistake. A new tool has to be added.
+func TestEveryToolAsks(t *testing.T) {
+	d := newDeck(t, nil)
+	d.fakeWindow(func(what string, _ json.RawMessage) string {
+		return `{"is":{"text":"Done here.","page":"/book","names":["button “Send”"]}}`
+	})
+	dir := d.s.session.project.Folder
+	d.call("POST", "/live/git/start", struct{}{}, nil, 200)
+	gitIn(t, dir, "config", "user.name", "Ada")
+	gitIn(t, dir, "config", "user.email", "ada@example.com")
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{{Name: "Web", Static: true, Pages: true}}}, nil, 200)
+	d.access(agent.Full)
+	helper := d.ask(`tool thread_ask {"agent":"Skipper","title":"Wait","text":"tell"}`)
+	helper = strings.Fields(helper[strings.Index(helper, "thread "):])[1]
+
+	type row struct {
+		tool, input string
+		risk        risk
+	}
+	all := []row{
+		{"answer_wait", `{"id":"x"}`, looks},
+		{"weft_state", `{}`, looks},
+		{"page_read", `{}`, looks},
+		{"page_picture", `{}`, looks},
+		{"page_log", `{}`, looks},
+		{"page_wait", `{}`, looks},
+		{"page_open", `{"page":"/"}`, usual},
+		{"page_do", `{"steps":[{"do":"click","element":"a"}]}`, usual},
+		{"page_run", `{"code":"1"}`, danger},
+		{"app_output", `{"id":"x"}`, looks},
+		{"app_run", `{"do":"restart"}`, usual},
+		{"terminal", `{"text":"echo hi"}`, danger},
+		{"show", `{"view":"git"}`, usual},
+		{"canvas", `{}`, usual},
+		{"comments", `{}`, looks},
+		{"comment", `{"resolve":1}`, usual},
+		{"export", `{"as":"png","pages":["/"]}`, usual},
+		{"git_status", `{}`, looks},
+		{"git_commit", `{"message":"Change"}`, usual},
+		{"git_change", `{"do":"create","branch":"other"}`, danger},
+		{"agents", `{}`, looks},
+		{"thread_read", `{"thread":"` + helper + `"}`, looks},
+		{"thread_stop", `{"thread":"` + helper + `"}`, usual},
+		{"thread_ask", `{"agent":"Skipper","text":"tell"}`, danger},
+	}
+	for _, h := range d.s.hands {
+		if !slices.ContainsFunc(all, func(x row) bool { return x.tool == h.Name }) {
+			t.Errorf("%s is not in this test", h.Name)
+		}
+	}
+	for _, mode := range []string{agent.AskAlways, agent.AskRisky, agent.Full} {
+		d.access(mode)
+		for _, x := range all {
+			d.send("tool " + x.tool + " " + x.input)
+			asked := x.risk == danger && mode != agent.Full || x.risk == usual && mode == agent.AskAlways
+			if asked {
+				d.answer("no")
+			}
+			got := d.said(d.until(d.thread, agent.Idle)) // fails if it asks and should not
+			if strings.Contains(got, "The person said no") != asked {
+				t.Errorf("%s with %q: %s", x.tool, mode, got)
+			}
+		}
+	}
+}
+
+func TestToolsTurnedOff(t *testing.T) {
+	d := newDeck(t, nil)
+	turn := func(id string, on bool) (list []group) {
+		d.call("POST", "/live/hands", map[string]any{"id": id, "on": on}, &list, 200)
+		return list
+	}
+	key := d.ask("key")
+	offered := func() string {
+		r, _ := http.NewRequest("POST", d.origin+handsPath, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		r.Header.Set("Authorization", "Bearer "+key)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var out json.RawMessage
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return string(out)
+	}
+	for _, g := range groups {
+		if !slices.ContainsFunc(d.s.hands, func(h *hand) bool { return h.group == g.ID }) {
+			t.Errorf("no tool is in %s", g.ID)
+		}
+	}
+	d.has(offered(), "git_status", "page_read", "terminal", "thread_ask")
+	turn("weft", false)
+	if list := turn("agents", false); list[0].On != true || list[2].On || list[3].On {
+		t.Errorf("%+v", list)
+	}
+	if got := offered(); strings.Contains(got, `"git_status"`) || strings.Contains(got, `"thread_ask"`) || !strings.Contains(got, `"page_read"`) {
+		t.Errorf("offered: %s", got)
+	}
+	d.access(agent.Full) // full access does not turn it on again
+	d.has(d.ask("tool git_status"), "The person turned this off in this project.")
+	d.has(d.ask("tool weft_state"), "programs")
+	turn("weft", true)
+	d.has(offered(), "git_status")
+	turn("nothing", false)
+	d.has(offered(), "git_status")
+}
+
+func TestManyUses(t *testing.T) {
+	d := newDeck(t, nil)
+	d.send(strings.Repeat("quiet weft_state\n", 101) + "wait")
+	told := false
+	for i := 0; i < 400 && !told; i++ {
+		h, list := d.read(d.thread)
+		told = h.Uses == 100 && slices.ContainsFunc(list, func(e agent.Entry) bool {
+			return e.Type == "note" && strings.Contains(e.Text, "used weft 100 times")
+		})
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !told {
+		t.Fatal("the person is not told")
+	}
+	d.call("POST", "/live/threads/stop", map[string]string{"thread": d.thread}, nil, 200)
+	d.until(d.thread, agent.Idle)
+	d.ask("tell")
+	if h, _ := d.read(d.thread); h.Uses != 0 {
+		t.Error("the next request begins with the count of the last")
+	}
+}
+
+// After weft was closed, or its core broke, an old key opens nothing.
+func TestKeysEndWithTheCore(t *testing.T) {
+	d := newDeck(t, nil)
+	key := d.ask("key")
+	st, state := d.s.cfg.Store, filepath.Join(t.TempDir(), "state")
+	d.s.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://" + strings.Replace(ln.Addr().String(), "127.0.0.1", "localhost", 1)
+	s, err := New(Config{Origin: origin, Secret: secret, Store: st, State: state, Program: os.Args[0], AppChanged: func(string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: s} //nolint:gosec // a test
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { s.Close(); _ = srv.Close() }()
+	d.s, d.origin, d.project = s, origin, ""
+	var now State
+	d.call("POST", "/live/projects", map[string]string{"folder": d.dir}, &now, 200)
+	d.project = strconv.FormatInt(now.Project.ID, 10)
+	try := func(k string) int {
+		r, _ := http.NewRequest("POST", d.origin+handsPath, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		r.Header.Set("Authorization", "Bearer "+k)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	fresh := d.ask("key")
+	if fresh == key || try(key) != http.StatusForbidden || try(fresh) != 200 {
+		t.Error("the key from before still works, or the new one does not")
+	}
+}

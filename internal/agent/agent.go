@@ -167,6 +167,7 @@ type Head struct {
 	Queue    []string  `json:"queue"`
 	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one
 	Access   string    `json:"access"`           // what it may do with weft without a question
+	Uses     int       `json:"uses,omitempty"`   // of weft's tools in this turn, once they are many
 	Used     int64     `json:"used,omitempty"`   // of the agent's memory
 	Size     int64     `json:"size,omitempty"`
 }

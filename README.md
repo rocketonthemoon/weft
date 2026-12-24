@@ -17,6 +17,8 @@ mark a part of it and ask your agent. What changes is your code.
   code makes several elements, you decide: all, or only this one. Where weft isn't sure of the place, it leaves the change to the agent.
 - **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com). Drag over a part of a
   page and it gets the picture, the page and the element. You see every change, keep it or reject it, and can undo a whole turn.
+- **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, or give work to
+  another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
 - **An editor underneath.** Files, code tabs, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: <kbd>Ctrl+Shift+`</kbd>), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
@@ -51,7 +53,8 @@ npm start
 - weft asks before it runs commands it hasn't run before, and again when they change.
 - The app on the canvas has no access to weft or to your files. How: [`shell/src/guard.mjs`](shell/src/guard.mjs).
 - An agent is a program that runs with your rights, like any other. weft shows what it asks for, but can't hold it back from
-  everything. Add only agents you trust.
+  everything. Add only agents you trust. What it may do in weft without a question is your choice in each thread; what a page says could
+  mislead it, so give full access only where you trust the app, too.
 
 ## How it is built
 

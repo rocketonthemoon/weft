@@ -11,7 +11,10 @@ change, and git keeps track. There are no separate design files.
 
 ## Decisions already made
 
-- weft works on the project's own files. The agent talks to weft over ACP. No MCP.
+- weft works on the project's own files. The agent talks to weft over ACP.
+- **Agents can control weft**: the app's pages, running and terminals, weft's window and git, and other agents. weft gives
+  each thread its own tools over a small MCP server that is built in, so there is nothing to set up. (This replaces an
+  earlier decision, "No MCP".) New threads ask before what is risky; the person can choose another way for each thread.
 - No preview mode and no tool modes. Click uses the app, the tag on an element edits it, a drag asks.
 - The terminal opens at the bottom, chat is on the right.
 - The Vector Store and the Design System are gone.

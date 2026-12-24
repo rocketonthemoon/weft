@@ -131,7 +131,6 @@ test("the agent reads a page, fills in its form in one go and sees what came of 
   const done = await steps("/book.html", { do: "type", element: of("field “Name"), text: "Ada Löv" }, { do: "type", element: of("date field"), text: "2026-05-31" }, { do: "choose", element: of("choice “Port"), text: "Hvar" },
     { do: "click", element: of("checkbox") }, { do: "add", element: of("field “Note"), text: " and new" }, { do: "click", element: of("button “Send") });
   assert.match(done, /Done\./);
-  await shoot("uses");
   assert.match(await ask('tool page_wait {"text":"Thanks Ada Löv on 2026-05-31 from Hvar with a bike, old and new"}'), /shows the text/);
   const log = await ask("tool page_log");
   assert.match(log, /error: a broken thing/);
@@ -218,6 +217,7 @@ test("a click of the person takes the page over, until they let the agent go on"
   await say([type, wait, type].join("\n"));
   await win.getByText("Skipper uses this page").waitFor();
   await win.waitForTimeout(1200);
+  await shoot("uses");
   await clickIn("Book", "Name");
   await win.getByText("You use this page. Skipper waits.").waitFor();
   await shoot("taken");
@@ -353,4 +353,25 @@ test("an agent gives work to another one, and the person sees both", async () =>
   await helper.getByText("Done").waitFor();
   await stop().click();
   await idle();
+});
+
+test("a page that loads again in the middle is said, and the agent can go on", async () => {
+  await win.getByLabel("What the agent may do in weft").selectOption("full");
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"location.reload(); await new Promise(() => {})"}'), /went away|ended with an error/);
+  const { of } = await names("/book.html");
+  const said = await steps("/book.html", { do: "type", element: of("field “Name"), text: "after it" });
+  assert.match(said, /Done\./);
+  assert.equal(await page("Book").getByLabel("Name").inputValue(), "after it");
+});
+
+test("the person turns off what agents can do in this project", async () => {
+  await win.getByRole("button", { name: "Settings", exact: true }).click();
+  const box = win.getByRole("checkbox", { name: /^Your app's pages/ });
+  await box.scrollIntoViewIfNeeded();
+  assert.equal(await box.isChecked(), true);
+  await box.uncheck();
+  await shoot("settings");
+  assert.match(await ask("tool page_read"), /The person turned this off in this project/);
+  await box.check();
+  assert.doesNotMatch(await ask("tool page_read"), /turned this off/);
 });

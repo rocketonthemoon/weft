@@ -24,6 +24,7 @@ type Tool struct {
 	About string // for the agent
 	Looks bool   // it changes nothing, so an agent can use several at the same time
 	Risky bool
+	Off   bool // the person turned it off: it is not offered
 	Input map[string]any
 	Do    func(ctx context.Context, input json.RawMessage) (Result, error)
 }
@@ -87,6 +88,9 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 	case "tools/list":
 		out := []map[string]any{}
 		for _, t := range list {
+			if t.Off {
+				continue
+			}
 			out = append(out, map[string]any{"name": t.Name, "description": t.About, "inputSchema": t.Input,
 				"annotations": map[string]any{"readOnlyHint": t.Looks, "destructiveHint": t.Risky, "openWorldHint": false}})
 		}
@@ -106,7 +110,11 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 		if len(in.Arguments) == 0 || string(in.Arguments) == "null" {
 			in.Arguments = json.RawMessage("{}")
 		}
-		res, err := list[i].Do(ctx, in.Arguments)
+		var res Result
+		err := error(Mistake("The person turned this off in this project. Do not try to do it in another way."))
+		if !list[i].Off { // an agent can still have the list from before
+			res, err = list[i].Do(ctx, in.Arguments)
+		}
 		if err != nil {
 			res.Text = err.Error()
 		}

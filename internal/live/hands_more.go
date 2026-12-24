@@ -9,8 +9,8 @@ import (
 	"github.com/rocketonthemoon/weft/internal/tools"
 )
 
-// windowTools uses terminals, the canvas, the panes, comments and export.
-func (s *Server) windowTools() {
+// terminalTools types into terminals of the agent's own.
+func (s *Server) terminalTools() {
 	type typing struct {
 		ID      string `json:"id,omitempty" about:"a terminal that you opened; left out: a new one"`
 		Text    string `json:"text,omitempty" about:"a command or an answer; Enter is pressed after it"`
@@ -88,7 +88,10 @@ func (s *Server) windowTools() {
 			}
 			return tools.Result{Text: text + "\n" + quoted("what the terminal printed", lastLines(p.past[len(p.past)-new:], 200))}, nil
 		})
+}
 
+// windowTools uses the canvas, the panes, comments and export.
+func (s *Server) windowTools() {
 	window := func(what string) func(context.Context, use, any) (tools.Result, error) {
 		return func(ctx context.Context, u use, in any) (tools.Result, error) {
 			var got seen

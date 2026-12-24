@@ -82,6 +82,7 @@ type thread struct {
 	proc      *process
 	cancel    context.CancelFunc
 	inTurn    bool
+	uses      int // of weft's tools in this turn
 	turn      int // the entry of the running request
 	stopping  bool
 	replay    bool
@@ -680,6 +681,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
 	t.lost = nil
+	t.uses, t.head.Uses = 0, 0
 	t.doing, t.endDoing = context.WithCancel(context.Background())
 	clear(t.touched)
 	m.entryChanged(t, e)

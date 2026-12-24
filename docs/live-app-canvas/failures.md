@@ -86,6 +86,18 @@ design but has no test of its own.
 | A stored version is damaged | Is never written into your file | `TestDamagedVersion` |
 | Kept text is damaged | Is put aside, and weft starts | a damaged one is put aside |
 
+## Agents that control weft
+
+| What happens | What weft does | Test |
+| --- | --- | --- |
+| An agent goes round in circles | After every 100 uses of weft in one turn the thread says so, and weft notifies you if it is not in front. Stop ends all of it | `TestManyUses` |
+| A page loads again, or goes away, while an agent uses it | The agent hears it, and can go on with the new page | a page that loads again in the middle is said, and the agent can go on |
+| You click or type in a page that an agent uses | You have the page, and the agent waits until you let it go on | a click of the person takes the page over, until they let the agent go on |
+| You answer late | The agent hears that you have not answered yet, and goes on waiting. Nothing is done without your answer | `TestSlowAnswer` |
+| Something changed between the question and your answer, such as one more commit to push | Nothing is done, and the agent looks again | `TestGitTools` |
+| weft's core breaks or starts again | The keys from before open nothing. A new one comes with the next request | `TestKeysEndWithTheCore` |
+| An agent that another one started asks for more | It starts with the same access, can't start others, and stops with the first | `TestAgentTools` |
+
 ## What weft can't promise
 
 - **The last moments of typing** before a power cut: up to 2 seconds.
@@ -94,6 +106,12 @@ design but has no test of its own.
 - **Files that git ignores, when a command deletes them.** Only `.env` files are copied before an agent's turn, and not those inside a folder that is
   ignored as a whole.
 - **Secret files.** Copies of `.env` files are in weft's own folder. Only your user can read them there, but so can every program that you run.
+
+- **What a page tells an agent.** A page can hold text that tries to mislead it. weft marks such text as content, but an agent
+  can still fall for it. Use full access only for apps and agents that you trust.
+- **What a click does in your app.** Clicks are real: they can send a mail or change data there. weft can't take that back.
+- **A thread's key.** Programs that run as you could read it while the agent runs. It gives them no more than what that
+  thread may do in weft.
 
 ## Try it yourself in five minutes
 

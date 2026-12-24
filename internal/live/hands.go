@@ -9,6 +9,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,14 +55,15 @@ type hand struct {
 	tools.Tool
 	label  string // for the person, if there are no better words
 	risk   risk
-	writes bool // it can change files of the project
+	group  string // see groups; "" can't be turned off
+	writes bool   // it can change files of the project
 	do     func(ctx context.Context, u use, input json.RawMessage) (tools.Result, error)
 }
 
 // add makes a tool of a function. say may be nil: then the label says enough.
 func add[T any](s *Server, name, label string, r risk, about string, say func(context.Context, use, T) (words, error), do func(context.Context, use, T) (tools.Result, error)) *hand {
 	var none T
-	h := &hand{label: label, risk: r}
+	h := &hand{label: label, risk: r, group: s.group}
 	h.Name, h.About, h.Looks, h.Risky, h.Input = name, about, r == looks, r == danger, tools.Schema(none)
 	h.do = func(ctx context.Context, u use, input json.RawMessage) (tools.Result, error) {
 		var in T
@@ -143,9 +146,17 @@ func (s *Server) handRequests(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusRequestEntityTooLarge, "too large")
 		return
 	}
+	off, err := s.groupsOff(r.Context(), ss)
+	if err != nil {
+		log.Printf("[weft] what agents may use: %v", err)
+		refuse(http.StatusInternalServerError, "weft can't read its settings.")
+		return
+	}
 	list := make([]tools.Tool, 0, len(s.hands))
 	for _, x := range s.hands {
-		list = append(list, x.Tool)
+		t := x.Tool
+		t.Off = slices.Contains(off, x.group)
+		list = append(list, t)
 	}
 	out := tools.Answer(context.WithValue(r.Context(), handKey{}, use{h, s, ss}), body, "1", aboutHands, list)
 	if out == nil {
@@ -175,6 +186,9 @@ type jobs struct {
 
 func (s *Server) useTool(ctx context.Context, h *hand, input json.RawMessage) (tools.Result, error) {
 	u := ctx.Value(handKey{}).(use)
+	if h.Name != "answer_wait" {
+		u.Count()
+	}
 	// The work belongs to the turn, not to this request: an agent that gives up on it can come back.
 	work, err := u.Work()
 	if err != nil {
@@ -301,9 +315,86 @@ func (s *Server) handTools() {
 			b, err := json.Marshal(out)
 			return tools.Result{Text: string(b)}, err
 		})
-	s.runTools()
-	s.pageTools()
-	s.windowTools()
-	s.gitTools()
-	s.agentTools()
+	for _, g := range groups {
+		s.group = g.ID
+		g.add(s)
+	}
+}
+
+// groups of tools, each of which the person can turn off for a project.
+var groups = []struct {
+	ID, Name, About string
+	add             func(*Server)
+}{
+	{"pages", "Your app's pages", "Open pages, click, type and take pictures", (*Server).pageTools},
+	{"run", "Running and terminals", "Start and stop your app, use terminals", func(s *Server) { s.runTools(); s.terminalTools() }},
+	{"weft", "weft and git", "Show files, comment, export, commit, push", func(s *Server) { s.windowTools(); s.gitTools() }},
+	{"agents", "Other agents", "Give them work and read their threads", (*Server).agentTools},
+}
+
+type group struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	About string `json:"about"`
+	On    bool   `json:"on"`
+}
+
+func offKey(ss *session) string { return "hands off " + strconv.FormatInt(ss.project.ID, 10) }
+
+func (s *Server) groupsOff(ctx context.Context, ss *session) ([]string, error) {
+	text, _, err := s.cfg.Store.Setting(ctx, offKey(ss))
+	return strings.Fields(text), err
+}
+
+func (s *Server) groupRoutes() {
+	list := func(ctx context.Context, ss *session) ([]group, error) {
+		off, err := s.groupsOff(ctx, ss)
+		out := []group{}
+		for _, g := range groups {
+			out = append(out, group{g.ID, g.Name, g.About, !slices.Contains(off, g.ID)})
+		}
+		return out, err
+	}
+	open := func(r *http.Request) (*session, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.session == nil || strconv.FormatInt(s.session.project.ID, 10) != r.URL.Query().Get("project") {
+			return nil, httpError{http.StatusConflict, "Another project is open now."}
+		}
+		return s.session, nil
+	}
+	s.handle("GET /live/hands", func(r *http.Request) (any, error) {
+		ss, err := open(r)
+		if err != nil {
+			return nil, err
+		}
+		return list(r.Context(), ss)
+	})
+	s.handle("POST /live/hands", func(r *http.Request) (any, error) {
+		var in struct {
+			ID string `json:"id"`
+			On bool   `json:"on"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		ss, err := open(r)
+		if err != nil {
+			return nil, err
+		}
+		s.groupMu.Lock()
+		defer s.groupMu.Unlock()
+		off, err := s.groupsOff(r.Context(), ss)
+		if err != nil {
+			return nil, err
+		}
+		off = slices.DeleteFunc(off, func(x string) bool { return x == in.ID })
+		if !in.On {
+			off = append(off, in.ID)
+		}
+		if err := s.cfg.Store.SetSetting(r.Context(), offKey(ss), strings.Join(off, " ")); err != nil {
+			return nil, err
+		}
+		return list(r.Context(), ss)
+	})
 }

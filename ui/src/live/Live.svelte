@@ -443,6 +443,9 @@
     for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
+      const uses = `uses ${t.id}`;
+      now[uses] = `${t.uses ?? 0}`;
+      if (t.uses && uses in before && before[uses] !== now[uses]) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} used weft ${t.uses} times`, "Look whether it goes round in circles.", t.id);
       const was = before[t.id];
       now[t.id] = t.status;
       if (!was || was === t.status) continue;

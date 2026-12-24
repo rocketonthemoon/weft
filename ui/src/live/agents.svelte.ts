@@ -25,9 +25,11 @@ export interface Thread {
   id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal";
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
-  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; used?: number; size?: number;
+  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }
 interface AgentList { agents: Agent[]; default: string }
+
+export interface HandGroup { id: string; name: string; about: string; on: boolean }
 
 export const offers = () => call<Offer[]>("GET", "/live/agents/registry");
 export const tryAgent = (id: string) => call<{ name: string }>("POST", "/live/agents/try", { id });
@@ -158,6 +160,9 @@ export class Agents {
   }
   files = (q: string) => this.ask<string[]>("GET", `/live/files?q=${encodeURIComponent(q)}`);
   output = (id: string) => this.ask<{ text: string }>("GET", `/live/output?id=${id}`);
+  /** What agents can do in weft, in this project. */
+  hands = () => this.ask<HandGroup[]>("GET", "/live/hands");
+  setHands = (id: string, on: boolean) => this.ask<HandGroup[]>("POST", "/live/hands", { id, on });
   allowed = () => this.ask<string[]>("GET", "/live/allowed");
   disallow = (rule: string) => this.ask("POST", "/live/disallow", { rule });
 }

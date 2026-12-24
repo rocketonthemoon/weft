@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, session, shell, webFrameMain } from "electron";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -351,7 +351,20 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   // The code runs among the page's own scripts, like in a browser's console.
   const late = new Promise((ok) => setTimeout(ok, 15_000, { no: "The code did not end within 15 seconds." }));
   const run = frame.executeJavaScript(`(async () => { ${String(m?.code)}\n})().then((v) => ({ is: JSON.stringify(v) ?? "undefined" }), (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) }))`);
-  return plain(await Promise.race([run.catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), late]));
+  // The page can go away in the middle, and then the code never ends.
+  const node = frame.frameTreeNodeId;
+  let gone;
+  const left = new Promise((ok) => {
+    gone = (_, _url, _code, _status, _main, process, routing) => {
+      if (webFrameMain.fromId(process, routing)?.frameTreeNodeId === node) ok({ no: "The page loaded again or went away, which ended the code." });
+    };
+    win.webContents.on("did-frame-navigate", gone);
+  });
+  try {
+    return plain(await Promise.race([run.catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]));
+  } finally {
+    if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);
+  }
 });
 
 // What the app's frameworks and markup tell of some elements. It runs among the page's own scripts, so nothing in the answer is trusted.

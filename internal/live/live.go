@@ -61,8 +61,10 @@ type Server struct {
 	agents   *agent.Agents
 	registry *agent.Registry
 
-	hands []*hand // what agents can do in weft
-	jobs  jobs
+	hands   []*hand // what agents can do in weft
+	group   string  // of the tools that are being added
+	groupMu sync.Mutex
+	jobs    jobs
 
 	opening sync.Mutex // one project opens, runs or stops at a time
 }
@@ -99,6 +101,7 @@ func New(cfg Config) (*Server, error) {
 	s.registry = &agent.Registry{URL: agent.RegistryURL, Dir: filepath.Join(cfg.State, "agents"), Agents: s.agents, Client: &http.Client{Timeout: 10 * time.Minute}}
 	s.registry.Tidy()
 	s.agentRoutes()
+	s.groupRoutes()
 	s.sourceRoutes()
 	s.fileRoutes()
 	s.gitRoutes()
