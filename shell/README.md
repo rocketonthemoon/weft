@@ -32,7 +32,9 @@ They are not signed yet, so macOS and Windows warn when somebody opens them. Sig
 | macOS, so that it opens without a warning | an app password for notarization | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` |
 | Windows | a code signing certificate | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` |
 
-Keep them as secrets of the repository, never in a file of it.
+Keep them as secrets of the repository with these names, never in a file of it. The release workflow uses the ones that are there.
+
+To release: set `version` in `shell/package.json`, then push the tag `v<version>`. The installers land on a draft release, which you look at and publish.
 
 weft looks for a newer release when it starts and says so in Settings. It does not replace itself: without a signature it could not tell whether an
 update is really from this project.
