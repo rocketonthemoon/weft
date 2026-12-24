@@ -225,6 +225,7 @@ test("a start that fails goes to the agent with its output", async () => {
   await win.getByRole("button", { name: "Let the agent fix it" }).click();
   const request = win.locator(".request", { hasText: "does not start" });
   await request.waitFor();
+  await request.getByRole("button", { name: "Details" }).click();
   const text = await request.textContent();
   for (const want of ["ended with code 3", "missing thing", "weft-run"]) assert.ok(text.includes(want), `${want} in ${text}`);
   await shoot("fix");

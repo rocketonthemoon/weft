@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Running } from "./api.ts";
 
-  let { processes, busy, onrestart, onstop, onshow, onfix, onedit }: { processes: Running[]; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
+  let { processes, helper, busy, onrestart, onstop, onshow, onfix, onedit }: { processes: Running[]; helper: string; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
   const failed = (p: Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
   const says = (p: Running) => (p.status === "running" ? "Running" : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : failed(p) ? "Failed" : "Stopped");
   const why = (p: Running) => p.problem || (p.code > 0 ? `It ended with code ${p.code}. The terminal says why.` : "");
@@ -20,7 +20,7 @@
     {#if p.dir || p.foundIn}<p>{[p.dir ? `In ${p.dir}` : "", p.foundIn ? `${p.dir ? "from" : "From"} ${p.foundIn}` : ""].filter(Boolean).join(", ")}</p>{/if}
     {#if failed(p)}<p class="why">{why(p)}</p>{/if}
     <div class="do">
-      {#if failed(p)}<button class="go" disabled={busy} onclick={() => onfix(p)}>Let the agent fix it</button>{/if}
+      {#if failed(p)}<button class="go" disabled={busy} onclick={() => onfix(p)}>{helper ? `${helper} looks at it` : "Let the agent fix it"}</button>{/if}
       <button class="plain" onclick={() => onshow(p.id)}>Terminal</button>
       <span class="space"></span>
       {#if !p.static || p.status === "ended"}<button class="icon" aria-label="{p.status === 'ended' ? 'Start' : 'Restart'} {p.name}" title={p.status === "ended" ? "Start" : "Restart"} disabled={busy} onclick={() => onrestart(p.id)}><i aria-hidden="true" class="codicon codicon-{p.status === 'ended' ? 'play' : 'debug-restart'}"></i></button>{/if}

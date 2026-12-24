@@ -10,7 +10,7 @@ const weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--
 const win = await weft.firstWindow({ timeout: 15000 });
 win.setDefaultTimeout(8000);
 await win.getByRole("button", { name: /harbor/ }).first().click();
-await win.getByText("Layers", { exact: true }).waitFor(); // the project is open: that shows its pages first
+await win.getByText(/^Layers of /).waitFor(); // the project is open: that shows its pages first
 await win.getByRole("button", { name: "Files", exact: true }).click();
 await win.getByRole("treeitem", { name, exact: true }).click();
 await win.locator(".view-lines").click();

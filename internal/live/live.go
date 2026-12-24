@@ -6,6 +6,7 @@
 package live
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
@@ -114,6 +115,7 @@ func New(cfg Config) (*Server, error) {
 	s.imageRoutes()
 	s.historyRoutes()
 	s.commentRoutes()
+	s.canvasRoutes()
 	s.prefRoutes()
 	if s.cfg.Web == "" {
 		s.cfg.Web = WebSearch
@@ -262,6 +264,7 @@ func readJSON(r *http.Request, v any) error {
 func (s *Server) openApp(r *http.Request) (any, error) {
 	var in struct {
 		Address string `json:"address"`
+		Look    bool   `json:"look"` // only whether an app answers there
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
@@ -273,8 +276,37 @@ func (s *Server) openApp(r *http.Request) (any, error) {
 	if origin == s.cfg.Origin {
 		return nil, httpError{http.StatusBadRequest, "That is weft itself. Give the address of your app."}
 	}
+	if !listens(r.Context(), origin) {
+		return nil, httpError{http.StatusConflict, "Nothing answers at " + strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://") + "."}
+	}
+	if in.Look {
+		return map[string]string{"app": origin}, nil
+	}
 	s.setApp(origin)
 	return s.current(r.Context())
+}
+
+// listens tells whether something listens at an origin.
+func listens(ctx context.Context, origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		port = u.Scheme
+	}
+	d := net.Dialer{Timeout: 2 * time.Second}
+	host := u.Hostname()
+	if strings.HasSuffix(host, ".localhost") {
+		host = "localhost" // as browsers do
+	}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func (s *Server) setApp(origin string) {

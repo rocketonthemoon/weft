@@ -52,7 +52,7 @@
       <button class="go" disabled={!ready || busy}>{busy ? "Starting" : "Run"}</button>
     </div>
   </footer>
-  <p class="note">These commands run on your computer with your rights. weft asks again when they change.</p>
+  {#if !list.every((p) => p.static)}<p class="note">These commands run on your computer with your rights. weft asks again when they change.</p>{/if}
 </form>
 
 <style>

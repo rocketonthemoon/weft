@@ -118,7 +118,7 @@ test("a page that leaves the app opens in its own window", async () => {
 });
 
 test("Ctrl and the wheel over a live page zoom the canvas, not the page", async () => {
-  const zoom = () => win.locator("output").textContent();
+  const zoom = () => win.locator(".percent").textContent();
   // Not while the canvas still glides: the place would be next to the page, or next to the canvas.
   let box;
   await until(async () => {

@@ -385,7 +385,7 @@ test("the person turns off what agents can do in this project", async () => {
   assert.match(await ask("tool page_read"), /The person turned this off in this project/);
   await box.check();
   // Where searches go is said, and a key is not needed.
-  await win.getByText(/goes to Exa \(exa\.ai\)/).waitFor();
+  await win.getByText(/go to Exa \(exa\.ai\)/).waitFor();
   assert.equal(await win.getByRole("textbox", { name: "Your own Exa key" }).or(win.getByLabel("Your own Exa key")).first().inputValue(), "");
   await win.getByRole("checkbox", { name: /^The web/ }).waitFor();
   assert.doesNotMatch(await ask("tool page_read"), /turned this off/);

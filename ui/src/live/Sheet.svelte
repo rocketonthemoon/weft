@@ -6,7 +6,7 @@
   function show(node: HTMLDialogElement) {
     const before = document.activeElement as HTMLElement | null;
     node.showModal();
-    node.querySelector<HTMLElement>(":checked")?.focus();
+    node.querySelector<HTMLElement>(":checked, [data-first]")?.focus();
     return { destroy() { node.close(); if (before?.isConnected) before.focus(); } };
   }
 </script>

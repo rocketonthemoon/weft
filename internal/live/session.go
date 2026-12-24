@@ -31,6 +31,7 @@ const (
 
 // A session is the open project with what runs for it. Fields are guarded by Server.mu.
 type session struct {
+	canvas   json.RawMessage // guarded by Server.mu
 	project  store.Project
 	plan     runplan.Plan
 	approved bool
@@ -85,6 +86,7 @@ type State struct {
 	Plan      []runplan.Process `json:"plan"`
 	Processes []proc            `json:"processes"`
 	Routes    []string          `json:"routes"`
+	Canvas    json.RawMessage   `json:"canvas,omitempty"` // how the person left the canvas
 }
 
 func (s *Server) state(r *http.Request) (any, error) { return s.current(r.Context()) }
@@ -105,6 +107,7 @@ func (s *Server) running() State {
 	if ss := s.session; ss != nil {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved
+		st.Canvas = ss.canvas
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
 		for _, p := range ss.procs {
@@ -148,6 +151,13 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	ss := &session{project: project, book: history.Open(s.cfg.Store, project.ID, project.Folder, filepath.Join(s.cfg.State, "history", strconv.FormatInt(project.ID, 10)))}
 	if ss.plan, err = runplan.Detect(project.Folder); err != nil {
 		return nil, httpError{http.StatusBadRequest, "That folder can't be read."}
+	}
+	left, _, err := s.cfg.Store.Setting(r.Context(), canvasKey(project.ID))
+	if err != nil {
+		return nil, err
+	}
+	if json.Valid([]byte(left)) {
+		ss.canvas = json.RawMessage(left)
 	}
 	saved, err := s.cfg.Store.ApprovedRunPlan(r.Context(), project.ID)
 	if err != nil {

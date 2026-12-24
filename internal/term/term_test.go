@@ -148,3 +148,17 @@ func TestEnvHasAPath(t *testing.T) {
 	}
 	t.Error("no PATH")
 }
+
+func TestPlain(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\r\nb":                      "a\nb",
+		"\x1b[31mred\x1b[0m":          "red",
+		"no\n\\\x1b[1G\x1b[0K":        "no\n",
+		"10%\r50%\r100% done":         "100% done",
+		"long line\r\x1b[Kshort\nend": "short\nend",
+	} {
+		if got := Plain([]byte(in)); got != want {
+			t.Errorf("%q is %q, not %q", in, got, want)
+		}
+	}
+}

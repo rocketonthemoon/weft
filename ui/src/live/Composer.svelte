@@ -2,9 +2,9 @@
   import { tick } from "svelte";
   import type { Agents, Request, Picture } from "./agents.svelte.ts";
 
-  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onerror }: {
+  let { agents, draft = $bindable(), pages, marking, onmark, onpage, onclearmark, onnone, onerror }: {
     agents: Agents; draft: Request; pages: string[]; marking: boolean;
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onerror: (e: unknown) => void;
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onnone: () => void; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -25,8 +25,9 @@
     box?.focus();
   }
 
-  async function send() {
-    if (empty || !agents.agent) return;
+  export async function send() {
+    if (empty) return;
+    if (!agents.agent) return onnone();
     const r = $state.snapshot(draft) as Request;
     // At once: what is typed while it is being sent is the next message.
     draft = { text: "", images: [], about: null, files: [] };
@@ -173,7 +174,7 @@
     {#if agents.busy && empty}
       <button class="icon" aria-label="Stop" title="Stop (Esc)" onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
-      <button class="icon" aria-label={agents.busy ? "Send when it is done" : "Send"} title={agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty || !agents.agent} onclick={send}><i aria-hidden="true" class="codicon codicon-send"></i></button>
+      <button class="icon" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-send"></i></button>
     {/if}
   </div>
   <input class="sr" type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple bind:this={picker} onchange={() => { add([...(picker.files ?? [])]); picker.value = ""; }} />

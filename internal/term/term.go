@@ -275,9 +275,38 @@ var (
 	address = regexp.MustCompile(`https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[a-z0-9.-]+\.localhost)(:\d{2,5})?(/[^\s"'<>),]*)?`)
 )
 
-// Plain is output without colours and the like.
+// Plain is output as it stands on the screen, without colours and the like. What a program wrote over, such as each turn
+// of a spinner, is gone there too.
 func Plain(output []byte) string {
-	return strings.ReplaceAll(escapes.ReplaceAllString(string(output), ""), "\r\n", "\n")
+	text := strings.NewReplacer("\x1b[1G", "\r", "\x1b[G", "\r", "\x1b[K", "\x00", "\x1b[0K", "\x00", "\x1b[2K", "\r\x00").Replace(string(output))
+	text = strings.ReplaceAll(escapes.ReplaceAllString(text, ""), "\r\n", "\n")
+	if !strings.ContainsAny(text, "\r\x00") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if !strings.ContainsAny(l, "\r\x00") {
+			continue
+		}
+		var on []rune
+		at := 0
+		for _, r := range l {
+			switch {
+			case r == '\r':
+				at = 0
+			case r == 0:
+				on = on[:min(at, len(on))]
+			case at < len(on):
+				on[at] = r
+				at++
+			default:
+				on = append(on, r)
+				at++
+			}
+		}
+		lines[i] = string(on)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Address finds the first address of a local server in output. Colours in the middle of it don't matter.

@@ -1,9 +1,11 @@
 package live
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -91,8 +93,21 @@ func TestSecretIsRequired(t *testing.T) {
 
 func TestOpenAppAndProject(t *testing.T) {
 	s, apps := server(t)
-	if w := call(s, "POST", "/live/app", `{"address":"http://127.0.0.1:8000/login/"}`, nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"app":"http://localhost:8000"`) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := l.Addr().String()
+	app := `"app":"http://localhost` + at[strings.LastIndex(at, ":"):] + `"`
+	if w := call(s, "POST", "/live/app", `{"address":"http://`+at+`/login/","look":true}`, nil); w.Code != 200 || !strings.Contains(w.Body.String(), app) || len(*apps) != 0 {
+		t.Fatalf("look at an app = %d %s %v", w.Code, w.Body, *apps)
+	}
+	if w := call(s, "POST", "/live/app", `{"address":"http://`+at+`/login/"}`, nil); w.Code != 200 || !strings.Contains(w.Body.String(), app) {
 		t.Fatalf("open app = %d %s", w.Code, w.Body)
+	}
+	_ = l.Close()
+	if w := call(s, "POST", "/live/app", `{"address":"http://`+at+`/"}`, nil); w.Code != 409 || !strings.Contains(w.Body.String(), "Nothing answers at localhost:") {
+		t.Fatalf("an app that is not there = %d %s", w.Code, w.Body)
 	}
 	for _, bad := range []string{`{"address":"` + origin + `"}`, `{"address":"https://example.com"}`, `{`} {
 		if w := call(s, "POST", "/live/app", bad, nil); w.Code != 400 {
@@ -107,6 +122,16 @@ func TestOpenAppAndProject(t *testing.T) {
 	}
 	if w := call(s, "POST", "/live/projects", `{"folder":"`+filepath.ToSlash(t.TempDir())+`"}`, nil); w.Code != 200 {
 		t.Errorf("folder = %d %s", w.Code, w.Body)
+	}
+	// How the person leaves the canvas is there the next time.
+	var st State
+	ask(t, s, "GET", "/live/state", nil, &st, 200)
+	ask(t, s, "POST", "/live/canvas?project="+strconv.FormatInt(st.Project.ID, 10), map[string]any{"removed": []string{"/old"}}, nil, 200)
+	ask(t, s, "POST", "/live/canvas?project="+strconv.FormatInt(st.Project.ID, 10), []int{1}, nil, 400)
+	ask(t, s, "POST", "/live/projects/close", map[string]string{}, nil, 200)
+	ask(t, s, "POST", "/live/projects", map[string]string{"folder": st.Project.Folder}, &st, 200)
+	if string(st.Canvas) != `{"removed":["/old"]}` {
+		t.Errorf("the canvas is %s", st.Canvas)
 	}
 	if w := call(s, "GET", "/live/state", "", nil); !strings.Contains(w.Body.String(), `"folder"`) {
 		t.Errorf("state = %s", w.Body)

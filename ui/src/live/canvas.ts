@@ -7,20 +7,23 @@
 export const WIDTH = 1200;
 export const HEIGHT = 800;
 const GAP_X = 100;
-const GAP_Y = 160;
+const GAP_Y = 220; // the name of a page has room above it, also when all is shown small
 const COLUMNS = 3;
 
 /** How many pages come on the canvas by themselves. Each is a live copy of the app. */
 export const LIMIT = 12;
 
-export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number }
+/** kept is the address of a page that the person or an agent put here: it is there again the next time. */
+export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; kept?: string }
 export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
 /** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
 export interface Page { path: string; address: string }
-export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; files: string[]; next: number }
+export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; files: string[]; next: number; removed: string[]; spots: Record<string, [number, number]> }
+/** What is kept of a canvas. Addresses have no port, which can be another one the next time. */
+export interface Kept { added: string[]; removed: string[]; spots: Record<string, [number, number]>; active: string; cam: Camera | null }
 export interface Camera { x: number; y: number; z: number }
 
-export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], files: [], next: 1 });
+export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], files: [], next: 1, removed: [], spots: {} });
 
 const hasPart = (route: string) => route.includes("[");
 const partly = /^(\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{27})$/i;
@@ -46,15 +49,19 @@ export function pagePath(address: string, routes: string[] = []): string {
 }
 
 /** Adds an artboard for the page at address, unless there is one, and returns it. */
-export function addPage(c: Canvas, address: string): Artboard {
+export function addPage(c: Canvas, address: string, keep = true): Artboard {
   const path = pagePath(address, c.routes);
   c.more = c.more.filter((p) => p.path !== path);
+  if (keep) c.removed = c.removed.filter((p) => p !== path);
   const found = c.artboards.find((a) => a.path === path);
   if (found) return found;
   const a = place(c, path, address);
+  if (keep) a.kept = short(address);
   addFrame(c, a);
   return a;
 }
+
+export const short = (address: string) => { const u = new URL(address); return u.pathname + u.search; };
 
 // What a link may do when nobody clicked it: show a page. Not end a session, remove something or load a file.
 const acts = /(log|sign)[-_]?(out|off)|delete|remove|destroy|cancel|unsubscribe|download|export|impersonate/i;
@@ -80,8 +87,8 @@ function offer(c: Canvas, addresses: string[]): boolean {
   for (const address of addresses) {
     const path = pagePath(address, c.routes);
     if (c.files.includes(path) || c.artboards.some((a) => a.path === path) || c.more.some((p) => p.path === path)) continue;
-    if (c.artboards.length < LIMIT) {
-      addPage(c, address);
+    if (c.artboards.length < LIMIT && !c.removed.includes(path)) {
+      addPage(c, address, false);
       added = true;
     } else if (c.more.length < 200) c.more.push({ path, address });
   }
@@ -90,9 +97,12 @@ function offer(c: Canvas, addresses: string[]): boolean {
 
 function place(c: Canvas, path: string, address: string): Artboard {
   let n = 0; // the first free place
+  const kept = c.spots[path];
+  const taken = (x: number, y: number) => c.artboards.some((a) => a.x === x && a.y === y);
+  const held = Object.entries(c.spots).filter(([p]) => p !== path && !c.artboards.some((a) => a.path === p)).map(([, spot]) => spot); // for pages that are still to come
   const at = () => ({ x: (n % COLUMNS) * (WIDTH + GAP_X), y: Math.floor(n / COLUMNS) * (HEIGHT + GAP_Y) });
-  while (c.artboards.some((a) => a.x === at().x && a.y === at().y)) n++;
-  const a = { id: c.next++, path, address, title: "", ...at() };
+  while (taken(at().x, at().y) || held.some(([x, y]) => x === at().x && y === at().y)) n++;
+  const a: Artboard = { id: c.next++, path, address, title: "", ...(kept && !taken(...kept) ? { x: kept[0], y: kept[1] } : at()) };
   c.artboards.push(a);
   return a;
 }
@@ -122,7 +132,13 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
     return undefined;
   }
   c.more = c.more.filter((p) => p.path !== path);
-  const to = c.artboards.find((a) => a.path === path) ?? place(c, path, address);
+  let to = c.artboards.find((a) => a.path === path);
+  if (!to) {
+    to = place(c, path, address);
+    // Without what follows ?, which can be a secret of a sign-in.
+    if (!acts.test(new URL(address).pathname)) to.kept = new URL(address).pathname;
+  }
+  c.removed = c.removed.filter((p) => p !== path);
   to.address = address;
   if (title) to.title = title;
   c.frames = c.frames.filter((f) => f.artboard !== to.id);
@@ -153,6 +169,33 @@ export function removeArtboard(c: Canvas, id: number) {
   c.artboards = c.artboards.filter((x) => x.id !== id);
   c.frames = c.frames.filter((f) => f.artboard !== id);
   c.more.unshift({ path: a.path, address: a.address });
+  if (!c.removed.includes(a.path)) c.removed.push(a.path);
+}
+
+/** What is kept of the canvas, so that it looks the same the next time. */
+export function keep(c: Canvas, active: number, cam: Camera | null): Kept {
+  return {
+    added: c.artboards.flatMap((a) => (a.kept ? [a.kept] : [])), removed: [...c.removed],
+    spots: Object.fromEntries(c.artboards.map((a) => [a.path, [a.x, a.y]])), active: c.artboards.find((a) => a.id === active)?.path ?? "", cam,
+  };
+}
+
+/** The canvas of an app, with the pages of the project's files and as the person left it. */
+export function canvasOf(origin: string, routes: string[], kept: Partial<Kept> | null): Canvas {
+  const c = emptyCanvas(origin, routes);
+  c.removed = (kept?.removed ?? []).filter((p) => typeof p === "string");
+  c.spots = Object.fromEntries(Object.entries(kept?.spots ?? {}).filter(([, s]) => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite)));
+  addRoutes(c);
+  for (const p of kept?.added ?? []) if (typeof p === "string" && p.startsWith("/") && !p.startsWith("//")) addPage(c, origin + p);
+  return c;
+}
+
+/** What was typed, as a path of the running app. "" if it is the address of an app. */
+export function asPath(text: string): string {
+  text = text.trim();
+  if (text.startsWith("/")) return text.replace(/^\/+/, "/");
+  if (!text || text.includes("://") || /^[^/?#]*:\d+([/?#]|$)/.test(text) || /^(localhost|([\w-]+\.)+localhost|\d+(\.\d+){3}|\[[^\]]*\])([/?#]|$)/i.test(text)) return "";
+  return `/${text}`;
 }
 
 export const MIN_ZOOM = 0.05;

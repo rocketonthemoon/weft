@@ -589,6 +589,8 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
+    // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.
+    ...[["Zoom to 100%", "zoom"], ["This Page", "page", "Shift+2"], ["All Pages", "pages", "Shift+1"]].map(([label, what, keys]) => ({ label, click: () => choose(what), ...(keys && process.platform !== "darwin" ? { accelerator: keys, registerAccelerator: false } : {}) })), { type: "separator" },
     { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
     { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
     { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },

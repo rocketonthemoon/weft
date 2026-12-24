@@ -57,6 +57,17 @@
     focus();
   }
 
+  /** The agent for what the person wrote. It goes there at once. */
+  async function choose(agent: string) {
+    await agents.start(agent).catch(onerror);
+    if (agents.thread?.agent === agent) composer?.send();
+    focus();
+  }
+  function none() {
+    if (!agents.list.length) return onsettings();
+    scroller?.querySelector<HTMLElement>(".choose")?.focus();
+  }
+
   function plusClicked() {
     if (agents.list.length === 1) fresh(agents.list[0].id);
     else if (!agents.list.length) onsettings();
@@ -70,6 +81,9 @@
     onerror("");
     await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: [] }).catch(onerror);
   }
+
+  /** A request that weft wrote for the person: its first line, and what is only for the agent. */
+  const parts = (text: string) => { const at = text.indexOf("\n\n---\n"); return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + 6)]; };
 
   function away(e: PointerEvent) {
     if (menu && !(e.target as HTMLElement).closest(".menu, .top")) menu = "";
@@ -130,7 +144,8 @@
               <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
             {:else}
               {#if e.from}<small class="sender"><i aria-hidden="true" class="codicon codicon-hubot"></i>From {e.from}, not from you</small>{/if}
-              <span class="words">{e.text}</span>
+              {@const [says, more] = parts(e.text ?? "")}<span class="words">{says}</span>
+              {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more">{more}</span>{/if}{/if}
               <div class="over">
                 {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
                 <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
@@ -164,7 +179,7 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         <div class="trouble"><strong>Which agent should work on this?</strong>
-          <div class="chips">{#each agents.list as a (a.id)}<button class="choose" onclick={() => fresh(a.id)}>{a.name}</button>{/each}</div>
+          <div class="chips">{#each agents.list as a (a.id)}<button class="choose" onclick={() => choose(a.id)}>{a.name}</button>{/each}</div>
           <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
       {:else if !agents.entries.length}<p class="note">Say what you want changed. To show it, mark an area of a page.</p>{/if}
     </div>
@@ -189,7 +204,7 @@
         </div>
       </div>
     {/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} {onerror} />
+    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {onmark} {onpage} {onclearmark} onnone={none} {onerror} />
   {/if}
 </aside>
 
@@ -226,6 +241,7 @@
   .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }
   .request { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1f1f1f; border: 1px solid var(--line-2); border-radius: 4px; }
   .request:not(:first-child) { margin-top: 6px; }
+  .words.more { display: block; color: var(--ink-3); }
   .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .over { position: absolute; right: 4px; top: -12px; display: flex; background: #202020; border: 1px solid var(--line-2); border-radius: 5px; opacity: 0; }
   .request:hover .over, .request:focus-within .over { opacity: 1; }

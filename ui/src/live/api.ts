@@ -1,11 +1,13 @@
 // Talks to weft's core, and to the desktop shell around this page.
+import type { Kept } from "./canvas.ts";
+
 export interface Project { id: number; folder: string; name: string; openedAt: number }
 export interface Process {
   id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
 }
 export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
 export interface State {
-  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[];
+  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[]; canvas?: Partial<Kept>;
 }
 
 export type PageMessage =
@@ -46,7 +48,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal") => void): void;
+  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal" | "zoom" | "page" | "pages") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -84,6 +86,7 @@ export const setPrefs = (p: Prefs) => call<Prefs>("POST", "/live/prefs", p);
 /** Sizes of the panes in pixels; 0 is weft's own size. */
 export interface Layout { left: number; right: number; bottom: number; editor: number; leftShut: boolean; rightShut: boolean; rightSet: boolean }
 export const getLayout = () => call<Layout>("GET", "/live/layout");
+export const keepCanvas = (project: number, c: Kept) => call("POST", `/live/canvas?project=${project}`, c);
 export const setLayout = (l: Layout) => call<Layout>("POST", "/live/layout", l);
 /** What the home screen says of a project. */
 export interface About { id: number; place: string; gone: boolean; branch: string; kinds: string[]; commands: string[]; reads: string[] }
@@ -95,6 +98,8 @@ export const openProject = (folder: string, sure = false): Promise<State> => cal
   if (e.sure && !sure && confirm(`${e.message}\n\nOpen ${folder} all the same?`)) return openProject(folder, true);
   throw e.sure ? new Error("The folder was not opened. Choose the folder of one project.") : e;
 });
+/** Which app an address belongs to. It fails if nothing answers there. */
+export const lookAt = (address: string) => call<{ app: string }>("POST", "/live/app", { address, look: true });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
 export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
 export const openShell = (project: number) => call<State>("POST", "/live/shells", { project });

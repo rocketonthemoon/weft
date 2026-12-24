@@ -142,7 +142,9 @@ export class Agents {
     const coming = fresh ? null : this.#started;
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "");
     await this.ask("POST", "/live/threads/ask", { thread: id, ...r });
+    this.sent(id, r);
   }
+  sent: (thread: string, r: Request) => void = () => {};
   /** Called when the person took changes of an agent back. */
   restored = () => {};
   async act(what: string, body: object = {}) {

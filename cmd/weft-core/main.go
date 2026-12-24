@@ -89,9 +89,9 @@ func mended(m *store.Mended) string {
 	if m.From.IsZero() {
 		text += "There was no copy, so weft starts with none: open your projects and add your agents again."
 	} else {
-		text += "weft took its copy of " + m.From.Format("2 January, 15:04") + ". What you did in weft since then, such as new agents, threads and comments, is missing."
+		text += "It is back as of " + m.From.Format("2 January, 15:04") + "; later threads, comments and agents are missing."
 	}
-	text += " The files of your projects are not touched."
+	text += " Your project files are fine."
 	if m.Aside != "" {
 		text += " The damaged file is kept: " + m.Aside
 	}

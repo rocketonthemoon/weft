@@ -131,7 +131,7 @@ async function close() {
 const again = async () => {
   await start();
   await win.getByRole("button", { name: /harbor/ }).first().click();
-  await win.getByText("Layers", { exact: true }).waitFor();
+  await win.getByText(/^Layers of /).waitFor();
 };
 
 test("the window breaks: text that was not saved is there again", async () => {
@@ -248,7 +248,7 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
   const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
-  const banner = win.getByText(/The app's pages don't answer/);
+  const banner = win.getByText(/A page of your app is stuck/);
   // The second time the person loads the page again before weft has noticed. That does not help while its process hangs.
   for (const again of [false, true]) {
     // What came before loads the pages again. The one that hangs must be the last.
@@ -268,7 +268,7 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
       throw new Error(`${e.message}\nThe pages and programs: ${now}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
     });
     await shoot("stuck");
-    await button("Load them again").click();
+    await button("Load again").click();
     await banner.waitFor({ state: "detached" });
     await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'")), "the page is new");
   }
@@ -350,7 +350,7 @@ test("weft's own data is damaged: the last copy takes its place, and the project
   assert.ok(readdirSync(path.join(tmp, "state", "backups")).length, "there is a copy");
   writeFileSync(path.join(tmp, "state", "weft.db"), "not a database any more. ".repeat(400));
   await start();
-  await says(/weft's own data was damaged or gone\. weft took its copy of/);
+  await says(/weft's own data was damaged or gone\. It is back as of/);
   await shoot("mended");
   assert.equal(read("notes.txt"), before);
   assert.ok(readdirSync(path.join(tmp, "state")).some((f) => f.startsWith("weft.db.damaged-")), "the damaged file is kept");

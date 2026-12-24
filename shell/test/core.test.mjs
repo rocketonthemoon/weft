@@ -68,7 +68,7 @@ test("damaged data is replaced by its last copy, and the person is told", async 
   writeFileSync(path.join(dir, "weft.db"), "nothing that could be read as a database, but long enough to have a header. ".repeat(20));
   const next = await startCore({ bin, args });
   const { mended } = await ask(next, "state");
-  assert.match(mended, /weft took its copy of .* The files of your projects are not touched\. The damaged file is kept: .*weft\.db\.damaged-/);
+  assert.match(mended, /It is back as of .* are missing\. Your project files are fine\. The damaged file is kept: .*weft\.db\.damaged-/);
   assert.ok(existsSync(/kept: (.*)$/.exec(mended)[1]));
   await next.stop();
 });
