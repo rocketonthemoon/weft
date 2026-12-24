@@ -40,11 +40,11 @@ func TestComments(t *testing.T) {
 func TestPrefs(t *testing.T) {
 	s, _ := server(t)
 	var p prefs
-	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); !p.Tell {
-		t.Fatal("weft tells unless the person says otherwise")
+	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); !p.Tell || !p.Look {
+		t.Fatal("weft tells and looks unless the person says otherwise")
 	}
-	ask(t, s, "POST", "/live/prefs", prefs{}, nil, http.StatusOK)
-	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); p.Tell {
+	ask(t, s, "POST", "/live/prefs", prefs{Look: true}, nil, http.StatusOK)
+	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); p.Tell || !p.Look {
 		t.Fatal("the choice was not kept")
 	}
 }

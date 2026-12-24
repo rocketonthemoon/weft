@@ -44,6 +44,8 @@ export interface WeftShell {
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
+  newer(): Promise<string>;
+  getNewer(): Promise<void>;
   openWeb(address: string): Promise<void>;
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
@@ -67,7 +69,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   return data as T;
 }
 
-export interface Prefs { tell: boolean }
+export interface Prefs { tell: boolean; look: boolean }
 export const getPrefs = () => call<Prefs>("GET", "/live/prefs");
 export const setPrefs = (p: Prefs) => call<Prefs>("POST", "/live/prefs", p);
 export const getState = () => call<State>("GET", "/live/state");

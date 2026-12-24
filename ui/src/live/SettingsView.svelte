@@ -2,7 +2,7 @@
   import { ruleWords, type Agents } from "./agents.svelte.ts";
   import * as core from "./api.ts";
 
-  let { agents, project, version, prefs, onprefs, onagents, onrun, onerror }: { agents: Agents; project: string; version: string; prefs: core.Prefs; onprefs: (p: core.Prefs) => void; onagents: () => void; onrun: () => void; onerror: (e: unknown) => void } = $props();
+  let { agents, project, version, newer, prefs, onprefs, onagents, onrun, onerror }: { agents: Agents; project: string; version: string; newer: string; prefs: core.Prefs; onprefs: (p: core.Prefs) => void; onagents: () => void; onrun: () => void; onerror: (e: unknown) => void } = $props();
   let rules = $state.raw<string[]>([]);
   $effect(() => { if (project) { void agents.thread?.status; agents.allowed().then((r) => (rules = r), onerror); } });
   const forget = async (r: string) => { await agents.disallow(r); rules = await agents.allowed(); };
@@ -25,7 +25,10 @@
     {#each rules as r (r)}<div class="row"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="icon" aria-label="Ask again before: {ruleWords(r)}" title="Ask again" onclick={() => forget(r).catch(onerror)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/each}
   {/if}
 {/if}
-{#if version}<p class="end">weft {version}</p>{/if}
+<h3>This version</h3>
+<p>weft {version}</p>
+{#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer()}>Get weft {newer}</button>{/if}
+<label><input type="checkbox" checked={prefs.look} onchange={(e) => onprefs({ ...prefs, look: e.currentTarget.checked })} /><span>Look for a newer version at the start<small>weft asks GitHub, and says nothing about you or your projects.</small></span></label>
 
 <style>
   h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
@@ -44,5 +47,4 @@
   label small { display: block; }
   .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover { background: rgb(90 93 94 / 31%); }
-  .end { margin-top: 16px; }
 </style>

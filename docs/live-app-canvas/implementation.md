@@ -409,6 +409,10 @@ changes the commands. A crash of the app is said on the canvas, with "Start agai
 start again. Notifications of the system come only while weft is not in front: when an agent asks, is done or stops, and when the app stops with an
 error. They can be switched off in Settings.
 
+**State of the installers** (done, but not signed): `shell/electron-builder.yml`, `shell/dist.mjs`. CI makes the installer on all three systems,
+installs it on Linux and Windows, and opens a project with the finished program. The keys for signing are the owner's to get (`shell/README.md`).
+Until then weft only says that there is a newer version. The old `release.yml` still packages the old app on a version tag; that changes in step 6.
+
 ### Step 6. Clean up
 
 1. Remove in this order, one commit each: Vector Store, Design System, the MCP server and

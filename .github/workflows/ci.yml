@@ -234,6 +234,76 @@ jobs:
         working-directory: shell
         run: npm test
 
+  installer:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Make the installer
+        run: |
+          npm ci
+          npm run build
+          cd shell
+          npm ci
+          npm audit --audit-level=high
+          npm run dist
+
+      - name: Install it and open a project (Linux)
+        if: runner.os == 'Linux'
+        working-directory: shell
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/*.deb
+          xvfb-run -a node test/packaged.mjs /usr/bin/weft
+
+      - name: Open a project (macOS)
+        if: runner.os == 'macOS'
+        working-directory: shell
+        run: |
+          codesign --verify --deep --strict dist/mac-arm64/weft.app
+          node test/packaged.mjs dist/mac-arm64/weft.app/Contents/MacOS/weft
+          file dist/mac/weft.app/Contents/Resources/weft-core | grep x86_64
+
+      - name: Install it and open a project (Windows)
+        if: runner.os == 'Windows'
+        working-directory: shell
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath (Get-Item dist/*.exe).FullName -ArgumentList "/S"
+          node test/packaged.mjs "$env:LOCALAPPDATA/Programs/weft/weft.exe"
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: weft-${{ runner.os }}
+          path: |
+            shell/dist/*.dmg
+            shell/dist/*.exe
+            shell/dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
   docker-and-trivy:
     name: Container Build, Runtime Smoke Test & Trivy Scan
     runs-on: ubuntu-latest

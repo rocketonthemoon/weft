@@ -25,3 +25,4 @@ test/fixtures/apps/**/next-env.d.ts
 __pycache__/
 test/fixtures/apps/**/AGENTS.md
 /shell/bin/
+/shell/dist/

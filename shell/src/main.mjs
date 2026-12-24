@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell } from "electron";
 import { constants, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { isHidden, make, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { look } from "./look.mjs";
 import { trace } from "./pick.mjs";
+import { newer, page } from "./update.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -218,6 +219,10 @@ ipcMain.handle("notify", (e, m) => {
   win.flashFrame(true);
   win.once("focus", () => win?.flashFrame(false));
 });
+
+// In a session of its own, which is only kept in memory: the request carries nothing of the person or of their app.
+ipcMain.handle("newer", (e) => (fromWeft(e) && app.isPackaged ? newer(app.getVersion(), (...a) => session.fromPartition("updates").fetch(...a)) : ""));
+ipcMain.handle("get-newer", (e) => { if (fromWeft(e)) return shell.openExternal(page); });
 
 ipcMain.handle("open-web", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);

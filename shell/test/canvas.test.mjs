@@ -118,19 +118,19 @@ test("a page that leaves the app opens in its own window", async () => {
 
 test("Ctrl and the wheel over a live page zoom the canvas, not the page", async () => {
   const zoom = () => win.locator("output").textContent();
-  const box = await win.locator("iframe.on").boundingBox();
-  const before = await zoom();
-  await win.mouse.move(box.x + 50, box.y + 50);
-  await win.keyboard.down("Control");
-  // The hand that turns the wheel also moves the pointer a little. Without that, the browser can keep sending the
-  // wheel to what was under a still pointer before the page came there.
-  let n = 0;
+  // Not while the canvas still glides: the place would be next to the page, or next to the canvas.
+  let box;
   await until(async () => {
-    await win.mouse.move(box.x + 50 + (n++ % 2), box.y + 50);
-    await win.mouse.wheel(0, 60);
-    await new Promise((r) => setTimeout(r, 200));
-    return (await zoom()) !== before;
-  }, "the zoom changes");
+    const was = JSON.stringify(box);
+    box = await win.locator("iframe.on").boundingBox();
+    return JSON.stringify(box) === was;
+  }, "the canvas rests");
+  const before = await zoom();
+  const at = [box.x + 50, box.y + 50];
+  assert.equal(await win.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, at), "IFRAME");
+  await win.mouse.move(...at);
+  await win.keyboard.down("Control");
+  await until(async () => { await win.mouse.wheel(0, 60); await new Promise((r) => setTimeout(r, 200)); return (await zoom()) !== before; }, "the zoom changes");
   await win.keyboard.up("Control");
   assert.equal(await win.evaluate("visualViewport.scale"), 1);
 });

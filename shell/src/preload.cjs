@@ -29,6 +29,8 @@ if (window === window.top) {
         ipcRenderer.on("export", () => fn());
       },
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
+      newer: () => ipcRenderer.invoke("newer"),
+      getNewer: () => ipcRenderer.invoke("get-newer"),
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
       export: (job) => ipcRenderer.invoke("export", job),

@@ -631,6 +631,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	defer m.mu.Unlock()
 	stopped := t.stopping
 	t.inTurn, t.stopping = false, false
+	t.head.Turns++
 	for _, e := range t.entries {
 		if e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
 			e.Tool.Status = "failed"

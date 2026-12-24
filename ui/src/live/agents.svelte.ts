@@ -24,6 +24,7 @@ export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Thread {
   id: string; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[];
+  turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; files: ChangedFile[]; queue: string[]; used?: number; size?: number;
 }
 interface AgentList { agents: Agent[]; default: string }

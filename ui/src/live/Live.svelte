@@ -171,11 +171,17 @@
 
   /** What the project runs, without a sign-in or git. */
   const failed = (p: core.Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
-  let prefs = $state.raw<core.Prefs>({ tell: true });
+  let prefs = $state.raw<core.Prefs>({ tell: true, look: true });
+  let newer = $state(""); // a version of weft
   const tell = (title: string, body: string, thread = "") => { if (prefs.tell) core.shell?.notify({ title, body, thread }); };
   // While weft is not in front, the person hears when something needs them.
   let before: Record<string, string> = {};
+  let turns: Record<string, number> = {};
   $effect(() => {
+    const ended = agents.threads.filter((t) => t.turns > (turns[t.id] ?? Infinity));
+    turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
+    if (ended.some((t) => t.files.length)) untrack(() => refresh());
+    for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
       const was = before[t.id];
@@ -186,7 +192,6 @@
       if (t.status === "asking") tell(`${name} asks you something`, about, t.id);
       else if (t.status === "signin") tell(`${name} needs you to sign in`, about, t.id);
       else if (t.status === "broken") tell(`${name} stopped`, t.problem || about, t.id);
-      else if (t.status === "idle" && (was === "working" || was === "asking")) tell(`${name} is done`, about, t.id);
     }
     for (const p of processes) {
       const key = `process ${p.id}`;
@@ -206,7 +211,7 @@
     core.shell?.onPage(fromPage);
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), again: () => { agents.show(project?.id ?? 0).catch(fail); } });
     core.shell?.onComment(() => { if (canvas.artboards.length && project) startComment(); });
-    core.getPrefs().then((p) => (prefs = p), fail);
+    core.getPrefs().then(async (p) => { prefs = p; if (p.look) newer = (await core.shell?.newer()) ?? ""; }).catch(fail);
     core.shell?.onCalled((thread) => {
       if (!thread) return void (left = "run");
       openSide("agent");
@@ -662,13 +667,6 @@
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
   }
   agents.restored = () => refresh();
-  let workedOn = "";
-  $effect(() => {
-    const t = agents.thread;
-    const now = t && agents.busy ? `${t.id}` : "";
-    if (workedOn && !now && t?.id === workedOn && t.files.length) refresh();
-    workedOn = now;
-  });
 
   function wheel(e: WheelEvent) {
     if ((e.target as HTMLElement).closest("form, .over")) return;
@@ -740,7 +738,7 @@
     <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={left === "comments"} disabled={!project} onclick={() => (left = "comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={left === "git"} disabled={!project} onclick={() => (left = "git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
     <span class="space"></span>
-    <button aria-label="Settings" title="Settings" aria-pressed={left === "settings"} onclick={() => (left = "settings")}><i aria-hidden="true" class="codicon codicon-settings-gear"></i></button>
+    <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={left === "settings"} onclick={() => (left = "settings")}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
   <aside aria-label={{ files: "Files", search: "Search", images: "Images", comments: "Comments", run: "Run", settings: "Settings", git: "Source Control", canvas: "Pages" }[left]}>
     {#if left === "files" && project}
@@ -755,7 +753,7 @@
     {:else if left === "run" && project}
       <RunView processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; panel = true; }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
     {:else if left === "settings"}
-      <SettingsView {agents} project={project?.name ?? ""} version={core.shell?.version ?? ""} {prefs} onprefs={(p) => core.setPrefs(p).then((r) => (prefs = r), fail)} onagents={() => (settings = true)} onrun={() => (left = "run")} onerror={fail} />
+      <SettingsView {agents} project={project?.name ?? ""} version={core.shell?.version ?? ""} {newer} {prefs} onprefs={(p) => core.setPrefs(p).then((r) => (prefs = r), fail)} onagents={() => (settings = true)} onrun={() => (left = "run")} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} onagent={() => (settings = true)} onerror={fail} onnote={(s) => (notice = s)} />{/key}
