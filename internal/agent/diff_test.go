@@ -20,6 +20,26 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestMarkYours(t *testing.T) {
+	for _, c := range []struct{ old, left, now, yours string }{
+		{"1\n2\n3\n4\n5\n", "A\n2\n3\n4\nB\n", "A\n2\n3\n4\nB\n", "--"},    // nothing of the person
+		{"1\n2\n3\n4\n5\n", "A\n2\n3\n4\nB\n", "A\n2\n3\n4\nmine\n", "-y"}, // over the agent's
+		{"1\n2\n3\n4\n5\n", "A\n2\n3\n4\n5\n", "A\nmine\n3\n4\n5\n", "y"},  // right beside it: one place
+		{"1\n2\n3\n4\n5\n", "A\n2\n3\n4\n5\n", "A\n2\n3\nmine\n5\n", "-y"}, // somewhere else
+		{"1\n2\n3\n4\n5\n", "A\n2\n3\n4\n5\n", "A\n2\n3\n5\n", "-y"},       // a line that the person took out
+	} {
+		d := Compare("x", c.old, c.now)
+		d.markYours(c.left, c.now)
+		got := ""
+		for _, h := range d.Hunks {
+			got += map[bool]string{true: "y", false: "-"}[h.Yours]
+		}
+		if got != c.yours {
+			t.Errorf("%q, %q, %q: %s", c.old, c.left, c.now, got)
+		}
+	}
+}
+
 // Rejecting every change one by one gives the old text; keeping every change one by one gives the new one.
 func TestHunksOneByOne(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))

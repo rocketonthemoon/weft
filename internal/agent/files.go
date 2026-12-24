@@ -236,6 +236,13 @@ func (m *Manager) Review(ctx context.Context, id string) ([]Review, error) {
 		if err != nil {
 			return nil, err
 		}
+		if left := pending[path].New; left != disk && !r.Binary {
+			theirs, now, err := m.texts(ctx, left, disk)
+			if err != nil {
+				return nil, err
+			}
+			Diff{Hunks: r.Hunks}.markYours(theirs, now)
+		}
 		out = append(out, r)
 	}
 	return out, nil

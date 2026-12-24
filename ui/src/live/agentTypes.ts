@@ -5,7 +5,7 @@ export interface Picture { data: string; mime: string }
 export interface About { page: string; address?: string; element?: string; source?: string }
 export interface Request { text: string; images: Picture[]; about: About | null; files: string[] }
 export interface Line { op: " " | "+" | "-"; text: string }
-export interface Hunk { oldLine: number; newLine: number; lines: Line[] }
+export interface Hunk { oldLine: number; newLine: number; lines: Line[]; yours?: boolean }
 export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
 export interface Choice { id: string; name: string; kind: string }
 export interface Tool {

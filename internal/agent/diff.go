@@ -19,6 +19,7 @@ type Hunk struct {
 	OldLine int    `json:"oldLine"`
 	NewLine int    `json:"newLine"`
 	Lines   []Line `json:"lines"`
+	Yours   bool   `json:"yours,omitempty"` // the person changed this place too, after the agent
 
 	from, to int      // the changed lines in the old text, without the lines around
 	text     []string // what is there in the new text
@@ -96,6 +97,22 @@ func Compare(path, old, now string) Diff {
 		show(" ", a[h.to:last])
 	}
 	return d
+}
+
+// markYours finds the places that the person changed after the agent had written the text left. d is of the text now.
+func (d Diff) markYours(left, now string) {
+	for _, own := range Compare("", left, now).Hunks {
+		from, to := own.at, own.at+len(own.text)
+		for i := range d.Hunks {
+			h := &d.Hunks[i]
+			start, end := h.at, h.at+len(h.text)
+			if from == to || start == end { // something is only gone there: the place alone counts
+				h.Yours = h.Yours || (from <= end && to >= start)
+			} else {
+				h.Yours = h.Yours || (from < end && to > start)
+			}
+		}
+	}
 }
 
 // without returns now as if change n had not been made; with returns old as if only change n had been made.
