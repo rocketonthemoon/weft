@@ -1,13 +1,14 @@
 // For failures.test.mjs: types into a file, breaks the window, and tells what the new window shows.
 // In a program of its own, because Playwright itself trips over a page that crashes while it watches.
 import { _electron } from "playwright-core";
+import { windowOf } from "./panes.mjs";
 
 const [shellDir, name, text] = process.argv.slice(2);
 process.on("unhandledRejection", (e) => {
   if (!/Target crashed|Assertion error/.test(String(e))) throw e;
 });
 const weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir] });
-const win = await weft.firstWindow({ timeout: 15000 });
+const win = await windowOf(weft);
 win.setDefaultTimeout(8000);
 await win.getByRole("button", { name: /harbor/ }).first().click();
 await win.getByText(/^Layers of /).waitFor(); // the project is open: that shows its pages first

@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-design-"));
@@ -88,7 +88,7 @@ before(async () => {
   mkdirSync(path.join(project, "views"), { recursive: true });
   for (const [f, text] of Object.entries(files)) writeFileSync(path.join(project, f), text);
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(6000);
   await withRightPane(win);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
@@ -125,6 +125,44 @@ test("the name on an element goes away with the pointer, also while a tool lies 
   await win.keyboard.press("Escape");
   await win.waitForTimeout(600);
   assert.ok(!(await names()).includes("Heading"));
+});
+
+test("a page that loads again while the pointer is on a name, or right after the click on it", async () => {
+  const again = '[aria-label="Load / again"]';
+  const names = () => win.locator(".tag").allInnerTexts();
+  const over = async (selector) => { await win.mouse.move(...await spot(selector, 14, 14)); await win.mouse.move(...await spot(selector, 10, 10)); };
+  await win.getByRole("tab", { name: "Design" }).click();
+  await over("nav");
+  await over("h1");
+  await win.locator("button.tag").hover();
+  await win.evaluate((q) => document.querySelector(q).click(), again);
+  await until(async () => (await live()).evaluate(() => document.readyState === "complete" && !!document.querySelector("nav")), "it is there again");
+  await until(async () => { await over("h1"); await over("nav"); await win.waitForTimeout(200); return (await names()).includes("Navigation"); }, "names show again");
+  // The click comes as soon as there is a name, before weft has read the page, and the page loads again at once.
+  const at = [await spot("nav", 10, 10), await spot("nav", 14, 14)];
+  await win.mouse.move(5, 300);
+  await win.evaluate((q) => {
+    document.querySelector(q).click();
+    const old = document.querySelector("iframe");
+    window.lost = new Promise((ok) => {
+      const look = new MutationObserver(() => {
+        const tag = document.querySelector("button.tag");
+        if (!tag || document.querySelector("iframe") === old) return;
+        look.disconnect();
+        tag.click();
+        ok(document.querySelector(q).click());
+      });
+      look.observe(document.body, { childList: true, subtree: true });
+    });
+  }, again);
+  let there = false;
+  win.evaluate(() => window.lost).then(() => (there = true));
+  // A move over a page that goes away may never be confirmed.
+  for (let i = 0; i < 300 && !there; i++) await Promise.race([win.mouse.move(...at[i % 2]), new Promise((r) => setTimeout(r, 100))]);
+  assert.ok(there, "a name showed");
+  await win.locator(".head").getByText("index.html:4").waitFor();
+  await choose(".trip", 9);
+  await first();
 });
 
 test("a change is saved where the style is written, for all three", async () => {

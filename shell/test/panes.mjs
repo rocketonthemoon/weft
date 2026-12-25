@@ -3,6 +3,16 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 // In a narrow window, such as on a small test machine, weft starts with only the pages. These tests are about what is in the panes.
 
+/**
+ * The window of weft, deaf to the computer's own mouse. Several test files run on one screen: a window that opens or closes
+ * there takes the pointer from another one, and then a name or a drag is gone. Playwright's mouse goes to the page directly.
+ */
+export async function windowOf(weft) {
+  const win = await weft.firstWindow({ timeout: 15000 });
+  await weft.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true); });
+  return win;
+}
+
 /** The right pane is open, as if the person had opened it the last time. */
 export async function withRightPane(win) {
   await win.waitForSelector("footer"); // it is all there, and does not load any more

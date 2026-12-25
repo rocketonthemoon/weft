@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-drawing-"));
@@ -57,7 +57,7 @@ before(async () => {
   mkdirSync(project, { recursive: true });
   writeFileSync(path.join(project, "notes.txt"), "a harbor");
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(8000);
   await withRightPane(win);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
@@ -453,6 +453,30 @@ test("a drag of many layers is written once, when it ends, and just as one by on
   await until(async () => (await dots.count()) === 0, "what the file says shows");
   assert.equal(await held(), 0);
   await until(() => text() === was, "the file is as it was written");
+  await win.keyboard.press("Escape");
+});
+
+test("a drag goes on when the hold on the mouse is lost halfway", async () => {
+  const was = text();
+  const b = await design().locator("[data-name=Headline]").boundingBox();
+  const z = await design().evaluate(() => new DOMMatrix(getComputedStyle(document.body).transform).a);
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  const at = () => /left: (\d+)px; top: (\d+)px[^>]*data-name="Headline"/.exec(text()).slice(1).map(Number);
+  const [left, top] = at();
+  await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
+  await win.mouse.move(x, y);
+  await win.mouse.down();
+  await win.keyboard.down("Control"); // it does not snap
+  await win.mouse.move(x + 20 * z, y + 40 * z);
+  await win.evaluate(() => document.querySelector(".drawing").releasePointerCapture(window.finger));
+  await win.mouse.move(x + 30 * z, y + 60 * z);
+  await win.mouse.move(x + 40 * z, y + 80 * z);
+  await win.mouse.up();
+  await win.keyboard.up("Control");
+  await until(() => Math.abs(at()[0] - left - 40) < 2 && Math.abs(at()[1] - top - 80) < 2, "it is where the mouse let go");
+  await win.mouse.move(x, y); // and it stays there
+  await win.keyboard.press("Control+z");
+  await until(() => text() === was, "it is one step");
   await win.keyboard.press("Escape");
 });
 

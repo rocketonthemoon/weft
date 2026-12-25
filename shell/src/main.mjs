@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain, WebContentsView } from "electron";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -301,7 +301,7 @@ function followFrames() {
     } else if (m?.kind === "hover") {
       if (agentHands.acts(k.name)) return;
       const b = where(m.box);
-      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b });
+      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b, place: Array.isArray(m.place) ? m.place.slice(0, 1000).map(Number).filter(Number.isInteger) : [] });
     } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
       tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
     } else if (m?.kind === "pins" && Array.isArray(m.pins)) {
@@ -366,10 +366,12 @@ function askPage(frame, what, args) {
   return new Promise((ok) => {
     const done = (v) => {
       clearTimeout(late);
+      clearInterval(left);
       asked.delete(n);
       ok(v);
     };
     const late = setTimeout(done, 3000, null);
+    const left = setInterval(() => { if (frame.detached || frameGone(frame)) done(null); }, 100); // a page that loads again never answers
     asked.set(n, { frame: frame.frameTreeNodeId, done });
     frame.send("ask", { n, what: String(what), args });
   });
@@ -462,6 +464,39 @@ ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
 // Opens a page of the web in the person's browser.
 ipcMain.handle("open-web", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
+});
+
+// For a sharp picture weft shows a part of a page larger for a moment. The person is not to see that: until it is over, a
+// picture of the window as it was lies on top. `capture` takes what is below it.
+let still;
+let stillTimer;
+function unstill() {
+  clearTimeout(stillTimer);
+  if (still && win && !win.isDestroyed()) win.contentView.removeChildView(still);
+  still?.webContents?.close(); // gone already if the window was closed
+  still = undefined;
+}
+ipcMain.handle("still", async (e, on) => {
+  if (!fromWeft(e)) return;
+  unstill();
+  if (on !== true) return;
+  stillTimer = setTimeout(unstill, 3000); // whatever happens, the window comes back
+  const mine = (still = new WebContentsView({ webPreferences: { session: session.fromPartition("still"), nodeIntegration: false, contextIsolation: true, sandbox: true } }));
+  const { width, height } = win.getContentBounds();
+  mine.setBackgroundColor("#00000000"); // nothing of it shows before the picture is there
+  mine.setBounds({ x: 0, y: 0, width, height });
+  const [image] = await Promise.all([win.webContents.capturePage(), mine.webContents.loadURL("about:blank")]);
+  if (still !== mine || image.isEmpty()) return;
+  win.contentView.addChildView(mine);
+  await mine.webContents.executeJavaScript(`(async () => {
+    document.body.style.cssText = "margin:0;overflow:hidden";
+    const i = new Image();
+    i.src = ${JSON.stringify(image.toDataURL())};
+    await i.decode();
+    i.style.cssText = "display:block;width:100vw;height:100vh";
+    document.body.append(i);
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  })()`);
 });
 
 // A picture of a part of the window.

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
+  import { pull } from "./pull.ts";
   import * as model from "./canvas.ts";
   import { Agents, type Request } from "./agents.svelte.ts";
   import AgentPanel from "./AgentPanel.svelte";
@@ -1214,10 +1215,16 @@
   let onTag = false;
   function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
     clearTimeout(hoverTimer);
-    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box } : null;
+    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, place: m.place } : null;
     if (!design.over && next) design.over = next;
     else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
   }
+  // The name goes with its page, and then the pointer is not on it any more either.
+  $effect(() => {
+    if (!design.over || canvas.frames.some((f) => f.name === design.over!.frame)) return;
+    design.over = null;
+    onTag = false;
+  });
   // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
   $effect(() => {
     if (!design.over || choosing) return;
@@ -1240,20 +1247,30 @@
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
     const frame = a && canvas.frames.find((f) => f.artboard === a.id);
     if (!a || !frame) return void (design.over = null);
-    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect } | null;
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; place: number[] } | null;
     if (!o || !choosing) return;
     if (!take) return void (design.over = { frame: frame.name, ...o });
     design.over = null;
     byHand = true;
-    await pick(frame.name, o.id);
+    await pick(frame.name, o.id, o);
   }
 
-  async function pick(frame: string, id: number) {
+  let picks = 0;
+  /** was: how to find it again if its page loads again at this moment. */
+  async function pick(frame: string, id: number, was?: { label: string; place?: number[] }) {
+    const mine = ++picks;
     onTag = false;
     const a = place(frame);
     if (a) active = a.id;
     openSide("design");
-    await design.choose(frame, id);
+    if (await design.choose(frame, id) || !a || !was?.place?.length) return;
+    for (let i = 0; i < 20 && mine === picks; i++) {
+      const now = canvas.frames.find((f) => f.artboard === a.id)?.name;
+      if (!now || now === frame) return;
+      const found = (await core.shell?.ask(now, "at", was.place)) as number | null;
+      if (mine === picks && found && await design.choose(now, found, was.label)) return;
+      await new Promise((ok) => setTimeout(ok, 250));
+    }
   }
 
   function openSide(what: typeof side) {
@@ -1329,22 +1346,15 @@
     const frame = a && canvas.frames.find((f) => f.artboard === a.id);
     if (!a || !frame) return;
     e.preventDefault();
-    const layer = e.currentTarget as HTMLElement;
-    layer.setPointerCapture(e.pointerId);
     byHand = true;
     active = a.id;
     const clamp = (v: number, most: number) => Math.min(most, Math.max(0, v));
-    const move = (m: PointerEvent) => {
+    pull(e.currentTarget as HTMLElement, e, (m) => {
       const to = at(m);
       const [x1, x2] = [clamp(from.x - a.x, model.WIDTH), clamp(to.x - a.x, model.WIDTH)];
       const [y1, y2] = [clamp(from.y - a.y, model.HEIGHT), clamp(to.y - a.y, model.HEIGHT)];
       mark = { frame: frame.name, x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
-    };
-    layer.addEventListener("pointermove", move);
-    layer.addEventListener("pointerup", move, { once: true }); // a quick drag can end where no move was reported
-    layer.addEventListener("lostpointercapture", () => {
-      layer.removeEventListener("pointermove", move);
-      layer.removeEventListener("pointerup", move);
+    }, () => {
       altHeld = false;
       if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) {
         marking = false; // a click marks nothing, so the next drag still can
@@ -1354,7 +1364,7 @@
         mark = null;
         click?.();
       }
-    }, { once: true });
+    });
   }
 
   const comments = new Comments(() => project?.id ?? 0);
@@ -1465,10 +1475,13 @@
   async function picture(r: core.Rect, a: model.Artboard) {
     // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
     // picture the area is really shown larger, with the whole window as its room.
+    // The person does not see that: the window looks as before until it is over.
+    const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
+    const larger = cam.z * devicePixelRatio < 1 && z > cam.z * 1.2;
+    if (larger) await core.shell?.still(true).catch(() => {});
     const was = cam;
     taking = true;
-    const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
-    if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
+    if (larger) {
       gliding = false;
       closeUp = true;
       cam = { z, x: -(a.x + r.x) * z, y: -(a.y + r.y) * z };
@@ -1481,18 +1494,22 @@
     box.height = Math.min(y + r.height * cam.z, v.bottom) - box.y;
     await frames(3); // until the window shows it, without the outline
     if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
-    return (await core.shell?.capture(box).finally(() => ([cam, closeUp, taking] = [was, false, false]))) ?? null;
+    return (await core.shell?.capture(box).finally(async () => {
+      [cam, closeUp, taking] = [was, false, false];
+      if (!larger) return;
+      await tick();
+      void frames(3).then(() => core.shell?.still(false));
+    })) ?? null;
   }
 
   /** Without an agent, the message can't be seen. So weft says that it is kept. */
   const keptFor = (what: string) => { if (!agents.list.length) notice = `Add an agent. ${what} waits for it.`; };
 
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard, too = false) {
+    mark = m; // `picture` leaves it out
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
     const has = await core.shell?.describe(m.frame, area);
-    mark = null;
     const data = await picture(area, a);
-    mark = m;
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
     let source = has?.file ?? "";
     if (!source && has?.component) {
@@ -1607,19 +1624,11 @@
   function pan(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest("button, form, .pins")) return;
-    view.setPointerCapture(e.pointerId);
     gliding = false;
     panning = true;
     byHand = true;
     const from = { px: e.clientX, py: e.clientY, x: cam.x, y: cam.y };
-    const move = (m: PointerEvent) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py });
-    const stop = () => {
-      panning = false;
-      touched = Date.now();
-      view.removeEventListener("pointermove", move);
-    };
-    view.addEventListener("pointermove", move);
-    view.addEventListener("lostpointercapture", stop, { once: true });
+    pull(view!, e, (m) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py }), () => { panning = false; touched = Date.now(); });
   }
 
   let going = $state(false); // to a file
@@ -1890,9 +1899,9 @@
           <Home bare={settingsTab} {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
-      <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--u={1 / cam.z}>
+      <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
-          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:--high="{Math.min(28, model.GAP_Y * cam.z)}px">
+          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(28px, {model.GAP_Y}px * var(--z))">
             <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
               <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
@@ -1931,7 +1940,7 @@
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
             <!-- Shown small, the tag lies over other parts of the page. It only takes their clicks from who is designing. -->
             {#if !choosing && (cam.z >= 0.5 || (side === "design" && agentShown))}
-              <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
+              <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
             {:else}
               <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{design.layers.find((l) => l.id === o.id)?.from.name || o.label}</span>
             {/if}
@@ -1949,7 +1958,7 @@
           {@const a = place(name)}
           {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><HandsOnPage {use} stopping={!!agents.threads.find((t) => t.id === use.thread)?.stopping} width={model.WIDTH} height={model.HEIGHT} zoom={cam.z} room={{ left: -cam.x / cam.z - a.x, top: -cam.y / cam.z - a.y, right: (viewWide - cam.x) / cam.z - a.x, bottom: (viewHigh - 50 - cam.y) / cam.z - a.y }} onstop={() => agents.stop(use.thread).catch(fail)} ongoon={() => hands.goOn(name)} /></div>{/if}
         {/each}{/if}
-        {#if mark}
+        {#if mark && !taking}
           {@const a = place(mark.frame)}
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
@@ -2137,8 +2146,10 @@
   .toggle:hover { background: rgb(255 255 255 / 12%); }
   .hands { position: absolute; }
   .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); color: var(--ink-hi); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / 50%); }
-  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-  .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
+  /* Names and lines keep their size on the screen at any zoom. As --z glides along with the canvas, they do so on the way too. */
+  @property --z { syntax: "<number>"; inherits: true; initial-value: 1; }
+  .world { --u: calc(1 / var(--z)); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; outline: calc(1px * var(--u)) solid var(--line-2); }
   iframe.failed { visibility: hidden; }
   /* Instead of a page that is not there, at the size of the interface. */

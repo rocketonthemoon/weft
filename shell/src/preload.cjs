@@ -44,6 +44,7 @@ if (window === window.top) {
       openPage: (address) => ipcRenderer.invoke("open-page", address),
       front: () => ipcRenderer.invoke("front"),
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
+      still: (on) => ipcRenderer.invoke("still", on),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
       export: (job) => ipcRenderer.invoke("export", job),
       draw: (html, name) => ipcRenderer.invoke("draw", html, name),
@@ -492,7 +493,7 @@ function editor(say) {
     const n = el && el !== document.documentElement && el !== document.body ? number(el) : 0;
     if (n === over) return;
     over = n;
-    say("hover", n ? { id: n, label: label(el), box: box(el) } : { id: 0 });
+    say("hover", n ? { id: n, label: label(el), box: box(el), place: place(el) } : { id: 0 });
   };
   const outer = (el) => el?.closest?.("svg") ?? el;
   addEventListener("pointermove", (e) => { if (e.isTrusted) hover(e.buttons ? null : outer(e.target)); }, { capture: true, passive: true });
@@ -679,7 +680,7 @@ function editor(say) {
     },
     under(x, y) {
       const el = outer(document.elementFromPoint(x, y));
-      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), box: box(el) } : null;
+      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), box: box(el), place: place(el) } : null;
     },
     // What is at a point, said so that it can be found again after the page changed.
     spot(x, y) {

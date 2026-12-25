@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { access, lastKeys, ownAgent, realKey, shut, withRightPane } from "./panes.mjs";
+import { access, lastKeys, ownAgent, realKey, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-control-"));
@@ -50,7 +50,7 @@ before(async () => {
 <script>document.forms[0].onsubmit = (e) => { e.preventDefault(); console.log("sent"); const f = new FormData(e.target); setTimeout(() => { out.textContent = "Thanks " + f.get("who") + " on " + f.get("day") + " from " + f.get("port") + (f.get("bike") ? " with a bike" : "") + ", " + f.get("note"); }, 300); };
 far.onclick = () => { out.textContent = "far was clicked"; }; console.error("a broken thing"); fetch("/nothing.json?token=abc");</script>`);
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(10000);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await win.getByRole("button", { name: "Open a folder" }).first().click();

@@ -19,7 +19,7 @@ export type PageMessage =
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "changed"; name: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
-  | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
+  | { kind: "hover"; name: string; id: number; label: string; box?: Rect; place?: number[] }
   | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name: ""; done: number; total: number }
@@ -60,6 +60,7 @@ export interface WeftShell {
   openWeb(address: string): Promise<void>;
   /** A picture of an artboard, drawn where nobody sees it. */
   draw(html: string, name: string): Promise<string | null>;
+  still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;

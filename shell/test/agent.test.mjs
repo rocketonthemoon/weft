@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-agent-"));
@@ -37,7 +37,7 @@ before(async () => {
   writeFileSync(path.join(project, "index.html"), page("08:15"));
   writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nfive\n");
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(10000);
   await withRightPane(win);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
@@ -110,12 +110,27 @@ test("a marked area goes to the agent with its picture, page and element", async
   });
   const top = await (await win.locator("iframe").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
   const at = (x, y) => [li.x + x * li.zoom, li.y + y * li.zoom];
+  await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
   await win.mouse.move(...at(4, top + 3));
   await win.mouse.down();
   await win.mouse.move(...at(400, top + 40), { steps: 3 });
+  await win.evaluate(() => document.querySelector(".layer").releasePointerCapture(window.finger)); // the hold on the mouse can be lost halfway
   await win.mouse.move(...at(1270, top + 78), { steps: 3 });
+  // For the picture the page is shown larger for a moment. A still of the window lies over it, so that nobody sees that.
+  await weft.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    const take = w.webContents.capturePage.bind(w.webContents);
+    globalThis.took = [];
+    w.webContents.capturePage = (...a) => (globalThis.took.push([a.length, w.contentView.children.length]), take(...a));
+  });
+  const views = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length);
+  const before = await views();
   await win.mouse.up();
   await win.locator(".composer img").waitFor();
+  await until(async () => (await views()) === before, "the still goes away again");
+  const took = await weft.evaluate(() => globalThis.took);
+  const [whole, part] = [took.find(([n]) => n === 0), took.find(([n]) => n === 1)];
+  if (li.zoom * (await win.evaluate("devicePixelRatio")) < 0.8) assert.ok(whole && part[1] === before + 1, `the still lies over the window: ${JSON.stringify({ took, before })}`);
   await win.getByLabel("Message Skipper").pressSequentially("tell");
   await shoot("mark");
   if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "picture.png"), Buffer.from((await win.locator(".composer img").getAttribute("src")).split(",")[1], "base64"));
