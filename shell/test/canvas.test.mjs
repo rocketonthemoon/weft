@@ -1,7 +1,7 @@
 // The whole window: weft's shell and core with a real app on the canvas. Needs a screen (xvfb-run on a server).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -189,6 +189,17 @@ test("a hostile page gets nothing of weft", async () => {
   const w = await popup;
   await until(async () => (await w.textContent("body")).includes("forbidden"), "weft refuses the window");
   await w.close();
+});
+
+test("a page that was opened by its address can be exported too", async () => {
+  const file = path.join(state, "page.png");
+  await weft.evaluate(({ dialog }, to) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: to }); }, file);
+  await win.getByRole("button", { name: "Export", exact: true }).first().click();
+  const dialog = win.getByRole("dialog", { name: "Export" });
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  await dialog.getByRole("status").waitFor({ timeout: 30_000 });
+  assert.equal(readFileSync(file).subarray(1, 4).toString(), "PNG");
+  await dialog.getByRole("button", { name: "Close" }).click();
 });
 
 test("a project: read, approve, and its pages are there", async () => {

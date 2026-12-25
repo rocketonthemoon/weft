@@ -358,6 +358,7 @@ async function record(page, job, { signal, tell }, join) {
     if (width * height > 3840 * 2400) throw new Trouble("This is too large for a film. Choose 1x.");
     const codec = await js(`start(${width}, ${height}, ${fps})`);
     if (!codec) throw new Trouble("This computer can't make films of this size. Choose 1x.");
+    await page.js("weftPictures()");
     for (let i = 0; i < count; i++) {
       if (i) {
         await page.js(`weftStep(${1000 / fps})`);

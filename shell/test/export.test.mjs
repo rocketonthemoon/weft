@@ -42,8 +42,10 @@ main > .trip b { font-size: 20px; color: var(--brand); }
 `,
   "colours.css": ":root { --ink: #122628; --brand: #0b655e; }",
   "boat.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#0b655e" d="M2 14h20l-4 6H6zM11 2h2v10h-2z"/></svg>`,
+  // Eight colours, each for a fifth of a second, over and over.
+  "colours.gif": Buffer.from("R0lGODlhCAAIAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAACAAIAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIEA/wAAAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIH//wAAAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIH/AP8AAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIEA//8AAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIH/gAAAAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIGAAIAAAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBFAABACwAAAAACAAIAIEAgAAAAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAA7", "base64"),
   "index.html": `<!doctype html><title>Harbor</title><link rel="stylesheet" href="/site.css"><main><h1>Split to Hvar</h1>
-<div class="trip"><img src="/boat.svg" alt=""><b>08:15 to 09:20</b><span>Fast &amp; {quiet}</span></div><p><a href="/trips">Trips</a> <a href="/">Home</a></p></main><i id="run"></i>
+<div class="trip"><img src="/boat.svg" alt=""><b>08:15 to 09:20</b><span>Fast &amp; {quiet}</span></div><p><a href="/trips">Trips</a> <a href="/">Home</a></p></main><i id="run"></i><img src="/colours.gif" alt="" style="position:absolute;left:0;top:500px;width:40px;height:40px">
 <script>document.querySelector("h1").textContent = "Split to Brac"; const s = document.createElement("style"); document.head.append(s); s.sheet.insertRule("h1 { letter-spacing: 2px }");</script>`,
   "trips.html": `<!doctype html><title>Trips</title><link rel="stylesheet" href="/site.css"><main class="tall"><h1>Every trip</h1></main><div class="long"></div><p id="end">The end</p><div class="bar"></div>`,
 };
@@ -157,7 +159,7 @@ test("a film is smooth: every picture is at its own moment", async () => {
       v.src = URL.createObjectURL(await (await fetch("data:video/webm;base64,${data}")).blob());
       await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error("not a film")); });
       const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext("2d", { willReadFrequently: true });
-      const at = [];
+      const at = [], colours = [];
       for (const t of [0.5, 1, 1.5, 2.5]) {
         // "seeked" can come before the new picture is there to be drawn.
         const shown = new Promise((ok) => { const look = (_, m) => (Math.abs(m.mediaTime - t) < 0.05 ? ok() : v.requestVideoFrameCallback(look)); v.requestVideoFrameCallback(look); });
@@ -167,13 +169,15 @@ test("a film is smooth: every picture is at its own moment", async () => {
         const line = c.getImageData(0, 350, v.videoWidth, 1).data;
         let x = 0; while (x < v.videoWidth && !(line[x * 4 + 2] > 200 && line[x * 4] < 80)) x++;
         at.push(x);
+        colours.push([...c.getImageData(20, 520, 1, 1).data].slice(0, 3).map((n) => Math.round(n / 127.5)).join(""));
       }
-      return { width: v.videoWidth, height: v.videoHeight, long: v.duration, at };
+      return { width: v.videoWidth, height: v.videoHeight, long: v.duration, at, colours };
     })()`);
     w.destroy();
     return r;
   }, readFileSync(film).toString("base64"));
   assert.deepEqual([seen.width, seen.height, Math.round(seen.long)], [1200, 800, 3]);
+  assert.deepEqual(seen.colours, ["220", "210", "010", "022"], "a picture that moves keeps the time of the film too: yellow, orange, green, cyan");
   for (const [i, x] of [250, 500, 750, 0].entries()) assert.ok(Math.abs(seen.at[i] - x) <= 12, `${seen.at}`);
   await close();
 });
