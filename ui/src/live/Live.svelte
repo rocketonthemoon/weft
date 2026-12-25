@@ -1218,6 +1218,17 @@
     if (!design.over && next) design.over = next;
     else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
   }
+  // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
+  $effect(() => {
+    if (!design.over || choosing) return;
+    const off = (e: PointerEvent) => {
+      if ((e.target as Element).closest?.(".tag, iframe")) return;
+      removeEventListener("pointermove", off, true);
+      hover({ kind: "hover", name: "", id: 0, label: "" });
+    };
+    addEventListener("pointermove", off, true);
+    return () => removeEventListener("pointermove", off, true);
+  });
 
   let picture0 = $state(""); // to show in Images
   let choosing = $state(false); // the next click on a page chooses the element there

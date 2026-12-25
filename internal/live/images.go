@@ -26,6 +26,12 @@ var pictures = map[string]string{
 	".avif": "image/avif", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".bmp": "image/bmp",
 }
 
+// What else a design can show. weft gives these out as they are, and neither lists nor adds them.
+var films = map[string]string{
+	".mp4": "video/mp4", ".webm": "video/webm",
+	".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
+}
+
 func pictureKind(name string) string { return pictures[strings.ToLower(path.Ext(name))] }
 
 // looksLike tells whether the content is of the kind that the name says, so that no page gets a broken picture.
@@ -88,6 +94,9 @@ func (s *Server) imageRoutes() {
 		s.mu.Unlock()
 		name, err := within(r.URL.Query().Get("path"))
 		kind := pictureKind(name)
+		if kind == "" {
+			kind = films[strings.ToLower(path.Ext(name))]
+		}
 		if err != nil || kind == "" || ss == nil || strconv.FormatInt(ss.project.ID, 10) != r.URL.Query().Get("project") {
 			http.NotFound(w, r)
 			return

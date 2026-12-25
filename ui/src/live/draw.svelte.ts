@@ -251,6 +251,7 @@ export class Draw {
     a.forEach((n, i) => { const s = from.get(n); if (s) this.#from.set(b[i], s); });
     d.documentElement.replaceWith(now);
     this.#survey();
+    this.#play();
     if (before?.size) { const touched = looks(d.head, this.boards).flatMap((h, i) => (before.has(h) ? [] : [i])); if (touched.length) this.onchanged?.(touched); }
     this.chosen = ways.map((w) => this.#there(w)).filter((e): e is El => !!e);
     // The words that are being written: the field stays open, if what it is about is still there.
@@ -482,18 +483,24 @@ export class Draw {
   undo() { this.#model?.undo(); }
   redo() { this.#model?.redo(); }
 
-  // Pictures: the frame may not ask weft's core for files, so weft's page does and hands them over.
+  // Pictures, films and fonts: the frame may not ask weft's core for files, so weft's page does and hands them over.
 
   #fill(page: Document) {
     const get = (url: string) => { const have = this.#pictures.get(url); if (!have) this.#fetch(url); return have; };
     const styles = (s: string) => s.replace(inStyle, (all, _q, url) => { const u = own(url) ? get(url) : ""; return u ? all.replace(url, () => u) : all; });
-    for (const e of page.querySelectorAll("img[src], source[src], image[href], input[src]")) {
-      const at = e.hasAttribute("src") ? "src" : "href";
-      const u = own(e.getAttribute(at)!) ? get(e.getAttribute(at)!) : "";
-      if (u) e.setAttribute(at, u);
+    for (const e of page.querySelectorAll("img[src], source[src], image[href], input[src], video")) for (const at of ["src", "href", "poster"]) {
+      const v = e.getAttribute(at);
+      const u = v && own(v) ? get(v) : "";
+      if (!u) continue;
+      e.setAttribute(at, u);
+      if (e.localName === "source") e.closest("video")?.load(); // it looked for the file before it was there
     }
     for (const e of page.querySelectorAll('[style*="url("]')) { const s = e.getAttribute("style")!; const n = styles(s); if (n !== s) e.setAttribute("style", n); }
     for (const e of page.querySelectorAll("style")) if (e.textContent?.includes("url(")) { const n = styles(e.textContent); if (n !== e.textContent) e.textContent = n; }
+  }
+  /** A frame without scripts starts no film by itself. Those that shall start alone do, without sound. */
+  #play() {
+    for (const v of this.doc?.querySelectorAll<HTMLVideoElement>("video[autoplay]") ?? []) if (v.paused) { v.muted = true; v.play().catch(() => {}); }
   }
   #fetch(url: string) {
     const file = fileOf(url, this.path);
@@ -504,6 +511,7 @@ export class Draw {
       if (!r.ok || this.path !== path) return;
       this.#keep(url, await r.blob());
       if (this.doc) this.#fill(this.doc);
+      this.#play();
       this.at++;
       this.edits++;
     }).catch(() => {});
@@ -557,7 +565,7 @@ export class Draw {
   label(e: Element): string {
     const named = e.getAttribute("data-board") ?? e.getAttribute("data-name");
     if (named) return named;
-    if (this.isText(e)) return e.textContent!.trim().replace(/\s+/g, " ").slice(0, 80);
+    if (this.isText(e)) return [...e.childNodes].map((n) => (n.nodeName === "BR" ? " " : n.textContent)).join("").trim().replace(/\s+/g, " ").slice(0, 80);
     return ({ img: "Picture", svg: "Drawing", button: "Button", a: "Link", input: "Field", video: "Film" } as Record<string, string>)[e.localName] ?? (this.isFrame(e) ? "Frame" : e.localName !== "div" ? e.localName : this.#isRound(e) ? "Ellipse" : "Rectangle");
   }
   #isRound(e: Element) { return (e as El).style.borderRadius === "50%"; }
@@ -1006,7 +1014,7 @@ export async function artboards(text: string, path: string, project: number): Pr
   const styles = async (s: string) => { for (const [all, , url] of [...s.matchAll(inStyle)]) if (own(url)) s = s.replaceAll(all, `url("${await get(url)}")`); return s; };
   for (const e of page.querySelectorAll("*")) {
     for (const a of [...e.attributes]) if (/^on/i.test(a.name)) e.removeAttribute(a.name);
-    for (const a of ["src", "href"]) if (e.hasAttribute(a) && e.matches("img, source, image, input")) e.setAttribute(a, await get(e.getAttribute(a)!));
+    for (const a of ["src", "href", "poster"]) if (e.hasAttribute(a) && e.matches("img, source, image, input, video") && (a === "poster" || !e.closest("video"))) // of a film its picture e.setAttribute(a, await get(e.getAttribute(a)!));
     if (e.getAttribute("style")?.includes("url(")) e.setAttribute("style", await styles(e.getAttribute("style")!));
     if (e.localName === "style") e.textContent = await styles(e.textContent ?? "");
   }

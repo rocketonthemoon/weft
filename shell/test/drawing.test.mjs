@@ -1,7 +1,7 @@
 // Designs: artboards that the person draws freely, saved as a .weft file of the project.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -219,6 +219,22 @@ test("what an agent or another editor writes shows at once, and nothing in it ru
   await tree.getByRole("treeitem", { name: "Ferry" }).click();
   await win.locator(".panel .own button", { hasText: "sea" }).click();
   await saved(/color: var\(--sea\)/, "a colour of the design keeps its name");
+});
+
+test("a film plays and a font of the project is used, and the file keeps their names", async () => {
+  mkdirSync(path.join(project, "media"), { recursive: true });
+  writeFileSync(path.join(project, "media", "film.webm"), Buffer.from("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAALKEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggK07AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECfQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYiD0q44XmhKapyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAvrwgDgibCBELqBEJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYiD0q44XmhKamfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDIuMDAwMDAwMDAwAB9DtnVBD+eBAKO7gQAAgLACAJ0BKhAAEAAARwiFhYiFhIgCAgJ1qgP4Agz9+wD++2iX/z0zXmD/Jz/9uR/tyP9uR/+2wgCjlYEAyACxAQABEBAAGAAYWC/0AAgAAKOVgQGQALEBAAEQEAAYABhYL/QACAAAo5WBAlgAsQEAARAQABgAGFgv9AAIAACjlYEDIACxAQABEBAAGAAYWC/0AAgAAKOVgQPoALEBAAEQEAAYABhYL/QACAAAo5WBBLAAsQEAARAQABgAGFgv9AAIAACjlYEFeACxAQABEBAUYABhYL/QACAAAKOVgQZAALEBAAEQEAAYABhYL/QACAAAo5WBBwgAsQEAARAQABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGf8IED", "base64"));
+  copyFileSync(path.join(shellDir, "../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.ttf"), path.join(project, "media", "mine.ttf"));
+  const before = text();
+  const now = before.replace("<style>", `<style>\n  @font-face { font-family: Mine; src: url("media/mine.ttf"); }`).replace("</section>\n</body>", `<p style="font-family: Mine">One<br>two</p><video autoplay muted loop poster="images/a-boat.png"><source src="media/film.webm" type="video/webm"></video></section>\n</body>`);
+  assert.notEqual(now, before);
+  writeFileSync(file, now);
+  await until(() => design().locator("video").evaluate((v) => v.currentTime > 0.2 && !v.paused && v.poster.startsWith("blob:")), "the film plays");
+  await until(() => design().locator("body").evaluate((b) => [...b.ownerDocument.fonts].some((f) => f.family === "Mine" && f.status === "loaded")), "the font is there");
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "One two", exact: true }).waitFor();
+  assert.equal(text(), now, "looking at it changes nothing");
+  writeFileSync(file, before);
+  await until(async () => !(await design().locator("video").count()), "it is as before");
 });
 
 test("the code of it is the same text, and the app comes back", async () => {

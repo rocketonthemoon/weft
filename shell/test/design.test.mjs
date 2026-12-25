@@ -112,6 +112,21 @@ test("the name on an element opens its design, and Layers shows it once for all 
   await shoot("chosen");
 });
 
+test("the name on an element goes away with the pointer, also while a tool lies over the page", async () => {
+  const names = () => win.locator(".tag").allInnerTexts();
+  await win.getByRole("button", { name: "Show all pages" }).focus();
+  await win.mouse.move(...await spot("h1", 14, 14));
+  await win.mouse.move(...await spot("h1", 10, 10));
+  await win.waitForTimeout(400);
+  assert.ok((await names()).includes("Heading"));
+  await win.locator(".tools").getByRole("button", { name: "Comment" }).evaluate((b) => b.click());
+  const b = await win.locator("footer").first().boundingBox();
+  for (let i = 0; i < 5; i++) await win.mouse.move(b.x + 300 + i * 9, b.y + 8);
+  await win.keyboard.press("Escape");
+  await win.waitForTimeout(600);
+  assert.ok(!(await names()).includes("Heading"));
+});
+
 test("a change is saved where the style is written, for all three", async () => {
   await set("Corners in pixels", "24");
   await saved();
