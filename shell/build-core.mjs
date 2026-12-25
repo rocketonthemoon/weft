@@ -11,7 +11,8 @@ if (!["", "arm64", "x64"].includes(arch)) throw new Error(`weft has no build for
 const out = path.join(here, "bin", arch, `weft-core${process.platform === "win32" ? ".exe" : ""}`);
 // Without C libraries, so that it runs on every version of the system.
 const env = arch ? { ...process.env, CGO_ENABLED: "0", GOARCH: arch === "x64" ? "amd64" : arch } : process.env;
-execFileSync("go", ["build", "-trimpath", ...(arch ? ["-ldflags=-s -w"] : []), "-o", out, "./cmd/weft-core"], { cwd: path.join(here, ".."), stdio: "inherit", env });
+const { version } = JSON.parse(readFileSync(path.join(here, "package.json"), "utf8"));
+execFileSync("go", ["build", "-trimpath", `-ldflags=${arch ? "-s -w " : ""}-X github.com/rocketonthemoon/weft/internal/agent.version=${version}`, "-o", out, "./cmd/weft-core"], { cwd: path.join(here, ".."), stdio: "inherit", env });
 
 if (arch) {
   // The licences of what is in the program. The interface has its own list: public/licenses.md.

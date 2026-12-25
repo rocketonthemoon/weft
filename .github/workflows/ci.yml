@@ -169,6 +169,19 @@ jobs:
           sudo apt-get install -y ./dist/*.deb
           xvfb-run -a node test/packaged.mjs /usr/bin/weft
 
+      # The machine above has many libraries already. A fresh system has only what the package asks for.
+      - name: Install it on fresh systems (Linux)
+        if: runner.os == 'Linux'
+        working-directory: shell/dist
+        run: |
+          for system in ubuntu:22.04 debian:stable; do
+            docker run --rm -v "$PWD:/dist:ro" "$system" sh -ec '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /dist/*.deb >/dev/null
+              ldd /opt/weft/weft > /tmp/needs
+              if grep "not found" /tmp/needs; then exit 1; fi'
+          done
+
       - name: Open a project (macOS)
         if: runner.os == 'macOS'
         working-directory: shell
