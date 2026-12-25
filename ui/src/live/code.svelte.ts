@@ -28,6 +28,7 @@ export class Code {
   #saved: (path: string) => void;
   #held = new Map<string, Held>();
   #saving = new Map<string, Promise<boolean>>();
+  #dropping = new Map<string, Promise<void>>();
   #checking = false;
   #waiting: KeptTab[] = []; // typed the last time, into files that could not be opened
 
@@ -50,6 +51,7 @@ export class Code {
   address = (path: string, rev: string) => pictureAddress(this.#project(), { path, rev, size: 0 });
 
   async open(path: string, line = 0) {
+    await this.#dropping.get(path)?.catch(() => {}); // it is about to close: then it is opened anew
     const name = await this.#tab(path);
     if (!name) return;
     this.path = name;
@@ -274,10 +276,14 @@ export class Code {
   }
 
   /** Closes a file without saving. What was typed goes into its history, in case that was a mistake. */
-  async drop(path: string) {
+  drop(path: string): Promise<void> {
     const h = this.#held.get(path);
-    if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
-    this.close(path, true);
+    const now = this.#dropping.get(path) ?? (async () => {
+      if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
+      this.close(path, true);
+    })().finally(() => this.#dropping.delete(path));
+    this.#dropping.set(path, now);
+    return now;
   }
 
   /** Another project is open. */
