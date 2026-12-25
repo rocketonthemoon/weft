@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clock } from "./clock.mjs";
 import { originOf } from "./guard.mjs";
+import { stack } from "./stack.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -188,8 +189,8 @@ class Page {
     const step = Math.floor(TILE / s);
     if (r.height <= step) return take(r.y, r.height);
     const parts = [];
-    for (let y = 0; y < r.height; y += step) parts.push(nativeImage.createFromBuffer(await take(r.y + y, Math.min(step, r.height - y))).toBitmap());
-    return nativeImage.createFromBitmap(Buffer.concat(parts), { width: r.width * s, height: r.height * s }).toPNG();
+    for (let y = 0; y < r.height; y += step) parts.push(await take(r.y + y, Math.min(step, r.height - y)));
+    return (await stack(parts)) ?? nativeImage.createFromBitmap(Buffer.concat(parts.map((p) => nativeImage.createFromBuffer(p).toBitmap())), { width: r.width * s, height: r.height * s }).toPNG();
   }
 
   /** A bar that stays at the bottom of the window belongs to the end of the page. */
