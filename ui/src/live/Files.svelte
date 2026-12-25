@@ -3,6 +3,7 @@
   import { tick, untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import { fileIcon, focused } from "./icons.ts";
+  import { Rows } from "./rows.svelte.ts";
 
   let { code, kinds, project, drawn, fresh, onopen, ongoto, onwrote, onerror, onnote }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; ongoto: () => void; onnote: (s: string, brief?: boolean) => void; onwrote: () => void; project: string; drawn: string /* the design on the canvas */; fresh: unknown; onerror: (e: unknown) => void } = $props();
   interface Item { name: string; dir?: boolean; ignored?: boolean }
@@ -57,17 +58,32 @@
 
   const front = $derived(drawn && !code.shown ? drawn : code.path);
   const rows = $derived.by(() => {
-    const out: { path: string; depth: number; item: Item }[] = [];
+    const out: { path: string; depth: number; item: Item; at: number; of: number }[] = [];
     const add = (dir: string, depth: number) => {
-      for (const item of known.get(dir) ?? []) {
+      const list = known.get(dir) ?? [];
+      for (const [at, item] of list.entries()) {
         const path = dir ? `${dir}/${item.name}` : item.name;
-        out.push({ path, depth, item });
+        out.push({ path, depth, item, at: at + 1, of: list.length });
         if (item.dir && open.get(path)) add(path, depth + 1);
       }
     };
     add("", 0);
     return out;
   });
+
+  let naming = $state(""); // the one that gets another name
+  // Of many files, only the rows in sight are there, and the one that the keys are at.
+  const sight = new Rows();
+  let held = $state("");
+  const places = $derived(new Map(rows.map((r, i) => [r.path, i])));
+  const shown = $derived(sight.shown(rows.length, [places.get(front) ?? 0, places.get(held) ?? -1, places.get(naming) ?? -1]));
+  async function focus(path: string) {
+    if (!row(path) && places.has(path)) {
+      held = path;
+      await tick();
+    }
+    row(path)?.focus();
+  }
 
   /** Changed files are coloured, and the folders they are in. */
   const folders = $derived(new Set([...kinds.keys()].flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/")))));
@@ -81,7 +97,7 @@
 
   function key(e: KeyboardEvent, i: number) {
     const { path, item } = rows[i];
-    const go = (n: number) => (document.querySelector(`[data-file="${CSS.escape(rows[n]?.path ?? "")}"]`) as HTMLElement | null)?.focus();
+    const go = (n: number) => { if (rows[n]) focus(rows[n].path); };
     if (e.key === "ArrowDown") go(i + 1);
     else if (e.key === "ArrowUp") go(i - 1);
     else if (e.key === "ArrowRight" && item.dir) { if (open.get(path)) go(i + 1); else use(path, item); }
@@ -96,7 +112,6 @@
 
   // What can be done with a file, by its menu or the keys.
   let menu = $state<{ path: string; x: number; y: number } | null>(null);
-  let naming = $state(""); // the one that gets another name
   let name = $state("");
   let last = $state<{ says: string; op: number; back?: [string, string]; drawn?: string } | null>(null); // it can be taken back
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -118,7 +133,7 @@
   function menuKey(e: KeyboardEvent) {
     const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button")];
     const at = all.indexOf(document.activeElement as HTMLElement);
-    if (e.key === "Escape" || e.key === "Tab") { const p = menu!.path; menu = null; row(p)?.focus(); }
+    if (e.key === "Escape" || e.key === "Tab") { const p = menu!.path; menu = null; focus(p); }
     else if (e.key === "ArrowDown") all[(at + 1) % all.length].focus();
     else if (e.key === "ArrowUp") all[(at - 1 + all.length) % all.length].focus();
     else return;
@@ -152,7 +167,7 @@
       onwrote();
       await Promise.all([again(), read(folder(to).slice(0, -1))]);
       await tick();
-      row(to)?.focus();
+      focus(to);
     } catch (e) {
       onerror(e);
     }
@@ -167,7 +182,7 @@
       onwrote();
       await again();
       await tick();
-      if (next) row(next.path)?.focus();
+      if (next) focus(next.path);
     } catch (e) {
       onerror(e);
     }
@@ -212,13 +227,13 @@
 {/if}
 {#if last}<div class="note" role="status"><span>{last.says}</span><button onclick={undo}>Undo</button></div>{/if}
 <!-- svelte-ignore a11y_interactive_supports_focus -->
-<div role="tree" aria-label="Files" oncontextmenu={(e) => { e.preventDefault(); choices("", e.clientX, e.clientY); }}>
-  {#each rows as r, i (r.path)}
+<div role="tree" class="tree" aria-label="Files" use:sight.watch={rows.length} style:padding-bottom="{sight.below(rows.length, shown)}px" onfocusin={(e) => (held = (e.target as HTMLElement).dataset.file ?? held)} oncontextmenu={(e) => { e.preventDefault(); choices("", e.clientX, e.clientY); }}>
+  {#each shown as { i, above } (rows[i].path)}{@const r = rows[i]}
     {#if naming === r.path}
-      <input style:margin-left="{8 + r.depth * 12}px" style:width="calc(100% - {16 + r.depth * 12}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => row(r.path)?.focus()); } e.stopPropagation(); }} onblur={() => (naming = "")} />
+      <input style:margin-top="{above}px" style:margin-left="{8 + r.depth * 12}px" style:width="calc(100% - {16 + r.depth * 12}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => focus(r.path)); } e.stopPropagation(); }} onblur={() => (naming = "")} />
     {:else}
-    <div class="row" class:on={r.path === front} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === front} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} data-file={r.path} tabindex={r.path === front || (!i && !rows.some((x) => x.path === front)) ? 0 : -1}
-      style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
+    <div class="row" class:on={r.path === front} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === front} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} aria-posinset={r.at} aria-setsize={r.of} data-file={r.path} tabindex={r.path === front || (!i && !rows.some((x) => x.path === front)) ? 0 : -1}
+      style:margin-top="{above}px" style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
       {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-{fileIcon(r.path)} leaf"></i>{/if}
       <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
     </div>
@@ -240,6 +255,7 @@
 {/if}
 
 <style>
+  .tree { display: flow-root; }
   .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
   h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; white-space: nowrap; }
   .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
