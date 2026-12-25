@@ -121,13 +121,14 @@ test("a marked area goes to the agent with its picture, page and element", async
     globalThis.took = [];
     w.webContents.capturePage = (...a) => (globalThis.took.push([a.length, w.contentView.children.length]), take(...a));
   });
+  const views = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length);
+  const before = await views();
   await win.mouse.up();
   await win.locator(".composer img").waitFor();
-  const views = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length);
-  for (let i = 0; i < 50 && (await views()) > 1; i++) await win.waitForTimeout(20);
-  const [took, left] = [await weft.evaluate(() => globalThis.took), await views()];
+  await until(async () => (await views()) === before, "the still goes away again");
+  const took = await weft.evaluate(() => globalThis.took);
   const [whole, part] = [took.find(([n]) => n === 0), took.find(([n]) => n === 1)];
-  if (li.zoom * (await win.evaluate("devicePixelRatio")) < 0.8) assert.ok(whole && part[1] === left + 1, `the still lies over the window: ${JSON.stringify({ took, left })}`);
+  if (li.zoom * (await win.evaluate("devicePixelRatio")) < 0.8) assert.ok(whole && part[1] === before + 1, `the still lies over the window: ${JSON.stringify({ took, before })}`);
   await win.getByLabel("Message Skipper").pressSequentially("tell");
   await shoot("mark");
   if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "picture.png"), Buffer.from((await win.locator(".composer img").getAttribute("src")).split(",")[1], "base64"));
