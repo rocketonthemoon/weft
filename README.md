@@ -46,8 +46,8 @@ npm start
 - What weft itself remembers stays on your computer, in `weft` in your system's folder for settings: `weft.db` with a copy for each of the last
   5 days, earlier versions of your files, and what you did not save. `settings.json` there holds your own settings, the same as in the Settings tab.
 - **A file is always whole**, also after a crash, a power cut or on a full disk: weft writes the new version beside the old one and then swaps them.
-- **Earlier versions stay.** Everything that you or an agent change through weft can come back from the file's History. It keeps everything
-  until you delete it in Settings.
+- **Earlier versions stay.** Everything that you or an agent change through weft can come back from the file's History. It keeps the last
+  50 versions of each file, or as many as you choose in Settings.
 - **Closing loses nothing.** Text that you did not save is there the next time, still not saved.
 - Copies of `.env` files are among the earlier versions. Only your user can read them, but so can the programs that you run.
 - It is no backup: the history is on the same disk. Push your work, too. All cases, their tests and the limits:

@@ -225,6 +225,7 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   await until(async () => (await now()) === "lots/a-first.txt", "it has the focus under its new name");
   assert.ok(await seen());
   await win.keyboard.press("Delete");
+  await win.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
   await until(async () => (await now()) === `lots/${name(0)}`, "the next one has the focus");
   assert.ok(!existsSync(full("lots/a-first.txt")));
   await row("lots").click();

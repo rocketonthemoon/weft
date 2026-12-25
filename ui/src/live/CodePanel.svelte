@@ -30,6 +30,7 @@
       if (gone) return;
       made = m.makeEditor(box, untrack(() => settings.now));
       looks = m.looks;
+      made.onDidBlurEditorWidget(() => { if (!gone) code.left("file", shows); });
       editor = made;
     }, onerror);
     return () => {
@@ -50,7 +51,7 @@
     if (!e) return;
     untrack(() => {
       if (path === shows && e.getModel()) return;
-      if (shows) keep(shows);
+      if (shows) { keep(shows); code.left("file", shows); }
       const h = code.held(path);
       e.setModel(h?.model ?? null);
       if (h?.view) e.restoreViewState(h.view);

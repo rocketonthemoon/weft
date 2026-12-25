@@ -19,14 +19,14 @@
   const parts = $derived<[Part, string, string][]>([
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
     ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", "Web search", "globe"],
-    ...(project ? [["files", "Files and commands", "history"] as [Part, string, string]] : []), ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
+    ["files", project ? "Files and commands" : names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
 
   // Finding one
   let query = $state("");
   const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
-  const words: Partial<Record<Part, string>> = { agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", files: "files history versions commands run" };
+  const words = $derived<Partial<Record<Part, string>>>({ agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", ...(project ? { files: "files history versions commands run" } : {}) });
   const found = $derived(asked.length ? all.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
   const foundParts = $derived(asked.length ? parts.filter(([p, name]) => words[p] && fits(`${name} ${words[p]}`)) : []);
 
@@ -147,15 +147,17 @@
           {#if hasKey}<p>Your own key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
         {:else if at === "files"}
-          <h1>Files and commands of {project}</h1>
+          <h1>Files</h1>
+          {#each all.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
+          {#if project}
           <h2>Commands</h2>
           <p>What weft starts for this project, and where you can change it.</p>
           <button class="plain" onclick={onrun}>Show what weft runs</button>
-          <h2>Earlier versions</h2>
-          <p>weft keeps earlier versions of files that you or agents changed here{kept < 0 ? "" : `: ${size(kept)} on this computer`}. It never deletes them by itself.</p>
+          <h2>Earlier versions of {project}</h2>
+          <p>weft keeps earlier versions of files that you or agents changed here{kept < 0 ? "" : `: ${size(kept)} on this computer`}.</p>
           {#if sure}<p class="warn">Delete all earlier versions of {project}? The files themselves stay as they are. This can't be taken back.</p>
             <div class="line"><button class="plain" onclick={() => clear().catch(onerror)}>Delete them</button><button class="plain" onclick={() => (sure = false)}>Keep them</button></div>
-          {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}
+          {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}{/if}
         {:else}
           <h1>{names[at]}</h1>
           {#if at === "updates"}<p>This is weft {version}.</p>

@@ -275,7 +275,8 @@
 
   let saves = $state(0);
   let follow = $state(false);
-  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(); git.look().catch(() => {}); } });
+  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(); git.look().catch(() => {}); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
+  $effect(() => { void chosenSettings.now["files.autoSave"]; untrack(() => code.chose()); });
 
   // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
   const draw = new Draw({ code, project: () => project?.id ?? 0 });
@@ -538,6 +539,13 @@
     void launch;
     cuts = [];
     if (id) core.call<Cut[]>("POST", `/live/history/cut?project=${id}`, {}).then((l) => { if (id === project?.id) cuts = l; }, fail);
+  });
+  // Old versions go only when a project opens, never while someone types a number into the settings, and never if those can't be read.
+  $effect(() => {
+    const id = project?.id;
+    if (id) untrack(() => chosenSettings.load().then(() => {
+      if (id === project?.id && chosenSettings.path && !chosenSettings.broken && !chosenSettings.troubles.length) return core.call("POST", `/live/history/trim?project=${id}`, { most: chosenSettings.now["files.versions"] });
+    })).catch(() => {}); // the next time
   });
   async function settle(c: Cut, finish: boolean) {
     try {
@@ -1705,7 +1713,7 @@
 <svelte:document onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
 <!-- A page can look like anything when it has the whole screen. -->
 <p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} is in full screen. Press Esc to leave.</p>
-<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
+<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { code.left("window"); spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 {#snippet where()}
   <form onsubmit={openAddress}>

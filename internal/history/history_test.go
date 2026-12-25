@@ -36,7 +36,10 @@ func open(t testing.TB) *desk {
 	return d
 }
 
-func (d *desk) again() { d.b = Open(d.st, d.id, d.dir, d.keep) }
+func (d *desk) again() {
+	d.b = Open(d.st, d.id, d.dir, d.keep)
+	d.b.join = 0 // tests save faster than people
+}
 
 func (d *desk) ok(err error) {
 	d.Helper()

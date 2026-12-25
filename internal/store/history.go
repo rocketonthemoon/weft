@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"time"
 )
 
 // Op is one thing that was done to files of a project.
@@ -139,6 +141,72 @@ func (s *Store) GoneFiles(ctx context.Context, project int64, most int) ([]OpFil
 		list = append(list, f)
 	}
 	return list, rows.Err()
+}
+
+// JoinSave makes one entry of two savings of a file that follow within a short time, the way editors do it. id is the later one.
+func (s *Store) JoinSave(ctx context.Context, project, id int64, path string, within time.Duration) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var last int64
+	var before string
+	var mode uint32
+	// Only the entry right before it, and only if it was a saving of this one file by the person.
+	err = tx.QueryRowContext(ctx, `SELECT o.id, f.before, f.mode FROM history_ops o JOIN history_files f ON f.op_id = o.id
+		JOIN history_files n ON n.op_id = ? AND n.path = f.path
+		WHERE o.id = (SELECT max(o.id) FROM history_ops o JOIN history_files f ON f.op_id = o.id WHERE o.project_id = ? AND f.path = ? AND o.id < ?)
+			AND f.path = ? AND o.what = 'save' AND o.who = '' AND o.open = 0 AND o.made_at >= ? AND f.after = n.before AND f.before != n.after
+			AND (SELECT count(*) FROM history_files WHERE op_id = o.id) = 1`,
+		id, project, path, id, path, s.now().Add(-within).UnixMilli()).Scan(&last, &before, &mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE history_files SET before = ?, mode = ? WHERE op_id = ? AND path = ?", before, mode, id, path); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM history_ops WHERE id = ?", last); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// TrimHistory forgets all but the last entries of each file, and tells which contents are still named. What was cut off stays.
+func (s *Store) TrimHistory(ctx context.Context, project int64, most int) (map[string]bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM history_files WHERE (op_id, path) IN (SELECT op_id, path FROM (
+			SELECT f.op_id, f.path, row_number() OVER (PARTITION BY f.path ORDER BY f.op_id DESC) AS n
+			FROM history_ops o JOIN history_files f ON f.op_id = o.id WHERE o.project_id = ? AND o.open = 0) WHERE n > ?)`, project, most); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM history_ops WHERE project_id = ? AND open = 0 AND NOT EXISTS (SELECT 1 FROM history_files WHERE op_id = id)", project); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT f.before FROM history_ops o JOIN history_files f ON f.op_id = o.id WHERE o.project_id = ?
+		UNION SELECT f.after FROM history_ops o JOIN history_files f ON f.op_id = o.id WHERE o.project_id = ?`, project, project)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	named := map[string]bool{}
+	for rows.Next() {
+		var sum string
+		if err := rows.Scan(&sum); err != nil {
+			return nil, err
+		}
+		named[sum] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return named, tx.Commit()
 }
 
 // ClearHistory forgets all that was done to files of a project.

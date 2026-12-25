@@ -75,9 +75,13 @@ after(async () => {
 
 test("an earlier version of a file comes back from its history", async () => {
   await openFile("notes.txt");
-  await type("two\n");
+  await type("tw");
+  await save();
+  await until(() => read("notes.txt") === "one\ntw", "it is saved");
+  await type("o\n"); // saved within 10 seconds: one version
   await save();
   await until(() => read("notes.txt") === "one\ntwo\n", "it is saved");
+  await new Promise((r) => setTimeout(r, 10_200));
   await type("three\n");
   await save();
   await until(() => read("notes.txt") === "one\ntwo\nthree\n", "it is saved again");
@@ -346,6 +350,18 @@ test("the folder of the project goes away and comes back", async (t) => {
   await win.getByText(/The folder of harbor is gone/).waitFor({ state: "detached" });
   await save();
   await until(() => read("notes.txt").includes("while it was away"), "it is saved when the folder is back");
+});
+
+test("of each file the last versions stay, as many as the person wants", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const most = () => { const db = new DatabaseSync(path.join(tmp, "state", "weft.db"), { readOnly: true }); try { return db.prepare("SELECT max(n) AS n FROM (SELECT count(*) AS n FROM history_files GROUP BY path)").get().n; } finally { db.close(); } };
+  assert.ok(most() > 2);
+  const files = [read("notes.txt"), read("index.html")];
+  await close();
+  writeFileSync(path.join(tmp, "state", "settings.json"), '{ "files.versions": 2, }');
+  await again();
+  await until(() => most() === 2, "the older ones are gone");
+  assert.deepEqual([read("notes.txt"), read("index.html")], files);
 });
 
 test("a shutdown is never held up, not even by text that can't be kept", async () => {

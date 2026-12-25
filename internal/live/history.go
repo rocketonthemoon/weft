@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -92,6 +93,15 @@ func (s *Server) historyRoutes() {
 	})
 	lookInProject(s, "/live/history/size", func(_ context.Context, ss *session, _ struct{}) (any, error) {
 		return map[string]int64{"size": ss.book.Size()}, nil
+	})
+	// Of each file, so many versions stay. The window asks for this when a project opens, as it knows the person's settings.
+	inProject(s, "/live/history/trim", func(ctx context.Context, ss *session, in struct {
+		Most int `json:"most"`
+	}) (any, error) {
+		if in.Most < 1 {
+			return nil, httpError{http.StatusBadRequest, "At least one version of each file has to stay."}
+		}
+		return struct{}{}, ss.book.Trim(ctx, in.Most)
 	})
 	inProject(s, "/live/history/clear", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
 		ss.written = 0
