@@ -230,6 +230,7 @@ export class Draw {
     this.#parts = p;
     const mark = text.split("\n").findIndex((l) => /^(<{7}|>{7}) /.test(l)) + 1; // of a conflict in git, also of one that is solved halfway
     this.why = mark ? { text: "Solve the conflict in the code first. Until then nothing can be changed here.", line: mark }
+      : p.no === "?" ? { text: "weft can't tell for sure how the parts of this file belong together, so nothing can be changed here.", line: 1 }
       : p.no ? { text: `The code is not finished, so nothing can be changed here. ${p.no}, line ${p.line}.`, line: p.line } : null;
     this.left = [...new Set(never)];
     this.#fill(page);
@@ -303,7 +304,7 @@ export class Draw {
       });
       return true;
     };
-    if (!p.no && !pair(p.kids, page.body)) Object.assign(p, { no: "weft does not understand how its parts belong together", line: 1 });
+    if (!p.no && !pair(p.kids, page.body)) Object.assign(p, { no: "?", line: 1 });
     for (const e of never) {
       if (!e.closest("body")) { e.remove(); continue; }
       const c = page.createComment(PLACE);

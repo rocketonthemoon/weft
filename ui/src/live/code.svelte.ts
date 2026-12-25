@@ -154,7 +154,9 @@ export class Code {
       return;
     }
     t.no = "";
-    (await import("./editor.ts")).replace(h.model, f.text);
+    const { replace, endings } = await import("./editor.ts");
+    endings(h.model, f.text);
+    replace(h.model, f.text);
     h.rev = t.rev = f.rev;
     t.mixed = mixed(f.text, h.model.getEOL());
     h.saved = h.model.getAlternativeVersionId();

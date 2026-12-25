@@ -170,6 +170,7 @@ test("the tools draw over what is chosen, and all shows in every size until the 
   await button("Show the code of the design").click();
   await until(async () => (await wide()) === before, "it is as large as before");
   await win.locator(".bar .percent").click();
+  await win.getByRole("menuitem", { name: "Zoom to 100%" }).click();
   const mine = await win.locator(".bar .percent").textContent();
   await button("Show the code of the design").click();
   await win.locator(".monaco-editor").first().waitFor();

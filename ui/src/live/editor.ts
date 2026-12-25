@@ -51,6 +51,12 @@ export function above(e: Editor, line: number, node: HTMLElement, id: string) {
   };
 }
 
+/** Takes over the line endings of a text, if another program gave the whole file the other kind. */
+export function endings(m: Model, text: string) {
+  const all = text.match(/\r\n?|\n/g);
+  if (all?.every((e) => e === all[0]) && all[0] !== "\r" && all[0] !== m.getEOL()) m.pushEOL(all[0] === "\n" ? monaco.editor.EndOfLineSequence.LF : monaco.editor.EndOfLineSequence.CRLF);
+}
+
 /** Puts another text into a model as one step that can be undone. Only what differs changes, so the cursor stays. more: the step goes on, until the next pushStackElement. */
 export function replace(m: Model, text: string, more = false) {
   const old = m.getValue();

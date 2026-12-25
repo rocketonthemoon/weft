@@ -43,7 +43,7 @@ async function board(p) {
 const until = async (fn, what) => {
   let last;
   for (let i = 0; i < 80; i++) {
-    try { if ((last = await fn())) return last; } catch (e) { last = e; }
+    try { if ((last = await Promise.race([fn(), new Promise((_, no) => setTimeout(no, 8000, new Error("no answer in 8 s")))]))) return last; } catch (e) { last = e; if (/no answer/.test(e.message)) break; }
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.fail(`${what} (last: ${last})`);
@@ -202,7 +202,7 @@ test("a project: read, approve, and its pages are there", async () => {
 
   await win.click("[aria-label^='Stop ']");
   await until(async () => (await win.locator(".says").textContent()) !== "Running", "it stops");
-  await assert.rejects(fetch(app));
+  await assert.rejects(fetch(app, { signal: AbortSignal.timeout(8000) }), (e) => e.name !== "TimeoutError");
   await win.click("[aria-label^='Restart ']");
   await until(async () => (await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`)) !== app && (await tabs()).length === 2, "its pages come back");
 

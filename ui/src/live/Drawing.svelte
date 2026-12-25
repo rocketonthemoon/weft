@@ -305,7 +305,7 @@
     {:else if draw.refused}<div class="ask" role="alert"><span>This change would have changed other parts of the file too, so weft did not make it.</span><button onclick={() => (draw.refused = false)}>Close</button></div>
     {:else if draw.left.length}<div class="ask" role="note"><span>weft does not show {draw.left.map((n) => `<${n}>`).join(", ")} in a design. It stays in the file.</span></div>{/if}
   </div>
-  {#if t && !t.no && !draw.boards.length}<div class="empty"><h2>No artboard yet</h2><p>An artboard is one screen. All that you draw stands on one.</p>
+  {#if t && !t.no && !draw.why && !draw.boards.length}<div class="empty"><h2>No artboard yet</h2><p>An artboard is one screen. All that you draw stands on one.</p>
     <button class="free" onclick={() => { draw.make("frame", { ...middle(), width: 0, height: 0 }); draw.fit(); }}>New artboard</button><p>Or press F and drag.</p></div>{/if}
   {#if bare && !draw.locked && !drawn && !draw.typing}<p class="hint">{draw.tool === "text" ? "Click on the artboard and write." : /box|round|frame/.test(draw.tool) ? "Drag on the artboard." : "Press R for a rectangle, O for an ellipse or T for text, then drag on the artboard."}</p>{/if}
 

@@ -19,6 +19,7 @@ test("the parts together are the text, whatever stands in it", () => {
     assert.equal(p.before + all(p.kids) + p.after, t);
     assert.equal(all(p.kids), body);
   }
+  assert.equal(names(parts(page("<ul><li>a<p>b<li>c</ul><p>d<div>e</div><p>f<table><tbody><tr><td>1<td>2<tr><td>3</table>")).kids), "ul(li(p) li) p div p table(tbody(tr(td td) tr(td)))");
   assert.equal(names(parts(page('<section><svg><path/><path/></svg><br><div></div></section><section></section>')).kids), "section(svg(path path) br div) section");
 });
 

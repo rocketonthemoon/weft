@@ -15,6 +15,12 @@ export interface Parts { before: string; kids: Part[]; after: string; no: string
 export const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
 const WORDS = /^(script|style|textarea|title|iframe|noframes|noembed|xmp)$/; // only text is in them
 const LAX = /^(li|p|dt|dd|option|optgroup|tr|td|th|tbody|thead|tfoot|caption|colgroup|rp|rt)$/; // may stay without an end
+/** What ends an element that stays without an end, as the browser does it. */
+const ENDS: [RegExp, RegExp][] = [
+  [/^p$/, /^(address|article|aside|blockquote|center|details|dialog|dir|div|dl|dd|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|menu|nav|ol|p|plaintext|pre|search|section|summary|table|ul|xmp)$/],
+  [/^li$/, /^li$/], [/^d[td]$/, /^d[td]$/], [/^option$/, /^(option|optgroup)$/], [/^optgroup$/, /^optgroup$/],
+  [/^t[dh]$/, /^(td|th|tr|tbody|thead|tfoot)$/], [/^tr$/, /^(tr|tbody|thead|tfoot)$/], [/^(tbody|thead|tfoot|caption|colgroup)$/, /^(tbody|thead|tfoot)$/],
+];
 const HEAD = /^(html|head|meta|link|base|script|style|title)$/;
 
 class No extends Error {
@@ -145,6 +151,7 @@ export function parts(text: string): Parts {
         p.open = p.raw = text.slice(at, i);
         p.has = has;
         const foreign = name === "svg" || name === "math" || (!!stack.at(-1)?.foreign && stack.at(-1)!.part.name !== "foreignobject");
+        for (let t = stack.at(-1); t && !foreign && !t.foreign && ENDS.some(([a, b]) => a.test(t!.part.name) && b.test(name)); t = stack.at(-1)) down(stack.length - 1, at);
         put(p);
         if (foreign ? self : VOID.test(name)) continue;
         if (!foreign && WORDS.test(name)) {
