@@ -110,9 +110,11 @@ test("a marked area goes to the agent with its picture, page and element", async
   });
   const top = await (await win.locator("iframe").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
   const at = (x, y) => [li.x + x * li.zoom, li.y + y * li.zoom];
+  await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
   await win.mouse.move(...at(4, top + 3));
   await win.mouse.down();
   await win.mouse.move(...at(400, top + 40), { steps: 3 });
+  await win.evaluate(() => document.querySelector(".layer").releasePointerCapture(window.finger)); // the hold on the mouse can be lost halfway
   await win.mouse.move(...at(1270, top + 78), { steps: 3 });
   // For the picture the page is shown larger for a moment. A still of the window lies over it, so that nobody sees that.
   await weft.evaluate(({ BrowserWindow }) => {

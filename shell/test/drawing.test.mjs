@@ -456,6 +456,30 @@ test("a drag of many layers is written once, when it ends, and just as one by on
   await win.keyboard.press("Escape");
 });
 
+test("a drag goes on when the hold on the mouse is lost halfway", async () => {
+  const was = text();
+  const b = await design().locator("[data-name=Headline]").boundingBox();
+  const z = await design().evaluate(() => new DOMMatrix(getComputedStyle(document.body).transform).a);
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  const at = () => /left: (\d+)px; top: (\d+)px[^>]*data-name="Headline"/.exec(text()).slice(1).map(Number);
+  const [left, top] = at();
+  await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
+  await win.mouse.move(x, y);
+  await win.mouse.down();
+  await win.keyboard.down("Control"); // it does not snap
+  await win.mouse.move(x + 20 * z, y + 40 * z);
+  await win.evaluate(() => document.querySelector(".drawing").releasePointerCapture(window.finger));
+  await win.mouse.move(x + 30 * z, y + 60 * z);
+  await win.mouse.move(x + 40 * z, y + 80 * z);
+  await win.mouse.up();
+  await win.keyboard.up("Control");
+  await until(() => Math.abs(at()[0] - left - 40) < 2 && Math.abs(at()[1] - top - 80) < 2, "it is where the mouse let go");
+  await win.mouse.move(x, y); // and it stays there
+  await win.keyboard.press("Control+z");
+  await until(() => text() === was, "it is one step");
+  await win.keyboard.press("Escape");
+});
+
 test("two changes at the same time: the person decides", async () => {
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   const theirs = text().replace("Ferry", "Night ferry");

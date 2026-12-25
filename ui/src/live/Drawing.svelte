@@ -2,6 +2,7 @@
   // The canvas of a design. The frame shows it; everything of weft lies above, so the mouse never touches the frame.
   import { onMount, untrack } from "svelte";
   import { settings } from "./settings.svelte.ts";
+  import { pull } from "./pull.ts";
   import { wheelZoom, type Canvas } from "./canvas.ts";
   import type { Code } from "./code.svelte.ts";
   import Light from "./Shine.svelte";
@@ -78,7 +79,7 @@
     let moved = false;
     let off: "" | "esc" | "gone" = "";
     const back = edits ? draw.hold() : () => {};
-    const leave = (why: "esc" | "gone") => { off = why; root.releasePointerCapture(e.pointerId); };
+    const leave = (why: "esc" | "gone") => { off = why; stop(); };
     if (edits) draw.stop = () => leave("gone"); // what is dragged is not there any more
     const keys = (k: KeyboardEvent) => {
       if (/^(Shift|Control|Alt|Meta)$/.test(k.key)) return;
@@ -87,8 +88,7 @@
       if (k.key === "Escape") leave("esc");
     };
     addEventListener("keydown", keys, true);
-    root.setPointerCapture(e.pointerId);
-    const on = (m: PointerEvent) => {
+    const stop = pull(root, e, (m) => {
       const p = at(m);
       if (!moved && Math.hypot(p.x - from.x, p.y - from.y) < 3) return;
       if (off) return;
@@ -97,12 +97,7 @@
       if (first && edits) draw.begin();
       move(p, m);
       if (first && edits) draw.commit();
-    };
-    root.addEventListener("pointermove", on);
-    root.addEventListener("pointerup", on, { once: true });
-    root.addEventListener("lostpointercapture", () => {
-      root.removeEventListener("pointermove", on);
-      root.removeEventListener("pointerup", on);
+    }, () => {
       removeEventListener("keydown", keys, true);
       if (edits) draw.stop = null;
       if (off) draw.land();
@@ -111,7 +106,7 @@
       drawn = null;
       if (!off) end(moved);
       else if (off === "esc" && moved) back();
-    }, { once: true });
+    });
   }
   const between = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
+  import { pull } from "./pull.ts";
   import * as model from "./canvas.ts";
   import { Agents, type Request } from "./agents.svelte.ts";
   import AgentPanel from "./AgentPanel.svelte";
@@ -1329,22 +1330,15 @@
     const frame = a && canvas.frames.find((f) => f.artboard === a.id);
     if (!a || !frame) return;
     e.preventDefault();
-    const layer = e.currentTarget as HTMLElement;
-    layer.setPointerCapture(e.pointerId);
     byHand = true;
     active = a.id;
     const clamp = (v: number, most: number) => Math.min(most, Math.max(0, v));
-    const move = (m: PointerEvent) => {
+    pull(e.currentTarget as HTMLElement, e, (m) => {
       const to = at(m);
       const [x1, x2] = [clamp(from.x - a.x, model.WIDTH), clamp(to.x - a.x, model.WIDTH)];
       const [y1, y2] = [clamp(from.y - a.y, model.HEIGHT), clamp(to.y - a.y, model.HEIGHT)];
       mark = { frame: frame.name, x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
-    };
-    layer.addEventListener("pointermove", move);
-    layer.addEventListener("pointerup", move, { once: true }); // a quick drag can end where no move was reported
-    layer.addEventListener("lostpointercapture", () => {
-      layer.removeEventListener("pointermove", move);
-      layer.removeEventListener("pointerup", move);
+    }, () => {
       altHeld = false;
       if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) {
         marking = false; // a click marks nothing, so the next drag still can
@@ -1354,7 +1348,7 @@
         mark = null;
         click?.();
       }
-    }, { once: true });
+    });
   }
 
   const comments = new Comments(() => project?.id ?? 0);
@@ -1614,19 +1608,11 @@
   function pan(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest("button, form, .pins")) return;
-    view.setPointerCapture(e.pointerId);
     gliding = false;
     panning = true;
     byHand = true;
     const from = { px: e.clientX, py: e.clientY, x: cam.x, y: cam.y };
-    const move = (m: PointerEvent) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py });
-    const stop = () => {
-      panning = false;
-      touched = Date.now();
-      view.removeEventListener("pointermove", move);
-    };
-    view.addEventListener("pointermove", move);
-    view.addEventListener("lostpointercapture", stop, { once: true });
+    pull(view!, e, (m) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py }), () => { panning = false; touched = Date.now(); });
   }
 
   let going = $state(false); // to a file
