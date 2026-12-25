@@ -313,3 +313,20 @@ func TestTidyLosesNothing(t *testing.T) {
 		t.Fatal(old)
 	}
 }
+
+func TestTakeOfTheSameFiles(t *testing.T) {
+	p := newProject(t, map[string]string{"a": "one"})
+	first := p.take()
+	if p.take() != first {
+		t.Error("another snapshot of the same files")
+	}
+	p.write("a", "two")
+	second := p.take()
+	if second == first || p.take() != second {
+		t.Error("the change is missing")
+	}
+	p.write("a", "one")
+	if back := p.take(); back == second {
+		t.Error("the way back is missing")
+	}
+}

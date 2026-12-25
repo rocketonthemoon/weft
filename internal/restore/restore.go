@@ -28,6 +28,7 @@ type Repo struct {
 	git  string // weft's git folder for it
 	max  int64  // the largest file that is kept
 	lock sync.Mutex
+	last struct{ tree, text, id string } // the snapshot before; lock guards it
 }
 
 // Entry is a file as it was at some time: its mode and the name of its contents. "" means that it was not there.
@@ -125,13 +126,18 @@ func (r *Repo) Take(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if r.last.id != "" && r.last.tree == tree && r.last.text == text { // nothing changed since
+		return r.last.id, nil
+	}
 	id, err := r.run(ctx, nil, strings.NewReader(text), "commit-tree", strings.TrimSpace(tree))
 	if err != nil {
 		return "", err
 	}
 	id = strings.TrimSpace(id)
 	// A name keeps git from ever clearing it away.
-	_, err = r.run(ctx, nil, nil, "update-ref", "refs/weft/"+id, id)
+	if _, err = r.run(ctx, nil, nil, "update-ref", "refs/weft/"+id, id); err == nil {
+		r.last.tree, r.last.text, r.last.id = tree, text, id
+	}
 	return id, err
 }
 
