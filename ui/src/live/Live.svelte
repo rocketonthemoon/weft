@@ -1215,10 +1215,16 @@
   let onTag = false;
   function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
     clearTimeout(hoverTimer);
-    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box } : null;
+    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, place: m.place } : null;
     if (!design.over && next) design.over = next;
     else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
   }
+  // The name goes with its page, and then the pointer is not on it any more either.
+  $effect(() => {
+    if (!design.over || canvas.frames.some((f) => f.name === design.over!.frame)) return;
+    design.over = null;
+    onTag = false;
+  });
   // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
   $effect(() => {
     if (!design.over || choosing) return;
@@ -1241,20 +1247,30 @@
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
     const frame = a && canvas.frames.find((f) => f.artboard === a.id);
     if (!a || !frame) return void (design.over = null);
-    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect } | null;
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; place: number[] } | null;
     if (!o || !choosing) return;
     if (!take) return void (design.over = { frame: frame.name, ...o });
     design.over = null;
     byHand = true;
-    await pick(frame.name, o.id);
+    await pick(frame.name, o.id, o);
   }
 
-  async function pick(frame: string, id: number) {
+  let picks = 0;
+  /** was: how to find it again if its page loads again at this moment. */
+  async function pick(frame: string, id: number, was?: { label: string; place?: number[] }) {
+    const mine = ++picks;
     onTag = false;
     const a = place(frame);
     if (a) active = a.id;
     openSide("design");
-    await design.choose(frame, id);
+    if (await design.choose(frame, id) || !a || !was?.place?.length) return;
+    for (let i = 0; i < 20 && mine === picks; i++) {
+      const now = canvas.frames.find((f) => f.artboard === a.id)?.name;
+      if (!now || now === frame) return;
+      const found = (await core.shell?.ask(now, "at", was.place)) as number | null;
+      if (mine === picks && found && await design.choose(now, found, was.label)) return;
+      await new Promise((ok) => setTimeout(ok, 250));
+    }
   }
 
   function openSide(what: typeof side) {
@@ -1924,7 +1940,7 @@
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
             <!-- Shown small, the tag lies over other parts of the page. It only takes their clicks from who is designing. -->
             {#if !choosing && (cam.z >= 0.5 || (side === "design" && agentShown))}
-              <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
+              <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
             {:else}
               <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{design.layers.find((l) => l.id === o.id)?.from.name || o.label}</span>
             {/if}

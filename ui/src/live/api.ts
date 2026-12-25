@@ -19,7 +19,7 @@ export type PageMessage =
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "changed"; name: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
-  | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
+  | { kind: "hover"; name: string; id: number; label: string; box?: Rect; place?: number[] }
   | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name: ""; done: number; total: number }

@@ -301,7 +301,7 @@ function followFrames() {
     } else if (m?.kind === "hover") {
       if (agentHands.acts(k.name)) return;
       const b = where(m.box);
-      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b });
+      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b, place: Array.isArray(m.place) ? m.place.slice(0, 1000).map(Number).filter(Number.isInteger) : [] });
     } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
       tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
     } else if (m?.kind === "pins" && Array.isArray(m.pins)) {
@@ -366,10 +366,12 @@ function askPage(frame, what, args) {
   return new Promise((ok) => {
     const done = (v) => {
       clearTimeout(late);
+      clearInterval(left);
       asked.delete(n);
       ok(v);
     };
     const late = setTimeout(done, 3000, null);
+    const left = setInterval(() => { if (frame.detached || frameGone(frame)) done(null); }, 100); // a page that loads again never answers
     asked.set(n, { frame: frame.frameTreeNodeId, done });
     frame.send("ask", { n, what: String(what), args });
   });

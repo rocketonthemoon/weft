@@ -32,7 +32,7 @@ export class Design {
   scope = $state<"all" | "one">("all");
   look = $state.raw<Look | null>(null);
   boxes = $state.raw<Box[]>([]);
-  over = $state.raw<{ frame: string; id: number; label: string; box: Rect } | null>(null);
+  over = $state.raw<{ frame: string; id: number; label: string; box: Rect; place?: number[] } | null>(null);
   colours = $state.raw<Colour[]>([]);
   saving = $state.raw<Saving | null>(null);
   waiting = $state.raw<Shown[]>([]); // changes of the chosen element that are only on the page
@@ -145,14 +145,17 @@ export class Design {
     else setTimeout(() => { if (this.#lost) this.survey(this.frame); }, 600);
   }
 
-  async choose(frame: string, id: number) {
+  /** Whether it is there. label: what it has to be. */
+  async choose(frame: string, id: number, label = ""): Promise<boolean> {
+    const on = this.#page(frame); // if it loads again meanwhile, nobody knows this frame any more
     const known = () => frame === this.frame && this.layers.some((l) => l.id === id);
     // Another survey that starts meanwhile takes the place of this one.
     for (let i = 0; i < 5 && !known(); i++) {
+      if (!this.#others().includes(frame)) return false; // its page loaded again
       if (i) await sleep(150);
       if (!known()) await this.survey(frame);
     }
-    if (!known()) return;
+    if (!known() || (label && this.layers.find((l) => l.id === id)!.label !== label)) return false;
     const other = id !== this.id;
     if (other) {
       this.#leave();
@@ -163,7 +166,7 @@ export class Design {
     this.#last = this.layer;
     this.#way = this.layer!.place;
     this.#label = this.layer!.label;
-    this.#on = this.#page(frame);
+    this.#on = on;
     this.#element = `${this.#on} ${this.#way.join(".")} ${this.#label}`;
     this.#lost = 0;
     this.over = null;
@@ -177,6 +180,7 @@ export class Design {
     await this.#read();
     if (other) await this.#again();
     this.colours = (await this.#ask<Colour[]>("colours")) ?? [];
+    return true;
   }
 
   /** The chosen element is let go. What is only shown goes from the page, and comes back with the element. */
