@@ -230,8 +230,12 @@ test("a project: read, approve, and its pages are there", async () => {
   await until(async () => (await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`)) !== app && (await tabs()).length === 2, "its pages come back");
 
   // Opened again, it runs without a question. With another script it asks.
+  const address = () => win.locator("footer span").first().textContent();
+  const last = await address();
   await win.click("aside button:has-text('Open a folder')");
-  await until(async () => (await win.locator(".says").textContent()) === "Running" && (await tabs()).length === 2, "it runs by itself");
+  await until(async () => ![last, ""].includes(await address()) && (await tabs()).length === 2, "it runs by itself");
+  await withTerminal(win); // in a narrow window weft has shut it
+  assert.equal(await win.locator(".says").textContent(), "Running");
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node other.mjs" } }));
   await win.click("aside button:has-text('Open a folder')");
   await win.locator(".card", { hasText: "node other.mjs" }).waitFor();

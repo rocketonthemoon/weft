@@ -277,6 +277,8 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
   const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
   const banner = win.getByText(/A page of your app is stuck/);
+  // What was undone before is a change that weft sees at its next look at git, and then it loads the pages once more.
+  await (await win.waitForRequest(/\/live\/git\?/, { timeout: 60_000 })).response();
   // The second time the person loads the page again before weft has noticed. That does not help while its process hangs.
   for (const again of [false, true]) {
     // What came before loads the pages again. The one that hangs must be the last.
