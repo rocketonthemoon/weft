@@ -38,6 +38,7 @@
 <style>
   .files { display: flex; flex: none; height: 35px; min-width: 0; overflow-x: auto; scrollbar-width: none; background: var(--panel); border-bottom: 1px solid var(--line); }
   .tab { display: flex; align-items: center; flex: none; padding: 0 6px 0 0; border-right: 1px solid var(--line); color: var(--ink-3); }
+  .first { position: sticky; left: 0; z-index: 1; background: var(--panel); } /* the way back is always there */
   .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
   .name { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 12px; white-space: nowrap; }
   .first .name { padding-right: 6px; }

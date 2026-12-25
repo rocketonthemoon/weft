@@ -294,6 +294,7 @@ test("the agent commits, and the window shows it", async () => {
   await win.getByRole("button", { name: /^main/ }).waitFor();
   writeFileSync(path.join(project, "book.html"), `${readFileSync(path.join(project, "book.html"), "utf8")}<!-- more -->`);
   // Text that is only in the editor is not in a commit, and weft says so.
+  await win.getByRole("tab", { name: "plan.md" }).click();
   await win.locator(".view-lines").click();
   await win.keyboard.type("not saved ");
   await win.getByText("Not saved", { exact: true }).waitFor();

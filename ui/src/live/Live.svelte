@@ -172,13 +172,13 @@
       if (i.page) {
         const { a } = board(i.page);
         if (!a) throw new No(`${i.page} is not on the canvas. Open it with page_open.`);
-        return { text: offer(m.by, a.path, () => { byHand = true; show(a); }) };
+        return { text: offer(m.by, a.path, () => { byHand = true; toCanvas(); show(a); }) };
       }
       const view = i.view!;
       return { text: offer(m.by, view === "changes" ? "its changes" : view, () => {
         if (view === "terminal") useTerminal(processes.length > 0);
         else if (view === "changes") { openSide("agent"); if (agents.open !== m.thread) agents.read(m.thread).catch(fail); openReview(); }
-        else openLeft(view === "pages" ? "canvas" : view as Left);
+        else { if (view === "pages") toCanvas(); openLeft(view === "pages" ? "canvas" : view as Left); }
       }) };
     },
     show: (a) => turnTo(a),

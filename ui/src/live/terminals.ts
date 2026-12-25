@@ -98,8 +98,11 @@ export class Terminals {
   /** Shows the terminal in node (a Svelte action). */
   show = (node: HTMLElement, id: string) => {
     const e = this.#get(id);
-    if (e.term.element) node.append(e.term.element);
-    else e.term.open(node);
+    if (e.term.element) {
+      node.append(e.term.element);
+      // What was drawn in the moment it was put away was measured without a size: its letters would stand far apart.
+      e.term.refresh(0, e.term.rows - 1);
+    } else e.term.open(node);
     const watch = new ResizeObserver(() => {
       if (!node.clientHeight) return;
       e.fit.fit();
