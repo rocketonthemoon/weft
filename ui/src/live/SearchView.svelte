@@ -2,7 +2,8 @@
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { fileIcon } from "./icons.ts";
-  import type { Found, Search } from "./search.svelte.ts";
+  import { Rows } from "./rows.svelte.ts";
+  import type { Found, Hit, OnPage, Search } from "./search.svelte.ts";
 
   let { search, fresh, focus, onopen, onpage, onerror, onnote }: { search: Search; fresh: unknown; focus: number; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
   let field: HTMLInputElement;
@@ -28,12 +29,30 @@
     first = false;
     return () => clearTimeout(t);
   });
+  // One list of all rows, of which those in sight are there, and the one with the focus.
+  type Row = { key: string } & ({ page: OnPage; hit?: OnPage["hits"][number] } | { file: Found; hit?: Hit });
+  const list = $derived.by(() => {
+    const out: Row[] = [];
+    for (const page of search.pages) {
+      const key = `page ${page.frame}`;
+      out.push({ key, page });
+      if (!closed.has(key)) page.hits.forEach((hit, i) => out.push({ key: `${key} ${i}`, page, hit }));
+    }
+    for (const file of search.files) {
+      out.push({ key: file.path, file });
+      if (!closed.has(file.path)) for (const hit of file.hits) out.push({ key: `${file.path}\n${hit.n}`, file, hit });
+    }
+    return out;
+  });
+  const sight = new Rows();
+  let held = $state("");
+  const shown = $derived(sight.shown(list.length, [0, list.length - 1, held ? list.findIndex((r) => r.key === held) : -1]));
   const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); };
 </script>
 
 {#snippet text(h: { before: string; text: string; after: string }, swap: boolean)}<span class="line"><span>{near(h.before)}</span>{#if swap}<del>{h.text}</del>{#if !search.query.regex}<ins>{search.with}</ins>{/if}{:else}<mark>{h.text}</mark>{/if}<span>{h.after}</span></span>{/snippet}
-{#snippet head(key: string, icon: string, name: string, more: string, count: number, f?: Found)}
-  <div class="row head">
+{#snippet head(key: string, icon: string, name: string, more: string, count: number, above: number, f?: Found)}
+  <div class="row head" data-key={key} style:margin-top="{above}px">
     <button class="open" aria-expanded={!closed.has(key)} title={f?.path ?? name} onclick={() => toggle(key)}><i aria-hidden="true" class="codicon codicon-chevron-{closed.has(key) ? 'right' : 'down'}"></i><i aria-hidden="true" class="codicon codicon-{icon} kind"></i><span class="name">{name}</span>{" "}<small>{more}</small></button>
     {#if f && search.replacing}<button class="icon" aria-label="Replace all in {f.path}" title="{search.with ? 'Replace' : 'Delete'} all in this file" disabled={!current} onclick={() => act(search.replace([f]))}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button>{/if}
     <span class="n">{count}</span>
@@ -58,17 +77,16 @@
 </div>
 <p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked}{#if !total}Nothing found.{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
 
-<div class="results">
-  {#each search.pages as p (p.frame)}
-    {@render head(`page ${p.frame}`, "browser", p.path, "on the page", p.count)}
-    {#if !closed.has(`page ${p.frame}`)}{#each p.hits as h, i (i)}<button class="row hit" title="Show it on the page" onclick={() => onpage(p.frame, h.id)}>{@render text(h, false)}</button>{/each}{/if}
-  {/each}
-  {#each search.files as f (f.path)}
-    {@render head(f.path, fileIcon(f.path), base(f.path), dir(f.path), f.count, f)}
-    {#if !closed.has(f.path)}{#each f.hits as h (h.n)}
-      <div class="row"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing)}</button>
+<div class="results" use:sight.watch={list.length} style:padding-bottom="{12 + sight.below(list.length, shown)}px" onfocusin={(e) => (held = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key ?? held)}>
+  {#each shown as { i, above } (list[i].key)}{@const r = list[i]}
+    {#if "page" in r}
+      {#if !r.hit}{@render head(r.key, "browser", r.page.path, "on the page", r.page.count, above)}
+      {:else}{@const h = r.hit}<button class="row hit" data-key={r.key} style:margin-top="{above}px" title="Show it on the page" onclick={() => onpage(r.page.frame, h.id)}>{@render text(h, false)}</button>{/if}
+    {:else if !r.hit}{@render head(r.key, fileIcon(r.file.path), base(r.file.path), dir(r.file.path), r.file.count, above, r.file)}
+    {:else}{@const [f, h] = [r.file, r.hit]}
+      <div class="row" data-key={r.key} style:margin-top="{above}px"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing)}</button>
         {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="{search.with ? 'Replace' : 'Delete'} this one" disabled={!current} onclick={() => act(search.replace([f], h.n))}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>
-    {/each}{/if}
+    {/if}
   {/each}
 </div>
 
@@ -92,7 +110,7 @@
   .note span { flex: 1; }
   .link { color: #4daafc; }
   .link:hover { text-decoration: underline; }
-  .results { padding-bottom: 12px; }
+  .results { display: flow-root; }
   .row { display: flex; align-items: center; width: 100%; height: 22px; padding-right: 12px; }
   .row:hover, .row:focus-within { background: var(--hover); }
   .open { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; height: 100%; padding-left: 4px; text-align: left; }

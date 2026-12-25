@@ -1,6 +1,6 @@
 // Search and Images, in the whole window.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -174,4 +174,97 @@ test("new pictures never replace one that is there", async () => {
   await (await chooser).setFiles({ name: "hvar.png", mimeType: "image/png", buffer: png(10, 10, [1, 2, 3]) });
   await button("hvar-2.png 10 × 10").waitFor();
   assert.ok(readFileSync(full("img/hvar.png")).length !== readFileSync(full("img/hvar-2.png")).length);
+});
+
+test("a folder with thousands of files: the keys, a new name and deleting work at every place", async () => {
+  const name = (i) => `part-${String(i).padStart(4, "0")}.txt`;
+  mkdirSync(full("lots"));
+  for (let i = 0; i < 1200; i++) writeFileSync(full(`lots/${name(i)}`), `buoy ${i}\n${i < 400 ? "a red buoy\n" : ""}`);
+  await button("Files").click();
+  const row = (n) => win.getByRole("treeitem", { name: n, exact: true });
+  await row("lots").click();
+  await row(name(3)).waitFor();
+  const there = await win.getByRole("treeitem").count();
+  assert.ok(there < 200, `${there} rows are there`);
+  const pane = win.locator("aside").first();
+  const height = () => pane.evaluate((a) => a.scrollHeight);
+  assert.ok((await height()) > 1200 * 22);
+  assert.equal(await row(name(3)).getAttribute("aria-posinset"), "4");
+  assert.equal(await row(name(3)).getAttribute("aria-setsize"), "1200");
+
+  // Down, further than what was there at first. Each row that has the focus can be seen.
+  const now = () => win.evaluate(() => document.activeElement?.getAttribute("data-file"));
+  const seen = () => win.evaluate(() => { const [r, a] = [document.activeElement.getBoundingClientRect(), document.querySelector("aside").getBoundingClientRect()]; return r.top >= a.top - 1 && r.bottom <= a.bottom + 1; });
+  await row(name(0)).focus();
+  for (let i = 1; i <= 90; i++) await win.keyboard.press("ArrowDown");
+  assert.equal(await now(), `lots/${name(90)}`);
+  assert.ok(await seen());
+  // The wheel goes far away; the row keeps the focus, and the keys go on from there.
+  await pane.evaluate((a) => (a.scrollTop = 20000));
+  await row(name(905)).waitFor();
+  assert.equal(await now(), `lots/${name(90)}`);
+  await win.keyboard.press("ArrowDown");
+  assert.equal(await now(), `lots/${name(91)}`);
+  assert.ok(await seen());
+  // To the folder and back, and the last one.
+  await win.keyboard.press("ArrowLeft");
+  assert.equal(await now(), "lots");
+  assert.ok(await seen());
+  await pane.evaluate((a) => (a.scrollTop = a.scrollHeight));
+  await row(name(1199)).waitFor();
+  const last = await win.getByRole("treeitem").last().boundingBox();
+  const end = await pane.evaluate((a) => a.scrollHeight - a.scrollTop - a.clientHeight);
+  assert.ok(end < 2 && last.height === 22);
+
+  // Another name takes it far away: it has the focus there.
+  await row(name(1199)).focus();
+  await win.keyboard.press("F2");
+  const field = win.getByRole("textbox", { name: "New name of" });
+  await field.fill("a-first.txt");
+  await win.keyboard.press("Enter");
+  await until(async () => (await now()) === "lots/a-first.txt", "it has the focus under its new name");
+  assert.ok(await seen());
+  await win.keyboard.press("Delete");
+  await until(async () => (await now()) === `lots/${name(0)}`, "the next one has the focus");
+  assert.ok(!existsSync(full("lots/a-first.txt")));
+  await row("lots").click();
+  await row(name(3)).waitFor({ state: "detached" });
+  assert.ok((await height()) < 3000);
+});
+
+test("hundreds of results: all can be reached, and each one replaced", async (t) => {
+  await button("Search").first().click();
+  if (!await win.getByLabel("Replace with").count()) await button("Replace").click();
+  await win.getByLabel("Search in files and pages").fill("red buoy");
+  await win.getByText("400 results in 400 files").waitFor();
+  const rows = win.locator(".results .row");
+  assert.ok((await rows.count()) < 200);
+  const pane = win.locator("aside").first();
+  const hit = (i) => win.locator(`.results .hit[title="lots/part-${String(i).padStart(4, "0")}.txt, line 2"]`);
+  await hit(1).waitFor();
+  await pane.evaluate((a) => (a.scrollTop = 300 * 44 + 100));
+  await hit(301).waitFor();
+  assert.equal(await hit(1).count(), 0);
+  await hit(301).hover();
+  await win.getByLabel("Replace with").fill("green buoy");
+  await pane.evaluate((a) => (a.scrollTop = 300 * 44 + 100));
+  await hit(301).hover();
+  await button("Replace in line 2 of lots/part-0301.txt").click();
+  await until(() => read("lots/part-0301.txt") === "buoy 301\na green buoy\n", "it is replaced");
+  assert.equal(read("lots/part-0300.txt"), "buoy 300\na red buoy\n");
+  await win.getByText("399 results in 399 files").waitFor();
+  await button("Undo").click();
+  await until(() => read("lots/part-0301.txt") === "buoy 301\na red buoy\n", "it is back");
+  await button("Replace 400 in 400 files").click();
+  // How long this takes depends on the disk. It has to go on, and to reach all of them.
+  const began = Date.now();
+  const done = () => Array.from({ length: 400 }, (_, i) => read(`lots/part-${String(i).padStart(4, "0")}.txt`) === `buoy ${i}\na green buoy\n`).filter(Boolean).length;
+  for (let last = 0, n = 0, since = Date.now(); (n = done()) < 400; last = n) {
+    if (n > last) since = Date.now();
+    const says = Date.now() - since > 15_000 && (await win.locator("aside, .problem, .toast").allInnerTexts()).join(" | ").slice(0, 600);
+    assert.ok(!says, `it stopped at ${n} of 400: ${says}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  t.diagnostic(`400 files replaced in ${Date.now() - began} ms`);
+  await win.getByText("Nothing found.").waitFor();
 });

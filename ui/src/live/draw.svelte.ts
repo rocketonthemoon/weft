@@ -59,6 +59,7 @@ function fileOf(url: string, path: string) {
 }
 /** What the file says for an element or a text of the canvas. was: how it was on the canvas then. */
 interface Source { part: Part; was: string; has: Map<string, string>; whole?: string } // whole: the inside too, if its parts can't be told
+const HELD = "data-weft-held"; // on what is carried; it is gone before anything is written
 const PLACE = "weft-left-out"; // a comment on the canvas, where the file has something that weft does not show
 const said = (name: string, value: string) => ` ${name}="${value.replace(/[&"\u00a0]/g, (c) => (c === "&" ? "&amp;" : c === '"' ? "&quot;" : "&nbsp;"))}"`;
 const tagOf = (e: Element) => (e.namespaceURI === "http://www.w3.org/1999/xhtml" ? e.localName : e.tagName);
@@ -87,12 +88,15 @@ export class Draw {
   why = $state.raw<{ text: string; line: number } | null>(null); // why nothing can be changed on the canvas
   refused = $state(false); // the last change was not written, as it would have changed other parts too
   left = $state.raw<string[]>([]); // what the file has and weft does not show
+  carried = $state.raw<{ x: number; y: number } | null>(null); // how far many layers were moved by the rule, in pixels of the design
   readonly one = $derived(this.chosen.length === 1 ? this.chosen[0] : null);
 
   #code: Code;
   #project: () => number;
   #frame: HTMLIFrameElement | null = null;
   #rule: CSSStyleDeclaration | null = null;
+  #carry: CSSStyleDeclaration | null = null; // moves all that is carried at once
+  #held: El[] = [];
   #parts: Parts = parts("");
   #from = new WeakMap<Node, Source>();
   #styles = new WeakMap<Element, string>(); // as they stand in the text, not as the browser would write them
@@ -166,12 +170,14 @@ export class Draw {
     // Rules of the canvas that never come into the file.
     const sheet = new w.CSSStyleSheet();
     sheet.replaceSync("body { position: absolute !important; left: 0 !important; top: 0 !important; width: 0 !important; height: 0 !important; margin: 0 !important; overflow: visible !important; transform-origin: 0 0 !important; } html { overflow: hidden !important; } html, body { background: none !important; }");
+    sheet.insertRule(`[${HELD}] {}`, 1);
     d.adoptedStyleSheets = [sheet];
     this.#rule = (sheet.cssRules[0] as CSSStyleRule).style;
+    this.#carry = (sheet.cssRules[1] as CSSStyleRule).style;
     this.look(this.cam);
     this.read();
   }
-  detach() { this.#frame = this.#rule = null; this.#size = { w: 0, h: 0 }; }
+  detach() { this.land(); this.#frame = this.#rule = this.#carry = null; this.#size = { w: 0, h: 0 }; }
   /** The canvas has another size, such as beside the code. All of the design still shows, or what was in the middle stays there. */
   resized(w: number, h: number) {
     const was = this.#size;
@@ -221,6 +227,7 @@ export class Draw {
       this.#off = () => s.dispose();
     }
     this.stop?.();
+    this.land();
     this.#open = false;
     this.refused = false;
     const ways = this.#ways(this.chosen);
@@ -437,6 +444,7 @@ export class Draw {
     const model = this.#model;
     if (!model || !this.doc || !this.#replace || this.locked) return;
     this.refused = false;
+    this.land();
     const text = this.text();
     const was = model.getValue();
     if (text.replace(/\r\n/g, "\n") !== was.replace(/\r\n/g, "\n")) {
@@ -639,6 +647,26 @@ export class Draw {
     if (e.style.bottom) this.set(e, "bottom", "");
     this.set(e, "left", px(x));
     this.set(e, "top", px(y));
+  }
+  /** Whether these can be moved by one rule. For a few it is not worth it, and what has a move of its own keeps it. */
+  light(list: El[]) { return list.length > 100 && list.length === this.chosen.length && list.every((e) => !this.isBoard(e) && this.css(e).translate === "none"); }
+  /** Moves many layers for the eye only, by one rule: to write where each one is, for every picture on the screen, takes too long. */
+  carry(list: El[], x: number, y: number) {
+    if (!this.#carry) return;
+    if (!this.#held.length) {
+      for (const e of list) e.setAttribute(HELD, "");
+      this.#held = list;
+      this.#carry.setProperty("transition", "none", "important");
+    }
+    this.#carry.setProperty("translate", `${x}px ${y}px`, "important");
+    this.carried = { x, y };
+  }
+  /** They stand again where they are written. */
+  land() {
+    for (const e of this.#held) e.removeAttribute(HELD);
+    this.#held = [];
+    this.#carry?.removeProperty("translate");
+    this.carried = null;
   }
   nudge(dx: number, dy: number) {
     if (this.locked) return;
@@ -927,8 +955,8 @@ export class Draw {
     return out;
   }
 
-  /** Where a dragged rectangle meets the edges and middles of others, and how far it is off. */
-  snap(r: Rect, but: El[], edge: Edge | "all", p: Element | null | undefined = but[0]?.parentElement): { dx: number; dy: number; guides: Guide[] } {
+  /** What stands beside these, and what they are in: they are lined up with it. */
+  beside(but: El[], p: Element | null | undefined = but[0]?.parentElement) {
     const mineToo = new Set<Element>(but);
     const others: Rect[] = [];
     for (const e of p?.children ?? []) {
@@ -937,6 +965,10 @@ export class Draw {
       if (b.width && others.push(b) === 200) break;
     }
     if (p && p !== this.doc?.body) others.push(this.box(p));
+    return others;
+  }
+  /** Where a dragged rectangle meets the edges and middles of others, and how far it is off. */
+  snap(r: Rect, but: El[], edge: Edge | "all", others = this.beside(but)): { dx: number; dy: number; guides: Guide[] } {
     const near = 6;
     const lines = (b: Rect, x: boolean) => (x ? [b.x, b.x + b.width / 2, b.x + b.width] : [b.y, b.y + b.height / 2, b.y + b.height]);
     const mine = (x: boolean) => {

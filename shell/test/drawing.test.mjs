@@ -380,6 +380,66 @@ test("many layers at once are moved, copied and given a size, each as it should"
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).waitFor();
 });
 
+test("a drag of many layers is written once, when it ends, and just as one by one", async () => {
+  const was = text();
+  const at = (i) => [30 + (i % 12) * 24, 50 + Math.floor(i / 12) * 20];
+  const many = Array.from({ length: 120 }, (_, i) => `      <div data-name="Dot ${i}" style="position: absolute; ${i % 7 ? "left" : "width: 12px; left"}: ${at(i)[0]}px; top: ${at(i)[1]}px; min-width: 12px; height: 12px; background: #c33;"></div>\n`).join("");
+  const full = was.replace("  </section>", `    <div data-frame data-name="Tray" style="position: absolute; left: 10px; top: 500px; width: 360px; height: 320px; background: #fff;">\n${many}    </div>\n  </section>`);
+  assert.notEqual(full, was);
+  writeFileSync(file, full);
+  const dots = design().locator("[data-name^=Dot]");
+  const places = async () => dots.evaluateAll((l) => l.map((e) => { const b = e.getBoundingClientRect(); return `${Math.round(b.x)} ${Math.round(b.y)}`; }));
+  await until(async () => (await dots.count()) === 120, "the dots are there");
+  const grip = () => spot(10 + at(0)[0] + 6, 500 + at(0)[1] + 6);
+  const choose = async () => {
+    await win.keyboard.down("Control");
+    await win.mouse.click(...(await grip()));
+    await win.keyboard.up("Control");
+    await win.keyboard.press("Control+a");
+    await win.locator(".panel").getByText("120").first().waitFor();
+  };
+  await win.keyboard.press("Escape");
+  await choose();
+  const [z, start] = [await design().evaluate(() => new DOMMatrix(getComputedStyle(document.body).transform).a), await places()];
+  const from = await grip();
+  const go = async (x, y) => { await win.mouse.move(...from); await win.mouse.down(); await win.keyboard.down("Control"); for (const k of [0.3, 0.6, 1]) await win.mouse.move(from[0] + x * z * k, from[1] + y * z * k); };
+  const drop = async () => { await win.mouse.up(); await win.keyboard.up("Control"); };
+  const held = () => design().locator("[data-weft-held]").count();
+  const moved = (x, y) => full.replace(/(data-name="Dot[^>]*? left: )(\d+)(px; top: )(\d+)/g, (_, a, l, b, t) => a + (+l + x) + b + (+t + y));
+
+  // They follow the mouse before anything is written about it.
+  await go(10, -40);
+  assert.equal(await held(), 120);
+  const now = await places();
+  start.forEach((s, i) => { const [a, b] = [s.split(" "), now[i].split(" ")]; assert.ok(Math.abs(b[0] - a[0] - 10 * z) < 2 && Math.abs(b[1] - a[1] + 40 * z) < 2, `${s} -> ${now[i]}`); });
+  await drop();
+  assert.equal(await held(), 0);
+  await until(() => text() === moved(10, -40), "all are written, and nothing else is");
+  await win.keyboard.press("Control+z");
+  await until(() => text() === full, "it is one step");
+
+  // Esc puts all back.
+  await go(-8, 30);
+  await win.keyboard.press("Escape");
+  await drop();
+  assert.equal(await held(), 0);
+  await until(async () => (await places()).join() === start.join(), "all is back");
+  assert.equal(text(), full);
+
+  // The file changes elsewhere meanwhile: the drag ends, and what the file says shows.
+  await choose();
+  await go(12, 12);
+  writeFileSync(file, was);
+  await until(async () => (await dots.count()) === 0 || (await win.locator(".drawing [role=alert]").count()) > 0, "the change is noticed");
+  await drop();
+  const take = button("Take the other one");
+  if (await take.count()) await take.click();
+  await until(async () => (await dots.count()) === 0, "what the file says shows");
+  assert.equal(await held(), 0);
+  await until(() => text() === was, "the file is as it was written");
+  await win.keyboard.press("Escape");
+});
+
 test("two changes at the same time: the person decides", async () => {
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   const theirs = text().replace("Ferry", "Night ferry");

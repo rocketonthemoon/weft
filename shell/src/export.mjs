@@ -183,14 +183,26 @@ class Page {
   }
 
   async picture(r) {
+    // A window that nobody sees falls asleep, and needs a second to wake up for a picture. As long as somebody might watch, it does not.
+    await this.send("Page.startScreencast", { format: "jpeg", quality: 1, maxWidth: 8, maxHeight: 8, everyNthFrame: 1_000_000 });
+    const all = await this.#take(r);
+    await this.send("Page.stopScreencast");
+    return all;
+  }
+  async #take(r) {
     const s = this.scale;
     if (r.width * s * r.height * s > MOST) throw new Trouble(`This is ${Math.round(r.height)} pixels high, too much for ${s}x. Choose a smaller size.`);
-    const take = async (y, height) => Buffer.from((await this.send("Page.captureScreenshot", { format: "png", clip: { x: r.x, y, width: r.width, height, scale: 1 }, captureBeyondViewport: true })).data, "base64");
+    const take = async (y, height, fast) => Buffer.from((await this.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: fast, clip: { x: r.x, y, width: r.width, height, scale: 1 }, captureBeyondViewport: true })).data, "base64");
     const step = Math.floor(TILE / s);
-    if (r.height <= step) return take(r.y, r.height);
-    const parts = [];
-    for (let y = 0; y < r.height; y += step) parts.push(await take(r.y + y, Math.min(step, r.height - y)));
-    return (await stack(parts)) ?? nativeImage.createFromBitmap(Buffer.concat(parts.map((p) => nativeImage.createFromBuffer(p).toBitmap())), { width: r.width * s, height: r.height * s }).toPNG();
+    if (r.height <= step) return take(r.y, r.height, false);
+    // The parts are packed again anyway, so they need not be small.
+    const count = Math.ceil(r.height / step);
+    const part = (i, fast) => take(r.y + i * step, Math.min(step, r.height - i * step), fast);
+    const whole = await stack(count, (i) => part(i, true));
+    if (whole) return whole;
+    const list = [];
+    for (let i = 0; i < count; i++) list.push(nativeImage.createFromBuffer(await part(i, false)).toBitmap());
+    return nativeImage.createFromBitmap(Buffer.concat(list), { width: r.width * s, height: r.height * s }).toPNG();
   }
 
   /** A bar that stays at the bottom of the window belongs to the end of the page. */

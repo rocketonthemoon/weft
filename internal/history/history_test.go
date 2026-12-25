@@ -15,15 +15,15 @@ import (
 )
 
 type desk struct {
-	*testing.T
+	testing.TB
 	dir, keep string
 	st        *store.Store
 	id        int64
 	b         *Book
 }
 
-func open(t *testing.T) *desk {
-	d := &desk{T: t, dir: filepath.Join(t.TempDir(), "repo", "web"), keep: filepath.Join(t.TempDir(), "h")}
+func open(t testing.TB) *desk {
+	d := &desk{TB: t, dir: filepath.Join(t.TempDir(), "repo", "web"), keep: filepath.Join(t.TempDir(), "h")}
 	d.ok(os.MkdirAll(d.dir, 0o755))
 	var err error
 	d.st, err = store.Open(t.Context(), filepath.Join(t.TempDir(), "weft.db"))

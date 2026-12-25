@@ -166,15 +166,60 @@ func (m *Manager) since(ctx context.Context, w *work) (list []restore.Change, la
 // write puts files back through the history: if weft is stopped in the middle, the rest can still be done.
 func (m *Manager) write(ctx context.Context, was, to map[string]restore.Entry) error {
 	mode := func(e restore.Entry) string { s, _, _ := strings.Cut(string(e), " "); return s }
-	keep := func(e restore.Entry) (string, error) {
-		if e == "" {
-			return "", nil
+	// All texts are asked for in a few goes: to start git for each file is what takes long.
+	sums := map[restore.Entry]string{"": ""}
+	ask := func(list map[string]restore.Entry, use func([]string) ([]string, error)) error {
+		var all []restore.Entry
+		for p, e := range list {
+			if _, ok := sums[e]; !ok && mode(e) != "120000" && mode(was[p]) != "120000" && mode(to[p]) != "120000" {
+				sums[e] = ""
+				all = append(all, e)
+			}
 		}
-		text, err := m.undo.Text(ctx, e)
-		if err != nil {
-			return "", err
+		slices.Sort(all)
+		for some := range slices.Chunk(all, atOnce) {
+			texts, err := m.undo.Texts(ctx, some, 1<<20)
+			if err != nil {
+				return err
+			}
+			var small []restore.Entry
+			var list []string
+			for _, e := range some {
+				if text, ok := texts[e]; ok {
+					small, list = append(small, e), append(list, text)
+					continue
+				}
+				text, err := m.undo.Text(ctx, e) // a large one, by itself
+				if err != nil {
+					return err
+				}
+				name, err := use([]string{text})
+				if err != nil {
+					return err
+				}
+				sums[e] = name[0]
+			}
+			names, err := use(list)
+			if err != nil {
+				return err
+			}
+			for i, e := range small {
+				sums[e] = names[i]
+			}
 		}
-		return m.Book.KeepBytes([]byte(text))
+		return nil
+	}
+	if err := ask(to, m.Book.KeepAll); err != nil {
+		return err
+	}
+	// What the files hold now is kept by the history itself. Here it must only be known.
+	if err := ask(was, func(texts []string) (out []string, err error) {
+		for _, text := range texts {
+			out = append(out, history.SumOf([]byte(text)))
+		}
+		return out, nil
+	}); err != nil {
+		return err
 	}
 	edits, byGit, links := []history.Edit{}, map[string]restore.Entry{}, map[string]restore.Entry{}
 	for _, p := range slices.Sorted(maps.Keys(to)) {
@@ -183,15 +228,9 @@ func (m *Manager) write(ctx context.Context, was, to map[string]restore.Entry) e
 			links[p] = b
 			continue
 		}
-		e := history.Edit{Path: p, Perm: 0o644}
-		var err error
-		if e.Was, err = keep(a); err != nil {
-			return err
-		}
+		e := history.Edit{Path: p, Was: sums[a], To: sums[b], Perm: 0o644}
 		if a != "" && b != "" && mode(a) != mode(b) { // only git knows how to change whether it can be run
 			e.To, byGit[p] = history.Unknown, b
-		} else if e.To, err = keep(b); err != nil {
-			return err
 		}
 		switch {
 		case mode(b) == "100755":
