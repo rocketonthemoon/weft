@@ -37,6 +37,8 @@ func Kinds(folder string, p Plan) []string {
 					break
 				}
 			}
+		case strings.Contains(file, "compose."):
+			kind = "Docker"
 		case strings.HasSuffix(file, ".go"), file == "Makefile":
 			kind = "Go"
 		}

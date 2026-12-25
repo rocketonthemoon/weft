@@ -100,7 +100,39 @@ func Detect(dir string) (Plan, error) {
 		d.folder(p)
 		return nil
 	})
+	for _, name := range []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"} { // the order that Docker has
+		if !d.has(name) {
+			continue
+		}
+		// Next to other ways to start it, such a file is often only the database, or how the app runs on a server.
+		if len(d.found) == 0 || d.develops(d.read(name)) {
+			d.found = []Process{{Name: "Containers", Command: "docker compose up", FoundIn: name, Pages: true}}
+		}
+		break
+	}
 	return d.plan(), nil
+}
+
+var mounts = regexp.MustCompile(`(?:-\s*|\[\s*|,\s*|source:\s*)["']?(\.{1,2}(?:/[^:"'\s,\]]*)?)["']?(?::|\s*(?:\n|$))`)
+
+// develops tells whether containers get the code itself, so that a change shows while they run.
+func (d *detector) develops(compose string) bool {
+	for _, m := range mounts.FindAllStringSubmatch(compose, -1) {
+		at := path.Clean(m[1])
+		if !fs.ValidPath(at) {
+			continue
+		}
+		if i, err := fs.Stat(d.fsys, at); err != nil || !i.IsDir() {
+			continue
+		}
+		if slices.ContainsFunc(d.found, func(p Process) bool {
+			dir := path.Clean(p.Dir)
+			return at == dir || at == "." || slices.Contains([]string{"src", "app", "pages"}, path.Base(at)) && path.Dir(at) == dir
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // inside is the project's folder. A link that leads out of it, such as to a device or another computer, is refused.

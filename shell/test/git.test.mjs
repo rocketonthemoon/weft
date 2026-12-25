@@ -187,8 +187,12 @@ test("someone else was faster: nothing is overwritten, and conflicts are solved 
   await button("Commit 1 file").click();
   await button("Push 1 commit").click();
   await win.getByText("origin has commits that are not here yet, so nothing was pushed.").waitFor();
+  // A slow computer: the terminal shows what git does meanwhile, and goes again.
+  execFileSync("git", ["config", "remote.origin.uploadpack", "sleep 3; git-upload-pack"], { cwd: full("."), env });
   await button("Get the new commits first").click();
+  await win.getByRole("region", { name: "Terminal" }).waitFor();
   await win.getByText("Conflicts", { exact: true }).waitFor();
+  execFileSync("git", ["config", "--unset", "remote.origin.uploadpack"], { cwd: full("."), env });
   assert.equal(await win.getByRole("region", { name: "Terminal" }).count(), 0, "weft explains it, so no terminal opens");
   assert.ok(existsSync(full(".git/MERGE_HEAD")));
   await shoot("conflicts");

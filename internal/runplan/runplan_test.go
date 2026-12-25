@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -163,6 +164,51 @@ func TestDetectStaysInside(t *testing.T) {
 		}
 		if p, err := Detect(dir); err != nil || len(p.Processes) != 0 {
 			t.Errorf("%s: %+v %v", to, p, err)
+		}
+	}
+}
+
+func TestOnlyContainers(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("docker-compose.yml", "services: {}")
+	p, err := Detect(dir)
+	if err != nil || len(p.Processes) != 1 || p.Processes[0].Command != "docker compose up" || !p.Processes[0].Pages {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if k := Kinds(dir, p); len(k) != 1 || k[0] != "Docker" {
+		t.Errorf("%v", k)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "front", "app", "about"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("front/package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"1"}}`)
+	write("front/app/page.tsx", "")
+	write("front/app/about/page.tsx", "")
+	if got := Pages(dir, Process{Command: "docker compose up", FoundIn: "docker-compose.yml", Pages: true}); strings.Join(got, " ") != "/ /about" {
+		t.Errorf("%v", got)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "front")); err != nil {
+		t.Fatal(err)
+	}
+	write("package.json", `{"scripts":{"dev":"vite"}}`)
+	if p, _ = Detect(dir); len(p.Processes) != 1 || p.Processes[0].Command != "npm run dev" {
+		t.Errorf("%+v", p)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for volumes, want := range map[string]string{
+		`["./src:/app/src"]`: "docker compose up", "\n      - .:/app": "docker compose up", "\n      - '.:/app'": "docker compose up", "\n      - type: bind\n        source: ./src": "docker compose up",
+		`["./start.sql:/docker/start.sql"]`: "npm run dev", `["saved:/data"]`: "npm run dev", `["./gone/src:/x"]`: "npm run dev", `["../src:/x"]`: "npm run dev",
+	} {
+		write("docker-compose.yml", "services:\n  web:\n    build: .\n    volumes: "+volumes+"\n")
+		if p, _ = Detect(dir); len(p.Processes) != 1 || p.Processes[0].Command != want {
+			t.Errorf("%s: %+v", volumes, p)
 		}
 	}
 }

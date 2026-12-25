@@ -62,7 +62,7 @@ func post(t *testing.T, s http.Handler, path string, body any, want int) State {
 func until(t *testing.T, s *Server, what string, ok func(State) bool) State {
 	t.Helper()
 	var st State
-	for range 200 {
+	for range 600 { // containers take a while on a slow computer
 		s.mu.Lock()
 		st = s.running()
 		s.mu.Unlock()

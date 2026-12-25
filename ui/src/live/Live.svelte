@@ -463,8 +463,10 @@
     if (p === "right") sizes.rightSet = true;
     keepLayout();
   }
+  let openedFor = ""; // the command that opened the pane, until the person uses the pane
   function useTerminal(shown: boolean) {
     panel = shown;
+    openedFor = "";
     untouched = false;
   }
   /** The app runs and its page is there: what the terminal said on the way matters less than the page. */
@@ -837,6 +839,9 @@
     // An agent that signs in through a terminal shows it by itself.
     s.processes = s.processes.filter((p) => !p.quiet);
     const extra = s.processes.find((p) => (p.own || p.id.startsWith("x")) && !processes.some((x) => x.id === p.id));
+    // What opened the pane by itself is gone, and weft says elsewhere how it went.
+    if (openedFor && !s.processes.some((p) => p.id === openedFor)) { panel = false; openedFor = ""; }
+    if (extra && !extra.own && !terminalShown) openedFor = extra.id;
     if (extra?.by && writes()) panel = true; // the person writes, maybe in another terminal
     else if (extra) {
       chosen = extra.id;
@@ -1502,7 +1507,7 @@
   /** Lets the agent find out how the project starts, or why it does not. What follows the line is for the agent; the thread shows it on demand. */
   async function askToRun(p?: core.Running) {
     if (p && helping) return showFix();
-    const how = `nswer with a code block in the language "weft-run" that holds a JSON list with one entry for each command that has to keep running: {"name": "Web app", "command": "npm run dev", "dir": "folder inside the project, or empty", "pages": true if it serves the pages}. I look at the commands before weft runs them.`;
+    const how = `nswer with a code block in the language "weft-run" that holds a JSON list with one entry for each command that has to keep running: {"name": "Web app", "command": "npm run dev", "dir": "folder inside the project, or empty", "pages": true if it serves the pages}. If it runs in containers, take a command that stays, such as "docker compose up" without -d, open the port of the pages to this computer, and mount the code, so that a change shows without a new build. I look at the commands before weft runs them.`;
     let text = `Find out how this project starts for development\n\n---\nDon't start it yourself. A${how}`;
     if (p) {
       try {
@@ -1908,7 +1913,7 @@
     {:else if code.shown && !reviewing}<CodePanel {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
     {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
     {#if processes.length && panel}
-      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => (untouched = false)} onclose={() => useTerminal(false)} height={size("bottom")}>
+      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => { untouched = false; openedFor = ""; }} onclose={() => useTerminal(false)} height={size("bottom")}>
         {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => useTerminal(!shut)} ondone={keepLayout} />{/snippet}
       </TerminalPanel>
     {/if}

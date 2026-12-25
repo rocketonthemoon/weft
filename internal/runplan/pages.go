@@ -13,8 +13,26 @@ import (
 func Pages(folder string, p Process) []string {
 	fsys, done := inside(folder)
 	defer done()
-	return pages(fsys, p)
+	list := pages(fsys, p)
+	if p.Static || !inContainers.MatchString(p.Command) {
+		return list
+	}
+	// The command says nothing about what is in the containers, so the project's own files do.
+	if found, err := Detect(folder); err == nil {
+		for _, f := range found.Processes {
+			if f.Pages && !f.Static {
+				for _, r := range pages(fsys, f) {
+					if !slices.Contains(list, r) {
+						list = append(list, r)
+					}
+				}
+			}
+		}
+	}
+	return list
 }
+
+var inContainers = regexp.MustCompile(`\b(?:docker|podman)\b`)
 
 func pages(fsys fs.FS, p Process) []string {
 	dir := p.Dir

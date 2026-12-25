@@ -71,6 +71,8 @@ type proc struct {
 	run     int    // counts starts; events of an earlier start are ignored
 	stopped bool
 	halt    func()
+	said    string   // the address that an app in a container prints: the one inside of it
+	boxes   []string // the containers it started
 	past    []byte
 	printed int // how much in all
 	term    *term.Term
@@ -386,7 +388,7 @@ func (s *Server) start(ss *session, p *proc) {
 	s.mu.Lock()
 	p.run++
 	run := p.run
-	p.stopped, p.Status, p.Code, p.Address, p.Problem, p.past, p.term = false, waiting, 0, "", "", nil, nil
+	p.stopped, p.Status, p.Code, p.Address, p.Problem, p.said, p.boxes, p.past, p.term = false, waiting, 0, "", "", "", nil, nil, nil
 	s.send(message{Type: "clear", ID: p.ID})
 	s.mu.Unlock()
 	switch {
@@ -413,6 +415,10 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 	}
 	s.output(p, []byte("\x1b[1m$ "+command+"\x1b[0m\r\n"))
 	looking := status == running
+	tool := ""
+	if looking {
+		tool = boxes(ss.project.Folder, p)
+	}
 	var tail []byte
 	t, err := term.Start(command, filepath.Join(ss.project.Folder, filepath.FromSlash(p.Dir)), env, term.Events{
 		Output: func(b []byte) {
@@ -430,6 +436,10 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 			if a := term.Address(tail[:lastBreak(tail)]); a != "" {
 				if origin, err := AppOrigin(a); err == nil {
 					looking = false
+					if tool != "" {
+						p.said = origin
+						return
+					}
 					p.Address = origin
 					go s.whenAnswering(p, run, origin)
 				}
@@ -451,6 +461,9 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 			if port, ok := term.PortTaken(p.past); ok && code != 0 {
 				p.Problem = "Another program already uses " + port + ". End that one and start again, or type its address above the canvas to work with what runs there."
 			}
+			if tool != "" && code != 0 && noDocker.Match(p.past) {
+				p.Problem = "Docker is not running on this computer. Start it, then start this again."
+			}
 			again := next != nil && !p.stopped
 			s.changed()
 			s.mu.Unlock()
@@ -464,6 +477,11 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 		s.output(p, []byte(p.Problem+"\r\n"))
 	} else {
 		p.Status, p.term, p.halt = status, t, t.Stop
+		if tool != "" {
+			began := time.Now()
+			p.halt = func() { s.endBoxes(ss, p, t, tool, began) }
+			go s.findBoxes(ss, p, run, tool)
+		}
 	}
 	s.changed()
 }

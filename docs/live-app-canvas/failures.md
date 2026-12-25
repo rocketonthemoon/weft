@@ -54,6 +54,9 @@ design but has no test of its own.
 | It crashes, or does not start | Says so on the canvas: start again, or let the agent fix it | a crash says so, on the canvas and outside of weft, and starts again |
 | Its page hangs or breaks | weft goes on, and offers to load the pages again | a page of the app that never ends does not stop weft, and is loaded again |
 | Its port is taken | Names the port and what can be done | `TestPortTaken` |
+| It runs in containers, with another port outside than inside | Asks Docker for the port on this computer, and takes the container that serves pages, not the API or the database | `TestContainers` |
+| Its containers go on after Stop, or after weft was closed | Stops them with Ctrl+C, then by force, within 11 seconds | `TestContainers` |
+| Its container opens no port, or Docker does not run | Says so, and what to do | `TestContainers`; the second by hand |
 | weft was killed and its server still runs | Ends it at the next start, and no other program | `TestLeftovers` |
 
 ## Git
