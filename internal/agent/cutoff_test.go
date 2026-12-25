@@ -17,8 +17,11 @@ func (b *bench) cutOff() {
 	b.Helper()
 	body, err := b.store.ThreadBody(b.Context(), b.thread)
 	b.must(err)
+	list, err := b.store.ThreadEntries(b.Context(), b.thread)
+	b.must(err)
 	b.m.Close()
-	b.must(b.store.SaveThread(b.Context(), b.opts.Project, store.Thread{ID: b.thread, Agent: b.agent, Title: "cut", Updated: 1, Body: body}))
+	b.must(b.store.RemoveThread(b.Context(), b.thread))
+	b.must(b.store.SaveThread(b.Context(), b.opts.Project, store.Thread{ID: b.thread, Agent: b.agent, Title: "cut", Updated: 1, Body: body, Entries: list}))
 	b.open()
 }
 

@@ -47,6 +47,8 @@ type Entry struct {
 
 	Tool *Tool      `json:"tool,omitempty"`
 	Plan []PlanItem `json:"plan,omitempty"`
+
+	saved int // V as it was saved, and one more; 0 if it never was
 }
 
 // Image is a picture that goes with a request.

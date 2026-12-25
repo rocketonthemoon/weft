@@ -123,7 +123,7 @@ type said struct {
 // body is what is saved of a thread.
 type body struct {
 	Session string                            `json:"session"`
-	Entries []*Entry                          `json:"entries"`
+	Entries []*Entry                          `json:"entries,omitempty"` // of a thread from before they were saved one by one
 	LastID  int                               `json:"lastId"`
 	Changes map[int]map[string]restore.Change `json:"changes"`
 	Pending map[string]restore.Change         `json:"pending"`
@@ -252,6 +252,8 @@ func (m *Manager) find(id string) (*thread, error) {
 	return nil, Refused("That thread is gone.")
 }
 
+const damaged = Refused("This thread is damaged, so weft can't show it. Your files are not affected. You can start another thread.")
+
 func (m *Manager) load(t *thread) error {
 	if t.loaded {
 		return nil
@@ -262,7 +264,19 @@ func (m *Manager) load(t *thread) error {
 	}
 	var b body
 	if err := json.Unmarshal([]byte(text), &b); err != nil {
-		return Refused("This thread is damaged, so weft can't show it. Your files are not affected. You can start another thread.")
+		return damaged
+	}
+	list, err := m.Store.ThreadEntries(context.Background(), t.head.ID)
+	if err != nil {
+		return err
+	}
+	for _, x := range list {
+		var e Entry
+		if err := json.Unmarshal([]byte(x.Body), &e); err != nil {
+			return damaged
+		}
+		e.saved = e.V + 1
+		b.Entries = append(b.Entries, &e)
 	}
 	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
 	for _, r := range b.Queue {
@@ -281,18 +295,33 @@ func (m *Manager) load(t *thread) error {
 	return nil
 }
 
-// save keeps a thread. m.mu is held.
+// save keeps a thread: of its entries only what changed since the last time, as a long thread is saved every few seconds.
+// m.mu is held.
 func (m *Manager) save(t *thread) {
 	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
-	b, err := json.Marshal(body{t.session, t.entries, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
+	var changed []*Entry
+	var list []store.ThreadEntry
+	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
+	for _, e := range t.entries {
+		if e.saved == e.V+1 || err != nil {
+			continue
+		}
+		var one []byte
+		one, err = json.Marshal(e)
+		changed, list = append(changed, e), append(list, store.ThreadEntry{ID: e.ID, Body: string(one)})
+	}
 	if err == nil {
 		err = m.Store.SaveThread(context.Background(), m.Project,
-			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Parent: t.head.Parent, Body: string(b)})
+			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Parent: t.head.Parent, Body: string(b), Entries: list})
 	}
 	if err != nil {
 		t.head.Problem = "This thread could not be saved: " + err.Error()
+		return
+	}
+	for _, e := range changed {
+		e.saved = e.V + 1
 	}
 }
 

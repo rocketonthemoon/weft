@@ -91,6 +91,14 @@ var steps = []string{
 	`ALTER TABLE threads ADD COLUMN parent TEXT NOT NULL DEFAULT ''`,
 	// JSON: which agent has the comment, in which thread, and since when.
 	`ALTER TABLE comments ADD COLUMN asked TEXT NOT NULL DEFAULT ''`,
+	// What was said in a thread, one by one, so that only what changed is written while an agent works. Threads from before
+	// have it in their body until they are saved again.
+	`CREATE TABLE thread_entries (
+		thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+		id INTEGER NOT NULL,
+		body TEXT NOT NULL,
+		PRIMARY KEY (thread_id, id)
+	) STRICT;`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
@@ -292,6 +300,13 @@ type Thread struct {
 	Parent           string // the thread whose agent started it, or ""
 	Updated          int64  // Unix milliseconds
 	Body             string
+	Entries          []ThreadEntry // to save: the ones that are new or changed
+}
+
+// ThreadEntry is one thing in a thread. Body is JSON that only package agent reads.
+type ThreadEntry struct {
+	ID   int
+	Body string
 }
 
 // Threads lists the threads of a project without their bodies, the last used first.
@@ -318,12 +333,43 @@ func (s *Store) ThreadBody(ctx context.Context, id string) (body string, err err
 	return body, err
 }
 
-// SaveThread saves a thread of a project.
+// ThreadEntries reads what is in a thread, in its order.
+func (s *Store) ThreadEntries(ctx context.Context, id string) ([]ThreadEntry, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, body FROM thread_entries WHERE thread_id = ? ORDER BY id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var list []ThreadEntry
+	for rows.Next() {
+		var e ThreadEntry
+		if err := rows.Scan(&e.ID, &e.Body); err != nil {
+			return nil, err
+		}
+		list = append(list, e)
+	}
+	return list, rows.Err()
+}
+
+// SaveThread saves a thread of a project. Entries that are not given stay as they are.
 func (s *Store) SaveThread(ctx context.Context, project int64, t Thread) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, project_id, agent, title, updated_at, body, parent) VALUES (?, ?, ?, ?, ?, ?, ?)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO threads (id, project_id, agent, title, updated_at, body, parent) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at, body = excluded.body`,
-		t.ID, project, t.Agent, t.Title, t.Updated, t.Body, t.Parent)
-	return err
+		t.ID, project, t.Agent, t.Title, t.Updated, t.Body, t.Parent); err != nil {
+		return err
+	}
+	for _, e := range t.Entries {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO thread_entries (thread_id, id, body) VALUES (?, ?, ?)
+			ON CONFLICT (thread_id, id) DO UPDATE SET body = excluded.body`, t.ID, e.ID, e.Body); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // RemoveThread deletes a thread.
