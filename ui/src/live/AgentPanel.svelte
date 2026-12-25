@@ -4,7 +4,7 @@
   import type { Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
   import Composer from "./Composer.svelte";
-  import { rows, together } from "./steps.ts";
+  import { lastOf, part, rows, together } from "./steps.ts";
   import Says from "./Says.svelte";
   import ToolCard from "./ToolCard.svelte";
 
@@ -27,10 +27,28 @@
   // Threads that ask while the person looks at another one. Those that this thread started have their own line.
   const others = $derived(agents.calls.filter((x) => x.id !== agents.open && !(t && x.parent === t.id)));
   const call = $derived(agents.calls.find((x) => x.id === agents.open && hidden) ?? others[0]);
+  // A long thread shows its end. What was before comes as the person scrolls up to it, and goes again when they are back at the end.
+  const all = $derived(rows(agents.entries, agents.busy));
+  let since = $state<number | null>(null); // the first entry that shows, while the person reads further up
+  let older = $state(false); // what comes is not new, so it is not read aloud
+  const shown = $derived(part(all, since, agents.question?.id));
+  async function earlier() {
+    const [s, first] = [scroller!, scroller!.firstElementChild!];
+    const y = first.getBoundingClientRect().top;
+    older = true;
+    since = all[Math.max(0, all.length - shown.length - 200)].id;
+    await tick();
+    s.scrollTop += first.getBoundingClientRect().top - y; // what the person reads stays where it is
+    see();
+    requestAnimationFrame(() => (older = false));
+  }
   function see() {
     const s = scroller!;
     atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
     top = s.scrollTop;
+    if (atEnd) since = null;
+    else if (all.length > shown.length && top < s.clientHeight && !older) earlier();
+    else if (shown.length) since ??= lastOf(shown[0]);
     const q = s.querySelector(".ask, .trouble.calls")?.getBoundingClientRect();
     const v = s.getBoundingClientRect();
     hidden = !!q && (q.top > v.bottom - 20 || q.bottom < v.top + 20);
@@ -60,8 +78,8 @@
   export const begin = (agent: string) => fresh(agent);
   export const focus = () => composer?.focus();
 
-  // Follow the answer, unless the person scrolled up to read.
-  $effect(() => {
+  // Follow the answer, unless the person scrolled up to read. This looks before the thread changes: rows that go would look like scrolling.
+  $effect.pre(() => {
     void agents.entries;
     void t?.status;
     // Who has just scrolled up stays there, also if the window did not hear of it yet.
@@ -79,6 +97,7 @@
   $effect(() => {
     void agents.open;
     atEnd = true;
+    since = null;
     again = null;
   });
 
@@ -218,8 +237,8 @@
     </div>
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
-    <div class="thread" bind:this={scroller} onscroll={see} aria-live="polite">
-      {#each rows(agents.entries, agents.busy) as e (e.id)}
+    <div class="thread" bind:this={scroller} onscroll={see} aria-live={older ? "off" : "polite"}>
+      {#each shown as e (e.id)}
         {#if "fold" in e}
           <div class="fold"><button class="thought" aria-expanded={!!openThought[-e.id]} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !openThought[-e.id]; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{together(e.fold)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[-e.id] ? 'down' : 'right'}"></i></button>
             {#if openThought[-e.id]}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>{/if}</div>

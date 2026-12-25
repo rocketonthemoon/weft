@@ -38,6 +38,14 @@ export function rows(list: Entry[], busy: boolean): (Entry | Fold)[] {
   return out;
 }
 
+export const lastOf = (r: Entry | Fold) => ("fold" in r ? r.fold.at(-1)!.id : r.id);
+/** The rows that show: the last ones, or all from an entry on. The one that asks the person is always among them. */
+export function part(all: (Entry | Fold)[], since: number | null, asks?: number, most = 200) {
+  const from = since === null ? all.length - most : all.findIndex((r) => lastOf(r) >= since);
+  const ask = asks === undefined ? from : all.findIndex((r) => lastOf(r) >= asks);
+  return all.slice(Math.max(0, Math.min(from, ask < 0 ? from : ask)));
+}
+
 /** What a rule that the person allowed covers, in words. */
 export function ruleWords(rule: string): string {
   const r = JSON.parse(rule) as { kind: string; command?: string; dir?: string; files?: string[] };

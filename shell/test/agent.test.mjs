@@ -241,6 +241,34 @@ test("keyboard only: files, commands, queue, stop", async () => {
   await win.locator(".thread > .says", { hasText: "queued" }).waitFor();
 });
 
+test("a long thread shows its end, and the rest as the person scrolls up", async () => {
+  await idle();
+  await say(Array.from({ length: 330 }, (_, i) => `look notes.txt\nsay long ${i}.`).join("\n"));
+  const line = (i) => win.locator(".thread > .says").getByText(`long ${i}.`, { exact: true });
+  await line(329).waitFor({ timeout: 30000 });
+  await idle();
+  await until(() => win.locator(".thread").evaluate((e) => e.childElementCount < 250 && e.scrollHeight - e.scrollTop - e.clientHeight < 40), "only its end is there");
+  assert.equal(await line(0).count(), 0);
+  // What the person reads stays where it is when more comes above it.
+  const jump = await win.locator(".thread").evaluate(async (e) => {
+    const first = [...e.children].find((x) => /long/.test(x.textContent));
+    e.scrollTop = 100;
+    const y = first.getBoundingClientRect().top;
+    const n = e.childElementCount;
+    for (let i = 0; i < 100 && e.childElementCount === n; i++) await new Promise((r) => requestAnimationFrame(r));
+    for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));
+    return { more: e.childElementCount - n, by: first.getBoundingClientRect().top - y };
+  });
+  assert.equal(jump.more, 200);
+  assert.ok(Math.abs(jump.by) < 2, `it moved by ${jump.by}`);
+  for (let i = 0; i < 6 && !(await line(0).count()); i++) { await win.locator(".thread").evaluate((e) => { e.scrollTop = 0; }); await win.waitForTimeout(200); }
+  assert.equal(await line(0).count(), 1, "the start is there");
+  assert.equal(await line(329).count(), 1);
+  await win.getByRole("button", { name: "Go to the end" }).click();
+  await until(() => win.locator(".thread").evaluate((e) => e.childElementCount < 250), "the start goes again");
+  assert.ok(await win.locator(".thread").evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight < 40), "and the end shows");
+});
+
 test("an agent proposes how to run the project, and the person decides", async () => {
   await idle();
   await say('say ```weft-run\\n[{"name":"Site","command":"echo from the agent","dir":""}]\\n```');

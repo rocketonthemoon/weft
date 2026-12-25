@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
-import { rows, ruleWords, together } from "../ui/src/live/steps.ts";
+import { part, rows, ruleWords, together } from "../ui/src/live/steps.ts";
 
 let id = 0;
 const tool = (kind: string, more: object = {}) => ({ id: ++id, v: 0, type: "tool", tool: { id: `${id}`, kind, title: kind, status: "completed", ...more } }) as Entry;
@@ -18,6 +18,18 @@ test("quiet steps in a row are one line once the turn is over", () => {
 test("what went wrong and what asks stays in view", () => {
   assert.deepEqual(shown([said("thought"), tool("read", { status: "failed" }), said("thought"), tool("read", { choices: [{}] }), said("thought")], false), ["thought", "read", "thought", "read", "thought"]);
   assert.deepEqual(shown([], true), []);
+});
+
+test("a long thread shows its end, or from where the person reads", () => {
+  const one = (n: number, kind = "text") => ({ id: n, v: 0, type: kind, text: "" }) as Entry;
+  const list = rows([one(1), one(2, "thought"), one(3, "thought"), one(4), one(5), one(6)], false);
+  const ids = (...a: [number | null, number?]) => part(list, a[0], a[1], 2).map((r) => r.id);
+  assert.deepEqual(ids(null), [5, 6]);
+  assert.deepEqual(ids(4), [4, 5, 6]);
+  assert.deepEqual(ids(3), [2, 4, 5, 6], "steps that became one line since then stay");
+  assert.deepEqual(ids(null, 4), [4, 5, 6], "what asks is there");
+  assert.deepEqual(ids(null, 6), [5, 6]);
+  assert.deepEqual(part([], null), []);
 });
 
 test("rules in words", () => {
