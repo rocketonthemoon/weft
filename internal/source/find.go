@@ -21,6 +21,25 @@ type Element struct {
 	Files  []string `json:"files"`  // of the components around it, from the inside out
 	Owners []string `json:"owners"` // the names of those components
 	Made   []Made   `json:"made"`   // where the element was written, then the components that it is the outermost element of
+
+	note *note
+}
+
+// note is what was found out about an element that is looked at again and again: a long list is around each of its items.
+type note struct {
+	kids  map[string]int // how many of each tag are in it
+	alike map[*Tag]fit   // no tag: they are not alike
+}
+
+// Remember keeps what is found out about this element, for as long as neither it nor the code changes. Copies share it.
+func (e *Element) Remember() { e.note = &note{tally(e.Kids), map[*Tag]fit{}} }
+
+func tally(names []string) map[string]int {
+	n := map[string]int{}
+	for _, s := range names {
+		n[s]++
+	}
+	return n
 }
 
 // Sure says how sure a place is.
@@ -239,13 +258,34 @@ func alike(t *Tag, e Element) (points, wrong int, ok bool) {
 	return points + p, wrong + w, true
 }
 
+// alikeAgain is alike for the elements around others, which are compared with the same few tags each time.
+func alikeAgain(t *Tag, e Element) (points, wrong int, ok bool) {
+	if e.note == nil {
+		return alike(t, e)
+	}
+	f, there := e.note.alike[t]
+	if !there {
+		if points, wrong, ok := alike(t, e); ok {
+			f = fit{t, points, wrong}
+		}
+		e.note.alike[t] = f
+	}
+	return f.points, f.wrong, f.tag != nil
+}
+
 // inside compares what is in a tag with what is in an element.
 func inside(t *Tag, e Element) (points, wrong int) {
 	// Frameworks and extensions put things of their own into the whole page.
 	if t.component() || t.Name == "svg" || t.Name == "html" || t.Name == "body" || t.Name == "head" {
 		return 0, 0
 	}
-	left := slices.Clone(e.Kids)
+	var kids map[string]int
+	if e.note != nil {
+		kids = e.note.kids
+	} else {
+		kids = tally(e.Kids)
+	}
+	used := map[string]int{}
 	open := t.Vary || t.Says || t.Rest
 	for _, k := range t.Kids {
 		name := strings.ToLower(k.Name)
@@ -253,14 +293,14 @@ func inside(t *Tag, e Element) (points, wrong int) {
 			open = true
 			continue
 		}
-		if i := slices.Index(left, name); i >= 0 {
-			left = slices.Delete(left, i, i+1)
+		if used[name] < kids[name] {
+			used[name]++
 			points++
 		} else if !t.Vary {
 			wrong++
 		}
 	}
-	if !open && len(left) > 0 {
+	if !open && len(e.Kids) > points {
 		wrong++
 	}
 	return min(points, 4), min(wrong, 2)
@@ -353,7 +393,7 @@ func compare(t *Tag, path []Element) (fit, bool) {
 		}
 		found := false
 		for i := at; i < len(path) && (i == at || !whole); i++ {
-			if p, w, ok := alike(up, path[i]); ok && w <= 2 {
+			if p, w, ok := alikeAgain(up, path[i]); ok && w <= 2 {
 				f.points += min(2, p)
 				f.wrong += w
 				at, found = i+1, true

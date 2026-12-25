@@ -156,7 +156,7 @@ func (s *Server) fileRoutes() {
 		})
 		return out, nil
 	})
-	lookInFolder(s, "/live/file", func(_ context.Context, _ *session, root *os.Root, in at) (any, error) {
+	inFolder(s, "/live/file", func(_ context.Context, _ *session, root *os.Root, in at) (any, error) {
 		name, err := within(in.Path)
 		if err != nil {
 			return nil, err
@@ -164,7 +164,7 @@ func (s *Server) fileRoutes() {
 		return readText(root, name)
 	})
 	// What open files are now, so that the window notices changes made elsewhere.
-	lookInFolder(s, "/live/file/revs", func(_ context.Context, _ *session, root *os.Root, in struct {
+	inFolder(s, "/live/file/revs", func(_ context.Context, _ *session, root *os.Root, in struct {
 		Paths []string `json:"paths"`
 	}) (any, error) {
 		out := map[string]string{}

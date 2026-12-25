@@ -59,7 +59,8 @@ func inProject[T any](s *Server, path string, fn func(context.Context, *session,
 }
 
 // lookInProject is for requests that only look. They wait for nothing and hold up nothing: a search through a large
-// project must not keep the person from opening a file. fn uses nothing that ss.code.mu guards.
+// project must not keep the person from opening a file. fn uses nothing that ss.code.mu guards. What tells the window how an
+// open file is now is not for it: seen in the middle of a save, the window's own change would look like somebody else's.
 func lookInProject[T any](s *Server, path string, fn func(context.Context, *session, T) (any, error)) {
 	s.handle("POST "+path, func(r *http.Request) (any, error) {
 		var in T
@@ -109,6 +110,9 @@ func (s *Server) sourceRoutes() {
 			return nil, err
 		}
 		out := []place{}
+		for i := range in.Nodes {
+			in.Nodes[i].Remember()
+		}
 		for _, p := range in.Ask[:min(len(in.Ask), maxAsked)] {
 			f := source.Find(tags, in.Page, around(in.Nodes, p), in.Codes...)
 			l := place{Sure: f.Sure, Also: f.Also}

@@ -190,8 +190,6 @@ func TestLookingWaitsForNothing(t *testing.T) {
 		for _, p := range []string{"tree", "designs", "images", "history/gone", "history/size"} {
 			ask(t, s, "POST", "/live/"+p+q, struct{}{}, nil, http.StatusOK)
 		}
-		ask(t, s, "POST", "/live/file"+q, map[string]string{"path": "a.txt"}, nil, http.StatusOK)
-		ask(t, s, "POST", "/live/file/revs"+q, map[string][]string{"paths": {"a.txt"}}, nil, http.StatusOK)
 		var r searched
 		ask(t, s, "POST", "/live/search"+q, query{Text: "price"}, &r, http.StatusOK)
 		if r.Count != 1 || r.More {
@@ -205,5 +203,31 @@ func TestLookingWaitsForNothing(t *testing.T) {
 	}
 	if !gaveUp {
 		t.Error("the search before goes on")
+	}
+}
+
+// How an open file is now is not told in the middle of a save: the window would take its own change for somebody else's.
+func TestOpenFilesWaitForASave(t *testing.T) {
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, "a.txt"), "old")
+	s, _ := server(t)
+	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	s.mu.Lock()
+	ss := s.session
+	s.mu.Unlock()
+	for _, p := range []string{"file", "file/revs", "file/compare"} {
+		ss.code.mu.Lock() // as a save does
+		done := make(chan bool)
+		go func() {
+			defer close(done)
+			ask(t, s, "POST", "/live/"+p+q, map[string]any{"path": "a.txt", "paths": []string{"a.txt"}}, nil, http.StatusOK)
+		}()
+		select {
+		case <-done:
+			t.Error(p, "does not wait")
+		case <-time.After(100 * time.Millisecond):
+		}
+		ss.code.mu.Unlock()
+		<-done
 	}
 }
