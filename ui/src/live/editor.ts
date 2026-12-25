@@ -1,0 +1,138 @@
+/// <reference types="vite/client" />
+// The code editor. It is large, so this file is loaded only when a file is opened.
+import * as monaco from "monaco-editor/editor/editor.api";
+import "monaco-editor/features/register.all";
+import "monaco-editor/languages/definitions/register.all";
+import { fontName, settings, type Trouble, type Values } from "./settings.ts";
+import EditorWorker from "monaco-editor/editor/editor.worker?worker";
+
+(self as unknown as { MonacoEnvironment: object }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+
+for (const [id, extensions] of [["html", [".weft", ".vue", ".svelte", ".astro", ".njk", ".hbs", ".ejs", ".erb", ".tmpl", ".gohtml"]], ["css", [".pcss", ".postcss"]], ["javascript", [".mjs", ".cjs"]], ["typescript", [".mts", ".cts"]], ["ini", [".env", ".toml", ".conf"]]] as const) {
+  monaco.languages.register({ id, extensions: [...extensions] });
+}
+monaco.editor.defineTheme("weft", {
+  base: "vs-dark", inherit: true, rules: [],
+  colors: {
+    "editor.background": "#1f1f1f", "editorGutter.background": "#1f1f1f", "editor.lineHighlightBorder": "#282828", "editorLineNumber.foreground": "#6e7681", "editorLineNumber.activeForeground": "#cccccc",
+    "editorWidget.background": "#202020", "editorWidget.border": "#454545", "input.background": "#313131", "focusBorder": "#0078d4", "editorStickyScroll.background": "#1f1f1f",
+  },
+});
+
+export type Model = monaco.editor.ITextModel;
+export type Editor = monaco.editor.IStandaloneCodeEditor;
+export type ViewState = monaco.editor.ICodeEditorViewState | null;
+
+export const makeModel = (path: string, text: string) => monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: "weft", path: `/${path}` }));
+
+/** What the person set for the code. */
+export const looks = (v: Values) => ({
+  fontSize: v["editor.fontSize"], lineHeight: Math.round(v["editor.fontSize"] * 1.5), fontFamily: `${fontName(v["editor.fontFamily"])}Menlo, Monaco, Consolas, 'Courier New', monospace`,
+  wordWrap: v["editor.wordWrap"] ? "on" as const : "off" as const, lineNumbers: v["editor.lineNumbers"] ? "on" as const : "off" as const,
+  minimap: { enabled: v["editor.minimap"] }, renderWhitespace: v["editor.showSpaces"] ? "all" as const : "selection" as const,
+});
+
+export const makeEditor = (el: HTMLElement, v: Values) => monaco.editor.create(el, {
+  theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, scrollBeyondLastLine: false, editContext: false,
+  ...looks(v), padding: { top: 4 }, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
+});
+
+/** Puts other lines in the place of some, as one step that can be undone. */
+export function replaceLines(m: Model, from: number, to: number, lines: string[]) {
+  const last = to >= m.getLineCount();
+  const range = last ? new monaco.Range(from, 1, to, m.getLineMaxColumn(to)) : new monaco.Range(from, 1, to + 1, 1);
+  m.pushStackElement();
+  m.pushEditOperations([], [{ range, text: lines.map((l) => l + m.getEOL()).join("").slice(0, last ? -m.getEOL().length || undefined : undefined) }], () => null);
+  m.pushStackElement();
+}
+
+/** Puts a row of buttons above a line, in a place of its own. Returns how to take it away. */
+export function above(e: Editor, line: number, node: HTMLElement, id: string) {
+  let zone = "";
+  e.changeViewZones((z) => { zone = z.addZone({ afterLineNumber: line - 1, heightInPx: 26, domNode: document.createElement("div") }); });
+  const widget = { getId: () => id, getDomNode: () => node, getPosition: () => ({ position: { lineNumber: line, column: 1 }, preference: [monaco.editor.ContentWidgetPositionPreference.ABOVE] }) };
+  e.addContentWidget(widget);
+  return () => {
+    e.changeViewZones((z) => z.removeZone(zone));
+    e.removeContentWidget(widget);
+  };
+}
+
+/** Takes over the line endings of a text, if another program gave the whole file the other kind. */
+export function endings(m: Model, text: string) {
+  const all = text.match(/\r\n?|\n/g);
+  if (all?.every((e) => e === all[0]) && all[0] !== "\r" && all[0] !== m.getEOL()) m.pushEOL(all[0] === "\n" ? monaco.editor.EndOfLineSequence.LF : monaco.editor.EndOfLineSequence.CRLF);
+}
+
+/** Puts another text into a model as one step that can be undone. Only what differs changes, so the cursor stays. more: the step goes on, until the next pushStackElement. */
+export function replace(m: Model, text: string, more = false) {
+  const old = m.getValue();
+  const now = text.replace(/\r\n?|\n/g, m.getEOL());
+  let from = 0;
+  while (from < old.length && from < now.length && old[from] === now[from]) from++;
+  let end = 0;
+  while (end < old.length - from && end < now.length - from && old[old.length - 1 - end] === now[now.length - 1 - end]) end++;
+  const a = m.getPositionAt(from);
+  const b = m.getPositionAt(old.length - end);
+  if (!more) m.pushStackElement();
+  m.pushEditOperations([], [{ range: monaco.Range.fromPositions(a, b), text: now.slice(from, now.length - end) }], () => null);
+  if (!more) m.pushStackElement();
+}
+
+let helping = false;
+/** What can stand in settings.json, offered while typing. */
+function help() {
+  if (helping) return;
+  helping = true;
+  monaco.languages.registerCompletionItemProvider({ pattern: "**/settings.json", scheme: "weft-settings" }, {
+    triggerCharacters: ['"', ":", " "],
+    provideCompletionItems(m, at) {
+      const before = m.getLineContent(at.lineNumber).slice(0, at.column - 1);
+      const after = m.getLineContent(at.lineNumber).slice(at.column - 1);
+      const value = /^\s*"([^"]+)"\s*:\s*([^,]*)$/.exec(before);
+      const one = settings.find((s) => s.id === value?.[1]);
+      if (value) {
+        const start = at.column - value[2].length;
+        const range = new monaco.Range(at.lineNumber, start, at.lineNumber, at.column + (/^[^,}\s]*/.exec(after)?.[0].length ?? 0));
+        const of: [string, string][] = !one ? [] : one.kind === "switch" ? [["true", ""], ["false", ""]] : "of" in one ? one.of.map(([v, name]) => [JSON.stringify(v), name]) : [[JSON.stringify(one.is), "weft's own"]];
+        return { suggestions: of.map(([v, name]) => ({ label: name ? { label: v, description: name } : v, insertText: v, filterText: v, range, kind: monaco.languages.CompletionItemKind.Value })) };
+      }
+      const name = /(^|[{,]\s*|^\s*)("?[\w.]*)$/.exec(before);
+      if (!name || before.includes("//")) return { suggestions: [] };
+      const range = new monaco.Range(at.lineNumber, at.column - name[2].length, at.lineNumber, at.column + (/^[\w.]*"?/.exec(after)?.[0].length ?? 0));
+      const has = m.getValue();
+      // The setting before it may have no comma, and needs one now.
+      let line = at.lineNumber - 1;
+      while (line > 0 && !m.getLineContent(line).replace(/^\s*\/\/.*/, "").trim()) line--;
+      const last = line ? /^((?:"(?:[^"\\]|\\.)*"|[^"/])*?)\s*(\/\/.*)?$/.exec(m.getLineContent(line))?.[1] ?? "" : "";
+      const comma = /["\w\]}]$/.test(last) && !name[1].includes(",") ? [{ range: new monaco.Range(line, last.length + 1, line, last.length + 1), text: "," }] : [];
+      return { suggestions: settings.filter((s) => !has.includes(`"${s.id}"`)).map((s) => ({ label: { label: s.id, description: s.name }, detail: s.about, filterText: `"${s.id}"`, insertText: `"${s.id}": ${JSON.stringify(s.is)},`, range, additionalTextEdits: comma, kind: monaco.languages.CompletionItemKind.Property })) };
+    },
+  });
+}
+
+/** The editor for settings.json, which belongs to no project. */
+export function settingsEditor(el: HTMLElement, text: string, v: Values, typed: (text: string) => void) {
+  help();
+  const uri = monaco.Uri.from({ scheme: "weft-settings", path: "/settings.json" });
+  monaco.editor.getModel(uri)?.dispose();
+  const m = monaco.editor.createModel(text, "javascript", uri); // its colours fit, with comments too
+  const e = makeEditor(el, v);
+  e.updateOptions({ ariaLabel: "settings.json" });
+  e.setModel(m);
+  let own = false;
+  m.onDidChangeContent(() => { if (!own) typed(m.getValue()); });
+  return {
+    /** Another program, or a control, changed the file. */
+    text(now: string) { if (now !== m.getValue()) { own = true; replace(m, now); own = false; } },
+    looks: (now: Values) => e.updateOptions(looks(now)),
+    marks: (l: readonly Trouble[]) => monaco.editor.setModelMarkers(m, "weft", l.map((t) => {
+      const a = m.getPositionAt(t.from);
+      const b = m.getPositionAt(Math.max(t.to, t.from + 1));
+      return { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column, message: t.says, severity: monaco.MarkerSeverity.Error };
+    })),
+    go(line: number) { e.setPosition({ lineNumber: line, column: 1 }); e.revealLineInCenter(line); e.focus(); },
+    close() { e.dispose(); m.dispose(); },
+  };
+}

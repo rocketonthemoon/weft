@@ -1,0 +1,63 @@
+/* --p3k is 1 divided by the zoom, so edges and captions keep their size on screen while the camera moves */
+@property --p3k{syntax:'<number>';inherits:true;initial-value:1}
+.p3-lay{background:var(--bg-editor)}
+.p3-lay[data-live=n]{pointer-events:none}
+.p3-lay[data-drag=y],.p3-lay[data-drag=y] *{cursor:crosshair}
+.p3-pg .fr,.p3-pg[data-at] .fr{outline:0;box-shadow:0 0 0 calc(var(--p3-e,0px)*var(--p3k)) var(--blue);transition:background-color .15s var(--ease),box-shadow .12s var(--ease)}
+
+/* Captions: a small file tab sitting on the page */
+.p3-lb{right:0;padding:0;height:calc(22px*var(--p3k));display:flex;align-items:center;gap:calc(12px*var(--p3k));font:400 calc(12px*var(--p3k))/calc(22px*var(--p3k)) var(--ui);color:var(--ink3)}
+.p3-tab{position:relative;min-width:0;height:100%;display:flex;align-items:center;gap:calc(4px*var(--p3k));padding:0 calc(8px*var(--p3k)) 0 calc(6px*var(--p3k));background:var(--bg-panel);box-shadow:inset 0 0 0 calc(1px*var(--p3k)) var(--line);cursor:pointer;transition:background-color .12s var(--ease),color .12s var(--ease)}
+.p3-tab svg{width:calc(14px*var(--p3k));height:calc(14px*var(--p3k))}
+.p3-path{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.p3-to{margin-left:auto;flex:none;color:var(--blue-ink);opacity:0;transition:opacity .12s var(--ease)}
+
+/* Hover: the page you would open. A link inside the page takes over, see below. */
+.p3-pg[data-at=n]:hover .p3-tab{background:var(--hover);color:var(--ink)}
+.p3-pg[data-at=n]:hover:not(:has(.in button:hover)){--p3-e:1px}
+
+/* Open page. While an element is being edited its own ring leads and the page edge steps back. */
+.p3-pg[data-at=y]{--p3-e:2px}
+.p3-lay[data-edit=y] .p3-pg[data-at=y]{--p3-e:1px}
+.p3-pg[data-at=y] .p3-tab{background:var(--press);color:var(--ink-hi)}
+.p3-pg[data-at=y] .p3-tab,.p3-pg[data-at=y] .cv{cursor:default}
+.p3-pg:has(.cv:focus-visible){--p3-e:2px}.p3-pg .cv:focus-visible{outline:0}
+
+/* A link in the app: its page says where it goes, and that page lights up */
+.p3-home:has(.in button:is(:hover,:focus-visible)) .p3-to,
+.p3-trips:has(.rw>button:first-child:is(:hover,:focus-visible)) .p3-to,
+.p3-detail:has(.in button:is(:hover,:focus-visible)) .p3-to,
+.p3-pay:has(.in button:is(:hover,:focus-visible)) .p3-to{opacity:1}
+.p3-lay:has(.p3-home .in button:is(:hover,:focus-visible)) .p3-trips,
+.p3-lay:has(.p3-trips .rw>button:first-child:is(:hover,:focus-visible)) .p3-detail,
+.p3-lay:has(.p3-detail .in button:is(:hover,:focus-visible)) .p3-pay,
+.p3-lay:has(.p3-pay .in button:is(:hover,:focus-visible)) .p3-home{--p3-e:2px}
+.p3-lay:has(.p3-home .in button:is(:hover,:focus-visible)) .p3-trips .p3-tab,
+.p3-lay:has(.p3-trips .rw>button:first-child:is(:hover,:focus-visible)) .p3-detail .p3-tab,
+.p3-lay:has(.p3-detail .in button:is(:hover,:focus-visible)) .p3-pay .p3-tab,
+.p3-lay:has(.p3-pay .in button:is(:hover,:focus-visible)) .p3-home .p3-tab{background:var(--sel);color:var(--sel-ink)}
+
+/* Starting: empty editors in the places the pages will take, then each page fades in */
+.p3-pg .in{transition:opacity .15s var(--ease)}
+.p3-trips .in{transition-delay:.08s}.p3-detail .in{transition-delay:.16s}.p3-pay .in{transition-delay:.24s}
+.p3-lay[data-live=n] .fr{background-color:var(--bg-panel);box-shadow:inset 0 0 0 calc(1px*var(--p3k)) var(--line)}
+.p3-lay[data-live=n] .in,.p3-lay[data-live=n] .cv{opacity:0;visibility:hidden}
+
+.p3-bar{position:absolute;left:264px;right:304px;top:70px;height:2px;overflow:hidden;z-index:5;pointer-events:none;transition:opacity .15s var(--ease)}
+.p3-bar[data-on=n]{opacity:0}
+.p3-bar i{position:absolute;inset:0;width:20%;background:var(--blue);animation:p3-slide 1.6s linear infinite}
+.p3-bar[data-on=n] i,.p3-run[data-on=n] .p3-sp svg{animation:none}
+@keyframes p3-slide{from{transform:translateX(-100%)}to{transform:translateX(500%)}}
+
+.p3-run{position:absolute;width:420px;transform:translateX(-50%);padding:8px 12px;font-size:13px;line-height:18px;z-index:5;transition:opacity .15s var(--ease),visibility 0s}
+.p3-run[data-on=n]{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s var(--ease) .5s,visibility 0s .65s}
+.p3-row{display:flex;align-items:center;height:22px;white-space:nowrap}
+.p3-sp,.p3-ok{width:22px;height:16px;flex:none}.p3-sp svg{animation:p3-turn 1.5s linear infinite}
+.p3-ok{color:var(--green)}
+.p3-row[data-on=y] .p3-sp,.p3-row[data-on=n] .p3-ok{display:none}
+@keyframes p3-turn{to{transform:rotate(1turn)}}
+.p3-row b{width:68px;flex:none;font-weight:400}
+.p3-row code{flex:1;min-width:0;margin-right:12px;overflow:hidden;text-overflow:ellipsis;font:12px/18px var(--mono);color:var(--ink3)}
+.p3-st{color:var(--ink3);font-variant-numeric:tabular-nums}.p3-row[data-on=y] .p3-st{color:var(--ink)}
+.p3-ft{display:flex;align-items:center;justify-content:space-between;margin-top:8px;color:var(--ink3)}
+@media (prefers-reduced-motion:reduce){.p3-bar i{width:100%}}

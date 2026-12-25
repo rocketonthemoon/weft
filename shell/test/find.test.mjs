@@ -1,0 +1,177 @@
+// Search and Images, in the whole window.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { deflateSync, crc32 } from "node:zlib";
+import { _electron } from "playwright-core";
+import { shut } from "./panes.mjs";
+
+const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-find-"));
+const project = path.join(tmp, "harbor");
+const full = (f) => path.join(project, f);
+const read = (f) => readFileSync(full(f), "utf8");
+const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
+let weft, win;
+
+const until = async (fn, what) => {
+  let last;
+  for (let i = 0; i < 80; i++) {
+    try { if ((last = await fn())) return last; } catch (e) { last = e; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`${what} (last: ${last}; weft says: ${await win.locator(".problem").allTextContents()})`);
+};
+const button = (name, exact = true) => win.getByRole("button", { name, exact });
+const page = async () => (await win.locator("iframe").first().elementHandle()).contentFrame();
+
+/** A picture of one colour. */
+function png(width, height, colour) {
+  const part = (type, data) => {
+    const b = Buffer.concat([Buffer.alloc(4), Buffer.from(type), data, Buffer.alloc(4)]);
+    b.writeUInt32BE(data.length);
+    b.writeUInt32BE(crc32(b.subarray(4, -4)), b.length - 4);
+    return b;
+  };
+  const size = Buffer.alloc(13);
+  size.writeUInt32BE(width);
+  size.writeUInt32BE(height, 4);
+  size.set([8, 2], 8);
+  const row = Buffer.concat([Buffer.alloc(1), Buffer.concat(Array(width).fill(Buffer.from(colour)))]);
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), part("IHDR", size), part("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))), part("IEND", Buffer.alloc(0))]);
+}
+
+before(async () => {
+  mkdirSync(full("img"), { recursive: true });
+  writeFileSync(full("index.html"), `<!doctype html>\n<title>Harbor</title>\n<style>.logo { width: 90px; height: 24px; background: url(img/logo.svg) }</style>\n<div class="logo"></div>\n<h1>Split to Hvar</h1>\n<p>Ferry or fast ferry</p>\n<p hidden>Hidden ferry</p>\n<img src="img/hvar.png" alt="The harbor of Hvar">\n`);
+  writeFileSync(full("app.js"), "const ferry = 'Ferry';\nconst ferryPrice = 12;\n");
+  writeFileSync(full("img/hvar.png"), png(320, 180, [20, 110, 130]));
+  writeFileSync(full("img/logo.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="24"><rect width="96" height="24" rx="6" fill="#0b655e"/><script>document.title = "ran"</script></svg>`);
+  writeFileSync(full("img/old.png"), png(64, 64, [200, 120, 40]));
+  writeFileSync(path.join(tmp, "new.png"), png(200, 100, [180, 40, 60]));
+  writeFileSync(path.join(tmp, "wrong.png"), "not a picture");
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
+  win = await weft.firstWindow({ timeout: 15000 });
+  win.setDefaultTimeout(6000);
+  await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
+  await button("Open a folder").first().click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator("iframe").waitFor();
+  await until(async () => (await page()).evaluate(() => !!document.querySelector("img")?.naturalWidth), "the page is there");
+});
+after(async () => {
+  await shut(weft, path.join(tmp, "state"));
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+const field = () => win.getByLabel("Search in files and pages");
+const says = (text) => win.getByRole("status").filter({ hasText: text }).waitFor();
+
+test("one search finds the text on the pages and in the files", async () => {
+  await weft.evaluate(({ Menu }) => {
+    const find = (m) => m.items.flatMap((i) => (i.submenu ? find(i.submenu) ?? [] : [i])).find((i) => i.label === "Search in Files and Pages");
+    find(Menu.getApplicationMenu()).click();
+  });
+  await until(() => field().evaluate((el) => el === document.activeElement), "the field has the focus");
+  await win.keyboard.type("ferry");
+  await says("8 results in 2 files and 1 page"); // 3 in app.js, 3 in index.html, 2 on the page: one is hidden there
+  await shoot("search");
+  await button("Match upper and lower case").click();
+  await button("Whole words only").click();
+  await says("4 results in 2 files and 1 page");
+  await win.getByTitle("app.js, line 1").first().click();
+  await win.locator(".view-line", { hasText: "ferryPrice" }).waitFor();
+  await win.getByTitle("Show it on the page").click();
+  await win.getByRole("complementary", { name: /design/i }).or(win.locator(".tag")).first().waitFor();
+  await button("Whole words only").click();
+  await button("Match upper and lower case").click();
+  await field().fill("nowhere at all");
+  await says("Nothing found.");
+  await button("Regular expression").click();
+  await field().fill("(a");
+  await says("not a complete regular expression");
+  await button("Regular expression").click();
+});
+
+test("replacing: one, all, and back", async () => {
+  const [html, js] = [read("index.html"), read("app.js")];
+  await field().fill("ferry");
+  await button("Replace").click();
+  await win.getByLabel("Replace with").fill("boat");
+  await says("8 results");
+  await shoot("replace");
+  await win.getByTitle("app.js, line 2").hover();
+  await button("Replace in line 2 of app.js").click();
+  await until(() => read("app.js") === js.replace("ferryPrice", "boatPrice"), "one is replaced");
+  await says("Replaced 1 in 1 file.");
+  await says("7 results");
+  await button("Undo").click();
+  await until(() => read("app.js") === js, "it is as before");
+  await says("8 results");
+  // A page that was not there yet when weft looked is counted once it is.
+  await (await page()).evaluate(() => { document.body.hidden = true; });
+  await field().fill("ferr");
+  await says("6 results");
+  await (await page()).evaluate(() => location.reload());
+  await says("8 results");
+  await field().fill("ferry");
+  await says("8 results");
+  // Not over text that is only in the editor.
+  await win.getByTitle("app.js, line 1").first().click();
+  await win.locator(".view-lines").click();
+  await win.keyboard.type("x");
+  await button("Replace 6 in 2 files").click();
+  await win.getByText("Save app.js first.").waitFor();
+  assert.equal(read("index.html"), html);
+  await win.locator(".view-lines").click();
+  await win.keyboard.press("ControlOrMeta+z");
+  await until(async () => !(await win.getByText("Not saved", { exact: true }).count()), "nothing is typed");
+  await button("Replace 6 in 2 files").click();
+  await says("Replaced 6 in 2 files.");
+  assert.equal(read("index.html"), html.replace(/ferry/gi, "boat"));
+  await until(async () => (await page()).evaluate(() => document.querySelector("p").textContent === "boat or fast boat"), "the page shows it");
+  await win.locator(".view-line", { hasText: "boatPrice" }).waitFor(); // and the open file
+  await button("Undo").click();
+  await until(() => read("index.html") === html && read("app.js") === js, "all is as before");
+  // Nothing to put in their place: it is said that they go away.
+  await win.getByLabel("Replace with").fill("");
+  await button("Delete 6 in 2 files").waitFor();
+  assert.ok((await win.locator(".results del").count()) >= 6);
+});
+
+test("the pictures of the project, where they are used, and another one in their place", async () => {
+  await button("Images").click();
+  await button("hvar.png 320 × 180").click();
+  await button("index.html line 8").waitFor();
+  await win.getByRole("region", { name: "hvar.png" }).getByRole("button", { name: "/", exact: true }).waitFor();
+  await shoot("images");
+  const before = readFileSync(full("img/hvar.png"));
+  await win.getByLabel("Another picture").setInputFiles(path.join(tmp, "wrong.png"));
+  await win.getByText("has to be PNG too").waitFor();
+  assert.deepEqual(readFileSync(full("img/hvar.png")), before);
+  await win.getByLabel("Another picture").setInputFiles(path.join(tmp, "new.png"));
+  await says("It has another picture now.");
+  const shown = (w) => until(async () => (await page()).evaluate(() => document.querySelector("img")?.naturalWidth).then((x) => x === w), `the page shows the one that is ${w} wide`);
+  await shown(200);
+  await button("Undo").click();
+  await shown(320);
+  assert.deepEqual(readFileSync(full("img/hvar.png")), before);
+
+  await button("old.png 64 × 64").click();
+  await win.getByText("No file names it, and no page on the canvas shows it.").waitFor();
+  await button("logo.svg 96 × 24").click();
+  await win.getByRole("region", { name: "logo.svg" }).getByRole("button", { name: "/", exact: true }).click(); // a background
+  assert.notEqual(await win.title(), "ran");
+  await button("Ask agent").click();
+  await win.getByText("logo.svg").last().waitFor();
+});
+
+test("new pictures never replace one that is there", async () => {
+  const chooser = win.waitForEvent("filechooser");
+  await button("Add images").click();
+  await (await chooser).setFiles({ name: "hvar.png", mimeType: "image/png", buffer: png(10, 10, [1, 2, 3]) });
+  await button("hvar-2.png 10 × 10").waitFor();
+  assert.ok(readFileSync(full("img/hvar.png")).length !== readFileSync(full("img/hvar-2.png")).length);
+});

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   go-test:
-    name: Go Vet, Tests & Undo Fuzz
+    name: Go Vet & Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,118 +34,19 @@ jobs:
       - name: Run Go tests with race detector
         run: go test -race ./cmd/... ./internal/...
 
-      - name: Fuzz undo / session revert with interleaved agents and user
-        timeout-minutes: 5
-        run: go run ./cmd/fuzz-undo
-        env:
-          SEEDS: "1,2,3,4,5"
-          N: "300"
-
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
 
       - name: Run staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./cmd/... ./internal/...
 
-  desktop-test:
-    name: Desktop (Wails) Vet, Tests & Build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install Linux GTK / WebKitGTK dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config xvfb
-
-      - name: Run go vet and tests for desktop module
-        working-directory: desktop
-        run: |
-          go vet -tags webkit2_41 ./...
-          # Under a virtual display, so the built-in WebKitGTK renderer tests render for real.
-          WEFT_REQUIRE_NATIVE_RENDERER=1 xvfb-run -a go test -tags webkit2_41 -race ./...
-          go run golang.org/x/vuln/cmd/govulncheck@latest -tags webkit2_41 ./...
-
-      - name: Build UI & verify desktop binary compiles with embedded assets
-        run: |
-          npm ci
-          npm run build
-          node desktop/sync-assets.mjs
-          go build -C desktop -tags webkit2_41 -o /tmp/weft-desktop-bin .
-          rm -f /tmp/weft-desktop-bin
-
-  desktop-macos:
-    name: Desktop built-in WebKit renderer (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
-
-      - name: Vet and test the desktop module (WKWebView screenshots, audits, scripts)
-        working-directory: desktop
-        run: |
-          go vet ./...
-          go test -v ./nativerender/
-          go test ./...
-        env:
-          WEFT_REQUIRE_NATIVE_RENDERER: "1"
-
-  desktop-windows:
-    name: Desktop built-in WebView2 renderer (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
-
-      - name: Vet and test the WebView2 renderer (screenshots, audits, scripts)
-        working-directory: desktop
-        shell: bash
-        env:
-          WEFT_REQUIRE_NATIVE_RENDERER: "1"
-        run: |
-          go vet ./...
-          go test -v ./nativerender/
-          go test -v -run TestScreenshotsRenderInBuiltInEngine .
-
   ui-and-e2e:
-    name: Lint, Audit & Automated Tests
+    name: Lint, Audit & Interface Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7
@@ -156,127 +57,180 @@ jobs:
       - name: Install UI & test dependencies
         run: npm ci
 
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
 
-      - name: Run syntax, CSS/DOM & ESLint checks
+      - name: Run ESLint
         run: npm run lint
 
-      - name: Type-check tests and editor UI
+      - name: Type-check the interface and its tests
         run: npm run typecheck
 
-      - name: Ensure headless Chromium/Chrome is available
-        run: |
-          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y --no-install-recommends chromium
-          fi
-          which google-chrome chromium chromium-browser || true
-
-      - name: Build Go server & stdio binaries
-        run: |
-          go build -o /tmp/weft-bin ./cmd/weft
-          go build -o /tmp/weft-stdio-bin ./cmd/weft-stdio
-
-      - name: Run full E2E & browser tests against Go server
-        timeout-minutes: 10
+      - name: Run the tests of the interface
         run: npm test
-        env:
-          WEFT_SERVER_BIN: /tmp/weft-bin
-          WEFT_STDIO_BIN: /tmp/weft-stdio-bin
 
-  docker-and-trivy:
-    name: Container Build, Runtime Smoke Test & Trivy Scan
-    runs-on: ubuntu-latest
+  shell:
+    name: Desktop window (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build production image
-        uses: docker/build-push-action@v7
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
-          context: .
-          load: true
-          tags: weft:ci
-          # A new value every run rebuilds the apt upgrade layer, so the image scan sees current Debian security fixes.
-          build-args: |
-            SECURITY_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          go-version: stable
+          cache: false
 
-      - name: Verify image size & container runtime (healthcheck + headless Chromium MCP)
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build the interface and the core
+        shell: bash
         run: |
-          docker image inspect weft:ci --format 'Image size: {{.Size}} bytes'
-          docker run -d --name weft-ci -p 127.0.0.1:3000:3000 weft:ci
-          trap 'docker rm -f weft-ci >/dev/null 2>&1 || true' EXIT
+          npm ci
+          npm run build
+          cd shell
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npx install-electron
+          npm run build:core
 
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/api/projects >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
-
-          curl -fsS http://127.0.0.1:3000/api/projects >/dev/null
-          node -e '
-            async function mcp(method, params, id) {
-              const r = await fetch("http://127.0.0.1:3000/mcp", {
-                method: "POST",
-                headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-                body: JSON.stringify({ jsonrpc: "2.0", id, method, params })
-              });
-              if (!r.ok) throw new Error("HTTP " + r.status);
-              const ct = r.headers.get("content-type") || "";
-              const body = ct.includes("text/event-stream")
-                ? JSON.parse((await r.text()).split(/\r?\n/).find(l => l.startsWith("data: ")).slice(6))
-                : await r.json();
-              if (body.error) throw new Error(body.error.message);
-              return body.result;
-            }
-            (async () => {
-              await mcp("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ci", version: "1.0.0" } }, 1);
-              const ab = JSON.parse((await mcp("tools/call", { name: "create_artboard", arguments: { name: "CI Check", width: 320, height: 200 } }, 2)).content[0].text);
-              await mcp("tools/call", { name: "write_html", arguments: { parentId: ab.id, html: "<h1 style=\"color:#4c7dff\">CI</h1>" } }, 3);
-              const shot = await mcp("tools/call", { name: "get_screenshot", arguments: { nodeIds: [ab.id], scale: 0.5 } }, 4);
-              const img = shot.content.find(c => c.type === "image");
-              if (!img || !img.data) throw new Error("Expected PNG screenshot from chrome-headless-shell");
-              console.log("Container MCP screenshot OK (" + img.mimeType + ")");
-            })().catch(e => { console.error(e); process.exit(1); });
-          '
-
-      - name: Trivy Docker filesystem, misconfig & secret scan
+      - name: Make a small disk that can be filled
+        if: runner.os == 'Linux'
         run: |
-          docker run --rm \
-            -v "${{ github.workspace }}:/src:ro" \
-            -v trivy-cache:/root/.cache/ \
-            docker.io/aquasec/trivy:latest fs \
-            --scanners vuln,misconfig,secret \
-            --exit-code 1 \
-            --severity HIGH,CRITICAL \
-            --skip-dirs /src/node_modules \
-            --skip-dirs /src/data \
-            /src
+          mkdir "$RUNNER_TEMP/small"
+          sudo mount -t tmpfs -o size=24m,mode=1777 tmpfs "$RUNNER_TEMP/small"
+          echo "WEFT_SMALL_DISK=$RUNNER_TEMP/small" >> "$GITHUB_ENV"
 
-      - name: Trivy Docker Dockerfile strict misconfiguration check
-        run: |
-          docker run --rm \
-            -v "${{ github.workspace }}:/src:ro" \
-            -v trivy-cache:/root/.cache/ \
-            docker.io/aquasec/trivy:latest config \
-            --exit-code 1 \
-            --severity LOW,MEDIUM,HIGH,CRITICAL \
-            /src/Dockerfile
+      - name: Test the Go parts
+        run: go test ./cmd/... ./internal/...
 
-      - name: Trivy Docker image vulnerability scan
+      - name: Test the window (Linux, with the system sandbox on)
+        if: runner.os == 'Linux'
+        working-directory: shell
         run: |
-          docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v trivy-cache:/root/.cache/ \
-            docker.io/aquasec/trivy:latest image \
-            --scanners vuln \
-            --exit-code 1 \
-            --severity HIGH,CRITICAL \
-            --ignore-unfixed \
-            weft:ci
+          sudo chown root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          xvfb-run -a npm test
+
+      - name: Test the window
+        if: runner.os != 'Linux'
+        working-directory: shell
+        run: npm test
+
+  installer:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Make the installer
+        run: |
+          npm ci
+          npm run build
+          cd shell
+          npm ci
+          npm audit --audit-level=high
+          npm run dist
+
+      - name: Install it and open a project (Linux)
+        if: runner.os == 'Linux'
+        working-directory: shell
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/*.deb
+          xvfb-run -a node test/packaged.mjs /usr/bin/weft
+
+      - name: Open a project (macOS)
+        if: runner.os == 'macOS'
+        working-directory: shell
+        run: |
+          codesign --verify --deep --strict dist/mac-arm64/weft.app
+          node test/packaged.mjs dist/mac-arm64/weft.app/Contents/MacOS/weft
+          file dist/mac/weft.app/Contents/Resources/weft-core | grep x86_64
+
+      - name: Install it and open a project (Windows)
+        if: runner.os == 'Windows'
+        working-directory: shell
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath (Get-Item dist/*.exe).FullName -ArgumentList "/S"
+          node test/packaged.mjs "$env:LOCALAPPDATA/Programs/weft/weft.exe"
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: weft-${{ runner.os }}
+          path: |
+            shell/dist/*.dmg
+            shell/dist/*.exe
+            shell/dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  scan:
+    name: Security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # The finished program too: what is inside it, not only what the lock files say.
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Make the program
+        run: |
+          npm ci
+          npm run build
+          cd shell
+          npm ci
+          npm run dist
+
+      - name: Scan the repository for known holes, unsafe settings and secrets
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src:ro" -v trivy-cache:/root/.cache/ docker.io/aquasec/trivy:latest fs \
+            --scanners vuln,misconfig,secret --include-dev-deps --exit-code 1 --severity HIGH,CRITICAL \
+            --skip-dirs '**/node_modules' --skip-dirs /src/shell/dist --skip-dirs /src/test/fixtures /src
+
+      - name: Scan the finished program
+        run: |
+          docker run --rm -v "${{ github.workspace }}/shell/dist/linux-unpacked:/app:ro" -v trivy-cache:/root/.cache/ docker.io/aquasec/trivy:latest rootfs \
+            --scanners vuln,secret --exit-code 1 --severity HIGH,CRITICAL /app

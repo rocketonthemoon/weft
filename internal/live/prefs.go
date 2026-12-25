@@ -1,0 +1,158 @@
+package live
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/rocketonthemoon/weft/internal/disk"
+	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
+)
+
+// layout is how wide and high the person made the panes, in pixels. 0 is weft's own size.
+type layout struct {
+	Left      int  `json:"left"`
+	Right     int  `json:"right"`
+	Bottom    int  `json:"bottom"`
+	Editor    int  `json:"editor"`
+	LeftShut  bool `json:"leftShut"`
+	RightShut bool `json:"rightShut"`
+	// RightSet says that the person chose. Until then it depends on how wide the window is.
+	RightSet bool `json:"rightSet"`
+}
+
+func (l layout) sane() bool {
+	for _, n := range []int{l.Left, l.Right, l.Bottom, l.Editor} {
+		if n < 0 || n > 10000 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) prefRoutes() {
+	// How much room is left where weft and the project are. Not in the state: a network folder can take long to answer.
+	s.handle("GET /live/room", func(*http.Request) (any, error) {
+		dirs, gone := []string{s.cfg.State}, ""
+		s.mu.Lock()
+		ss := s.session
+		s.mu.Unlock()
+		if ss != nil {
+			dirs = append(dirs, ss.project.Folder)
+			if err := ss.book.Here(); errors.Is(err, history.ErrOtherFolder) {
+				gone = "other"
+			} else if err != nil {
+				gone = "gone"
+			}
+		}
+		n, ok := disk.Least(dirs...)
+		return map[string]any{"gone": gone, "free": disk.Words(n), "low": ok && n < disk.Low, "none": ok && n < disk.None}, nil
+	})
+	s.handle("GET /live/layout", func(r *http.Request) (any, error) {
+		text, _, err := s.cfg.Store.Setting(r.Context(), "layout")
+		var l layout
+		if json.Unmarshal([]byte(text), &l) != nil || !l.sane() {
+			l = layout{}
+		}
+		return l, err
+	})
+	s.handle("POST /live/layout", func(r *http.Request) (any, error) {
+		var l layout
+		if err := readJSON(r, &l); err != nil {
+			return nil, err
+		}
+		if !l.sane() {
+			return nil, httpError{http.StatusBadRequest, "A pane can't have that size."}
+		}
+		text, err := json.Marshal(l)
+		if err != nil {
+			return nil, err
+		}
+		return l, s.cfg.Store.SetSetting(r.Context(), "layout", string(text))
+	})
+	s.handle("GET /live/settings", func(r *http.Request) (any, error) { return s.settings(r.Context()) })
+	s.handle("POST /live/settings", func(r *http.Request) (any, error) {
+		var in struct {
+			Text string `json:"text"`
+			Was  string `json:"was"` // the rev it was made from
+		}
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		if len(in.Text) > mostSettings {
+			return nil, httpError{http.StatusRequestEntityTooLarge, "That is too long for the settings."}
+		}
+		root, err := os.OpenRoot(s.cfg.State)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		if err := safe.Write(root, settingsFile, strings.NewReader(in.Text), in.Was, 0o600); err != nil {
+			if errors.Is(err, safe.ErrChanged) {
+				return nil, httpError{http.StatusConflict, "settings.json was changed by another program meanwhile. Nothing was overwritten."}
+			}
+			return nil, err
+		}
+		return s.settings(r.Context())
+	})
+}
+
+const (
+	settingsFile = "settings.json"
+	mostSettings = 1 << 20
+)
+
+// ownSettings is the file as the person wrote it. What stands in it is read by the interface: it is about how weft looks
+// and behaves. What agents may do is not in it, because an agent that can write files could change it there.
+type ownSettings struct {
+	Text string `json:"text"`
+	Path string `json:"path"`
+	Rev  string `json:"rev"` // "" while there is no file
+}
+
+func (s *Server) settings(ctx context.Context) (ownSettings, error) {
+	v := ownSettings{Path: filepath.Join(s.cfg.State, settingsFile)}
+	root, err := os.OpenRoot(s.cfg.State)
+	if err != nil {
+		return v, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := safe.Open(root, settingsFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		v.Text = "// Your settings for weft. Change them here or in the Settings tab: both are the same.\n{\n"
+		// Earlier versions kept two choices in the database. Who said no meant it.
+		for _, old := range [][2]string{{"tell", "notifications.enabled"}, {"look", "updates.checkAtStart"}} {
+			if was, _, err := s.cfg.Store.Setting(ctx, old[0]); err != nil {
+				return v, err
+			} else if was == "no" {
+				v.Text += "  \"" + old[1] + "\": false,\n"
+			}
+		}
+		v.Text += "}\n"
+		return v, nil
+	}
+	if err != nil {
+		return v, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, mostSettings+1))
+	if err != nil {
+		return v, err
+	}
+	if len(b) > mostSettings || !utf8.Valid(b) {
+		return v, httpError{http.StatusUnprocessableEntity, "weft can't read settings.json: it is too long or not a text. Its own settings count until then."}
+	}
+	sum := sha256.Sum256(b)
+	v.Text, v.Rev = string(b), hex.EncodeToString(sum[:])
+	return v, nil
+}

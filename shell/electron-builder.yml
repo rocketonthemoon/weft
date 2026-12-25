@@ -1,0 +1,42 @@
+# The installers: .dmg for macOS, a setup program for Windows, .deb for Linux.
+# Signing takes the keys from the environment (see README.md). Without keys the installers are made too, unsigned.
+appId: app.weft.desktop
+productName: weft
+copyright: Apache-2.0
+directories: { output: dist, buildResources: build }
+files: [src/**, package.json]
+extraResources:
+  - { from: "bin/${arch}", to: . }
+  - { from: ../public, to: ui }
+  - { from: ../LICENSE, to: LICENSE-weft }
+electronLanguages: [en, en-US]
+npmRebuild: false
+publish: null
+artifactName: "weft_${version}_${os}_${arch}.${ext}"
+# The packaged program can't be used to run other code with weft's name and permissions.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+  grantFileProtocolExtraPrivileges: false
+  resetAdHocDarwinSignature: true
+mac:
+  category: public.app-category.developer-tools
+  target: [dmg]
+win:
+  target: [nsis]
+nsis:
+  oneClick: true
+  perMachine: false
+linux:
+  executableName: weft
+  target: [deb]
+  category: Development
+  synopsis: Design on your running app
+  maintainer: weft <noreply@weft.invalid>
+  syncDesktopName: true
+deb:
+  packageName: weft

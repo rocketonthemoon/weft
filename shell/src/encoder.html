@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>weft</title>
+<script>
+  // Makes a film from pictures. It never sees the app, only the pictures.
+  let encoder, problem;
+  const chunks = [];
+  const text = (b) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.readAsDataURL(new Blob([b])); });
+  let size;
+  async function start(width, height, fps) {
+    size = { width, height };
+    for (const [codec, id] of [["vp09.00.51.08", "V_VP9"], ["vp8", "V_VP8"]]) {
+      const config = { codec, width, height, framerate: fps, bitrate: Math.max(1e6, Math.round(width * height * fps * 0.12)), latencyMode: "quality" };
+      if (!(await VideoEncoder.isConfigSupported(config).catch(() => ({}))).supported) continue;
+      encoder = new VideoEncoder({ output: (c) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ key: c.type === "key", at: c.timestamp, data: text(b) }); }, error: (e) => { problem = e; } });
+      encoder.configure(config);
+      return id;
+    }
+    return "";
+  }
+  async function add(jpeg, timestamp, keyFrame) {
+    if (problem) throw problem;
+    const picture = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${jpeg}`)).blob());
+    const frame = new VideoFrame(picture, { timestamp, visibleRect: { x: 0, y: 0, ...size } });
+    encoder.encode(frame, { keyFrame });
+    frame.close();
+    picture.close();
+    while (encoder.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 5));
+  }
+  async function finish() {
+    await encoder.flush();
+    if (problem) throw problem;
+    return Promise.all(chunks.map(async (c) => ({ ...c, data: await c.data })));
+  }
+</script>

@@ -1,0 +1,348 @@
+// What agents do on the pages of the canvas. The core sends an errand, this does it on the page that the person sees and
+// answers. A page belongs to one agent at a time, and to the person as soon as they click or type in it.
+import type { WeftShell } from "./api.ts";
+import type { Artboard, Canvas } from "./canvas.ts";
+import { pagePath } from "./canvas.ts";
+
+export interface Errand { what: string; thread: string; by: string; in: Input }
+interface Step { do: string; element?: string; text?: string }
+interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[] }
+export type { Input, Seen };
+interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
+/** An agent on a page. */
+export interface Use { thread: string; by: string; taken: boolean }
+
+/** Something that the agent is told in words. */
+export class No extends Error {}
+/** The person uses the page. done: something was done on it already. */
+class Taken extends Error {
+  frame: string;
+  done: string;
+  constructor(frame: string, done = "") {
+    super();
+    this.frame = frame;
+    this.done = done;
+  }
+}
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+interface Weft {
+  canvas(): Canvas;
+  front(): string; // the page that the person used last
+  open(address: string): Artboard;
+  picture(name: string): Promise<string | null>;
+  show(a: Artboard): void; // unless the person is busy
+  /** All that is not on a page: panes, comments, export. left: nobody waits for it any more. */
+  other(m: Errand, spot: (element: string) => Promise<{ frame: string; x: number; y: number }>, left: () => boolean): Promise<Seen>;
+}
+
+export class Hands {
+  pages = $state<Record<string, Use>>({}); // by frame
+  #weft: Weft;
+  #shell: WeftShell | undefined;
+  #last = new Map<string, { frame: string; artboard: number }>(); // of each thread
+  #left = new Set<string>(); // errands that nobody waits for any more
+  #turn: Promise<unknown> = Promise.resolve();
+  #wrote: HTMLElement | null = null; // what had the focus last in weft itself
+  #home: HTMLElement | null = null; // where the person was writing
+
+  constructor(shell: WeftShell | undefined, weft: Weft) {
+    this.#shell = shell;
+    this.#weft = weft;
+    addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
+  }
+
+  leave(id: string) { this.#left.add(id); }
+
+  /** Does an errand and gives the answer for the core. */
+  async run(id: string, m: Errand): Promise<{ is?: Seen; no?: string }> {
+    try {
+      const now = () => {
+        if (this.#left.has(id)) throw new No("The person stopped this.");
+      };
+      if (!this.#shell) throw new No("There are no pages here.");
+      if (/^(show|canvas|comments|comment|design|export|unsaved)$/.test(m.what)) {
+        return { is: await this.#weft.other(m, async (element) => {
+          const frame = this.#find(m);
+          const { x, y } = await this.#ask<{ x: number; y: number }>(frame, "point", element, "mark");
+          return { frame, x, y };
+        }, () => this.#left.has(id)) };
+      }
+      if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
+      // Uses of pages wait for each other; looking does not have to.
+      if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
+      for (;;) {
+        const before = this.#turn;
+        const mine = before.catch(() => {}).then(() => (now(), this.#do(m, now)));
+        this.#turn = mine;
+        try {
+          return { is: await mine };
+        } catch (e) {
+          if (!(e instanceof Taken)) throw e;
+          // The agent really waits, and others can go on in the meantime.
+          while (this.pages[e.frame]?.taken) {
+            now();
+            await sleep(150);
+          }
+          now();
+          if (e.done) throw new No(e.done);
+        }
+      }
+    } catch (e) {
+      return { no: e instanceof No ? e.message : `weft could not do that: ${e instanceof Error ? e.message : e}` };
+    } finally {
+      this.#left.delete(id);
+    }
+  }
+
+  /** The person clicked or typed in a page. */
+  press(frame: string) {
+    if (this.pages[frame]) this.pages[frame].taken = true;
+  }
+  goOn(frame: string) {
+    if (this.pages[frame]) this.pages[frame].taken = false;
+  }
+  /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
+  took(key: string) {
+    const el = this.#wrote;
+    if (!el?.isConnected) return void (document.activeElement as HTMLElement | null)?.blur();
+    el.focus({ preventScroll: true });
+    if ([...key].length === 1) document.execCommand("insertText", false, key);
+    else if (key === "Backspace") document.execCommand("delete");
+  }
+  /** The person's next key goes back to where they were writing. */
+  async back() {
+    const el = this.#home; // it stays: the next step can start before this is through
+    if (el?.isConnected) el.focus({ preventScroll: true });
+    else (document.activeElement as HTMLElement | null)?.blur();
+    await this.#shell?.hands("returned", el?.isConnected && el instanceof HTMLIFrameElement ? el.name : "");
+  }
+  /** Keeps the pages of the threads that work now. */
+  only(working: Set<string>) {
+    const gone = Object.keys(this.pages).filter((f) => !working.has(this.pages[f].thread) || !this.#weft.canvas().frames.some((x) => x.name === f));
+    for (const f of gone) delete this.pages[f];
+    if (gone.length && !Object.keys(this.pages).length) this.#shell?.hands("rest", "");
+  }
+
+  #address(page: string) {
+    const c = this.#weft.canvas();
+    const u = URL.parse(page.startsWith("/") || /^https?:/.test(page) ? page : `/${page}`, c.origin);
+    if (u?.origin !== c.origin) throw new No("That is not a page of the app that runs in weft.");
+    return u;
+  }
+
+  /** The frame that an agent means. */
+  #find(m: Errand) {
+    const c = this.#weft.canvas();
+    let f;
+    if (m.in.page) {
+      const path = pagePath(this.#address(m.in.page).href, c.routes);
+      const a = c.artboards.find((x) => x.path === path);
+      f = c.frames.find((x) => x.artboard === a?.id) ?? c.frames.find((x) => x.path === path);
+      if (!f) throw new No(`${path} is not on the canvas. Open it with page_open. On the canvas: ${c.artboards.map((x) => x.path).join(", ")}`);
+    } else {
+      const last = this.#last.get(m.thread);
+      f = c.frames.find((x) => x.name === last?.frame) ?? c.frames.find((x) => x.artboard === last?.artboard) ?? c.frames.find((x) => x.name === this.#weft.front());
+      if (!f) throw new No("No page is on the canvas. Open one with page_open.");
+    }
+    this.#last.set(m.thread, { frame: f.name, artboard: f.artboard });
+    return f.name;
+  }
+  #frame = (name: string) => this.#weft.canvas().frames.find((f) => f.name === name);
+  #shows(name: string) {
+    const f = this.#frame(name);
+    const u = f && URL.parse(f.address);
+    return u ? u.pathname + u.search : "";
+  }
+
+  async #ask<T extends object>(name: string, what: string, ...args: unknown[]): Promise<T> {
+    const r = (await this.#shell!.ask(name, what, ...args)) as (T & { no?: string }) | null;
+    if (!r) throw new No("That page does not answer. It may be loading: try page_wait, or load it again with page_open.");
+    if (r.no) throw new No(r.no);
+    return r;
+  }
+
+  /** The agent takes a page, unless somebody else has it. */
+  #take(name: string, m: Errand) {
+    const has = this.pages[name];
+    if (has && has.thread !== m.thread) throw new No(`${has.by} uses this page now. Wait, or work on another page.`);
+    if (has?.taken) throw new Taken(name);
+    if (!has) this.pages[name] = { thread: m.thread, by: m.by, taken: false };
+    const a = this.#weft.canvas().artboards.find((x) => x.id === this.#frame(name)?.artboard);
+    if (a) this.#weft.show(a);
+    return this.pages[name];
+  }
+
+  /** Waits until a page is there and does not change any more. A page that always changes is not waited for long. */
+  async #settle(name: string, now: () => void, most: number, quiet = 200) {
+    const start = Date.now();
+    let title = "";
+    for (let there = 0; Date.now() - start < most; ) {
+      now();
+      const c = (await this.#shell!.ask(name, "calm")) as { loaded: boolean; whole: boolean; since: number; title: string } | null;
+      if (!this.#frame(name)) throw new No("The page is not on the canvas any more.");
+      if (c?.loaded) {
+        there ||= Date.now();
+        title = c.title;
+        if (c.whole && c.since > quiet && (quiet === 200 || Date.now() - start > quiet) || Date.now() - there > 2000) return title;
+      }
+      await sleep(60);
+    }
+    if (title) return title;
+    throw new No("The page did not load in time. page_log and app_output can say why.");
+  }
+
+  async #act(name: string, m: { kind: "click" | "text" | "keys"; x?: number; y?: number; count?: number; text?: string; element?: string; add?: boolean }) {
+    // Keys go where the focus is, so the page borrows it. Whoever writes somewhere else gets it back with their next key.
+    const el = document.activeElement as HTMLElement | null;
+    const borrow = (el as HTMLIFrameElement | null)?.name !== name;
+    if (borrow) this.#home = el && el !== document.body ? el : null;
+    const r = (await this.#shell!.hands("act", name, { ...m, borrow })) as { no?: string; wanted?: string; inside?: boolean } | null;
+    if (!r || r.no) throw new No(r?.no ?? "That page does not answer.");
+    return r.wanted ? `It wanted to open ${r.wanted} in another window; weft opens none for an agent.${r.inside ? " Open it with page_open." : ""}` : "";
+  }
+
+  async #step(name: string, s: Step, use: Use) {
+    if (s.do === "scroll") return ((await this.#ask<{ note?: string }>(name, "scroll", s.element ?? "", s.text ?? "")).note ?? "");
+    if (s.do === "choose") return (await this.#ask<{ is: string }>(name, "pick", s.element, s.text)).is;
+    if (s.do === "keys") return this.#act(name, { kind: "keys", text: s.text });
+    // A page that moves, as while something slides in, is clicked when it holds still.
+    let p = await this.#ask<{ x: number; y: number; what: string }>(name, "point", s.element, s.do === "click" || s.do === "double" ? "click" : "type");
+    for (let i = 0; i < 20; i++) {
+      await sleep(40);
+      const q = await this.#ask<typeof p>(name, "point", s.element, "again");
+      const still = Math.abs(q.x - p.x) < 1 && Math.abs(q.y - p.y) < 1;
+      p = q;
+      if (still) break;
+    }
+    if (use.taken) throw new Taken(name);
+    const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });
+    if (s.do === "click" || s.do === "double") return note;
+    await this.#act(name, { kind: "text", element: s.element, add: s.do === "add", text: s.text ?? "" });
+    return "";
+  }
+
+  async #do(m: Errand, now: () => void): Promise<Seen> {
+    const i = m.in;
+    if (m.what === "open") return this.#open(m, now);
+    const name = this.#find(m);
+    const page = this.#shows(name);
+    if (m.what === "about") {
+      const names = [];
+      for (const s of i.steps ?? []) names.push(s.element ? (await this.#ask<{ is: string }>(name, "name", s.element)).is : "");
+      return { page, names };
+    }
+    if (m.what === "read") {
+      const r = await this.#ask<{ says: string; next: number; all: number; title: string }>(name, "read", i.within ?? "", i.from ?? 0);
+      const more = r.next ? ` This is a part of ${r.all} lines; go on with from ${r.next}.` : "";
+      return { page, text: `The page ${page} of the app.${more}`, says: `Title: ${r.title}\n${r.says}` };
+    }
+    if (m.what === "log") {
+      const all = ((await this.#shell!.hands("log", name)) as string[] | null) ?? [];
+      const lines: string[] = []; // the last ones, as many as fit
+      let size = 0;
+      for (const l of all.toReversed()) if ((size += l.length) < 12000) lines.unshift(l); else break;
+      return lines.length ? { page, text: lines.length < all.length ? `The last ${lines.length} of ${all.length} messages.` : "", says: lines.join("\n") } : { page, text: `${page} logged nothing.` };
+    }
+    if (m.what === "wait") return this.#wait(m, name, now);
+    if (m.what === "picture") {
+      const png = await this.#weft.picture(name);
+      if (!png) throw new No("No picture could be taken. weft's window may be hidden or minimized; page_read works all the same.");
+      return { page, png, text: `${page} as it is now.` };
+    }
+    const use = this.#take(name, m);
+    const wrong = await this.#wrongs(name);
+    if (m.what === "run") {
+      const r = (await this.#shell!.hands("run", name, { code: i.code })) as { is?: string; no?: string } | null;
+      const says = r?.is ?? r?.no ?? "The page went away in the middle.";
+      return { page, text: r?.no ? "It ended with an error." : "It ran.", says: says.length > 16000 ? `${says.slice(0, 16000)}… (${says.length} characters in all)` : says };
+    }
+    // Several steps: what was done is said, also when one of them does not work.
+    const steps = i.steps ?? [];
+    const notes: string[] = [];
+    await this.#shell!.ask(name, "before");
+    let title = "";
+    for (const [n, s] of steps.entries()) {
+      try {
+        now();
+        if (use.taken) throw new Taken(name);
+        const note = await this.#step(name, s, use);
+        if (note) notes.push(steps.length > 1 ? `Step ${n + 1}: ${note}` : note);
+        // After the last one a little longer: what a server answers often comes later than what a click changes at once.
+        title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
+      } catch (e) {
+        if (e instanceof Taken) throw new Taken(name, n ? `Steps 1 to ${n} are done. Then the person used this page, and gave it back now. Read it again before you go on.` : "");
+        if (!(e instanceof No)) throw e;
+        const done = n ? `Steps 1 to ${n} are done; ` : "";
+        throw new No(`${done}step ${n + 1} (${s.do}) did not work: ${e.message}${n && n < steps.length - 1 ? " The steps after it were not done." : ""}`);
+      }
+    }
+    const after = this.#shows(name);
+    return { page: after, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : "", await this.#changes(name), await this.#wrongs(name, wrong)].filter(Boolean).join("\n") };
+  }
+
+  /** What an action changed on the page. So nobody has to read the page again only to see that. */
+  async #changes(name: string) {
+    const r = (await this.#shell!.ask(name, "after")) as { fresh: string[]; gone: string[] } | null;
+    if (!r) return this.#start(name);
+    const part = (what: string, list: string[], most: number) => {
+      const out: string[] = [];
+      let size = 0;
+      for (const l of list) if ((size += l.length) < most) out.push(`  ${l}`); else break;
+      if (out.length < list.length) out.push(`  and ${list.length - out.length} more lines; page_read gives all`);
+      return out.length ? `${what}:\n${out.join("\n")}` : "";
+    };
+    const now = new Set(r.fresh.map((l) => /^\[\w+\]/.exec(l)?.[0])); // what is only another way now is not gone
+    r.gone = r.gone.filter((l) => !now.has(/^\[\w+\]/.exec(l)?.[0] ?? "-"));
+    return [part("New or changed on the page", r.fresh, 4000), part("Not there any more", r.gone, 1000)].filter(Boolean).join("\n") || "Nothing that can be read changed on the page.";
+  }
+  /** The first part of a page. */
+  async #start(name: string) {
+    const r = (await this.#shell!.ask(name, "read", "", 0, 6000)) as { says?: string; next?: number; all?: number } | null;
+    return r?.says ? `${r.says}${r.next ? `\n(${r.all} lines in all; page_read goes on with from ${r.next})` : ""}` : "";
+  }
+  /** The errors in the log of a page; with those from before: only the new ones. */
+  async #wrongs(name: string): Promise<string[]>;
+  async #wrongs(name: string, before: string[]): Promise<string>;
+  async #wrongs(name: string, before?: string[]) {
+    const all = (((await this.#shell!.hands("log", name)) as string[] | null) ?? []).filter((l) => /^(error|failed request):/.test(l));
+    if (!before) return all;
+    const fresh = all.filter((l) => !before.includes(l));
+    return fresh.length ? `New errors in the log:\n${fresh.slice(-5).map((l) => `  ${l.slice(0, 300)}`).join("\n")}` : "";
+  }
+
+  async #open(m: Errand, now: () => void): Promise<Seen> {
+    const u = this.#address(m.in.page ?? "/");
+    const c = this.#weft.canvas();
+    const path = pagePath(u.href, c.routes);
+    const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === path)?.id);
+    if (there) this.#take(there.name, m);
+    const a = this.#weft.open(u.href);
+    const f = this.#weft.canvas().frames.find((x) => x.artboard === a.id);
+    if (!f) throw new No("The page could not be put on the canvas.");
+    const wrong = there?.name === f.name ? await this.#wrongs(f.name) : [];
+    this.#last.set(m.thread, { frame: f.name, artboard: a.id });
+    if (there && there.name !== f.name) delete this.pages[there.name];
+    this.#take(f.name, m);
+    const title = await this.#settle(f.name, now, 30_000);
+    const page = this.#shows(f.name);
+    return { page, text: `${page} is open.${page !== u.pathname + u.search ? ` The app went there from ${u.pathname}.` : ""}`, says: [`Title: ${title}`, await this.#start(f.name), await this.#wrongs(f.name, wrong)].filter(Boolean).join("\n") };
+  }
+
+  async #wait(m: Errand, name: string, now: () => void): Promise<Seen> {
+    const { text, gone, seconds } = m.in;
+    const until = Date.now() + Math.min(120, Math.max(1, seconds || 10)) * 1000;
+    if (!text) {
+      await this.#settle(name, now, until - Date.now());
+      return { page: this.#shows(name), text: `${this.#shows(name)} has loaded.` };
+    }
+    for (;;) {
+      now();
+      const r = (await this.#shell!.ask(name, "has", text)) as { is: boolean } | null;
+      if (r && r.is !== !!gone) return { page: this.#shows(name), text: gone ? "The text is gone." : "The page shows the text." };
+      if (Date.now() > until) throw new No(gone ? "The page still shows that text." : "The page does not show that text. Read the page to see what it shows.");
+      if (!this.#frame(name)) throw new No("The page is not on the canvas any more.");
+      await sleep(150);
+    }
+  }
+}

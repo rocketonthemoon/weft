@@ -1,0 +1,178 @@
+// What weft knows about agents and their threads, kept up to date by the core.
+import { call } from "./api.ts";
+import { newest } from "./newest.ts";
+
+import type { Agent, Offer, Request, Entry, Review, Thread } from "./agentTypes.ts";
+export type * from "./agentTypes.ts";
+
+interface AgentList { agents: Agent[]; default: string }
+
+export interface HandGroup { id: string; name: string; about: string; on: boolean }
+
+export const offers = () => call<Offer[]>("GET", "/live/agents/registry");
+export const tryAgent = (id: string) => call<{ name: string }>("POST", "/live/agents/try", { id });
+
+export class Agents {
+  list = $state.raw<Agent[]>([]);
+  first = $state("");
+  threads = $state.raw<Thread[]>([]);
+  open = $state("");
+  entries = $state.raw<Entry[]>([]);
+  /** What the agent just did in the open thread. Entries that are only read again are not news. */
+  news = $state.raw<{ thread: string; entry: Entry } | null>(null);
+  #project = 0;
+  #coming = $state(""); // the agent of a thread that is being made
+  #started: Promise<Thread> | null = null;
+
+  readonly thread = $derived(this.threads.find((t) => t.id === this.open));
+  readonly agent = $derived(this.list.find((a) => a.id === (this.thread?.agent ?? (this.#coming || this.first))));
+  /** What the open thread asks now. */
+  readonly question = $derived(this.entries.find((e) => e.tool?.choices?.length));
+  /** The threads that stand still until the person answers. */
+  readonly calls = $derived(this.threads.filter((t) => t.status === "asking" || (t.status === "signin" && !t.signing)));
+  readonly busy = $derived(this.thread ? ["working", "asking"].includes(this.thread.status) : false);
+
+  #take = (l: AgentList) => {
+    this.list = l.agents;
+    this.first = l.default;
+  };
+  load = async () => this.#take(await call<AgentList>("GET", "/live/agents"));
+  save = async (agent: Agent, values: Record<string, string>) => this.#take(await call("POST", "/live/agents/save", { agent, values }));
+  install = async (source: string, id = "") => this.#take(await call("POST", "/live/agents/install", { source, id }));
+  remove = async (id: string) => this.#take(await call("POST", "/live/agents/remove", { id }));
+  setFirst = async (id: string) => this.#take(await call("POST", "/live/agents/default", { id }));
+
+  ask<T>(method: string, path: string, body?: object): Promise<T> {
+    return call<T>(method, `${path}${path.includes("?") ? "&" : "?"}project=${this.#project}`, body);
+  }
+
+  nameOf = (thread: Thread) => this.list.find((a) => a.id === thread.agent)?.name ?? "An agent";
+
+  /** Another thread is shown. carry: what the person typed goes along. */
+  opens: (from: string, to: string, carry: boolean) => void = () => {};
+
+  /** Another project is open, or the core answers again after a break. */
+  async show(project: number) {
+    if (project !== this.#project) {
+      this.#project = project;
+      this.threads = [];
+      this.entries = [];
+      this.open = "";
+    }
+    if (!project) return;
+    const list = await this.ask<Thread[]>("GET", "/live/threads");
+    if (project !== this.#project) return;
+    this.threads = newest(this.threads, list);
+    if (this.open) await this.read(this.open);
+  }
+
+  async read(id: string, carry = false) {
+    if (id !== this.open) {
+      this.entries = [];
+      this.opens(this.open, id, carry);
+    }
+    this.open = id;
+    if (!id) return;
+    const r = await this.ask<{ thread: Thread; entries: Entry[] }>("GET", `/live/thread?id=${id}`);
+    if (this.open !== id) return;
+    this.#head(r.thread);
+    this.#merge(r.entries);
+  }
+
+  /** Takes what the core tells. */
+  told(type: "threads" | "thread" | "entries", value: unknown) {
+    if (type === "threads") {
+      this.threads = newest(this.threads, value as Thread[]);
+      if (this.open && !this.thread) this.read("", true);
+    } else if (type === "thread") this.#head(value as Thread);
+    else {
+      const v = value as { thread: string; entries: Entry[] };
+      if (v.thread !== this.open) return;
+      this.#merge(v.entries);
+      const entry = v.entries.findLast((e) => e.tool && (e.tool.diffs?.length || e.tool.files?.length));
+      if (entry) this.news = { thread: v.thread, entry };
+    }
+  }
+
+  #head(head: Thread) {
+    const [t] = newest(this.threads, [head]);
+    const known = this.threads.some((x) => x.id === t.id);
+    this.threads = known ? this.threads.map((x) => (x.id === t.id ? t : x)) : [t, ...this.threads];
+  }
+
+  #merge(list: Entry[]) {
+    const all = new Map(this.entries.map((e) => [e.id, e]));
+    for (const e of list) if (e.v >= (all.get(e.id)?.v ?? -1)) all.set(e.id, e);
+    this.entries = [...all.values()].sort((a, b) => a.id - b.id);
+  }
+
+  /** alone: what the person typed stays with the thread that is open now. */
+  async start(agent: string, alone = false) {
+    // The old thread is left at once, so that nothing typed from now on goes there.
+    const before = this.open;
+    const carry = !alone || !before;
+    if (before) this.opens(before, "", carry);
+    this.open = "";
+    this.entries = [];
+    this.#coming = agent;
+    const coming = this.ask<Thread>("POST", "/live/threads/new", { agent });
+    this.#started = coming;
+    try {
+      const t = await coming;
+      this.#head(t);
+      if (!this.open) {
+        this.opens("", t.id, true);
+        this.open = t.id;
+      }
+      return t.id;
+    } catch (e) {
+      if (!this.open) this.read(before, true).catch(() => {});
+      throw e;
+    } finally {
+      this.#coming = "";
+      this.#started = null;
+    }
+  }
+
+  /** Sends to the open thread, or starts one with the agent that the person chose for new threads. */
+  async send(r: Request, fresh = false) {
+    const coming = fresh ? null : this.#started;
+    const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
+    await this.ask("POST", "/live/threads/ask", { thread: id, ...r });
+    this.sent(id, r);
+  }
+  sent: (thread: string, r: Request) => void = () => {};
+  /** Called when the person took changes of an agent back. */
+  restored = () => {};
+  async act(what: string, body: object = {}) {
+    const r = await this.ask<{ left?: string[] }>("POST", `/live/threads/${what}`, { thread: this.open, ...body });
+    if (what === "reject" || what === "undo") this.restored();
+    return r;
+  }
+  /** Stops a thread that is not the open one, too. */
+  stop = (thread: string) => this.ask("POST", "/live/threads/stop", { thread });
+  /** Takes back all changes that wait for review. again() brings them back, as long as nothing else happened. */
+  async rejectAll() {
+    const thread = this.open;
+    const all = this.thread?.files.length ?? 0;
+    const left = (await this.act("reject", { path: "" })).left ?? [];
+    return { n: all - left.length, left, again: async () => { await this.ask("POST", "/live/threads/unreject", { thread }); this.restored(); } };
+  }
+  review = () => this.ask<Review[]>("GET", `/live/review?id=${this.open}`);
+  async hunk(path: string, rev: string, at: number, keep: boolean) {
+    const r = await this.ask<Review[]>("POST", "/live/threads/hunk", { thread: this.open, path, rev, at, keep });
+    if (!keep) this.restored();
+    return r;
+  }
+  files = (q: string) => this.ask<string[]>("GET", `/live/files?q=${encodeURIComponent(q)}`);
+  output = (id: string) => this.ask<{ text: string }>("GET", `/live/output?id=${id}`);
+  /** What agents can do in weft, in this project. */
+  hands = () => this.ask<HandGroup[]>("GET", "/live/hands");
+  setHands = (id: string, on: boolean) => this.ask<HandGroup[]>("POST", "/live/hands", { id, on });
+  allowed = () => this.ask<string[]>("GET", "/live/allowed");
+  disallow = (rule: string) => this.ask("POST", "/live/disallow", { rule });
+}
+
+/** The person's own key for the web search. weft only says whether there is one. */
+export const webKey = () => call<{ key: boolean }>("GET", "/live/web");
+export const setWebKey = (key: string) => call<{ key: boolean }>("POST", "/live/web", { key });

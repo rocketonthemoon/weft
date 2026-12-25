@@ -1,0 +1,75 @@
+<div class="lay p3-lay" data-live="{{ p3live }}" data-drag="{{ p3drag }}" data-edit="{{ eOn }}" onPointerDown="{{ down }}" onPointerMove="{{ move }}" onPointerUp="{{ up }}">
+<div class="pg p3-pg p3-home" data-at="{{ on_home }}" style="{{ p_home }}">
+<div class="lb p3-lb"><span class="p3-tab" title="/" onClick="{{ see_home }}">[[browser]]<span class="p3-path">/</span></span><span class="p3-to" aria-hidden="true">Opens /trips</span></div>
+<div class="fr">
+<button type="button" class="cv" aria-label="Open /" onClick="{{ see_home }}"></button>
+<div class="in">
+<div style="height:56px;display:flex;align-items:center;gap:22px;padding:0 32px;border-bottom:1px solid #dfe7e9;font-size:15px"><b style="font-size:18px;color:#12262b;flex:1">Harbor</b><span style="color:#0b655e;font-weight:600">Ferries</span><span style="color:#51646a;font-weight:400">Tickets</span><span style="color:#51646a;font-weight:400">Help</span></div>
+<div style="padding:44px 32px;display:flex;flex-direction:column;gap:28px">
+<div style="font-size:44px;line-height:1.08;font-weight:700;letter-spacing:-0.02em;color:#12262b">Island ferries,<br>booked in a minute.</div>
+<div style="display:flex;gap:12px;align-items:flex-end">
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">From</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff">Split</span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">To</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff">Hvar</span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">Day</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff">Fri 14 June</span></div></div>
+<div style="display:flex">
+<button type="button" onClick="{{ goTrips }}"  style="appearance:none;border:0;margin:0;font:inherit;color:inherit;background:none;cursor:pointer;display:flex;align-items:center;gap:6px;justify-content:center;height:44px;padding:0 20px;border-radius:10px;background:#0b655e;color:#fff;font-size:16px;font-weight:600;">Find ferries</button></div></div></div></div></div>
+<div class="pg p3-pg p3-trips" data-at="{{ on_trips }}" style="{{ p_trips }}">
+<div class="lb p3-lb"><span class="p3-tab" title="/trips" onClick="{{ see_trips }}">[[browser]]<span class="p3-path">/trips</span></span><span class="p3-to" aria-hidden="true">Opens /trips/[id]</span></div>
+<div class="fr">
+<button type="button" class="cv" aria-label="Open /trips" onClick="{{ see_trips }}"></button>
+<div class="in">
+<div style="height:56px;display:flex;align-items:center;gap:22px;padding:0 32px;border-bottom:1px solid #dfe7e9;font-size:15px"><b style="font-size:18px;color:#12262b;flex:1">Harbor</b><span style="color:#0b655e;font-weight:600">Ferries</span><span style="color:#51646a;font-weight:400">Tickets</span><span style="color:#51646a;font-weight:400">Help</span></div>
+<div style="position:absolute;left:32px;right:32px;top:82px">
+<div style="font-size:30px;font-weight:700;color:#12262b;line-height:1.2">Split to Hvar</div>
+<div style="font-size:16px;color:#51646a;margin-top:4px">Friday 14 June, 3 departures</div></div>
+<div style="position:absolute;left:32px;right:32px;top:176px;display:flex;flex-direction:column;gap:12px">
+<div class="rw r0">
+<button type="button" onClick="{{ goDetail }}" style="{{ row0 }}"><span style="font-size:20px;font-weight:600;color:#12262b">08:15 to 09:20</span>
+<sc-if value="{{ p7landed }}" hint-placeholder-val="{{ false }}"><span style="font-size:14px;font-weight:600;color:#0b655e;background:#dff0ee;border-radius:6px;padding:3px 8px">Platform 3</span></sc-if><span style="flex:1;text-align:left;font-size:15px;color:#51646a">Fast ferry</span><span style="font-size:18px;font-weight:600;color:#12262b">€18</span></button>
+<button type="button" class="tg" style="{{ tgS }}" onClick="{{ sel0 }}" aria-label="Edit TripRow 1">TripRow</button></div>
+<div class="rw r1">
+<button type="button" onClick="{{ goDetail }}" style="{{ row1 }}"><span style="font-size:20px;font-weight:600;color:#12262b">11:40 to 13:35</span>
+<sc-if value="{{ p7landed }}" hint-placeholder-val="{{ false }}"><span style="font-size:14px;font-weight:600;color:#0b655e;background:#dff0ee;border-radius:6px;padding:3px 8px">Platform 1</span></sc-if><span style="flex:1;text-align:left;font-size:15px;color:#51646a">Car ferry</span><span style="font-size:18px;font-weight:600;color:#12262b">€9</span></button>
+<button type="button" class="tg" style="{{ tgS }}" onClick="{{ sel1 }}" aria-label="Edit TripRow 2">TripRow</button></div>
+<div class="rw r2">
+<button type="button" onClick="{{ goDetail }}" style="{{ row2 }}"><span style="font-size:20px;font-weight:600;color:#12262b">17:05 to 18:10</span>
+<sc-if value="{{ p7landed }}" hint-placeholder-val="{{ false }}"><span style="font-size:14px;font-weight:600;color:#0b655e;background:#dff0ee;border-radius:6px;padding:3px 8px">Platform 2</span></sc-if><span style="flex:1;text-align:left;font-size:15px;color:#51646a">Fast ferry</span><span style="font-size:18px;font-weight:600;color:#12262b">€18</span></button>
+<button type="button" class="tg" style="{{ tgS }}" onClick="{{ sel2 }}" aria-label="Edit TripRow 3">TripRow</button></div></div>
+<sc-if value="{{ isEdit }}" hint-placeholder-val="{{ false }}">
+<div class="ring" style="{{ ringS }}"></div></sc-if></div></div></div>
+<div class="pg p3-pg p3-detail" data-at="{{ on_detail }}" style="{{ p_detail }}">
+<div class="lb p3-lb"><span class="p3-tab" title="/trips/[id]" onClick="{{ see_detail }}">[[browser]]<span class="p3-path">/trips/[id]</span></span><span class="p3-to" aria-hidden="true">Opens /checkout</span></div>
+<div class="fr">
+<button type="button" class="cv" aria-label="Open /trips/[id]" onClick="{{ see_detail }}"></button>
+<div class="in">
+<div style="height:56px;display:flex;align-items:center;gap:22px;padding:0 32px;border-bottom:1px solid #dfe7e9;font-size:15px"><b style="font-size:18px;color:#12262b;flex:1">Harbor</b><span style="color:#0b655e;font-weight:600">Ferries</span><span style="color:#51646a;font-weight:400">Tickets</span><span style="color:#51646a;font-weight:400">Help</span></div>
+<div style="padding:28px 32px;display:flex;flex-direction:column;gap:20px">
+<div style="font-size:30px;font-weight:700;color:#12262b;line-height:1.2">08:15 to Hvar</div>
+<div style="display:flex;gap:12px">
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">Adults</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff">2</span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">Children</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff">0</span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">Vehicle</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff">None</span></div></div>
+<div style="display:flex;justify-content:space-between;border-top:1px solid #dfe7e9;padding-top:18px;font-size:20px;font-weight:600;color:#12262b"><span>Total</span><span>€36</span></div>
+<div style="display:flex">
+<button type="button" onClick="{{ goPay }}"  style="appearance:none;border:0;margin:0;font:inherit;color:inherit;background:none;cursor:pointer;display:flex;align-items:center;gap:6px;justify-content:center;height:44px;padding:0 20px;border-radius:10px;background:#0b655e;color:#fff;font-size:16px;font-weight:600;">Continue to payment</button></div></div></div></div></div>
+<div class="pg p3-pg p3-pay" data-at="{{ on_pay }}" style="{{ p_pay }}">
+<div class="lb p3-lb"><span class="p3-tab" title="/checkout" onClick="{{ see_pay }}">[[browser]]<span class="p3-path">/checkout</span></span><span class="p3-to" aria-hidden="true">Opens /</span></div>
+<div class="fr">
+<button type="button" class="cv" aria-label="Open /checkout" onClick="{{ see_pay }}"></button>
+<div class="in">
+<div style="height:56px;display:flex;align-items:center;gap:22px;padding:0 32px;border-bottom:1px solid #dfe7e9;font-size:15px"><b style="font-size:18px;color:#12262b;flex:1">Harbor</b><span style="color:#51646a;font-weight:400">Ferries</span><span style="color:#0b655e;font-weight:600">Tickets</span><span style="color:#51646a;font-weight:400">Help</span></div>
+<div style="padding:28px 32px;display:flex;flex-direction:column;gap:18px">
+<div style="font-size:30px;font-weight:700;color:#12262b;line-height:1.2">Pay €36</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">Name on ticket</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff"></span></div>
+<div style="display:flex;gap:12px">
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;flex:2"><span style="font-size:13px;color:#51646a">Card number</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff"></span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13px;color:#51646a">Expires</span><span style="height:44px;box-sizing:border-box;border:1px solid #b9c7cb;border-radius:10px;padding:0 14px;display:flex;align-items:center;font-size:16px;color:#12262b;background:#fff"></span></div></div>
+<div style="display:flex">
+<button type="button" onClick="{{ goHome }}"  style="appearance:none;border:0;margin:0;font:inherit;color:inherit;background:none;cursor:pointer;display:flex;align-items:center;gap:6px;justify-content:center;height:44px;padding:0 20px;border-radius:10px;background:#0b655e;color:#fff;font-size:16px;font-weight:600;">Pay and get tickets</button></div></div></div></div></div></div>
+<div class="p3-bar" data-on="{{ p3busy }}" aria-hidden="true"><i></i></div>
+<section class="v-widget p3-run" data-on="{{ p3busy }}" style="{{ p3runS }}" aria-label="Starting harbor">
+<div role="status">
+<div class="p3-row" data-on="{{ p3api }}"><span class="p3-sp">[[loading]]</span><span class="p3-ok">[[check]]</span><b>API</b><code>{{ p3cmd0 }}</code><span class="p3-st">{{ p3apiT }}</span></div>
+<div class="p3-row" data-on="{{ p3web }}"><span class="p3-sp">[[loading]]</span><span class="p3-ok">[[check]]</span><b>Web app</b><code>{{ p3cmd1 }}</code><span class="p3-st">{{ p3webT }}</span></div>
+</div>
+<div class="p3-ft"><span>{{ p3next }}</span><button type="button" class="v-btn2" onClick="{{ p3stop }}">Stop</button></div></section>

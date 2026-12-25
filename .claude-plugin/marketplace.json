@@ -1,13 +1,8 @@
 {
   "name": "weft",
   "owner": { "name": "weft" },
-  "metadata": { "description": "The weft design canvas for Claude Code." },
+  "metadata": { "description": "Workflow skills for working on weft." },
   "plugins": [
-    {
-      "name": "weft",
-      "source": "./plugins/weft",
-      "description": "Connects the weft MCP server and adds skills to design screens, grow the design system, review comments and turn designs into code, with bundled design-judgment skills (frontend-design, impeccable, ui-ux-pro-max, animation-principles)."
-    },
     {
       "name": "superpowers",
       "source": {

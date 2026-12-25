@@ -1,0 +1,152 @@
+// Talks to weft's core, and to the desktop shell around this page.
+import type { Kept } from "./canvas.ts";
+
+export interface Project { id: number; folder: string; name: string; openedAt: number }
+export interface Process {
+  id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
+}
+export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
+export interface State {
+  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[]; canvas?: Partial<Kept>;
+}
+
+export type PageMessage =
+  | { kind: "moved"; name: string; address: string; title: string; used: boolean }
+  | { kind: "press"; name: string; agent?: boolean }
+  | { kind: "back"; name: string }
+  | { kind: "took"; name: string; key: string }
+  | { kind: "file"; name: string }
+  | { kind: "alt"; name: string; on: boolean }
+  | { kind: "changed"; name: string }
+  | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
+  | { kind: "hover"; name: string; id: number; label: string; box?: Rect }
+  | { kind: "boxes"; name: string; boxes: Box[] }
+  | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
+  | { kind: "export"; name: ""; done: number; total: number }
+  | { kind: "links"; name: string; links: string[] }
+  | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
+
+export interface Rect { x: number; y: number; width: number; height: number }
+
+export interface Box extends Rect { id: number; round: string }
+
+export interface ExportJob {
+  kind: "png" | "pdf" | "video" | "canvas"; name: string; pages: { address?: string; html?: string; path: string }[]; element?: { place: number[]; tag: string };
+  width: number; height: number; scale?: number; whole?: boolean; seconds?: number; fps?: number; data?: string;
+}
+export interface Exported { saved?: string; count?: number; stopped?: boolean; problem?: string }
+
+export interface WeftShell {
+  onPage(fn: (m: PageMessage) => void): void;
+  onMark(fn: () => void): void;
+  endPages(): Promise<void>; // the pages of the app on the canvas, when they hang
+  chooseFolder(): Promise<string | null>;
+  keepDraft(folder: string, text: string): Promise<void>;
+  keepDraftNow(folder: string, text: string | null): boolean; // waits; only for a window that closes
+  readDraft(folder: string): Promise<unknown>;
+  onExport(fn: () => void): void;
+  onComment(fn: () => void): void;
+  onCalled(fn: (thread: string) => void): void;
+  notify(m: { title: string; body: string; thread: string }): Promise<void>;
+  onSearch(fn: () => void): void;
+  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal" | "zoom" | "page" | "pages" | "goto") => void): void;
+  export(job: ExportJob): Promise<Exported>;
+  stopExport(): Promise<void>;
+  showExport(): Promise<void>;
+  newer(): Promise<string>;
+  getNewer(): Promise<void>;
+  openPage(address: string): Promise<void>;
+  front(): Promise<void>; // brings the window to the front
+  openWeb(address: string): Promise<void>;
+  /** A picture of an artboard, drawn where nobody sees it. */
+  draw(html: string, name: string): Promise<string | null>;
+  capture(rect: Rect): Promise<string | null>;
+  describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
+  ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
+  hands(what: "act" | "run" | "log" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
+  trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;
+  platform: string;
+  version: string;
+}
+
+export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
+
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let r: Response;
+  const asked = performance.now();
+  try {
+    r = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  } catch {
+    throw Object.assign(new Error("weft's core does not answer right now. Try again in a moment."), { asked });
+  }
+  const data = await r.json().catch(() => ({}));
+  // A core that was just started says this too, until the window has opened the project there again.
+  const elsewhere = data.error === "Another project is open now.";
+  if (!r.ok) throw Object.assign(new Error(data.error ?? `weft's core answered ${r.status}.`), { sure: r.status === 428, asked: elsewhere ? asked : undefined });
+  return data as T;
+}
+
+/** Sizes of the panes in pixels; 0 is weft's own size. */
+export interface Layout { left: number; right: number; bottom: number; editor: number; leftShut: boolean; rightShut: boolean; rightSet: boolean }
+export const getLayout = () => call<Layout>("GET", "/live/layout");
+export const keepCanvas = (project: number, c: Kept) => call("POST", `/live/canvas?project=${project}`, c);
+export const setLayout = (l: Layout) => call<Layout>("POST", "/live/layout", l);
+/** What the home screen says of a project. */
+export interface About { id: number; place: string; gone: boolean; branch: string; kinds: string[]; commands: string[]; reads: string[] }
+export const home = () => call<About[]>("GET", "/live/home");
+export const closeProject = () => call<State>("POST", "/live/projects/close", {});
+export const getState = () => call<State>("GET", "/live/state");
+/** Opens a folder. For one that is rarely meant as a project, the person is asked first. */
+export const openProject = (folder: string, sure = false): Promise<State> => call<State>("POST", "/live/projects", { folder, sure }).catch((e) => {
+  if (e.sure && !sure && confirm(`${e.message}\n\nOpen ${folder} all the same?`)) return openProject(folder, true);
+  throw e.sure ? new Error("The folder was not opened. Choose the folder of one project.") : e;
+});
+/** Which app an address belongs to. It fails if nothing answers there. */
+export const lookAt = (address: string) => call<{ app: string }>("POST", "/live/app", { address, look: true });
+export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
+export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
+export const openShell = (project: number) => call<State>("POST", "/live/shells", { project });
+export const closeShell = (id: string) => call<State>("POST", "/live/shells/close", { id });
+export const restart = (id = "") => call<State>("POST", "/live/restart", { id });
+export const stop = (id = "") => call<State>("POST", "/live/stop", { id });
+
+type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } | { type: "output"; id: string; data?: string }
+  | { type: "threads" | "thread" | "entries"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
+
+/** Keeps a socket to the core open. After a break it gets the state and the output again. */
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void; told(type: "threads" | "thread" | "entries", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
+  let socket: WebSocket;
+  let before = false;
+  const open = () => {
+    socket = new WebSocket(location.origin.replace(/^http/, "ws") + "/live/ws");
+    socket.onopen = () => {
+      if (before) on.again();
+      before = true;
+    };
+    socket.onmessage = (e) => {
+      const m = JSON.parse(e.data) as FromCore;
+      if (m.type === "state") on.state(m.state);
+      else if (m.type === "clear") on.clear(m.id);
+      else if (m.type === "output" && m.data) on.output(m.id, Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0)));
+      else if (m.type === "leave") on.leave(m.id);
+      else if (m.type === "do") {
+        // The answer goes where the question came from: a new connection knows nothing of it.
+        const from = socket;
+        const say = (type: string, value?: object) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
+        say("got");
+        on.errand(m.id, m.value).then((value) => say("done", value));
+      } else if (m.type === "threads" || m.type === "thread" || m.type === "entries") on.told(m.type, m.value);
+    };
+    socket.onclose = () => setTimeout(open, 1000);
+  };
+  open();
+  const send = (m: object) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(m));
+  return {
+    input(id: string, text: string) {
+      let raw = "";
+      for (const b of new TextEncoder().encode(text)) raw += String.fromCharCode(b);
+      send({ type: "input", id, data: btoa(raw) });
+    },
+    size: (id: string, cols: number, rows: number) => send({ type: "size", id, cols, rows }),
+  };
+}

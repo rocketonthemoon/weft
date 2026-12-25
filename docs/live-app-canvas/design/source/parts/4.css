@@ -1,0 +1,31 @@
+/* Canvas control: a floating widget, 30px high */
+.p4-dock{left:calc(50% - 20px);align-items:center;gap:0;padding:3px;border-radius:var(--r-m);background:var(--bg-widget);box-shadow:var(--sh-2);color:var(--ink)}
+.p4-dock .p4-all{width:auto;padding:0 8px 0 4px;gap:6px;font-size:13px}
+.p4-tip{position:relative;display:flex;align-items:center;gap:16px;margin-left:4px;padding-left:12px;font-size:12px;line-height:16px;color:var(--ink3);white-space:nowrap}
+.p4-tip:before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:1px;background:var(--line2)}
+.p4-way{display:flex;align-items:center;gap:6px}
+.p4-x{margin-left:-8px}
+.p4-dock .v-ic:active{background:var(--press)}
+
+/* Element tags. --p4-u is one screen pixel, set from the camera in 4.js */
+.pg .rw .tg,.pg[data-at=y] .r0 .tg{left:var(--p4-x,20px);right:auto;top:var(--p4-y,-10px);bottom:auto;margin:0;height:calc(18*var(--p4-u,1px));padding:calc(2*var(--p4-u,1px)) calc(5*var(--p4-u,1px)) 0;gap:calc(4*var(--p4-u,1px));border-radius:calc(2*var(--p4-u,1px));font:400 calc(12*var(--p4-u,1px))/1 var(--ui);background:var(--blue);color:#fff;opacity:var(--p4-o,0);pointer-events:var(--p4-pe,none);transition:opacity .12s var(--ease),background-color .12s var(--ease)}
+.pg .r0{--p4-o:var(--p4-o0);--p4-y:var(--p4-y0);--p4-l:var(--p4-l0);--p4-pe:var(--p4-pe0)}
+.pg .r1{--p4-o:var(--p4-o1);--p4-y:var(--p4-y1);--p4-l:var(--p4-l1);--p4-pe:var(--p4-pe1)}
+.pg .r2{--p4-o:var(--p4-o2);--p4-y:var(--p4-y2);--p4-l:var(--p4-l2);--p4-pe:var(--p4-pe2)}
+/* codicon "edit-compact" */
+.pg .tg:after{content:"";width:calc(10*var(--p4-u,1px));height:calc(10*var(--p4-u,1px));margin-top:calc(-2*var(--p4-u,1px));background:currentColor;--p4-pen:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='currentColor'%3E%3Cpath fill-rule='evenodd' clip-rule='evenodd' d='M9.62999 0C10.9399 9.73611e-05 12.0098 1.07 12.0099 2.37988C12.0099 3.00987 11.7594 3.60957 11.3194 4.05957L10.6896 4.67969L4.50988 10.8604C4.2899 11.0803 3.99948 11.2396 3.68956 11.3096L0.620227 11.9902C0.620227 11.9902 0.549888 12 0.509876 12H0.50011C0.37011 12 0.239524 11.9496 0.149524 11.8496C0.0297368 11.7296 -0.0203258 11.5595 0.0196415 11.3896L0.699329 8.32031C0.769311 8.01039 0.919624 7.72997 1.14952 7.5L7.94933 0.700195C8.39933 0.250195 8.99999 0 9.62999 0ZM1.83995 8.20996C1.74995 8.29996 1.69027 8.41004 1.66027 8.54004L1.14952 10.8398L3.44933 10.3301C3.56914 10.3001 3.68946 10.2402 3.77941 10.1504L9.60949 4.32031L7.67003 2.37988L1.83995 8.20996ZM9.62023 1C9.25023 1 8.90952 1.14039 8.64952 1.40039L8.38488 1.66504L10.3341 3.61426L10.5997 3.34961C10.8596 3.08962 11.0001 2.73981 11.0001 2.37988C11 1.62007 10.38 1.00022 9.62023 1Z'/%3E%3C/svg%3E");-webkit-mask:var(--p4-pen) center/100% 100% no-repeat;mask:var(--p4-pen) center/100% 100% no-repeat}
+/* larger target than the drawn tag */
+.pg .tg:before{content:"";position:absolute;inset:calc(-4*var(--p4-u,1px)) calc(-4*var(--p4-u,1px)) calc(-2*var(--p4-u,1px))}
+.pg[data-at=y] .rw:hover .tg{opacity:var(--p4-hov,1);pointer-events:var(--p4-hpe,auto)}
+.pg[data-at=y] .rw .tg:hover{background:var(--blue-hover)}
+.pg[data-at=y] .rw .tg:focus-visible{opacity:1;outline:0;box-shadow:0 0 0 var(--p4-u,1px) #fff,0 0 0 calc(2*var(--p4-u,1px)) var(--blue)}
+/* one tag at a time */
+.pg[data-at=y] .in:has(.rw:not(.r0):hover) .r0 .tg:not(:focus-visible),.pg[data-at=y] .in:has(.rw:not(.r0) .tg:focus-visible) .r0:not(:hover) .tg{opacity:var(--p4-o0k,0)}
+@media (hover:none){.pg[data-at=y] .rw .tg{opacity:var(--p4-hov,1);pointer-events:var(--p4-hpe,auto)}}
+
+/* Outlines on the running page. Shadows, because outline widths round down inside a scaled page */
+.pg .rw>button:first-child,.pg[data-at=n] .rw:hover>button:first-child{outline:0;box-shadow:0 0 0 var(--p4-u,1px) var(--p4-l,transparent)}
+.pg[data-at=y] .rw:hover>button:first-child{box-shadow:0 0 0 var(--p4-u,1px) var(--p4-h,var(--blue))}
+.pg[data-at=y] .rw:has(.tg:hover)>button:first-child,.pg[data-at=y] .rw:has(.tg:focus-visible)>button:first-child{box-shadow:0 0 0 calc(2*var(--p4-u,1px)) var(--blue)}
+.pg[data-at=y] .rw>button:first-child:focus-visible{outline:0;box-shadow:0 0 0 var(--p4-u,1px) #fff,0 0 0 calc(2*var(--p4-u,1px)) var(--blue)}
+.pg .ring{border:0;box-shadow:0 0 0 calc(2*var(--p4-u,1px)) var(--blue)}

@@ -61,13 +61,13 @@ func MuxWebM(cfg WebMConfig, chunks []Chunk) ([]byte, error) {
 
 	// 1. EBML header
 	var ebmlBody bytes.Buffer
-	writeElUint(&ebmlBody, []byte{0x42, 0x86}, 1)                 // EBMLVersion
-	writeElUint(&ebmlBody, []byte{0x42, 0xF7}, 1)                 // EBMLReadVersion
-	writeElUint(&ebmlBody, []byte{0x42, 0xF2}, 4)                 // EBMLMaxIDLength
-	writeElUint(&ebmlBody, []byte{0x42, 0xF3}, 8)                 // EBMLMaxSizeLength
-	writeElBytes(&ebmlBody, []byte{0x42, 0x82}, []byte("webm"))   // DocType
-	writeElUint(&ebmlBody, []byte{0x42, 0x87}, 4)                 // DocTypeVersion
-	writeElUint(&ebmlBody, []byte{0x42, 0x85}, 2)                 // DocTypeReadVersion
+	writeElUint(&ebmlBody, []byte{0x42, 0x86}, 1)               // EBMLVersion
+	writeElUint(&ebmlBody, []byte{0x42, 0xF7}, 1)               // EBMLReadVersion
+	writeElUint(&ebmlBody, []byte{0x42, 0xF2}, 4)               // EBMLMaxIDLength
+	writeElUint(&ebmlBody, []byte{0x42, 0xF3}, 8)               // EBMLMaxSizeLength
+	writeElBytes(&ebmlBody, []byte{0x42, 0x82}, []byte("webm")) // DocType
+	writeElUint(&ebmlBody, []byte{0x42, 0x87}, 4)               // DocTypeVersion
+	writeElUint(&ebmlBody, []byte{0x42, 0x85}, 2)               // DocTypeReadVersion
 	writeElBytes(&out, []byte{0x1A, 0x45, 0xDF, 0xA3}, ebmlBody.Bytes())
 
 	// 2. Segment payload (built first so Segment gets an exact size and Cues holds exact Cluster offsets)
@@ -87,13 +87,13 @@ func MuxWebM(cfg WebMConfig, chunks []Chunk) ([]byte, error) {
 	writeElUint(&videoBody, []byte{0xBA}, uint64(cfg.Height)) // PixelHeight
 
 	var trackEntry bytes.Buffer
-	writeElUint(&trackEntry, []byte{0xD7}, 1)                                          // TrackNumber
-	writeElUint(&trackEntry, []byte{0x73, 0xC5}, 1)                                    // TrackUID
-	writeElUint(&trackEntry, []byte{0x9C}, 0)                                          // FlagLacing = 0
-	writeElUint(&trackEntry, []byte{0x83}, 1)                                          // TrackType = video (1)
-	writeElBytes(&trackEntry, []byte{0x86}, []byte(cfg.Codec))                         // CodecID
-	writeElUint(&trackEntry, []byte{0x23, 0xE3, 0x83}, uint64(1_000_000_000/cfg.FPS))  // DefaultDuration (ns)
-	writeElBytes(&trackEntry, []byte{0xE0}, videoBody.Bytes())                         // Video
+	writeElUint(&trackEntry, []byte{0xD7}, 1)                                         // TrackNumber
+	writeElUint(&trackEntry, []byte{0x73, 0xC5}, 1)                                   // TrackUID
+	writeElUint(&trackEntry, []byte{0x9C}, 0)                                         // FlagLacing = 0
+	writeElUint(&trackEntry, []byte{0x83}, 1)                                         // TrackType = video (1)
+	writeElBytes(&trackEntry, []byte{0x86}, []byte(cfg.Codec))                        // CodecID
+	writeElUint(&trackEntry, []byte{0x23, 0xE3, 0x83}, uint64(1_000_000_000/cfg.FPS)) // DefaultDuration (ns)
+	writeElBytes(&trackEntry, []byte{0xE0}, videoBody.Bytes())                        // Video
 
 	var tracksBody bytes.Buffer
 	writeElBytes(&tracksBody, []byte{0xAE}, trackEntry.Bytes())

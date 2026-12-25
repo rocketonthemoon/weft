@@ -1,0 +1,70 @@
+//go:build !windows
+
+package term
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func endLeftovers(old leftover) {
+	mark := markName + "=" + old.Mark
+	list := groups()
+	var ours []*tree
+	for _, pid := range old.Pids {
+		if pid > 1 && slices.ContainsFunc(list[pid], func(p int) bool { return hasMark(p, mark) }) {
+			ours = append(ours, newTree(pid))
+		}
+	}
+	if len(ours) == 0 {
+		return
+	}
+	for _, t := range ours {
+		t.ask()
+	}
+	for range 40 { // two seconds
+		if !slices.ContainsFunc(ours, func(t *tree) bool { return syscall.Kill(-t.pid, 0) == nil }) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, t := range ours {
+		t.kill()
+	}
+}
+
+// groups lists the running processes by their group.
+func groups() map[int][]int {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,stat=").Output()
+	if err != nil {
+		return nil
+	}
+	m := map[int][]int{}
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		if len(f) < 3 || strings.HasPrefix(f[2], "Z") {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[0])
+		group, _ := strconv.Atoi(f[1])
+		m[group] = append(m[group], pid)
+	}
+	return m
+}
+
+// hasMark looks into the environment that a process started with.
+func hasMark(pid int, mark string) bool {
+	if runtime.GOOS == "linux" {
+		b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+		return err == nil && slices.ContainsFunc(bytes.Split(b, []byte{0}), func(kv []byte) bool { return string(kv) == mark })
+	}
+	out, err := exec.Command("ps", "-E", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && slices.Contains(strings.Fields(string(out)), mark)
+}

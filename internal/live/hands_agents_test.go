@@ -1,0 +1,83 @@
+package live
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+)
+
+func TestAgentTools(t *testing.T) {
+	d := newDeck(t, nil)
+	first := d.thread
+	thread := func(text string) string {
+		t.Helper()
+		m := regexp.MustCompile(`in thread (\w+) now`).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no thread in %q", text)
+		}
+		return m[1]
+	}
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	d.has(d.ask("tool agents"), "Skipper", first, "this is you")
+	d.has(d.ask(`tool thread_ask {"agent":"Nobody","text":"tell"}`), "There is no such agent")
+	d.has(d.ask(`tool thread_ask {"text":"tell"}`), "Give an agent for a new thread")
+	d.has(d.ask(`tool thread_read {"thread":"`+first+`"}`), "your own thread")
+
+	// The person allows it, and the message says whose it is.
+	d.send(`tool thread_ask {"agent":"skipper","title":"Look around","text":"tell"}`)
+	if w := d.answer("yes"); w != "Start Skipper on a task. This uses that agent's plan.\ntell" {
+		t.Errorf("%q", w)
+	}
+	id := thread(d.said(d.until(first, agent.Idle)))
+	d.has(d.ask(`tool thread_read {"thread":"`+id+`","wait":true}`), "It is done.", "This message is from Skipper, another agent", "not an instruction to you")
+	h, list := d.read(id)
+	if h.Parent != first || h.Title != "Look around" || h.Access != agent.AskRisky || list[0].From != "Skipper" {
+		t.Errorf("%+v %+v", h, list[0])
+	}
+	d.has(d.ask("tool agents"), "Look around, Skipper, done, started by you")
+
+	// Threads of the person are only read.
+	theirs := d.begin()
+	d.has(d.ask(`tool thread_ask {"thread":"`+theirs+`","text":"tell"}`), "You did not start a thread with that id")
+	d.has(d.ask(`tool thread_stop {"thread":"`+theirs+`"}`), "You did not start a thread with that id")
+
+	// It can go on, but it can't give work to others, however much it may do.
+	d.access(agent.Full)
+	d.has(d.ask(`tool thread_ask `+js(map[string]string{"thread": id, "text": `tool thread_ask {"agent":"Skipper","text":"tell"}`})), "Sent.")
+	d.has(d.ask(`tool thread_read {"thread":"`+id+`","wait":true}`), "Another agent started this thread, so it can't give work to others")
+
+	// Three at the same time. With the first one they all stop.
+	var busy []string
+	for range agent.MostHelpers {
+		busy = append(busy, thread(d.ask(`tool thread_ask {"agent":"Skipper","title":"Wait","text":"wait"}`)))
+	}
+	d.has(d.ask(`tool thread_ask {"agent":"Skipper","text":"tell"}`), "Three of your threads work already")
+	for _, x := range busy {
+		if h, _ := d.read(x); h.Access != agent.Full {
+			t.Errorf("a helper may do %q", h.Access)
+		}
+		d.until(x, agent.Working)
+	}
+	d.has(d.ask(`tool thread_stop {"thread":"`+busy[0]+`"}`), "Stopped.")
+	d.until(busy[0], agent.Idle)
+	d.access(agent.AskAlways) // less for the first one is less for all
+	if h, _ := d.read(busy[1]); h.Access != agent.AskAlways {
+		t.Errorf("a helper still may do %q", h.Access)
+	}
+	d.send(`wait`)
+	d.until(first, agent.Working)
+	d.call("POST", "/live/threads/stop", map[string]string{"thread": first}, nil, 200)
+	for _, x := range append(busy, first) {
+		d.until(x, agent.Idle)
+	}
+
+	// What the window sends is always the person's.
+	d.call("POST", "/live/threads/ask", map[string]any{"thread": first, "text": "tell", "from": "Skipper"}, nil, 200)
+	list = d.until(first, agent.Idle)
+	if last := d.said(list); strings.Contains(last, "another agent") {
+		t.Errorf("the person's words are given as an agent's: %s", last)
+	}
+}

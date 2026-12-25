@@ -1,0 +1,668 @@
+// weft's desktop window.
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain } from "electron";
+import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { startCore } from "./core.mjs";
+import { Drafts } from "./drafts.mjs";
+import { film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
+import { guard, guardWindows, originOf } from "./guard.mjs";
+import { hands } from "./hands.mjs";
+import { Log } from "./log.mjs";
+import { look } from "./look.mjs";
+import { maps, unravel } from "./made.mjs";
+import { trace } from "./pick.mjs";
+import { newer, page } from "./update.mjs";
+import { watch } from "./watch.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, "..", "..");
+const exe = process.platform === "win32" ? ".exe" : "";
+const coreBin = app.isPackaged ? path.join(process.resourcesPath, `weft-core${exe}`)
+  : process.env.WEFT_CORE_BIN || path.join(root, "shell", "bin", `weft-core${exe}`);
+const uiDir = app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(root, "public");
+// The browser keeps its things in a folder of its own, next to what weft-core keeps.
+const stateDir = process.env.WEFT_STATE_DIR || path.join(app.getPath("appData"), "weft");
+app.setPath("userData", path.join(stateDir, "browser"));
+
+const log = new Log(path.join(stateDir, "logs"));
+const say = (text) => { process.stderr.write(`${text}\n`); log.write("weft", text); };
+log.write("weft", `${app.getVersion()} starts on ${process.platform} ${os.release()} ${process.arch}`);
+process.on("uncaughtExceptionMonitor", (e) => log.write("weft", `broke: ${e?.stack ?? e}`)); // Electron shows it
+process.on("unhandledRejection", (e) => say(`not handled: ${e?.stack ?? e}`));
+
+// The system sandbox for every page, also in windows that the app opens. enableSandbox undoes --no-sandbox, which
+// containers need where they run as root; there each window still asks for it itself.
+if (!app.commandLine.hasSwitch("no-sandbox")) app.enableSandbox();
+// A page on the canvas can't take the keyboard while the person types something into weft. See the iframe in Live.svelte.
+app.commandLine.appendSwitch("enable-blink-features", "BlockingFocusWithoutUserActivation");
+// An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
+// and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
+app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
+  const home = appOrigin && originOf(url.replace(/^wss:/, "https:")) === appOrigin;
+  if (home) e.preventDefault();
+  answer(Boolean(home));
+});
+app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url)));
+
+// A question of weft holds everything up until it is answered. The log says which one it was.
+for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
+  const show = dialog[kind].bind(dialog);
+  dialog[kind] = (...a) => {
+    log.write("weft", `asks: ${typeof a[0] === "string" ? a[0] : a.at(-1).message}`);
+    return show(...a);
+  };
+}
+
+let core;
+let win;
+let agentHands;
+let appOrigin = "";
+
+/** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
+async function runCore(port = 0) {
+  const c = await startCore({
+    bin: coreBin,
+    args: ["-ui", uiDir, "-state", stateDir, ...(port ? ["-port", String(port)] : [])],
+    onApp: (origin) => { appOrigin = origin; },
+    onSay: (text) => { process.stderr.write(text); log.write("core", text); },
+    onExit: (code, signal) => { coreGone(code, signal).catch((e) => say(`restart: ${e?.stack ?? e}`)); },
+  });
+  log.hide(c.secret);
+  if (core) Object.assign(core, c); // whoever has it, has the new one
+  else core = c;
+}
+
+// The core stopped by itself. The window still has everything, so a new core is enough. If that stops too, weft asks:
+// it could go on like this forever.
+let lastStop = 0;
+let quitting = false;
+async function coreGone(code, signal) {
+  log.write("weft", `the core stopped (code ${code}, signal ${signal})`);
+  if (quitting) return;
+  const often = Date.now() - lastStop < 60_000;
+  lastStop = Date.now();
+  if (often) {
+    choose("ending"); // what is not saved is kept
+    const { response } = await dialog.showMessageBox({ type: "error", message: "weft stopped again", detail: "The part of weft that works with your files stopped twice in a short time. Your files are whole, and what you did not save is kept for the next time. Help > Show the Log has the details.", buttons: ["Start again", "Show the log", "Quit"], defaultId: 0, cancelId: 2 });
+    if (response === 1) shell.showItemInFolder(log.file);
+    if (response === 2) return app.quit();
+  }
+  try {
+    await runCore(Number(new URL(core.url).port));
+    alive.fresh();
+  } catch (e) { // something else has the port now
+    say(`the core did not start again: ${e?.message ?? e}`);
+    app.relaunch();
+    app.quit();
+  }
+}
+
+// The core and the pages on the canvas can also hang.
+const alive = watch({
+  ask: async () => { if (core) await fetch(`${core.url}live/alive`, { headers: { "X-Weft-Secret": core.secret }, signal: AbortSignal.timeout(20_000) }); },
+  gone: async () => {
+    if (quitting) return;
+    say("the core does not answer");
+    const { response } = await dialog.showMessageBox({ type: "warning", message: "weft does not answer", detail: "The part of weft that works with your files is stuck. You can wait, or start it again. Your files are whole and what you typed stays, but what runs in weft's terminals ends.", buttons: ["Wait", "Start it again"], defaultId: 0, cancelId: 0 });
+    if (response === 1) {
+      lastStop = 0;
+      core.kill();
+    }
+    alive.fresh();
+  },
+});
+const canvasFrames = () => {
+  const main = win?.webContents.mainFrame;
+  return main && !main.detached ? main.frames : [];
+};
+const frameGone = (f) => { try { return !f.url && !f.name && f.detached; } catch { return true; } }; // its process ended
+let health = "fine";
+function tellHealth(now) {
+  if (now === health || !win) return;
+  health = now;
+  if (now !== "fine") say(`the app on the canvas: ${now}`);
+  win.webContents.mainFrame.send("page", { kind: "health", name: "", now });
+}
+// All pages of the app share a process. This is the last one that was seen.
+let appProcess = 0;
+let calm = 0;
+/**
+ * A page that hangs and is loaded again has no address: it waits for its process, and that never gets to it.
+ * On a busy computer that process gets only a part of a processor, and one measurement can miss it. Two don't.
+ */
+const busyForever = () => {
+  const m = app.getAppMetrics().find((x) => x.pid === appProcess);
+  calm = m && m.cpu.percentCPUUsage * os.cpus().length > 40 ? 0 : calm + 1; // it is given as a part of all processors
+  return !!m && calm < 2;
+};
+const pages = watch({
+  every: 2000, most: 12_000,
+  ask: async () => {
+    const list = canvasFrames();
+    if (list.some(frameGone)) return tellHealth("gone");
+    // All pages of the app share a process, so the first one tells it for all.
+    const f = appOrigin && list.find((x) => x.origin === appOrigin);
+    if (f?.url) {
+      appProcess = f.osProcessId;
+      // One question each time: a frame that goes away meanwhile never answers.
+      await Promise.race([f.executeJavaScript("1").catch((e) => { if (frameGone(f)) throw e; }), new Promise((_, no) => setTimeout(no, 1900))]);
+    } else if (list.length && busyForever()) throw new Error("no answer");
+    tellHealth("fine");
+  },
+  gone: () => tellHealth(canvasFrames().some(frameGone) ? "gone" : "stuck"),
+});
+/** Ends the process of the app's pages. weft's own page has another one. */
+ipcMain.handle("end-pages", async (e) => {
+  if (!fromWeft(e)) return;
+  const main = win.webContents.mainFrame;
+  const ids = new Set(canvasFrames().filter((f) => !frameGone(f)).map((f) => f.osProcessId));
+  if (app.getAppMetrics().some((m) => m.pid === appProcess)) ids.add(appProcess);
+  for (const id of ids) {
+    if (!id || id === main.osProcessId) continue;
+    try { process.kill(id, "SIGKILL"); } catch { /* it is gone already */ }
+  }
+  // A page that is loaded while its process ends goes away with it.
+  ids.delete(main.osProcessId);
+  for (let i = 0; i < 60 && app.getAppMetrics().some((m) => ids.has(m.pid)); i++) await new Promise((r) => setTimeout(r, 50));
+  appProcess = 0;
+  health = "fine";
+  pages.fresh();
+});
+
+/** Starts the first core. What keeps it from starting is often something that the person can put right. */
+async function firstCore() {
+  for (;;) {
+    try {
+      return await runCore();
+    } catch (e) {
+      say(`the core did not start: ${e?.message ?? e} ${e?.why ?? ""}`);
+      const { response } = await dialog.showMessageBox({ type: "error", title: "weft", message: "weft can't start", detail: `${e?.why || `A part of weft did not start: ${e?.message ?? e}`}\n\nThe files of your projects are not touched. weft's own folder is ${stateDir}`, buttons: ["Try again", "Show the folder", "Quit"], defaultId: 0, cancelId: 2 });
+      if (response === 1) await shell.openPath(stateDir);
+      if (response === 2) return void app.exit(1);
+    }
+  }
+}
+
+/** Smaller than this the panes and the pages get in each other's way. A screen that is smaller itself still shows all of the window. */
+const least = { width: 1100, height: 700 };
+function smallest() {
+  if (!win || win.isDestroyed()) return;
+  const { width, height } = screen.getDisplayMatching(win.getBounds()).workArea;
+  win.setMinimumSize(Math.min(least.width, width), Math.min(least.height, height));
+}
+
+async function start() {
+  await firstCore();
+  win = new BrowserWindow({
+    width: 1440, height: 900, show: false, backgroundColor: "#1f1f1f", title: "weft",
+    webPreferences: {
+      // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
+      // So there a page fills weft's window, and the window stays as it is.
+      disableHtmlFullscreenWindowResize: process.platform === "darwin",
+      preload: path.join(here, "preload.cjs"),
+      nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
+      additionalArguments: [`--weft-origin=${core.origin}`, `--weft-version=${app.getVersion()}`],
+    },
+  });
+  smallest();
+  win.on("moved", smallest);
+  screen.on("display-metrics-changed", smallest);
+  // Text that is not saved is kept for the next time, so closing asks nothing. Only if it could not be kept, weft asks.
+  // The app on the canvas can't hold up weft either.
+  win.webContents.on("will-prevent-unload", (e) => {
+    if (!lost || ending) return e.preventDefault(); // here that means: leave anyway
+    const go = dialog.showMessageBoxSync(win, { type: "warning", message: "Close without saving?", detail: "There are changes that are not saved, and weft could not keep them for the next time. They will be lost.", buttons: ["Close without saving", "Go back"], defaultId: 1, cancelId: 1 });
+    if (go === 0) e.preventDefault();
+  });
+  // weft's own page ran out of memory or broke. The core still has the project and what runs.
+  let broke = 0;
+  win.webContents.on("render-process-gone", (_, { reason }) => {
+    if (reason === "clean-exit") return;
+    say(`the window broke: ${reason}`);
+    if (Date.now() - broke > 30_000) win.reload();
+    else dialog.showErrorBox("weft's window broke", "It did again right after it was loaded. Close weft and open it again.");
+    broke = Date.now();
+  });
+  let asking = false;
+  win.webContents.on("unresponsive", async () => {
+    if (asking || quitting) return;
+    asking = true;
+    say("the window does not answer");
+    const { response } = await dialog.showMessageBox({ type: "warning", message: "weft's window does not answer", detail: "You can wait, or load it again. Your files are whole, and what you typed is kept.", buttons: ["Wait", "Load it again"], defaultId: 0, cancelId: 0 });
+    asking = false;
+    if (response === 1) win?.webContents.forcefullyCrashRenderer(); // then it is loaded again, as after a crash
+  });
+  win.webContents.on("console-message", (e) => {
+    if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
+  });
+  agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
+  const follow = followFrames();
+  guard({
+    win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
+    ask: async (origin, what) => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", message: `Allow ${origin} to ${what}?`, detail: "This is the app on your canvas, not weft.",
+        buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1,
+      });
+      return response === 0;
+    },
+  });
+  // A page that is exported saves nothing by itself.
+  win.webContents.session.on("will-download", (e, _, contents) => { if (isHidden(contents)) e.preventDefault(); });
+  win.once("ready-to-show", () => win.show());
+  // Windows shuts down or the person logs off. There is no time for questions.
+  win.on("query-session-end", hurry);
+  win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
+  win.on("closed", () => { win = undefined; });
+  // An app that once ran at this address could have left a page or a worker for it. That would be weft's own page now.
+  const { session } = win.webContents;
+  await session.clearStorageData({ origin: core.origin, storages: ["serviceworkers", "cachestorage", "indexdb", "localstorage", "filesystem"] }); // not cookies: they are the apps'
+  await session.clearCache();
+  await win.loadURL(core.url);
+}
+
+/** Tells weft's page what happens in the frames of the canvas. A frame is known by the name it was made with. */
+function followFrames() {
+  const wc = win.webContents;
+  const known = new Map(); // frame tree node -> its name, and whether the person used it since it last arrived
+  const entry = (frame) => {
+    if (!frame || frame.parent !== wc.mainFrame || !appOrigin || frame.origin !== appOrigin) return undefined;
+    if (!known.has(frame.frameTreeNodeId) && /^weft-\d+$/.test(frame.name)) known.set(frame.frameTreeNodeId, { name: frame.name, used: false, path: "" });
+    return known.get(frame.frameTreeNodeId);
+  };
+  const tell = (m) => wc.mainFrame.send("page", m);
+  const arrived = (frame, address, title) => {
+    const k = entry(frame);
+    if (!k || originOf(address) !== appOrigin) return;
+    const path = new URL(address).pathname;
+    tell({ kind: "moved", name: k.name, address, title, used: k.used });
+    if (path !== k.path) k.used = false;
+    k.path = path;
+  };
+  ipcMain.on("writing", (e, on) => { if (fromWeft(e)) agentHands.writes(on === true); });
+  ipcMain.on("frame", (e, m) => {
+    if (e.sender !== wc) return;
+    if (m?.kind === "inner") return agentHands.pressed(); // in a page inside of a page
+    const f = e.senderFrame;
+    const k = entry(f);
+    if (!k) return;
+    if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
+    else if (m?.kind === "press") {
+      k.used = true;
+      const mine = agentHands.mine(k.name, m);
+      tell({ kind: "press", name: k.name, agent: mine });
+    } else if (m?.kind === "links" && Array.isArray(m.links)) {
+      tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
+    } else if (m?.kind === "alt") {
+      tell({ kind: "alt", name: k.name, on: m.on === true });
+    } else if (m?.kind === "hover") {
+      if (agentHands.acts(k.name)) return;
+      const b = where(m.box);
+      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b });
+    } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
+      tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
+    } else if (m?.kind === "pins" && Array.isArray(m.pins)) {
+      tell({ kind: "pins", name: k.name, pins: m.pins.slice(0, 200).map((p) => ({ id: Number(p?.id), x: Number(p?.x), y: Number(p?.y) })).filter((p) => [p.id, p.x, p.y].every(Number.isFinite)) });
+    } else if (m?.kind === "changed") tell({ kind: "changed", name: k.name });
+    else if (m?.kind === "answer") {
+      const a = asked.get(m.n);
+      if (a?.frame === f.frameTreeNodeId) a.done(plain(m.value));
+    } else if (m?.kind === "wheel") {
+      const n = [m.dx, m.dy, m.x, m.y].map(Number);
+      if (n.every(Number.isFinite)) tell({ kind: "wheel", name: k.name, dx: n[0], dy: n[1], x: n[2], y: n[3], zoom: m.zoom === true });
+    }
+  });
+  wc.on("did-navigate-in-page", (_, url, isMain, processId, routingId) => {
+    if (!isMain) arrived(wc.mainFrame.frames.find((x) => x.processId === processId && x.routingId === routingId), url, "");
+  });
+  // A page that leaves the app, such as a sign-in at another company, gets a window of its own. It shares the
+  // app's cookies, and many such pages refuse to be shown inside another page anyway.
+  const leave = (e) => {
+    if (e.isMainFrame || !appOrigin || originOf(e.url) === appOrigin || !/^https?:/i.test(e.url)) return;
+    if (!e.frame || e.frame.parent !== wc.mainFrame) return;
+    e.preventDefault();
+    if (!agentHands.stops(e.url)) openWindow(e.url);
+  };
+  wc.on("will-frame-navigate", leave);
+  wc.on("will-redirect", leave);
+  return {
+    // weft opened a link by itself to show the page, and it is a file: nobody asked to save it.
+    isFile(frame) {
+      if (frame.parent !== wc.mainFrame || !/^weft-\d+$/.test(frame.name) || known.get(frame.frameTreeNodeId)?.path) return false;
+      tell({ kind: "file", name: frame.name });
+      return true;
+    },
+  };
+}
+
+function openWindow(url) {
+  if (originOf(url) === core.origin) return;
+  const w = new BrowserWindow({ width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  w.loadURL(url).catch(() => {}); // the window shows what went wrong
+}
+
+// Questions to the helper in a page of the app that wait for their answer.
+const asked = new Map();
+let question = 0;
+const where = (b) => {
+  const n = [b?.x, b?.y, b?.width, b?.height].map(Number);
+  return n.every(Number.isFinite) ? { x: n[0], y: n[1], width: n[2], height: n[3] } : undefined;
+};
+/** Only plain values, and not too many. */
+function plain(v) {
+  const text = JSON.stringify(v ?? null);
+  return text.length > 4 << 20 ? null : JSON.parse(text);
+}
+const pageNamed = (name) => (/^weft-\d+$/.test(name) ? win?.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin) : undefined);
+const frameNamed = (e, name) => (fromWeft(e) ? pageNamed(name) : undefined);
+
+ipcMain.handle("ask-page", (e, name, what, args) => askPage(frameNamed(e, name), what, args));
+function askPage(frame, what, args) {
+  if (!frame) return null;
+  const n = ++question;
+  return new Promise((ok) => {
+    const done = (v) => {
+      clearTimeout(late);
+      asked.delete(n);
+      ok(v);
+    };
+    const late = setTimeout(done, 3000, null);
+    asked.set(n, { frame: frame.frameTreeNodeId, done });
+    frame.send("ask", { n, what: String(what), args });
+  });
+}
+
+// An agent uses a page that the person sees. weft's page decides when, and says it to the person.
+ipcMain.handle("hands", async (e, what, name, m) => {
+  if (!fromWeft(e)) return null;
+  if (what === "returned") return agentHands.returned(String(name));
+  if (what === "rest") return agentHands.rest();
+  if (what === "log") return agentHands.log(String(name));
+  const frame = frameNamed(e, name);
+  if (!frame) return { no: "That page does not answer." };
+  if (what === "act") return agentHands.act(name, m ?? {});
+  if (what !== "run") return null;
+  // The code runs among the page's own scripts, like in a browser's console.
+  const late = new Promise((ok) => setTimeout(ok, 15_000, { no: "The code did not end within 15 seconds." }));
+  const run = frame.executeJavaScript(`(async () => { ${String(m?.code)}\n})().then((v) => ({ is: JSON.stringify(v) ?? "undefined" }), (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) }))`);
+  // The page can go away in the middle, and then the code never ends.
+  const node = frame.frameTreeNodeId;
+  let gone;
+  const left = new Promise((ok) => {
+    gone = (_, _url, _code, _status, _main, process, routing) => {
+      if (webFrameMain.fromId(process, routing)?.frameTreeNodeId === node) ok({ no: "The page loaded again or went away, which ended the code." });
+    };
+    win.webContents.on("did-frame-navigate", gone);
+  });
+  try {
+    return plain(await Promise.race([run.catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]));
+  } finally {
+    if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);
+  }
+});
+
+// What the app's frameworks and markup tell of some elements. It runs among the page's own scripts, so nothing in the answer is trusted.
+ipcMain.handle("trace", async (e, name, places, words) => {
+  const frame = frameNamed(e, name);
+  // Words that are only tried: the code is found by the ones that the page had.
+  const had = Array.isArray(words) ? words.slice(0, 500).filter((w) => Array.isArray(w?.place) && w.place.every(Number.isInteger)).map((w) => ({ place: w.place, text: String(w.text) })) : [];
+  if (!frame || !Array.isArray(places) || !places.every((p) => Array.isArray(p) && p.every(Number.isInteger))) return null;
+  const late = new Promise((ok) => setTimeout(ok, 4000, null));
+  const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
+  if (!Array.isArray(got?.nodes)) return got;
+  const codes = await unravel(got.nodes, Array.isArray(got.scripts) ? got.scripts : [], (scripts) => Promise.race([frame.executeJavaScript(`(${maps})(${JSON.stringify(scripts)})`).catch(() => null), late]));
+  return { nodes: got.nodes, ask: got.ask, codes };
+});
+
+const fromWeft = (e) => win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin;
+const box = (r) => {
+  const n = [r?.x, r?.y, r?.width, r?.height].map((v) => Math.round(Number(v)));
+  return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
+};
+
+// Something needs the person while they do something else.
+function toFront() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  app.focus({ steal: true });
+  win.focus();
+}
+const told = new Set(); // a notification that nobody holds loses its click
+ipcMain.handle("notify", (e, m) => {
+  if (!fromWeft(e) || win.isFocused() || !Notification.isSupported()) return;
+  const n = new Notification({ title: String(m?.title ?? "").slice(0, 100), body: String(m?.body ?? "").slice(0, 200) });
+  told.add(n);
+  n.on("close", () => told.delete(n));
+  n.on("click", () => {
+    told.delete(n);
+    if (!win) return;
+    toFront();
+    win.webContents.mainFrame.send("called", String(m?.thread ?? ""));
+  });
+  n.show();
+  win.flashFrame(true);
+  win.once("focus", () => win?.flashFrame(false));
+});
+
+// In a session of its own, which is only kept in memory: the request carries nothing of the person or of their app.
+ipcMain.handle("newer", (e) => (fromWeft(e) && app.isPackaged ? newer(app.getVersion(), (...a) => session.fromPartition("updates").fetch(...a)) : ""));
+ipcMain.handle("get-newer", (e) => { if (fromWeft(e)) return shell.openExternal(page); });
+
+// A page of the app outside the canvas, for one that does not work inside another page.
+ipcMain.handle("open-page", (e, address) => {
+  if (fromWeft(e) && typeof address === "string" && appOrigin && originOf(address) === appOrigin) openWindow(address);
+});
+
+// The person was in the browser, to sign in: weft comes back to the front.
+ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
+// Opens a page of the web in the person's browser.
+ipcMain.handle("open-web", (e, address) => {
+  if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
+});
+
+// A picture of a part of the window.
+ipcMain.handle("capture", async (e, rect) => {
+  const r = box(rect);
+  if (!fromWeft(e) || !r) return null;
+  let image = await win.webContents.capturePage(r);
+  if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
+  return image.isEmpty() ? null : image.toPNG().toString("base64");
+});
+
+// What the app has at a place of one of its pages. The answer comes from the app and is only shown as text.
+ipcMain.handle("describe", async (e, name, rect) => {
+  const r = box(rect);
+  const frame = fromWeft(e) && win.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin);
+  if (!frame || !r) return null;
+  const late = new Promise((ok) => setTimeout(ok, 2000, null));
+  const got = await Promise.race([frame.executeJavaScript(`(${look})(${JSON.stringify(r)})`).catch(() => null), late]);
+  const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+  return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500) } : null;
+});
+
+// Files made of the app's pages. One at a time; the person says where each goes.
+let exporting;
+let exported = "";
+const kinds = { png: ["Picture", "png"], pdf: ["PDF", "pdf"], video: ["Film", "webm"], canvas: ["Picture", "png"] };
+const between = (v, a, b, or) => (Number.isFinite(Number(v)) ? Math.min(b, Math.max(a, Number(v))) : or);
+ipcMain.handle("export", async (e, job) => {
+  if (!fromWeft(e) || exporting) return { problem: "weft is still busy with another export." };
+  const pages = (Array.isArray(job?.pages) ? job.pages : []).slice(0, 200).map((p) => (typeof p?.html === "string" ? { html: p.html, path: String(p.path) } : { address: String(p?.address), path: String(p?.path) })).filter((p) => p.html || originOf(p.address) === appOrigin);
+  const el = job?.element;
+  const clean = {
+    kind: String(job?.kind), pages, whole: job?.whole === true, scale: between(job?.scale, 1, 3, 1), width: Math.round(between(job?.width, 200, 4000, 1200)), height: Math.round(between(job?.height, 200, 4000, 800)),
+    seconds: between(job?.seconds, 1, 60, 5), fps: Math.round(between(job?.fps, 10, 60, 30)),
+    element: el && Array.isArray(el.place) && el.place.every(Number.isInteger) ? { place: el.place, tag: String(el.tag) } : undefined,
+  };
+  const { kind } = clean;
+  if (!pages.length || !kinds[kind] || (kind === "video" && pages.some((p) => p.html))) return { problem: "There is nothing to export." };
+  exporting = new AbortController();
+  const { signal } = exporting;
+  let temp;
+  try {
+    const name = String(job.name ?? "").replace(/[^\p{L}\p{N} ._-]+/gu, "-").replace(/^[. ]+/, "").slice(0, 80) || "page";
+    const many = kind === "png" && pages.length > 1;
+    const [label, ext] = kinds[kind];
+    const r = many ? await dialog.showOpenDialog(win, { title: "Choose a folder for the pictures", buttonLabel: "Save here", properties: ["openDirectory", "createDirectory"] })
+      : await dialog.showSaveDialog(win, { defaultPath: path.join(exported ? path.dirname(exported) : app.getPath("downloads"), `${name}.${ext}`), filters: [{ name: label, extensions: [ext] }] });
+    const to = many ? r.filePaths?.[0] : r.filePath;
+    if (r.canceled || !to) return { stopped: true };
+    if (kind === "canvas") {
+      // The window has just taken this picture itself.
+      const data = Buffer.from(String(job.data), "base64");
+      if (!data.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1"))) return { problem: "There is no picture to save." };
+      await writeFile(to, data);
+      return { saved: (exported = to), count: 1 };
+    }
+    for (const dir of [os.tmpdir(), many ? to : path.dirname(to)]) {
+      const s = await statfs(dir).catch(() => undefined); // if that can't be told, writing tells
+      if (s && s.bavail * s.bsize < 200 * 2 ** 20) return { problem: `There is too little room on the disk of ${dir} for an export. Make some room and try again.` };
+    }
+    // Nothing is written to the chosen place before all of it is ready.
+    temp = await mkdtemp(path.join(os.tmpdir(), "weft-export-"));
+    const files = [];
+    let told = 0;
+    await make(clean, {
+      origin: appOrigin, core, signal,
+      tell: (done, total) => {
+        if (Date.now() - told < 100 && done < total) return;
+        told = Date.now();
+        if (win && !win.isDestroyed()) win.webContents.mainFrame.send("page", { kind: "export", done, total });
+      },
+      save: async (as, data) => {
+        const file = path.join(temp, String(files.length));
+        await writeFile(file, data);
+        files.push({ file, as });
+      },
+    });
+    signal.throwIfAborted();
+    if (!many) await copyFile(files[0].file, to);
+    else {
+      for (const f of files) {
+        for (let i = 1; ; i++) {
+          try {
+            await copyFile(f.file, (exported = path.join(to, `${f.as}${i > 1 ? ` ${i}` : ""}.png`)), constants.COPYFILE_EXCL); // never over a file that is there
+            break;
+          } catch (err) {
+            if (err.code !== "EEXIST" || i > 999) throw err;
+          }
+        }
+      }
+    }
+    if (!many) exported = to;
+    return { saved: exported, count: files.length };
+  } catch (err) {
+    if (signal.aborted) return { stopped: true };
+    if (!(err instanceof Trouble)) say(`export: ${err?.stack ?? err}`);
+    return { problem: err instanceof Trouble ? err.message : `The export did not work: ${String(err?.message ?? err).split("\n")[0].slice(0, 300)}` };
+  } finally {
+    exporting = undefined;
+    if (temp) await rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+});
+ipcMain.handle("draw", async (e, html, name) => (fromWeft(e) ? (await pictureOf(String(html), String(name))).toString("base64") : null));
+ipcMain.handle("stop-export", (e) => { if (fromWeft(e)) exporting?.abort(); });
+ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showItemInFolder(exported); });
+
+// Text that is not saved.
+const drafts = new Drafts(path.join(stateDir, "drafts"));
+let lost = false; // what is not saved now could not be kept
+const good = (e, folder, text) => fromWeft(e) && typeof folder === "string" && folder && typeof text === "string";
+ipcMain.handle("keep-draft", async (e, folder, text) => { if (good(e, folder, text)) await drafts.keep(folder, text); });
+ipcMain.on("keep-draft-now", (e, folder, text) => {
+  try {
+    if (!good(e, folder, text ?? "")) throw new Error("not from weft");
+    if (text !== null) drafts.keepNow(folder, text);
+    lost = false;
+  } catch (err) {
+    say(`draft: ${err}`);
+    lost = true;
+  }
+  e.returnValue = !lost;
+});
+ipcMain.handle("read-draft", (e, folder) => (fromWeft(e) && typeof folder === "string" ? drafts.read(folder) : null));
+
+// The computer shuts down, restarts, or the person logs off: weft asks nothing and stops soon.
+const shutdownWait = 4000;
+let ending = false;
+function hurry() {
+  ending = true;
+  choose("ending"); // the window keeps what was typed last
+  setTimeout(() => { ending = false; }, 60_000); // another program can stop a shutdown
+}
+
+ipcMain.handle("choose-folder", async (e) => {
+  if (!fromWeft(e)) return null;
+  const r = await dialog.showOpenDialog(win, { title: "Choose the folder of the project", properties: ["openDirectory", "createDirectory"] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+const choose = (what) => win?.webContents.mainFrame.send("menu", what);
+Menu.setApplicationMenu(Menu.buildFromTemplate([
+  ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+  { label: "File", submenu: [
+    { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
+    { label: "Go to File…", accelerator: "CommandOrControl+P", click: () => choose("goto") },
+    { label: "Close Project", click: () => choose("home") }, { type: "separator" },
+    { label: "Settings…", accelerator: "CommandOrControl+,", click: () => choose("settings") }, { type: "separator" },
+    { label: "Save", accelerator: "CommandOrControl+S", click: () => choose("save") },
+    { label: "Save All", accelerator: "CommandOrControl+Shift+S", click: () => choose("save-all") },
+    { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
+  { role: "editMenu" },
+  { label: "View", submenu: [
+    { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
+    { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
+    { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
+    { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
+    // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.
+    ...[["Zoom to 100%", "zoom"], ["This Page", "page", "Shift+2"], ["All Pages", "pages", "Shift+1"]].map(([label, what, keys]) => ({ label, click: () => choose(what), ...(keys && process.platform !== "darwin" ? { accelerator: keys, registerAccelerator: false } : {}) })), { type: "separator" },
+    { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
+    { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
+    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },
+    { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
+  { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
+  { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
+  { role: "help", submenu: [{ label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+]));
+
+protocol.registerSchemesAsPrivileged([film]);
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => { win?.show(); win?.focus(); });
+  app.whenReady().then(() => {
+    // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.
+    for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => { hurry(); app.quit(); });
+    powerMonitor.on("shutdown", (e) => { // not on Windows
+      e?.preventDefault?.();
+      hurry();
+      app.quit();
+    });
+    // Connections and files may have changed while the computer slept.
+    powerMonitor.on("resume", () => {
+      alive.fresh();
+      pages.fresh();
+      choose("woke");
+    });
+    return start();
+  }).catch((err) => {
+    say(`weft could not start: ${err?.stack ?? err}`);
+    dialog.showErrorBox("weft could not start", String(err?.message ?? err));
+    app.exit(1);
+  });
+  app.on("window-all-closed", () => app.quit());
+  let stopped = false;
+  app.on("will-quit", (e) => {
+    quitting = true;
+    if (stopped || !core) return;
+    e.preventDefault();
+    core.stop(ending ? shutdownWait : undefined).finally(() => {
+      log.write("weft", "ends");
+      stopped = true;
+      app.quit();
+    });
+  });
+}

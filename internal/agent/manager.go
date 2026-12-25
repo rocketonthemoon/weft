@@ -1,0 +1,1128 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+	"github.com/rocketonthemoon/weft/internal/disk"
+	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/restore"
+	"github.com/rocketonthemoon/weft/internal/store"
+)
+
+// Options are what a Manager needs.
+type Options struct {
+	Dir     string // the project
+	UndoGit string // weft's git folder for undo
+	Project int64
+	Store   *store.Store
+	Book    *history.Book // writes the files of the project
+	Agents  *Agents
+	// Send tells the interface something: "threads" with []Head, "thread" with a Head, "entries" with Entries.
+	Send func(kind string, v any)
+	// Terminal shows a command to the person, for agents that let them sign in there.
+	Terminal func(name, command string, args, env []string, done func(code int)) error
+	Control  *Control // weft's own tools; nil for none
+}
+
+// Entries are the entries of a thread that changed.
+type Entries struct {
+	Thread  string            `json:"thread"`
+	Entries []json.RawMessage `json:"entries"`
+}
+
+// Refused is an error that the person can understand and act on.
+type Refused string
+
+func (r Refused) Error() string { return string(r) }
+
+// Manager keeps the threads of the open project.
+type Manager struct {
+	Options
+	dir   string   // the project without links
+	roots []string // names of the project's folder that an agent may use
+	undo  *restore.Repo
+
+	looking func() // tests come in between there
+
+	files sync.Mutex // held while files are looked at or put back; taken before mu
+
+	mu      sync.Mutex
+	threads []*thread
+	next    int
+	closed  bool
+	dirty   map[*thread]map[*Entry]bool
+	heads   map[*thread]bool
+	printed map[*thread]map[string]bool // terminals whose output the thread does not have yet
+	sent    int                         // bytes of entries, the last time
+	timer   *time.Timer
+	untidy  context.CancelFunc // stops tidying the snapshots
+	turns   sync.WaitGroup
+}
+
+type thread struct {
+	head    Head
+	entries []*Entry
+	lastID  int
+	loaded  bool
+	session string                            // the agent's name for it
+	changes map[int]map[string]restore.Change // by request: what the turn changed
+	counted map[restore.Change]File           // how many lines they change; replaced, never written to
+	pending map[string]restore.Change         // not kept or rejected yet; Old is what rejecting goes back to
+	tell    []string                          // what the agent should hear with the next request
+	back    *rejected                         // what the person rejected last, as long as nothing else happened
+
+	link      sync.Mutex // held while connecting
+	proc      *process
+	cancel    context.CancelFunc
+	inTurn    bool
+	agreed    map[string]int // what the person said yes to in this turn, when the agent asked by itself
+	uses      int            // of weft's tools in this turn
+	turn      int            // the entry of the running request
+	stopping  bool
+	replay    bool
+	refresh   bool
+	ran       bool // a tool ran in this turn that may change files without saying which
+	before    string
+	touched   map[string]bool
+	terminals map[string]*terminal
+	asked     map[int]chan said
+	queue     []Request
+	unsign    func()          // gives up the sign-in that waits for the browser
+	cut       *work           // the turn that never ended, until ready has looked at it
+	lost      []string        // files that this turn changed and that can't be undone
+	held      *Request        // waits until the person has signed in
+	key       string          // the running agent uses weft's tools with it
+	doing     context.Context // ends with the turn, or when it is stopped
+	endDoing  context.CancelFunc
+}
+
+// Request is what the person asks.
+type Request struct {
+	Text   string   `json:"text"`
+	Images []Image  `json:"images"`
+	About  *About   `json:"about"`
+	Files  []string `json:"files"`          // inside the project
+	From   string   `json:"from,omitempty"` // the agent that sends it; "" is the person
+	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed: only the person sends it
+}
+
+// said is what the person answers to a question. instead is what they want in place of what they rejected.
+type said struct {
+	choice  string
+	instead *Request
+}
+
+// body is what is saved of a thread.
+type body struct {
+	Session string                            `json:"session"`
+	Entries []*Entry                          `json:"entries,omitempty"` // of a thread from before they were saved one by one
+	LastID  int                               `json:"lastId"`
+	Changes map[int]map[string]restore.Change `json:"changes"`
+	Pending map[string]restore.Change         `json:"pending"`
+	Tell    []string                          `json:"tell"`
+	Queue   []Request                         `json:"queue,omitempty"`
+	Work    *work                             `json:"work,omitempty"`
+	Access  string                            `json:"access,omitempty"`
+}
+
+// Open prepares the threads of a project. No agent starts yet.
+func Open(ctx context.Context, o Options) (*Manager, error) {
+	m := &Manager{Options: o, dir: o.Dir, roots: []string{filepath.Clean(o.Dir)}, dirty: map[*thread]map[*Entry]bool{}, heads: map[*thread]bool{}, printed: map[*thread]map[string]bool{}}
+	if real, err := filepath.EvalSymlinks(o.Dir); err == nil {
+		m.dir = real
+		if real != m.roots[0] {
+			m.roots = append(m.roots, real)
+		}
+	}
+	list, err := o.Store.Threads(ctx, o.Project)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range list {
+		t := newThread(x.ID, x.Agent)
+		t.head.Title, t.head.Updated, t.head.Parent = x.Title, x.Updated, x.Parent
+		m.threads = append(m.threads, t)
+	}
+	return m, nil
+}
+
+func newThread(id, agent string) *thread {
+	return &thread{
+		head:    Head{ID: id, Agent: agent, Status: Idle, Options: []Option{}, Commands: []Command{}, Files: []File{}, Queue: []string{}, Access: AskRisky},
+		changes: map[int]map[string]restore.Change{}, pending: map[string]restore.Change{},
+		touched: map[string]bool{}, terminals: map[string]*terminal{}, asked: map[int]chan said{},
+	}
+}
+
+// List returns the threads, the last used first.
+func (m *Manager) List() []Head {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.list()
+}
+
+func (m *Manager) list() []Head {
+	out := []Head{}
+	for _, t := range m.threads {
+		out = append(out, t.copyHead())
+	}
+	slices.SortStableFunc(out, func(a, b Head) int { return int(b.Updated - a.Updated) })
+	return out
+}
+
+func (t *thread) copyHead() Head {
+	if t.head.V == 0 { // read from the last time
+		t.head.V = time.Now().UnixMilli()
+	}
+	h := t.head
+	h.Queue = []string{}
+	for _, q := range t.queue {
+		h.Queue = append(h.Queue, q.Text)
+	}
+	h.Options, h.Commands, h.Files = slices.Clone(h.Options), slices.Clone(h.Commands), slices.Clone(h.Files)
+	return h
+}
+
+func (m *Manager) headChanged(t *thread) {
+	t.head.V = max(t.head.V+1, time.Now().UnixMilli())
+	m.heads[t] = true
+	m.soon()
+}
+
+func (m *Manager) entryChanged(t *thread, e *Entry) {
+	e.V++
+	if m.dirty[t] == nil {
+		m.dirty[t] = map[*Entry]bool{}
+	}
+	m.dirty[t][e] = true
+	m.soon()
+}
+
+// soon tells the interface what changed. An agent answers in many small pieces, so they are collected for a moment: a
+// longer one when entries are large, as each of them is sent whole.
+func (m *Manager) soon() {
+	if m.timer == nil && !m.closed {
+		m.timer = time.AfterFunc(min(max(30*time.Millisecond, time.Duration(m.sent)*time.Second/(2<<20)), 500*time.Millisecond), m.flush)
+	}
+}
+
+func (m *Manager) flush() {
+	m.mu.Lock()
+	for t := range m.printed {
+		m.printOut(t)
+	}
+	m.timer, m.sent = nil, 0
+	var heads []Head
+	for t := range m.heads {
+		heads = append(heads, t.copyHead())
+	}
+	var changed []Entries
+	for t, set := range m.dirty {
+		x := Entries{Thread: t.head.ID}
+		for _, e := range t.entries {
+			if set[e] {
+				if b, err := json.Marshal(e); err == nil {
+					x.Entries = append(x.Entries, b)
+					m.sent += len(b)
+				}
+			}
+		}
+		changed = append(changed, x)
+	}
+	clear(m.heads)
+	clear(m.dirty)
+	m.mu.Unlock()
+	for _, x := range changed {
+		m.Send("entries", x)
+	}
+	for _, h := range heads {
+		m.Send("thread", h)
+	}
+}
+
+func (m *Manager) find(id string) (*thread, error) {
+	for _, t := range m.threads {
+		if t.head.ID == id {
+			return t, m.load(t)
+		}
+	}
+	return nil, Refused("That thread is gone.")
+}
+
+const damaged = Refused("This thread is damaged, so weft can't show it. Your files are not affected. You can start another thread.")
+
+func (m *Manager) load(t *thread) error {
+	if t.loaded {
+		return nil
+	}
+	text, err := m.Store.ThreadBody(context.Background(), t.head.ID)
+	if err != nil {
+		return err
+	}
+	var b body
+	if err := json.Unmarshal([]byte(text), &b); err != nil {
+		return damaged
+	}
+	list, err := m.Store.ThreadEntries(context.Background(), t.head.ID)
+	if err != nil {
+		return err
+	}
+	for _, x := range list {
+		var e Entry
+		if err := json.Unmarshal([]byte(x.Body), &e); err != nil {
+			return damaged
+		}
+		e.saved = e.V + 1
+		b.Entries = append(b.Entries, &e)
+	}
+	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
+	for _, r := range b.Queue {
+		r.Kept = true
+		t.queue = append(t.queue, r)
+	}
+	if b.Access != "" {
+		t.head.Access = b.Access
+	}
+	if b.Changes != nil {
+		t.changes = b.Changes
+	}
+	if b.Pending != nil {
+		t.pending = b.Pending
+	}
+	return nil
+}
+
+// save keeps a thread: of its entries only what changed since the last time, as a long thread is saved every few seconds.
+// m.mu is held.
+func (m *Manager) save(t *thread) {
+	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
+		return
+	}
+	m.printOut(t)
+	var changed []*Entry
+	var list []store.ThreadEntry
+	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
+	for _, e := range t.entries {
+		if e.saved == e.V+1 || err != nil {
+			continue
+		}
+		var one []byte
+		one, err = json.Marshal(e)
+		changed, list = append(changed, e), append(list, store.ThreadEntry{ID: e.ID, Body: string(one)})
+	}
+	if err == nil {
+		err = m.Store.SaveThread(context.Background(), m.Project,
+			store.Thread{ID: t.head.ID, Agent: t.head.Agent, Title: t.head.Title, Updated: t.head.Updated, Parent: t.head.Parent, Body: string(b), Entries: list})
+	}
+	if err != nil {
+		t.head.Problem = "This thread could not be saved: " + err.Error()
+		return
+	}
+	for _, e := range changed {
+		e.saved = e.V + 1
+	}
+}
+
+// Read returns a thread with its entries.
+func (m *Manager) Read(ctx context.Context, id string) (Head, []json.RawMessage, error) {
+	if err := m.ready(ctx, id); err != nil {
+		return Head{}, nil, err
+	}
+	m.mu.Lock()
+	t, err := m.find(id)
+	m.mu.Unlock()
+	if err != nil {
+		return Head{}, nil, err
+	}
+	m.count(ctx, t)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []json.RawMessage{}
+	for _, e := range t.entries {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return Head{}, nil, err
+		}
+		out = append(out, b)
+	}
+	return t.copyHead(), out, nil
+}
+
+// New starts a thread with an agent.
+func (m *Manager) New(agent string) (Head, error) {
+	if _, err := m.Agents.Get(agent); err != nil {
+		return Head{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return Head{}, Refused("Another project is open now.")
+	}
+	t := newThread(rand.Text(), agent)
+	t.loaded = true
+	t.head.Updated = time.Now().UnixMilli()
+	t.head.Status = Starting
+	m.threads = append(m.threads, t)
+	m.headChanged(t)
+	m.turns.Go(func() { m.start(t) })
+	return t.copyHead(), nil
+}
+
+// start connects a thread so that its models and commands can be shown, and goes on with what waits.
+func (m *Manager) start(t *thread) {
+	err := m.connect(t)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t.inTurn {
+		return
+	}
+	m.after(t, err)
+	if t.head.Status == Idle {
+		if t.held != nil {
+			r := *t.held
+			t.held = nil
+			m.begin(t, r, t.lastRequest())
+			return
+		}
+		m.nextInQueue(t)
+	}
+}
+
+func (t *thread) lastRequest() *Entry {
+	for _, e := range slices.Backward(t.entries) {
+		if e.Type == "user" {
+			return e
+		}
+	}
+	return nil
+}
+
+// after sets the status after connecting or a turn.
+func (m *Manager) after(t *thread, err error) {
+	t.head.Problem = ""
+	var need *acp.RequestError
+	switch {
+	case err == nil:
+		t.head.Status = Idle
+	case errors.As(err, &need) && need.Code == -32000 && len(t.head.Ways) > 0:
+		t.head.Status = SignIn
+	default:
+		t.head.Status, t.head.Problem = Broken, plain(err)
+	}
+	m.headChanged(t)
+}
+
+// plain is what an agent says went wrong, without the protocol around it.
+func plain(err error) string {
+	var r *acp.RequestError
+	if errors.As(err, &r) {
+		var d struct{ Error, Message, Details string }
+		_ = json.Unmarshal(r.Data, &d)
+		for _, s := range []string{d.Details, d.Message, d.Error} {
+			if s != "" && s != r.Message {
+				return r.Message + ": " + s
+			}
+		}
+		return r.Message
+	}
+	return err.Error()
+}
+
+// connect starts the agent of a thread and opens its session, if that is not done. An agent that ends right after its
+// start gets a second try.
+func (m *Manager) connect(t *thread) error {
+	err := m.connectOnce(t)
+	if errors.As(err, new(missed)) {
+		err = m.connectOnce(t)
+	}
+	return err
+}
+
+func (m *Manager) connectOnce(t *thread) error {
+	t.link.Lock()
+	defer t.link.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.mu.Lock()
+	if m.closed || t.stopping {
+		m.mu.Unlock()
+		return context.Canceled
+	}
+	p := t.proc
+	t.cancel = cancel
+	session := t.session
+	m.mu.Unlock()
+	if p != nil {
+		select {
+		case <-p.conn.Done():
+		default:
+			if session != "" {
+				return nil
+			}
+		}
+	}
+	c, err := m.Agents.Get(t.head.Agent)
+	if err != nil {
+		return err
+	}
+	if p == nil || closed(p.conn.Done()) {
+		env, err := environment(c, m.Agents.Secret)
+		if err != nil {
+			return err
+		}
+		if p, err = launch(ctx, c, m.dir, env, &client{m, t}); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		t.proc = p
+		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
+		t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
+		t.head.Ways = ways(p.init.AuthMethods)
+		over := m.closed
+		m.mu.Unlock()
+		if over {
+			p.stop()
+			return context.Canceled
+		}
+	}
+	ctx, late := context.WithTimeout(ctx, startWait)
+	defer late()
+	var modes *acp.SessionModeState
+	var opts []acp.SessionConfigOption
+	can := p.init.AgentCapabilities
+	fresh := session == ""
+	if !fresh {
+		id := acp.SessionId(session)
+		switch {
+		case can.SessionCapabilities.Resume != nil:
+			var r acp.ResumeSessionResponse
+			r, err = p.conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: id, Cwd: m.dir, McpServers: m.servers(t, p)})
+			modes, opts = r.Modes, r.ConfigOptions
+		case can.LoadSession:
+			m.setReplay(t, true)
+			var r acp.LoadSessionResponse
+			r, err = p.conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: id, Cwd: m.dir, McpServers: m.servers(t, p)})
+			m.setReplay(t, false)
+			modes, opts = r.Modes, r.ConfigOptions
+		default:
+			err = errors.New("no way to go on")
+		}
+		var need *acp.RequestError
+		if errors.As(err, &need) && need.Code == -32000 {
+			return err
+		}
+		fresh = err != nil
+	}
+	if fresh {
+		r, err := p.conn.NewSession(ctx, acp.NewSessionRequest{Cwd: m.dir, McpServers: m.servers(t, p)})
+		if err != nil {
+			return p.failed(err)
+		}
+		modes, opts = r.Modes, r.ConfigOptions
+		m.mu.Lock()
+		if session != "" && slices.ContainsFunc(t.entries, func(e *Entry) bool { return e.Type != "user" && e.Type != "note" }) {
+			m.note(t, "The agent does not remember this thread. It starts again from here, without what was said above.")
+		}
+		t.session = string(r.SessionId)
+		m.mu.Unlock()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t.setOptions(options(modes, opts))
+	m.headChanged(t)
+	return nil
+}
+
+func (m *Manager) setReplay(t *thread, on bool) {
+	m.mu.Lock()
+	t.replay = on
+	m.mu.Unlock()
+}
+
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+func ways(list []acp.AuthMethod) []Way {
+	var out []Way
+	for _, a := range list {
+		switch {
+		case a.Terminal != nil:
+			x := a.Terminal
+			out = append(out, Way{ID: string(x.Id), Name: x.Name, About: deref(x.Description), args: x.Args, env: x.Env, term: true})
+		case a.Agent != nil:
+			out = append(out, Way{ID: string(a.Agent.Id), Name: a.Agent.Name, About: deref(a.Agent.Description)})
+		}
+	}
+	return out
+}
+
+// SignIn signs in the way that the person chose, then goes on. No way gives up the one that waits for the browser.
+func (m *Manager) SignIn(id, way string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	if way == "" {
+		if t.unsign != nil {
+			t.unsign()
+		}
+		return nil
+	}
+	i := slices.IndexFunc(t.head.Ways, func(w Way) bool { return w.ID == way })
+	if i < 0 || t.proc == nil || t.inTurn || t.head.Signing != "" || t.head.Status == Starting {
+		return Refused("The agent does not offer that now.")
+	}
+	w, p := t.head.Ways[i], t.proc
+	if w.term {
+		c, err := m.Agents.Get(t.head.Agent)
+		if err != nil {
+			return err
+		}
+		env, err := environment(c, m.Agents.Secret)
+		if err != nil {
+			return err
+		}
+		for k, v := range w.env {
+			env = append(env, k+"="+v)
+		}
+		was := t.head.Status
+		t.head.Status, t.head.Problem, t.head.Signing = Starting, "", "terminal"
+		m.headChanged(t)
+		m.turns.Go(func() {
+			err := m.Terminal("Sign in to "+c.Name, c.Command, append(slices.Clone(c.Args), w.args...), env, func(code int) {
+				m.mu.Lock()
+				t.head.Signing = ""
+				if code != 0 {
+					t.head.Status, t.head.Problem = was, "Signing in did not finish."
+				}
+				m.headChanged(t)
+				m.mu.Unlock()
+				if code != 0 {
+					return
+				}
+				p.stop() // it reads the new sign-in when it starts again
+				m.start(t)
+			})
+			if err != nil {
+				m.mu.Lock()
+				t.head.Signing = ""
+				m.after(t, err)
+				m.mu.Unlock()
+			}
+		})
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	was := t.head.Status
+	t.head.Status, t.head.Problem, t.head.Signing, t.unsign = Starting, "", "browser", cancel
+	m.headChanged(t)
+	m.turns.Go(func() {
+		_, err := p.conn.Authenticate(ctx, acp.AuthenticateRequest{MethodId: acp.AuthMethodId(w.ID)})
+		over := ctx.Err()
+		cancel()
+		if over != nil {
+			p.stop() // it still waits for the browser: the next try gets a new one
+		}
+		m.mu.Lock()
+		t.head.Signing, t.unsign = "", nil
+		switch {
+		case over != nil:
+			err = nil
+		case err != nil:
+			t.head.Status, t.head.Problem = was, plain(p.explain(err))
+		}
+		failed := t.head.Problem != ""
+		m.headChanged(t)
+		m.mu.Unlock()
+		if !failed {
+			m.start(t) // a new session says by itself whether it still wants a sign-in
+		}
+	})
+	return nil
+}
+
+// Ask sends a request, or puts it in the queue while the agent works.
+func (m *Manager) Ask(id string, r Request) error {
+	if strings.TrimSpace(r.Text) == "" && len(r.Images) == 0 {
+		return Refused("There is nothing to send.")
+	}
+	if err := m.ready(context.Background(), id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	if m.closed {
+		return Refused("Another project is open now.")
+	}
+	if t.inTurn || t.head.Status == Starting || t.head.Status == SignIn {
+		r.Kept = false
+		t.queue = append(t.queue, r)
+		m.headChanged(t)
+		m.save(t)
+		return nil
+	}
+	m.begin(t, r, nil)
+	return nil
+}
+
+// Queue sends a waiting request now, or takes it out.
+func (m *Manager) Queue(id string, at int, send bool) error {
+	if err := m.ready(context.Background(), id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	if at < 0 || at >= len(t.queue) {
+		return Refused("That is not waiting any more.")
+	}
+	if send && (t.inTurn || t.head.Status == Starting || t.head.Status == SignIn) {
+		return Refused("The agent is still working.")
+	}
+	r := t.queue[at]
+	t.queue = slices.Delete(t.queue, at, at+1)
+	m.headChanged(t)
+	m.save(t)
+	if send {
+		m.begin(t, r, nil)
+	}
+	return nil
+}
+
+func (m *Manager) nextInQueue(t *thread) {
+	at := slices.IndexFunc(t.queue, func(r Request) bool { return !r.Kept })
+	if at >= 0 && !m.closed {
+		r := t.queue[at]
+		t.queue = slices.Delete(t.queue, at, at+1)
+		m.begin(t, r, nil)
+	}
+}
+
+// begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
+func (m *Manager) begin(t *thread, r Request, e *Entry) {
+	if e == nil {
+		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Images: r.Images, About: r.About})
+	}
+	if t.head.Title == "" {
+		if t.head.Title = short(r.Text); t.head.Title == "" {
+			t.head.Title = "Picture"
+		}
+	}
+	t.head.Status, t.head.Problem = Working, ""
+	t.head.Updated = time.Now().UnixMilli()
+	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
+	t.head.Stopping = false
+	t.agreed = nil
+	t.lost, t.back = nil, nil
+	t.uses, t.head.Uses = 0, 0
+	t.doing, t.endDoing = context.WithCancel(context.Background())
+	clear(t.touched)
+	m.entryChanged(t, e)
+	m.headChanged(t)
+	m.save(t)
+	m.turns.Go(func() { m.runTurn(t, r) })
+}
+
+func (m *Manager) runTurn(t *thread, r Request) {
+	done := make(chan struct{})
+	go m.keepSaving(t, done)
+	reason, err := m.prompt(t, r)
+	if t.before != "" { // only this goroutine writes it during a turn
+		if rerr := m.look(t); rerr != nil && err == nil {
+			err = rerr
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	close(done)
+	t.endDoing()
+	stopped := t.stopping
+	t.inTurn, t.stopping = false, false
+	t.head.Stopping = false
+	t.head.Turns++
+	for _, e := range t.entries {
+		if e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
+			e.Tool.Status = "failed"
+			if stopped {
+				e.Tool.Status = "stopped"
+			}
+			m.entryChanged(t, e)
+		}
+	}
+	m.printOut(t)
+	for id, x := range t.terminals {
+		go x.end()
+		delete(t.terminals, id)
+	}
+	if stopped {
+		err = nil
+		m.note(t, "Stopped. Changes that were already made are still there.")
+	}
+	if len(t.lost) > 0 {
+		m.note(t, "This changed too, but can't be undone, because it is over 50 MB or could not be read: "+strings.Join(t.lost, ", ")+".")
+	}
+	m.after(t, err)
+	if t.head.Status == SignIn {
+		t.held = &r
+	}
+	switch reason {
+	case acp.StopReasonMaxTokens:
+		m.note(t, "The agent stopped because its answer got too long.")
+	case acp.StopReasonMaxTurnRequests:
+		m.note(t, "The agent stopped because it took too many steps. Ask it to go on if you want.")
+	case acp.StopReasonRefusal:
+		m.note(t, "The agent refused to go on.")
+	}
+	t.head.Updated = time.Now().UnixMilli()
+	m.save(t)
+	if !stopped && t.head.Status == Idle {
+		m.nextInQueue(t)
+	}
+}
+
+func (m *Manager) note(t *thread, text string) {
+	m.entryChanged(t, t.add(&Entry{Type: "note", Text: text}))
+}
+
+func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
+	if err := m.connect(t); err != nil {
+		return "", err
+	}
+	if err := m.snapshot(t); err != nil {
+		return "", err
+	}
+	reason, err := m.send(t, r)
+	if errors.As(err, new(missed)) { // nothing was done yet
+		if err = m.connect(t); err == nil {
+			reason, err = m.send(t, r)
+		}
+	}
+	return reason, err
+}
+
+func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
+	m.mu.Lock()
+	if t.stopping {
+		m.mu.Unlock()
+		return "", nil
+	}
+	p := t.proc
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t.cancel = cancel
+	blocks := []acp.ContentBlock{}
+	if len(t.tell) > 0 {
+		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
+	}
+	if r.From != "" {
+		blocks = append(blocks, acp.TextBlock("[This message is from "+r.From+", another agent that works in this project for the person. The person did not write it. "+r.From+" reads your answer, so say in it what you did and found.]"))
+	}
+	blocks = append(blocks, m.blocks(r, t.head.Images)...)
+	session := acp.SessionId(t.session)
+	m.mu.Unlock()
+	res, err := p.conn.Prompt(ctx, acp.PromptRequest{SessionId: session, Prompt: blocks})
+	if err != nil {
+		return "", p.failed(err)
+	}
+	m.mu.Lock()
+	t.tell = nil
+	m.mu.Unlock()
+	return res.StopReason, nil
+}
+
+func (m *Manager) blocks(r Request, images bool) []acp.ContentBlock {
+	var out []acp.ContentBlock
+	if r.Text != "" {
+		out = append(out, acp.TextBlock(r.Text))
+	}
+	if a := r.About; a != nil {
+		s := "The person marked an area of the running app"
+		if a.Address != "" {
+			s += " at " + a.Address
+		}
+		s += ", on the page " + a.Page + "."
+		if a.Element != "" {
+			s += "\nWhat is there: " + a.Element
+		}
+		if a.Source != "" {
+			s += "\nIts source is probably: " + a.Source
+		}
+		if images && len(r.Images) > 0 {
+			s += "\nThe picture shows that area."
+		}
+		out = append(out, acp.TextBlock(s))
+	}
+	if images {
+		for _, i := range r.Images {
+			out = append(out, acp.ImageBlock(i.Data, i.Mime))
+		}
+	}
+	for _, f := range r.Files {
+		if !filepath.IsLocal(filepath.FromSlash(f)) {
+			continue
+		}
+		p := filepath.ToSlash(filepath.Join(m.dir, filepath.FromSlash(f)))
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p // C:/
+		}
+		out = append(out, acp.ResourceLinkBlock(f, (&url.URL{Scheme: "file", Path: p}).String()))
+	}
+	return out
+}
+
+// Stop ends what the agent does now. Changes that it made stay.
+func (m *Manager) Stop(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	m.stop(t)
+	return nil
+}
+
+// stop ends what a thread does, and what the threads do that it started. m.mu is held.
+func (m *Manager) stop(t *thread) {
+	for _, x := range m.helpers(t) {
+		m.stop(x)
+	}
+	if t.head.Parent != "" { // what still waits came from the agent that started it
+		t.queue = slices.DeleteFunc(t.queue, func(r Request) bool { return r.From != "" })
+		m.headChanged(t)
+	}
+	if !t.inTurn || t.stopping {
+		return
+	}
+	t.stopping, t.head.Stopping = true, true
+	m.headChanged(t)
+	t.endDoing()
+	for id, answer := range t.asked {
+		delete(t.asked, id)
+		close(answer)
+	}
+	p, turn, session := t.proc, t.turn, t.session
+	if p == nil || session == "" || t.before == "" {
+		if t.cancel != nil {
+			t.cancel()
+		}
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = p.conn.Cancel(ctx, acp.CancelNotification{SessionId: acp.SessionId(session)})
+	}()
+	time.AfterFunc(8*time.Second, func() {
+		m.mu.Lock()
+		still := t.inTurn && t.turn == turn && t.proc == p
+		m.mu.Unlock()
+		if still {
+			p.stop()
+		}
+	})
+}
+
+// Answer answers what the agent asked. always remembers it for this project. instead goes with a no: what the agent should
+// do in its place.
+func (m *Manager) Answer(id string, entry int, choice string, instead *Request) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	answer := t.asked[entry]
+	i := slices.IndexFunc(t.entries, func(e *Entry) bool { return e.ID == entry })
+	if answer == nil || i < 0 || !slices.ContainsFunc(t.entries[i].Tool.Choices, func(c Choice) bool {
+		return c.ID == choice && (instead == nil || c.Kind == "reject_once")
+	}) {
+		return Refused("The agent does not wait for that any more.")
+	}
+	delete(t.asked, entry)
+	if instead != nil {
+		instead.From, instead.Kept = "", false
+	}
+	answer <- said{choice, instead}
+	return nil
+}
+
+// SetOption changes the model, the mode or another setting of a thread.
+func (m *Manager) SetOption(ctx context.Context, id, option, value string) error {
+	m.mu.Lock()
+	t, err := m.find(id)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	i := slices.IndexFunc(t.head.Options, func(o Option) bool { return o.ID == option })
+	if i < 0 || t.proc == nil || !slices.ContainsFunc(t.head.Options[i].Values, func(v OptionValue) bool { return v.Value == value }) {
+		m.mu.Unlock()
+		return Refused("The agent does not offer that now.")
+	}
+	o, p, session := t.head.Options[i], t.proc, acp.SessionId(t.session)
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var list []acp.SessionConfigOption
+	if o.mode {
+		_, err = p.conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: session, ModeId: acp.SessionModeId(value)})
+	} else {
+		r := acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{SessionId: session, ConfigId: acp.SessionConfigId(o.ID), Value: acp.SessionConfigValueId(value)}}
+		if o.yesNo {
+			r = acp.SetSessionConfigOptionRequest{Boolean: &acp.SetSessionConfigOptionBoolean{Type: "boolean", SessionId: session, ConfigId: acp.SessionConfigId(o.ID), Value: value == "on"}}
+		}
+		var res acp.SetSessionConfigOptionResponse
+		res, err = p.conn.SetSessionConfigOption(ctx, r)
+		list = res.ConfigOptions
+	}
+	if err != nil {
+		return Refused(plain(p.explain(err)))
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if list != nil {
+		t.setOptions(options(nil, list))
+	} else if i := slices.IndexFunc(t.head.Options, func(o Option) bool { return o.ID == option }); i >= 0 {
+		t.head.Options[i].Value = value
+	}
+	m.headChanged(t)
+	return nil
+}
+
+// Remove deletes a thread. The files that its agent changed stay as they are.
+func (m *Manager) Remove(ctx context.Context, id string) error {
+	m.mu.Lock()
+	t, err := m.find(id)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	if t.inTurn {
+		m.mu.Unlock()
+		return Refused("The agent is still working in that thread. Stop it first.")
+	}
+	m.threads = slices.DeleteFunc(m.threads, func(x *thread) bool { return x == t })
+	delete(m.heads, t)
+	delete(m.dirty, t)
+	delete(m.printed, t)
+	p := t.proc
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.loaded = false // a late save must not bring it back
+	list := m.list()
+	m.mu.Unlock()
+	if p != nil {
+		go p.stop()
+	}
+	m.Send("threads", list)
+	return m.Store.RemoveThread(ctx, id)
+}
+
+// Close ends every agent of the project and what they started.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	if m.untidy != nil {
+		m.untidy()
+	}
+	var all sync.WaitGroup
+	for _, t := range m.threads {
+		if t.inTurn {
+			t.stopping = true
+			t.endDoing()
+		}
+		for id, answer := range t.asked {
+			delete(t.asked, id)
+			close(answer)
+		}
+		if t.cancel != nil {
+			t.cancel()
+		}
+		if p := t.proc; p != nil {
+			all.Go(p.stop)
+		}
+		for _, x := range t.terminals {
+			all.Go(x.end)
+		}
+	}
+	m.mu.Unlock()
+	all.Wait()
+	m.turns.Wait()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+}
+
+// snapshot remembers the project before a turn. Without that no agent works: its changes could not be undone.
+func (m *Manager) snapshot(t *thread) error {
+	m.files.Lock()
+	defer m.files.Unlock()
+	ctx := context.Background()
+	if err := m.Book.Here(); err != nil {
+		return Refused("The folder of this project is not there any more, so the agent did not start.")
+	}
+	if n, ok := disk.Least(m.UndoGit, m.dir); ok && n < disk.None {
+		return Refused("Only " + disk.Words(n) + " is free on this disk. weft could not undo what the agent changes, so it did not let it start. Make some room and send it again.")
+	}
+	if err := m.openUndo(ctx); err != nil {
+		return err
+	}
+	id, err := m.undo.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("weft can't remember how the files are now, so it did not let the agent start: %w", err)
+	}
+	m.mu.Lock()
+	t.before = id
+	m.save(t)
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) openUndo(ctx context.Context) (err error) {
+	if m.undo != nil {
+		return nil
+	}
+	undo, err := restore.Open(ctx, m.dir, m.UndoGit)
+	if err != nil {
+		return err
+	}
+	m.undo = undo
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.closed {
+		ctx, cancel := context.WithCancel(context.Background())
+		m.untidy = cancel
+		m.turns.Go(func() { _ = undo.Tidy(ctx) }) // if it does not work, there is just more on the disk
+	}
+	return nil
+}

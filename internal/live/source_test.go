@@ -1,0 +1,65 @@
+package live
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+func TestEditingTheCode(t *testing.T) {
+	dir := t.TempDir()
+	page := `<!doctype html><link rel=stylesheet href=a.css><ul><li class="trip">One</li></ul>`
+	css := ".trip { border-radius: 12px; }\n"
+	file(t, filepath.Join(dir, "index.html"), page)
+	file(t, filepath.Join(dir, "a.css"), css)
+	file(t, filepath.Join(dir, ".next", "a.css"), css) // built from the other one
+	s, _ := server(t)
+	open := post2(t, s, dir)
+	q := "?project=" + strconv.FormatInt(open.Project.ID, 10)
+	nodes := []map[string]any{
+		{"up": -1, "tag": "body", "kids": []string{"ul"}},
+		{"up": 0, "tag": "ul", "kids": []string{"li"}},
+		{"up": 1, "tag": "li", "classes": []string{"trip"}, "text": "One"},
+	}
+	var places []place
+	ask(t, s, "POST", "/live/source"+q, map[string]any{"page": "/", "nodes": nodes, "ask": []int{2, -1, 99}}, &places, http.StatusOK)
+	if len(places) != 3 || places[0].Sure != "exact" || places[0].File != "index.html" || places[1].Sure != "unknown" || places[2].Sure != "unknown" {
+		t.Fatalf("%+v", places)
+	}
+	edit := map[string]any{"page": "/", "nodes": nodes, "want": map[string]any{"property": "border-radius", "value": "24px", "selector": ".trip"}}
+	ask(t, s, "POST", "/live/edit?project=999", edit, nil, http.StatusConflict)
+	var done struct {
+		ID   int
+		File string
+		Line int
+		No   string
+	}
+	ask(t, s, "POST", "/live/edit"+q, edit, &done, http.StatusOK)
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.css")); string(got) != ".trip { border-radius: 24px; }\n" || done.File != "a.css" || done.Line != 1 {
+		t.Fatalf("%s %+v", got, done)
+	}
+	// What changed since is not overwritten by taking the change back.
+	file(t, filepath.Join(dir, "a.css"), "mine")
+	ask(t, s, "POST", "/live/edit/undo"+q, map[string]int{"id": done.ID}, nil, http.StatusConflict)
+	file(t, filepath.Join(dir, "a.css"), ".trip { border-radius: 24px; }\n")
+	ask(t, s, "POST", "/live/edit/undo"+q, map[string]int{"id": done.ID}, nil, http.StatusOK)
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.css")); string(got) != css {
+		t.Fatalf("%s", got)
+	}
+
+	// A link that leads out of the project is not followed.
+	outside := filepath.Join(t.TempDir(), "b.css")
+	file(t, outside, css)
+	if err := os.Remove(filepath.Join(dir, "a.css")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "a.css")); err != nil {
+		t.Skip(err)
+	}
+	ask(t, s, "POST", "/live/edit"+q, edit, &done, http.StatusOK)
+	if got, _ := os.ReadFile(outside); string(got) != css || done.No == "" {
+		t.Fatalf("%s %+v", got, done)
+	}
+}

@@ -1,0 +1,286 @@
+<script lang="ts">
+  import { tick, untrack } from "svelte";
+  import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
+  import { isDesign } from "./draw.svelte.ts";
+  import Pick from "./Pick.svelte";
+
+  let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[]; marking: boolean; design: boolean; // a design is on the canvas, not the app
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
+  } = $props();
+
+  let box: HTMLTextAreaElement;
+  let picker: HTMLInputElement;
+  let found = $state.raw<{ icon: string; name: string; note?: string; take: () => void }[]>([]);
+  let at = $state(0);
+  let word = { from: 0, to: 0 };
+  let asked = 0;
+
+  const t = $derived(agents.thread);
+  const empty = $derived(!draft.text.trim() && !draft.images.length);
+  const name = $derived(agents.agent?.name ?? "the agent");
+  const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const full = $derived(t?.size && t.used ? Math.round((t.used / t.size) * 100) : 0);
+
+  // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
+  const asks = $derived(agents.question?.tool?.choices ?? []);
+  const only = (kind: string) => { const l = asks.filter((c) => c.kind === kind); return l.length === 1 ? l[0] : undefined; };
+  const no = $derived(only("reject_once"));
+  let older = $state(false);
+  $effect(() => { void [agents.question?.id, agents.open]; older = untrack(() => !empty); });
+  $effect(() => { if (empty) older = false; });
+  const instead = $derived(!!no && !older);
+
+  async function reject() {
+    if (!no || empty) return;
+    const r = $state.snapshot(draft) as Request;
+    draft = { text: "", images: [], about: null, files: [] };
+    onclearmark();
+    found = [];
+    await onanswer(no.id, r).catch((e) => { back(r); onerror(e); });
+  }
+  function back(r: Request) {
+    draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, files: [...new Set([...r.files, ...draft.files])] };
+  }
+
+  export async function focus() {
+    await tick();
+    box?.focus();
+  }
+
+  export async function send() {
+    if (empty) return;
+    if (!agents.agent) return onnone();
+    const r = $state.snapshot(draft) as Request;
+    // At once: what is typed while it is being sent is the next message.
+    draft = { text: "", images: [], about: null, files: [] };
+    onclearmark();
+    found = [];
+    onerror(""); // what went wrong before is over
+    onsent();
+    try {
+      await agents.send(r);
+    } catch (e) {
+      back(r);
+      onerror(e);
+    }
+  }
+
+  /** What is typed right now after @ or /. */
+  async function look() {
+    const upTo = draft.text.slice(0, box.selectionStart);
+    const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
+    const turn = ++asked;
+    at = 0;
+    if (!m) return void (found = []);
+    const q = m[1].toLowerCase();
+    word = { from: upTo.length - m[1].length - 1, to: upTo.length };
+    if (upTo[word.from] === "/") {
+      found = (t?.commands ?? []).filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => put(`/${c.name} `) }));
+      return;
+    }
+    const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));
+    const picture = "picture".startsWith(q) ? [{ icon: "file-media", name: "Picture", note: "From this computer", take: () => { put(""); picker.click(); } }] : [];
+    found = [...picture, ...places];
+    const files = await agents.files(q).catch(() => []);
+    if (turn !== asked) return;
+    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(""); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+  }
+
+  async function put(s: string) {
+    draft.text = draft.text.slice(0, word.from) + s + draft.text.slice(word.to);
+    found = [];
+    await tick();
+    box.focus();
+    box.selectionStart = box.selectionEnd = word.from + s.length;
+  }
+
+  function key(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    if (found.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        at = (at + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+        tick().then(() => document.getElementById(`found-${at}`)?.scrollIntoView({ block: "nearest" }));
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        return found[at].take();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        asked++;
+        return void (found = []);
+      }
+    }
+    const yes = e.key === "Enter" ? only("allow_once") : e.key === "Backspace" ? no : undefined;
+    if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
+      if (!yes) return;
+      e.preventDefault();
+      onanswer(yes.id).catch(onerror);
+    } else if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (instead) reject();
+      else send();
+    } else if (e.key === "Escape" && agents.busy && !t?.stopping) agents.act("stop").catch(onerror);
+  }
+
+  async function add(files: Iterable<File>) {
+    for (const f of files) {
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
+      if (f.size > 8 << 20) return onerror(new Error("That picture is larger than 8 MB."));
+      const url = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(f); });
+      draft.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type });
+    }
+  }
+
+  function paste(e: ClipboardEvent) {
+    if (e.clipboardData?.files.length) {
+      e.preventDefault();
+      add(e.clipboardData.files);
+    }
+  }
+
+  function more() {
+    const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
+    draft.text += `${gap}@`;
+    tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
+  }
+
+  // When weft asks before the agent uses it. The agent's own choices are its own.
+  const ways = $derived([
+    { id: "ask", name: "Ask always", about: "Before everything except looking, also files and commands" },
+    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal command" },
+    { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
+  ]);
+  const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
+  // The agent's own settings: how it asks goes with when weft asks, the rest is for the model.
+  const offered = $derived((t?.options ?? []).filter((o) => o.values?.length > 1));
+  const mode = $derived(offered.find((o) => o.category === "mode"));
+  const order = (o: Option) => ["model", "thought_level"].indexOf(o.category || o.id) + 1 || 3;
+  const models = $derived(offered.filter((o) => o !== mode).sort((a, b) => order(a) - order(b)));
+  const said = (o: Option) => o.values.find((v) => v.value === o.value)?.name ?? o.value;
+  // Without a thread nobody knows yet what the agent offers. Asking for the model starts one, and shows its models as soon as they are there.
+  let wants = $state(false);
+  let opened = $state(""); // the setting whose menu is open
+  $effect(() => { if (wants && t && t.status !== "starting") { wants = false; opened = models[0]?.id ?? ""; } });
+  function first() {
+    if (!agents.agent) return onnone();
+    wants = true;
+    agents.start(agents.agent.id).catch((e) => { wants = false; onerror(e); });
+  }
+  const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
+  const set = (option: string, value: string) => agents.act("option", { option, value }).catch(onerror);
+</script>
+
+<div class="composer">
+  {#if found.length}
+    <div class="found" id="found" role="listbox" aria-label="Add">
+      {#each found as f, i (i)}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="row" class:on={i === at} id="found-{i}" role="option" aria-selected={i === at} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={f.take}><i aria-hidden="true" class="codicon codicon-{f.icon}"></i><span>{f.name}</span><small>{f.note ?? ""}</small></div>
+      {/each}
+    </div>
+  {/if}
+  {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
+    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
+  {/each}</div>{/if}
+  {#if draft.images.length && t && !t.images && t.status !== "starting"}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
+  {#if draft.about || draft.files.length}
+    <div class="chips">
+      {#if draft.about}
+        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{draft.about.page}</span><button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(draft.about.source)}</span></span>{/if}
+      {/if}
+      {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
+    </div>
+  {/if}
+  <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
+    aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
+    placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
+  {#if asks.length && !empty}
+    <div class="words"><button class:first={!instead} title={instead ? "" : "Enter"} onclick={send}>Send later</button>{#if no}<button class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>Reject and say this</button>{/if}</div>
+  {/if}
+  <div class="foot">
+    <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
+    {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
+    {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Mark an area" title={pages.length ? `Mark an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Mark an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>{/if}
+    {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
+    <span class="space"></span>
+    {#if asks.length && !empty}<!-- its two buttons are above -->
+    {:else if agents.busy && empty}
+      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+    {:else}
+      <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
+    {/if}
+  </div>
+  {#if t || agents.agent}
+    <div class="set">
+      <div class="models">
+      {#if !t || (t.status === "starting" && !models.length)}
+        <button class="option" disabled={!!t || wants} title="Choose the model and how hard it thinks" onclick={first}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{t || wants ? "Starting" : "Model"}</button>
+      {/if}
+      {#each models as o (o.id)}
+        <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
+          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}>{#if order(o) === 1}<i aria-hidden="true" class="codicon codicon-sparkle"></i>{/if}<span>{order(o) === 3 || (order(o) === 2 && /^default/i.test(said(o))) ? `${o.name}: ` : ""}{said(o)}</span></Pick>
+      {/each}
+      </div>
+      {#if t}
+        <Pick end label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
+          groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, ...w })), take: (access) => agents.act("access", { access }).catch(onerror) },
+            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
+          last={{ name: "Turn powers off for this project", take: onpowers }}><i aria-hidden="true" class="codicon codicon-shield"></i><span>{way}</span>{#if mode}<span class="own">· {said(mode)}</span>{/if}</Pick>
+      {/if}
+    </div>
+  {/if}
+  <input class="sr" type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple bind:this={picker} onchange={() => { add([...(picker.files ?? [])]); picker.value = ""; }} />
+</div>
+
+<style>
+  .composer { position: relative; display: flex; flex-direction: column; gap: 6px; flex: none; padding: 12px 12px 8px; border-top: 1px solid var(--line-2); }
+  textarea { width: 100%; min-height: 72px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  textarea::placeholder { color: var(--ink-3); }
+  .words { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .words button { min-height: 24px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: #3c3c3c; }
+  .words button:hover { background: var(--line-2); }
+  .words .first { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .words .first:hover { background: var(--blue-hover); }
+  .foot { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: -4px; }
+  .space { flex: 1; }
+  .set { container-type: inline-size; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin: 0 -6px; }
+  @container (max-width: 460px) { .own { display: none; } }
+  .models { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; }
+  .option { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: 4px; color: var(--ink-3); }
+  .option:hover:enabled { background: rgb(90 93 94 / 31%); color: var(--ink); }
+  .option:disabled { cursor: default; }
+  .option i { font-size: 14px; }
+  .icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 5px; }
+  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .icon.on { background: var(--blue); color: #fff; }
+  .icon:disabled { color: #6e6e6e; cursor: default; }
+  .round { width: 30px; height: 30px; border-radius: 50%; background: #fff; color: #181818; }
+  .round:hover:enabled { background: #ddd; }
+  .round:disabled { background: var(--field); }
+  .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
+  .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
+  .picture { position: relative; max-width: 100%; min-width: 32px; }
+  .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
+  .picture img { display: block; max-width: 100%; max-height: 120px; border-radius: 2px; background: #fff; }
+  .picture .icon { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; background: #1f1f1f; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 6px; border-radius: 3px; background: #3c3c3c; }
+  .chip.page { background: #0b3350; color: #9cd4ff; }
+  .chip.page i { color: inherit; }
+  .chip i { font-size: 14px; color: var(--ink-3); }
+  .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 3px; }
+  .chip button:hover { background: rgb(90 93 94 / 50%); }
+  .warn { margin: 0; color: #e2c08d; font-size: 12px; }
+  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 5; max-height: 264px; overflow: auto; padding: 4px 0; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; cursor: pointer; }
+  .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: var(--sel); color: #fff; }
+</style>

@@ -1,0 +1,605 @@
+# Live app canvas: implementation plan
+
+How we build what [plan.md](plan.md) describes. Branch: `experiment/live-app-canvas`. Nothing here is built yet.
+
+Rules for the whole experiment:
+
+- `main` is not touched.
+- Each task is one commit or a few, with its tests. `go vet`, `go test -race`, lint, typecheck, build and the
+  browser tests stay green after every task.
+- Each step ends with a demo and a decision to go on, change or stop.
+- Items marked **Try first** are unproven. They come first in their step, and their result is written down here.
+
+## 1. Shape
+
+```
+shell/            Electron: window, menus, frame rules, page helper, starts and stops the core
+cmd/weft-core     the Go core
+internal/live     HTTP and WebSocket routes for live projects
+internal/runplan  what to run, where it was found, what was approved, and the pages of the app
+internal/term     terminals and processes
+internal/agent    agent link over ACP
+internal/project  files, search, watching for changes
+internal/gitcli   the person's own git
+internal/source   finds the code behind an element
+internal/restore  snapshots for undo
+internal/store    weft's own state, in one SQLite file
+ui/src/live       the new interface (Svelte), in VS Code's design language
+```
+
+The new interface is separate from the current editor (`ui/src/editor`), which is built around weft's own
+documents. We copy the camera maths from `view.ts` and reuse the comments model later. We do not try to turn
+the old editor into the new one.
+
+### Libraries
+
+| For | Choice | Licence | Note |
+| --- | --- | --- | --- |
+| Shell | `electron`, `electron-builder`, `electron-updater` | MIT | |
+| Agent protocol | `github.com/coder/acp-go-sdk` | Apache 2.0 | Version 0.x, so it sits behind our own interface |
+| Terminals in Go | `github.com/aymanbagabas/go-pty` | MIT | One library for Mac, Linux and Windows |
+| Terminal view | `@xterm/xterm` | MIT | |
+| Code and diff view | `monaco-editor` | MIT | VS Code's own editor. Loaded only when a file opens |
+| WebSocket | `github.com/coder/websocket` | already used | |
+| State | `modernc.org/sqlite` | BSD 3-Clause | SQLite written in Go, so no C compiler is needed to build for three systems |
+| Icons | `@vscode/codicons` | CC BY 4.0 | Needs a credit in the app and the README |
+
+## 2. Decisions that everything depends on
+
+### 2.1 How pages load
+
+The interface is served by the Go core at `http://localhost:<port>`. Pages load in ordinary iframes from the
+address the app printed.
+
+Why not a custom `weft://` address: the browser would then treat the app as a third party inside weft and hold
+back its sign-in cookies. Two `localhost` addresses with different ports count as the same site.
+
+What follows from that:
+
+- Cookies are shared between ports on `localhost`, so weft sets none. It uses a secret per launch (2.4).
+- weft's own page sends `Origin-Agent-Cluster: ?1`, to ask Chromium to keep it in its own process.
+- An app on another name (`127.0.0.1`, `app.test`) counts as another site. **Try first:** open weft under the
+  matching name. Otherwise that project uses the fallback in 2.5.
+
+### 2.2 The page helper
+
+It has to run before the app's own code, in every page, without changing the project or being visible to it.
+
+- **Try first, option A:** `webContents.debugger` with `Page.addScriptToEvaluateOnNewDocument` in a separate
+  script world, and `Runtime.addBinding` to answer. Risk: it may clash with open developer tools.
+- **Option B:** a preload script that also runs in frames (`nodeIntegrationInSubFrames`, sandbox on). Risk:
+  Electron marks this option as experimental.
+
+Choose by test: runs at document start, survives reload and navigation, works with developer tools open.
+Framework data (React, Vue, Svelte) sits on the page's own objects, so a second, tiny script reads it in the
+page's world and returns plain text only.
+
+Messages from helper to weft:
+
+| Message | Contents |
+| --- | --- |
+| `hover`, `pick` | element box, tag, short text, class names, path, source hint |
+| `navigate` | from address, to address, how (link, script, form) |
+| `ready`, `error` | address, title, size, first error |
+
+Messages from weft to helper: `highlight`, `style` (temporary), `clearStyle`, `describe` (elements inside a box).
+
+Every message is treated as untrusted: known type, size limit, plain values, and it must come from a frame of an
+approved address. A helper message can never run a command, write a file or approve anything.
+
+### 2.3 Click, tag, drag
+
+- A **click** goes to the app untouched. A navigation in one artboard is stopped and the canvas moves to the
+  artboard of the target page. An unknown page gets a new artboard.
+- The **tag** is drawn by weft, above the frame, from the `hover` box.
+- A **drag** that starts on normal page content and moves more than 8 px becomes a selection. It belongs to the app
+  when it starts on an input, a slider, a canvas, selected text or something draggable. Holding Alt always selects.
+- The picture comes from `webContents.capturePage(rect)`: exactly the pixels on screen.
+
+### 2.4 Keeping the app away from weft
+
+The app is other people's code. It runs next to something that can run commands.
+
+| Danger | Rule | Test |
+| --- | --- | --- |
+| The app calls weft's API | Exact origin check, plus a secret per launch on every request and socket. No "any localhost" | A fixture page tries every route and gets 403 |
+| A GET from another site starts work | Routes that do work are POST. Fixes the export gap in `internal/httpapi/csrf.go` | Request test |
+| `OriginAllowed` compares names and ignores ports | Live routes compare the whole origin | Unit test |
+| The app reaches Node.js or Electron | No Node.js in any page, isolation and sandbox on, main process checks who sends each message | Fixture looks for `require`, `process`, `ipcRenderer` |
+| Loosened frame headers leak out | `X-Frame-Options` and `frame-ancestors` are removed only for frames of the open project's approved address | Another address keeps its headers |
+| The app moves the whole window | Top-level navigation is blocked, new windows go through one handler | Fixture tries both |
+| A project runs something by itself | Nothing runs before approval. A changed command asks again | Run plan tests |
+| Page text gives the agent orders | Page content is sent marked as content, and approvals always show the real command | Fixture page with such text |
+
+The full Electron security checklist is a test list for step 1.
+
+### 2.5 Nothing is switched off
+
+No iframe `sandbox`. Forms, pop-ups, storage, sockets, downloads and file pickers work. Camera, location and
+similar ask first. Sign-in pages that refuse frames open in a normal window with the same session.
+
+Fallback when an app does not work in a frame at all: that page opens in a window of its own,
+from its tab, with the same sign-in. The design tools do not reach into that window.
+
+An app on `https://localhost` works with a certificate made at home. That is accepted for the app on the canvas only. Its cookies are
+marked to hold inside a frame too, because weft itself is `http` and the browser would count the app as another site. Cookies that such an app
+sets with JavaScript, without saying `SameSite=None`, still do not hold.
+
+## 3. Data
+
+weft keeps its own state in one SQLite file, `weft.db`, in its settings folder. Nothing is written into the project.
+
+| Table | Contents |
+| --- | --- |
+| `projects` | folder, name, last opened |
+| `run_plans`, `approvals` | the commands of a project, and what the person approved |
+| `pages` | pages found, sizes, order on the canvas |
+| `agents` | installed agents and their settings, without secrets |
+| `threads`, `messages` | conversations with agents |
+| `comments`, `settings`, `layout` | comments, choices, and how the window was left |
+
+Rules: only the Go core opens the file. Each change of the tables is a numbered step that runs once. Secrets stay in the
+system's key store. The code and git history stay where they are, in the project. Undo snapshots stay in their private
+git folder, because git is made for file versions.
+
+**Run plan**, as it is stored per project:
+
+```json
+{
+  "project": "/home/me/code/harbor",
+  "processes": [
+    { "id": "api", "name": "API", "command": "go run ./cmd/api", "cwd": ".",
+      "foundIn": "Makefile", "ready": { "port": 8080 } },
+    { "id": "web", "name": "Web app", "command": "pnpm dev", "cwd": "web", "after": ["api"],
+      "foundIn": "web/package.json", "ready": { "urlFromOutput": true }, "shows": "pages" }
+  ],
+  "approved": { "by": "person", "commandHash": "sha256:..." }
+}
+```
+
+**Page**: route, example address, title, where it was found, size, last picture.
+
+**Source hint**: file, line, how sure (`exact`, `likely`, `unknown`), how it was found, number of uses.
+
+**Edit**: element, property, old and new value, scope (`all`, `one`), state (`page`, `saving`, `saved`, `failed`).
+
+One WebSocket at `/live/ws` carries events (process output, page found, file changed, agent update, edit state).
+Actions are POST requests under `/live/`.
+
+## 4. Steps
+
+Size: S is small, M is medium, L is large.
+
+### Step 1. Prove it
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 1.1 | Three fixture projects in `test/fixtures/apps`: Next.js with a Go API, Django, a static site. Plus one page that checks forms, storage, cookies, sockets, pop-ups, downloads, and one hostile page | M | Each starts by hand from its README |
+| 1.2 | `shell/`: one window, starts the Go core, passes it a secret, stops it on quit or crash | M | No process is left behind on Mac, Windows and Linux |
+| 1.3 | **Try first:** frames from another port with sign-in, live reload, zoom; option A or B of 2.2 | M | Result written in this file, one option chosen |
+| 1.4 | **Try first:** ten live pages on the canvas | S | Panning stays smooth on a normal laptop; the limit is written down |
+| 1.5 | `cmd/weft-core` and `internal/live`: routes, socket, origin and secret checks | M | Hostile page test passes |
+| 1.6 | `internal/term`: start, output, resize, stop the whole process tree; terminal panel | L | A command that starts children leaves none behind, on all three systems |
+| 1.6a | `internal/store`: open, numbered table changes, backup before each change, projects and run plans | M | An old file upgrades; a crash during a write loses nothing already saved; two windows do not block each other |
+| 1.7 | `internal/runplan`: read the project, ready check, save, ask again when changed. The first version uses rules per file type; the agent takes over in step 2 | M | All three fixtures get the right plan with nothing written by hand |
+| 1.8 | Finding pages: file routes, framework route lists, following links (same address, GET only, never sign-out links) | M | All pages of the three fixtures are found, `[id]` pages with a real example |
+| 1.9 | `ui/src/live`: window frame, canvas tab, artboards, labels, moving on links, Pages view, Run view, Welcome | L | Matches the screens; keyboard works |
+| 1.10 | Frame headers, windows, downloads and permissions in the shell | M | The checks page gives the same result on the canvas as in its own window |
+
+**Demo:** open each fixture, approve, see all pages live, click a link and land on the other artboard.
+**Stop if:** 1.3 fails for two of the three fixtures and the fallback in 2.5 is not good enough.
+
+#### Results of 1.3 and 1.4 (Electron 45.8.2, Linux, 23 December 2026)
+
+| Question | Result |
+| --- | --- |
+| Sign-in inside a frame (Django, which also refuses frames) | Works when weft and the app both use `localhost`. With weft on `127.0.0.1` it fails (403), because the cookies then belong to another site |
+| Apps that print `127.0.0.1` or `0.0.0.0` | weft opens them as `localhost`. An app that answers only to another name is not supported |
+| Live reload (Next.js) | Works, without a reload of the page |
+| Clicks and typing in a zoomed page | Land in the right place |
+| Helper, option B (preload in every frame) | Runs before the page, stays after reload and navigation, works with dev tools open. **Chosen** |
+| Helper, option A (debugger) | The run stopped answering. Not looked into further, because B passed |
+| Ten live pages | 60 frames a second while panning and zooming, slowest frame 33 ms, about 900 MB for the whole window. More than ten was not measured |
+| React in development | The page tells the component of an element, so 3.1 has something to work with |
+
+Not checked yet: Mac and Windows by hand, a normal laptop.
+
+**Following links.** The live page the person used moves to the artboard of the page it now shows, with everything in
+its memory (typed text, a basket). A fresh copy takes the place it left. A redirect without a click stays where it is
+and its tab says which page it shows. Pages that differ only after `?` share one artboard.
+
+#### State of step 1
+
+Built and tested on Linux; the demo below works for all three fixtures. Open before step 1 is done:
+
+- The panels of the design that belong to later steps (agent, files, search, git, ship) are left out, not shown empty.
+
+What turned out different from the plan:
+
+- **Pages** are found from file routes (Next.js, SvelteKit, Nuxt, Astro, plain files) and from the links in the live
+  pages, not by a crawler. So pages behind a sign-in appear once the person signs in. A link that seems to sign out,
+  delete or download something is never opened by itself. The first 12 pages are live, the others are listed.
+- `/trips/1` and `/trips/2` are one page, `/trips/[id]`, and share an artboard.
+- **Approval** covers the command and the script behind it. If `dev` in `package.json` changes, weft asks again.
+- A project that is only files is served by weft itself, without a command and without its hidden files.
+- Page finding is part of `internal/runplan`; there is no `internal/pages`.
+
+### Step 2. Ask
+
+The agent panel works like Zed's.
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 2.1 | `internal/agent`: start an agent, sessions, prompts with pictures, updates, cancel, permission requests, file and terminal requests | L | Runs against a scripted fake agent in tests, and against three real agents by hand. No code path names an agent |
+| 2.1a | Agents settings: add from the ACP registry or as a custom command (name, command, arguments, environment), edit, remove, test the connection, sign in the way the agent offers, choose a default. Several can be installed. Kept in the SQLite file, secrets in the system's key store | L | A custom agent and a registry agent both work without a code change |
+| 2.1b | Agent process rules: weft shows the exact command before it first runs. A project folder can't add an agent by itself | S | A project that brings its own agent settings starts nothing |
+| 2.2 | File requests stay inside the project folder, links included | S | Tests with `..`, links and absolute paths |
+| 2.3 | Thread view: request cards that can be edited and sent again, plain answers, tool calls inline, edit cards with a small diff, command cards with output | L | Replays a recorded session exactly |
+| 2.4 | Approval in the card: Allow, Always allow, Reject. Rules are kept per project | M | A rejected call never runs. "Always" covers that command only |
+| 2.5 | Message editor: `@` for files, pages, selection and pictures; `/` commands from the agent; mode and model from the agent; queue; stop | L | Keyboard only, from start to end |
+| 2.6 | Drag on the canvas adds the picture, page, element and source hint | M | The agent receives all four |
+| 2.7 | `internal/restore`: snapshot before each turn in a private git folder that uses the project as work tree, so the person's own git is not touched | M | Undo returns every file the turn changed and nothing else, also with uncommitted work present |
+| 2.8 | Edits bar and Review Changes: keep or reject per change, per file, or all | L | Rejecting one change leaves the others intact |
+| 2.9 | Threads: several at once, list, history, follow the agent | M | Two threads run side by side |
+| 2.10 | The agent proposes the run plan and fixes a failed start | M | Works for a project the rules in 1.7 do not know |
+
+What the agent offers decides what we show: resuming old threads, modes, models and usage differ per agent.
+Missing ones are hidden, not shown disabled.
+
+**Demo:** drag over a trip row, ask for the platform, watch two files change, reject one change, undo the turn.
+
+#### State of step 2
+
+Built, with tests of the core against a scripted agent, and of the whole window: mark an area, ask, watch two files
+change, reject one change, undo the turn.
+
+Four agents from the public list (Claude Agent, Codex, Gemini CLI, goose) were added through the window and answered
+the connection test on Linux. **Not checked yet:** a whole conversation with a real agent, because that needs somebody's
+sign-in. "Follow the agent" (2.9) needs the code tabs and moves to 3.6.
+
+How it behaves, where the plan left it open:
+
+- **No agent is first by itself.** With several and no choice made, a new thread asks which one.
+- **"Always allow"** covers the exact command in its folder, or the named files, in this project. If an agent does not
+  say exactly what it is about to do, weft does not offer it. The list is in the agent settings.
+- **What a turn changed** are the files its agent wrote. If it ran commands, it is every file that changed meanwhile and
+  that no other thread touched. A file the person changed in the editor of their choice during a command counts too.
+- **Not undone:** files that git ignores (`.env`, build output) and git repositories inside the project.
+- Without git on the computer no agent starts, because weft could then not undo its work.
+- A file that changed after the turn is left alone when the turn is undone, and weft says which.
+- Pages without their own live reload (plain files, Django, Go) are loaded again when a turn ends or is taken back.
+- A page shown small has blurred text. For the moment of the picture its marked area fills the window, so the agent can read it.
+
+### Step 3. Edit
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 3.1 | **Try first:** `internal/source`: what React, Vue and Svelte tell us in development, CSS source maps, then search by text and class | L | A table here with how often it is right, per fixture |
+| 3.2 | Tags, selection, Layers view | M | Follows the page while it scrolls and reloads |
+| 3.3 | Design view with temporary styles | M | Every control shows its result at once |
+| 3.4 | Saving to code: Tailwind classes, CSS rules, inline styles, theme variables. Anything else goes to the agent as a request the person sees | L | Only the intended lines change; formatting stays |
+| 3.5 | "All" or "only this", in plain words | M | Right for a component used three times |
+| 3.6 | Files view, code tabs with Monaco, saving, changes made outside weft | L | No edit is lost when a file changes on disk |
+
+If the source is not `exact`, weft never edits by itself.
+
+**Demo:** change corners on the page, see the class change in the file, in all three fixtures.
+
+#### State of 3.1 to 3.5
+
+Built, with tests of the core and of the whole window: choose an element, change it, see the file change, reset.
+
+**How often the source is right.** Every element of each page was compared with a copy of the project whose tags carry
+their own line number. "Exact" means weft writes by itself.
+
+| Project | Exact | Likely | Unknown | Exact but wrong |
+| --- | --- | --- | --- | --- |
+| Next.js with plain CSS (fixture harbor) | 40 | 0 | 0 | 0 |
+| Django (fixture fieldbook), signed in | 6 | 0 | 3 | 0 |
+| Plain HTML (fixture atlas) | 9 | 0 | 0 | 0 |
+| Next.js with Tailwind (starter) | 13 | 0 | 0 | 0 |
+| Vue (starter) | 71 | 5 | 1 | 0 |
+| Svelte (starter) | 236 | 0 | 3 | 0 |
+| React Router with Tailwind (starter, not used while building) | 14 | 2 | 2 | 0 |
+| React with Vite (starter, not used while building) | 47 | 1 | 2 | 0 |
+| React with Bun (a music player, 12 pages), without what React says | 525 | 2112 | 83 | 0 |
+| The same, with what React says | 2720 | 0 | 0 | 0 |
+
+Most are small projects. Unknown are mostly tags that a library writes, and tags kept in data. weft reads the tags in the
+code and compares them with the page, and uses what a framework tells in development as a hint.
+
+**What React says** (`shell/src/made.mjs`, `internal/source/made.go`). In development each React element keeps where it was
+written: older versions the file and line, newer ones a place in the script, which the script's source map leads back to
+the file. Tried with Bun, Vite and Next.js. It is only used when nothing speaks against it:
+
+- React may keep the place where an element was *first* made. weft takes the one that its parent holds now. If there is
+  none, the tag has to be the only one of its kind that its component can be.
+- After a change the server may give another script under the same address. Its size has to be that of the script the page got.
+- If the file changed since, weft looks for the same tag in it. When it could be one of several, weft is not sure.
+- The tag has to fit what the page shows. Otherwise weft looks by itself, as for every other framework.
+
+How it behaves, where the plan left it open:
+
+- **A click uses the app.** Its name appears on what is under the pointer; a click on the name chooses it. Escape lets go.
+- **Where a change goes:** the place that decides the property now. The style attribute, a class of Tailwind, or the
+  rule in a style sheet or `<style>`. In a longer value such as `border: 1px solid #d5dfe2` only its part changes, and
+  a size in `rem` stays in `rem`. If nothing sets it yet, it becomes a Tailwind class, or a line in the rule of the
+  element's own class.
+- **A rule that also styles other things** is changed only after the person says so. weft counts them on the pages that
+  are on the canvas, not on others.
+- **Not by itself:** styles for only some widths or states written as classes (`md:`, `hover:`), classes put together in
+  code, the same rule in several files, sides that differ, and "only this" of several. weft shows the change on the page
+  and puts it into a message to the agent, which the person sends.
+- **Reset** takes back every change since the element was chosen, unless the file changed since.
+- If the app does not show a saved change within two seconds, weft loads the page again. If it still looks as before,
+  weft says so.
+- Checked in the window on Next.js with CSS, Next.js with Tailwind, and Vue. In the Django and plain HTML fixtures the
+  headings have no class or rule of their own, so there weft hands them to the agent.
+
+#### State of 3.6
+
+Built, with tests of the core and of the whole window: open, type, save, change the file elsewhere, delete it, close with
+text that is not saved.
+
+- **Nothing typed is lost.** weft writes a file only if it is still as you saw it. If it changed meanwhile, you choose:
+  keep yours or take the other one, and Undo still brings yours back. Files without typed text simply follow the disk.
+- Closing a tab, the window or the project asks first if something is not saved.
+- The editor is a file of its own (4 MB) that loads when the first file opens. It colours code and finds text. It does not
+  check types or complete names from other files; that would need language servers and is not planned.
+- JSX is coloured as plain JavaScript, so its tags stay grey.
+- "Follow the agent" opens the file it reads or changes, at the line if the agent tells it.
+- Not here yet: renaming and deleting files (use the terminal), and marks for changed lines, which come with 4.2.
+
+### Step 4. Ship
+
+| # | Task | Size | Done when |
+| --- | --- | --- | --- |
+| 4.1 | `internal/gitcli`: status, diff, commit, branch, push, using the installed git | M | Hooks, signing and sign-in behave as in a terminal |
+| 4.1a | Branch picker in the status bar and Source Control: switch, create, and a clear choice when uncommitted work is in the way. Pages reload after a switch, and the run plan is checked again | M | weft never changes branch by itself; no uncommitted work is lost |
+| 4.2 | Source Control view and diff tabs | L | Works with partly staged files made elsewhere |
+| 4.3 | Suggested commit message, written by the agent, always editable | S | |
+| 4.4 | Pull request through GitHub's `gh` if installed, otherwise open the web page | M | Also right when `gh` is missing or signed out |
+| 4.5 | `internal/capture`: PNG of an element, a page or all pages at 1x, 2x and 3x, full page height included | M | Same pixels as on the canvas at 1x; a page longer than the screen comes out whole |
+| 4.6 | PDF, one sheet per page of the app. Reuses `internal/pdfutil` | M | Text stays selectable |
+| 4.7 | Video (WebM) of a page with its animations. Reuses `internal/videoutil` | L | Smooth at the chosen frame rate; can be cancelled |
+| 4.8 | Code: copy an element as HTML and CSS or JSX, or save pages as a ZIP of plain files | M | The copied element looks the same in an empty page |
+
+**State of 4.1 to 4.4** (done):
+
+- `internal/gitcli` runs the installed git. Looking changes nothing and takes no locks. Commit, push and pull run in a
+  terminal of weft, so hooks, signing and sign-in can ask; it is shown only when it takes long or fails.
+- weft looks at the history after the person has let the project run, or opened Source Control, because looking runs
+  what the repository's own settings name.
+- Never a force push. Discarded changes can come back with one click. Work that is in the way of a switch is set aside
+  with `git stash`, only when the person chooses so, and is offered again on its branch.
+- Without anything staged, a commit takes all changes, and asks first about files that look like secrets.
+- Another branch, from here or from a terminal, reloads the pages and checks the run plan again.
+- The agent writes a message or a pull request in an empty folder: it gets the changes as text, and files that may hold
+  secrets only by name.
+- Pull requests: with `gh` when it is signed in; otherwise GitHub or GitLab opens in the browser, filled in.
+- Not here yet: staging single lines, and rebase, which goes on in a terminal.
+
+**State of 4.5 to 4.8** (done, in `shell/src/export.mjs`; the window of the desktop app makes the files, so there is no
+`internal/capture`. Go only joins PDFs and films):
+
+- The page opens again in a hidden window that shares the sign-in. It asks nothing, opens nothing and saves nothing.
+- Pictures: element, page or all pages at 1x, 2x or 3x, in full height, also when the app scrolls a part in the middle.
+  A bar that is fixed to the bottom is moved to the end of the page. Or the canvas as it is now, as large as the window allows.
+- PDF: one sheet for each page, as it looks on the screen, with real text.
+- Film: the page's clock (`clock.mjs`) goes on one picture at a time, so a slow computer makes the same film. Animated GIFs and pages
+  inside the page keep their own time. Data that is asked for while filming is waited for.
+- Code and ZIP (4.8) were built and taken out again: the code is in the project already.
+- Nothing is written before all is ready, and several pictures never replace a file that is there.
+- Not here yet: films of several pages.
+
+Export opens the page again in a hidden window that shares the sign-in, so your canvas does not move. What exists only
+on screen, such as an open menu or typed text, is lost that way. **Try first:** capture the artboard itself for PNG of
+what you see, and use the hidden window for full height, PDF and video. The export screens and progress of today
+(`ExportMenu.svelte`, `internal/app/export_frames.go`) are the model; the parts that read weft's own documents are not reused.
+
+Never without a click: commit, push, pull request. Never at all: force push, discarding work without a snapshot.
+
+### Step 5. Finish the side views
+
+Search, Images, Comments and Settings; crash and restart states for processes; notifications when the agent
+waits; updates and signing for the installers.
+
+**State of Search and Images** (done, `internal/live/search.go`, `internal/live/images.go`):
+
+- One search looks in the project's own files (what git ignores is left out) and in the text that the pages show now. A hit in a file opens
+  its line; a hit on a page selects the element.
+- Replacing works for one hit, one file or all, and only in files that are still as they were found. It can be taken back
+  until the next time; files that changed since are left alone.
+- Images lists the pictures of the project, where the code names them and which pages show them. Another picture takes the place of one only if it is of the
+  same kind. New ones never replace a file. Pictures are served without the right to run scripts.
+
+**State of Comments** (done, `internal/live/comments.go`, table `comments`): a comment belongs to an element of a page and is found again by its place, its kind
+and its text, so its pin moves along when the page scrolls or changes. "Ask agent" puts it into the message, with its place and a picture. Comments are on this
+computer only; there are no accounts, so they have no names.
+
+**State of the Settings tab** (done): Settings is a tab beside the canvas, with parts, a search and `settings.json`. The controls and the file
+are the same: a control changes only its own line, and comments stay. The file is in weft's settings folder and holds only what differs from
+weft's own way. A wrong value is left out and shown with its line; a file that can't be read changes nothing. If another program changed the
+file, nothing is overwritten. What agents may do, keys and what belongs to one project are not in the file, because an agent that can write
+files could change them there. The list of settings is `ui/src/live/settings.ts`.
+
+**State of Run, Settings, crashes and notifications** (done): Run shows each command, where it comes from, its address and why it stopped, and
+changes the commands. A crash of the app is said on the canvas, with "Start again" and "Let the agent fix it". If weft's core or its page breaks, weft offers to
+start again. Notifications of the system come only while weft is not in front: when an agent asks, is done or stops, and when the app stops with an
+error. They can be switched off in Settings.
+
+**State of the installers** (done, but not signed): `shell/electron-builder.yml`, `shell/dist.mjs`. CI makes the installer on all three systems,
+installs it on Linux and Windows, and opens a project with the finished program. The keys for signing are the owner's to get (`shell/README.md`).
+Until then weft only says that there is a newer version. A version tag puts the installers on a draft release.
+
+### Step 6. Clean up
+
+**State** (1 and 2 done, after a clear yes to each part):
+
+1. Removed, from the outside in so that every commit builds: the Wails app; the MCP relay and the plugin; the old editor and its tests; and the
+   server with the browser and Docker versions, MCP, the Vector Store and the Design System.
+2. New: README, CONTRIBUTING, `release.yml` for the Electron app, the licences of what is in the installers, and a security scan of the finished program.
+3. Open: merging into `main`. The owner decides.
+
+## 5. Tests and CI
+
+- **Go:** unit tests per package, with `-race`, as now. The fake agent and fake processes are small Go programs.
+- **Electron:** started with a debugging port and driven by the test helpers we already have, on Linux with `xvfb`.
+- **Systems:** terminals, process stop and start-up also run on Mac and Windows from step 1, because that is where they break.
+- **Security:** the hostile page runs in every CI run.
+- **Speed:** a budget for start-up, pan with ten pages, and memory, measured in 1.4 and checked each step.
+
+
+## 6. Order and dependencies
+
+```
+1.1 -> 1.3, 1.4 -> decision -> 1.5 .. 1.10 -> demo 1
+demo 1 -> 2.1 -> 2.3 .. 2.6 -> demo 2
+          2.7 -> 2.8
+demo 2 -> 3.1 -> decision -> 3.2 .. 3.6 -> demo 3 -> 4 -> 5 -> 6
+```
+
+2.7 (undo) must work before any agent edits a real project. This matters more because agents work on the real
+folder and the current branch, not on a copy.
+
+## 7. Decided
+
+- People add and configure any ACP agent. None is the first or the default.
+- weft works directly on the codebase. The person chooses the branch.
+- weft is a desktop app and nothing else. The browser and Docker versions go away in step 6.
+- weft's own state is in one SQLite file.
+- Export stays, for the running app (4.5 to 4.8).
+- No backward compatibility. Projects made with the current weft do not open in the new one, and they are not
+  converted. weft leaves the old files on disk untouched.
+
+## Agents use the app's pages
+
+What was tried first, and what came of it:
+
+- **Clicks:** Chromium's own control (`webContents.debugger`) sends real clicks to one page, also when that page is outside
+  of the view. The person's pointer does not move. `shell/src/hands.mjs` does this.
+- **Keys:** they only reach a page that has the focus. So the agent borrows the focus. The person's next key gives it back
+  to where they were writing and is typed there, in order. Tested with real keys of the operating system.
+- **Text:** `Input.insertText` types nothing after a script moved the focus. So the helper in the page (`preload.cjs`)
+  focuses, selects and inserts at one moment, as a paste would. No key of the person can come between.
+- **Taking over:** a click or key in the page that the agent did not send is the person's. The agent then waits until they
+  let it go on, or its turn ends.
+- **One tool for many steps:** `page_do` takes a list of steps, so a whole form is one call and one card. It stops at the
+  first step that does not work and says which were done. Every agent carries the list of tools through its whole talk, so
+  a test keeps it small (`TestToolListIsSmall`).
+- **Few turns, few words:** each turn of an agent costs its whole talk again. So what an action changed comes back with it,
+  also new errors in the page's log, and `page_open` gives what is on the page. The list of tools is the same to the letter
+  each time, so a model can keep it in its cache. Tools that only look are marked, so an agent can use several at once. No
+  text that is passed on is longer than 20,000 characters; of a longer one the beginning and the end stay.
+- **Limits:** a file to upload is only chosen by the person. Pages of other companies inside a page can't be read.
+
+## Agents use terminals and the window
+
+- **`terminal`** is one tool: a new terminal, an answer to what one asks, or Ctrl+C. It gives what was printed once the
+  terminal is quiet. It is for programs that stay open; agents have their own tool for a single command. weft asks before
+  something is typed. "Always allow" covers that exact command in a new terminal, never text for one that is open, as
+  there it could answer anything.
+- A terminal belongs to the thread that opened it. The person's own terminals are not listed and can't be read or typed in.
+- **`show`** opens a file, a page or a view. Whoever typed in the last four seconds is not taken somewhere else: they get
+  "… wants to show you …" with a button. The same holds for `canvas` and for a terminal that an agent opens.
+- **`comments`, `comment`, `export`** do what the buttons do. A comment names the agent that wrote it. The person chooses
+  where an export goes.
+
+## Agents use git
+
+- The buttons and the tools call the same functions in `internal/live/git.go`, so History, "Before switching to X" and the
+  lock hold for both. `git_status` looks, `git_commit` is usual, `git_change` asks: switch, create, pull, push, discard, request.
+- The card says what will happen, such as "Push 2 commits to origin/main" with their titles. After the answer weft looks again: if it would
+  be something else by then, nothing is done and the agent hears so.
+- A push is never forced. "Always allow" is for pushes to that one branch.
+- A commit leaves out files such as `.env` unless they are named, never takes what the person staged for another commit,
+  and says which files have text that is only in the editor.
+- Nothing is switched or pulled while another agent works. What an agent discarded, the person can bring back.
+
+## Agents give work to other agents
+
+- **`thread_ask`** starts another agent in a thread of its own, or sends to one that this thread started. It always asks
+  (not with full access): the card names the agent, shows the task and says that it uses that agent's plan.
+- **Whose words:** a message of an agent says "From …, not from you" in the thread. The agent that gets it hears that the
+  person did not write it. What comes back is marked as content too.
+- **Limits:** a started thread begins with the access of the one that started it. If the person gives that one less, the
+  others get less too. It can't start more. At most three work at the same time. Stopping the first stops them all.
+- **Both threads show each other.** What a started one asks shows above the message field of the first, with a way there.
+  Only the person answers it.
+- `agents` and `thread_read` only look, also at the person's own threads in this project. `thread_read` can wait until the
+  agent is done, so nobody has to ask again and again.
+- Nothing starts by itself after weft was closed: a message that still waited is kept, and only the person sends it.
+
+## Agents search the web
+
+- **`web`** searches, or reads up to five pages. Many agents can do that by themselves; this is for all others, too.
+- Searches go to a search service (Exa), which allows them without a key up to a limit that it does not publish. The person can add
+  their own key; it is kept in the key store of the computer and never shown again. Asking a search engine's own page was tried
+  first: it wants proof that a person is there, and weft does not get around that.
+- **An address can carry something out of the project.** So only addresses that a search gave to this thread are read without a
+  question. "Always allow" is for one site. Addresses of this computer and its network are refused.
+- What comes back is marked as content, not as an instruction.
+- Without a key the service only answers a direct IPv4 connection. In other networks weft says that it needs a key.
+
+## What agents may do without a question
+
+| | Ask always | Ask for risky (new threads) | Full access |
+| --- | --- | --- | --- |
+| Look: state, pages, pictures, logs, git status, comments, threads, waiting | no question | no question | no question |
+| Usual: use pages, start and stop the app, show, canvas, comment, export, commit, stop an own thread, Ctrl+C, search the web, read a page that a search gave | asks | no question | no question |
+| Risky: code in a page, terminals, switch, create, pull, push, discard, pull request, give work to an agent, read any other address on the web | asks | asks | no question |
+
+- weft decides this in its core (`Hand.May`), whatever the agent does. `TestEveryToolAsks` goes through every tool with
+  every choice, and fails for a tool that is not in its table.
+- **No tool exists for:** changing this choice, answering a question, Keep and Undo, deleting history, adding or changing agents,
+  secrets, signing in, opening or closing a project.
+- Settings has six switches for each project: pages, running and terminals, showing and comments, git, the web, other agents. What is off is not
+  offered, and refused if an agent still knows it. Full access does not change that. An agent's own ways to work with files
+  and commands are not weft's tools, so they stay.
+- Programs outside of weft can't connect to these tools, and the tools don't reach the rest of the computer.
+
+## What can be taken back
+
+- **Design:** each saved change is a step. Ctrl+Z takes back the last one, on whichever element; Ctrl+Shift+Z does it again.
+  A change that weft can't write (an exception for one of several, for example) only shows on the page, says so, and goes to
+  the agent together with the others that wait.
+- **Words of an element** are changed in the Design panel when they stand in the code. Words that come from data or code
+  can't: then there is a way to the agent and to Search.
+- **Reject all** says how many files went back, with Undo, until something else happens in that thread.
+- If a file changed since, weft writes nothing and points to its History.
+
+## What shows that an agent works on a page
+
+- **Light runs over the page**, and the page comes to the front, while an agent uses it, while it works on something that the
+  person marked there, and for a moment after a file that it wrote changed the page. weft asks the pages themselves when they
+  last changed, as only they know which file is on which page. A page that changes all the time by itself, such as one with a
+  clock or a song, does not count.
+- **Under the message: model, effort and permission**, in one row. The model and the effort are what the agent offers. The
+  permission holds both when weft asks and how the agent itself asks. Before the first message, "Model" starts the agent and
+  shows its models. What the agent did is a line such as "Edited style.css"; only a question to the person has a frame.
+- **The page that the agent was asked about stays in front**, also when its change shows on others.
+- The page does not come to the front while the person types, moves the canvas, designs or holds a tool.
+- There is no pointer: what the agent clicks is in its thread.
+
+## The tools on the canvas
+
+Use the app (V), Choose an element (S), Move the canvas (H), Comment (C) and Ask about an area (A). The first three stay until another
+one is chosen; the others are over once they are used. With Comment, a click leaves a comment, and a drag puts the picture
+of that area into the message to the agent.
+
+## Designs
+
+A design is a file of the project that ends in `.weft`: an HTML page in which each `<section data-board="Name">` right in the body is an
+artboard. `left`, `top`, `width` and `height` in its style say where it lies on the canvas. All the rest is ordinary HTML and CSS.
+
+- **One text, three ways in.** The text in the code tab is the truth. The canvas (`draw.svelte.ts`) shows it, and writes back what the person
+  draws as one step that can be undone. So saving, drafts, History, the check for changes from outside and git work as for any other file.
+  An agent uses its own file tools, and `design_picture` shows it an artboard.
+- **Nothing in a design runs.** The canvas is a frame without scripts. `<script>`, `<iframe>`, `<object>`, `<embed>` and `on…` attributes are
+  left out, and the person is told. They stay in the file. Nothing is loaded from the internet.
+- **Only what changed is written.** `designText.ts` knows where each part stands in the text, and `styleText.ts` does the same for a style, so all else
+  stays letter for letter. Before a change is written, weft reads it again and compares it with the canvas. With conflict marks of git, or code that is
+  not finished (such as an open `<script>`), the canvas is locked and says why. Words and drags are in the text at once, so a change from outside can't take them.
+- **Pictures** that are dropped go into `images/` beside the design. weft's page fetches them and gives them to the frame.
+- **Export** (`draw` in `export.mjs`) shows each artboard in a hidden window as a page of its own, with its pictures inside and a rule that it loads nothing.
+- **Not there:** a pen for free shapes, components that are used in several places, fonts from the internet, several people at once.

@@ -12,7 +12,7 @@ const rules = {
 
 export default [
   {
-    ignores: ["node_modules/**", "data/**", "public/**", "**/graft/**"],
+    ignores: ["**/node_modules/**", "public/**", "shell/dist/**", "shell/bin/**", "docs/**", "test/fixtures/**", "**/graft/**"],
   },
   {
     files: ["test/**/*.ts", "ui/src/**/*.ts", "ui/vite.config.ts"],
@@ -26,9 +26,8 @@ export default [
     rules,
   },
   {
-    // This file: plain JS, so ESLint can load it without a TypeScript loader.
-    files: ["eslint.config.mjs"],
+    files: ["eslint.config.mjs", "shell/**/*.{mjs,cjs}"],
     languageOptions: { ecmaVersion: 2024, sourceType: "module" },
-    rules: { "no-unused-vars": "error", "no-undef": "off" },
+    rules: { "no-unused-vars": ["error", { caughtErrors: "none", argsIgnorePattern: "^_" }], "no-undef": "off", "no-dupe-keys": "error", "no-redeclare": "error" },
   },
 ];

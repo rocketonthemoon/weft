@@ -1,0 +1,223 @@
+// The canvas model: which page stands where, and which live frame shows it.
+//
+// An artboard is a place on the canvas that belongs to one page. A frame is a live copy of the app. When the
+// person follows a link, the frame they used moves to the artboard of the page it now shows, and everything they
+// did stays with it: what they typed, a basket, a session in memory. A fresh frame takes the place it left.
+
+export const WIDTH = 1200;
+export const HEIGHT = 800;
+const GAP_X = 100;
+export const GAP_Y = 220; // the name of a page has room above it, also when all is shown small
+const COLUMNS = 3;
+
+/** How many pages come on the canvas by themselves. Each is a live copy of the app. */
+export const LIMIT = 12;
+
+/** kept is the address of a page that the person or an agent put here: it is there again the next time. */
+export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; kept?: string }
+export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
+/** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
+export interface Page { path: string; address: string }
+export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; files: string[]; next: number; removed: string[]; spots: Record<string, [number, number]> }
+/** What is kept of a canvas. Addresses have no port, which can be another one the next time. */
+export interface Kept { added: string[]; removed: string[]; spots: Record<string, [number, number]>; active: string; cam: Camera | null }
+export interface Camera { x: number; y: number; z: number }
+
+export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], files: [], next: 1, removed: [], spots: {} });
+
+const hasPart = (route: string) => route.includes("[");
+const partly = /^(\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{27})$/i;
+
+function matches(route: string, path: string): boolean {
+  const want = route.split("/").slice(1);
+  const have = path.split("/").slice(1);
+  for (let i = 0; i < want.length; i++) {
+    if (want[i].startsWith("[[...")) return true;
+    if (want[i].startsWith("[...")) return have.length > i;
+    if (have[i] === undefined || (have[i] !== want[i] && !/^\[.+\]$/.test(want[i]))) return false;
+  }
+  return want.length === have.length;
+}
+
+/** The page of an address. What follows ? or # is a state of that page. */
+export function pagePath(address: string, routes: string[] = []): string {
+  let { pathname: path } = new URL(address);
+  if (path.length > 1) path = path.replace(/\/+$/, "") || "/";
+  if (routes.includes(path)) return path;
+  const route = routes.find((r) => hasPart(r) && matches(r, path));
+  return route ?? path.split("/").map((s) => (partly.test(s) ? "[id]" : s)).join("/");
+}
+
+/** Adds an artboard for the page at address, unless there is one, and returns it. */
+export function addPage(c: Canvas, address: string, keep = true): Artboard {
+  const path = pagePath(address, c.routes);
+  c.more = c.more.filter((p) => p.path !== path);
+  if (keep) c.removed = c.removed.filter((p) => p !== path);
+  const found = c.artboards.find((a) => a.path === path);
+  if (found) return found;
+  const a = place(c, path, address);
+  if (keep) a.kept = short(address);
+  addFrame(c, a);
+  return a;
+}
+
+export const short = (address: string) => { const u = new URL(address); return u.pathname + u.search; };
+
+// What a link may do when nobody clicked it: show a page. Not end a session, remove something or load a file.
+const acts = /(log|sign)[-_]?(out|off)|delete|remove|destroy|cancel|unsubscribe|download|export|impersonate/i;
+const isFile = /\.(?!html?$|php$|aspx?$|jsp$)[a-z0-9]{1,5}$/i;
+
+/** Puts the pages that the project's files name on the canvas. Returns whether there are new ones. */
+export function addRoutes(c: Canvas): boolean {
+  const list = c.routes.filter((r) => !hasPart(r) && !acts.test(r));
+  if (!list.includes("/")) list.unshift("/");
+  return offer(c, list.map((r) => c.origin + r));
+}
+
+/** Pages found through links: the first ones come on the canvas, the others are listed. */
+export function addLinks(c: Canvas, addresses: string[]): boolean {
+  return offer(c, addresses.filter((a) => {
+    const u = new URL(a);
+    return u.origin === c.origin && !u.search && !acts.test(u.pathname) && !isFile.test(u.pathname);
+  }));
+}
+
+function offer(c: Canvas, addresses: string[]): boolean {
+  let added = false;
+  for (const address of addresses) {
+    const path = pagePath(address, c.routes);
+    if (c.files.includes(path) || c.artboards.some((a) => a.path === path) || c.more.some((p) => p.path === path)) continue;
+    if (c.artboards.length < LIMIT && !c.removed.includes(path)) {
+      addPage(c, address, false);
+      added = true;
+    } else if (c.more.length < 200) c.more.push({ path, address });
+  }
+  return added;
+}
+
+function place(c: Canvas, path: string, address: string): Artboard {
+  let n = 0; // the first free place
+  const kept = c.spots[path];
+  const taken = (x: number, y: number) => c.artboards.some((a) => a.x === x && a.y === y);
+  const held = Object.entries(c.spots).filter(([p]) => p !== path && !c.artboards.some((a) => a.path === p)).map(([, spot]) => spot); // for pages that are still to come
+  const at = () => ({ x: (n % COLUMNS) * (WIDTH + GAP_X), y: Math.floor(n / COLUMNS) * (HEIGHT + GAP_Y) });
+  while (taken(at().x, at().y) || held.some(([x, y]) => x === at().x && y === at().y)) n++;
+  const a: Artboard = { id: c.next++, path, address, title: "", ...(kept && !taken(...kept) ? { x: kept[0], y: kept[1] } : at()) };
+  c.artboards.push(a);
+  return a;
+}
+
+function addFrame(c: Canvas, a: Artboard) {
+  c.frames.push({ name: `weft-${c.next++}`, artboard: a.id, address: a.address, path: a.path, src: a.address });
+}
+
+/**
+ * The frame called name now shows address. byPerson: they clicked or typed in it since it last arrived somewhere;
+ * without that, the app itself went there (a redirect), and the frame stays where it is.
+ * Returns the artboard to look at, if the person moved to another one.
+ */
+export function moved(c: Canvas, name: string, address: string, title: string, byPerson: boolean): Artboard | undefined {
+  const frame = c.frames.find((f) => f.name === name);
+  const from = c.artboards.find((a) => a.id === frame?.artboard);
+  if (!frame || !from || new URL(address).origin !== c.origin) return undefined;
+  const path = pagePath(address, c.routes);
+  const changed = path !== frame.path;
+  frame.address = address;
+  frame.path = path;
+  if (!changed || !byPerson || path === from.path) {
+    if (path === from.path) {
+      from.address = address;
+      if (title) from.title = title;
+    }
+    return undefined;
+  }
+  c.more = c.more.filter((p) => p.path !== path);
+  let to = c.artboards.find((a) => a.path === path);
+  if (!to) {
+    to = place(c, path, address);
+    // Without what follows ?, which can be a secret of a sign-in.
+    if (!acts.test(new URL(address).pathname)) to.kept = new URL(address).pathname;
+  }
+  c.removed = c.removed.filter((p) => p !== path);
+  to.address = address;
+  if (title) to.title = title;
+  c.frames = c.frames.filter((f) => f.artboard !== to.id);
+  frame.artboard = to.id;
+  addFrame(c, from);
+  return to;
+}
+
+/** Loads the page of an artboard afresh. */
+export function reload(c: Canvas, a: Artboard) {
+  c.frames = c.frames.filter((f) => f.artboard !== a.id);
+  addFrame(c, a);
+}
+
+/** The address turned out to be a file to save, not a page. It goes, and links to it do not bring it back. */
+export function forget(c: Canvas, name: string) {
+  const id = c.frames.find((f) => f.name === name)?.artboard;
+  const path = c.artboards.find((a) => a.id === id)?.path;
+  if (path && !c.files.includes(path)) c.files.push(path);
+  c.artboards = c.artboards.filter((a) => a.id !== id);
+  c.frames = c.frames.filter((f) => f.artboard !== id);
+}
+
+/** Takes a page off the canvas. It stays in the list. */
+export function removeArtboard(c: Canvas, id: number) {
+  const a = c.artboards.find((x) => x.id === id);
+  if (!a) return;
+  c.artboards = c.artboards.filter((x) => x.id !== id);
+  c.frames = c.frames.filter((f) => f.artboard !== id);
+  c.more.unshift({ path: a.path, address: a.address });
+  if (!c.removed.includes(a.path)) c.removed.push(a.path);
+}
+
+/** What is kept of the canvas, so that it looks the same the next time. */
+export function keep(c: Canvas, active: number, cam: Camera | null): Kept {
+  return {
+    added: c.artboards.flatMap((a) => (a.kept ? [a.kept] : [])), removed: [...c.removed],
+    spots: Object.fromEntries(c.artboards.map((a) => [a.path, [a.x, a.y]])), active: c.artboards.find((a) => a.id === active)?.path ?? "", cam,
+  };
+}
+
+/** The canvas of an app, with the pages of the project's files and as the person left it. */
+export function canvasOf(origin: string, routes: string[], kept: Partial<Kept> | null): Canvas {
+  const c = emptyCanvas(origin, routes);
+  c.removed = (kept?.removed ?? []).filter((p) => typeof p === "string");
+  c.spots = Object.fromEntries(Object.entries(kept?.spots ?? {}).filter(([, s]) => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite)));
+  addRoutes(c);
+  for (const p of kept?.added ?? []) if (typeof p === "string" && p.startsWith("/") && !p.startsWith("//")) addPage(c, origin + p);
+  return c;
+}
+
+/** What was typed, as a path of the running app. "" if it is the address of an app. */
+export function asPath(text: string): string {
+  text = text.trim();
+  if (text.startsWith("/")) return text.replace(/^\/+/, "/");
+  if (!text || text.includes("://") || /^[^/?#]*:\d+([/?#]|$)/.test(text) || /^(localhost|([\w-]+\.)+localhost|\d+(\.\d+){3}|\[[^\]]*\])([/?#]|$)/i.test(text)) return "";
+  return `/${text}`;
+}
+
+export const MIN_ZOOM = 0.05;
+export const MAX_ZOOM = 2;
+
+/** How much a turn of the wheel zooms. A pinch comes as many small steps; one notch of a mouse is a large one, and must not jump. */
+export const wheelZoom = (dy: number) => Math.exp(-Math.max(-25, Math.min(25, dy)) * 0.01);
+
+/** Zooms by a factor and keeps the point (x, y) of the view where it is. */
+export function zoomAt(cam: Camera, factor: number, x: number, y: number): Camera {
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.z * factor));
+  return { z, x: x - ((x - cam.x) * z) / cam.z, y: y - ((y - cam.y) * z) / cam.z };
+}
+
+/** The camera that shows these artboards in a view of this size. */
+export function fit(list: Artboard[], width: number, height: number, margin = Math.min(width, height) < 500 ? 24 : 48): Camera {
+  if (!list.length || width <= 0 || height <= 0) return { x: margin, y: margin, z: 0.5 };
+  const top = Math.max(margin, 34); // the name of a page stands above it
+  const x0 = Math.min(...list.map((a) => a.x));
+  const y0 = Math.min(...list.map((a) => a.y));
+  const w = Math.max(...list.map((a) => a.x + WIDTH)) - x0;
+  const h = Math.max(...list.map((a) => a.y + HEIGHT)) - y0;
+  const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 2 * margin) / w, (height - margin - top) / h)));
+  return { z, x: (width - w * z) / 2 - x0 * z, y: (height + top - margin - h * z) / 2 - y0 * z };
+}

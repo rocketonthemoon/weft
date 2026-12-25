@@ -3,16 +3,15 @@ data/
 .DS_Store
 # Built editor UI (npm run build: ui/ -> public/)
 public/
-# Wails desktop build outputs & generated assets/bindings
-desktop/assets/*
-!desktop/assets/.gitkeep
-desktop/build/bin/
-# `go build` binary in the desktop module
-/desktop/desktop
-desktop/wailsjs/
-package.json.md5
-
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
-# Bundled plugin skills ship their own data folders.
-!plugins/**/data/
+# Test projects install their own dependencies
+test/fixtures/apps/**/node_modules/
+test/fixtures/apps/**/.next/
+test/fixtures/apps/**/.venv/
+test/fixtures/apps/**/db.sqlite3
+test/fixtures/apps/**/next-env.d.ts
+__pycache__/
+test/fixtures/apps/**/AGENTS.md
+/shell/bin/
+/shell/dist/

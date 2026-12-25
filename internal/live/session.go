@@ -1,0 +1,589 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/runplan"
+	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/rocketonthemoon/weft/internal/term"
+)
+
+const (
+	keepOutput = 256 << 10 // of each process, for a window that opens later
+	answerWait = 2 * time.Minute
+)
+
+// A session is the open project with what runs for it. Fields are guarded by Server.mu.
+type session struct {
+	canvas   json.RawMessage // guarded by Server.mu
+	project  store.Project
+	plan     runplan.Plan
+	approved bool
+	trusted  bool // git may run here; guarded by Server.mu
+	routes   []string
+	procs    []*proc
+	threads  *agent.Manager
+	code     code
+	git      git
+	book     *history.Book
+	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
+	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
+}
+
+// Status of a process.
+const (
+	waiting = "waiting"
+	setup   = "setup" // installing
+	running = "running"
+	ended   = "ended"
+)
+
+type proc struct {
+	runplan.Process
+	Status  string `json:"status"`
+	Code    int    `json:"code"`
+	Address string `json:"address"`
+	Problem string `json:"problem,omitempty"`
+	Quiet   bool   `json:"quiet,omitempty"` // need not be shown yet
+
+	Own bool `json:"own,omitempty"` // a terminal that the person opened
+
+	By string `json:"by,omitempty"` // the agent that opened it, by its name
+
+	by      string // and its thread; only that one can type in it and read it
+	extra   bool   // not from the plan: an agent's sign-in, git, or the person's own
+	run     int    // counts starts; events of an earlier start are ignored
+	stopped bool
+	halt    func()
+	said    string   // the address that an app in a container prints: the one inside of it
+	boxes   []string // the containers it started
+	past    []byte
+	printed int // how much in all
+	term    *term.Term
+}
+
+// State is what the interface shows.
+type State struct {
+	Launch    string            `json:"launch"`
+	Rev       int               `json:"rev"` // grows; an answer and the socket can overtake each other
+	Mended    string            `json:"mended"`
+	App       string            `json:"app"` // origin of the running app, or ""
+	Projects  []store.Project   `json:"projects"`
+	Project   *store.Project    `json:"project"`
+	Approved  bool              `json:"approved"`
+	Plan      []runplan.Process `json:"plan"`
+	Processes []proc            `json:"processes"`
+	Routes    []string          `json:"routes"`
+	Canvas    json.RawMessage   `json:"canvas,omitempty"` // how the person left the canvas
+}
+
+func (s *Server) state(r *http.Request) (any, error) { return s.current(r.Context()) }
+
+func (s *Server) current(ctx context.Context) (State, error) {
+	list, err := s.cfg.Store.Projects(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.running()
+	st.Projects = list
+	return st, err
+}
+
+// running is the state without the list of projects. s.mu is held.
+func (s *Server) running() State {
+	s.rev++
+	st := State{Launch: s.launch, Mended: s.cfg.Mended, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}}
+	if ss := s.session; ss != nil {
+		p := ss.project
+		st.Project, st.Approved = &p, ss.approved
+		st.Canvas = ss.canvas
+		st.Plan = append(st.Plan, ss.plan.Processes...)
+		st.Routes = append(st.Routes, ss.routes...)
+		for _, p := range ss.procs {
+			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own, By: p.By})
+		}
+	}
+	return st
+}
+
+// openProject shows a project, and runs it if the person approved exactly this before.
+func (s *Server) openProject(r *http.Request) (any, error) {
+	var in struct {
+		Folder string `json:"folder"`
+		Sure   bool   `json:"sure"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(in.Folder); in.Folder == "" || err != nil || !info.IsDir() {
+		return nil, httpError{http.StatusBadRequest, "There is no folder at that place."}
+	}
+	if why := wide(in.Folder, s.cfg.State); why != "" {
+		key := "wide:" + real(in.Folder)
+		if in.Sure {
+			if err := s.cfg.Store.SetSetting(r.Context(), key, "yes"); err != nil {
+				return nil, err
+			}
+		} else if _, ok, err := s.cfg.Store.Setting(r.Context(), key); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, httpError{http.StatusPreconditionRequired, why + " Agents could change all of it, and weft would keep copies of it, which can take long and need a lot of room. A folder with one project is safer."}
+		}
+	}
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	project, err := s.cfg.Store.OpenProject(r.Context(), in.Folder)
+	if err != nil {
+		return nil, err
+	}
+	s.closeSession()
+	ss := &session{project: project, book: history.Open(s.cfg.Store, project.ID, project.Folder, filepath.Join(s.cfg.State, "history", strconv.FormatInt(project.ID, 10)))}
+	if ss.plan, err = runplan.Detect(project.Folder); err != nil {
+		return nil, httpError{http.StatusBadRequest, "That folder can't be read."}
+	}
+	left, _, err := s.cfg.Store.Setting(r.Context(), canvasKey(project.ID))
+	if err != nil {
+		return nil, err
+	}
+	if json.Valid([]byte(left)) {
+		ss.canvas = json.RawMessage(left)
+	}
+	saved, err := s.cfg.Store.ApprovedRunPlan(r.Context(), project.ID)
+	if err != nil {
+		return nil, err
+	}
+	trusted, _, err := s.cfg.Store.Setting(r.Context(), trustKey(project.ID))
+	if err != nil {
+		return nil, err
+	}
+	ss.trusted = saved != "" || trusted != ""
+	var approved runplan.Plan
+	if saved != "" && json.Unmarshal([]byte(saved), &approved) == nil && len(approved.Processes) > 0 {
+		now := refresh(project.Folder, approved, ss.plan)
+		ss.approved = approved.Covers(now)
+		ss.plan = now
+	}
+	ss.threads, err = agent.Open(r.Context(), agent.Options{
+		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
+		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
+		Control: &agent.Control{Address: strings.Replace(s.cfg.Origin, "localhost", "127.0.0.1", 1) + handsPath, Program: []string{s.cfg.Program, "tools"}, Known: s.knownTool},
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.session = ss
+	s.mu.Unlock()
+	if ss.approved {
+		s.startAll(ss)
+	}
+	return s.current(r.Context())
+}
+
+// refresh brings an approved plan up to date with the project: what its commands stand for, and what is missing.
+func refresh(folder string, approved, found runplan.Plan) runplan.Plan {
+	now := runplan.Plan{Processes: append([]runplan.Process(nil), approved.Processes...)}
+	for i := range now.Processes {
+		p := &now.Processes[i]
+		runplan.Explain(folder, p)
+		p.Setup = ""
+		for _, f := range found.Processes {
+			if f.Dir == p.Dir && f.FoundIn == p.FoundIn && f.FoundIn != "" {
+				p.Setup = f.Setup
+			}
+		}
+	}
+	return now
+}
+
+// run saves the plan as the person approved it, changes included, and starts it.
+func (s *Server) run(r *http.Request) (any, error) {
+	var in struct {
+		Project   int64             `json:"project"`
+		Processes []runplan.Process `json:"processes"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	s.mu.Lock()
+	ss := s.session
+	s.mu.Unlock()
+	if ss == nil || ss.project.ID != in.Project {
+		return nil, httpError{http.StatusConflict, "Another project is open now."}
+	}
+	if len(in.Processes) == 0 || len(in.Processes) > 20 {
+		return nil, httpError{http.StatusBadRequest, "There is no command to run."}
+	}
+	for i := range in.Processes {
+		p := &in.Processes[i]
+		p.Name, p.Command = strings.TrimSpace(p.Name), strings.TrimSpace(p.Command)
+		p.Dir = strings.Trim(path.Clean("/"+filepath.ToSlash(p.Dir)), "/")
+		if p.Command == "" && !p.Static {
+			return nil, httpError{http.StatusBadRequest, "One of the commands is empty."}
+		}
+		if p.Name == "" {
+			p.Name = "Command"
+		}
+		if strings.ContainsAny(p.Command+p.Setup, "\r\n\x00") {
+			return nil, httpError{http.StatusBadRequest, "A command has to fit on one line."}
+		}
+		seen := p.Means
+		runplan.Explain(ss.project.Folder, p)
+		if seen != "" && p.Means != seen {
+			return nil, httpError{http.StatusConflict, "The project's scripts changed while you were looking. Open the project again to see what would run."}
+		}
+	}
+	plan := runplan.Plan{Processes: runplan.Number(in.Processes)}
+	text, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.cfg.Store.ApproveRunPlan(r.Context(), ss.project.ID, string(text)); err != nil {
+		return nil, err
+	}
+	s.stopAll(ss, false)
+	s.mu.Lock()
+	ss.plan, ss.approved, ss.trusted = plan, true, true
+	s.mu.Unlock()
+	s.setApp("") // what is on the canvas came from the commands of before
+	s.startAll(ss)
+	return s.current(r.Context())
+}
+
+func (s *Server) named(r *http.Request) (*session, []*proc, error) {
+	var in struct {
+		ID string `json:"id"` // "" for all
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil || !s.session.approved {
+		return nil, nil, httpError{http.StatusConflict, "Nothing runs yet."}
+	}
+	var list []*proc
+	for _, p := range s.session.procs {
+		if !p.Own && (in.ID == "" || p.ID == in.ID) {
+			list = append(list, p)
+		}
+	}
+	return s.session, list, nil
+}
+
+func (s *Server) restart(r *http.Request) (any, error) {
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	ss, list, err := s.named(r)
+	if err != nil {
+		return nil, err
+	}
+	s.end(list)
+	for _, p := range list {
+		if !p.extra {
+			s.start(ss, p)
+		}
+	}
+	return s.current(r.Context())
+}
+
+func (s *Server) stop(r *http.Request) (any, error) {
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	_, list, err := s.named(r)
+	if err != nil {
+		return nil, err
+	}
+	s.end(list)
+	return s.current(r.Context())
+}
+
+// Close stops everything that runs.
+func (s *Server) Close() {
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	s.closeSession()
+}
+
+func (s *Server) closeSession() {
+	s.mu.Lock()
+	ss := s.session
+	s.session = nil
+	s.mu.Unlock()
+	if ss != nil {
+		// At the same time: when the computer shuts down there is not much of it.
+		var both sync.WaitGroup
+		both.Go(func() { s.stopAll(ss, true) })
+		both.Go(ss.threads.Close)
+		both.Wait()
+	}
+	s.setApp("")
+}
+
+// stopAll ends what runs. The person's own terminals only go with the project.
+func (s *Server) stopAll(ss *session, own bool) {
+	s.mu.Lock()
+	list := slices.DeleteFunc(slices.Clone(ss.procs), func(p *proc) bool { return p.Own && !own })
+	s.mu.Unlock()
+	s.end(list)
+}
+
+// end stops processes at the same time and waits for them.
+func (s *Server) end(list []*proc) {
+	done := make(chan struct{})
+	n := 0
+	for _, p := range list {
+		s.mu.Lock()
+		halt := p.halt
+		p.stopped = true
+		p.halt = nil
+		s.mu.Unlock()
+		if halt != nil {
+			n++
+			go func() { halt(); done <- struct{}{} }()
+		}
+	}
+	for range n {
+		<-done
+	}
+}
+
+func (s *Server) startAll(ss *session) {
+	s.mu.Lock()
+	mine := slices.DeleteFunc(slices.Clone(ss.procs), func(p *proc) bool { return !p.Own })
+	ss.procs = nil
+	ss.routes = nil
+	for _, p := range ss.plan.Processes {
+		ss.procs = append(ss.procs, &proc{Process: p})
+		if p.Pages {
+			ss.routes = append(ss.routes, runplan.Pages(ss.project.Folder, p)...)
+		}
+	}
+	list := slices.Clone(ss.procs)
+	ss.procs = append(ss.procs, mine...)
+	s.mu.Unlock()
+	for _, p := range list {
+		s.start(ss, p)
+	}
+}
+
+func (s *Server) start(ss *session, p *proc) {
+	s.mu.Lock()
+	p.run++
+	run := p.run
+	p.stopped, p.Status, p.Code, p.Address, p.Problem, p.said, p.boxes, p.past, p.term = false, waiting, 0, "", "", "", nil, nil, nil
+	s.send(message{Type: "clear", ID: p.ID})
+	s.mu.Unlock()
+	switch {
+	case p.Static:
+		s.serveFolder(ss, p, run)
+	case p.Setup != "":
+		s.exec(ss, p, run, p.Setup, setup, func(code int) {
+			if code == 0 {
+				s.exec(ss, p, run, p.Command, running, nil)
+			}
+		})
+	default:
+		s.exec(ss, p, run, p.Command, running, nil)
+	}
+}
+
+// exec runs one command of a process. next is told when it ended by itself.
+func (s *Server) exec(ss *session, p *proc, run int, command, status string, next func(code int)) {
+	env := term.Env() // the first time this asks the person's shell, which can take a moment
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.run != run || p.stopped {
+		return
+	}
+	s.output(p, []byte("\x1b[1m$ "+command+"\x1b[0m\r\n"))
+	looking := status == running
+	tool := ""
+	if looking {
+		tool = boxes(ss.project.Folder, p)
+	}
+	var tail []byte
+	t, err := term.Start(command, filepath.Join(ss.project.Folder, filepath.FromSlash(p.Dir)), env, term.Events{
+		Output: func(b []byte) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if p.run != run {
+				return
+			}
+			s.output(p, b)
+			if !looking {
+				return
+			}
+			tail = append(tail, b...)
+			// An address at the very end may still be coming.
+			if a := term.Address(tail[:lastBreak(tail)]); a != "" {
+				if origin, err := AppOrigin(a); err == nil {
+					looking = false
+					if tool != "" {
+						p.said = origin
+						return
+					}
+					p.Address = origin
+					go s.whenAnswering(p, run, origin)
+				}
+			}
+			if len(tail) > 8<<10 {
+				tail = append([]byte(nil), tail[len(tail)-4<<10:]...)
+			}
+		},
+		Exit: func(code int) {
+			s.mu.Lock()
+			if p.run != run {
+				s.mu.Unlock()
+				return
+			}
+			if p.stopped {
+				code = 0 // the person ended it, whatever it says about that
+			}
+			p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
+			if port, ok := term.PortTaken(p.past); ok && code != 0 {
+				p.Problem = "Another program already uses " + port + ". End that one and start again, or type its address above the canvas to work with what runs there."
+			}
+			if tool != "" && code != 0 && noDocker.Match(p.past) {
+				p.Problem = "Docker is not running on this computer. Start it, then start this again."
+			}
+			again := next != nil && !p.stopped
+			s.changed()
+			s.mu.Unlock()
+			if again {
+				next(code)
+			}
+		},
+	})
+	if err != nil {
+		p.Status, p.Code, p.Problem = ended, -1, "The command could not start: "+err.Error()
+		s.output(p, []byte(p.Problem+"\r\n"))
+	} else {
+		p.Status, p.term, p.halt = status, t, t.Stop
+		if tool != "" {
+			began := time.Now()
+			p.halt = func() { s.endBoxes(ss, p, t, tool, began) }
+			go s.findBoxes(ss, p, run, tool)
+		}
+	}
+	s.changed()
+}
+
+func lastBreak(b []byte) int {
+	for i := len(b); i > 0; i-- {
+		if c := b[i-1]; c <= ' ' && c != 0x1b {
+			return i
+		}
+	}
+	return 0
+}
+
+// whenAnswering puts the app on the canvas as soon as it takes connections.
+func (s *Server) whenAnswering(p *proc, run int, origin string) {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	for end := time.Now().Add(answerWait); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
+		s.mu.Lock()
+		over := p.run != run || p.stopped || p.Status == ended
+		s.mu.Unlock()
+		if over {
+			return
+		}
+		c, err := net.DialTimeout("tcp", net.JoinHostPort("localhost", port), time.Second)
+		if err != nil {
+			continue
+		}
+		_ = c.Close()
+		if p.Pages && origin != s.cfg.Origin {
+			s.setApp(origin)
+		}
+		s.mu.Lock()
+		s.changed()
+		s.mu.Unlock()
+		return
+	}
+}
+
+// serveFolder shows a project that is only files.
+func (s *Server) serveFolder(ss *session, p *proc, run int) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var root *os.Root
+	if err == nil {
+		// A root can't be left, also not through links.
+		if root, err = os.OpenRoot(filepath.Join(ss.project.Folder, filepath.FromSlash(p.Dir))); err != nil {
+			_ = ln.Close()
+		}
+	}
+	s.mu.Lock()
+	if err != nil {
+		p.Status, p.Code, p.Problem = ended, -1, "The folder could not be shown: "+err.Error()
+		s.output(p, []byte(p.Problem+"\r\n"))
+		s.changed()
+		s.mu.Unlock()
+		return
+	}
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	origin := "http://localhost:" + port
+	files := http.FileServerFS(root.FS())
+	srv := &http.Server{ReadHeaderTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only by this name, so that another site can't point its own name here. Hidden files stay hidden.
+		if r.Host != "localhost:"+port || strings.Contains(r.URL.Path, "/.") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		files.ServeHTTP(w, r)
+	})}
+	p.Status, p.Address = running, origin
+	p.halt = func() {
+		_ = srv.Close()
+		_ = root.Close()
+		s.mu.Lock()
+		if p.run == run {
+			p.Status = ended
+			s.changed()
+		}
+		s.mu.Unlock()
+	}
+	s.output(p, []byte("weft shows this folder at "+origin+"\r\n"))
+	s.mu.Unlock()
+	go func() {
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("[weft] site: %v", err)
+		}
+	}()
+	s.whenAnswering(p, run, origin)
+}
+
+// output keeps and sends what a process printed. s.mu is held.
+func (s *Server) output(p *proc, b []byte) {
+	p.past = append(p.past, b...)
+	p.printed += len(b)
+	if len(p.past) > keepOutput+keepOutput/4 {
+		p.past = append([]byte(nil), p.past[len(p.past)-keepOutput:]...)
+	}
+	s.send(message{Type: "output", ID: p.ID, Data: b})
+}

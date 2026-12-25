@@ -1,0 +1,409 @@
+// The agent in the whole window: a real page, a project's real files, and an agent that does what a request says.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright-core";
+import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
+
+const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-agent-"));
+const project = path.join(tmp, "ferry");
+const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
+const page = (row) => `<!doctype html><title>Trips</title><body style="margin:0"><h1>Trips</h1><ul style="padding:0"><li class="trip" style="height:80px;background:#fd0">${row}</li><li class="trip" style="height:80px">11:40</li></ul></body>`;
+const read = (f) => readFileSync(path.join(project, f), "utf8");
+let weft, win;
+
+const say = async (text) => {
+  await win.getByRole("combobox", { name: /^Message/ }).fill(text);
+  await win.keyboard.press("Enter");
+};
+const idle = () => win.waitForFunction(() => document.querySelector(".composer") && !document.querySelector(".note.busy"));
+const until = async (fn, what) => {
+  for (let i = 0; i < 100; i++) {
+    if (await fn()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(what);
+};
+const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
+
+before(async () => {
+  execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
+  mkdirSync(project);
+  writeFileSync(path.join(project, "index.html"), page("08:15"));
+  writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nfive\n");
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
+  win = await weft.firstWindow({ timeout: 15000 });
+  win.setDefaultTimeout(10000);
+  await withRightPane(win);
+  await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
+  await win.getByRole("button", { name: "Open a folder" }).first().click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator("iframe").waitFor();
+});
+after(async () => {
+  await shut(weft, path.join(tmp, "state"));
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("an agent is added by its command, and can be tested", async () => {
+  await win.getByRole("button", { name: "Add an agent" }).click();
+  await shoot("settings");
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByLabel("Variables, one per line").fill("NOTHING=1");
+  await win.getByRole("button", { name: "Save" }).click();
+  await win.getByRole("button", { name: "Test", exact: true }).click();
+  await win.getByText("Works. It calls itself fake 1.").waitFor();
+  await win.getByRole("button", { name: "Close the settings" }).click();
+});
+
+test("model, effort and permission are chosen under the message, before the first one too", async () => {
+  const button = (name) => win.locator(".composer").getByRole("button", { name });
+  await button("Model").click(); // starts the agent, and then shows its models
+  await win.getByRole("menu", { name: "Model" }).waitFor();
+  await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys go to the menu");
+  await win.keyboard.press("ArrowDown");
+  await win.keyboard.press("Enter");
+  await button("Model: Large").waitFor();
+  assert.equal(await win.locator(".composer textarea").evaluate((t) => t === document.activeElement), true);
+  await button("Effort: Low").click();
+  const [ask] = await Promise.all([win.waitForRequest(/live\/threads\/option/), win.getByRole("menuitemradio", { name: "High" }).click()]);
+  await button("Effort: High").waitFor();
+  await shoot("settings-row");
+  // What the agent tells meanwhile does not take the keys away from where the person is in a menu.
+  await button("Model: Large").click();
+  await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys are in the menu");
+  await win.keyboard.press("ArrowUp");
+  const at = () => win.evaluate(() => document.activeElement?.textContent);
+  const there = await at();
+  assert.doesNotMatch(there, /Large/);
+  await win.evaluate(({ url, body, headers }) => fetch(url, { method: "POST", headers, body }), { url: ask.url(), body: ask.postData().replace('"high"', '"low"'), headers: { "Content-Type": "application/json" } });
+  await button("Effort: Low").waitFor();
+  await win.waitForTimeout(100);
+  assert.equal(await at(), there);
+  await win.keyboard.press("Escape");
+  const x = async (name) => (await button(name).boundingBox()).x;
+  assert.equal((await x(/^Model/)) < (await x(/^Effort/)) && (await x(/^Effort/)) < (await x(/^What the agent may do/)), true);
+  // How the agent itself asks stands with when weft asks, and is not mixed up with it.
+  await button(/^What the agent may do/).click();
+  await shoot("permission");
+  await win.getByRole("menuitemradio", { name: "Just go" }).click();
+  await button("What the agent may do in weft: Ask for risky. Skipper itself: Just go").waitFor();
+  await button(/^What the agent may do/).click();
+  await win.getByRole("menuitemradio", { name: "Ask first" }).click();
+  await button(/Ask first$/).waitFor();
+});
+
+test("a marked area goes to the agent with its picture, page and element", async () => {
+  await win.getByRole("button", { name: "Mark an area" }).click();
+  await settled(win);
+  await win.waitForFunction(() => !document.querySelector(".world.gliding")); // from here on it holds still
+  const li = await win.evaluate(() => {
+    const f = document.querySelector("iframe").getBoundingClientRect();
+    return { x: f.x, y: f.y, zoom: f.width / document.querySelector("iframe").offsetWidth };
+  });
+  const top = await (await win.locator("iframe").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
+  const at = (x, y) => [li.x + x * li.zoom, li.y + y * li.zoom];
+  await win.mouse.move(...at(4, top + 3));
+  await win.mouse.down();
+  await win.mouse.move(...at(400, top + 40), { steps: 3 });
+  await win.mouse.move(...at(1270, top + 78), { steps: 3 });
+  await win.mouse.up();
+  await win.locator(".composer img").waitFor();
+  await win.getByLabel("Message Skipper").pressSequentially("tell");
+  await shoot("mark");
+  if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "picture.png"), Buffer.from((await win.locator(".composer img").getAttribute("src")).split(",")[1], "base64"));
+  const width = await win.locator(".composer img").evaluate((i) => i.naturalWidth);
+  assert.ok(width > 700, `the picture is large enough to read (${width}, in a window of ${await win.evaluate("innerWidth")})`);
+  // The picture is the yellow row, not something next to it.
+  const colour = await win.locator(".composer img").evaluate(async (img) => {
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    return [[0.9, 0.2], [0.5, 0.5], [0.98, 0.9]].map(([x, y]) => [...g.getImageData(c.width * x, c.height * y, 1, 1).data].slice(0, 3).join());
+  });
+  for (const c of colour) {
+    const [r, g, b] = c.split(",").map(Number); // screens show colours a little differently
+    assert.ok(r > 200 && g > 170 && b < 90, `the picture shows ${c}`);
+  }
+  await win.keyboard.press("Enter");
+  const answer = await win.locator(".thread > .says").last().textContent();
+  for (const want of ["li.trip", "one of 2 alike", "08:15", "on the page /", "image/png"]) assert.ok(answer.includes(want), `${want} in ${answer.slice(0, 600)}`);
+  assert.equal(await win.locator(".composer img").count(), 0);
+  assert.equal(await win.locator(".mark").count(), 0);
+});
+
+test("changes show at once; one is rejected, the turn is undone", async () => {
+  await idle();
+  await say(`write index.html ${page("08:15 Platform 3")}\nwrite notes.txt ONE\\ntwo\\nthree\\nfour\\nFIVE\\n\nsay **Done.** See \`index.html\`.`);
+  await win.locator(".edits").getByText("2 files").waitFor();
+  await win.locator(".shine").waitFor(); // light runs over the page that changed
+  const frame = () => win.locator("iframe").elementHandle().then((e) => e.contentFrame());
+  await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15 Platform 3", "the page shows the change by itself");
+  await win.locator(".shine").waitFor({ state: "detached", timeout: 12000 });
+  await idle();
+  await shoot("chat");
+  await win.getByRole("button", { name: "Review changes" }).click();
+  await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();
+  await shoot("review");
+  await win.getByRole("button", { name: "Keep the change at line 5" }).waitFor();
+  await win.getByRole("button", { name: "Reject the change at line 1" }).click();
+  await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nFIVE\n", "only one change is taken back");
+  await win.getByRole("button", { name: "Close the review" }).click();
+  // The person writes over the agent's line: Review says that rejecting takes both.
+  writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nmine\n");
+  await win.getByRole("button", { name: "Review changes" }).click();
+  await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();
+  await win.getByText("and your own change").waitFor();
+  await win.getByRole("button", { name: "Reject the change at line 5, with your own" }).waitFor();
+  await shoot("review-mine");
+  await win.getByRole("button", { name: "Close the review" }).click();
+  writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nFIVE\n");
+  // All of it goes back, and comes again.
+  await win.getByRole("button", { name: "Reject all" }).click();
+  await win.getByText("Took back the changes to 2 files.").waitFor();
+  assert.equal(read("notes.txt"), "one\ntwo\nthree\nfour\nfive\n");
+  assert.equal(read("index.html"), page("08:15"));
+  await win.locator(".edits").waitFor({ state: "detached" });
+  await shoot("rejected");
+  await win.getByRole("button", { name: "Undo", exact: true }).click();
+  await win.locator(".edits").getByText("2 files").waitFor();
+  assert.equal(read("notes.txt"), "one\ntwo\nthree\nfour\nFIVE\n");
+  assert.equal(read("index.html"), page("08:15 Platform 3"));
+  await win.locator(".request").last().hover();
+  await win.getByRole("button", { name: "Undo the changes from here" }).click();
+  await until(() => read("notes.txt") === "one\ntwo\nthree\nfour\nfive\n" && read("index.html") === page("08:15"), "the turn is undone");
+  await win.locator(".edits").waitFor({ state: "detached" });
+  await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15", "the page shows the undone file");
+});
+
+test("an agent that broke off gets the same request again", async () => {
+  await idle();
+  const asked = win.locator(".request");
+  const n = await asked.count();
+  await say("say Off it goes.\ndie");
+  const trouble = win.locator(".trouble");
+  await trouble.getByRole("button", { name: "Send again" }).click();
+  await until(async () => (await asked.count()) === n + 2, "the request is sent a second time");
+  await trouble.getByRole("button", { name: "Agent settings" }).waitFor();
+  await say("say Here again.");
+  await win.locator(".thread > .says", { hasText: "Here again." }).waitFor();
+});
+
+test("what the agent only looked at is one line, once it is done", async () => {
+  await idle();
+  await say("think Where is it?\nlook index.html\nlook notes.txt\nsay Found it.");
+  await win.locator(".thread > .says", { hasText: "Found it." }).waitFor();
+  await idle();
+  const fold = win.getByRole("button", { name: /^Read 2 files, thought once/ });
+  await fold.click();
+  await win.locator(".fold").last().getByRole("button", { name: "notes.txt" }).waitFor();
+  await shoot("fold");
+  await fold.click();
+  await win.locator(".fold").last().getByRole("button", { name: "notes.txt" }).waitFor({ state: "detached" });
+});
+
+test("a command waits for an answer, and always means that command", async () => {
+  await idle();
+  await say("run echo hello");
+  await win.getByText("“Always allow” covers only").waitFor();
+  await shoot("ask");
+  await win.getByRole("button", { name: "Reject", exact: true }).click();
+  await win.getByText("not run").waitFor();
+  await say("run echo hello");
+  await win.getByRole("button", { name: "Always allow" }).click();
+  await win.locator(".card").last().getByText("Done").waitFor();
+  await idle();
+  await say("run echo hello\nsay went by itself");
+  await win.getByText("went by itself").last().waitFor();
+  assert.equal(await win.getByRole("button", { name: "Reject", exact: true }).count(), 0);
+});
+
+test("keyboard only: files, commands, queue, stop", async () => {
+  await idle();
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.focus();
+  await win.keyboard.type("/ti");
+  await win.getByRole("option", { name: "/tidy" }).waitFor();
+  await win.keyboard.press("Enter");
+  assert.equal(await box.inputValue(), "/tidy ");
+  await box.fill("");
+  await win.keyboard.type("tell @not");
+  await win.getByRole("option", { name: "notes.txt" }).waitFor();
+  await win.keyboard.press("Enter");
+  await win.locator(".composer .chip", { hasText: "notes.txt" }).waitFor();
+  await win.keyboard.press("Enter");
+  await until(async () => /file:.*notes\.txt/.test(await win.locator(".thread > .says").last().textContent()), "the file goes along");
+  await idle();
+  await say("wait");
+  await win.locator(".note.busy").waitFor();
+  await say("say queued");
+  await win.locator(".queued", { hasText: "say queued" }).waitFor();
+  await win.keyboard.press("Escape");
+  await win.getByText("Stopped. Changes that were already made are still there.").waitFor();
+  await win.getByRole("button", { name: "Send now" }).click();
+  await win.locator(".thread > .says", { hasText: "queued" }).waitFor();
+});
+
+test("a long thread shows its end, and the rest as the person scrolls up", async () => {
+  await idle();
+  await say(Array.from({ length: 330 }, (_, i) => `look notes.txt\nsay long ${i}.`).join("\n"));
+  const line = (i) => win.locator(".thread > .says").getByText(`long ${i}.`, { exact: true });
+  await line(329).waitFor({ timeout: 30000 });
+  await idle();
+  await until(() => win.locator(".thread").evaluate((e) => e.childElementCount < 250 && e.scrollHeight - e.scrollTop - e.clientHeight < 40), "only its end is there");
+  assert.equal(await line(0).count(), 0);
+  // What the person reads stays where it is when more comes above it.
+  const jump = await win.locator(".thread").evaluate(async (e) => {
+    const first = [...e.children].find((x) => /long/.test(x.textContent));
+    e.scrollTop = 100;
+    const y = first.getBoundingClientRect().top;
+    const n = e.childElementCount;
+    for (let i = 0; i < 100 && e.childElementCount === n; i++) await new Promise((r) => requestAnimationFrame(r));
+    for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));
+    return { more: e.childElementCount - n, by: first.getBoundingClientRect().top - y };
+  });
+  assert.equal(jump.more, 200);
+  assert.ok(Math.abs(jump.by) < 2, `it moved by ${jump.by}`);
+  for (let i = 0; i < 6 && !(await line(0).count()); i++) { await win.locator(".thread").evaluate((e) => { e.scrollTop = 0; }); await win.waitForTimeout(200); }
+  assert.equal(await line(0).count(), 1, "the start is there");
+  assert.equal(await line(329).count(), 1);
+  await win.getByRole("button", { name: "Go to the end" }).click();
+  await until(() => win.locator(".thread").evaluate((e) => e.childElementCount < 250), "the start goes again");
+  assert.ok(await win.locator(".thread").evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight < 40), "and the end shows");
+});
+
+test("an agent proposes how to run the project, and the person decides", async () => {
+  await idle();
+  await say('say ```weft-run\\n[{"name":"Site","command":"echo from the agent","dir":""}]\\n```');
+  await win.getByRole("button", { name: "Look at these commands" }).click();
+  await win.getByText("Your agent proposes this.").waitFor();
+  assert.equal(await win.getByLabel("Command of Site").inputValue(), "echo from the agent");
+  await win.getByRole("button", { name: "Cancel" }).click();
+  await win.getByText("Your agent proposes this.").waitFor({ state: "detached" });
+});
+
+test("threads side by side, and after opening the project again", async () => {
+  await idle();
+  await say("wait");
+  await win.getByRole("button", { name: "New thread" }).click();
+  await say("say second thread");
+  await win.locator(".thread > .says", { hasText: "second thread" }).waitFor();
+  await win.getByRole("button", { name: "Threads" }).click();
+  // On a slow computer the second thread is still answering.
+  await until(async () => (await win.locator(".menu").getByText("Working").count()) === 1, "only the first thread works");
+  await shoot("threads");
+  await win.locator(".menu .pick").filter({ hasText: "Working" }).click();
+  await win.getByRole("button", { name: "Stop", exact: true }).last().click();
+  await win.getByText("Stopped. Changes that were already made are still there.").last().waitFor();
+});
+
+test("with several agents, none is first until the person says so", async () => {
+  await win.getByRole("button", { name: "More", exact: true }).click();
+  await win.getByRole("button", { name: "Agent settings" }).click();
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Bosun");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByRole("button", { name: "Save" }).click();
+  await win.locator(".mine", { hasText: "Bosun" }).waitFor();
+  assert.equal(await win.getByRole("radio", { checked: true }).count(), 0);
+  await win.getByRole("button", { name: "Close the settings" }).click();
+  await win.getByRole("button", { name: "New thread" }).click();
+  await win.locator(".menu .item", { hasText: "Bosun" }).click();
+  await say("write late.txt x\nsay done with it");
+  await win.locator(".thread > .says", { hasText: "done with it" }).waitFor();
+  await idle();
+  await win.getByRole("button", { name: "Threads" }).click();
+  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).hover();
+  await shoot("threads-two");
+  await win.locator(".menu .item.on .icon").click();
+  await win.getByText("1 file is not reviewed. It stays as it is.").waitFor();
+  await shoot("delete-thread");
+  await win.getByRole("button", { name: "Cancel" }).click();
+  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).waitFor();
+  while (await win.locator(".menu .pick").count()) {
+    const n = await win.locator(".menu .pick").count();
+    await win.locator(".menu .item .icon").first().click();
+    await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
+    await until(async () => (await win.locator(".menu .pick").count()) < n, "a thread is deleted");
+  }
+  await win.getByText("Which agent should work on this?").waitFor();
+  await win.keyboard.press("Escape");
+  await shoot("which");
+  await win.getByRole("button", { name: "Bosun" }).click();
+  await idle();
+  await win.getByLabel("Message Bosun").fill("say aye");
+  await win.keyboard.press("Enter");
+  await win.locator(".thread > .says", { hasText: "aye" }).waitFor();
+});
+
+test("a start that fails goes to the agent with its output", async () => {
+  await say('say ```weft-run\\n[{"name":"Site","command":"echo missing thing && exit 3"}]\\n```');
+  await win.getByRole("button", { name: "Look at these commands" }).click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.getByRole("button", { name: "Let the agent fix it" }).click();
+  const request = win.locator(".request", { hasText: "does not start" });
+  await request.waitFor();
+  await request.getByRole("button", { name: "Details" }).click();
+  const text = await request.textContent();
+  for (const want of ["ended with code 3", "missing thing", "weft-run"]) assert.ok(text.includes(want), `${want} in ${text}`);
+  await shoot("fix");
+});
+
+test("an agent with a subscription signs in, in the person's browser", async () => {
+  await weft.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (a) => { globalThis.opened.push(a); }; });
+  await win.getByRole("button", { name: "More", exact: true }).click();
+  await win.getByRole("button", { name: "Agent settings" }).click();
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Purser");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByLabel("Variables, one per line").fill(`FAKE_SIGNIN=${path.join(tmp, "signed-in")}\nFAKE_LATE=1`);
+  await win.getByRole("button", { name: "Save" }).click();
+  await win.locator(".mine", { hasText: "Purser" }).getByText("Added.").waitFor();
+  await shoot("added");
+  await win.getByRole("button", { name: "Start a thread" }).click();
+  await win.locator(".settings").waitFor({ state: "detached" });
+  await idle();
+  await win.getByLabel("Message Purser").fill("say welcome aboard");
+  await win.keyboard.press("Enter");
+  await win.getByText("Purser wants you to sign in").waitFor();
+  await win.getByText("Your message is sent after that.").waitFor();
+  await shoot("signin");
+  await win.getByRole("button", { name: "Sign in: My subscription" }).click();
+  await win.getByText("Finish it on the page that opens in your browser.").waitFor();
+  const terminal = win.getByRole("region", { name: "Terminal" });
+  await until(async () => (await terminal.locator(".xterm-rows").textContent()).includes("Paste"), "the terminal asks");
+  await shoot("signing-in");
+  // Its link opens outside of weft.
+  const at = await terminal.locator(".xterm-rows > div").evaluateAll((rows) => {
+    const row = rows.find((r) => r.textContent.includes("https://ex"));
+    const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const i = n.data.indexOf("https://");
+      if (i < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, i + 2);
+      r.setEnd(n, i + 3);
+      const b = r.getBoundingClientRect();
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    }
+  });
+  await win.mouse.move(at[0] + 20, at[1]);
+  await win.mouse.move(...at);
+  await until(async () => (await terminal.locator(".xterm").getAttribute("title"))?.startsWith("https://example.com"), "it says where the link goes");
+  await win.mouse.click(...at);
+  await until(async () => (await weft.evaluate(() => globalThis.opened))[0]?.startsWith("https://example.com/sign-in?for="), "the link opens in the browser");
+  assert.ok(!(await weft.evaluate(() => globalThis.opened))[0].includes("none"), "nothing keeps the browser shut");
+  await win.keyboard.type("open-sesame");
+  await win.keyboard.press("Enter");
+  // What was asked before goes on by itself.
+  await win.locator(".thread > .says", { hasText: "welcome aboard" }).waitFor();
+});

@@ -1,0 +1,2138 @@
+<script lang="ts">
+  import { onMount, setContext, tick, untrack } from "svelte";
+  import * as core from "./api.ts";
+  import * as model from "./canvas.ts";
+  import { Agents, type Request } from "./agents.svelte.ts";
+  import AgentPanel from "./AgentPanel.svelte";
+  import { Code } from "./code.svelte.ts";
+  import CodePanel from "./CodePanel.svelte";
+  import Bars, { type Bar } from "./Bars.svelte";
+  import Toast from "./Toast.svelte";
+  import Sheet from "./Sheet.svelte";
+  import { cutOff, type Cut } from "./history.ts";
+  import { Drafts } from "./drafts.svelte.ts";
+  import Files from "./Files.svelte";
+  import DesignPanel from "./DesignPanel.svelte";
+  import { artboards, Draw, isDesign, newDesign as startDesign } from "./draw.svelte.ts";
+  import Drawing from "./Drawing.svelte";
+  import DrawLayers from "./DrawLayers.svelte";
+  import DrawPanel from "./DrawPanel.svelte";
+  import { Design, type Shown as OnlyShown } from "./design.svelte.ts";
+  import Layers from "./Layers.svelte";
+  import Review from "./Review.svelte";
+  import RunCard from "./RunCard.svelte";
+  import Starting from "./Starting.svelte";
+  import Designs from "./Designs.svelte";
+  import Home from "./Home.svelte";
+  import Sash from "./Sash.svelte";
+  import TerminalPanel from "./TerminalPanel.svelte";
+  import { Terminals } from "./terminals.ts";
+  import { Git, type Shown } from "./git.svelte.ts";
+  import BranchPicker from "./BranchPicker.svelte";
+  import DiffPanel from "./DiffPanel.svelte";
+  import ExportForm from "./ExportForm.svelte";
+  import GoToFile from "./GoToFile.svelte";
+  import RequestForm from "./RequestForm.svelte";
+  import SourceControl from "./SourceControl.svelte";
+  import Images from "./Images.svelte";
+  import RunView from "./RunView.svelte";
+  import SettingsTab, { type Part } from "./SettingsTab.svelte";
+  import { settings as chosenSettings } from "./settings.svelte.ts";
+  import { usual as usualSettings } from "./settings.ts";
+  import SearchView from "./SearchView.svelte";
+  import { Comments, type Comment, type Spot } from "./comments.svelte.ts";
+  import CommentsView from "./CommentsView.svelte";
+  import CommentCard from "./CommentCard.svelte";
+  import HandsOnPage from "./Hands.svelte";
+  import Light from "./Shine.svelte";
+  import ToolBar, { type Way } from "./ToolBar.svelte";
+  import { Shine } from "./shine.svelte.ts";
+  import { Hands, No, type Errand } from "./hands.svelte.ts";
+  import Pins from "./Pins.svelte";
+  import { Search, type OnPage } from "./search.svelte.ts";
+
+  let canvas = $state(model.emptyCanvas());
+  let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
+  let projects = $state<core.Project[]>([]);
+  let project = $state.raw<core.Project | null>(null);
+  let plan = $state.raw<core.Process[]>([]);
+  let approved = $state(false);
+  let processes = $state.raw<core.Running[]>([]);
+  let chosen = $state("");
+  let panel = $state(true);
+  let untouched = true; // nobody used the terminal since weft showed it
+  let busy = $state(false);
+  let proposed = $state.raw<core.Process[] | null>(null); // by an agent; the person still has to approve it
+  let editing = $state(false); // the person changes what runs
+  let rev = 0;
+  let launch = $state(""); // of the core; another one means that it stopped and was started again
+  let listed = 0; // the rev of the list of projects
+  let byHand = false; // the person moved the canvas: new pages must not move it again
+  let active = $state(0);
+  let address = $state("");
+  let adding = $state<string | null>(null); // the path of a page, while the person types it
+  let problem = $state("");
+  let gliding = $state(false);
+  let panning = $state(false);
+  let viewWide = $state(0);
+  let viewHigh = $state(0);
+  let spaceHeld = $state(false);
+  let view: HTMLElement;
+  const agents = new Agents();
+  let touched = 0; // when the person last moved the canvas
+  const hands = new Hands(core.shell, {
+    canvas: () => canvas,
+    front: () => front,
+    open(address) {
+      const was = canvas.artboards.find((a) => a.path === model.pagePath(address, canvas.routes));
+      if (!was) {
+        const a = model.addPage(canvas, address);
+        overview();
+        return a;
+      }
+      was.address = address;
+      model.reload(canvas, was);
+      return was;
+    },
+    async picture(name) {
+      // The canvas moves for a picture, so it waits until the person's hands are off it.
+      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || marking || altHeld || comments.placing || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
+      const a = place(name);
+      return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
+    },
+    async other(m, spot, left) {
+      const i = m.in;
+      const board = (page: string) => {
+        const u = URL.parse(page, canvas.origin || "http://none");
+        const path = u && u.origin === canvas.origin ? model.pagePath(u.href, canvas.routes) : "";
+        return { path, a: canvas.artboards.find((x) => x.path === path) };
+      };
+      if (m.what === "design") {
+        const file = inProject(i.file ?? "");
+        if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
+        const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${project!.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+        const all = await artboards(f.text, file, project!.id);
+        const b = i.artboard ? all.find((x) => x.path === i.artboard) : all[0];
+        if (!b) throw new No(all.length ? `Its artboards are ${all.map((x) => x.path).join(", ")}.` : 'It has no artboard. Each one is a <section data-board="Name"> right in the body.');
+        const png = await core.shell?.draw(b.html, b.path);
+        if (!png) throw new No("No picture could be taken.");
+        return { png, text: `The artboard ${b.path} of ${file} as it is saved. All artboards: ${all.map((x) => x.path).join(", ")}.` };
+      }
+      if (m.what === "unsaved") return { text: "", files: code.dirty.map((t) => t.path) };
+      if (m.what === "comments") {
+        const list = comments.todo.map((c) => `#${comments.number(c.id)} ${c.page}, ${c.spot.label}${c.spot.text ? ` “${c.spot.text}”` : ""}, from ${c.by || "the person"}: ${c.text}`);
+        return list.length ? { text: `${list.length} not resolved.`, says: list.join("\n") } : { text: "There are no open comments." };
+      }
+      if (m.what === "comment") {
+        if (i.resolve) {
+          const c = comments.list[i.resolve - 1];
+          if (!c || c.solved) throw new No("There is no open comment with that number. The tool comments lists them.");
+          await comments.put({ ...c, solved: true });
+          return { text: "Resolved." };
+        }
+        const at = await spot(i.element ?? "");
+        const page = canvas.frames.find((f) => f.name === at.frame)?.path;
+        const where = await core.shell?.ask(at.frame, "spot", at.x, at.y);
+        if (!where || !page) throw new No("That page does not answer.");
+        await comments.put({ page, spot: where as Spot, text: i.text, by: m.by });
+        return { text: `The comment is on ${page}.` };
+      }
+      if (m.what === "canvas") {
+        if (!canvas.origin) throw new No("The app does not run, so it has no pages.");
+        const add = (i.add ?? []).map((p) => ({ p, ...board(p) }));
+        const remove = (i.remove ?? []).map((p) => ({ p, ...board(p) }));
+        const wrong = [...add.filter((x) => !x.path), ...remove.filter((x) => !x.a)].map((x) => x.p);
+        if (wrong.length) throw new No(`Not ${wrong.length === 1 ? "a page" : "pages"} of the app that can be used here: ${wrong.join(", ")}`);
+        for (const x of add) if (!x.a) model.addPage(canvas, new URL(x.p, canvas.origin).href);
+        for (const x of remove) {
+          if (hands.pages[canvas.frames.find((f) => f.artboard === x.a!.id)?.name ?? ""]?.taken) throw new No(`The person is using ${x.path}.`);
+          model.removeArtboard(canvas, x.a!.id);
+        }
+        const go = () => look(canvas.artboards);
+        return { text: `On the canvas: ${canvas.artboards.map((a) => a.path).join(", ")}. ${offer(m.by, "all pages", go)}` };
+      }
+      if (m.what === "export") {
+        const list = (i.pages ?? []).map((p) => ({ p, ...board(p) }));
+        const wrong = list.filter((x) => !x.a).map((x) => x.p);
+        if (wrong.length) throw new No(`Not on the canvas: ${wrong.join(", ")}. Open them with page_open.`);
+        const pages = list.map((x) => showing(x.a!));
+        notice = `${m.by} exports ${pages.map((p) => p.path).join(", ")}. Choose where it goes.`;
+        const watch = setInterval(() => { if (left()) core.shell?.stopExport(); }, 300);
+        const r = await core.shell!.export({ kind: i.as!, name: pages.length > 1 ? project!.name : pages[0].path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home", pages, width: model.WIDTH, height: model.HEIGHT, scale: 2, whole: true, seconds: i.seconds || 5, fps: 30 }).finally(() => { clearInterval(watch); notice = ""; });
+        if (r.problem) throw new No(r.problem);
+        return { text: r.saved ? `Saved as ${r.saved}.` : "The person did not choose a place, so nothing was exported." };
+      }
+      if (i.file) {
+        const p = inProject(i.file);
+        if (!p) throw new No("That file is not in this project.");
+        await core.call("POST", `/live/file?project=${project!.id}`, { path: p }).catch((e) => { throw new No(e.message); });
+        return { text: offer(m.by, p, () => openFile(p, i.line ?? 0)) };
+      }
+      if (i.page) {
+        const { a } = board(i.page);
+        if (!a) throw new No(`${i.page} is not on the canvas. Open it with page_open.`);
+        return { text: offer(m.by, a.path, () => { byHand = true; show(a); }) };
+      }
+      const view = i.view!;
+      return { text: offer(m.by, view === "changes" ? "its changes" : view, () => {
+        if (view === "terminal") useTerminal(processes.length > 0);
+        else if (view === "changes") { openSide("agent"); if (agents.open !== m.thread) agents.read(m.thread).catch(fail); openReview(); }
+        else openLeft(view === "pages" ? "canvas" : view as Left);
+      }) };
+    },
+    show: (a) => turnTo(a),
+  });
+  /** The page that an agent works on is in front, unless the person is busy with something else. */
+  function turnTo(a: model.Artboard) {
+    const busy = Date.now() - touched < 3000 || writes() || panning || marking || choosing || moving || taking || comments.placing || !!comments.fresh || (side === "design" && !!design.id);
+    if (active !== a.id && !busy) show(a);
+  }
+  const shine = new Shine({
+    canvas: () => canvas,
+    since: async (frame) => {
+      const c = (await core.shell?.ask(frame, "calm")) as { since: number; restless: boolean } | null;
+      return !c || c.restless ? Infinity : c.since;
+    },
+    path: (f) => place(f.name)?.path ?? "",
+    one(f) { const a = place(f.name); if (a) turnTo(a); },
+  });
+  // What an agent was asked about a page, it does there.
+  let given = $state.raw<Record<string, string>>({}); // thread -> page
+  const lit = $derived(new Set([
+    ...Object.keys(shine.pages),
+    ...Object.entries(hands.pages).filter(([, u]) => !u.taken).map(([name]) => name),
+    ...canvas.frames.filter((f) => agents.threads.some((t) => t.status === "working" && given[t.id] === place(f.name)?.path)).map((f) => f.name),
+  ]));
+  // Whoever writes is not taken somewhere else: they get a button for it.
+  let typedAt = 0;
+  let wish = $state.raw<{ by: string; what: string; go: () => void } | null>(null);
+  const writes = () => Date.now() - typedAt < 4000 && !!document.activeElement?.closest("input, textarea, [contenteditable], .term, .monaco-editor");
+  function offer(by: string, what: string, go: () => void) {
+    if (writes()) {
+      wish = { by, what, go };
+      return `The person is writing right now, so weft offers them ${what} with a button.`;
+    }
+    wish = null;
+    go();
+    return `The person sees ${what} now.`;
+  }
+  $effect(() => {
+    const working = new Set(agents.threads.filter((t) => t.status === "working" || t.status === "asking").map((t) => t.id));
+    void canvas.frames;
+    untrack(() => hands.only(working));
+  });
+  // The settings are a tab beside the canvas. It stays when the person goes back to the canvas, until it is closed.
+  let settings = $state(false); // it is in front
+  let settingsTab = $state(false);
+  let part = $state<Part>("look");
+  let settingsFile = $state(false); // it shows settings.json
+  function openSettings(p?: Part) {
+    if (p) { part = p; settingsFile = false; }
+    settings = settingsTab = true;
+    chosenSettings.load().catch(fail);
+  }
+  function shutSettings() { settings = settingsTab = false; }
+  let reviewing = $state(false);
+  let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
+  // Each thread has its own. "" is for a thread that is still to come.
+  const blank = (): Request => ({ text: "", images: [], about: null, files: [] });
+  const typed = (r: Request) => !!r.text.trim() || !!r.images.length || !!r.about || !!r.files.length;
+  let others = $state.raw<Record<string, Request>>({}); // of the threads that are not open
+  const unsent = $derived(new Set(Object.keys(others)));
+  agents.opens = (from, to, carry) => {
+    const now = $state.snapshot(draft) as Request;
+    const rest = { ...others };
+    const there = rest[to] ?? blank();
+    delete rest[to];
+    delete rest[from];
+    if (carry) {
+      // What was typed for the other one is not lost either.
+      draft = typed(there) ? { text: [there.text, now.text].filter(Boolean).join("\n"), images: [...there.images, ...now.images], about: there.about ?? now.about, files: [...new Set([...there.files, ...now.files])] } : now;
+    } else {
+      if (typed(now)) rest[from] = now;
+      draft = there;
+    }
+    mark = null;
+    others = rest;
+  };
+  let agentPanel: AgentPanel | undefined = $state();
+  let notice = $state("");
+  let mended = $state(""); // what became of weft's own data
+  let toast = $state.raw({ text: "" }); // a new one each time, so that its time starts again
+  /** Says something. What only confirms goes by itself; the rest waits for the person. */
+  const say = (text: string, brief = false, acts?: Bar["acts"]) => { if (brief) { toast = { text }; if (told) notice = ""; told = null; } else { notice = text; told = acts ? { text, acts: acts.map((a) => ({ ...a, go: () => { notice = ""; told = null; return a.go(); } })) } : null; } };
+  let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
+  let marking = $state(false); // the next drag marks an area
+  let altHeld = $state(false);
+  let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
+
+  let side = $state<"agent" | "design">("agent"); // what the right column shows
+  const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
+  const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
+
+  let left = $state<"canvas" | "files" | "search" | "images" | "run" | "git" | "comments">("canvas"); // the view beside the canvas
+  type Left = typeof left;
+
+  let saves = $state(0);
+  let follow = $state(false);
+  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(); git.look().catch(() => {}); } });
+
+  // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
+  const draw = new Draw({ code, project: () => project?.id ?? 0 });
+  let designs = $state.raw<string[]>([]);
+  const unsaved = $derived(code.dirty.filter((t) => t.path !== draw.path || t.state || t.no).length); // a design saves itself, and says so above the canvas
+  const inOrder = (l: string[]) => l.map((p) => p.replace(/\.weft$/i, "")).map((p, i) => ({ p, was: l[i] })).sort((a, b) => a.p.localeCompare(b.p, undefined, { numeric: true })).map((x) => x.was);
+  $effect(() => {
+    void [saves, agents.thread?.files, agents.busy];
+    const id = project?.id;
+    if (!id) return void (designs = []);
+    core.call<string[]>("POST", `/live/designs?project=${id}`, {}).then((l) => { if (id === project?.id) designs = inOrder(l); }, () => {});
+  });
+  $effect(() => { if (draw.path && !code.tabs.some((t) => t.path === draw.path)) untrack(() => draw.close()); }); // the file was closed
+  function openDesign(path: string) {
+    settings = false;
+    const beside = code.shown && isDesign(code.path); // the text of a design goes along with the canvas
+    return draw.open(path).then(() => { if (draw.path !== path) return; side = "design"; if (beside) code.path = path; }, fail);
+  }
+  let beginning = false; // a new design is on its way
+  /** A folder with designs and no app that weft can start opens with a design, not with a question about commands. */
+  async function backToDesign(id: number) {
+    const none = () => id === project?.id && !approved && !plan.length && !proposed && !draw.path && !settings && !beginning;
+    if (!none()) return;
+    const l = await core.call<string[]>("POST", `/live/designs?project=${id}`, {}).then(inOrder, () => [] as string[]);
+    if (l.length && none()) await openDesign(l.includes(code.path) ? code.path : l[0]);
+  }
+  async function renameDesign(from: string, to: string) {
+    const open = draw.path === from;
+    try {
+      await code.move(from, to);
+      saves++;
+      if (open) await openDesign(to);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  /** Starts a design in the open project. Without one, the person chooses its folder first. */
+  async function makeDesign() {
+    beginning = true;
+    try {
+      if (!project) await chooseFolder();
+      const id = project?.id;
+      if (!id) return;
+      const all = await core.call<string[]>("POST", `/live/designs?project=${id}`, {});
+      let path = "design.weft";
+      for (let n = 2; all.some((p) => p.toLowerCase() === path); n++) path = `design-${n}.weft`;
+      const r = await core.call<{ changed?: boolean }>("POST", `/live/file/save?project=${id}`, { path, text: startDesign(path), rev: "" });
+      if (r.changed) throw new Error(`${path} is there already.`);
+      saves++;
+      left = "canvas";
+      await openDesign(path);
+    } catch (e) {
+      fail(e);
+    } finally {
+      beginning = false;
+    }
+  }
+  /** What the message says of the chosen part of a design. */
+  function partOf(whole = false) {
+    const board = draw.chosen[0]?.closest<HTMLElement>("[data-board]");
+    const what = whole ? "" : draw.chosen.filter((x) => x !== board).map((x) => `“${draw.label(x)}” (<${x.localName}>)`).join(", ");
+    return `${what ? `${what} on ` : ""}the artboard “${board?.dataset.board ?? ""}” of the design ${draw.path}`;
+  }
+  let askedPart = { text: "", data: "" }; // what the last question about a design put into the message
+  async function askOfDesign(text: string, whole = false) {
+    if (code.dirty.some((t) => t.path === draw.path)) await code.save(draw.path); // the agent reads the file
+    const chosen = draw.chosen;
+    const list = whole ? [chosen[0].closest<HTMLElement>("[data-board]")!] : chosen;
+    const data = await designPicture(list);
+    draw.choose(chosen);
+    // Nothing was written about the part that was asked about before, so the new one takes its place.
+    if (/: $/.test(askedPart.text) && draft.text.trimEnd().endsWith(askedPart.text.trimEnd())) {
+      draft.text = draft.text.trimEnd().slice(0, -askedPart.text.trimEnd().length);
+      draft.images = draft.images.filter((p) => p.data !== askedPart.data);
+    }
+    askedPart = { text, data: data ?? "" };
+    if (data) draft.images.push({ data, mime: "image/png" });
+    if (!draft.files.includes(draw.path)) draft.files.push(draw.path);
+    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${text}`;
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
+  }
+  const askOfPart = () => askOfDesign(`In ${partOf()}: `).catch(fail);
+  /** Shows the agent something: what is chosen in the design, or an area of a page. */
+  function point() {
+    openSide("agent");
+    if (!draw.path) setWay("area");
+    else if (draw.chosen.length) askOfPart();
+    else say("Choose something in the design first. Then it goes into your message, with a picture.", true);
+  }
+  /** A picture of a part of the design, as it is on the canvas. */
+  async function designPicture(list: HTMLElement[]) {
+    const cam = draw.cam;
+    draw.choose([]);
+    draw.fit(list);
+    bare = true;
+    try {
+      await frames(3);
+      const [b, v] = [draw.around(list), view.getBoundingClientRect()];
+      if (!b) return null;
+      const [x, y] = [Math.max(0, b.x), Math.max(0, b.y)];
+      return (await core.shell?.capture({ x: v.x + x, y: v.y + y, width: Math.min(v.width, b.x + b.width) - x, height: Math.min(v.height, b.y + b.height) - y })) ?? null;
+    } finally {
+      bare = false;
+      draw.look(cam);
+      draw.choose(list);
+    }
+  }
+  const drawn = $derived(code.tabs.find((t) => t.path === draw.path));
+  let bare = $state(false); // only the design shows, for a picture
+
+  // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
+  const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request, thread: agents.open, others }));
+  $effect(() => {
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.about, draft.files]), draft.images.length, others, agents.open];
+    untrack(() => drafts.touch());
+  });
+  let threadsRead: Promise<unknown> = Promise.resolve(); // the threads of the project are being read
+  let restored = Promise.resolve();
+  async function restore(folder: string, id: number) {
+    try {
+      const k = await drafts.read(folder);
+      if (id !== project?.id) return;
+      if (k?.others) others = k.others;
+      if (k?.draft && !typed(draft)) {
+        draft = k.draft;
+        // It belongs to a thread, so that one is open again.
+        const at = k.thread;
+        if (at) {
+          await threadsRead.catch(() => {});
+          if (id !== project?.id) return;
+          if (!agents.open && agents.threads.some((t) => t.id === at)) await agents.read(at, true).catch(fail);
+        }
+      }
+      if (k) await code.restore(k.tabs, k.path, k.shown);
+    } catch (e) {
+      fail(e); // what could not come back stays kept
+    }
+    if (id === project?.id) drafts.begin(folder);
+  }
+
+  let committing = $state(0); // grows when the person goes on to commit
+  let picking = $state(false); // a branch
+  let asking = $state(false); // for a pull request
+  let shownDiff = $state<Shown | null>(null);
+  const git = new Git({
+    project: () => project?.id ?? 0,
+    // Looking runs what the repository's own settings name, so weft waits until the person trusts the project.
+    watch: () => approved || left === "git",
+    // Another branch is checked out, here or in a terminal.
+    moved: () => { saves++; design.none(); code.check().catch(() => {}); refresh(true); },
+    // By another editor, a tool or git. While an agent works, the page waits until it is done.
+    changed: (when) => { saves++; if (!agents.busy && when > refreshed) refresh(); },
+  });
+  $effect(() => {
+    const shown = left === "git"; // opening it shows how it is now, not how it was some seconds ago
+    if (project && (approved || shown)) untrack(() => git.look().catch(shown ? fail : () => {}));
+  });
+  let notesHigh = $state(0);
+  // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
+  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, editor: 0, leftShut: false, rightShut: false, rightSet: false });
+  let laid = $state(0); // counts the times that a size was settled
+  let wide = $state(innerWidth);
+  let high = $state(innerHeight);
+  let ready = $state(false);
+  const home = $derived(ready && !project && !canvas.artboards.length);
+  const usual = $derived({ left: 216, right: 304, bottom: 200, editor: Math.round(high * 0.4) });
+  const least = { left: 170, right: 240, bottom: 90, editor: 120 };
+  const between = (n: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), n));
+  const leftShown = $derived(!sizes.leftShut);
+  // In a narrow window the pages come first, until the person wants the agent there.
+  const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide >= 1100) && !home);
+  const editorShown = $derived(reviewing || !!shownDiff || code.shown);
+  const terminalShown = $derived(panel && processes.length > 0);
+  const most = $derived.by(() => {
+    const across = wide - 48 - 300;
+    const down = high - 92 - notesHigh - 120;
+    const left = across - (agentShown ? least.right : 0);
+    // The terminal gives way first.
+    const bottom = down - (editorShown ? between(sizes.editor || usual.editor, least.editor, down - least.bottom) : 0);
+    return { left, bottom,
+      right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0),
+      editor: down - (terminalShown ? least.bottom : 0) };
+  });
+  type Pane = keyof typeof least;
+  const size = (p: Pane) => between(sizes[p] || usual[p], least[p], most[p]);
+  function keepLayout() {
+    laid++;
+    core.setLayout($state.snapshot(sizes)).catch(fail);
+  }
+  function showPane(p: "left" | "right" | "bottom", shown: boolean) {
+    if (p === "bottom") return useTerminal(shown);
+    if (p === "right" ? agentShown === shown : sizes.leftShut === !shown) return;
+    sizes[`${p}Shut`] = !shown;
+    if (p === "right") sizes.rightSet = true;
+    keepLayout();
+  }
+  let openedFor = ""; // the command that opened the pane, until the person uses the pane
+  function useTerminal(shown: boolean) {
+    panel = shown;
+    openedFor = "";
+    untouched = false;
+  }
+  /** The app runs and its page is there: what the terminal said on the way matters less than the page. */
+  function started() {
+    if (untouched && !processes.some((p) => !p.own && failed(p)) && (wide < 1100 || editorShown)) panel = false;
+    untouched = false;
+  }
+  /** Opens a terminal with the person's own shell. */
+  async function newTerminal() {
+    if (!project || busy) return;
+    if (!(await act(core.openShell(project.id)))) return;
+    useTerminal(true);
+    await tick();
+    terminals.focus(chosen);
+  }
+  /** Without anything in it, the pane opens with a new terminal. */
+  function toggleTerminal() {
+    if (!project) return;
+    if (processes.length) showPane("bottom", !panel);
+    else newTerminal();
+  }
+  // Who has signed in, in the browser, comes back here.
+  let signing = "";
+  $effect(() => {
+    const t = agents.thread;
+    if (signing && signing === t?.id && !t.signing && t.status !== "signin" && !t.problem) core.shell?.front();
+    signing = t?.signing ? t.id : "";
+  });
+
+  function openLeft(what: Left) {
+    left = what;
+    showPane("left", true);
+  }
+  const names = $derived<Record<Left, string>>({ files: "Files", search: "Search", images: "Images", comments: "Comments", run: "Run", git: "Source Control", canvas: home ? "No folder open" : "Pages" });
+  /** What each view says while no project is open. */
+  const nothing: Record<Left, string> = {
+    canvas: "Open a project folder. weft reads how it starts, and your agent helps where it can't tell.",
+    files: "Open a project folder to see and edit its files.",
+    search: "Open a project folder to search its files and its pages at the same time.",
+    images: "Open a project folder to see its images and where they are used.",
+    run: "Open a project folder to see what it runs, and to start or stop it.",
+    comments: "Open a project folder to leave notes on its pages.",
+    git: "Open a project folder to see its branch and what changed.",
+  };
+  /** Like in other editors: the view that is open already shuts. */
+  const rail = (what: Left) => (leftShown && left === what ? showPane("left", false) : openLeft(what));
+
+  /** Asks every page on the canvas the same thing. */
+  async function everyPage<T>(what: string, ...args: unknown[]) {
+    const all = await Promise.all(canvas.frames.map(async (f) => ({ frame: f.name, path: f.path, value: (await core.shell?.ask(f.name, what, ...args)) as T | null })));
+    return all.filter((x) => x.value) as { frame: string; path: string; value: T }[];
+  }
+  /** weft wrote into files that may be open, or on a page. */
+  // Changes that a crash cut off.
+  let cuts = $state.raw<Cut[]>([]);
+  $effect(() => {
+    const id = project?.id;
+    void launch;
+    cuts = [];
+    if (id) core.call<Cut[]>("POST", `/live/history/cut?project=${id}`, {}).then((l) => { if (id === project?.id) cuts = l; }, fail);
+  });
+  async function settle(c: Cut, finish: boolean) {
+    try {
+      await core.call("POST", `/live/history/settle?project=${project!.id}`, { id: c.id, finish });
+      cuts = cuts.filter((x) => x !== c);
+      say(finish ? "The change is finished." : "The change is taken back.", true);
+      wrote();
+    } catch (e) {
+      fail(e);
+    }
+  }
+  const wrote = () => { saves++; code.check().catch(() => {}); refresh(true); git.look().catch(() => {}); };
+  const search = new Search({
+    project: () => project?.id ?? 0,
+    pages: async (q) => (await everyPage<Pick<OnPage, "count" | "hits">>("find", q.text, { case: q.case, word: q.word })).filter((x) => x.value.count).map(({ frame, path, value }) => ({ frame, path, ...value })),
+    unsaved: () => code.dirty.map((t) => t.path),
+    wrote,
+  });
+  let searches = $state(0);
+  // What is found on the pages is old once one of them loads again, and until it has built itself.
+  let built = $state(0);
+  const since: Record<string, number> = {};
+  function openSearch() {
+    if (!project && !home) return;
+    openLeft("search");
+    searches++;
+  }
+  async function showOnPage(frame: string, id: number) {
+    const a = place(frame);
+    if (!a) return;
+    draw.close();
+    await show(a);
+    await core.shell?.ask(frame, "show", id);
+    await pick(frame, id);
+  }
+  async function askAboutFile(path: string) {
+    if (!draft.files.includes(path)) draft.files.push(path);
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
+  }
+  function openReview() {
+    makeRoom();
+    reviewing = true;
+  }
+  function makeRoom() {
+    if (!code.shown && !shownDiff && !reviewing && processes.every((x) => x.status === "running" && !x.own && !x.id.startsWith("x"))) panel = false;
+  }
+  function openChanged(path: string, line = 0) {
+    const p = git.inside(path);
+    if (p) openFile(p, line);
+    else notice = `${path} is in the same repository, but outside of this project, so weft does not open it.`;
+  }
+  /** Asks the agent about files with conflicts. The person sends it. */
+  async function askToSolve(files: string[]) {
+    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}Solve the conflicts that git marked in ${files.join(", ")}. Keep what both sides wanted. Don't commit; I look at it first.`;
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
+  }
+  /** Opens a file of the project. Agents name files with their whole path. */
+  function openFile(path: string, line = 0) {
+    const p = inProject(path);
+    if (!p) return void (notice = `${path} is not in this project, so weft does not open it.`);
+    makeRoom();
+    reviewing = false;
+    shownDiff = null;
+    // A conflict is solved in the text. The canvas can't show it.
+    if (!isDesign(p) || git.kinds.get(p) === "conflict") return void code.open(p, line).catch(fail);
+    openDesign(p).then(() => (line ? code.open(p, line) : undefined)).catch(fail);
+  }
+  function inProject(path: string) {
+    const [p, folder] = [path, project?.folder ?? ""].map((x) => x.replaceAll("\\", "/"));
+    if (p.startsWith(`${folder}/`)) return p.slice(folder.length + 1);
+    return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
+  }
+  setContext("file", openFile);
+  // While the person follows the agent, the file it works on is in front.
+  // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
+  let agentWrote = 0;
+  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => { agentWrote = Date.now(); shine.wrote(given[agents.news!.thread]); }); });
+  let followed = { thread: "", id: 0, key: "" };
+  $effect(() => {
+    const news = agents.news;
+    if (!untrack(() => follow) || !news || news.entry.tool!.status === "rejected") return;
+    const { thread, entry: e } = news;
+    if (thread === followed.thread && e.id < followed.id) return; // an old one that changed, such as by an undo
+    const d = e.tool!.diffs?.at(-1);
+    const f = d ? { path: d.path, line: d.hunks[0] ? d.hunks[0].newLine + Math.max(0, d.hunks[0].lines.findIndex((l) => l.op.trim())) : 0 } : e.tool!.files?.at(-1);
+    if (!f) return;
+    const key = `${f.path} ${f.line} ${e.tool!.status}`;
+    if (thread === followed.thread && e.id === followed.id && key === followed.key) return;
+    followed = { thread, id: e.id, key };
+    const p = inProject(f.path);
+    // A design shows on the canvas, not as code, and the agent's pane stays beside it.
+    if (p) code.check().catch(() => {}).then(() => (isDesign(p) ? draw.open(p).then(() => { settings = false; }, fail) : openFile(f.path, f.line)));
+  });
+  // Closing the project ends what runs in it. Where that is more than its app, the person is asked.
+  let leaving = $state.raw<((go: boolean) => void) | null>(null);
+  async function mayStop() {
+    keepCanvas();
+    const works = agents.threads.some((t) => ["working", "asking", "starting", "signin"].includes(t.status) || !!t.signing) || processes.some((p) => p.own && p.status !== "ended");
+    if (!project || !works) return true;
+    leaving?.(false);
+    const go = await new Promise<boolean>((ok) => (leaving = ok));
+    leaving = null;
+    return go;
+  }
+  /** Unsaved text stays kept when the project closes. Only if that did not work, weft asks. */
+  const mayLeave = (to = "Open the other project") => drafts.now() || !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved and could not be kept. ${to} without saving them?`);
+  const openProject = async (folder: string) => (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)) : false;
+
+  const goHome = async () => { if (project && await mayStop() && mayLeave("Close the project")) await act(core.closeProject()); };
+  /** From the home screen: opens the project, and gives the agent what the person wrote. */
+  async function startWith(folder: string, text: string) {
+    folder ||= (await core.shell?.chooseFolder()) ?? "";
+    if (!folder || !(await openProject(folder)) || !text.trim()) return;
+    await restored;
+    const other = draft.text; // from the last time, not sent
+    if (!other) draft = { text, images: [], about: null, files: [] };
+    openSide("agent");
+    if (!agents.agent) {
+      if (other) draft.text = `${other}\n${text}`;
+      notice = agents.list.length ? "Choose an agent. What you wrote waits for it." : "Add an agent. What you wrote waits for it.";
+      if (!agents.list.length) openSettings("agents");
+      return;
+    }
+    try {
+      await agents.send({ text, images: [], about: null, files: [] }, true);
+      if (draft.text === text) draft.text = "";
+    } catch (e) {
+      fail(e);
+    }
+  }
+  let about = $state.raw<core.About[]>([]);
+  $effect(() => { if (home) core.home().then((a) => (about = a), fail); });
+
+  /** What the project runs, without a sign-in or git. */
+  const failed = (p: core.Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
+  let newer = $state(""); // a version of weft
+  const tell = (title: string, body: string, thread = "") => { if (chosenSettings.now["notifications.enabled"]) core.shell?.notify({ title, body, thread }); };
+  // While weft is not in front, the person hears when something needs them.
+  let before: Record<string, string> = {};
+  let turns: Record<string, number> = {};
+  $effect(() => {
+    const ended = agents.threads.filter((t) => t.turns > (turns[t.id] ?? Infinity));
+    turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
+    const now: Record<string, string> = {};
+    for (const t of agents.threads) {
+      const uses = `uses ${t.id}`;
+      now[uses] = `${t.uses ?? 0}`;
+      if (t.uses && uses in before && before[uses] !== now[uses]) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} used weft ${t.uses} times`, "Look whether it goes round in circles.", t.id);
+      const was = before[t.id];
+      now[t.id] = t.status;
+      if (!was || was === t.status) continue;
+      const name = agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent";
+      const about = t.title || "New thread";
+      if (t.status === "asking") tell(`${name} asks you something`, about, t.id);
+      else if (t.status === "signin") tell(`${name} needs you to sign in`, about, t.id);
+      else if (t.status === "broken") tell(`${name} stopped`, t.problem || about, t.id);
+    }
+    for (const p of processes) {
+      const key = `process ${p.id}`;
+      now[key] = failed(p) ? "failed" : p.status;
+      if (now[key] === "failed" && before[key] && before[key] !== "failed") tell(`${p.name} stopped with an error`, project?.name ?? "");
+    }
+    before = now;
+  });
+  const own = $derived(processes.filter((p) => !p.own && !p.id.startsWith("x")));
+  const app = $derived(canvas.origin.replace(/^https?:\/\//, ""));
+  const recent = $derived(projects.filter((p) => p.id !== project?.id).slice(0, 8));
+
+  let link: ReturnType<typeof core.listen> | undefined;
+  const terminals = new Terminals((id, text) => link?.input(id, text), (id, cols, rows) => link?.size(id, cols, rows));
+  $effect(() => terminals.set(chosenSettings.now));
+  $effect(() => {
+    const accent = chosenSettings.now["look.accentColor"];
+    const look = document.documentElement.style;
+    const own = accent !== usualSettings["look.accentColor"];
+    look.setProperty("--blue", own ? accent : "");
+    look.setProperty("--blue-hover", own ? `color-mix(in srgb, ${accent} 88%, black)` : "");
+    look.setProperty("--sel", own ? `color-mix(in srgb, ${accent} 45%, #101010)` : "");
+    look.setProperty("--focus", own ? `color-mix(in srgb, ${accent} 60%, white)` : "");
+    look.setProperty("--canvas", chosenSettings.now["canvas.background"]);
+  });
+  /** The wheel alone moves the canvas or zooms, as the person likes it. */
+  const wheelZooms = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; deltaX: number }) => e.ctrlKey || e.metaKey || chosenSettings.now["canvas.wheel"] === "zoom" && !e.shiftKey && !e.deltaX;
+
+  onMount(() => {
+    core.shell?.onPage(fromPage);
+    addEventListener("keydown", (e) => { // Sending is the end of writing.
+      if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
+    }, { capture: true });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
+    const again = () => chosenSettings.load().catch(fail); // another editor can have changed them
+    addEventListener("focus", again);
+    core.shell?.onComment(() => { if (draw.path) say("Comments are for the pages of the app."); else if (canvas.artboards.length && project) startComment(); });
+    chosenSettings.load().then(async () => { if (chosenSettings.broken) say("settings.json has a mistake, so weft starts with its own settings. The Settings tab shows where."); if (!chosenSettings.broken && chosenSettings.now["updates.checkAtStart"]) newer = (await core.shell?.newer()) ?? ""; }).catch(fail);
+    core.shell?.onCalled((thread) => {
+      if (!thread) return void openLeft("run");
+      openSide("agent");
+      if (agents.threads.some((t) => t.id === thread)) agents.read(thread).catch(fail);
+    });
+    core.shell?.onSearch(openSearch);
+    core.shell?.onExport(() => { openExport().catch(fail); });
+    core.shell?.onMark(point);
+    core.shell?.onMenu((what) => {
+      if (what === "open") chooseFolder().catch(fail);
+      else if (what === "goto") goTo();
+      else if (what === "settings") openSettings();
+      else if (what === "home") goHome().catch(fail);
+      else if (what === "ending") { keepCanvas(); drafts.now(); }
+      else if (what === "save" || what === "save-all") save(what === "save-all");
+      else if (what === "close-file") closeFile();
+      else if (what === "woke") {
+        code.check().catch(() => {});
+        git.look().catch(() => {});
+        agents.show(project?.id ?? 0).catch(fail);
+      }
+      else if (draw.path && /^(zoom|pages?)$/.test(what)) { if (what === "zoom") draw.zoom(1 / draw.cam.z, view.clientWidth / 2, view.clientHeight / 2); else draw.fit(what === "page" && draw.chosen.length ? draw.chosen : undefined); }
+      else if (what === "zoom") zooms[0][2]();
+      else if (what === "page") zooms[1][2]();
+      else if (what === "pages") zooms[2][2]();
+      else if (what === "left") showPane("left", !leftShown);
+      else if (what === "right") { if (!home) showPane("right", !agentShown); }
+      else if (what === "terminal") newTerminal();
+      else toggleTerminal();
+    });
+    core.getLayout().then((l) => { sizes = l; laid++; }, fail);
+    agents.load().catch(fail);
+    core.getState().then(take, fail);
+  });
+
+  let waits: string[] = []; // files that have to be saved before the thing that failed
+  // What went wrong because the core stopped, or the new one did not have the project yet. weft says that it started again
+  // instead, as this is not true any more and would hide it.
+  let unanswered = "";
+  let newCore = 0; // since when the new one has the project
+  function fail(e: unknown) {
+    const asked = (e as { asked?: number })?.asked;
+    if (asked !== undefined && asked < newCore) return; // on Windows it can take seconds until a question fails
+    if (asked !== undefined) unanswered = (e as Error).message;
+    waits = (e as { unsaved?: string[] })?.unsaved ?? [];
+    problem = e instanceof Error ? e.message : String(e);
+  }
+
+  $effect(() => {
+    const dirty = code.dirty.map((t) => t.path);
+    untrack(() => {
+      if (!waits.length || waits.some((p) => dirty.includes(p))) return;
+      waits = [];
+      problem = "";
+    });
+  });
+
+  function save(all = false) {
+    if (room.gone) return; // the bar says it
+    for (const t of all ? [...code.dirty] : code.tab ? [code.tab] : []) code.save(t.path).catch(fail);
+  }
+  const closeFile = () => { if (settings) shutSettings(); else if (code.shown && code.path) code.close(code.path); };
+
+  /** Shows what the core says. */
+  /** The connection to the core is there again. If that is a new one, it gets the project; the window kept the rest. */
+  async function comeBack() {
+    const s = await core.getState();
+    const other = s.launch !== launch;
+    take(other && project && !s.project ? await core.openProject(project.folder) : s);
+    if (other) {
+      newCore = performance.now();
+      if (problem === unanswered) problem = "";
+    }
+    if (other && !s.mended) notice = "A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.";
+    await agents.show(project?.id ?? 0);
+    code.check().catch(() => {});
+    git.look().catch(() => {});
+  }
+
+  function take(s: core.State) {
+    if (s.launch !== launch) {
+      if (launch && project && !s.project) return; // comeBack opens the project there first
+      rev = listed = 0;
+      launch = s.launch;
+      mended = s.mended;
+    }
+    // Only answers have the list, and the socket can be faster than the first one.
+    if (s.projects && s.rev > listed) {
+      listed = s.rev;
+      projects = s.projects;
+    }
+    if (s.rev < rev) return;
+    rev = s.rev;
+    ready = true;
+    const wasUp = processes.some((p) => p.address === canvas.origin);
+    const other = s.project?.id !== project?.id;
+    if (!other && s.app !== canvas.origin) keepCanvas();
+    if (project?.id !== s.project?.id) search.done = "";
+    project = s.project;
+    if (other) {
+      kept = s.canvas ?? null;
+      keptText = "";
+      fixing = null;
+      wish = null;
+      untouched = true;
+      chosen = "";
+      proposed = null;
+      reviewing = false;
+      mark = null;
+      design.forget();
+      side = "agent";
+      left = "canvas";
+      follow = false;
+      git.clear();
+      shownDiff = null;
+      picking = asking = editing = going = false;
+      drafts.end();
+      code.clear();
+      draft = blank();
+      others = {};
+      threadsRead = agents.show(project?.id ?? 0).catch(fail);
+      if (project) { const id = project.id; restored = restore(project.folder, id).then(() => backToDesign(id)); }
+    }
+    // An agent that signs in through a terminal shows it by itself.
+    s.processes = s.processes.filter((p) => !p.quiet);
+    const extra = s.processes.find((p) => (p.own || p.id.startsWith("x")) && !processes.some((x) => x.id === p.id));
+    // What opened the pane by itself is gone, and weft says elsewhere how it went.
+    if (openedFor && !s.processes.some((p) => p.id === openedFor)) { panel = false; openedFor = ""; }
+    if (extra && !extra.own && !terminalShown) openedFor = extra.id;
+    if (extra?.by && writes()) panel = true; // the person writes, maybe in another terminal
+    else if (extra) {
+      chosen = extra.id;
+      panel = true;
+      if (extra.name.startsWith("Sign in to ")) tick().then(() => terminals.focus(extra.id)); // a code can be pasted at once
+    }
+    if (s.approved && !approved) { proposed = null; editing = false; }
+    plan = s.plan;
+    approved = s.approved;
+    processes = s.processes;
+    if (s.app === canvas.origin) {
+      // The app started again at the same address: its pages are of before.
+      if (s.app && !wasUp && processes.some((p) => p.address === s.app)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+      // Another branch can have other pages.
+      if (s.app && s.project && !isOther(s) && JSON.stringify(s.routes) !== JSON.stringify(canvas.routes)) {
+        canvas.routes = s.routes;
+        if (model.addRoutes(canvas)) overview();
+      }
+      return;
+    }
+    design.none();
+    design.frame = "";
+    design.layers = [];
+    asked = null;
+    byHand = false;
+    if (!s.app || !s.project || isOther(s)) {
+      canvas = model.emptyCanvas(s.app);
+      active = 0;
+      return;
+    }
+    canvas = model.canvasOf(s.app, s.routes, kept);
+    active = (canvas.artboards.find((a) => a.path === kept?.active) ?? canvas.artboards[0])?.id ?? 0;
+    const was = kept?.cam;
+    // Only if a page is in sight there.
+    const seen = (c: model.Camera) => canvas.artboards.some((a) => a.x * c.z + c.x < viewWide - 40 && (a.x + model.WIDTH) * c.z + c.x > 40 && a.y * c.z + c.y < viewHigh - 40 && (a.y + model.HEIGHT) * c.z + c.y > 40);
+    if (was && [was.x, was.y, was.z].every(Number.isFinite) && was.z > 0 && seen(was)) {
+      cam = { x: was.x, y: was.y, z: was.z };
+      byHand = true;
+    } else overview();
+  }
+  /** Another app than the one that weft started for the project. */
+  const isOther = (s: core.State) => { const own = s.processes.find((p) => p.pages && p.address)?.address; return !!own && s.app !== own; };
+
+  // Until the person moves the canvas, it fits the room that the panels leave.
+  $effect(() => {
+    void [viewWide, viewHigh, laid];
+    if (untrack(() => canvas.artboards.length && !taking)) untrack(overview);
+  });
+
+  // Who aims at a place needs a canvas that holds still, also when a page arrives late.
+  $effect(() => { if (marking || comments.placing || choosing || altHeld) byHand = true; });
+
+  async function overview() {
+    await tick();
+    if (!byHand) look(canvas.artboards);
+  }
+
+  /** Does something in the core, and shows the result or what went wrong. */
+  async function act(what: Promise<core.State>) {
+    problem = "";
+    busy = true;
+    try {
+      take(await what);
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function chooseFolder() {
+    const folder = await core.shell?.chooseFolder();
+    if (folder) await openProject(folder);
+  }
+
+  /** Takes a page off. If the person looked at it, they look at the one before it, not at an empty place. */
+  function takeOff(a: model.Artboard) {
+    const at = canvas.artboards.indexOf(a);
+    model.removeArtboard(canvas, a.id);
+    const next = canvas.artboards[Math.max(0, at - 1)];
+    if (a.id === active && next) show(next);
+  }
+
+  /** Puts a page of the running app on the canvas, by its path. */
+  function addPath(path: string) {
+    const u = URL.parse(path, canvas.origin);
+    if (!u || u.origin !== canvas.origin) return void (problem = "That is not a page of your app. A page looks like /about.");
+    byHand = true;
+    show(putPage(u.href));
+  }
+  /** A page can be there with another address, such as another trip: then it goes to this one. */
+  function putPage(to: string) {
+    const was = canvas.artboards.find((a) => a.path === model.pagePath(to, canvas.routes));
+    if (!was) return model.addPage(canvas, to);
+    if (showing(was).address !== to) {
+      was.address = to;
+      if (was.kept) was.kept = model.short(to);
+      model.reload(canvas, was);
+    }
+    return was;
+  }
+
+  let asked = $state.raw<{ origin: string; address: string } | null>(null); // another app, which would take the place of this one
+  const hostOf = (origin: string) => origin.replace(/^https?:\/\//, "");
+  /** What was typed is a page of the app, or the address of an app. */
+  async function openAddress(e: SubmitEvent) {
+    e.preventDefault();
+    problem = "";
+    asked = null;
+    const typed = address.trim();
+    const path = canvas.origin ? model.asPath(typed) : "";
+    try {
+      if (path) addPath(path);
+      else {
+        const { app: origin } = await core.lookAt(typed);
+        if (origin !== canvas.origin && project && canvas.artboards.length) return void (asked = { origin, address: typed });
+        await openApp(typed, origin);
+      }
+      address = "";
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function openApp(typed: string, origin: string) {
+    if (origin !== canvas.origin) take(await core.openApp(typed));
+    const u = URL.parse(typed.includes("://") ? typed : `http://${typed}`);
+    byHand = true;
+    show(putPage(origin + (u ? u.pathname + u.search : "/")));
+  }
+  /** The address at which the project itself runs, if weft started it. */
+  const ownApp = $derived(processes.find((p) => p.pages && p.address)?.address ?? "");
+
+  // The canvas is there again the next time as the person left it. What belongs to another app is not kept.
+  let kept: Partial<model.Kept> | null = null;
+  let keptText = "";
+  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? model.keep(canvas, active, byHand && !gliding ? $state.snapshot(cam) : null) : null);
+  function keepCanvas() {
+    clearTimeout(keepTimer);
+    const now = untrack(canvasNow);
+    if (!now || !project) return;
+    if (byHand && gliding) now.cam = kept?.cam ?? null;
+    kept = now;
+    const text = JSON.stringify(now);
+    if (text === keptText) return;
+    keptText = text;
+    core.keepCanvas(project.id, now).catch(() => (keptText = "")); // the next change tries it again
+  }
+  let keepTimer = 0;
+  $effect(() => {
+    void [canvasNow(), gliding];
+    clearTimeout(keepTimer);
+    keepTimer = window.setTimeout(keepCanvas, 600);
+  });
+
+  // Export of the page that was used last, of all pages, or of the chosen element.
+  let exporting = $state.raw<{ page: { address: string; path: string }; all: { address: string; path: string }[]; element?: { label: string; place: number[]; tag: string }; drawn?: () => Promise<{ path: string; html: string }[]> } | null>(null);
+  let progress = $state.raw<{ done: number; total: number } | null>(null);
+  const showing = (a: model.Artboard) => {
+    const f = canvas.frames.find((x) => x.artboard === a.id);
+    return { address: f?.address || a.address, path: f?.path || a.path };
+  };
+  async function openExport() {
+    if (draw.path) {
+      if (!draw.boards.length || exporting) return;
+      const all = draw.boards.map((b, i) => ({ address: String(i), path: b.dataset.board! }));
+      const at = draw.boards.findIndex((b) => b.contains(draw.chosen[0] ?? null));
+      const [text, path, id] = [draw.text(), draw.path, project!.id];
+      progress = null;
+      exporting = { page: all[Math.max(0, at)], all, drawn: () => artboards(text, path, id) };
+      return;
+    }
+    if (!canvas.artboards.length || exporting) return;
+    const chosen = design.layer && canvas.frames.find((f) => f.name === design.frame);
+    const a = canvas.artboards.find((x) => x.id === (chosen ? chosen.artboard : active)) ?? canvas.artboards[0];
+    let element;
+    if (chosen && design.layer) {
+      const kind = (await core.shell?.ask(design.frame, "kind", design.id)) as { tag: string; label: string; place: number[] } | null;
+      if (kind) element = { label: design.layer.from.name || kind.label, place: kind.place, tag: kind.tag };
+    }
+    progress = null;
+    exporting = { page: showing(a), all: canvas.artboards.map(showing), element };
+  }
+  /** For a picture of what is on the canvas now. The window for export goes away for that moment. */
+  async function pictureNow(element: boolean) {
+    const a = canvas.artboards.find((x) => showing(x).address === exporting?.page.address);
+    if (!a) return null;
+    if (!element) return picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a);
+    const r = design.boxes.find((b) => b.id === design.id);
+    return r ? picture(r, a) : null;
+  }
+
+  let room = $state.raw({ free: "", low: false, none: false, gone: "" }); // on the disk, and whether the project is there
+  $effect(() => {
+    void project?.id;
+    const look = () => core.call<typeof room>("GET", "/live/room").then((r) => {
+      const back = room.gone && !r.gone;
+      if (JSON.stringify(r) !== JSON.stringify(room)) room = r;
+      if (back) wrote();
+    }, () => {});
+    look();
+    const timer = setInterval(() => { if (!document.hidden) look(); }, 4000);
+    return () => clearInterval(timer);
+  });
+
+  let health = $state("fine"); // of the app's pages
+
+  /** What the person should know, the most serious first. What just went wrong is an answer to the person, so it is near the top. */
+  const bars = $derived.by(() => {
+    const list: Bar[] = [];
+    const live = canvas.artboards.length > 0;
+    if (room.gone && project) list.push({ key: "gone", kind: "bad", icon: "warning",
+      text: room.gone === "gone" ? `The folder of ${project.name} is gone. Was it moved, or its drive unplugged? weft writes nothing and keeps what you did not save, until it is back.` : `Another folder is in the place of ${project.name} now, so weft writes nothing into it. What you did not save is kept.`,
+      acts: [...(room.gone === "other" ? [{ name: "Open it again", go: () => openProject(project!.folder) }] : []), { name: "Open another folder", go: chooseFolder }] });
+    // An answer to what the person just did comes before what went wrong earlier.
+    if (asked) list.push({ key: "asked", kind: "calm", text: `${hostOf(asked.origin)} is another app. Show it instead of ${project?.name}?`, acts: [{ name: "Show it", first: true, go: () => { const a = asked!; asked = null; address = ""; return openApp(a.address, a.origin).catch(fail); } }], shut: () => (asked = null) });
+    const waiting = notice.endsWith("waits for it.");
+    if (waiting) list.push({ key: "notice", kind: "calm", text: notice, shut: () => (notice = "") });
+    if (problem) list.push({ key: "problem", kind: "bad", text: problem, shut: () => (problem = "") });
+    if (drafts.problem && code.dirty.length) list.push({ key: "drafts", kind: "bad", text: drafts.problem });
+    for (const c of cuts) list.push({ key: `cut ${c.id}`, kind: "warn", ...cutOff(c), acts: [{ name: "Take it back", go: () => settle(c, false) }, { name: "Finish it", go: () => settle(c, true), first: true }] });
+    if (mended) list.push({ key: "mended", kind: "warn", text: mended, shut: () => (mended = "") });
+    if (room.low) list.push({ key: "low", kind: room.none ? "bad" : "warn", icon: "warning", text: `Only ${room.free} is free on this disk. ${room.none ? "Agents can't start, because weft could not undo what they change." : "Make some room, so that weft can go on keeping earlier versions."}` });
+    if (health !== "fine" && live) list.push({ key: "health", kind: "bad", icon: "warning", text: health === "gone" ? "The app's pages broke and are gone." : "A page of your app is stuck, maybe in an endless loop.", acts: [{ name: "Load again", go: () => pagesAgain().catch(fail) }, { name: "Let the agent look", go: () => ask(`Find out why a page of the app gets stuck\n\n---\nweft showed ${canvas.artboards.map((a) => a.path).join(", ")} and one of them stopped answering, maybe because of an endless loop or a very long task. Look at what changed last and at the code of these pages, find the cause and fix it.`) }] });
+    const bad = approved && live && own.find(failed);
+    if (bad) list.push({ key: "bad", kind: "bad", text: helping ? `${bad.name} stopped with an error. ${fixer} is looking at why.` : fixing ? `${bad.name} stopped with an error. ${fixer} is done.` : `${bad.name} stopped with an error. The pages show what they had.`, acts: helping ? [{ name: "Show", go: showFix }, { name: "Stop", go: () => agents.stop(fixing!.thread).catch(fail) }] : [{ name: "Start again", first: !!fixing, go: () => startAgain(bad.id) }, ...(fixing ? [] : [{ name: "Let the agent fix it", go: () => askToRun(bad) }])] });
+    if (project && ownApp && canvas.origin && canvas.origin !== ownApp) list.push({ key: "other", kind: "calm", text: `This is ${hostOf(canvas.origin)}, not ${project.name}.`, acts: [{ name: `Back to ${project.name}`, go: () => act(core.openApp(ownApp)) }] });
+    if (wish) list.push({ key: "wish", kind: "calm", icon: "hubot", text: `${wish.by} wants to show you ${wish.what}.`, acts: [{ name: "Show", go: () => { wish!.go(); wish = null; } }], shut: () => (wish = null) });
+    if (notice && !waiting) list.push({ key: "notice", kind: "calm", text: notice, acts: told?.text === notice ? told.acts : undefined, shut: () => (notice = "") });
+    if (!bad && approved && live && own.length && own.every((p) => p.status === "ended")) list.push({ key: "stopped", kind: "calm", icon: "debug-stop", text: `${project?.name} is stopped, so its pages don't answer.`, acts: [{ name: "Start", go: () => act(core.restart()) }] });
+    return list;
+  });
+  async function pagesAgain() {
+    canvas.frames = []; // first, so that nothing is loaded into a process that ends
+    await tick();
+    await core.shell?.endPages();
+    health = "fine";
+    for (const a of [...canvas.artboards]) model.reload(canvas, a);
+  }
+
+  function fromPage(m: core.PageMessage) {
+    if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
+    if (m.kind === "health") return void (health = m.now);
+    if (m.kind === "back") return void hands.back().catch(fail);
+    if (m.kind === "took") return hands.took(m.key);
+    const frame = canvas.frames.find((f) => f.name === m.name);
+    if (!frame) return;
+    if (m.kind === "moved") {
+      started();
+      loads[m.name] = (loads[m.name] ?? 0) + 1;
+      since[m.name] = Date.now();
+      delete fell[m.name];
+      built++;
+      const to = model.moved(canvas, m.name, m.address, m.title, m.used);
+      if (to) {
+        byHand = true;
+        show(to);
+      }
+      if (m.name === front) survey(m.name);
+    } else if (m.kind === "changed") {
+      if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
+      if (m.name === front) survey(m.name, false);
+    } else if (m.kind === "hover") hover(m);
+    else if (m.kind === "boxes") {
+      if (m.name === design.frame && design.id) design.boxes = m.boxes;
+    } else if (m.kind === "file") {
+      model.forget(canvas, m.name);
+    } else if (m.kind === "links") {
+      if (model.addLinks(canvas, m.links)) overview();
+    } else if (m.kind === "alt") altHeld = m.on && !hands.pages[m.name];
+    else if (m.kind === "pins") comments.at[m.name] = m.pins;
+    else if (m.kind === "press") {
+      if (m.agent) return;
+      active = frame.artboard;
+      hands.press(m.name);
+    }
+    else if (m.kind === "wheel") {
+      const a = canvas.artboards.find((x) => x.id === frame.artboard)!;
+      gliding = false;
+      byHand = true;
+      touched = Date.now();
+      if (m.zoom || chosenSettings.now["canvas.wheel"] === "zoom" && !m.dx) cam = model.zoomAt(cam, model.wheelZoom(m.dy), cam.x + (a.x + m.x) * cam.z, cam.y + (a.y + m.y) * cam.z);
+      else cam = { ...cam, x: cam.x - m.dx, y: cam.y - m.dy };
+    }
+  }
+
+  // A page that takes long, and one that never came: its frame has loaded, but nothing in it answers.
+  let fell = $state<Record<string, "slow" | "failed">>({});
+  const lastLoad: Record<string, number> = {};
+  function awaited(f: HTMLIFrameElement) {
+    const name = f.name;
+    const timer = setTimeout(() => { if (!since[name] && !fell[name]) fell[name] = "slow"; }, 2000);
+    return () => { clearTimeout(timer); delete fell[name]; };
+  }
+  function frameLoaded(name: string) {
+    const before = lastLoad[name] ?? 0;
+    lastLoad[name] = Date.now();
+    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) fell[name] = "failed"; }, 500);
+  }
+  const fate = (a: model.Artboard) => fell[canvas.frames.find((f) => f.artboard === a.id)?.name ?? ""];
+  const says = { slow: "still loading", failed: "did not load" };
+
+  const surveying: Record<string, { timer: number; again: boolean }> = {};
+  /** Reads the layers of a page soon: several reasons at once are one. */
+  function survey(name: string, again = true) {
+    const s = surveying[name];
+    if (s) return void (s.again ||= again);
+    const mine = (surveying[name] = { again, timer: window.setTimeout(() => {
+      delete surveying[name];
+      if (name === front) design.survey(name, mine.again).catch(fail);
+    }, 250) });
+  }
+  const front = $derived((canvas.frames.find((f) => f.artboard === active) ?? canvas.frames[0])?.name ?? "");
+  $effect(() => {
+    if (front) survey(front);
+  });
+
+  // The name of what is under the pointer. It stays for a moment, so that the pointer can reach it.
+  let hoverTimer = 0;
+  let onTag = false;
+  function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
+    clearTimeout(hoverTimer);
+    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box } : null;
+    if (!design.over && next) design.over = next;
+    else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
+  }
+
+  let picture0 = $state(""); // to show in Images
+  let choosing = $state(false); // the next click on a page chooses the element there
+  let moving = $state(false); // dragging moves the canvas, also over a page
+  /** What is under the pointer, while the next click chooses it. */
+  async function under(e: PointerEvent, take = false) {
+    const r = view.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left - cam.x) / cam.z, (e.clientY - r.top - cam.y) / cam.z];
+    const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return void (design.over = null);
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect } | null;
+    if (!o || !choosing) return;
+    if (!take) return void (design.over = { frame: frame.name, ...o });
+    design.over = null;
+    byHand = true;
+    await pick(frame.name, o.id);
+  }
+
+  async function pick(frame: string, id: number) {
+    onTag = false;
+    const a = place(frame);
+    if (a) active = a.id;
+    openSide("design");
+    await design.choose(frame, id);
+  }
+
+  function openSide(what: typeof side) {
+    side = what;
+    showPane("right", true);
+  }
+
+  /** Puts changes that weft does not make by itself into the message to the agent. The person sends it. */
+  async function askForChange() {
+    const l = design.layer;
+    if (!design.waiting.length || !l) return;
+    const n = design.same.length;
+    const what = l.from.name || l.label.toLowerCase();
+    const which = n < 2 ? `the ${what}` : design.scope === "all" ? `all ${n} of the ${what}` : `only one ${what}, number ${design.same.indexOf(design.id) + 1} of ${n}. The others must stay as they are`;
+    const says = design.look?.words.was || l.text;
+    const one = (w: OnlyShown) => (w.want.property === "words" ? `the words from “${w.was}” to “${w.want.value}”` : `\`${w.want.property}\`${w.was && w.was !== "mixed" ? ` from ${w.was}` : ""} to ${w.want.variable ? `the project's variable ${w.want.variable} (${w.want.value})` : w.want.value}`);
+    const all = design.waiting.map(one);
+    const its = says && !design.waiting.some((w) => w.want.property === "words") ? ` Its text: "${says.slice(0, 200)}".` : "";
+    const text = all.length < 2 ? `On ${shown(design.frame)}, change ${all[0]} for ${which}.${its}` : `On ${shown(design.frame)}, change this for ${which}.${its}\n${all.map((x) => `- ${x}`).join("\n")}`;
+    await design.drop();
+    await askOfElement(text);
+  }
+  /** Words that come from data or code. */
+  const askForWords = () => askOfElement(`On ${shown(design.frame)}, the ${design.layer?.from.name || design.layer?.label.toLowerCase()} says “${design.look?.words.now ?? ""}”. Change its words to: `);
+  async function askOfElement(text: string) {
+    const l = design.layer;
+    const a = place(design.frame);
+    if (draft.about?.element) draft.images.splice(0, 1);
+    mark = null;
+    draft.about = { page: a?.path ?? shown(design.frame), source: l?.from.file ? `${l.from.file}:${l.from.line}` : undefined };
+    draft.text = draft.text.trim() ? `${draft.text.trimEnd()}\n${text}` : text;
+    openSide("agent");
+    keptFor("What you want to change");
+    await tick();
+    agentPanel?.focus();
+  }
+
+  // The camera glides to a place that was chosen, and follows the hand at once.
+  let glideTimer = 0;
+  function glide() {
+    gliding = true;
+    clearTimeout(glideTimer);
+    glideTimer = window.setTimeout(() => (gliding = false), 260);
+  }
+
+  const toolRoom = 44; // the tools lie at the bottom
+  function look(list: model.Artboard[]) {
+    glide();
+    cam = model.fit(list, view.clientWidth, view.clientHeight - toolRoom);
+  }
+
+  async function show(a: model.Artboard) {
+    active = a.id;
+    await tick();
+    // Keep the zoom if the page fits at that size, so that following a link does not jump back and forth.
+    const w = model.WIDTH * cam.z;
+    const h = model.HEIGHT * cam.z;
+    if (canvas.artboards.length < 2 || w > view.clientWidth || h > view.clientHeight - toolRoom || cam.z < 0.25) return look([a]);
+    glide();
+    cam = { z: cam.z, x: (view.clientWidth - w) / 2 - a.x * cam.z, y: (view.clientHeight - toolRoom - h) / 2 - a.y * cam.z };
+  }
+
+  // An area of a page, marked by dragging over it, goes to the agent: its picture, its page and what is there.
+  const place = (name: string) => canvas.artboards.find((a) => a.id === canvas.frames.find((f) => f.name === name)?.artboard);
+
+  /** click: what a press without a drag does. */
+  function drawMark(e: PointerEvent, click?: () => void) {
+    if (e.button !== 0) return;
+    const r = view.getBoundingClientRect();
+    const at = (p: PointerEvent) => ({ x: (p.clientX - r.left - cam.x) / cam.z, y: (p.clientY - r.top - cam.y) / cam.z });
+    const from = at(e);
+    const a = canvas.artboards.find((b) => from.x >= b.x && from.x < b.x + model.WIDTH && from.y >= b.y && from.y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return;
+    e.preventDefault();
+    const layer = e.currentTarget as HTMLElement;
+    layer.setPointerCapture(e.pointerId);
+    byHand = true;
+    active = a.id;
+    const clamp = (v: number, most: number) => Math.min(most, Math.max(0, v));
+    const move = (m: PointerEvent) => {
+      const to = at(m);
+      const [x1, x2] = [clamp(from.x - a.x, model.WIDTH), clamp(to.x - a.x, model.WIDTH)];
+      const [y1, y2] = [clamp(from.y - a.y, model.HEIGHT), clamp(to.y - a.y, model.HEIGHT)];
+      mark = { frame: frame.name, x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
+    };
+    layer.addEventListener("pointermove", move);
+    layer.addEventListener("pointerup", move, { once: true }); // a quick drag can end where no move was reported
+    layer.addEventListener("lostpointercapture", () => {
+      layer.removeEventListener("pointermove", move);
+      layer.removeEventListener("pointerup", move);
+      altHeld = false;
+      if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) {
+        marking = false; // a click marks nothing, so the next drag still can
+        comments.placing = false;
+        describe(mark, a).catch(fail);
+      } else {
+        mark = null;
+        click?.();
+      }
+    }, { once: true });
+  }
+
+  const comments = new Comments(() => project?.id ?? 0);
+  const way = $derived<Way>(marking ? "area" : comments.placing ? "comment" : choosing ? "choose" : moving ? "move" : "use");
+  function setWay(to: Way) {
+    if (!project || home || !canvas.artboards.length) return;
+    if (to === way) to = "use";
+    draw.close();
+    if (to === "comment") return startComment();
+    marking = to === "area";
+    choosing = to === "choose";
+    moving = to === "move";
+    comments.placing = false;
+    if (!choosing) design.over = null;
+  }
+  const hint = $derived({
+    use: "", move: "Drag to move the canvas. Esc to stop.", choose: "Click what you want to change. Esc to stop.",
+    comment: "Click to leave a comment, or drag over an area to ask your agent about it. Esc to stop.", area: "Drag over what you want to ask about. Esc to stop.",
+  }[way]);
+  const opened = $derived(project?.id); // each news of the core brings a new object for the same project
+  $effect(() => { void opened; untrack(() => comments.read().catch(fail)); });
+  // Each page says where the pins are. A page that loaded again has to be told again.
+  let loads = $state<Record<string, number>>({});
+  $effect(() => {
+    void loads;
+    for (const f of canvas.frames) {
+      void loads[f.name];
+      const list = comments.todo.filter((c) => c.page === f.path).map(({ id, spot }) => ({ id, place: spot.place, tag: spot.tag, text: spot.text, fx: spot.fx, fy: spot.fy, x: spot.x, y: spot.y }));
+      core.shell?.ask(f.name, "pins", list);
+    }
+  });
+  /** Where the open comment, or the new one, is in the view. */
+  const cardAt = $derived.by(() => {
+    const p = comments.fresh ?? canvas.frames.map((f) => ({ frame: f.name, ...comments.at[f.name]?.find((q) => q.id === comments.open && comments.todo.some((c) => c.id === q.id && c.page === f.path)) })).find((q) => q.x !== undefined);
+    const a = p && place(p.frame);
+    return a && p.y! >= 0 && p.y! <= model.HEIGHT ? { x: cam.x + (a.x + p.x!) * cam.z, y: cam.y + (a.y + p.y!) * cam.z } : null;
+  });
+  function startComment() {
+    draw.close();
+    marking = false;
+    choosing = false;
+    moving = false;
+    comments.open = 0;
+    comments.leave();
+    comments.placing = !comments.placing;
+  }
+  async function placeComment(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const r = view.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left - cam.x) / cam.z, (e.clientY - r.top - cam.y) / cam.z];
+    const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return;
+    byHand = true;
+    active = a.id;
+    const spot = (await core.shell?.ask(frame.name, "spot", x - a.x, y - a.y)) as Spot | null;
+    if (!spot) return void (problem = "That page does not answer. Load it again.");
+    comments.placing = false;
+    comments.fresh = { frame: frame.name, page: frame.path, spot, x: x - a.x, y: y - a.y, text: comments.unsent };
+    comments.unsent = "";
+  }
+  /** Brings the place of a comment into view, on the canvas and on its page. */
+  async function showComment(c: Comment) {
+    draw.close();
+    let f = canvas.frames.find((x) => x.path === c.page);
+    let a = f && place(f.name);
+    if (!a) {
+      byHand = true;
+      a = model.addPage(canvas, app + c.page);
+    }
+    await show(a);
+    comments.open = c.id;
+    for (let i = 0; i < 40; i++) { // a page that was not there has to load
+      f = canvas.frames.find((x) => x.artboard === a.id && x.path === c.page);
+      const id = f && ((await core.shell?.ask(f.name, "spotted", c.id)) as number | null);
+      if (f && id) {
+        await core.shell?.ask(f.name, "show", id);
+        await frames(3);
+        return { frame: f.name, id };
+      }
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    return null;
+  }
+  const askedOf = new Map<number, string>(); // what the message says of a comment, until it is sent
+  /** Puts a comment into the message to the agent, with its place and its picture. The person sends it. */
+  async function askAbout(c: Comment) {
+    const at = await showComment(c);
+    const box = at && ((await core.shell?.ask(at.frame, "box", at.id)) as core.Rect | null);
+    comments.open = 0;
+    const a = at && place(at.frame);
+    const says = `On ${c.page}, ${c.spot.label}${c.spot.text ? ` “${c.spot.text}”` : ""}: ${c.text}`;
+    askedOf.set(c.id, says);
+    if (!draft.text.includes(says)) draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${says}`;
+    if (!at || !a || !box) return void pageToo(c.page), openSide("agent");
+    const [x, y] = [Math.max(0, box.x - 24), Math.max(0, box.y - 24)]; // with a little of what is around it
+    await describe({ frame: at.frame, x, y, width: Math.max(1, Math.min(model.WIDTH, box.x + box.width + 24) - x), height: Math.max(1, Math.min(model.HEIGHT, box.y + box.height + 24) - y) }, a, true);
+  }
+  const showThread = (id: string) => { openSide("agent"); agents.read(id).catch(fail); };
+
+  let closeUp = $state(false);
+  let taking = $state(false); // a picture: only the page belongs in it
+  const frames = (n: number) => new Promise<void>((ok) => { const next = () => (n-- ? requestAnimationFrame(next) : ok()); next(); });
+
+  /** A picture of a part of a page, as it is now on the canvas. */
+  async function picture(r: core.Rect, a: model.Artboard) {
+    // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
+    // picture the area is really shown larger, with the whole window as its room.
+    const was = cam;
+    taking = true;
+    const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
+    if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
+      gliding = false;
+      closeUp = true;
+      cam = { z, x: -(a.x + r.x) * z, y: -(a.y + r.y) * z };
+    }
+    await tick();
+    const v = view.getBoundingClientRect();
+    const [x, y] = [v.left + cam.x + (a.x + r.x) * cam.z, v.top + cam.y + (a.y + r.y) * cam.z];
+    const box = { x: Math.max(x, v.left), y: Math.max(y, v.top), width: 0, height: 0 };
+    box.width = Math.min(x + r.width * cam.z, v.right) - box.x;
+    box.height = Math.min(y + r.height * cam.z, v.bottom) - box.y;
+    await frames(3); // until the window shows it, without the outline
+    if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
+    return (await core.shell?.capture(box).finally(() => ([cam, closeUp, taking] = [was, false, false]))) ?? null;
+  }
+
+  /** Without an agent, the message can't be seen. So weft says that it is kept. */
+  const keptFor = (what: string) => { if (!agents.list.length) notice = `Add an agent. ${what} waits for it.`; };
+
+  async function describe(m: NonNullable<typeof mark>, a: model.Artboard, too = false) {
+    const area = { x: m.x, y: m.y, width: m.width, height: m.height };
+    const has = await core.shell?.describe(m.frame, area);
+    mark = null;
+    const data = await picture(area, a);
+    mark = m;
+    const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
+    let source = has?.file ?? "";
+    if (!source && has?.component) {
+      const files = await agents.files(has.component).catch(() => []);
+      source = files.find((f) => f.split("/").at(-1)!.replace(/\.\w+$/, "") === has.component) ?? has.component;
+    }
+    // A mark replaces the one before; other pictures stay. Of several comments, each keeps its own.
+    if (draft.about?.element && !too) draft.images.splice(0, 1);
+    if (data) draft.images[too ? "push" : "unshift"]({ data, mime: "image/png" });
+    draft.about = { page: a.path, address: shows && shows !== a.path ? shows : undefined, element: has?.element || `an area of ${Math.round(m.width)} by ${Math.round(m.height)} pixels at ${Math.round(m.x)}, ${Math.round(m.y)}`, source: source || undefined };
+    openSide("agent");
+    keptFor(too ? "The comment" : "The area you marked");
+    await tick();
+    agentPanel?.focus();
+  }
+
+  function pageToo(path: string) {
+    if (draft.about?.element) draft.images.splice(0, 1);
+    mark = null;
+    draft.about = { page: path };
+  }
+
+  /** What the agent is asked about a start that failed. Its thread, so that the person sees when it is done and never starts a second one. */
+  let fixing = $state.raw<{ thread: string } | null>(null);
+  let wants = ""; // the text of such a question, while it waits in the message for an agent
+  const fixer = $derived(agents.list.find((a) => a.id === agents.threads.find((t) => t.id === fixing?.thread)?.agent)?.name ?? "The agent");
+  const helping = $derived(!!fixing && ["starting", "working", "asking", "signin"].includes(agents.threads.find((t) => t.id === fixing!.thread)?.status ?? ""));
+  function showFix() {
+    openSide("agent");
+    if (fixing) agents.read(fixing.thread).catch(fail);
+  }
+  const startAgain = (id?: string) => { fixing = null; return act(core.restart(id)); };
+  agents.sent = (thread, r) => { given = { ...given, [thread]: r.about?.page ?? "" }; if (notice.endsWith("waits for it.")) notice = ""; if (wants && r.text.includes(wants)) { fixing = { thread }; wants = ""; }
+    for (const [id, says] of [...askedOf]) {
+      if (!r.text.includes(says)) continue;
+      askedOf.delete(id);
+      const c = comments.list.find((x) => x.id === id);
+      const by = agents.list.find((x) => x.id === agents.threads.find((t) => t.id === thread)?.agent)?.name ?? agents.agent?.name ?? "the agent";
+      if (c) comments.save(c, { asked: { agent: by, thread, when: Date.now() } }).catch(fail);
+    }
+  };
+
+  // What waited for an agent can be sent now.
+  $effect(() => { if (agents.list.length && untrack(() => notice.startsWith("Add an agent."))) notice = ""; });
+
+  /** Asks the agent in a new thread. Without an agent, what is asked waits in the message. */
+  async function ask(text: string, about = "") {
+    openSide("agent");
+    if (!agents.agent && !agents.first) {
+      if (agents.list.length) agents.read("").catch(fail);
+      else openSettings("agents");
+      draft.text = draft.text.trim() && !draft.text.includes(text) ? `${text}\n\n${draft.text}` : text;
+      notice = agents.list.length ? "Choose an agent. What you wrote waits for it." : `Add an agent. ${about || "The question"} waits for it.`;
+      return;
+    }
+    try {
+      await agents.send({ text, images: [], about: null, files: [] }, true);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  // An agent that asks stands still, so it shows wherever the person is.
+  const callers = $derived(new Set(agents.calls.map(agents.nameOf)).size > 1 || agents.calls.length > 1 ? `${agents.calls.length} agents ask you` : agents.calls[0] ? `${agents.nameOf(agents.calls[0])} asks you` : "");
+  async function answer() {
+    const t = agents.calls.find((x) => x.id === agents.open) ?? agents.calls[0];
+    if (!t) return;
+    settings = false;
+    openSide("agent");
+    await tick();
+    await agentPanel?.show(t.id);
+  }
+
+  /** Lets the agent find out how the project starts, or why it does not. What follows the line is for the agent; the thread shows it on demand. */
+  async function askToRun(p?: core.Running) {
+    if (p && helping) return showFix();
+    const how = `nswer with a code block in the language "weft-run" that holds a JSON list with one entry for each command that has to keep running: {"name": "Web app", "command": "npm run dev", "dir": "folder inside the project, or empty", "pages": true if it serves the pages}. If it runs in containers, take a command that stays, such as "docker compose up" without -d, open the port of the pages to this computer, and mount the code, so that a change shows without a new build. I look at the commands before weft runs them.`;
+    let text = `Find out how this project starts for development\n\n---\nDon't start it yourself. A${how}`;
+    if (p) {
+      try {
+        const { text: last } = await agents.output(p.id);
+        text = `Find out why ${p.name} does not start, and fix it\n\n---\nThe command \`${p.command}\`${p.dir ? ` in ${p.dir}` : ""} ended with code ${p.code}. The end of its output:\n\n\`\`\`\n${last.trim().slice(-4000)}\n\`\`\`\n\nIf the command itself is wrong, a${how}`;
+      } catch (e) {
+        return fail(e);
+      }
+      wants = text.split("\n")[0];
+    }
+    await ask(text, p && "The question about the error");
+  }
+
+  // Tools that reload the page by themselves keep what the person did there. For the others weft loads it again.
+  const reloads = /\b(npm|pnpm|yarn|bun|bunx|npx|node|vite|next|nuxt|astro|deno|ng)\b/;
+  let refreshed = 0;
+  function refresh(anyway = false) {
+    refreshed = Date.now();
+    const p = processes.find((x) => x.pages && x.address === canvas.origin);
+    if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+  }
+  agents.restored = () => refresh();
+
+  function wheel(e: WheelEvent) {
+    if ((e.target as HTMLElement).closest("form, .over")) return;
+    touched = Date.now();
+    e.preventDefault();
+    gliding = false;
+    byHand = true;
+    const r = view.getBoundingClientRect();
+    const unit = e.deltaMode === 1 ? 16 : 1;
+    if (wheelZooms(e)) cam = model.zoomAt(cam, model.wheelZoom(e.deltaY * unit), e.clientX - r.left, e.clientY - r.top);
+    else if (e.shiftKey && !e.deltaX) cam = { ...cam, x: cam.x - e.deltaY * unit };
+    else cam = { ...cam, x: cam.x - e.deltaX * unit, y: cam.y - e.deltaY * unit };
+  }
+
+  function pan(e: PointerEvent) {
+    if (e.button !== 0 && e.button !== 1) return;
+    if ((e.target as HTMLElement).closest("button, form, .pins")) return;
+    view.setPointerCapture(e.pointerId);
+    gliding = false;
+    panning = true;
+    byHand = true;
+    const from = { px: e.clientX, py: e.clientY, x: cam.x, y: cam.y };
+    const move = (m: PointerEvent) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py });
+    const stop = () => {
+      panning = false;
+      touched = Date.now();
+      view.removeEventListener("pointermove", move);
+    };
+    view.addEventListener("pointermove", move);
+    view.addEventListener("lostpointercapture", stop, { once: true });
+  }
+
+  let going = $state(false); // to a file
+  const goTo = () => { if (project && !home) { picking = false; going = true; } };
+
+  /** Save and close, wherever the focus is. In a terminal the keys belong to what runs there. */
+  function fileKeys(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement).closest(".term, dialog")) return;
+    const k = e.key.toLowerCase();
+    if (k === "s") save(e.shiftKey);
+    else if (k === "w" && !e.shiftKey) closeFile();
+    else if (k === "p" && !e.shiftKey) goTo();
+    else if (k === "," && !e.shiftKey) openSettings();
+    else return;
+    e.preventDefault(); // so that the menu does not do it once more
+    e.stopPropagation();
+  }
+  function key(e: KeyboardEvent) {
+    if ((e.target as HTMLElement).closest("input, textarea, select, .term, .monaco-editor")) return;
+    if (draw.path && !reviewing && !settings) return drawKey(e);
+    if (e.key === "Escape") {
+      if (marking) marking = false;
+      else if (comments.placing) comments.placing = false;
+      else if (choosing || moving) setWay("use");
+      else if (comments.open || comments.fresh) { comments.open = 0; comments.leave(); }
+      else design.none();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (/^z$/i.test(e.key) || /^y$/i.test(e.key) && !mac) && project && !home) {
+      e.preventDefault();
+      (e.shiftKey || /^y$/i.test(e.key) ? design.redo() : design.undo()).then((s) => { if (s) say(s, true); }, fail);
+      return;
+    }
+    if (e.key === "F2" && design.id && agentShown) {
+      side = "design";
+      tick().then(() => { const f = document.querySelector<HTMLTextAreaElement>("#words"); f?.focus(); f?.select(); });
+      return;
+    }
+    // What the person types into a page is never a tool. weft can see such keys when it hands them on.
+    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment", a: "area" } as Record<string, Way>)[e.key];
+    if (letter && !settings && !reviewing) {
+      if (letter !== way) setWay(letter);
+      return;
+    }
+    if (e.code === "Space" && !(e.target as HTMLElement).closest("button")) {
+      spaceHeld = true;
+      e.preventDefault();
+    } else if (e.shiftKey && e.code === "Digit1") look(canvas.artboards);
+    else if (e.shiftKey && e.code === "Digit2") look(canvas.artboards.filter((a) => a.id === active));
+  }
+
+  function drawKey(e: KeyboardEvent) {
+    const cmd = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    const step = e.shiftKey ? 10 : 1;
+    const inTree = !!(e.target as HTMLElement).closest("[role=tree]");
+    const tool = !cmd && !e.altKey && !e.shiftKey && ({ v: "select", h: "hand", f: "frame", r: "box", o: "round", t: "text" } as const)[k];
+    const arrow = !cmd && !inTree && ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+    if (tool) { if (!draw.locked || tool === "select" || tool === "hand") draw.tool = tool; }
+    else if (cmd && !e.altKey && (k === "z" || (k === "y" && !mac))) { if (e.shiftKey || k === "y") draw.redo(); else draw.undo(); }
+    else if (cmd && k === "d") draw.double();
+    else if (cmd && k === "a") draw.choose(draw.one && !draw.isBoard(draw.one) ? draw.inside(draw.one.parentElement!) : draw.one ? draw.inside(draw.one) : draw.boards);
+    else if (cmd) return;
+    else if (e.key === "Escape") { if (draw.tool !== "select") draw.tool = "select"; else draw.choose(draw.one && !draw.isBoard(draw.one) ? [draw.one.parentElement!] : []); }
+    else if (e.key === "Delete" || e.key === "Backspace") draw.remove();
+    else if (arrow && draw.chosen.length && !draw.locked) draw.nudge(arrow[0] * step, arrow[1] * step);
+    else if (e.key === "Enter" && !(e.target as HTMLElement).closest("button") && draw.one) { if (draw.isText(draw.one)) draw.write(draw.one); else if (draw.inside(draw.one)[0]) draw.choose([draw.inside(draw.one)[0]]); }
+    else if (e.code === "BracketRight") draw.order(1, e.shiftKey);
+    else if (e.code === "BracketLeft") draw.order(-1, e.shiftKey);
+    else if (e.shiftKey && e.code === "Digit1") draw.fit();
+    else if (e.shiftKey && e.code === "Digit2") draw.fit(draw.chosen.length ? draw.chosen : undefined);
+    else if (e.code === "Space" && !(e.target as HTMLElement).closest("button")) spaceHeld = true;
+    else return;
+    e.preventDefault();
+  }
+
+  const mac = /Mac/.test(navigator.platform);
+  let full = $state<HTMLElement>(); // says that a page fills the screen
+  let fullFor = 0;
+  let zooming = $state(false); // the menu
+  const zooms = $derived<[string, string, () => void][]>(draw.path ? [
+    ["Zoom to 100%", "", () => draw.zoom(1 / draw.cam.z, view.clientWidth / 2, view.clientHeight / 2)],
+    ["What is chosen", "Shift+2", () => draw.fit(draw.chosen.length ? draw.chosen : undefined)],
+    ["All artboards", "Shift+1", () => draw.fit()],
+  ] : [
+    ["Zoom to 100%", "", () => zoomBy(1 / cam.z)],
+    ["This page", "Shift+2", () => byItself(() => look(canvas.artboards.filter((a) => a.id === active)))],
+    ["All pages", "Shift+1", () => byItself(() => look(canvas.artboards))],
+  ]);
+  const byItself = (go: () => void) => { byHand = true; go(); };
+  const focused = (node: HTMLElement) => node.focus();
+  const first = (node: HTMLElement) => node.querySelector<HTMLElement>("button")?.focus();
+  function menuKeys(e: KeyboardEvent) {
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button")];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") { zooming = false; view.closest("main")?.querySelector<HTMLElement>(".percent")?.focus(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") all[(at + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function zoomBy(f: number) {
+    byHand = true;
+    glide();
+    cam = model.zoomAt(cam, f, view.clientWidth / 2, view.clientHeight / 2);
+  }
+
+  const FEW = 8;
+  let allMore = $state(false); // of the pages that are not on the canvas
+  const both = (a: model.Artboard) => (a.title ? `${a.path}\n${a.title}` : a.path);
+  const elsewhere = (a: model.Artboard) => {
+    const f = canvas.frames.find((x) => x.artboard === a.id);
+    return f && f.path !== a.path ? f.path : "";
+  };
+</script>
+
+<svelte:document onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
+<!-- A page can look like anything when it has the whole screen. -->
+<p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} is in full screen. Press Esc to leave.</p>
+<svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
+
+{#snippet where()}
+  <form onsubmit={openAddress}>
+    <label class="sr" for="address">Address of your running app</label>
+    <input id="address" bind:value={address} placeholder={app ? "Add a page, such as /about" : (home ? "Address of a running app" : "Address, such as localhost:3000")} spellcheck="false" autocomplete="off" />
+    <button class="go" class:gone={!address.trim() && (home || canvas.artboards.length > 0)} disabled={!address.trim()}>{canvas.artboards.length ? "Add page" : "Open"}</button>
+  </form>
+{/snippet}
+{#snippet zoomMenu(z: number)}
+  <div class="zoom"><button class="percent" aria-label="Zoom, {Math.round(z * 100)}%" title="Zoom and move" aria-haspopup="menu" aria-expanded={zooming} onclick={() => (zooming = !zooming)}>{Math.round(z * 100)}%</button>
+    {#if zooming}<div class="drop" role="menu" tabindex="-1" use:first onkeydown={menuKeys}>
+      {#each zooms as [name, keys, go] (name)}<button role="menuitem" onclick={() => { zooming = false; go(); }}><span>{name}</span><small>{keys}</small></button>{/each}
+      <p>Hold Space and drag to move.<br />{mac ? "⌘" : "Ctrl"} and the wheel to zoom.</p></div>{/if}</div>
+{/snippet}
+{#snippet editorEdge(name: string, onshut: () => void)}
+  <Sash side="bottom" {name} size={size("editor")} min={least.editor} max={most.editor} usual={usual.editor} onsize={(n) => (sizes.editor = n)} onshut={(shut) => { if (shut) onshut(); }} ondone={keepLayout} />
+{/snippet}
+
+<div class="weft" style:grid-template-columns="48px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+  <header>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1>{project?.name ?? "weft"}</h1><div class="panes">
+    <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
+    <button class="icon" aria-label="Bottom pane" title="Terminal (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
+    <button class="icon" aria-label="Agent" title="Agent and design (Ctrl+Alt+B)" aria-pressed={agentShown} disabled={home} onclick={() => showPane("right", !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button>
+  </div></header>
+
+  <nav aria-label="Views">
+    <button aria-label="Canvas" title="Pages and layers" aria-pressed={leftShown && left === "canvas"} onclick={() => rail("canvas")}><i aria-hidden="true" class="codicon codicon-browser"></i></button>
+    <button aria-label="Files" title="Files" aria-pressed={leftShown && left === "files"} disabled={!project && !home} onclick={() => rail("files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
+    <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={leftShown && left === "search"} disabled={!project && !home} onclick={() => (leftShown && left === "search" ? showPane("left", false) : openSearch())}><i aria-hidden="true" class="codicon codicon-search"></i></button>
+    <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project && !home} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
+    <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project && !home} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
+    <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={leftShown && left === "comments"} disabled={!project && !home} onclick={() => rail("comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
+    <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
+    <span class="space"></span>
+    <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
+  </nav>
+  <aside class:shut={!leftShown} aria-label={names[left]}>
+    {#if left === "files" && project}
+      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
+    {:else if left === "search" && project}
+      {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
+    {:else if left === "images" && project}
+      {#key project.id}<Images project={project.id} first={picture0} fresh={[built, saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
+        onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={say} />{/key}
+    {:else if left === "comments" && project}
+      <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
+    {:else if left === "run" && project}
+      <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
+    {:else if left === "git" && project}
+      {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { makeRoom(); reviewing = false; shownDiff = d; }} onopen={openChanged}
+        onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => openSettings("agents")} onerror={fail} onnote={say} />{/key}
+    {:else}
+    {#if home}
+    <h2>{names[left]}</h2>
+    <p>{nothing[left]}</p>
+    <button class="go wide" disabled={busy} onclick={chooseFolder}>Open a folder</button>
+    {#if projects.length}<h2 class="next">Recent folders</h2>{/if}
+    {#each recent as p (p.id)}
+      <button class="row" title={p.folder} disabled={busy} onclick={() => openProject(p.folder)}><i aria-hidden="true" class="codicon codicon-folder"></i><span>{p.name}</span></button>
+    {/each}
+    {:else}
+    <div class="title"><h2>Pages</h2>{#if canvas.origin}<button class="icon" aria-label="Add a page" title="Add a page" aria-expanded={adding !== null} onclick={() => (adding = adding === null ? "" : null)}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}</div>
+    {#if adding !== null && canvas.origin}<form class="add" onsubmit={(e) => { e.preventDefault(); if (!adding?.trim()) return; const path = model.asPath(adding); if (!path) return void (problem = "That is the address of an app. Type it above the canvas. A page looks like /about."); problem = ""; adding = null; addPath(path); }}>
+      <input use:focused aria-label="Path of the page" placeholder="/path" spellcheck="false" autocomplete="off" bind:value={adding} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); adding = null; } }} /></form>{/if}
+    {#each canvas.artboards as a (a.id)}
+      <button class="row" class:on={a.id === active && !draw.path} title={both(a)} onclick={() => { draw.close(); show(a); }}>
+        <i aria-hidden="true" class="codicon codicon-{a.path === '/' ? 'home' : 'browser'}"></i><span>{a.path}</span>{#if fate(a)}<small>{says[fate(a)]}</small>{/if}
+      </button>
+    {:else}
+      <p>The pages of your app appear here.</p>
+    {/each}
+    {#if canvas.more.length}<h3>Not on the canvas</h3>{/if}
+    {#each allMore || canvas.more.length <= FEW + 2 ? canvas.more : canvas.more.slice(0, FEW) as p (p.path)}
+      <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; draw.close(); show(model.addPage(canvas, p.address)); }}><i aria-hidden="true" class="codicon codicon-add"></i><span>{p.path}</span></button>
+    {/each}
+    {#if canvas.more.length > FEW + 2}<button class="row link" aria-expanded={allMore} onclick={() => (allMore = !allMore)}><span>{allMore ? "Show fewer" : `Show all ${canvas.more.length}`}</span></button>{/if}
+    {#if project}
+      <Designs {designs} path={draw.path} onopen={openDesign} onnew={makeDesign} onrename={renameDesign} />
+    {/if}
+    {#if draw.path}
+      <h2 class="next">Layers of {draw.path.slice(draw.path.lastIndexOf("/") + 1).replace(/\.weft$/i, "")}</h2>
+      <DrawLayers {draw} />
+    {:else if design.layers.length && design.frame === front}
+      <h2 class="next cut" title={canvas.artboards.find((a) => a.id === active)?.path}>Layers of {canvas.artboards.find((a) => a.id === active)?.path ?? "/"}</h2>
+      <Layers {design} onchoose={(id) => pick(design.frame, id).catch(fail)} />
+    {/if}
+    <h2 class="next">Projects</h2>
+    {#if project}<div class="row on" title={project.folder}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>{project.name}</span></div>{/if}
+    {#each recent as p (p.id)}
+      <button class="row" title={p.folder} disabled={busy} onclick={() => openProject(p.folder)}><i aria-hidden="true" class="codicon codicon-folder"></i><span>{p.name}</span></button>
+    {/each}
+    <button class="row" disabled={busy} onclick={chooseFolder}><i aria-hidden="true" class="codicon codicon-add"></i><span>Open a folder</span></button>
+    {/if}
+    {/if}
+  </aside>
+
+  <main>
+    {#if settingsTab}<div class="strip" role="tablist" aria-label="Open tabs">
+      <button class="front" role="tab" aria-selected={!settings} onclick={() => (settings = false)}><i aria-hidden="true" class="codicon codicon-{home ? 'home' : draw.path ? 'symbol-color' : 'browser'}"></i>{home ? "Welcome" : "Canvas"}</button>
+      <button class="front" role="tab" aria-selected={settings} onclick={() => openSettings()}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>Settings</button><button class="icon" aria-label="Close the settings" title="Close" onclick={shutSettings}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+    </div>{/if}
+    {#if draw.path}<div class="bar" class:behind={settings}>
+      {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
+      <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
+      <span class="space"></span>
+      <button class="icon" aria-label="Show the code of the design" title="Show the code" aria-pressed={code.shown && code.path === draw.path} onclick={() => { if (code.shown && code.path === draw.path) code.shown = false; else { reviewing = false; shownDiff = null; code.path = draw.path; code.shown = true; } }}><i aria-hidden="true" class="codicon codicon-code"></i></button>
+      <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => draw.zoom(1 / 1.25, view.clientWidth / 2, view.clientHeight / 2)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
+      {@render zoomMenu(draw.cam.z)}
+      <button class="icon slim" aria-label="Zoom in" title="Zoom in" onclick={() => draw.zoom(1.25, view.clientWidth / 2, view.clientHeight / 2)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
+      <button class="icon" aria-label="Show all artboards" title="Show all artboards (Shift+1)" onclick={() => draw.fit()}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!draw.boards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
+    </div>{:else if !home}<div class="bar" class:behind={settings}>
+      {@render where()}
+      <span class="space"></span>
+      <button class="icon" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
+      {@render zoomMenu(cam.z)}
+      <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
+      <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
+    </div>{/if}
+    <div class="notes" bind:clientHeight={notesHigh}><Bars {bars} {busy} /></div>
+
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
+      {#if project && (!approved || proposed || editing)}
+        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
+      {:else if !canvas.artboards.length && project}
+        <div class="empty">
+          {#if own.some(failed)}{@const bad = own.find(failed)!}
+            {#if helping}
+            <h2>{fixer} is looking at why {project.name} did not start</h2>
+            <p>What it finds and changes is in the agent's pane.</p>
+            <div class="two"><button class="second" onclick={() => agents.stop(fixing!.thread).catch(fail)}>Stop</button></div>
+            {:else}
+            <h2>{fixing ? `${fixer} is done` : `${project.name} did not start`}</h2>
+            <p>{fixing ? `Read what it says, then start ${project.name} again.` : bad.problem || `${bad.name} ended with code ${bad.code}. ${terminalShown ? "The terminal below" : "Its terminal"} says why.`}</p>
+            <div class="two"><button class="go" disabled={busy} onclick={() => startAgain()}>Start again</button>{#if !fixing}<button class="second" onclick={() => askToRun(bad)}>Let the agent fix it</button>{/if}</div>
+            {/if}
+            {#if !terminalShown}<button class="plain" onclick={() => { chosen = bad.id; useTerminal(true); }}>Show the terminal</button>{/if}
+            <button class="plain" onclick={() => (editing = true)}>Change the commands</button>
+          {:else if own.every((p) => p.status === "ended")}
+            <h2>{project.name} is stopped</h2>
+            <p>Its pages come back when it runs.</p>
+            <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start</button>
+          {:else}
+            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} {busy} onstop={() => act(core.stop())} onedit={() => (editing = true)} />{/key}
+          {/if}
+        </div>
+      {:else if home}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="start" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+          <Home bare={settingsTab} {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
+        </div>
+      {/if}
+      <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--u={1 / cam.z}>
+        {#each canvas.artboards as a (a.id)}
+          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:--high="{Math.min(28, model.GAP_Y * cam.z)}px">
+            <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
+            <div class="acts" class:none={model.WIDTH * cam.z < 120}>
+              <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
+              <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
+              <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => takeOff(a)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+            </div>
+          </div>
+        {/each}
+        {#each canvas.frames as f (f.name)}
+          {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
+          {#if a}
+            <!-- svelte-ignore a11y_missing_attribute (a title would lie over the page as a tooltip) -->
+            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} class:on={a.id === active} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => frameLoaded(f.name)} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            {#if fell[f.name] === "failed"}
+              <div class="fell" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
+                <i aria-hidden="true" class="codicon codicon-warning"></i>
+                {#if model.WIDTH * cam.z > 300}<h2>{f.path} did not load</h2><p>Your app gave no answer for this page. The terminal may say why.</p><button class="second" onclick={() => model.reload(canvas, a)}>Load again</button>{/if}
+              </div>
+            {/if}
+          {/if}
+        {/each}
+        {#if design.id && design.boxes.length && !marking && !altHeld && !taking}
+          {@const a = place(design.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
+              {#each design.boxes as b (b.id)}<div class="same" class:one={b.id === design.id} class:off={design.scope === "one" && b.id !== design.id} class:others={design.touched.includes(b.id)} style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px" style:border-radius={b.round}></div>{/each}
+            </div>
+            {@const b = design.boxes.find((x) => x.id === design.id)}
+            {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
+          {/if}
+        {/if}
+        {#if design.over && design.over.id !== design.id && !marking && !altHeld && !taking}
+          {@const o = design.over}
+          {@const a = place(o.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
+            <!-- Shown small, the tag lies over other parts of the page. It only takes their clicks from who is designing. -->
+            {#if !choosing && (cam.z >= 0.5 || (side === "design" && agentShown))}
+              <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
+            {:else}
+              <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{design.layers.find((l) => l.id === o.id)?.from.name || o.label}</span>
+            {/if}
+          {/if}
+        {/if}
+        {#if !taking}{#each canvas.frames as f (f.name)}
+          {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
+          {#if a}<div class="pins" style:left="{a.x}px" style:top="{a.y}px"><Pins {comments} frame={f.name} page={f.path} width={model.WIDTH} height={model.HEIGHT} /></div>{/if}
+        {/each}{/if}
+        {#if !taking}{#each canvas.frames.filter((f) => lit.has(f.name)) as f (f.name)}
+          {@const a = place(f.name)}
+          {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><Light width={model.WIDTH} height={model.HEIGHT} /></div>{/if}
+        {/each}{/if}
+        {#if !taking}{#each Object.entries(hands.pages) as [name, use] (name)}
+          {@const a = place(name)}
+          {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><HandsOnPage {use} stopping={!!agents.threads.find((t) => t.id === use.thread)?.stopping} width={model.WIDTH} height={model.HEIGHT} zoom={cam.z} room={{ left: -cam.x / cam.z - a.x, top: -cam.y / cam.z - a.y, right: (viewWide - cam.x) / cam.z - a.x, bottom: (viewHigh - 50 - cam.y) / cam.z - a.y }} onstop={() => agents.stop(use.thread).catch(fail)} ongoon={() => hands.goOn(name)} /></div>{/if}
+        {/each}{/if}
+        {#if mark}
+          {@const a = place(mark.frame)}
+          {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
+        {/if}
+      </div>
+      {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
+      {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onsolved={() => say("Resolved. You can open it again in Comments.", true)} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
+      {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
+      {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
+      {#if draw.path}<div class="design" class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { reviewing = false; shownDiff = null; code.open(draw.path, line).catch(fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
+      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}{#if hint}<p class="hint" role="status">{hint}</p>{/if}<ToolBar {way} onway={setWay} />{/if}
+      {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
+      {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
+    </div>
+    {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
+      <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
+    {#if exporting && !settings && project}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : project.name} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
+    {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => openSettings("agents")} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
+    {#if shownDiff && !reviewing}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onclose={() => (shownDiff = null)} onerror={fail} height={size("editor")}>{#snippet edge()}{@render editorEdge("the changes", () => (shownDiff = null))}{/snippet}</DiffPanel>
+    {:else if code.shown && !reviewing}<CodePanel {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the code", () => (code.shown = false))}{/snippet}</CodePanel>{/if}
+    {#if reviewing}<Review {agents} onclose={() => (reviewing = false)} onerror={fail} onnote={say} height={size("editor")}>{#snippet edge()}{@render editorEdge("the review", () => (reviewing = false))}{/snippet}</Review>{/if}
+    {#if processes.length && panel}
+      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => { untouched = false; openedFor = ""; }} onclose={() => useTerminal(false)} height={size("bottom")}>
+        {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => useTerminal(!shut)} ondone={keepLayout} />{/snippet}
+      </TerminalPanel>
+    {/if}
+  </main>
+  {#if agentShown}
+    <div class="right">
+      <div class="tabs" role="tablist">
+        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && agents.calls.length}<span class="dot"></span>{/if}</button>{/each}
+        <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+      </div>
+      <!-- Both stay as they are while the other one is shown. -->
+      <div class="part" class:away={side !== "agent"}>
+        {#if project}
+          <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
+            onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
+        {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
+      </div>
+      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
+      {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => setWay("choose") : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.thread?.files, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
+        onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
+    </div>
+  {/if}
+
+  <div class="edge" style:left="{46 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => (sizes.leftShut = shut)} ondone={keepLayout} /></div>
+  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 2 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
+
+  {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => { settings = false; openFile(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
+  {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
+  <footer>
+    {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
+      {#if git.count}<button class="toggle" onclick={() => openLeft("git")}><i aria-hidden="true" class="codicon codicon-edit"></i>{git.count === 1 ? "1 file" : `${git.count} files`} changed</button>
+      {:else if git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
+    <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}{/if}</span>
+    {#if code.tabs.length}<button class="toggle" aria-pressed={code.shown && !reviewing && !shownDiff} onclick={() => { code.shown = reviewing || !!shownDiff || !code.shown; reviewing = false; shownDiff = null; }}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}
+    {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
+    <span class="space"></span>
+    {#if agents.calls.length}<button class="toggle calls" onclick={answer}><i aria-hidden="true" class="codicon codicon-bell-dot"></i>{callers}</button>{/if}
+    {#if agents.agent}<button class="toggle" onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
+  </footer>
+</div>
+
+<style>
+  .weft { position: relative; display: grid; height: 100%; grid-template-rows: 35px minmax(0, 1fr) 22px; }
+  .at { position: absolute; left: 12px; }
+  .panes { position: absolute; right: 8px; display: flex; gap: 4px; }
+  header .icon { width: 24px; height: 24px; }
+  .edge { position: absolute; top: 0; bottom: 0; width: 4px; pointer-events: none; }
+  .edge > :global(*) { pointer-events: auto; }
+  aside.shut { visibility: hidden; border: 0; }
+  .go.wide { display: block; width: calc(100% - 40px); height: 26px; margin: 10px 20px 14px; }
+  .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .tabs { display: flex; align-items: center; gap: 16px; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  .tabs .dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: #e2c08d; vertical-align: 1px; }
+  .toggle.calls { color: #e2c08d; }
+  .tabs [role="tab"] { height: 35px; border-bottom: 1px solid transparent; margin-bottom: -1px; font-size: 12px; color: var(--ink-3); }
+  .tabs [aria-selected="true"] { color: var(--ink-hi); border-color: var(--blue); }
+  .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .part.away { display: none; }
+  .rest { padding: 16px 12px; }
+  .rest p { margin: 0; color: var(--ink-3); }
+  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 12px; font-weight: 400; }
+  nav { display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+  nav button { display: grid; place-items: center; height: 48px; border-left: 2px solid transparent; color: var(--ink-3); }
+  nav button { position: relative; }
+  nav button i { font-size: 24px; }
+  .badge { position: absolute; right: 6px; bottom: 7px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 9px; font-weight: 600; line-height: 16px; }
+  nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
+  nav button[aria-pressed="true"] { border-color: var(--blue); }
+  nav button:disabled { opacity: 0.4; cursor: default; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
+  h2 { margin: 0; padding: 9px 20px 5px; font-size: 11px; font-weight: 700; }
+  h2.next { margin-top: 12px; border-top: 1px solid var(--line); }
+  aside p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px 0 20px; text-align: left; }
+  .row span, .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.row:hover { background: var(--hover); }
+  .row.on { background: var(--sel); color: var(--ink-hi); }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  .bar { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  form { display: flex; flex: 0 1 340px; gap: 6px; min-width: 120px; }
+  input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  input::placeholder { color: var(--ink-3); }
+  .go { height: 24px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .go:hover { background: var(--blue-hover); }
+  .go:disabled { background: var(--field); color: var(--ink-3); cursor: default; }
+  .bar.behind { display: none; }
+  .strip { display: flex; align-items: center; flex: none; height: 35px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .front { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; color: var(--ink-3); }
+  .front + .front { padding-right: 4px; border-left: 1px solid var(--line); }
+  .front[aria-selected="true"], .front[aria-selected="true"] + .icon { height: 35px; background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
+  .strip .icon { width: 28px; height: 34px; border-radius: 0; border-right: 1px solid var(--line); }
+  .space { flex: 1; }
+  .zoom { position: relative; }
+  .percent { min-width: 44px; height: 24px; padding: 0 4px; border-radius: 5px; font-variant-numeric: tabular-nums; }
+  .percent:hover, .percent[aria-expanded="true"] { background: rgb(90 93 94 / 31%); }
+  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
+  .drop button { display: flex; width: 100%; height: 24px; align-items: center; padding: 0 8px; border-radius: 3px; text-align: left; }
+  .drop button:hover, .drop button:focus-visible { background: var(--sel); color: var(--ink-hi); }
+  .drop span { flex: 1; }
+  .drop small { font-size: 12px; color: var(--ink-3); }
+  .drop p { margin: 4px 0 0; padding: 6px 8px 4px; border-top: 1px solid var(--line-2); color: var(--ink-3); }
+  .title { display: flex; align-items: center; padding-right: 8px; }
+  .design { position: absolute; inset: 0; z-index: 4; }
+  .design.away { display: none; }
+  .view:has(> .design:not(.away)) > .empty { visibility: hidden; }
+  .design.bare :global(.drawing > :not(iframe)) { visibility: hidden; }
+  .back { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 4px; border-radius: 5px; }
+  .back:hover, .icon[aria-pressed="true"] { background: rgb(90 93 94 / 31%); }
+  .file { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); }
+  .says { margin-left: 4px; color: var(--ink-3); }
+  .bar:has(> .file) { position: relative; z-index: 5; container-type: inline-size; } /* its menu lies over the canvas */
+  @container (max-width: 380px) { .bar .slim { display: none; } } /* the wheel and the keys zoom as well */
+  .title h2 { flex: 1; }
+  .add { padding: 0 8px 4px 20px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
+  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .notes { flex: none; }
+  .view { position: relative; flex: 1; min-height: 120px; overflow: clip; background: var(--canvas, var(--bg)); }
+  .view.closeUp { position: fixed; inset: 0; z-index: 50; }
+  .view.closeUp > :global(:not(.world)) { visibility: hidden; }
+  .view.grab { cursor: grab; }
+  .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
+  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; pointer-events: none; }
+  .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); pointer-events: none; }
+  .pins { position: absolute; }
+  .clip { position: absolute; overflow: hidden; pointer-events: none; }
+  .same { position: absolute; border: calc(1px * var(--u)) solid color-mix(in srgb, var(--blue) 60%, transparent); }
+  .same.one { border: calc(2px * var(--u)) solid var(--blue); }
+  .same.off { border-color: transparent; }
+  .same.others { border: calc(1px * var(--u)) dashed #cca700; }
+  .tag { position: absolute; display: flex; align-items: center; gap: 4px; height: 18px; margin-top: -18px; padding: 0 6px; background: var(--blue); color: #fff; font-size: 12px; white-space: nowrap; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tag i { font-size: 12px !important; }
+  .tag.fixed { pointer-events: none; }
+  .over { position: absolute; inset: 0; z-index: 4; cursor: auto; }
+  .close { margin: 0 0 16px; color: var(--ink-3); }
+  .closing { display: flex; justify-content: flex-end; gap: 8px; }
+  .two { display: flex; gap: 8px; margin-top: 16px; }
+  .second { height: 24px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .second:hover { background: var(--line-2); }
+  .view.panning { cursor: grabbing; }
+  .grab iframe, .panning iframe { pointer-events: none; }
+  .empty { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; padding: 24px; overflow: auto; text-align: center; }
+  .empty > h2 { padding: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); }
+  .empty > p { max-width: 380px; margin: 8px 0 0; color: var(--ink-3); }
+  .empty > .go { margin-top: 16px; }
+  .icon:disabled { opacity: 0.4; cursor: default; }
+  .plain { min-height: 24px; margin-top: 8px; color: #4daafc; }
+  .plain + .plain { margin-top: 0; }
+  .plain:hover { text-decoration: underline; }
+  .go.gone { display: none; }
+  nav .space { flex: 1; }
+  .badge.bad { background: #c72e0f; }
+  .row.more { color: var(--ink-3); }
+  .row small { flex: none; margin-left: auto; font-size: 12px; color: #e2c08d; }
+  .row.link { padding-left: 42px; color: #4daafc; }
+  h3 { margin: 0; padding: 8px 20px 3px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row:disabled { opacity: 0.5; cursor: default; }
+  .toggle { display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 6px; margin-left: 8px; }
+  .toggle.first { margin-left: 0; margin-right: 8px; }
+  .toggle b { max-width: min(240px, 22vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+  .toggle.first + .toggle { margin: 0 8px 0 0; }
+  .toggle.blue { background: var(--blue); color: #fff; }
+  .toggle.blue:hover { background: var(--blue-hover); }
+  .toggle:hover { background: rgb(255 255 255 / 12%); }
+  .hands { position: absolute; }
+  .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); color: var(--ink-hi); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / 50%); }
+  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
+  iframe { position: absolute; border: 0; background: #fff; outline: calc(1px * var(--u)) solid var(--line-2); }
+  iframe.failed { visibility: hidden; }
+  /* Instead of a page that is not there, at the size of the interface. */
+  .fell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px; background: var(--panel); outline: 1px solid var(--line-2); text-align: center; transform: scale(var(--u)); transform-origin: 0 0; }
+  .fell i { font-size: 16px; color: #e2c08d; }
+  .fell h2 { max-width: 100%; margin-top: 8px; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
+  .fell p { margin: 4px 0 12px; color: var(--ink-3); }
+  iframe.on { outline: calc(1px * var(--u)) solid var(--blue); }
+  /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
+     Drawn at the size of the interface at every zoom. */
+  .tab { position: absolute; display: flex; align-items: center; justify-content: center; height: var(--high); margin-top: calc(-1 * var(--high)); color: var(--ink-3); font-size: 12px; line-height: 1.2; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab.on, .tab:hover { color: var(--ink-hi); }
+  .name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; }
+  .tab .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  em { font-style: normal; color: #e2c08d; white-space: nowrap; }
+  /* Over the name, which needs the room more. */
+  .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding-left: 6px; background: var(--canvas, var(--bg)); opacity: 0; }
+  .acts.none { display: none; } /* they would hide the whole name */
+  .tab:hover .acts, .tab:focus-within .acts { opacity: 1; }
+  footer { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; }
+  footer span { display: inline-flex; align-items: center; gap: 4px; }
+  footer i { font-size: 14px !important; }
+  @media (prefers-reduced-motion: reduce) { .world.gliding { transition: none; } }
+</style>

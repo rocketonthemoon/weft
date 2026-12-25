@@ -1,0 +1,83 @@
+<script lang="ts">
+  // A small button that says what is chosen, and its menu. The menu is as wide as the row it is in, so a long name fits.
+  import { tick } from "svelte";
+  import type { Snippet } from "svelte";
+
+  interface Item { value: string; name: string; about?: string }
+  export interface Group { name?: string; value: string; items: Item[]; take: (value: string) => void }
+  let { label, title = "", menu, groups, end = false, warn = false, disabled = false, open = $bindable(false), onclosed, children, last }: {
+    label: string; title?: string; menu: string; groups: Group[]; end?: boolean; warn?: boolean; disabled?: boolean; open?: boolean;
+    onclosed: () => void; children: Snippet; last?: { name: string; take: () => void };
+  } = $props();
+
+  let root: HTMLElement;
+  let list: HTMLElement | undefined = $state();
+  let q = $state("");
+  const many = $derived(groups.reduce((n, g) => n + g.items.length, 0) > 10);
+  const shown = $derived(groups.map((g) => ({ ...g, items: g.items.filter((i) => `${i.name} ${i.about ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())) })).filter((g) => g.items.length));
+
+  // Only when it opens: news of the agent must not take the keys back to the first place while the person chooses.
+  const isOpen = $derived(open);
+  $effect(() => {
+    if (!isOpen) return void (q = "");
+    tick().then(() => {
+      const on = list?.querySelector<HTMLElement>("[aria-checked=true]");
+      on?.scrollIntoView({ block: "nearest" });
+      (list?.querySelector("input") ?? on ?? list?.querySelector("button"))?.focus({ preventScroll: true });
+    });
+  });
+  function take(what: () => void) {
+    open = false;
+    what();
+    onclosed();
+  }
+  function steer(e: KeyboardEvent) {
+    const all = [...list!.querySelectorAll<HTMLElement>("button")];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "ArrowDown") all[(at + 1) % all.length]?.focus();
+    else if (e.key === "ArrowUp") all[(at <= 0 ? all.length : at) - 1]?.focus();
+    else if (e.key === "Enter" && at < 0) all[0]?.click();
+    else if (e.key === "Escape") { open = false; root.querySelector("button")!.focus(); }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+</script>
+
+<svelte:window onpointerdown={(e) => { if (open && !root.contains(e.target as Node)) open = false; }} />
+
+<div class="pick" class:end bind:this={root}>
+  <button class="option" class:warn aria-haspopup="menu" aria-expanded={open} aria-label={label} {title} {disabled} onclick={() => (open = !open)}>{@render children()}</button>
+  {#if open}
+    <div class="ways" role="menu" tabindex="-1" aria-label={menu} bind:this={list} onkeydown={steer}>
+      {#if many}<input type="text" aria-label="Find" placeholder="Find" bind:value={q} />{/if}
+      {#each shown as g (g.name ?? "")}
+        {#if g.name}<p>{g.name}</p>{/if}
+        {#each g.items as i (i.value)}<button role="menuitemradio" aria-checked={i.value === g.value} onclick={() => take(() => g.take(i.value))}><i aria-hidden="true" class="codicon codicon-check"></i><span>{i.name}{#if i.about}<small>{i.about}</small>{/if}</span></button>{/each}
+      {:else}<p>Nothing found</p>{/each}
+      {#if last}<button role="menuitem" class="last" onclick={() => take(last.take)}><span>{last.name}</span></button>{/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .pick { display: flex; flex: 0 1 auto; min-width: 0; }
+  .option { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 6px; border-radius: 4px; color: var(--ink-3); white-space: nowrap; }
+  .option:hover:enabled, .option[aria-expanded="true"] { background: rgb(90 93 94 / 31%); color: var(--ink); }
+  .option:disabled { cursor: default; opacity: 0.6; }
+  .option.warn { color: #e2c08d; }
+  .option :global(span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .option :global(i) { flex: none; font-size: 14px; }
+  .ways { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 6; width: 310px; max-width: 100%; max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .end { flex: none; max-width: 65%; }
+  .end .ways { left: auto; right: 0; }
+  .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 4px 8px 4px 6px; border-radius: 3px; text-align: left; white-space: normal; }
+  .ways button:hover, .ways button:focus-visible { background: var(--hover); }
+  .ways span { min-width: 0; overflow-wrap: anywhere; }
+  .ways i { flex: none; width: 16px; font-size: 14px; line-height: 18px; }
+  .ways button[aria-checked="false"] i { visibility: hidden; }
+  .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+  .ways p { margin: 0; padding: 6px 8px 2px; font-size: 12px; color: var(--ink-3); }
+  .ways .last { margin-top: 4px; padding-left: 28px; border-top: 1px solid var(--line-2); border-radius: 0; }
+  .ways input { position: sticky; top: 0; z-index: 1; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--field); color: var(--ink); font: inherit; }
+</style>

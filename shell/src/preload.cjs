@@ -1,0 +1,872 @@
+// Runs before the page in every frame of weft's window, in a world of its own that pages can't see.
+//
+// In weft's page it offers `weftShell`. In the app's pages it is weft's helper: it tells the shell which address
+// a frame shows. The shell checks who sent each message; nothing here is trusted.
+const { contextBridge, ipcRenderer } = require("electron");
+
+const own = process.argv.find((a) => a.startsWith("--weft-origin="))?.slice("--weft-origin=".length);
+
+// The browser forgets the sizes of scripts after the first 250. weft compares them before it trusts a script's map (made.mjs).
+if (window !== window.top) performance.setResourceTimingBufferSize(5000);
+
+if (window === window.top) {
+  if (location.origin === own) {
+    contextBridge.exposeInMainWorld("weftShell", {
+      onPage(fn) {
+        ipcRenderer.on("page", (_, m) => fn(m));
+      },
+      onMark(fn) {
+        ipcRenderer.on("mark", () => fn());
+      },
+      onSearch(fn) {
+        ipcRenderer.on("search", () => fn());
+      },
+      onMenu(fn) {
+        ipcRenderer.on("menu", (_, what) => fn(what));
+      },
+      onComment(fn) {
+        ipcRenderer.on("comment", () => fn());
+      },
+      onCalled(fn) {
+        ipcRenderer.on("called", (_, thread) => fn(thread));
+      },
+      notify: (m) => ipcRenderer.invoke("notify", m),
+      onExport(fn) {
+        ipcRenderer.on("export", () => fn());
+      },
+      endPages: () => ipcRenderer.invoke("end-pages"),
+      keepDraft: (folder, text) => ipcRenderer.invoke("keep-draft", folder, text),
+      keepDraftNow: (folder, text) => ipcRenderer.sendSync("keep-draft-now", folder, text),
+      readDraft: (folder) => ipcRenderer.invoke("read-draft", folder),
+      chooseFolder: () => ipcRenderer.invoke("choose-folder"),
+      newer: () => ipcRenderer.invoke("newer"),
+      getNewer: () => ipcRenderer.invoke("get-newer"),
+      openPage: (address) => ipcRenderer.invoke("open-page", address),
+      front: () => ipcRenderer.invoke("front"),
+      openWeb: (address) => ipcRenderer.invoke("open-web", address),
+      capture: (rect) => ipcRenderer.invoke("capture", rect),
+      export: (job) => ipcRenderer.invoke("export", job),
+      draw: (html, name) => ipcRenderer.invoke("draw", html, name),
+      stopExport: () => ipcRenderer.invoke("stop-export"),
+      showExport: () => ipcRenderer.invoke("show-export"),
+      describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
+      ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
+      hands: (what, name, m) => ipcRenderer.invoke("hands", what, name, m),
+      trace: (name, places, words) => ipcRenderer.invoke("trace", name, places, words),
+      platform: process.platform,
+      version: process.argv.find((a) => a.startsWith("--weft-version="))?.slice("--weft-version=".length) ?? "",
+    });
+  }
+  document.addEventListener("fullscreenchange", () => ipcRenderer.send("full", document.fullscreenElement !== null));
+  // Where the person writes. If a page takes the focus from there, the shell brings it back.
+  const writes = (el) => ipcRenderer.send("writing", Boolean(el?.editContext || el?.isContentEditable || el?.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=range])")));
+  addEventListener("focusin", (e) => { if (e.target?.tagName !== "IFRAME") writes(e.target); }, { capture: true, passive: true });
+  addEventListener("pointerdown", () => setTimeout(() => { if (document.activeElement === document.body) writes(null); }), { capture: true, passive: true });
+} else if (window.parent !== window.top) {
+  addEventListener("pointerdown", (e) => { if (e.isTrusted) ipcRenderer.send("frame", { kind: "inner" }); }, { capture: true, passive: true });
+} else {
+  const say = (kind, m) => ipcRenderer.send("frame", { kind, ...m });
+  const ready = () => say("ready", { title: document.title.slice(0, 300) });
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });
+  else ready();
+  const tools = { ...editor(say), ...reader() };
+  ipcRenderer.on("ask", (_, { n, what, args }) => {
+    let value = null;
+    try {
+      if (Object.hasOwn(tools, what)) value = tools[what](...args);
+    } catch {
+      // the element is gone, or the page keeps something from us
+    }
+    say("answer", { n, value });
+  });
+  // The pages that this one links to, also when the app writes its links later or changes them.
+  let told = "";
+  const links = () => {
+    const found = new Set();
+    const read = new Set(); // to take an address apart costs much, and long lists have the same links over and over
+    for (const a of document.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href");
+      if (read.has(href) || a.hasAttribute("download")) continue;
+      read.add(href);
+      if (a.origin === location.origin) found.add(a.origin + a.pathname + a.search);
+      if (found.size >= 200) break;
+    }
+    const now = [...found].join("\n");
+    if (now && now !== told) say("links", { links: [...found] });
+    told = now;
+  };
+  // The browser writes down every single change for whoever watches, and the page pays for that. So after a change weft
+  // looks away until it has told it: what changes meanwhile is in what it finds then.
+  const changes = new MutationObserver(() => {
+    changes.disconnect();
+    setTimeout(() => { links(); say("changed"); look(); }, 500);
+  });
+  const look = () => changes.observe(document, { childList: true, subtree: true });
+  addEventListener("DOMContentLoaded", () => { links(); look(); }, { once: true });
+  // Real clicks and keys only: a script can't pretend to be the person.
+  for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press", type === "keydown" ? { key: true } : { x: e.clientX, y: e.clientY }); }, { capture: true, passive: true });
+  // While Alt is held the person marks an area; weft's page can't see the key when this frame has the focus.
+  let alt = false;
+  const hold = (on) => { if (on !== alt) say("alt", { on: (alt = on) }); };
+  addEventListener("keydown", (e) => { if (e.isTrusted) hold(e.key === "Alt" && !e.ctrlKey && !e.metaKey); }, { capture: true, passive: true });
+  addEventListener("keyup", (e) => { if (e.isTrusted && e.key === "Alt") hold(false); }, { capture: true, passive: true });
+  // The page scrolls first. What it can't use moves the canvas; with Ctrl or Command it zooms.
+  const wheel = (e) => {
+    if (!e.isTrusted || e.defaultPrevented) return;
+    const zoom = e.ctrlKey || e.metaKey;
+    if (!zoom && canScroll(e)) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : 1;
+    say("wheel", { dx: e.deltaX * unit, dy: e.deltaY * unit, x: e.clientX, y: e.clientY, zoom });
+  };
+  // The browser only hands on the wheel where it knows that somebody listens, and now and then it misses a listener that
+  // was there before the page: then nothing arrives until the listeners change. So this one is added again.
+  const listen = () => {
+    removeEventListener("wheel", wheel);
+    addEventListener("wheel", wheel, { passive: false });
+  };
+  listen();
+  addEventListener("load", listen);
+  addEventListener("mouseover", (e) => { if (e.isTrusted && !e.relatedTarget) listen(); }, { capture: true, passive: true });
+}
+
+let last = 0; // a scroll that reached the end of the page stays there until it stops
+function canScroll(e) {
+  const now = e.timeStamp;
+  const root = document.scrollingElement;
+  for (let el = e.target instanceof Element ? e.target : root; el; el = el.parentElement) {
+    const s = getComputedStyle(el);
+    const open = (v) => v === "auto" || v === "scroll" || (el === root && v !== "hidden" && v !== "clip");
+    const y = e.deltaY && open(s.overflowY) && (e.deltaY < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+    const x = e.deltaX && open(s.overflowX) && (e.deltaX < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    if (x || y) {
+      last = now;
+      return true;
+    }
+  }
+  if (now - last < 250) {
+    last = now;
+    return true;
+  }
+  return false;
+}
+
+/** Reading a page and finding its elements for an agent. Each load of a page gives its elements new names. */
+function reader() {
+  const letters = Array.from({ length: 2 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+  const byName = new Map();
+  const names = new WeakMap();
+  let next = 1;
+  const nameOf = (el) => {
+    if (!names.has(el)) {
+      names.set(el, letters + next);
+      byName.set(letters + next++, new WeakRef(el));
+    }
+    return names.get(el);
+  };
+  const lost = (n) => ({ no: String(n).startsWith(letters) ? "That element is not on the page any more. Read the page again." : "There is no such element. The page may have loaded again; read it again." });
+  const get = (n) => {
+    const el = byName.get(n)?.deref();
+    return el?.isConnected ? el : null;
+  };
+  let changed = performance.now();
+  let focus = null;
+  addEventListener("focusin", (e) => { focus = e.composedPath()[0]; }, { capture: true, passive: true });
+  // A clock or a song changes its page all the time. Then a change says nothing about what an agent did.
+  const seconds = new Set();
+  const now = () => {
+    changed = performance.now();
+    seconds.add(Math.floor(changed / 1000));
+    if (seconds.size > 20) seconds.delete(seconds.values().next().value);
+  };
+  const restless = () => { const s = Math.floor(performance.now() / 1000); return [2, 3, 4, 5].filter((n) => seconds.has(s - n)).length >= 3; };
+  // Some tools put a new style sheet beside the page, where no element tells of it.
+  let sheets = [];
+  const styles = () => {
+    const list = [...document.styleSheets, ...document.adoptedStyleSheets].filter((x) => !x.disabled);
+    if (list.length !== sheets.length || list.some((x, i) => x !== sheets[i])) now();
+    sheets = list;
+  };
+  setInterval(styles, 500);
+  // To be told of every change is work for the page. So nobody looks while it loads, and for a moment after a change. All that
+  // time counts as a change, so an agent never goes on too early.
+  let away = true;
+  const watch = new MutationObserver(() => {
+    now();
+    away = true;
+    watch.disconnect();
+    setTimeout(look, 50);
+  });
+  const look = () => {
+    now();
+    away = false;
+    watch.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", look, { once: true });
+  else look();
+
+  const line = (t, n = 300) => {
+    const s = String(t ?? "").replace(/\s+/g, " ").trim();
+    return s.length > n ? `${s.slice(0, n)}…` : s;
+  };
+  const secret = (el) => el.localName === "input" && (el.type === "password" || /password|one-time-code|cc-/.test(el.autocomplete) || /passw|secret|token|cvc|cvv/i.test(`${el.name} ${el.id}`));
+  const roles = { a: "link", button: "button", select: "choice", textarea: "field", img: "image", summary: "button", option: "option", dialog: "dialog", nav: "navigation", table: "table", form: "form", iframe: "page inside" };
+  const inputs = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", range: "slider", file: "file field" };
+  const role = (el) => {
+    const r = el.getAttribute("role");
+    if (r && !/^(presentation|none|group|generic|region)$/.test(r)) return r;
+    if (el.localName === "input") return inputs[el.type] ?? `${el.type === "text" ? "" : `${el.type} `}field`;
+    if (el.localName === "a" && !el.href) return "";
+    if (/^h[1-6]$/.test(el.localName)) return `heading ${el.localName[1]}`;
+    if (el.isContentEditable && !el.parentElement?.isContentEditable) return "field";
+    return roles[el.localName] ?? (el.localName !== "body" && (el.tabIndex >= 0 || el.hasAttribute("onclick")) ? "element" : "");
+  };
+  // The words of a label, without those of the field in it.
+  const labelText = (l) => [...l.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeType === 1 && !/^(input|select|textarea|button)$/.test(n.localName) ? labelText(n) : "")).join("");
+  const title = (el) => {
+    const by = el.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => el.getRootNode().getElementById?.(id)?.textContent).filter(Boolean).join(" ");
+    const labels = [...(el.labels ?? [])].map(labelText).join(" ").trim();
+    const button = el.localName === "input" && /^(submit|button|reset)$/.test(el.type) ? el.value || el.type : "";
+    const text = /^(input|select|textarea|iframe|img)$/.test(el.localName) ? "" : el.innerText || el.textContent;
+    return line(by || el.getAttribute("aria-label") || labels || button || el.alt || line(text) || el.placeholder || el.title || el.querySelector?.("img[alt]:not([alt=''])")?.alt || el.querySelector?.("svg title")?.textContent || el.name || "", 160);
+  };
+  const say = (el) => `${role(el) || el.localName} “${line(title(el), 60)}”`;
+  const off = (el) => el.matches(":disabled") || el.getAttribute("aria-disabled") === "true";
+  const state = (el) => {
+    const out = [];
+    if (/^(input|textarea|select)$/.test(el.localName) && !/^(submit|button|reset|image|checkbox|radio|file)$/.test(el.type)) {
+      const v = el.localName === "select" ? [...el.selectedOptions].map((o) => line(o.label, 80)).join(", ") : el.value;
+      out.push(secret(el) ? (v ? "filled, not shown" : "empty") : v ? `= “${line(v, 200)}”` : "empty");
+    } else if (el.isContentEditable && role(el) === "field") out.push(`= “${line(el.innerText, 200)}”`);
+    if (el.checked || el.getAttribute("aria-checked") === "true") out.push("on");
+    if (el.getAttribute("aria-selected") === "true" || el.getAttribute("aria-current") || el.getAttribute("aria-pressed") === "true") out.push("current");
+    const open = el.getAttribute("aria-expanded");
+    if (open) out.push(open === "true" ? "open" : "closed");
+    if (off(el)) out.push("can't be used now");
+    if (el.required) out.push("needed");
+    if (el.willValidate && el.value && !el.validity.valid) out.push(`not valid: ${line(el.validationMessage, 100)}`);
+    if (el.localName === "a" && el.href) out.push(`to ${el.origin === location.origin ? el.pathname + el.search.slice(0, 100) : line(el.href.split(/[?#]/)[0], 100)}`);
+    if (el.localName === "select") out.push(`options: ${[...el.options].slice(0, 30).map((o) => line(o.label, 40)).join(" | ")}${el.options.length > 30 ? ` and ${el.options.length - 30} more` : ""}`);
+    return out.length ? ` ${out.join(", ")}` : "";
+  };
+  const seen = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const inside = (el) => (el.localName === "slot" && el.assignedNodes().length ? el.assignedNodes() : (el.shadowRoot ?? el).childNodes);
+  const whole = /^(a|button|summary|h[1-6]|option|img)$/;
+
+  // The element at a point, also inside of components that hide their parts.
+  const at = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    while (el?.shadowRoot) {
+      const deep = el.shadowRoot.elementFromPoint(x, y);
+      if (!deep || deep === el) break;
+      el = deep;
+    }
+    return el;
+  };
+  const holds = (outer, el) => {
+    for (let e = el; e; e = e.parentNode ?? e.host) if (e === outer) return true;
+    return false;
+  };
+  const scroller = () => {
+    const root = document.scrollingElement ?? document.documentElement;
+    if (root.scrollHeight > innerHeight + 1) return root;
+    let best = root, size = 0;
+    for (const el of document.querySelectorAll("*")) {
+      if (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+      const area = el.clientWidth * el.clientHeight;
+      if (area > size) [best, size] = [el, area];
+    }
+    return best;
+  };
+  const set = (el, value) => {
+    el.value = value;
+    for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+  };
+
+  // The page, or what is inside of an element, as lines of text.
+  const outline = (root) => {
+    const lines = [];
+    let text = "";
+    const flush = (deep) => {
+      const t = line(text, 2000);
+      if (t) lines.push("  ".repeat(deep) + t);
+      text = "";
+    };
+    const walk = (node, deep) => {
+      if (lines.length > 20000) return;
+      if (node.nodeType === 3) return void (text += node.data);
+      if (node.nodeType !== 1 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(node.localName)) return;
+      if (getComputedStyle(node).display !== "contents" && !seen(node)) return;
+      const r = role(node);
+      if (!r && node.localName === "label" && node.control) { // the field says these words itself
+        for (const c of node.querySelectorAll("a, button, input, select, textarea")) walk(c, deep);
+        return;
+      }
+      if (!r) {
+        const flows = getComputedStyle(node).display.startsWith("inline");
+        if (!flows) flush(deep);
+        if (node.localName !== "svg") for (const c of inside(node)) walk(c, deep);
+        if (!flows) flush(deep);
+        return;
+      }
+      flush(deep);
+      const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
+      const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" ? title(node) : line(node.getAttribute("aria-label"), 160);
+      lines.push(`${"  ".repeat(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
+      if (!parts && !/^(input|select|textarea|iframe)$/.test(node.localName) && r !== "field") {
+        // What it says is there already, unless there is more in it than its name can hold.
+        if (r === "element" && !node.querySelector?.("a, button, input, select, textarea, [tabindex], [role], h1, h2, h3, img") && line(node.innerText).length <= 160) return;
+        for (const c of inside(node)) walk(c, deep + 1);
+        flush(deep + 1);
+      }
+    };
+    walk(root, 0);
+    flush(0);
+    return lines;
+  };
+  let before = null;
+
+  return {
+    // A part of the page at a time. most: how many letters.
+    read(within, from, most) {
+      const root = within ? get(within) : document.body;
+      if (!root) return within ? lost(within) : { no: "The page is empty." };
+      const lines = outline(root);
+      let size = 0;
+      let to = Math.max(0, (from || 1) - 1);
+      const start = to;
+      while (to < lines.length && (to === start || size + lines[to].length < (most || 16000))) size += lines[to++].length + 1;
+      return { says: lines.slice(start, to).join("\n"), next: to < lines.length ? to + 1 : 0, all: lines.length, title: line(document.title), scrolled: scrollY > 0 };
+    },
+    // Remembers how the page is, so that what an action changed can be told without reading all of it again.
+    before() {
+      before = document.body ? outline(document.body) : [];
+      return { is: true };
+    },
+    // Gives null if this is another page than before.
+    after() {
+      if (!before || !document.body) return null;
+      const now = outline(document.body);
+      const count = (list) => list.reduce((m, l) => m.set(l.trim(), (m.get(l.trim()) ?? 0) + 1), new Map());
+      const only = (list, other) => list.filter((l) => {
+        const n = other.get(l.trim()) ?? 0;
+        if (n) other.set(l.trim(), n - 1);
+        return !n;
+      });
+      const r = { fresh: only(now, count(before)).map((l) => l.trim()), gone: only(before, count(now)).map((l) => l.trim()) };
+      before = null;
+      return r;
+    },
+    name(n) {
+      const el = get(n);
+      return el ? { is: say(el) } : lost(n);
+    },
+    // Where to click for an element, once it can be seen.
+    point(n, kind) {
+      const el = get(n);
+      if (!el) return lost(n);
+      const what = say(el);
+      if (el.localName === "input" && el.type === "file" || el.control?.type === "file") return { no: `${what} opens a window to choose a file. Only the person can do that.` };
+      if (kind === "click" && el.localName === "select") return { no: `${what} is a list. Use "choose" with the text of an option.` };
+      if (!el.checkVisibility({ visibilityProperty: true })) return { no: `${what} is hidden now.` };
+      if (off(el)) return { no: `${what} can't be used now.` };
+      let r = el.getBoundingClientRect();
+      if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
+        el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        r = el.getBoundingClientRect();
+      }
+      let over = null;
+      for (const b of [...el.getClientRects()].slice(0, 5)) {
+        const [l, t, rr, bb] = [Math.max(b.left, 0), Math.max(b.top, 0), Math.min(b.right, innerWidth), Math.min(b.bottom, innerHeight)];
+        if (rr - l < 1 || bb - t < 1) continue;
+        for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8]]) {
+          const [x, y] = [l + (rr - l) * fx, t + (bb - t) * fy];
+          const hit = at(x, y);
+          if (hit && (holds(el, hit) || [...(el.labels ?? [])].some((label) => holds(label, hit)))) return { x, y, what };
+          over ??= hit;
+        }
+      }
+      return { no: over ? `${what} is covered by ${say(over)}, so a click would not reach it.` : `${what} has no place on the page that can be seen.` };
+    },
+    // Types into a field: as a paste would, so the app hears of it. Some fields only take a value as a whole.
+    write(n, add, text) {
+      const el = get(n);
+      if (!el) return lost(n);
+      const wrong = { no: `${say(el)} does not take “${line(text, 60)}”.` };
+      if (!/^(input|textarea)$/.test(el.localName) && !el.isContentEditable || el.readOnly || /^(checkbox|radio|submit|button|reset|image|file)$/.test(el.type)) return { no: `Nothing can be typed into ${say(el)}.` };
+      if (el.localName === "input" && /^(date|time|datetime-local|month|week|color|range)$/.test(el.type)) {
+        set(el, text);
+        return el.value === text ? {} : wrong;
+      }
+      el.focus({ preventScroll: true });
+      if (el.isContentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        if (add) range.collapse(false);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      } else {
+        el.select();
+        if (add) getSelection().collapseToEnd();
+      }
+      const was = el.value;
+      if (text ? document.execCommand("insertText", false, text) : add || !(el.value ?? el.textContent) || document.execCommand("delete")) return {};
+      if (el.isContentEditable || el.value !== was) return wrong;
+      set(el, add ? was + text : text);
+      return {};
+    },
+    // Before keys: the page goes on where its focus was.
+    aim() {
+      const now = document.activeElement;
+      if ((!now || now === document.body) && focus?.isConnected) focus.focus({ preventScroll: true });
+      else window.focus();
+      return {};
+    },
+    pick(n, option) {
+      const el = get(n);
+      if (!el) return lost(n);
+      if (el.localName !== "select") return { no: `${say(el)} is no list field. Click it, read the page and click the option.` };
+      if (off(el)) return { no: `${say(el)} can't be used now.` };
+      const want = line(option).toLowerCase();
+      const all = [...el.options];
+      const o = all.find((x) => line(x.label).toLowerCase() === want) ?? all.find((x) => x.value === option);
+      if (!o || o.disabled) return { no: `${say(el)} has no option “${line(option, 60)}” that can be chosen. It has: ${all.slice(0, 40).map((x) => line(x.label, 40)).join(" | ")}` };
+      if (el.multiple) o.selected = true;
+      else el.selectedIndex = o.index;
+      set(el, el.value);
+      return { is: say(el) + state(el) };
+    },
+    scroll(n, to) {
+      if (n) {
+        const el = get(n);
+        if (!el) return lost(n);
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+        return {};
+      }
+      const s = scroller();
+      const page = (s === document.scrollingElement ? innerHeight : s.clientHeight) * 0.85;
+      const top = { up: s.scrollTop - page, down: s.scrollTop + page, top: 0, bottom: s.scrollHeight }[to] ?? 0;
+      const was = s.scrollTop;
+      s.scrollTo({ top, behavior: "instant" });
+      return Math.abs(s.scrollTop - was) < 1 ? { note: "It could not scroll any further." } : {};
+    },
+    calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: away ? 0 : performance.now() - changed, restless: restless(), title: line(document.title) }),
+    has: (text) => ({ is: (document.body?.innerText ?? "").replace(/\s+/g, " ").toLowerCase().includes(line(text, 1000).toLowerCase()) }),
+  };
+}
+
+/** Selecting and styling elements of the page. Elements have numbers; the page itself is not changed, except while a style is tried. */
+function editor(say) {
+  const byNumber = new Map();
+  const numbers = new WeakMap();
+  let next = 1 + Math.floor(Math.random() * 2 ** 40); // a number of an earlier load must not mean something now
+  const number = (el) => {
+    if (!numbers.has(el)) {
+      numbers.set(el, next);
+      byNumber.set(next++, new WeakRef(el));
+    }
+    return numbers.get(el);
+  };
+  const element = (n) => byNumber.get(n)?.deref();
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  const place = (el) => {
+    const way = [];
+    for (let e = el; e.parentElement; e = e.parentElement) way.unshift([...e.parentElement.children].indexOf(e));
+    return way;
+  };
+  // Words that are tried: text node -> what the page itself says there. Everything that looks for an element goes by that.
+  const said = new WeakMap();
+  const texts = (el) => [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+  const own = (el) => texts(el).map((n) => said.get(n) ?? n.data).join(" ").replace(/\s+/g, " ").trim();
+  // Text of its own, or in parts that flow with it, as in <h1><span>.
+  const words = (el) => !!own(el) || (!!el.textContent.trim() && [...el.children].every((c) => getComputedStyle(c).display.startsWith("inline") || getComputedStyle(c).display === "contents"));
+  const kinds = { a: "Link", button: "Button", img: "Image", picture: "Image", svg: "Icon", video: "Video", input: "Field", textarea: "Field", select: "Choice", label: "Label", form: "Form", ul: "List", ol: "List", li: "Item", table: "Table", tr: "Row", td: "Cell", th: "Cell", nav: "Navigation", header: "Header", footer: "Footer", main: "Main", section: "Section", article: "Article", aside: "Side", p: "Text", dialog: "Dialog", canvas: "Drawing", body: "Page" };
+  const label = (el) => kinds[el.localName] ?? (/^h[1-6]$/.test(el.localName) ? "Heading" : own(el) ? "Text" : "Box");
+
+  // What is under the pointer.
+  let over = 0;
+  const hover = (el) => {
+    const n = el && el !== document.documentElement && el !== document.body ? number(el) : 0;
+    if (n === over) return;
+    over = n;
+    say("hover", n ? { id: n, label: label(el), box: box(el) } : { id: 0 });
+  };
+  const outer = (el) => el?.closest?.("svg") ?? el;
+  addEventListener("pointermove", (e) => { if (e.isTrusted) hover(e.buttons ? null : outer(e.target)); }, { capture: true, passive: true });
+  document.addEventListener("pointerleave", () => hover(null), { passive: true });
+  addEventListener("scroll", () => hover(null), { capture: true, passive: true });
+
+  // Where the chosen elements are, for as long as some are chosen.
+  let chosen = [];
+  let told = "";
+  let running = false;
+  const follow = () => {
+    if (!chosen.length) return void (running = false);
+    const boxes = chosen.map((n) => {
+      const el = element(n);
+      return el?.isConnected ? { id: n, ...box(el), round: getComputedStyle(el).borderRadius } : null;
+    }).filter(Boolean);
+    const now = JSON.stringify(boxes);
+    if (now !== told) say("boxes", { boxes });
+    told = now;
+    requestAnimationFrame(follow);
+  };
+
+  let pinned = [];
+  let pinsTold = "";
+  let pinning = false;
+  const pinAt = new Map(); // id -> element, and when it was looked for
+  const find = ({ place: way, tag, text }) => {
+    let el = document.documentElement;
+    for (const i of way) el = el?.children[i];
+    if (el?.localName !== tag) el = null;
+    if (el && own(el).slice(0, 60) === text) return el;
+    return (text && [...document.getElementsByTagName(tag)].find((x) => own(x).slice(0, 60) === text)) || el;
+  };
+  const pin = () => {
+    if (!pinned.length) return void (pinning = false);
+    const now = performance.now();
+    const pins = pinned.map((p) => {
+      let was = pinAt.get(p.id);
+      if (!was || now - was.when > 1000 || (was.el && !was.el.isConnected)) pinAt.set(p.id, was = { el: find(p), when: now });
+      const r = was.el?.getBoundingClientRect();
+      // What is not shown now, such as a menu that is closed, has no place. Its pin stays where it was on the page.
+      return r?.width ? { id: p.id, x: r.x + p.fx * r.width, y: r.y + p.fy * r.height } : { id: p.id, x: p.x - scrollX, y: p.y - scrollY };
+    }).map((p) => ({ id: p.id, x: Math.round(p.x), y: Math.round(p.y) }));
+    const text = JSON.stringify(pins);
+    if (text !== pinsTold) say("pins", { pins });
+    pinsTold = text;
+    requestAnimationFrame(pin);
+  };
+
+  // Styles that are tried. The page's own inline style comes back afterwards.
+  const tried = new Map(); // number -> property -> what was there
+  const restore = (n, property) => {
+    const was = tried.get(n);
+    const el = element(n);
+    for (const [p, [value, priority]] of [...(was ?? [])]) {
+      if (property && p !== property) continue;
+      el?.style.setProperty(p, value, priority);
+      was.delete(p);
+    }
+    if (el && !el.getAttribute("style")) el.removeAttribute("style");
+  };
+
+  return {
+    choose(list) {
+      chosen = list.slice(0, 500);
+      told = "";
+      if (!running) {
+        running = true;
+        requestAnimationFrame(follow);
+      }
+      return true;
+    },
+    show(n) {
+      const el = element(n);
+      const r = el?.getBoundingClientRect();
+      if (r && (r.bottom < 0 || r.top > innerHeight)) el.scrollIntoView({ block: "center" });
+      return true;
+    },
+    // Everything that can be seen on the page, in order.
+    layers() {
+      const out = [];
+      const walk = (el, up, way) => {
+        let i = -1;
+        for (const c of el.children) {
+          i++;
+          if (out.length >= 500 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(c.localName)) continue;
+          const s = getComputedStyle(c);
+          if (s.display === "none") continue;
+          const n = number(c);
+          out.push({ id: n, up, label: label(c), text: own(c).slice(0, 60), place: [...way, i] });
+          if (c.localName !== "svg") walk(c, n, [...way, i]);
+        }
+      };
+      if (document.body) walk(document.body, 0, place(document.body));
+      return out;
+    },
+    // The element that is now at a place where another was before the page loaded again.
+    at(way) {
+      let el = document.documentElement;
+      for (const i of way) el = el?.children[i];
+      return el ? number(el) : 0;
+    },
+    style(n, properties, alike) {
+      const el = element(n);
+      const s = getComputedStyle(el);
+      const out = { values: {}, rules: {}, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, layout: { display: s.display, text: words(el) }, tried: [...(tried.get(n)?.keys() ?? [])], picture: /^(img|video)$/.test(el.localName) ? el.currentSrc || el.src || "" : "" };
+      const parts = texts(el);
+      out.words = { parts: parts.length, now: parts.map((t) => t.data.trim()).join(" "), was: own(el) };
+      const same = new Set(alike.map(element));
+      for (const p of properties) {
+        out.values[p] = /colou?r$/.test(p) ? hex(value(s, p)) : value(s, p);
+        const rule = tried.get(n)?.has(p) ? null : decides(el, p);
+        out.rules[p] = rule && { inline: rule.inline, selector: rule.selector, media: rule.media, declared: rule.declared, others: rule.inline ? 0 : [...document.querySelectorAll(rule.selector)].filter((x) => !same.has(x)).length };
+      }
+      return out;
+    },
+    // On another page: how many elements a rule styles that are not of the same kind as the chosen one.
+    count(selector, tag, className) {
+      return [...document.querySelectorAll(selector)].filter((x) => x.localName !== tag || x.className !== className).length;
+    },
+    kind(n) {
+      const el = element(n);
+      return { tag: el.localName, className: String(el.className), label: label(el), text: own(el).slice(0, 60), place: place(el) };
+    },
+    try(list, property, v) {
+      for (const n of list) {
+        const el = element(n);
+        if (!el?.style) continue;
+        if (v === null) {
+          restore(n, property);
+          continue;
+        }
+        if (!tried.has(n)) tried.set(n, new Map());
+        if (!tried.get(n).has(property)) tried.get(n).set(property, [el.style.getPropertyValue(property), el.style.getPropertyPriority(property)]);
+        el.style.setProperty(property, v, "important");
+      }
+      return true;
+    },
+    // Shows other words, or with null the page's own again. Only the text itself changes, so frameworks go on with it.
+    say(list, text) {
+      for (const n of list) {
+        const el = element(n);
+        const parts = el ? texts(el) : [];
+        if (parts.length !== 1) continue;
+        const was = said.get(parts[0]);
+        if (text === null) {
+          if (was !== undefined) parts[0].data = was;
+          said.delete(parts[0]);
+          continue;
+        }
+        if (!text.trim()) continue;
+        if (was === undefined) said.set(parts[0], parts[0].data);
+        const [, before, after] = parts[0].data.match(/^(\s*)[^]*?(\s*)$/);
+        parts[0].data = before + text + after;
+      }
+      return true;
+    },
+    // The words that were shown are in the code now.
+    said(list) {
+      for (const n of list) for (const t of element(n) ? texts(element(n)) : []) said.delete(t);
+      return true;
+    },
+    // What else a rule styles.
+    touched(selector, alike) {
+      const same = new Set(alike.map(element));
+      return [...document.querySelectorAll(selector)].filter((x) => !same.has(x)).slice(0, 200).map(number);
+    },
+    // Takes a tried style away, if the page now looks the same without it. "gone": the element is.
+    settle(list, property) {
+      const el = element(list[0]);
+      if (!el?.isConnected) return "gone";
+      const v = el.style.getPropertyValue(property);
+      // With a transition the old value is there for a moment, and in a window that is covered for as long as it is.
+      const still = [el.style.getPropertyValue("transition"), el.style.getPropertyPriority("transition")];
+      el.style.setProperty("transition", "none", "important");
+      const want = value(getComputedStyle(el), property);
+      this.try(list, property, null);
+      const same = value(getComputedStyle(el), property) === want;
+      if (!same) this.try(list, property, v);
+      getComputedStyle(el).opacity;
+      el.style.setProperty("transition", ...still);
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+      return same;
+    },
+    under(x, y) {
+      const el = outer(document.elementFromPoint(x, y));
+      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), box: box(el) } : null;
+    },
+    // What is at a point, said so that it can be found again after the page changed.
+    spot(x, y) {
+      const el = outer(document.elementFromPoint(x, y)) ?? document.body;
+      const r = el.getBoundingClientRect();
+      return { place: place(el), tag: el.localName, label: label(el), text: own(el).slice(0, 60), fx: r.width ? (x - r.x) / r.width : 0, fy: r.height ? (y - r.y) / r.height : 0, x: x + scrollX, y: y + scrollY };
+    },
+    // The element that a pin is on now.
+    spotted(id) {
+      const p = pinned.find((x) => x.id === id);
+      const el = p && document.readyState !== "loading" && (find(p) ?? document.body);
+      return el ? number(el) : 0;
+    },
+    box: (n) => box(element(n)),
+    // Says where these spots are, for as long as there are some.
+    pins(list) {
+      pinned = list.slice(0, 200);
+      pinsTold = "";
+      if (!pinning && pinned.length) {
+        pinning = true;
+        requestAnimationFrame(pin);
+      }
+      return true;
+    },
+    // Text that can be seen on the page.
+    find(text, { case: exact, word }) {
+      const re = new RegExp(`${word ? "(?<![\\p{L}\\p{N}_])" : ""}${text.slice(0, 500).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${word ? "(?![\\p{L}\\p{N}_])" : ""}`, exact ? "gu" : "giu");
+      const out = { count: 0, hits: [] };
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && out.count < 1000; n = walk.nextNode()) {
+        const el = n.parentElement;
+        const all = n.data.replace(/\s+/g, " ");
+        const found = [...all.matchAll(re)];
+        if (!found.length || /^(script|style|template|noscript|title)$/.test(el.localName) || !el.checkVisibility({ visibilityProperty: true })) continue;
+        out.count += found.length;
+        for (const m of found) if (out.hits.length < 50) out.hits.push({ id: number(el), before: all.slice(Math.max(0, m.index - 30), m.index).trimStart(), text: m[0], after: all.slice(m.index + m[0].length, m.index + m[0].length + 100) });
+      }
+      return out;
+    },
+    // Where the page shows a picture of this name. Tools add letters to the name: hvar-Bq2x9TkL.jpg.
+    pictures(name) {
+      const dot = name.lastIndexOf(".");
+      const plain = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+      const re = new RegExp(`(^|[/"(])${plain(name.slice(0, dot))}([.-][\\w-]{6,})?${plain(name.slice(dot))}($|[?#&")])`);
+      const is = (u) => { try { return re.test(decodeURIComponent(u)); } catch { return re.test(u); } };
+      const out = [];
+      for (const el of document.querySelectorAll("*")) {
+        if (out.length >= 20) break;
+        if (is(el.currentSrc || el.getAttribute("src") || el.getAttribute("href") || "") && /^(img|image|video|source)$/.test(el.localName) || is(getComputedStyle(el).backgroundImage)) out.push(number(el));
+      }
+      return out;
+    },
+    // The colours that the project gives a name.
+    colours() {
+      const root = getComputedStyle(document.documentElement);
+      const found = new Map();
+      const read = (list) => {
+        for (const r of list) {
+          if (r.style && /^(:root|html|body|:host|\s|,)+$/.test(r.selectorText ?? "-")) {
+            for (const p of r.style) if (p.startsWith("--") && !p.startsWith("--tw-")) {
+              const v = root.getPropertyValue(p).trim();
+              if (v && CSS.supports("color", v)) found.set(p, hex(v));
+            }
+          }
+          if (r.cssRules && !(r instanceof CSSMediaRule)) read(r.cssRules);
+        }
+      };
+      for (const s of sheets()) read(s);
+      return [...found].slice(0, 80).map(([name, v]) => ({ name, value: v }));
+    },
+  };
+
+  function value(s, p) {
+    const sides = (a, b = "") => ["top", "right", "bottom", "left"].map((x) => `${a}-${x}${b}`);
+    const parts = {
+      "border-radius": ["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
+      "border-width": sides("border", "-width"), "border-color": sides("border", "-color"), "border-style": sides("border", "-style"), padding: sides("padding"), "padding-inline": ["padding-left", "padding-right"], "padding-block": ["padding-top", "padding-bottom"], gap: ["row-gap", "column-gap"],
+    }[p] ?? [p];
+    const all = parts.map((x) => s.getPropertyValue(x));
+    return all.every((v) => v === all[0]) ? all[0] : "mixed";
+  }
+
+  function sheets() {
+    const out = [];
+    for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+      try {
+        if (!s.disabled && (!s.media.mediaText || matchMedia(s.media.mediaText).matches)) out.push(s.cssRules);
+      } catch {
+        // a sheet of another site
+      }
+    }
+    return out;
+  }
+
+  /** The rule that decides a property of an element now. */
+  function decides(el, property) {
+    const spelled = { "border-radius": ["border-top-left-radius"], "border-width": ["border-top-width", "border"], "border-color": ["border-top-color", "border"], "border-style": ["border-top-style", "border"], padding: ["padding-top", "padding-left"], "padding-inline": ["padding-left", "padding-right", "padding-inline-start", "padding"], "padding-block": ["padding-top", "padding-bottom", "padding-block-start", "padding"], gap: ["row-gap", "column-gap", "grid-gap"], "background-color": ["background"], "font-size": ["font"], "font-weight": ["font"] }[property] ?? [];
+    const of = (style) => {
+      for (const p of [property, ...spelled]) {
+        const v = style.getPropertyValue(p);
+        if (v) return [v, style.getPropertyPriority(p) === "important" ? 1 : 0];
+      }
+      return null;
+    };
+    let best = null;
+    const layers = [];
+    const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; };
+    let order = 0;
+    const layer = (name) => { if (!layers.includes(name)) layers.push(name); return layers.indexOf(name); };
+    const read = (list, up, media, inLayer) => {
+      for (const r of list) {
+        if (r instanceof CSSStyleRule || (up && r.constructor.name === "CSSNestedDeclarations")) {
+          const selector = r instanceof CSSStyleRule ? nest(up, r.selectorText) : up;
+          let mine = -1;
+          for (const s of split(selector)) {
+            try {
+              if (el.matches(s)) mine = Math.max(mine, weight(s));
+            } catch {
+              // ::before and the like
+            }
+          }
+          const got = mine >= 0 && of(r.style);
+          if (got) {
+            // Layers count from the first to the last, and everything outside of them wins. With !important it is the other way round.
+            const l = inLayer === null ? 1e6 : layer(inLayer);
+            const rank = [got[1], got[1] ? -l : l, mine, order++];
+            if (!best || better(rank, best.rank)) best = { rank, inline: false, selector, media, declared: got[0] };
+          }
+          if (r.cssRules?.length) read(r.cssRules, selector, media, inLayer);
+        } else if (r instanceof CSSLayerStatementRule) r.nameList.forEach((n) => layer(inLayer ? `${inLayer}.${n}` : n));
+        else if (r instanceof CSSLayerBlockRule) {
+          const n = inLayer ? `${inLayer}.${r.name}` : r.name || `(${order++})`;
+          layer(n);
+          read(r.cssRules, up, media, n);
+        } else if (r instanceof CSSMediaRule) {
+          if (matchMedia(r.conditionText).matches) read(r.cssRules, up, [...media, r.conditionText], inLayer);
+        } else if (r instanceof CSSSupportsRule) read(r.cssRules, up, [...media, r.conditionText], inLayer);
+        else if (r instanceof CSSContainerRule) read(r.cssRules, up, [...media, r.conditionText], inLayer);
+        else if (r instanceof CSSImportRule && r.styleSheet) {
+          try {
+            read(r.styleSheet.cssRules, up, media, r.layerName || inLayer);
+          } catch {
+            // a sheet of another site
+          }
+        }
+      }
+    };
+    for (const s of sheets()) read(s, "", [], null);
+    const inline = el.style && of(el.style);
+    if (inline && (inline[1] || !best?.rank[0])) return { inline: true, selector: "", media: [], declared: inline[0] };
+    return best;
+  }
+
+  function split(selector) {
+    const out = [""];
+    let deep = 0;
+    for (const c of selector) {
+      if (c === "(" || c === "[") deep++;
+      else if (c === ")" || c === "]") deep--;
+      if (c === "," && !deep) out.push("");
+      else out[out.length - 1] += c;
+    }
+    return out.map((s) => s.trim());
+  }
+
+  function nest(up, own) {
+    if (!up) return own;
+    return split(up).flatMap((u) => split(own).map((o) => (o.includes("&") ? o.replaceAll("&", u) : `${u} ${o}`))).join(", ");
+  }
+
+  function weight(selector) {
+    let ids = 0, classes = 0, tags = 0;
+    const s = selector.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, "").replace(/\\./g, "x").replace(/:(?:is|not|has)\(/g, "(").replace(/\[[^\]]*\]/g, () => { classes++; return ""; });
+    ids += (s.match(/#[\w-]+/g) ?? []).length;
+    classes += (s.match(/\.[\w-]+|(?<!:):(?!:)[\w-]+/g) ?? []).length;
+    tags += (s.match(/(?:^|[\s>+~(,])[a-zA-Z][\w-]*|::[\w-]+/g) ?? []).length;
+    return ids * 1e6 + classes * 1e3 + tags;
+  }
+
+  function hex(colour) {
+    hex.pen ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+    hex.pen.clearRect(0, 0, 1, 1);
+    hex.pen.fillStyle = "#000";
+    hex.pen.fillStyle = colour;
+    hex.pen.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = hex.pen.getImageData(0, 0, 1, 1).data;
+    if (!a) return "transparent";
+    return `#${[r, g, b, ...(a < 255 ? [a] : [])].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  }
+}

@@ -3,7 +3,7 @@
   "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "weft — self-hosted HTML/CSS design canvas with a live MCP server",
+  "description": "Design on your running app",
   "homepage": "https://weftdesign.vercel.app/",
   "repository": {
     "type": "git",
@@ -11,18 +11,12 @@
   },
   "type": "module",
   "scripts": {
-    "start": "go run ./cmd/weft",
-    "prestart": "npm run build",
+    "start": "npm run build && npm --prefix shell start",
     "build": "vite build --config ui/vite.config.ts",
-    "build:desktop": "node desktop/build.mjs",
-    "dev:ui": "vite --config ui/vite.config.ts",
-    "lint": "node test/lint.ts",
+    "lint": "eslint .",
     "typecheck": "tsc -p . && tsc -p test && npm run typecheck:ui",
     "typecheck:ui": "svelte-check --tsconfig ui/tsconfig.json --threshold error --output human",
-    "gen:css-properties": "go run ./cmd/gen-css-properties",
-    "fuzz:undo": "go run ./cmd/fuzz-undo",
-    "pretest": "npm run build",
-    "test": "node --test --test-force-exit test/*.test.ts"
+    "test": "node --test test/*.test.ts"
   },
   "engines": {
     "node": ">=22.18"
@@ -30,12 +24,20 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/node": "^22.20.7",
+    "@vscode/codicons": "^0.0.46-24",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "eslint": "^9.39.5",
-    "interactjs": "^1.10.29",
+    "jsonc-parser": "3.3.1",
+    "monaco-editor": "0.58.0",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.8",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^8.3.8"
+  },
+  "overrides": {
+    "dompurify": "3.5.2"
   }
 }

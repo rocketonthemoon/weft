@@ -1,0 +1,111 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
+  import { fileIcon } from "./icons.ts";
+  import type { Found, Search } from "./search.svelte.ts";
+
+  let { search, fresh, focus, onopen, onpage, onerror, onnote }: { search: Search; fresh: unknown; focus: number; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let field: HTMLInputElement;
+  const closed = new SvelteSet<string>();
+  const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
+  /** What was found must be in sight, also in a narrow pane. */
+  const near = (s: string) => (s.length > 16 ? `…${s.replace(/^…/, "").slice(-14)}` : s);
+  const act = (what: Promise<unknown>) => { what.catch(onerror); };
+  // Not while weft only looks again: a click in that moment would be lost. The core refuses a file that changed since.
+  const current = $derived(search.asked === search.now && !search.writing);
+  const total = $derived(search.count + search.pages.reduce((n, p) => n + p.count, 0));
+  const where = $derived([search.files.length ? `${search.files.length} ${search.files.length === 1 ? "file" : "files"}` : "", search.pages.length ? `${search.pages.length} ${search.pages.length === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" and "));
+  const ways = [["case", "case-sensitive", "Match upper and lower case"], ["word", "whole-word", "Whole words only"], ["regex", "regex", "Regular expression"]] as const;
+
+  $effect(() => { void focus; field.focus(); field.select(); });
+  // Results follow what is typed, and what changes in the files.
+  let first = true;
+  $effect(() => {
+    void search.now;
+    void fresh;
+    const t = setTimeout(() => untrack(() => search.look()), first ? 0 : 200);
+    first = false;
+    return () => clearTimeout(t);
+  });
+  const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); };
+</script>
+
+{#snippet text(h: { before: string; text: string; after: string }, swap: boolean)}<span class="line"><span>{near(h.before)}</span>{#if swap}<del>{h.text}</del>{#if !search.query.regex}<ins>{search.with}</ins>{/if}{:else}<mark>{h.text}</mark>{/if}<span>{h.after}</span></span>{/snippet}
+{#snippet head(key: string, icon: string, name: string, more: string, count: number, f?: Found)}
+  <div class="row head">
+    <button class="open" aria-expanded={!closed.has(key)} title={f?.path ?? name} onclick={() => toggle(key)}><i aria-hidden="true" class="codicon codicon-chevron-{closed.has(key) ? 'right' : 'down'}"></i><i aria-hidden="true" class="codicon codicon-{icon} kind"></i><span class="name">{name}</span>{" "}<small>{more}</small></button>
+    {#if f && search.replacing}<button class="icon" aria-label="Replace all in {f.path}" title="{search.with ? 'Replace' : 'Delete'} all in this file" disabled={!current} onclick={() => act(search.replace([f]))}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button>{/if}
+    <span class="n">{count}</span>
+  </div>
+{/snippet}
+
+<h2>Search</h2>
+<div class="pad">
+  <div class="fields">
+    <button class="icon more" aria-label="Replace" title="Replace" aria-expanded={search.replacing} onclick={() => (search.replacing = !search.replacing)}><i aria-hidden="true" class="codicon codicon-chevron-{search.replacing ? 'down' : 'right'}"></i></button>
+    <div class="col">
+      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") search.look(); else if (e.key === "Escape") search.query.text = ""; }} />
+        {#each ways as [way, icon, what] (way)}<button class="icon" class:active={search.query[way]} aria-label={what} title={what} aria-pressed={search.query[way]} onclick={() => (search.query[way] = !search.query[way])}><i aria-hidden="true" class="codicon codicon-{icon}"></i></button>{/each}</div>
+      {#if search.replacing}
+        <div class="field"><input bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
+</div>
+        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => act(search.replace(search.files))}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
+      {/if}
+    </div>
+  </div>
+  {#if search.done}<div class="note" role="status"><span>{search.done}</span><button class="link" disabled={search.writing} onclick={() => act(search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
+</div>
+<p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked}{#if !total}Nothing found.{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
+
+<div class="results">
+  {#each search.pages as p (p.frame)}
+    {@render head(`page ${p.frame}`, "browser", p.path, "on the page", p.count)}
+    {#if !closed.has(`page ${p.frame}`)}{#each p.hits as h, i (i)}<button class="row hit" title="Show it on the page" onclick={() => onpage(p.frame, h.id)}>{@render text(h, false)}</button>{/each}{/if}
+  {/each}
+  {#each search.files as f (f.path)}
+    {@render head(f.path, fileIcon(f.path), base(f.path), dir(f.path), f.count, f)}
+    {#if !closed.has(f.path)}{#each f.hits as h (h.n)}
+      <div class="row"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing)}</button>
+        {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="{search.with ? 'Replace' : 'Delete'} this one" disabled={!current} onclick={() => act(search.replace([f], h.n))}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>
+    {/each}{/if}
+  {/each}
+</div>
+
+<style>
+  h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
+  p { margin: 0; padding: 6px 20px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .pad { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 0 2px; }
+  .fields { display: flex; gap: 0; }
+  .col { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+  .more { width: 16px; height: auto; min-height: 26px; }
+  .field { display: flex; align-items: center; gap: 1px; height: 26px; padding-right: 2px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .field:focus-within { border-color: var(--blue); }
+  input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; user-select: text; }
+  .icon { display: grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 3px; }
+  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .icon.active { background: rgb(36 137 219 / 32%); box-shadow: inset 0 0 0 1px #2488db; color: var(--ink-hi); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .all { min-height: 26px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .all:hover:enabled { background: var(--blue-hover); }
+  .note { display: flex; gap: 8px; margin-left: 18px; padding: 6px 8px; border-radius: 2px; background: #1d2b3a; color: var(--ink-hi); }
+  .note span { flex: 1; }
+  .link { color: #4daafc; }
+  .link:hover { text-decoration: underline; }
+  .results { padding-bottom: 12px; }
+  .row { display: flex; align-items: center; width: 100%; height: 22px; padding-right: 12px; }
+  .row:hover, .row:focus-within { background: var(--hover); }
+  .open { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; height: 100%; padding-left: 4px; text-align: left; }
+  .open i { flex: none; }
+  .kind { font-size: 14px; color: #519aba; }
+  .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { flex: 1 2 0; min-width: 0; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
+  .n { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: #616161; color: #f8f8f8; font-size: 11px; line-height: 16px; text-align: center; }
+  .hit { flex: 1; min-width: 0; height: 100%; padding-left: 28px; text-align: left; }
+  .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+  mark { border-radius: 1px; background: #613214; color: var(--ink-hi); }
+  del { background: rgb(255 0 0 / 20%); }
+  ins { background: rgb(155 185 85 / 25%); text-decoration: none; }
+  .row > .icon { display: none; }
+  .row:hover > .icon, .row:focus-within > .icon { display: grid; }
+</style>

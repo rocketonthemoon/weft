@@ -1,0 +1,122 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+// In a narrow window, such as on a small test machine, weft starts with only the pages. These tests are about what is in the panes.
+
+/** The right pane is open, as if the person had opened it the last time. */
+export async function withRightPane(win) {
+  await win.waitForSelector("footer"); // it is all there, and does not load any more
+  await win.waitForLoadState();
+  const pane = win.locator("header").getByRole("button", { name: "Agent", exact: true });
+  if (await pane.isEnabled()) {
+    await win.waitForTimeout(300); // the sizes of the last time have come
+    if ((await pane.getAttribute("aria-pressed")) === "false") {
+      await pane.click();
+      await settled(win); // it may lie over a page
+    }
+    return;
+  }
+  // No project is open. Windows gives a window that loaded again no made keys any more, so a test that makes them opens its project first.
+  await win.evaluate(async () => {
+    const layout = await (await fetch("/live/layout")).json();
+    const r = await fetch("/live/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...layout, rightShut: false, rightSet: true }) });
+    if (!r.ok) throw new Error(await r.text());
+  });
+  await win.reload();
+}
+
+/** The terminal is open. weft shuts it by itself once, when the first page is there. */
+export async function withTerminal(win) {
+  await win.locator("iframe").first().waitFor();
+  await win.waitForTimeout(500);
+  const pane = win.getByRole("button", { name: "Bottom pane", exact: true });
+  if ((await pane.getAttribute("aria-pressed")) === "false") await pane.click();
+}
+
+/**
+ * Something new lies over the pages of the app, and the mouse can be used on it. Each page is drawn by a process of its own.
+ * For a moment, on a slow machine longer, the browser still gives them the clicks. People are never that quick.
+ */
+export const settled = (win) => win.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 400)))));
+
+/** Opens the form for an agent of one's own, in the settings. */
+export async function ownAgent(win) {
+  const button = win.getByRole("button", { name: "Add your own by its command" });
+  await button.waitFor();
+  await settled(win);
+  await button.click();
+}
+
+/** Chooses when weft asks before the agent uses it: "Ask always", "Ask for risky" or "Full access". */
+export async function access(win, name) {
+  await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
+  await win.getByRole("menuitemradio", { name }).click();
+  await win.getByRole("button", { name: `What the agent may do in weft: ${name}` }).waitFor();
+}
+
+/** Ends weft. If it does not end, the test fails and says what weft did last, instead of waiting for ever. */
+export async function shut(weft, state) {
+  if (!weft) return;
+  const within = (what, ms, late) => {
+    let timer;
+    return Promise.race([what, new Promise((ok) => { timer = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(timer));
+  };
+  if ((await within(weft.close().then(() => "ended", (e) => `failed: ${e.message}`), 45_000, "late")) !== "late") return;
+  const now = await within(weft.evaluate(({ app, BrowserWindow }) => JSON.stringify({
+    windows: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL(), w.isVisible(), w.webContents.isLoading(), w.webContents.isCrashed(), w.webContents.isWaitingForResponse()]),
+    programs: app.getAppMetrics().map((m) => [m.pid, m.type]),
+  })).catch((e) => e.message), 5000, "its main program does not answer: a dialog of the system may be open");
+  let log = "";
+  try { log = readFileSync(path.join(state, "logs", "weft.log"), "utf8").slice(-3000); } catch (e) { log = e.message; }
+  const pid = weft.process().pid;
+  try {
+    if (process.platform === "win32") execFileSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
+    else process.kill(pid, "SIGKILL");
+  } catch { /* it is gone */ }
+  throw new Error(`weft did not end.\nIt says: ${now}\n${log}`);
+}
+
+/** A key of the person. Made keys only go to weft's own page, so a real one's way into a page of the app is taken by hand. */
+export async function realKey(weft, win, k) {
+  await weft.evaluate(async ({ BrowserWindow }, k) => {
+    const w = BrowserWindow.fromId(1); // the first that was made. The list of all windows has no fixed order
+    const wc = w.webContents;
+    // Made keys are lost if another window is in front.
+    for (let i = 0; process.platform === "win32" && !w.isFocused(); i++) {
+      if (i > 20) throw new Error("weft's window does not get the focus, so this test can't type");
+      w.focus();
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    const keyCode = k === " " ? "Space" : k;
+    let frame;
+    let kept = false;
+    let came = false;
+    const look = (e, input) => { came = true; kept = e.defaultPrevented; (globalThis.keys ??= []).push(`${input.type} ${input.key} kept=${kept} frame=${JSON.stringify(frame?.name)}`); };
+    // Windows can call a window focused and still drop its made keys. So this looks whether weft got the key at all.
+    for (let i = 0; !came; i++) {
+      if (i > 5) throw new Error(`weft gets no made keys: window ${w.isFocused()}, page ${wc.isFocused()}, frame ${JSON.stringify(wc.focusedFrame?.name)}`);
+      if (i) {
+        w.blur();
+        w.focus();
+        wc.focus();
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      frame = wc.focusedFrame;
+      wc.on("before-input-event", look); // after weft's own
+      wc.sendInputEvent({ type: "keyDown", keyCode });
+      wc.off("before-input-event", look);
+    }
+    if (kept) return;
+    if (k.length > 1) return wc.sendInputEvent({ type: "keyUp", keyCode });
+    if (frame && frame !== wc.mainFrame) await frame.executeJavaScript(`document.execCommand("insertText", false, ${JSON.stringify(k)})`);
+    else wc.sendInputEvent({ type: "char", keyCode: k });
+    wc.sendInputEvent({ type: "keyUp", keyCode });
+  }, k);
+  await win.waitForTimeout(45);
+}
+
+/** What became of the last keys, for the message of a test that misses some. */
+export const lastKeys = (weft) => weft.evaluate(({ BrowserWindow }) => {
+  const all = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id); // weft's own is the first that was made
+  return `the keys: ${(globalThis.keys ?? []).slice(-12).join(" | ")}; now in ${JSON.stringify(all[0].webContents.focusedFrame?.name)}; ${all[0].webContents.listenerCount("before-input-event")} listeners; windows: ${all.map((w) => `${w.webContents.getURL()} focused=${w.isFocused()} ${w.webContents.isFocused()}`).join(" | ")}`;
+});

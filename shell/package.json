@@ -1,0 +1,33 @@
+{
+  "name": "weft",
+  "version": "0.5.0-alpha.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "weft's desktop window",
+  "main": "src/main.mjs",
+  "scripts": {
+    "build:core": "node build-core.mjs",
+    "start": "npm run build:core && electron .",
+    "test": "node --test --test-timeout=300000 test/control.test.mjs && node --test --test-timeout=300000 --test-concurrency=2 \"test/!(control).test.mjs\"",
+    "dist": "node dist.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.63.0"
+  },
+  "productName": "weft",
+  "homepage": "https://github.com/rocketonthemoon/weft",
+  "author": "weft",
+  "desktopName": "weft.desktop",
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "^8.2.0",
+      "semver": "^7.8.6",
+      "minimatch": "^11.0.22"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.22"
+    }
+  }
+}
