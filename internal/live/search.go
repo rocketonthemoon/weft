@@ -222,10 +222,19 @@ func (q *query) replace(text []byte, with string, only *int) ([]byte, int) {
 }
 
 func (s *Server) searchRoutes() {
-	inFolder(s, "/live/search", func(ctx context.Context, ss *session, root *os.Root, q query) (any, error) {
+	lookInFolder(s, "/live/search", func(ctx context.Context, ss *session, root *os.Root, q query) (any, error) {
 		if q.Text == "" {
 			return nil, httpError{http.StatusBadRequest, "Type what to look for."}
 		}
+		// Who types on does not want the answer for before any more.
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		s.mu.Lock()
+		if ss.unsearch != nil {
+			ss.unsearch()
+		}
+		ss.unsearch = stop
+		s.mu.Unlock()
 		return s.search(ctx, ss, root, q)
 	})
 	inFolder(s, "/live/replace", func(ctx context.Context, ss *session, root *os.Root, in struct {

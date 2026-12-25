@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/disk"
 )
@@ -167,5 +168,42 @@ func TestImages(t *testing.T) {
 	is("a.png", png)
 	if c := send("public/x.html", "", "<svg"); c != http.StatusBadRequest {
 		t.Fatal(c)
+	}
+}
+
+// Looking at files waits for no change that still goes on, and a new search gives up the one before.
+func TestLookingWaitsForNothing(t *testing.T) {
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, "a.txt"), "price")
+	s, _ := server(t)
+	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	gaveUp := false
+	s.mu.Lock()
+	ss := s.session
+	ss.unsearch = func() { gaveUp = true }
+	s.mu.Unlock()
+	ss.code.mu.Lock()
+	defer ss.code.mu.Unlock()
+	done := make(chan bool)
+	go func() {
+		defer close(done)
+		for _, p := range []string{"tree", "designs", "images", "history/gone", "history/size"} {
+			ask(t, s, "POST", "/live/"+p+q, struct{}{}, nil, http.StatusOK)
+		}
+		ask(t, s, "POST", "/live/file"+q, map[string]string{"path": "a.txt"}, nil, http.StatusOK)
+		ask(t, s, "POST", "/live/file/revs"+q, map[string][]string{"paths": {"a.txt"}}, nil, http.StatusOK)
+		var r searched
+		ask(t, s, "POST", "/live/search"+q, query{Text: "price"}, &r, http.StatusOK)
+		if r.Count != 1 || r.More {
+			t.Errorf("%+v", r)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits")
+	}
+	if !gaveUp {
+		t.Error("the search before goes on")
 	}
 }

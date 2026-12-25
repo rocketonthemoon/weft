@@ -49,7 +49,18 @@ type place struct {
 	Words string      `json:"words,omitempty"` // whether weft can change what it says
 }
 
+// inProject answers a request about the open project, one at a time.
 func inProject[T any](s *Server, path string, fn func(context.Context, *session, T) (any, error)) {
+	lookInProject(s, path, func(ctx context.Context, ss *session, in T) (any, error) {
+		ss.code.mu.Lock()
+		defer ss.code.mu.Unlock()
+		return fn(ctx, ss, in)
+	})
+}
+
+// lookInProject is for requests that only look. They wait for nothing and hold up nothing: a search through a large
+// project must not keep the person from opening a file. fn uses nothing that ss.code.mu guards.
+func lookInProject[T any](s *Server, path string, fn func(context.Context, *session, T) (any, error)) {
 	s.handle("POST "+path, func(r *http.Request) (any, error) {
 		var in T
 		if err := readJSON(r, &in); err != nil {
@@ -61,8 +72,6 @@ func inProject[T any](s *Server, path string, fn func(context.Context, *session,
 		if ss == nil || strconv.FormatInt(ss.project.ID, 10) != r.URL.Query().Get("project") {
 			return nil, httpError{http.StatusConflict, "Another project is open now."}
 		}
-		ss.code.mu.Lock()
-		defer ss.code.mu.Unlock()
 		return fn(r.Context(), ss, in)
 	})
 }

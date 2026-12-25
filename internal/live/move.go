@@ -100,7 +100,7 @@ func (s *Server) moveRoutes() {
 		return map[string]any{"op": op, "files": len(files)}, err
 	})
 	// What the person typed, against the file as something else wrote it.
-	inFolder(s, "/live/file/compare", func(_ context.Context, _ *session, root *os.Root, in textFile) (any, error) {
+	lookInFolder(s, "/live/file/compare", func(_ context.Context, _ *session, root *os.Root, in textFile) (any, error) {
 		name, err := within(in.Path)
 		if err != nil {
 			return nil, err

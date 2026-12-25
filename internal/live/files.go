@@ -83,8 +83,17 @@ func readText(root *os.Root, name string) (textFile, error) {
 	return f, nil
 }
 
+// inFolder is inProject for what works with files, and lookInFolder is lookInProject.
 func inFolder[T any](s *Server, path string, fn func(context.Context, *session, *os.Root, T) (any, error)) {
-	inProject(s, path, func(ctx context.Context, ss *session, in T) (any, error) {
+	inProject(s, path, rooted(fn))
+}
+
+func lookInFolder[T any](s *Server, path string, fn func(context.Context, *session, *os.Root, T) (any, error)) {
+	lookInProject(s, path, rooted(fn))
+}
+
+func rooted[T any](fn func(context.Context, *session, *os.Root, T) (any, error)) func(context.Context, *session, T) (any, error) {
+	return func(ctx context.Context, ss *session, in T) (any, error) {
 		if err := ss.book.Here(); err != nil {
 			return nil, err
 		}
@@ -94,14 +103,14 @@ func inFolder[T any](s *Server, path string, fn func(context.Context, *session, 
 		}
 		defer func() { _ = root.Close() }()
 		return fn(ctx, ss, root, in)
-	})
+	}
 }
 
 func (s *Server) fileRoutes() {
 	type at struct {
 		Path string `json:"path"`
 	}
-	inFolder(s, "/live/tree", func(ctx context.Context, ss *session, root *os.Root, in at) (any, error) {
+	lookInFolder(s, "/live/tree", func(ctx context.Context, ss *session, root *os.Root, in at) (any, error) {
 		dir := "."
 		if in.Path != "" {
 			var err error
@@ -147,7 +156,7 @@ func (s *Server) fileRoutes() {
 		})
 		return out, nil
 	})
-	inFolder(s, "/live/file", func(_ context.Context, _ *session, root *os.Root, in at) (any, error) {
+	lookInFolder(s, "/live/file", func(_ context.Context, _ *session, root *os.Root, in at) (any, error) {
 		name, err := within(in.Path)
 		if err != nil {
 			return nil, err
@@ -155,7 +164,7 @@ func (s *Server) fileRoutes() {
 		return readText(root, name)
 	})
 	// What open files are now, so that the window notices changes made elsewhere.
-	inFolder(s, "/live/file/revs", func(_ context.Context, _ *session, root *os.Root, in struct {
+	lookInFolder(s, "/live/file/revs", func(_ context.Context, _ *session, root *os.Root, in struct {
 		Paths []string `json:"paths"`
 	}) (any, error) {
 		out := map[string]string{}

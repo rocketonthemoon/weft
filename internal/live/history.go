@@ -23,11 +23,11 @@ func (s *Server) historyRoutes() {
 		ID     int64 `json:"id"`
 		Finish bool  `json:"finish"`
 	}
-	inProject(s, "/live/history", func(ctx context.Context, ss *session, in at) (any, error) {
+	lookInProject(s, "/live/history", func(ctx context.Context, ss *session, in at) (any, error) {
 		return ss.book.Versions(ctx, in.Path)
 	})
 	// What is different between two versions. "" is no file.
-	inProject(s, "/live/history/change", func(_ context.Context, ss *session, in struct {
+	lookInProject(s, "/live/history/change", func(_ context.Context, ss *session, in struct {
 		Path string `json:"path"`
 		From string `json:"from"`
 		To   string `json:"to"`
@@ -78,7 +78,7 @@ func (s *Server) historyRoutes() {
 		left, err := ss.book.Undo(ctx, in.ID)
 		return map[string][]string{"left": left}, err
 	})
-	inProject(s, "/live/history/gone", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
+	lookInProject(s, "/live/history/gone", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
 		list, err := ss.book.Gone(ctx)
 		out := []at{}
 		for _, f := range list {
@@ -90,7 +90,7 @@ func (s *Server) historyRoutes() {
 	inProject(s, "/live/history/settle", func(ctx context.Context, ss *session, in one) (any, error) {
 		return struct{}{}, ss.book.Settle(ctx, in.ID, in.Finish)
 	})
-	inProject(s, "/live/history/size", func(_ context.Context, ss *session, _ struct{}) (any, error) {
+	lookInProject(s, "/live/history/size", func(_ context.Context, ss *session, _ struct{}) (any, error) {
 		return map[string]int64{"size": ss.book.Size()}, nil
 	})
 	inProject(s, "/live/history/clear", func(ctx context.Context, ss *session, _ struct{}) (any, error) {

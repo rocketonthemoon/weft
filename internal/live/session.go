@@ -42,7 +42,8 @@ type session struct {
 	code     code
 	git      git
 	book     *history.Book
-	written  int64 // what weft last did to several files or a picture, to take it back; code.mu guards it
+	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
+	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
 }
 
 // Status of a process.
