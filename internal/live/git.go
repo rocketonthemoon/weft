@@ -172,7 +172,7 @@ func (s *Server) gitRoutes() {
 		if st.Status, err = r.Status(ctx); err != nil {
 			return nil, err
 		}
-		st.Prefix, st.Locked, st.Thrown = r.Prefix, r.Locked(ctx), int(ss.git.gone.Load())
+		st.Prefix, st.Locked, st.Thrown = r.Prefix, r.Locked(), int(ss.git.gone.Load())
 		st.Marks = r.Marks(st.Conflicts[:min(300, len(st.Conflicts))])
 		for _, f := range append(slices.Clone(st.Changes), st.Staged...)[:min(300, len(st.Changes)+len(st.Staged))] {
 			if info, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(f.Path))); err == nil {
@@ -187,10 +187,10 @@ func (s *Server) gitRoutes() {
 			}
 		}
 		if st.Branch != "" {
-			st.CanAsk = r.CanAsk(ctx, st.Branch)
 			if st.Remote, err = r.Remote(ctx, st.Branch); err != nil {
 				return nil, err
 			}
+			st.CanAsk = r.CanAsk(ctx, st.Branch, st.Remote)
 		}
 		if err := s.branchIs(ctx, ss, st.Status); err != nil {
 			return nil, err
@@ -205,7 +205,7 @@ func (s *Server) gitRoutes() {
 		return none{}, gitcli.Start(ctx, ss.project.Folder, term.Env())
 	})
 	inGit(s, "/unlock", true, func(ctx context.Context, _ *session, r *gitcli.Repo, _ none) (any, error) {
-		return none{}, r.Unlock(ctx)
+		return none{}, r.Unlock()
 	})
 	inGit(s, "/branches", false, func(ctx context.Context, _ *session, r *gitcli.Repo, _ none) (any, error) { return r.Branches(ctx) })
 	inGit(s, "/log", false, func(ctx context.Context, _ *session, r *gitcli.Repo, _ none) (any, error) { return r.Log(ctx, 50) })

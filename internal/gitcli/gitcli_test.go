@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 var clean = append(Clean(os.Environ()), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
@@ -202,6 +203,58 @@ func TestBranches(t *testing.T) {
 	}
 }
 
+// What git has not finished, set aside or locked is found from a folder inside the repository, and in a second work tree.
+func TestMarks(t *testing.T) {
+	_, top := repo(t)
+	ctx := t.Context()
+	tree := filepath.Join(t.TempDir(), "second")
+	git(t, top, "worktree", "add", "-q", "-b", "second", tree)
+	for _, dir := range []string{top, tree} {
+		r, err := Open(ctx, filepath.Join(dir, "web"), clean)
+		must(t, err)
+		if st, err := r.Status(ctx); err != nil || st.Doing != "" || len(st.Aside) != 0 || r.Locked() {
+			t.Errorf("%+v %v", st, err)
+		}
+		here := git(t, dir, "rev-parse", "HEAD")
+		git(t, dir, "switch", "-q", "--detach")
+		put(t, dir, "gone.txt", "theirs\n")
+		git(t, dir, "commit", "-qam", "Theirs")
+		theirs := git(t, dir, "rev-parse", "HEAD")
+		git(t, dir, "switch", "-q", "--detach", here)
+		put(t, dir, "gone.txt", "mine\n")
+		must(t, r.SetAside(ctx, "main"))
+		git(t, dir, "merge", "-q", "--no-ff", "--no-commit", theirs)
+		lock := filepath.Join(dir, git(t, dir, "rev-parse", "--git-path", "index.lock"))
+		if dir == tree {
+			lock = git(t, dir, "rev-parse", "--git-path", "index.lock")
+		}
+		must(t, os.WriteFile(lock, nil, 0o600))
+		must(t, os.Chtimes(lock, time.Now(), time.Now().Add(-time.Hour)))
+		if st, err := r.Status(ctx); err != nil || st.Doing != "merge" || len(st.Aside) != 1 || st.Aside[0].Branch != "main" || !r.Locked() {
+			t.Errorf("%+v %v", st, err)
+		}
+		must(t, r.Unlock())
+		git(t, dir, "merge", "--abort")
+		git(t, dir, "stash", "drop", "-q")
+	}
+}
+
+func TestPushRemote(t *testing.T) {
+	r, dir := repo(t)
+	for _, n := range []string{"up", "origin", "Mine"} {
+		git(t, dir, "remote", "add", n, "https://example.com/"+n)
+	}
+	for _, c := range [][3]string{{"", "", "origin"}, {"branch.main.remote", "up", "up"}, {"branch.Main.pushRemote", "Mine", "up"}, {"remote.pushDefault", "Mine", "Mine"},
+		{"branch.main.pushRemote", "gone", "Mine"}, {"branch.main.pushRemote", "origin", "origin"}} {
+		if c[0] != "" {
+			git(t, dir, "config", c[0], c[1])
+		}
+		if got, err := r.Remote(t.Context(), "main"); err != nil || got != c[2] {
+			t.Errorf("%v: %q %v", c, got, err)
+		}
+	}
+}
+
 func TestRemote(t *testing.T) {
 	r, dir := repo(t)
 	ctx := t.Context()
@@ -225,7 +278,7 @@ func TestRemote(t *testing.T) {
 	put(t, dir, "gone.txt", "y\n")
 	git(t, dir, "commit", "-qam", "More")
 	push("origin refs/heads/main:refs/heads/main")
-	if r.CanAsk(ctx, "main") {
+	if r.CanAsk(ctx, "main", "origin") {
 		t.Error("main into main")
 	}
 	// A branch that started from origin/main has main as its upstream. It still does not go to main.
@@ -235,7 +288,7 @@ func TestRemote(t *testing.T) {
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-qm", "Corners")
 	push("--set-upstream origin refs/heads/corners:refs/heads/corners")
-	if !r.CanAsk(ctx, "corners") {
+	if !r.CanAsk(ctx, "corners", "origin") {
 		t.Error("no pull request")
 	}
 	q, err := r.Request(ctx, "corners")

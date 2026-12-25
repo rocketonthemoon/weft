@@ -52,33 +52,16 @@ func (r *Repo) names(ctx context.Context, args ...string) ([]string, error) {
 	return strings.FieldsFunc(string(out), func(c rune) bool { return c == 0 }), nil
 }
 
-func (r *Repo) lock(ctx context.Context) (string, error) {
-	out, err := r.run(ctx, nil, "rev-parse", "--git-path", "index.lock")
-	p := strings.TrimSpace(string(out))
-	if err == nil && !filepath.IsAbs(p) {
-		p = filepath.Join(r.Dir, p)
-	}
-	return p, err
-}
-
 // Locked tells whether git left a lock behind: then it refuses every change. A new one is of a git that still works.
-func (r *Repo) Locked(ctx context.Context) bool {
-	p, err := r.lock(ctx)
-	if err != nil {
-		return false
-	}
-	i, err := os.Stat(p)
+func (r *Repo) Locked() bool {
+	i, err := os.Stat(r.marks["index.lock"])
 	return err == nil && time.Since(i.ModTime()) > lockAge
 }
 
 // Unlock removes it.
-func (r *Repo) Unlock(ctx context.Context) error {
-	if !r.Locked(ctx) {
+func (r *Repo) Unlock() error {
+	if !r.Locked() {
 		return Error("There is no old lock any more.")
 	}
-	p, err := r.lock(ctx)
-	if err != nil {
-		return err
-	}
-	return os.Remove(p)
+	return os.Remove(r.marks["index.lock"])
 }

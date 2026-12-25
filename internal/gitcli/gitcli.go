@@ -36,7 +36,12 @@ type Repo struct {
 	Dir    string // its top folder
 	Prefix string // the project inside of it: "", or "web/"
 	env    []string
+	marks  map[string]string // where git keeps the files that say what goes on, by their names
 }
+
+// These files say what git has not finished, the last ones whether anything is set aside, and whether git keeps such
+// things in another way, where a missing file says nothing.
+var markFiles = []string{"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "index.lock", "logs/refs/stash", "reftable"}
 
 // Clean takes out of an environment what would point git at another repository.
 func Clean(env []string) []string {
@@ -57,7 +62,11 @@ func Open(ctx context.Context, folder string, env []string) (*Repo, error) {
 		return nil, ErrNoGit
 	}
 	r := &Repo{Dir: folder, env: env}
-	out, err := r.run(ctx, nil, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--show-prefix")
+	args := []string{"rev-parse", "--is-inside-work-tree", "--show-toplevel", "--show-prefix"}
+	for _, m := range markFiles {
+		args = append(args, "--git-path", m)
+	}
+	out, err := r.run(ctx, nil, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "not a git repository") {
 			return nil, ErrNoRepo
@@ -68,7 +77,13 @@ func Open(ctx context.Context, folder string, env []string) (*Repo, error) {
 	if len(l) < 3 || l[0] != "true" {
 		return nil, ErrNoRepo
 	}
-	r.Dir, r.Prefix = filepath.FromSlash(l[1]), l[2]
+	r.Dir, r.Prefix, r.marks = filepath.FromSlash(l[1]), l[2], map[string]string{}
+	for i, p := range l[3:min(len(l), 3+len(markFiles))] {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(folder, p)
+		}
+		r.marks[markFiles[i]] = p
+	}
 	return r, nil
 }
 
@@ -167,9 +182,7 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	st := parseStatus(string(out))
-	if st.Doing, err = r.doing(ctx); err != nil {
-		return st, err
-	}
+	st.Doing = r.doing()
 	st.Aside, err = r.asides(ctx)
 	return st, err
 }
@@ -256,25 +269,13 @@ func parseStatus(out string) Status {
 }
 
 // doing names what git has not finished.
-func (r *Repo) doing(ctx context.Context) (string, error) {
-	marks := []struct{ file, name string }{{"MERGE_HEAD", "merge"}, {"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}}
-	args := []string{"rev-parse"}
-	for _, m := range marks {
-		args = append(args, "--git-path", m.file)
-	}
-	out, err := r.run(ctx, nil, args...)
-	if err != nil {
-		return "", err
-	}
-	for i, p := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(r.Dir, p)
-		}
-		if i < len(marks) && exists(p) {
-			return marks[i].name, nil
+func (r *Repo) doing() string {
+	for _, m := range [][2]string{{"MERGE_HEAD", "merge"}, {"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}} {
+		if exists(r.marks[m[0]]) {
+			return m[1]
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // Stage puts files into the next commit as they are now.
@@ -355,11 +356,16 @@ func (r *Repo) Remote(ctx context.Context, branch string) (string, error) {
 	if err != nil || len(list) == 0 {
 		return "", err
 	}
-	for _, k := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
-		if out, err := r.run(ctx, nil, "config", "--get", k); err == nil {
-			if n := strings.TrimSpace(string(out)); slices.Contains(list, n) {
-				return n, nil
-			}
+	// All that the settings say about this at once. It fails if they say nothing.
+	out, _ := r.run(ctx, nil, "config", "-z", "--get-regexp", `^(remote\.pushdefault|branch\..*\.(push)?remote)$`)
+	set := map[string]string{}
+	for _, l := range strings.Split(string(out), "\x00") {
+		k, v, _ := strings.Cut(l, "\n")
+		set[k] = v // the last one counts
+	}
+	for _, k := range []string{"branch." + branch + ".pushremote", "remote.pushdefault", "branch." + branch + ".remote"} {
+		if n := strings.TrimSpace(set[k]); slices.Contains(list, n) {
+			return n, nil
 		}
 	}
 	if slices.Contains(list, "origin") {
@@ -425,6 +431,9 @@ func (r *Repo) SetAside(ctx context.Context, branch string) error {
 }
 
 func (r *Repo) asides(ctx context.Context) ([]Aside, error) {
+	if !exists(r.marks["logs/refs/stash"]) && !exists(r.marks["reftable"]) {
+		return []Aside{}, nil
+	}
 	out, err := r.run(ctx, nil, "stash", "list", "-z", "--format=%H%x1f%ct%x1f%gs")
 	list := []Aside{}
 	for _, l := range strings.Split(string(out), "\x00") {

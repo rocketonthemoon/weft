@@ -95,10 +95,9 @@ func (r *Repo) site(ctx context.Context, remote string) (Site, bool) {
 	return Site{}, false
 }
 
-// CanAsk says whether the branch could become a pull request, without asking any other computer.
-func (r *Repo) CanAsk(ctx context.Context, branch string) bool {
-	remote, err := r.Remote(ctx, branch)
-	if err != nil || remote == "" || branch == "" {
+// CanAsk says whether the branch, which goes to this remote, could become a pull request, without asking any other computer.
+func (r *Repo) CanAsk(ctx context.Context, branch, remote string) bool {
+	if remote == "" || branch == "" {
 		return false
 	}
 	if _, ok := r.site(ctx, remote); !ok {
