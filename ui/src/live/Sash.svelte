@@ -38,10 +38,11 @@
       }
       ondone();
     };
-    on("pointermove", move);
+    // The hold on the mouse can be lost while its button is still down. The pull goes on then, and ends once a move
+    // comes without the button.
+    on("pointermove", (m) => { if (m.buttons & 1) move(m); else end(); });
     on("pointerup", (m) => { move(m); end(); }); // a quick last movement only comes with it
     on("pointercancel", end);
-    on("lostpointercapture", end);
   }
 
   function key(e: KeyboardEvent) {

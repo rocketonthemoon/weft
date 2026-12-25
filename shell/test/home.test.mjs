@@ -165,6 +165,26 @@ test("the terminal can be pulled, and pulled shut", async () => {
   await panel.waitFor();
 });
 
+test("a pull goes on when the hold on the mouse is lost halfway", async () => {
+  const panel = win.getByRole("region", { name: "Terminal" });
+  const b = await edge("the terminal").boundingBox();
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  await win.mouse.move(x, y);
+  await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
+  await win.mouse.down();
+  await win.waitForSelector(".sash.held");
+  await win.mouse.move(x, y + 5);
+  await edge("the terminal").evaluate((e) => e.releasePointerCapture(window.finger));
+  await win.mouse.move(x, y + 300);
+  assert.equal(await win.locator(".sash.held").count(), 1);
+  await win.mouse.move(x, y + 2000);
+  await win.mouse.up();
+  await until(async () => (await panel.count()) === 0, "the terminal is shut");
+  assert.equal(await win.locator(".sash.held").count(), 0);
+  await button("Bottom pane").click();
+  await panel.waitFor();
+});
+
 test("the person's own terminals open in the project, also next to what runs", async () => {
   const panel = win.getByRole("region", { name: "Terminal" });
   const windows = process.platform === "win32";

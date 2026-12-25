@@ -143,7 +143,7 @@ test("settings.json is edited in the tab, and a mistake in it takes nothing away
 test("the names and values are offered while typing", async () => {
   await win.keyboard.press("ControlOrMeta+a");
   await win.keyboard.insertText('// mine\n{\n  "editor.minimap": true // no comma here\n  \n}\n');
-  await win.keyboard.press("ControlOrMeta+Home");
+  await win.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home"); // to the top
   for (let i = 0; i < 3; i++) await win.keyboard.press("ArrowDown");
   await win.keyboard.press("End");
   await win.keyboard.type('"canvas.wh', { delay: 40 });
