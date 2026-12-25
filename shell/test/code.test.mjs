@@ -249,6 +249,19 @@ test("deleting asks first, until the person does not want that", async () => {
   await win.keyboard.press("Delete");
   await until(() => !existsSync(full("two.txt")), "it is deleted without a question");
   assert.match(readFileSync(path.join(tmp, "state", "settings.json"), "utf8"), /"files.confirmDelete": false/);
+  // Who goes to another file while the list is read again stays there: the next Delete is for that one.
+  for (const f of ["go-1.txt", "go-2.txt", "go-3.txt"]) writeFileSync(full(f), f);
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("go-3.txt").waitFor();
+  await win.route("**/live/files?**", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+  await file("go-1.txt").focus();
+  await win.keyboard.press("Delete");
+  await until(() => !existsSync(full("go-1.txt")), "the first is deleted");
+  await file("go-3.txt").focus();
+  await file("go-1.txt").waitFor({ state: "detached" });
+  await win.waitForTimeout(200);
+  assert.equal(await win.evaluate(() => document.activeElement.dataset.file), "go-3.txt");
+  await win.unroute("**/live/files?**");
 });
 
 test("files save themselves if the person wants that, but never over a change from elsewhere", async () => {

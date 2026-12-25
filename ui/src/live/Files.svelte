@@ -87,6 +87,12 @@
     row(path)?.focus();
   }
 
+  /** The focus goes on to another row only if the person has not gone anywhere meanwhile: the next key would be for the wrong file. */
+  function goOn(was: string, to: string) {
+    const at = document.activeElement as HTMLElement | null;
+    if (!at || at === document.body || at.dataset.file === was) return focus(to);
+  }
+
   /** Changed files are coloured, and the folders they are in. */
   const folders = $derived(new Set([...kinds.keys()].flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/")))));
   const mood = (path: string, item: Item) => (item.dir ? (folders.has(path) ? "changed" : "") : kinds.get(path) ?? "");
@@ -169,7 +175,7 @@
       onwrote();
       await Promise.all([again(), read(folder(to).slice(0, -1))]);
       await tick();
-      focus(to);
+      await goOn(from, to);
     } catch (e) {
       onerror(e);
     }
@@ -196,9 +202,11 @@
       const r = await code.remove(path);
       last = r.op ? { says: `${base(path)} is deleted${r.files > 1 ? `, with ${r.files} files` : ""}.`, op: r.op, drawn: was } : null;
       onwrote();
+      const row = document.activeElement as HTMLElement | null; // it goes with the file
+      const here = !row || row === document.body || row.dataset.file === path;
       await again();
       await tick();
-      if (next) focus(next.path);
+      if (here && next) await goOn(path, next.path);
     } catch (e) {
       onerror(e);
     }
