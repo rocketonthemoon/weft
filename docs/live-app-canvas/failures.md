@@ -88,6 +88,8 @@ design but has no test of its own.
 | It is from a newer weft, not writable, or the disk is full | Says so and offers Try again. Changes nothing | what keeps weft from opening its data is said in words |
 | A stored version is damaged | Is never written into your file | `TestDamagedVersion` |
 | Kept text is damaged | Is put aside, and weft starts | a damaged one is put aside |
+| `settings.json` has a mistake | Says in which line, goes on with what it had, and changes nothing in the file | settings.json is edited in the tab, and a mistake in it takes nothing away |
+| Another program changes `settings.json` at the same time | Takes that over, and overwrites nothing | `TestSettingsFile`, another program's change is taken over, and not overwritten |
 
 ## Agents that control weft
 

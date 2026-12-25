@@ -27,6 +27,7 @@ export class Code {
   #project: () => number;
   #saved: (path: string) => void;
   #held = new Map<string, Held>();
+  #saving = new Map<string, Promise<boolean>>();
   #checking = false;
   #waiting: KeptTab[] = []; // typed the last time, into files that could not be opened
 
@@ -117,7 +118,15 @@ export class Code {
   }
 
   /** Writes a file. If it changed elsewhere meanwhile, nothing is written and the person decides. */
-  async save(path = this.path, anyway = false) {
+  save(path = this.path, anyway = false): Promise<boolean> {
+    // One after the other: a second one, sent before the first is answered, would take that for a change by someone else.
+    const now = (this.#saving.get(path) ?? Promise.resolve(true)).catch(() => {}).then(() => this.#save(path, anyway));
+    this.#saving.set(path, now);
+    const done = () => { if (this.#saving.get(path) === now) this.#saving.delete(path); };
+    now.then(done, done);
+    return now;
+  }
+  async #save(path: string, anyway: boolean) {
     const t = this.tabs.find((x) => x.path === path);
     const h = this.#held.get(path);
     if (!t || !h || t.no) return false;

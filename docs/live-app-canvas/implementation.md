@@ -417,6 +417,12 @@ waits; updates and signing for the installers.
 and its text, so its pin moves along when the page scrolls or changes. "Ask agent" puts it into the message, with its place and a picture. Comments are on this
 computer only; there are no accounts, so they have no names.
 
+**State of the Settings tab** (done): Settings is a tab beside the canvas, with parts, a search and `settings.json`. The controls and the file
+are the same: a control changes only its own line, and comments stay. The file is in weft's settings folder and holds only what differs from
+weft's own way. A wrong value is left out and shown with its line; a file that can't be read changes nothing. If another program changed the
+file, nothing is overwritten. What agents may do, keys and what belongs to one project are not in the file, because an agent that can write
+files could change them there. The list of settings is `ui/src/live/settings.ts`.
+
 **State of Run, Settings, crashes and notifications** (done): Run shows each command, where it comes from, its address and why it stopped, and
 changes the commands. A crash of the app is said on the canvas, with "Start again" and "Let the agent fix it". If weft's core or its page breaks, weft offers to
 start again. Notifications of the system come only while weft is not in front: when an agent asks, is done or stops, and when the app stops with an

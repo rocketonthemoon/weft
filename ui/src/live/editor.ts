@@ -3,6 +3,7 @@
 import * as monaco from "monaco-editor/editor/editor.api";
 import "monaco-editor/features/register.all";
 import "monaco-editor/languages/definitions/register.all";
+import { fontName, settings, type Trouble, type Values } from "./settings.ts";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 
 (self as unknown as { MonacoEnvironment: object }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -24,9 +25,16 @@ export type ViewState = monaco.editor.ICodeEditorViewState | null;
 
 export const makeModel = (path: string, text: string) => monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: "weft", path: `/${path}` }));
 
-export const makeEditor = (el: HTMLElement) => monaco.editor.create(el, {
-  theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, minimap: { enabled: false }, scrollBeyondLastLine: false, editContext: false,
-  fontFamily: "Menlo, Monaco, Consolas, 'Courier New', monospace", fontSize: 12, lineHeight: 18, padding: { top: 4 }, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+/** What the person set for the code. */
+export const looks = (v: Values) => ({
+  fontSize: v["editor.fontSize"], lineHeight: Math.round(v["editor.fontSize"] * 1.5), fontFamily: `${fontName(v["editor.fontFamily"])}Menlo, Monaco, Consolas, 'Courier New', monospace`,
+  wordWrap: v["editor.wordWrap"] ? "on" as const : "off" as const, lineNumbers: v["editor.lineNumbers"] ? "on" as const : "off" as const,
+  minimap: { enabled: v["editor.minimap"] }, renderWhitespace: v["editor.showSpaces"] ? "all" as const : "selection" as const,
+});
+
+export const makeEditor = (el: HTMLElement, v: Values) => monaco.editor.create(el, {
+  theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, scrollBeyondLastLine: false, editContext: false,
+  ...looks(v), padding: { top: 4 }, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
 });
 
@@ -70,4 +78,56 @@ export function replace(m: Model, text: string, more = false) {
   if (!more) m.pushStackElement();
   m.pushEditOperations([], [{ range: monaco.Range.fromPositions(a, b), text: now.slice(from, now.length - end) }], () => null);
   if (!more) m.pushStackElement();
+}
+
+let helping = false;
+/** What can stand in settings.json, offered while typing. */
+function help() {
+  if (helping) return;
+  helping = true;
+  monaco.languages.registerCompletionItemProvider({ pattern: "**/settings.json", scheme: "weft-settings" }, {
+    triggerCharacters: ['"', ":", " "],
+    provideCompletionItems(m, at) {
+      const before = m.getLineContent(at.lineNumber).slice(0, at.column - 1);
+      const after = m.getLineContent(at.lineNumber).slice(at.column - 1);
+      const value = /^\s*"([^"]+)"\s*:\s*([^,]*)$/.exec(before);
+      const one = settings.find((s) => s.id === value?.[1]);
+      if (value) {
+        const start = at.column - value[2].length;
+        const range = new monaco.Range(at.lineNumber, start, at.lineNumber, at.column + (/^[^,}\s]*/.exec(after)?.[0].length ?? 0));
+        const of: [string, string][] = !one ? [] : one.kind === "switch" ? [["true", ""], ["false", ""]] : "of" in one ? one.of.map(([v, name]) => [JSON.stringify(v), name]) : [[JSON.stringify(one.is), "weft's own"]];
+        return { suggestions: of.map(([v, name]) => ({ label: name ? { label: v, description: name } : v, insertText: v, filterText: v, range, kind: monaco.languages.CompletionItemKind.Value })) };
+      }
+      const name = /(^|[{,]\s*|^\s*)("?[\w.]*)$/.exec(before);
+      if (!name || before.includes("//")) return { suggestions: [] };
+      const range = new monaco.Range(at.lineNumber, at.column - name[2].length, at.lineNumber, at.column + (/^[\w.]*"?/.exec(after)?.[0].length ?? 0));
+      const has = m.getValue();
+      return { suggestions: settings.filter((s) => !has.includes(`"${s.id}"`)).map((s) => ({ label: { label: s.id, description: s.name }, detail: s.about, filterText: `"${s.id}"`, insertText: `"${s.id}": ${JSON.stringify(s.is)},`, range, kind: monaco.languages.CompletionItemKind.Property })) };
+    },
+  });
+}
+
+/** The editor for settings.json, which belongs to no project. */
+export function settingsEditor(el: HTMLElement, text: string, v: Values, typed: (text: string) => void) {
+  help();
+  const uri = monaco.Uri.from({ scheme: "weft-settings", path: "/settings.json" });
+  monaco.editor.getModel(uri)?.dispose();
+  const m = monaco.editor.createModel(text, "javascript", uri); // its colours fit, with comments too
+  const e = makeEditor(el, v);
+  e.updateOptions({ ariaLabel: "settings.json" });
+  e.setModel(m);
+  let own = false;
+  m.onDidChangeContent(() => { if (!own) typed(m.getValue()); });
+  return {
+    /** Another program, or a control, changed the file. */
+    text(now: string) { if (now !== m.getValue()) { own = true; replace(m, now); own = false; } },
+    looks: (now: Values) => e.updateOptions(looks(now)),
+    marks: (l: readonly Trouble[]) => monaco.editor.setModelMarkers(m, "weft", l.map((t) => {
+      const a = m.getPositionAt(t.from);
+      const b = m.getPositionAt(Math.max(t.to, t.from + 1));
+      return { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column, message: t.says, severity: monaco.MarkerSeverity.Error };
+    })),
+    go(line: number) { e.setPosition({ lineNumber: line, column: 1 }); e.revealLineInCenter(line); e.focus(); },
+    close() { e.dispose(); m.dispose(); },
+  };
 }

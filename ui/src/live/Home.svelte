@@ -2,7 +2,8 @@
   import type { Snippet } from "svelte";
   import type { About, Project } from "./api.ts";
 
-  let { projects, about, agent, busy, onopen, onstart, onchoose, ondesign, onagents, running }: {
+  let { bare = false, projects, about, agent, busy, onopen, onstart, onchoose, ondesign, onagents, running }: {
+    bare?: boolean; // its tab stands in the row above
     projects: Project[]; about: About[]; agent: string; busy: boolean;
     onopen: (folder: string) => void; onstart: (folder: string, text: string) => void; onchoose: () => void; ondesign: () => void; onagents: () => void;
     running: Snippet; // the field for the address of an app that already runs
@@ -34,7 +35,7 @@
 </script>
 
 <section class="home" aria-label="Welcome">
-  <div class="tabs"><span class="tab"><i aria-hidden="true" class="codicon codicon-home"></i>Welcome</span></div>
+  {#if !bare}<div class="tabs"><span class="tab"><i aria-hidden="true" class="codicon codicon-home"></i>Welcome</span></div>{/if}
   <div class="scroll">
     <div class="in">
       <h2 class="big">weft</h2>

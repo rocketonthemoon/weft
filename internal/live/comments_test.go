@@ -2,7 +2,10 @@ package live
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/rocketonthemoon/weft/internal/store"
@@ -43,16 +46,33 @@ func TestComments(t *testing.T) {
 	}
 }
 
-func TestPrefs(t *testing.T) {
+func TestSettingsFile(t *testing.T) {
 	s, _ := server(t)
-	var p prefs
-	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); !p.Tell || !p.Look {
-		t.Fatal("weft tells and looks unless the person says otherwise")
+	var v ownSettings
+	if ask(t, s, "GET", "/live/settings", nil, &v, http.StatusOK); v.Rev != "" || !strings.Contains(v.Text, "{") || filepath.Base(v.Path) != "settings.json" {
+		t.Fatalf("at the start: %+v", v)
 	}
-	ask(t, s, "POST", "/live/prefs", prefs{Look: true}, nil, http.StatusOK)
-	if ask(t, s, "GET", "/live/prefs", nil, &p, http.StatusOK); p.Tell || !p.Look {
-		t.Fatal("the choice was not kept")
+	if err := s.cfg.Store.SetSetting(t.Context(), "look", "no"); err != nil {
+		t.Fatal(err)
 	}
+	if ask(t, s, "GET", "/live/settings", nil, &v, http.StatusOK); !strings.Contains(v.Text, `"updates.checkAtStart": false`) || strings.Contains(v.Text, "notifications") {
+		t.Fatalf("what the person said before: %q", v.Text)
+	}
+	mine := "{ // mine\n  \"editor.fontSize\": 14,\n}\n"
+	ask(t, s, "POST", "/live/settings", map[string]string{"text": mine}, &v, http.StatusOK)
+	if b, err := os.ReadFile(v.Path); err != nil || string(b) != mine || v.Text != mine || v.Rev == "" {
+		t.Fatalf("%q %v %+v", b, err, v)
+	}
+	old := v.Rev
+	file(t, v.Path, "{}") // another program
+	ask(t, s, "POST", "/live/settings", map[string]string{"text": mine, "was": old}, nil, http.StatusConflict)
+	ask(t, s, "POST", "/live/settings", map[string]string{"text": mine}, nil, http.StatusConflict)
+	if ask(t, s, "GET", "/live/settings", nil, &v, http.StatusOK); v.Text != "{}" {
+		t.Fatalf("overwritten: %+v", v)
+	}
+	ask(t, s, "POST", "/live/settings", map[string]string{"text": mine, "was": v.Rev}, &v, http.StatusOK)
+	file(t, v.Path, "\xff\xfe")
+	ask(t, s, "GET", "/live/settings", nil, nil, http.StatusUnprocessableEntity)
 }
 
 func TestLayout(t *testing.T) {

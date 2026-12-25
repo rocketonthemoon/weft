@@ -108,6 +108,24 @@ test("saving and closing work wherever the focus is", async () => {
   await menu("Save All");
   await until(() => read("one-with-a-long-name.txt").endsWith("mine!"), "it is saved from the menu");
   await win.getByText("Saved", { exact: true }).waitFor();
+  // The answer to a save can take long. What is typed and saved until then is no change by someone else.
+  await win.evaluate(() => {
+    const real = window.fetch;
+    let slow = 1;
+    window.fetch = async (...a) => {
+      const r = await real(...a);
+      if (String(a[0]).includes("/file/save") && slow-- > 0) { await new Promise((ok) => setTimeout(ok, 1000)); window.fetch = real; }
+      return r;
+    };
+  });
+  await type("?");
+  await menu("Save");
+  await until(() => read("one-with-a-long-name.txt").endsWith("mine!?"), "the first one is written");
+  await type("#");
+  await menu("Save");
+  await until(() => read("one-with-a-long-name.txt").endsWith("mine!?#"), "the second one is written");
+  await win.getByText("Saved", { exact: true }).waitFor();
+  assert.equal(await win.getByText("changed outside of this tab").count(), 0);
   await file("one-with-a-long-name.txt").focus();
   await win.keyboard.press("ControlOrMeta+w");
   await win.getByRole("region", { name: "Code" }).waitFor({ state: "detached" });

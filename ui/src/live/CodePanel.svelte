@@ -10,12 +10,14 @@
   import { conflicts, kept } from "./conflicts.ts";
   import type { Change as Compared } from "./history.ts";
   import type { Editor } from "./editor.ts";
+  import { settings } from "./settings.svelte.ts";
 
   let { height, edge, code, git, gone, note, onwrote, onerror, onnote }: {
     height: number; edge: Snippet; code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
 
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
+  let looks: typeof import("./editor.ts").looks | undefined;
   const t = $derived(code.tab);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   // Two files of the same name are told apart by their folder.
@@ -26,7 +28,8 @@
     let made: Editor | undefined;
     import("./editor.ts").then((m) => {
       if (gone) return;
-      made = m.makeEditor(box);
+      made = m.makeEditor(box, untrack(() => settings.now));
+      looks = m.looks;
       editor = made;
     }, onerror);
     return () => {
@@ -57,6 +60,7 @@
   $effect(() => {
     editor?.updateOptions({ readOnly: !!t?.no });
   });
+  $effect(() => { const now = settings.now; if (looks) editor?.updateOptions(looks(now)); });
   $effect(() => {
     const to = code.line;
     if (!editor || !to || to.path !== code.path) return;

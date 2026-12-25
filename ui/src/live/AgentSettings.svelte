@@ -103,9 +103,9 @@
 
 {#snippet oops(at: string)}{#if problem && wrong === at}<p class="problem" role="alert">{problem}</p>{/if}{/snippet}
 
-<section class="settings" aria-label="Agent settings">
+<section aria-label="Agent settings">
   <div class="page" bind:this={page}>
-    <header><h1>Agents</h1><button class="icon" aria-label="Close the settings" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></header>
+    <h1>Agents</h1>
     <p>An agent reads and changes the files of your project when you ask for it. weft works with any that speaks the Agent Client Protocol. It adds none by itself, and a project can't add one either.</p>
 
     {#each agents.list as a (a.id)}
@@ -174,9 +174,7 @@
 </section>
 
 <style>
-  .settings { position: absolute; inset: 0; z-index: 4; overflow: auto; background: var(--bg); }
-  .page { container-type: inline-size; max-width: 720px; margin: 0 auto; padding: 24px 24px 48px; }
-  header { display: flex; align-items: center; justify-content: space-between; }
+  .page { container-type: inline-size; }
   h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--ink-hi); }
   h2 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 6px 0 16px; color: var(--ink-3); }

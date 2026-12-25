@@ -608,6 +608,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
     { label: "Go to File…", accelerator: "CommandOrControl+P", click: () => choose("goto") },
     { label: "Close Project", click: () => choose("home") }, { type: "separator" },
+    { label: "Settings…", accelerator: "CommandOrControl+,", click: () => choose("settings") }, { type: "separator" },
     { label: "Save", accelerator: "CommandOrControl+S", click: () => choose("save") },
     { label: "Save All", accelerator: "CommandOrControl+Shift+S", click: () => choose("save-all") },
     { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },

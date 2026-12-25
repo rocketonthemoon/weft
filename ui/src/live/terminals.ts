@@ -4,6 +4,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { shell } from "./api.ts";
+import { fontName, usual, type Values } from "./settings.ts";
 
 interface Entry { term: Terminal; fit: FitAddon }
 
@@ -36,8 +37,11 @@ function follow(e: MouseEvent, address: string) {
   else window.open(address, "_blank", "noopener");
 }
 
+const looks = (v: Values) => ({ fontSize: v["terminal.fontSize"], fontFamily: `${fontName(v["terminal.fontFamily"])}Menlo, Monaco, Consolas, "Courier New", monospace`, cursorBlink: v["terminal.cursorBlink"], scrollback: v["terminal.scrollback"] });
+
 export class Terminals {
   #all = new Map<string, Entry>();
+  #looks = looks(usual);
   #input: (id: string, text: string) => void;
   #size: (id: string, cols: number, rows: number) => void;
 
@@ -50,7 +54,7 @@ export class Terminals {
     let e = this.#all.get(id);
     if (!e) {
       const term = new Terminal({
-        convertEol: false, scrollback: 5000, fontSize: 12, lineHeight: 1.3, fontFamily: 'Menlo, Monaco, Consolas, "Courier New", monospace',
+        convertEol: false, lineHeight: 1.3, ...this.#looks,
         theme: { background: "#181818", foreground: "#cccccc", cursor: "#cccccc", selectionBackground: "#264f78" },
       });
       const says = (address = "") => { if (term.element) term.element.title = address; }; // the text of a link can say something else
@@ -66,6 +70,17 @@ export class Terminals {
       this.#all.set(id, e);
     }
     return e;
+  }
+
+  /** What the person set, also for the terminals that are open. */
+  set(v: Values) {
+    this.#looks = looks(v);
+    for (const [id, e] of this.#all) {
+      Object.assign(e.term.options, this.#looks);
+      if (!e.term.element?.isConnected || !e.term.element.clientHeight) continue; // it is measured when it is shown
+      e.fit.fit();
+      this.#size(id, e.term.cols, e.term.rows);
+    }
   }
 
   focus(id: string) {

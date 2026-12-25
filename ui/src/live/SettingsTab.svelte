@@ -1,0 +1,234 @@
+<script lang="ts" module>
+  export type Part = "look" | "canvas" | "editor" | "terminal" | "agents" | "access" | "web" | "files" | "notifications" | "updates";
+</script>
+
+<script lang="ts">
+  import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
+  import AgentSettings from "./AgentSettings.svelte";
+  import * as core from "./api.ts";
+  import { size } from "./history.ts";
+  import { settings } from "./settings.svelte.ts";
+  import { sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
+  import { ruleWords } from "./steps.ts";
+
+  let { part = $bindable(), agents, project, id, version, newer, onstart, onrun, onclose, onerror }: {
+    part: Part; agents: Agents; project: string; id: number; version: string; newer: string;
+    onstart: (agent: string) => void; onrun: () => void; onclose: () => void; onerror: (e: unknown) => void } = $props();
+
+  const names: Record<string, string> = Object.fromEntries(sections);
+  const parts = $derived<[Part, string, string][]>([
+    ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
+    ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", "Web search", "globe"],
+    ...(project ? [["files", "Files and commands", "history"] as [Part, string, string]] : []), ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
+  const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
+
+  // Finding one
+  let query = $state("");
+  const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
+  const words: Partial<Record<Part, string>> = { agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", files: "files history versions commands run" };
+  const found = $derived(asked.length ? all.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
+  const foundParts = $derived(asked.length ? parts.filter(([p, name]) => words[p] && fits(`${name} ${words[p]}`)) : []);
+
+  // The file itself
+  let file = $state(false);
+  let maker: { text(now: string): void; go(line: number): void } | null = null;
+  function code(node: HTMLElement) {
+    let gone = false;
+    let end = () => {};
+    import("./editor.ts").then((m) => {
+      if (gone) return;
+      const e = m.settingsEditor(node, settings.text, settings.now, (text) => settings.write(text).catch(onerror));
+      maker = e;
+      const stop = $effect.root(() => {
+        $effect(() => e.text(settings.text));
+        $effect(() => e.looks(settings.now));
+        $effect(() => e.marks(settings.troubles));
+      });
+      end = () => { maker = null; stop(); e.close(); };
+    }, onerror);
+    return () => { gone = true; end(); };
+  }
+
+  let no = $state<{ id: string; says: string } | null>(null);
+  function set(s: Setting, value: Value | undefined, from?: HTMLInputElement | HTMLSelectElement) {
+    const back = () => {
+      if (from instanceof HTMLInputElement && from.type === "checkbox") from.checked = now(s) as boolean;
+      else if (from) from.value = String(now(s));
+    };
+    const says = settings.broken ? "settings.json has a mistake. Mend that first, so that nothing in it is lost." : value === undefined ? "" : wrong(s, value) && `${s.name} ${wrong(s, value)}.`;
+    no = says ? { id: s.id, says } : null;
+    if (says) return back();
+    // Back at weft's own way, it does not have to stand in the file.
+    settings.set(s.id, value === s.is ? undefined : value).catch((e) => { onerror(e); back(); });
+  }
+  const now = (s: Setting) => settings.now[s.id as keyof typeof settings.now] as Value;
+  const said = (s: Setting) => (s.kind === "switch" ? (s.is ? "on" : "off") : "of" in s ? s.of.find(([v]) => v === s.is)![1] : s.kind === "number" ? `${s.is} ${s.unit}` : "weft's own font");
+
+  // What does not stand in the file: agents could change it there, or it is a secret, or it belongs to one project.
+  let rules = $state.raw<string[]>([]);
+  $effect(() => { if (project) { void agents.thread?.status; agents.allowed().then((r) => (rules = r), onerror); } });
+  let can = $state.raw<HandGroup[]>([]);
+  $effect(() => { if (project) agents.hands().then((g) => (can = g), onerror); });
+  const turn = async (id: string, on: boolean) => { try { can = await agents.setHands(id, on); } catch (e) { can = [...can]; onerror(e); } };
+  const forget = async (r: string) => { await agents.disallow(r); rules = await agents.allowed(); };
+  let hasKey = $state(false);
+  let key = $state("");
+  $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
+  const saveKey = async (value: string) => { hasKey = (await setWebKey(value)).key; key = ""; };
+  let kept = $state(-1);
+  let sure = $state(false);
+  const past = <T>(what: string) => core.call<T>("POST", `/live/history/${what}?project=${id}`, {});
+  const measure = () => past<{ size: number }>("size").then((r) => (kept = r.size));
+  $effect(() => { if (id) measure().catch(onerror); });
+  const clear = async () => { sure = false; await past("clear"); await measure(); };
+</script>
+
+{#snippet row(s: Setting)}
+  {@const own = settings.own.has(s.id)}
+  <div class="row" class:own>
+    <div class="top"><label for={s.id}>{s.name}</label>{#if own}<button class="icon" aria-label="Set {s.name} back to {said(s)}" title="Back to {said(s)}" onclick={() => set(s, undefined)}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}</div>
+    {#if s.about && s.kind !== "switch"}<p id="{s.id}-about">{s.about}</p>{/if}
+    {#if s.kind === "switch"}
+      <div class="line"><input id={s.id} type="checkbox" aria-label={s.name} checked={now(s) as boolean} onchange={(e) => set(s, e.currentTarget.checked, e.currentTarget)} />{#if s.about}<label class="about" for={s.id}>{s.about}</label>{:else}<label class="about" for={s.id}>{now(s) ? "On" : "Off"}</label>{/if}</div>
+    {:else if s.kind === "number"}
+      <div class="line"><input id={s.id} class="number" type="number" min={s.min} max={s.max} value={now(s)} onchange={(e) => { set(s, e.currentTarget.valueAsNumber, e.currentTarget); }} /><span class="about">{s.unit}</span></div>
+    {:else if s.kind === "words"}
+      <input id={s.id} class="words" aria-describedby="{s.id}-about" spellcheck="false" autocomplete="off" placeholder={s.hint} value={now(s)} onchange={(e) => set(s, e.currentTarget.value.trim(), e.currentTarget)} />
+    {:else if s.kind === "choice"}
+      <select id={s.id} aria-describedby="{s.id}-about" value={now(s)} onchange={(e) => set(s, e.currentTarget.value, e.currentTarget)}>{#each s.of as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
+    {:else}
+      <div class="line colours">
+        {#each s.of as [v, name] (v)}<button class="swatch" class:on={now(s) === v} style:background={v} aria-label="{s.name}: {name}" aria-pressed={now(s) === v} title={name} onclick={() => set(s, v)}>{#if now(s) === v}<i aria-hidden="true" class="codicon codicon-check"></i>{/if}</button>{/each}
+        <label class="any" class:on={!s.of.some(([v]) => v === now(s))}><input id={s.id} type="color" value={now(s)} onchange={(e) => { set(s, e.currentTarget.value, e.currentTarget); }} />Your own</label>
+      </div>
+    {/if}
+    {#if no?.id === s.id}<p class="no" role="alert">{no.says}</p>{/if}
+  </div>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="settings" aria-label="Settings">
+  <div class="head">
+    <input type="search" aria-label="Search settings" placeholder="Search settings" spellcheck="false" bind:value={query} disabled={file} />
+    <button class="plain" aria-pressed={file} title={settings.path} onclick={() => { file = !file; query = ""; }}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
+  </div>
+  {#if settings.troubles.length}
+    <div class="trouble" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>Line {settings.troubles[0].line} of settings.json: {settings.troubles[0].says}. {settings.broken ? "Until it is right, weft goes on with what it had." : "weft leaves that out."}</span>
+      <button class="plain" onclick={() => { const { line } = settings.troubles[0]; if (file) maker?.go(line); else file = true; }}>Show it</button></div>
+  {/if}
+  {#if file}
+    <p class="where">{settings.path}<span>Saved as you type. Only what differs from weft's own way has to stand here.</span></p>
+    <div class="file" {@attach code}></div>
+  {:else}
+    <div class="two">
+      <nav aria-label="Parts of the settings">
+        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i>{name}{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{/if}</button>{/each}
+      </nav>
+      <div class="scroll">{#key asked.length ? "" : at}<div class="page">
+        {#if asked.length}
+          {#each found as s, i (s.id)}{#if s.section !== found[i - 1]?.section}<h1 class:next={i > 0}>{names[s.section]}</h1>{/if}{@render row(s)}{/each}
+          {#each foundParts as [p, name] (p)}<button class="go" onclick={() => { query = ""; part = p; }}>{name}<i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{/each}
+          {#if !found.length && !foundParts.length}<p>No setting has “{query.trim()}” in it.</p>{/if}
+        {:else if at === "agents"}
+          <AgentSettings {agents} project={!!project} {onstart} {onclose} />
+        {:else if at === "access"}
+          <h1>What agents can do in {project}</h1>
+          <p>Agents still have their own ways to work with files and commands. How much they may do without asking you is a choice in each thread.</p>
+          {#each can as g (g.id)}<label class="check"><input type="checkbox" checked={g.on} onchange={(e) => turn(g.id, e.currentTarget.checked)} /><span>{g.name}<small>{g.about}</small></span></label>{/each}
+          {#if rules.length}
+            <h2>Agents may always do this here</h2>
+            {#each rules as r (r)}<div class="rule"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="plain" aria-label="Ask again before: {ruleWords(r)}" onclick={() => forget(r).catch(onerror)}>Ask again</button></div>{/each}
+          {/if}
+        {:else if at === "web"}
+          <h1>Web search for agents</h1>
+          <p>Searches go to Exa (exa.ai), with nothing else about you or your project. Free up to a limit.</p>
+          {#if hasKey}<p>Your own key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
+          {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
+        {:else if at === "files"}
+          <h1>Files and commands of {project}</h1>
+          <h2>Commands</h2>
+          <p>What weft starts for this project, and where you can change it.</p>
+          <button class="plain" onclick={onrun}>Show what weft runs</button>
+          <h2>Earlier versions</h2>
+          <p>weft keeps earlier versions of files that you or agents changed here{kept < 0 ? "" : `: ${size(kept)} on this computer`}. It never deletes them by itself.</p>
+          {#if sure}<p class="warn">Delete all earlier versions of {project}? The files themselves stay as they are. This can't be taken back.</p>
+            <div class="line"><button class="plain" onclick={() => clear().catch(onerror)}>Delete them</button><button class="plain" onclick={() => (sure = false)}>Keep them</button></div>
+          {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}
+        {:else}
+          <h1>{names[at]}</h1>
+          {#if at === "updates"}<p>This is weft {version}.</p>
+            {#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer()}>Get weft {newer}</button>{/if}{/if}
+          {#each all.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
+        {/if}
+      </div>{/key}</div>
+    </div>
+  {/if}
+</section>
+
+<style>
+  .settings { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--bg); container-type: inline-size; }
+  .head { display: flex; gap: 8px; flex: none; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .head input { flex: 1; min-width: 80px; }
+  input:not([type="checkbox"], [type="color"]), select { height: 28px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  input:disabled { opacity: 0.5; }
+  .plain { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .plain:hover:enabled { background: var(--line-2); }
+  .plain:disabled { opacity: 0.5; cursor: default; }
+  .plain i { font-size: 14px; }
+  .trouble { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 16px; background: #3a2d14; color: var(--ink-hi); }
+  .trouble span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
+  .where { flex: none; margin: 0; padding: 8px 16px; font: 12px/18px var(--mono); overflow-wrap: anywhere; user-select: text; }
+  .where span { display: block; font-family: system-ui, sans-serif; user-select: none; }
+  .file { flex: 1; min-height: 0; }
+  .two { display: flex; flex: 1; min-height: 0; }
+  nav { flex: none; width: 200px; padding: 8px 0; overflow: auto; border-right: 1px solid var(--line); }
+  nav button { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 16px; color: var(--ink); text-align: left; }
+  nav button:hover { background: var(--hover); }
+  nav button.on { background: var(--sel); color: var(--ink-hi); }
+  nav i { font-size: 14px; }
+  nav b { min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+  .scroll { flex: 1; min-width: 0; overflow: auto; }
+  .page { max-width: 760px; padding: 20px 32px 48px; }
+  h1 { margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--ink-hi); overflow-wrap: anywhere; }
+  h1.next { margin-top: 24px; }
+  h2 { margin: 24px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
+  p { margin: 0 0 8px; color: var(--ink-3); }
+  .row { position: relative; padding: 12px 0; }
+  .row.own::before { content: ""; position: absolute; left: -14px; top: 14px; bottom: 14px; width: 2px; background: var(--blue); }
+  .top { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+  .top label { font-weight: 600; color: var(--ink-hi); }
+  .row p { margin-bottom: 6px; }
+  .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .about { color: var(--ink-3); }
+  input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+  .number { width: 88px; }
+  .words, select { width: 100%; max-width: 320px; }
+  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(255 255 255 / 25%); border-radius: 4px; color: #fff; }
+  .swatch.on, .any.on { outline: 1px solid var(--ink-hi); outline-offset: 1px; }
+  .any { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 1px solid var(--line-2); border-radius: 4px; cursor: pointer; }
+  .any input { width: 24px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
+  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon i { font-size: 14px; }
+  .no { margin: 6px 0 0; color: #f48771; }
+  .warn { color: var(--ink-hi); }
+  .check { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; color: var(--ink-hi); }
+  .check input { margin-top: 1px; }
+  small { display: block; font-size: 12px; color: var(--ink-3); }
+  .rule { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); }
+  form { display: flex; gap: 8px; }
+  .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: #4daafc; }
+  .go:hover { text-decoration: underline; }
+  @container (max-width: 620px) {
+    nav { width: 176px; }
+    nav button { padding: 0 8px 0 12px; }
+    .page { padding: 16px 20px 32px; }
+  }
+  @container (max-width: 430px) {
+    .two { flex-direction: column; }
+    nav { display: flex; width: auto; padding: 0 8px; overflow-x: auto; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--line); }
+    nav button { flex: none; width: auto; height: 32px; padding: 0 10px; }
+  }
+</style>

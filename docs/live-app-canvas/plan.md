@@ -33,7 +33,7 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
 - **The real codebase.** weft works directly in the opened folder, on the branch that is checked out. It makes no
   copy and never creates or switches a branch by itself. The person picks the branch.
 - The canvas is an editor tab. Code files and diffs open as editor tabs next to it.
-- The left side has eight views: Pages, Files, Search, Images, Run, Source Control, Comments, Settings.
+- The left side has seven views: Pages, Files, Search, Images, Run, Source Control, Comments. The gear below them opens Settings as a tab beside the canvas.
 
 ## Two rules that shape everything
 

@@ -1,19 +1,23 @@
 package live
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/rocketonthemoon/weft/internal/disk"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 )
-
-// prefs are the person's choices for weft as a whole.
-type prefs struct {
-	Tell bool `json:"tell"` // notifications of the system
-	Look bool `json:"look"` // for new versions, at the start
-}
 
 // layout is how wide and high the person made the panes, in pixels. 0 is weft's own size.
 type layout struct {
@@ -76,28 +80,79 @@ func (s *Server) prefRoutes() {
 		}
 		return l, s.cfg.Store.SetSetting(r.Context(), "layout", string(text))
 	})
-	s.handle("GET /live/prefs", func(r *http.Request) (any, error) {
-		tell, _, err := s.cfg.Store.Setting(r.Context(), "tell")
+	s.handle("GET /live/settings", func(r *http.Request) (any, error) { return s.settings(r.Context()) })
+	s.handle("POST /live/settings", func(r *http.Request) (any, error) {
+		var in struct {
+			Text string `json:"text"`
+			Was  string `json:"was"` // the rev it was made from
+		}
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		if len(in.Text) > mostSettings {
+			return nil, httpError{http.StatusRequestEntityTooLarge, "That is too long for the settings."}
+		}
+		root, err := os.OpenRoot(s.cfg.State)
 		if err != nil {
 			return nil, err
 		}
-		look, _, err := s.cfg.Store.Setting(r.Context(), "look")
-		return prefs{Tell: tell != "no", Look: look != "no"}, err
-	})
-	s.handle("POST /live/prefs", func(r *http.Request) (any, error) {
-		var p prefs
-		if err := readJSON(r, &p); err != nil {
+		defer func() { _ = root.Close() }()
+		if err := safe.Write(root, settingsFile, strings.NewReader(in.Text), in.Was, 0o600); err != nil {
+			if errors.Is(err, safe.ErrChanged) {
+				return nil, httpError{http.StatusConflict, "settings.json was changed by another program meanwhile. Nothing was overwritten."}
+			}
 			return nil, err
 		}
-		for name, on := range map[string]bool{"tell": p.Tell, "look": p.Look} {
-			value := "yes"
-			if !on {
-				value = "no"
-			}
-			if err := s.cfg.Store.SetSetting(r.Context(), name, value); err != nil {
-				return nil, err
+		return s.settings(r.Context())
+	})
+}
+
+const (
+	settingsFile = "settings.json"
+	mostSettings = 1 << 20
+)
+
+// ownSettings is the file as the person wrote it. What stands in it is read by the interface: it is about how weft looks
+// and behaves. What agents may do is not in it, because an agent that can write files could change it there.
+type ownSettings struct {
+	Text string `json:"text"`
+	Path string `json:"path"`
+	Rev  string `json:"rev"` // "" while there is no file
+}
+
+func (s *Server) settings(ctx context.Context) (ownSettings, error) {
+	v := ownSettings{Path: filepath.Join(s.cfg.State, settingsFile)}
+	root, err := os.OpenRoot(s.cfg.State)
+	if err != nil {
+		return v, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := safe.Open(root, settingsFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		v.Text = "// Your settings for weft. Change them here or in the Settings tab: both are the same.\n{\n"
+		// Earlier versions kept two choices in the database. Who said no meant it.
+		for _, old := range [][2]string{{"tell", "notifications.enabled"}, {"look", "updates.checkAtStart"}} {
+			if was, _, err := s.cfg.Store.Setting(ctx, old[0]); err != nil {
+				return v, err
+			} else if was == "no" {
+				v.Text += "  \"" + old[1] + "\": false,\n"
 			}
 		}
-		return p, nil
-	})
+		v.Text += "}\n"
+		return v, nil
+	}
+	if err != nil {
+		return v, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, mostSettings+1))
+	if err != nil {
+		return v, err
+	}
+	if len(b) > mostSettings || !utf8.Valid(b) {
+		return v, httpError{http.StatusUnprocessableEntity, "weft can't read settings.json: it is too long or not a text. Its own settings count until then."}
+	}
+	sum := sha256.Sum256(b)
+	v.Text, v.Rev = string(b), hex.EncodeToString(sum[:])
+	return v, nil
 }

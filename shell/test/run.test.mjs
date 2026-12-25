@@ -139,8 +139,9 @@ test("the person hears of the agent only while weft is not in front, and only if
 
   await weft.evaluate(() => { globalThis.front = false; });
   await win.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Settings" }).click();
-  await shoot("settings");
-  await win.getByRole("checkbox", { name: /Tell me/ }).uncheck();
+  await win.getByRole("navigation", { name: "Parts of the settings" }).getByRole("button", { name: "Notifications" }).click();
+  await win.getByRole("checkbox", { name: "Notifications of the system" }).uncheck();
+  await button("Close the settings").click();
   await send("write notes.txt three");
   await win.getByText("three").first().waitFor();
   await until(async () => !(await win.getByText("Working", { exact: true }).count()), "it is done");

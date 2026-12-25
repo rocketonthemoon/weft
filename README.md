@@ -44,7 +44,7 @@ npm start
 
 - weft works directly in your project folder, on the branch that is checked out. It adds no files of its own.
 - What weft itself remembers stays on your computer, in `weft` in your system's folder for settings: `weft.db` with a copy for each of the last
-  5 days, earlier versions of your files, and what you did not save.
+  5 days, earlier versions of your files, and what you did not save. `settings.json` there holds your own settings, the same as in the Settings tab.
 - **A file is always whole**, also after a crash, a power cut or on a full disk: weft writes the new version beside the old one and then swaps them.
 - **Earlier versions stay.** Everything that you or an agent change through weft can come back from the file's History. It keeps everything
   until you delete it in Settings.

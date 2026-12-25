@@ -66,7 +66,7 @@ test("a page can't take what the person types into weft", async () => {
   // Not frame.evaluate before the keys: for the browser that is a click of the person.
   const frame = await show(`<title>x</title><input id="trap"><script>addEventListener("load", () => setInterval(() => document.querySelector("#trap").focus(), 20));</script>`);
   await win.getByRole("button", { name: "Settings" }).first().click();
-  await win.getByRole("button", { name: "Add an agent" }).first().click();
+  await win.getByRole("navigation", { name: "Parts of the settings" }).getByRole("button", { name: "Agents" }).click();
   await ownAgent(win);
   const field = win.getByLabel("Command");
   await field.click();
@@ -90,7 +90,7 @@ test("nor right after the person used the page", async () => {
   await click(frame, "#b");
   for (const k of "ab") await realKey(weft, win, k);
   await until(() => frame.evaluate(() => got.join("") === "ab"), "the page has the keys that are for it");
-  await win.getByRole("button", { name: "Add an agent" }).first().click();
+  await win.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Settings" }).click(); // at the agents, as before
   const field = win.getByLabel("Search agents");
   await field.waitFor();
   await field.click();

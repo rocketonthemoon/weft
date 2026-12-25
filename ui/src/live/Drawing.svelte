@@ -1,6 +1,7 @@
 <script lang="ts">
   // The canvas of a design. The frame shows it; everything of weft lies above, so the mouse never touches the frame.
   import { onMount } from "svelte";
+  import { settings } from "./settings.svelte.ts";
   import { wheelZoom, type Canvas } from "./canvas.ts";
   import type { Code } from "./code.svelte.ts";
   import Light from "./Shine.svelte";
@@ -222,7 +223,7 @@
     if (draw.typing) draw.written();
     const unit = e.deltaMode === 1 ? 16 : 1;
     const p = at(e);
-    if (e.ctrlKey || e.metaKey) draw.zoom(wheelZoom(e.deltaY * unit), p.x, p.y);
+    if (e.ctrlKey || e.metaKey || settings.now["canvas.wheel"] === "zoom" && !e.shiftKey && !e.deltaX) draw.zoom(wheelZoom(e.deltaY * unit), p.x, p.y);
     else draw.look({ ...draw.cam, x: draw.cam.x - (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, y: draw.cam.y - (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit });
   }
   const passive = (node: HTMLElement) => { node.addEventListener("wheel", wheel, { passive: false }); return { destroy: () => node.removeEventListener("wheel", wheel) }; };
@@ -321,7 +322,7 @@
 </div>
 
 <style>
-  .drawing { position: absolute; inset: 0; z-index: 4; overflow: hidden; background: var(--bg); cursor: default; touch-action: none; }
+  .drawing { position: absolute; inset: 0; z-index: 4; overflow: hidden; background: var(--canvas, var(--bg)); cursor: default; touch-action: none; }
   .drawing.over { box-shadow: inset 0 0 0 2px var(--blue); }
   .hand, .hand * { cursor: grab; }
   .held, .held * { cursor: grabbing; }

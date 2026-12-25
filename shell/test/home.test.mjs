@@ -101,7 +101,7 @@ test("a wish without an agent opens the project and asks for an agent", async ()
   await win.waitForSelector("h1:has-text('atlas')");
   await win.waitForSelector(".over");
   await win.getByText("Add an agent. What you wrote waits for it.").waitFor();
-  await win.locator(".over").getByRole("button", { name: /^Close/ }).first().click();
+  await win.getByRole("button", { name: "Close the settings" }).click();
 });
 
 test("the edges of the panes can be pulled, and pulled shut and open again", async () => {
