@@ -557,9 +557,9 @@ func TestTwoThreadsAtOnce(t *testing.T) {
 	b.must(b.m.Stop(one))
 	b.must(b.m.Stop(two))
 	b.thread = one
-	b.until(Idle)
+	_, list := b.until(Idle)
 	if got := b.files(); got != "changed a" {
-		t.Errorf("one: %q", got)
+		t.Errorf("one: %q, and it said %q", got, list[len(list)-1].Text)
 	}
 	b.thread = two
 	b.until(Idle)

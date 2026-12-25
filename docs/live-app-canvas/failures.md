@@ -93,6 +93,7 @@ design but has no test of its own.
 | Kept text is damaged | Is put aside, and weft starts | a damaged one is put aside |
 | `settings.json` has a mistake | Says in which line, goes on with what it had, and changes nothing in the file | settings.json is edited in the tab, and a mistake in it takes nothing away |
 | Another program changes `settings.json` at the same time | Takes that over, and overwrites nothing | `TestSettingsFile`, another program's change is taken over, and not overwritten |
+| Another program, such as a virus scanner, reads a file while weft replaces it (Windows) | Waits up to a second for it, then says that another program uses the file | `TestWriteWhileAnotherProgramReads` |
 
 ## Agents that control weft
 
