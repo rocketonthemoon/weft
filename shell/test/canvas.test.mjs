@@ -163,6 +163,18 @@ test("a page that scrolls to something moves itself, never the canvas", async ()
   await win.getByRole("button", { name: "Show all pages" }).click();
 });
 
+test("a link that comes right after another change is found", async () => {
+  const page = await board((await tabs())[0]);
+  await page.evaluate(async () => {
+    document.body.append(document.createElement("i"));
+    await new Promise((ok) => setTimeout(ok, 200)); // weft looks away for a moment after each change
+    const a = document.createElement("a");
+    a.href = "/later";
+    document.body.append(a);
+  });
+  await until(async () => (await tabs()).includes("/later"), "the page of the link is there");
+});
+
 test("a hostile page gets nothing of weft", async () => {
   await open(`${origin}/hostile`);
   const page = await until(async () => { const f = await board("/hostile"); return (await f.evaluate("window.finished")) && f; }, "the attempts finish");

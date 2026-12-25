@@ -83,18 +83,26 @@ if (window === window.top) {
   let told = "";
   const links = () => {
     const found = new Set();
+    const read = new Set(); // to take an address apart costs much, and long lists have the same links over and over
     for (const a of document.querySelectorAll("a[href]")) {
-      if (a.origin === location.origin && !a.hasAttribute("download") && found.size < 200) found.add(a.origin + a.pathname + a.search);
+      const href = a.getAttribute("href");
+      if (read.has(href) || a.hasAttribute("download")) continue;
+      read.add(href);
+      if (a.origin === location.origin) found.add(a.origin + a.pathname + a.search);
+      if (found.size >= 200) break;
     }
     const now = [...found].join("\n");
     if (now && now !== told) say("links", { links: [...found] });
     told = now;
   };
-  let soon = 0;
-  addEventListener("DOMContentLoaded", () => {
-    links();
-    new MutationObserver(() => { soon ||= setTimeout(() => { soon = 0; links(); say("changed"); }, 500); }).observe(document, { childList: true, subtree: true });
-  }, { once: true });
+  // The browser writes down every single change for whoever watches, and the page pays for that. So after a change weft
+  // looks away until it has told it: what changes meanwhile is in what it finds then.
+  const changes = new MutationObserver(() => {
+    changes.disconnect();
+    setTimeout(() => { links(); say("changed"); look(); }, 500);
+  });
+  const look = () => changes.observe(document, { childList: true, subtree: true });
+  addEventListener("DOMContentLoaded", () => { links(); look(); }, { once: true });
   // Real clicks and keys only: a script can't pretend to be the person.
   for (const type of ["pointerdown", "keydown"]) addEventListener(type, (e) => { if (e.isTrusted) say("press", type === "keydown" ? { key: true } : { x: e.clientX, y: e.clientY }); }, { capture: true, passive: true });
   // While Alt is held the person marks an area; weft's page can't see the key when this frame has the focus.
@@ -180,8 +188,22 @@ function reader() {
     sheets = list;
   };
   setInterval(styles, 500);
-  const watch = () => new MutationObserver(now).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
-  watch();
+  // To be told of every change is work for the page. So nobody looks while it loads, and for a moment after a change. All that
+  // time counts as a change, so an agent never goes on too early.
+  let away = true;
+  const watch = new MutationObserver(() => {
+    now();
+    away = true;
+    watch.disconnect();
+    setTimeout(look, 50);
+  });
+  const look = () => {
+    now();
+    away = false;
+    watch.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", look, { once: true });
+  else look();
 
   const line = (t, n = 300) => {
     const s = String(t ?? "").replace(/\s+/g, " ").trim();
@@ -428,7 +450,7 @@ function reader() {
       s.scrollTo({ top, behavior: "instant" });
       return Math.abs(s.scrollTop - was) < 1 ? { note: "It could not scroll any further." } : {};
     },
-    calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: performance.now() - changed, restless: restless(), title: line(document.title) }),
+    calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: away ? 0 : performance.now() - changed, restless: restless(), title: line(document.title) }),
     has: (text) => ({ is: (document.body?.innerText ?? "").replace(/\s+/g, " ").toLowerCase().includes(line(text, 1000).toLowerCase()) }),
   };
 }
@@ -552,17 +574,19 @@ function editor(say) {
     // Everything that can be seen on the page, in order.
     layers() {
       const out = [];
-      const walk = (el, up) => {
+      const walk = (el, up, way) => {
+        let i = -1;
         for (const c of el.children) {
+          i++;
           if (out.length >= 500 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(c.localName)) continue;
           const s = getComputedStyle(c);
           if (s.display === "none") continue;
           const n = number(c);
-          out.push({ id: n, up, label: label(c), text: own(c).slice(0, 60), place: place(c) });
-          if (c.localName !== "svg") walk(c, n);
+          out.push({ id: n, up, label: label(c), text: own(c).slice(0, 60), place: [...way, i] });
+          if (c.localName !== "svg") walk(c, n, [...way, i]);
         }
       };
-      if (document.body) walk(document.body, 0);
+      if (document.body) walk(document.body, 0, place(document.body));
       return out;
     },
     // The element that is now at a place where another was before the page loaded again.
