@@ -581,6 +581,27 @@ What was tried first, and what came of it:
 - The page does not come to the front while the person types, moves the canvas, designs or holds a tool.
 - There is no pointer: what the agent clicks is in its thread.
 
+## What is large
+
+Measured on 4 processors without a graphics card, before and after:
+
+| What | Before | Now |
+| --- | --- | --- |
+| Dragging 1,000 layers of a design, and 3,000 | 55 and 25 pictures a second | 60 and 53 |
+| Picture of a page of 24,500 pixels at 2x | 17.8 s | 5.9 s, file 6% larger |
+| Picture of a page of 3,000 pixels at 2x | 5.3 s | 2.7 s |
+| Rejecting changes in 500 files (`TestRejectMany`) | 2.9 s | 0.74 s |
+| Opening a folder of 5,000 files, the window is busy | 363 ms | 22 ms |
+| Showing 2,000 search results, the window is busy | about 130 ms | 20 ms |
+
+- **Dragging** (`carry` in `draw.svelte.ts`): more than 100 layers get a mark, and one rule moves all that have it. Where each one stands is
+  written once, when they are let go. The mark is gone before anything is written.
+- **Pictures** (`export.mjs`, `stack.mjs`): a hidden window falls asleep between two captures and needs a second to wake up, so a screencast
+  that nobody looks at keeps it awake. Parts of a long page are packed on several threads while the next one is taken.
+- **Many files** (`history.go`): eight files at a time are kept and written. The operation is noted only when all old versions are on the disk.
+  Files that are one under two names, and all that is deleted, go one after the other.
+- **Long lists** (`rows.svelte.ts`): from 300 rows on, only those in sight are in the page, and the one with the focus.
+
 ## The tools on the canvas
 
 Use the app (V), Choose an element (S), Move the canvas (H), Comment (C) and Ask about an area (A). The first three stay until another

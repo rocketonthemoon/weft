@@ -42,6 +42,7 @@ design but has no test of its own.
 | --- | --- | --- |
 | Stopped in the middle of writing one file | The old file, or the new one | `TestStopAnywhere`, `TestKilled` |
 | Stopped in the middle of changing several files | Offers to finish it or to take it back | a change of several files that was cut off can be finished or taken back |
+| One of many files can't be written | None stays changed, also when eight are written at a time | `TestManyOrNone` |
 | The part that works with files (the core) crashes | A new one starts, and the window goes on. The second time in a minute it asks | the core is killed while an agent works: weft starts it again, and nothing is lost |
 | The core does not answer for 30 seconds | Wait, or start it again | what does not answer is told once, and when it is back |
 | The window crashes | It loads again, with unsaved text | the window breaks: text that was not saved is there again |
