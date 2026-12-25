@@ -346,6 +346,40 @@ test("what nobody touched stays in the file as it was", async () => {
   await tree.getByRole("treeitem", { name: "Headline" }).waitFor();
 });
 
+test("many layers at once are moved, copied and given a size, each as it should", async () => {
+  const good = text();
+  const N = 600;
+  const many = Array.from({ length: N }, (_, i) => `    <div data-name="L${i}" style="position: absolute; left: ${(i % 30) * 20}px; top: ${Math.floor(i / 30) * 20}px; width: 10px; height: 10px; background: #cccccc;">${i ? "" : "<b style=\"position: absolute;\"></b>"}</div>`).join("\n");
+  writeFileSync(file, good.replace(/<body>[^]*<\/body>/, `<body>\n  <section data-board="Many" style="position: absolute; left: 0px; top: 0px; width: 800px; height: 600px; background: #ffffff;">\n${many}\n  </section>\n</body>`));
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "L1", exact: true }).waitFor();
+  await click(25, 5);
+  const all = () => design().evaluate(() => [...document.querySelectorAll("[data-board] > div")].map((e) => [parseFloat(e.style.left), parseFloat(e.style.top), parseFloat(e.style.width)].join(" ")));
+  const want = (dx, dy, w = 10) => Array.from({ length: N }, (_, i) => `${(i % 30) * 20 + dx} ${Math.floor(i / 30) * 20 + dy} ${w}`);
+  const is = (list, what) => until(async () => JSON.stringify(await all()) === JSON.stringify(list), what);
+  await is(want(0, 0), "they are there");
+  await win.keyboard.press("Control+a");
+  await win.getByRole("heading", { name: `${N} layers` }).waitFor();
+  await win.keyboard.press("ArrowRight");
+  await is(want(1, 0), "the arrow moves each of them");
+  await win.keyboard.press("Control+z");
+  await is(want(0, 0), "one step takes it back");
+  await win.getByRole("heading", { name: `${N} layers` }).waitFor(); // they are still chosen
+  await field("W").fill("12");
+  await field("W").press("Enter");
+  await is(want(0, 0, 12), "each has the size");
+  await until(async () => (await field("W").inputValue()) === "12", "the panel says so");
+  await win.keyboard.press("Control+z");
+  await is(want(0, 0), "and its old one again");
+  await win.keyboard.press("Control+d");
+  await until(async () => (await all()).length === 2 * N, "each has a copy");
+  assert.deepEqual((await all()).filter((_, i) => i % 2), want(16, 16), "beside it");
+  await win.keyboard.press("Delete");
+  await is(want(0, 0), "only the copies go");
+  await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
+  writeFileSync(file, good);
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).waitFor();
+});
+
 test("two changes at the same time: the person decides", async () => {
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   const theirs = text().replace("Ferry", "Night ferry");

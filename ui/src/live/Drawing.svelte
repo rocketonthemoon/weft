@@ -19,7 +19,7 @@
   const t = $derived(code.tabs.find((x) => x.path === draw.path));
   const read = <T,>(fn: () => T) => { void draw.at; return fn(); };
   const boxes = $derived(read(() => draw.chosen.filter((e) => e.isConnected).map((e) => draw.box(e))));
-  const around = $derived(read(() => draw.around(draw.chosen.filter((e) => e.isConnected))));
+  const around = $derived(draw.join(boxes));
   const hover = $derived(read(() => (draw.over?.isConnected && !draw.chosen.includes(draw.over) && !busy ? draw.box(draw.over) : null)));
   const labels = $derived(read(() => draw.boards.map((e) => ({ e, name: draw.label(e), b: draw.box(e) }))));
   const one = $derived(draw.one);
@@ -154,7 +154,7 @@
       if (draw.locked) return;
       if (!begin) {
         if (m.altKey) draw.double(false);
-        start = draw.chosen.filter((x) => draw.isFree(x)).map((x) => ({ e: x, ...draw.spot(x) }));
+        start = draw.spots(draw.chosen);
         begin = draw.around(start.map((s) => s.e));
       }
       last = p;

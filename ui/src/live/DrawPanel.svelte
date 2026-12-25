@@ -6,7 +6,7 @@
   let { draw, onask, onbuild }: { draw: Draw; onask: () => void; onbuild: () => void } = $props();
 
   const one = $derived(draw.one);
-  const read = <T,>(fn: () => T) => { void draw.at; return fn(); };
+  const read = <T,>(fn: () => T) => { void draw.edits; return fn(); };
   const whole = (n: number) => Math.round(n * 100) / 100;
   const plain = (f: string) => f.split(",")[0].trim().replace(/^["']|["']$/g, "");
   const shadows: [string, string][] = [["None", ""], ["Small", "0 1px 3px rgb(0 0 0 / 0.16)"], ["Medium", "0 6px 20px rgb(0 0 0 / 0.16)"], ["Large", "0 18px 48px rgb(0 0 0 / 0.24)"]];
@@ -23,7 +23,16 @@
       gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
     };
   }
-  const all = $derived(read(() => draw.chosen.filter((e) => e.isConnected).map(facts)));
+  // With many layers chosen, reading them all takes longer than a picture on the screen. So the numbers follow once a drag pauses.
+  const many = $derived(draw.chosen.length > 100);
+  let settled = $state(0);
+  $effect(() => {
+    const n = draw.edits;
+    if (!many) return;
+    const t = setTimeout(() => (settled = n), 100);
+    return () => clearTimeout(t);
+  });
+  const all = $derived.by(() => { void (many ? settled : draw.edits); return draw.chosen.filter((e) => e.isConnected).map(facts); });
   const c = $derived(all[0] ?? null);
   type Facts = ReturnType<typeof facts>;
   const every = (k: "text" | "svg" | "picture") => all.every((f) => f[k]);
@@ -37,9 +46,9 @@
 
   const save = (p: string) => (v: string, variable?: string) => draw.style(p, variable ? `var(${variable})` : v);
   const show = (p: string) => (v: string) => draw.style(p, v, false);
-  function measure(side: "width" | "height", n: number) { for (const x of draw.chosen) draw.size(x, side, n); draw.commit(); }
-  function move(side: "x" | "y", n: number) { for (const x of draw.chosen) if (draw.isFree(x)) { const s = draw.spot(x); draw.place(x, side === "x" ? n : s.x, side === "y" ? n : s.y); } draw.commit(); }
-  function fill(v: string, name?: string) { for (const x of draw.chosen) if (draw.css(x).backgroundImage !== "none") draw.set(x, "background-image", "none"); save("background-color")(v, name); }
+  function measure(side: "width" | "height", n: number) { draw.sizes(draw.chosen.map((e) => ({ e, n })), side); draw.commit(); }
+  function move(side: "x" | "y", n: number) { for (const s of draw.spots(draw.chosen)) draw.place(s.e, side === "x" ? n : s.x, side === "y" ? n : s.y); draw.commit(); }
+  function fill(v: string, name?: string) { for (const x of draw.chosen.filter((e) => draw.css(e).backgroundImage !== "none")) draw.set(x, "background-image", "none"); save("background-color")(v, name); }
 
   // A field takes a value with Enter, and Esc puts the old one back. Then the keys are for the canvas again, so the next tool is one key away.
   let fresh: HTMLInputElement | null = null;

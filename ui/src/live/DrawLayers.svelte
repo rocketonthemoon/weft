@@ -10,6 +10,7 @@
   let naming = $state.raw<El | null>(null);
   let list: HTMLElement;
 
+  const chosen = $derived(new Set(draw.chosen));
   const rows = $derived.by(() => {
     void draw.made;
     const out: { e: El; depth: number; key: string; more: boolean }[] = [];
@@ -56,10 +57,10 @@
       <input aria-label="Name of the layer" value={draw.label(r.e)} use:focused style:margin-left="{20 + r.depth * 12}px" onblur={(e) => done(r.e, e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") done(r.e, e.currentTarget.value); else if (e.key === "Escape") done(r.e, null); }} />
     {:else}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="row" class:on={draw.chosen.includes(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
+      <div class="row" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
         <span style:width="{4 + r.depth * 12}px"></span>
         <button class="open" class:none={!r.more} tabindex="-1" aria-label="Show what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, !(shut.get(r.key) ?? r.depth > 1))}><i aria-hidden="true" class="codicon codicon-chevron-{(shut.get(r.key) ?? r.depth > 1) ? 'right' : 'down'}"></i></button>
-        <button class="what" role="treeitem" title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={draw.chosen.includes(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
+        <button class="what" role="treeitem" title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={chosen.has(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
           onclick={(e) => draw.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (draw.chosen.includes(r.e) ? draw.chosen.filter((x) => x !== r.e) : [...draw.chosen, r.e]) : [r.e])} ondblclick={() => { if (!draw.locked) naming = r.e; }} onkeydown={(e) => key(e, i)}><i aria-hidden="true" class="codicon codicon-{draw.icon(r.e)}"></i><span>{draw.label(r.e)}</span></button>
       </div>
     {/if}

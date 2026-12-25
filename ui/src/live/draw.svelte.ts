@@ -82,6 +82,7 @@ export class Draw {
   typing = $state.raw<El | null>(null); // its words are being written
   at = $state(0); // grows with everything that moves or changes on the canvas
   made = $state(0); // grows when the layers change, and not when the canvas moves
+  edits = $state(0); // grows with every change of the design, and not when the canvas moves
   boards = $state.raw<El[]>([]);
   why = $state.raw<{ text: string; line: number } | null>(null); // why nothing can be changed on the canvas
   refused = $state(false); // the last change was not written, as it would have changed other parts too
@@ -222,7 +223,7 @@ export class Draw {
     this.stop?.();
     this.#open = false;
     this.refused = false;
-    const ways = this.chosen.map((e) => this.#way(e));
+    const ways = this.#ways(this.chosen);
     const typing = this.typing;
     const typed = typing && { way: this.#way(typing), into: this.#way(typing.parentElement ?? typing), text: typing.innerHTML, all: typing.outerHTML };
     const text = model.getValue();
@@ -268,12 +269,23 @@ export class Draw {
   #survey() {
     this.boards = [...(this.doc?.body?.children ?? [])].filter((e) => e.hasAttribute("data-board")) as El[];
     this.at++;
+    this.edits++;
     this.made++;
   }
-  #way(e: Element) {
-    const way: number[] = [];
-    for (let x: Element | null = e; x && x !== this.doc?.body; x = x.parentElement) way.unshift([...(x.parentElement?.children ?? [])].indexOf(x));
-    return { way, tag: e.localName };
+  #way(e: Element) { return this.#ways([e])[0]; }
+  #ways(list: Element[]) {
+    const known = new Map<Element, Map<Element, number>>(); // of each parent once, as many of its children may be chosen
+    const place = (x: Element) => {
+      const p = x.parentElement;
+      if (!p) return -1;
+      if (!known.has(p)) known.set(p, new Map([...p.children].map((c, i) => [c, i])));
+      return known.get(p)!.get(x)!;
+    };
+    return list.map((e) => {
+      const way: number[] = [];
+      for (let x: Element | null = e; x && x !== this.doc?.body; x = x.parentElement) way.unshift(place(x));
+      return { way, tag: e.localName };
+    });
   }
   #there({ way, tag }: { way: number[]; tag: string }) {
     let e: Element | null | undefined = this.doc?.body;
@@ -370,6 +382,7 @@ export class Draw {
   }
   /** Pictures are named as files again. html: it is written with entities already. */
   #names(s: string, html = false) {
+    if (!s.includes("blob:")) return s;
     return s.replace(/(["']|&quot;)?(blob:[^\s"'()<>&]+)/g, (all, q = "", url) => {
       const name = this.#files.get(url);
       if (name === undefined) return all;
@@ -449,7 +462,7 @@ export class Draw {
   }
   /** Keeps how it is now. What it gives back puts everything there again, if the person breaks off. */
   hold() {
-    const [ways, at] = [this.chosen.map((e) => this.#way(e)), this.#model?.getAlternativeVersionId()];
+    const [ways, at] = [this.#ways(this.chosen), this.#model?.getAlternativeVersionId()];
     return () => {
       this.#model?.pushStackElement();
       this.#open = false;
@@ -484,6 +497,7 @@ export class Draw {
       this.#keep(url, await r.blob());
       if (this.doc) this.#fill(this.doc);
       this.at++;
+      this.edits++;
     }).catch(() => {});
   }
   #keep(name: string, b: Blob) {
@@ -519,9 +533,9 @@ export class Draw {
   // Where things are, in pixels of the view.
 
   box(e: Element): Rect { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; }
-  around(list: Element[]): Rect | null {
-    if (!list.length) return null;
-    const all = list.map((e) => this.box(e));
+  around(list: Element[]): Rect | null { return this.join(list.map((e) => this.box(e))); }
+  join(all: Rect[]): Rect | null {
+    if (!all.length) return null;
     const x = Math.min(...all.map((b) => b.x));
     const y = Math.min(...all.map((b) => b.y));
     return { x, y, width: Math.max(...all.map((b) => b.x + b.width)) - x, height: Math.max(...all.map((b) => b.y + b.height)) - y };
@@ -581,32 +595,45 @@ export class Draw {
     return null;
   }
 
-  choose(list: El[]) { this.chosen = list.filter((e) => !list.some((o) => o !== e && o.contains(e))); }
+  choose(list: El[]) {
+    const all = new Set(list);
+    const inOther = (e: El) => { for (let x = e.parentElement; x; x = x.parentElement) if (all.has(x)) return true; return false; };
+    this.chosen = list.filter((e) => !inOther(e));
+  }
 
-  // Changes. Each one ends with commit().
+  // Changes. Each one ends with commit(). What they need to know is read first, for all that is chosen: a question
+  // after each single change makes the browser lay out the whole design again.
 
   set(e: El, p: string, v: string) {
     if (v) e.style.setProperty(p, v);
     else e.style.removeProperty(p);
     if (!e.getAttribute("style")) e.removeAttribute("style");
     this.at++;
+    this.edits++;
     if (/^(position|display|border-radius)$/.test(p)) this.made++;
   }
   style(p: string, v: string, save = true) {
-    for (const e of this.chosen) {
-      this.set(e, p, v);
-      if (p === "border-width" && this.css(e).borderStyle === "none" && parseFloat(v)) this.set(e, "border-style", "solid");
-    }
+    const bare = p === "border-width" && parseFloat(v) ? this.chosen.filter((e) => this.css(e).borderStyle === "none") : [];
+    for (const e of this.chosen) this.set(e, p, v);
+    for (const e of bare) this.set(e, "border-style", "solid");
     if (save) this.commit();
   }
   /** Sets a size as it is measured, whatever counts as part of it. */
-  size(e: El, side: "width" | "height", n: number) {
-    const c = this.css(e);
-    const more = c.boxSizing === "border-box" ? 0 : (side === "width" ? ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"] : ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]).reduce((s, k) => s + parseFloat(c[k as "paddingLeft"]), 0);
-    this.set(e, side, px(Math.max(1, n - more)));
-    if (!this.isFree(e) && /flex/.test(this.css(e.parentElement!).display)) this.set(e, "flex-shrink", "0");
+  size(e: El, side: "width" | "height", n: number) { this.sizes([{ e, n }], side); }
+  sizes(list: { e: El; n: number }[], side: "width" | "height") {
+    const known = list.map(({ e, n }) => {
+      const c = this.css(e);
+      const more = c.boxSizing === "border-box" ? 0 : (side === "width" ? ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"] : ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]).reduce((s, k) => s + parseFloat(c[k as "paddingLeft"]), 0);
+      return { e, n: n - more, inRow: !this.isFree(e) && /flex/.test(this.css(e.parentElement!).display) };
+    });
+    for (const { e, n, inRow } of known) {
+      this.set(e, side, px(Math.max(1, n)));
+      if (inRow) this.set(e, "flex-shrink", "0");
+    }
   }
   spot(e: El) { const c = this.css(e); return { x: parseFloat(c.left) || 0, y: parseFloat(c.top) || 0 }; }
+  /** Where those stand that stand freely. */
+  spots(list: El[]) { return list.filter((e) => this.isFree(e)).map((e) => ({ e, ...this.spot(e) })); }
   place(e: El, x: number, y: number) {
     if (e.style.right) this.set(e, "right", "");
     if (e.style.bottom) this.set(e, "bottom", "");
@@ -615,13 +642,13 @@ export class Draw {
   }
   nudge(dx: number, dy: number) {
     if (this.locked) return;
-    const free = this.chosen.filter((e) => this.isFree(e));
+    const free = this.spots(this.chosen);
     if (!free.length) {
       // In a row or a column, the arrows change the order.
       if (this.one) this.order(dx + dy > 0 ? 1 : -1);
       return;
     }
-    for (const e of free) { const s = this.spot(e); this.place(e, s.x + dx, s.y + dy); }
+    for (const s of free) this.place(s.e, s.x + dx, s.y + dy);
     this.commit();
   }
 
@@ -749,11 +776,8 @@ export class Draw {
   /** Copies what is chosen. The copies are chosen then. */
   double(move = true) {
     if (this.locked || !this.chosen.length) return;
-    this.chosen = this.#sorted().map((e) => {
-      const c = this.#double(e);
-      if (move && this.isFree(c)) { const s = this.spot(e); if (this.isBoard(c)) this.#beside(c); else this.place(c, s.x + 16, s.y + 16); }
-      return c;
-    });
+    this.chosen = this.#sorted().map((e) => this.#double(e)); // each stands where its original does
+    if (move) for (const s of this.spots(this.chosen)) { if (this.isBoard(s.e)) this.#beside(s.e); else this.place(s.e, s.x + 16, s.y + 16); }
     if (move) this.commit();
     else this.#survey();
   }
@@ -772,20 +796,20 @@ export class Draw {
     const chosen = this.one;
     const into = (chosen && (this.isFrame(chosen) ? chosen : chosen.parentElement)) ?? this.boards[0];
     const made: El[] = [];
+    const inside: El[] = [];
+    const there = new Set(into ? this.spots([...into.children] as El[]).map((s) => `${s.x} ${s.y}`) : []);
     for (const x of [...page.body.children]) {
       const e = d.importNode(x, true) as El;
       if (this.isBoard(e)) { this.#insert(e, d.body); this.#name(e); this.#beside(e); }
-      else if (into) {
-        this.#insert(e, into);
-        if (this.isFree(e)) {
-          const s = this.spot(e);
-          const same = [...into.children].some((o) => o !== e && !made.includes(o as El) && this.isFree(o) && this.spot(o as El).x === s.x && this.spot(o as El).y === s.y);
-          this.place(e, Math.min(s.x + (same ? 16 : 0), Math.max(0, into.offsetWidth - 20)), Math.min(s.y + (same ? 16 : 0), Math.max(0, into.offsetHeight - 20)));
-        }
-      } else continue;
+      else if (into) { this.#insert(e, into); inside.push(e); }
+      else continue;
       made.push(e);
     }
     if (!made.length) return false;
+    if (into) {
+      const [w, h] = [Math.max(0, into.offsetWidth - 20), Math.max(0, into.offsetHeight - 20)];
+      for (const s of this.spots(inside)) { const off = there.has(`${s.x} ${s.y}`) ? 16 : 0; this.place(s.e, Math.min(s.x + off, w), Math.min(s.y + off, h)); }
+    }
     this.chosen = made;
     this.commit();
     return true;
@@ -815,24 +839,23 @@ export class Draw {
       this.#take(e);
       this.#insert(e, p, after ? o.nextElementSibling : o);
       this.at++;
+      this.edits++;
       this.made++;
       return;
     }
   }
   /** After a drag: what left its frame belongs to the artboard where it is now. */
   settle(list: El[], x: number, y: number) {
-    for (const e of list) {
-      if (this.isBoard(e) || !this.isFree(e)) continue;
-      const p = e.parentElement!;
-      const b = this.box(p);
-      if (x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) continue;
-      const to = this.boards.find((o) => { const r = this.box(o); return x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height; });
-      if (!to || to === p) continue;
-      const r = this.box(e);
-      const [bt, c] = [this.box(to), this.css(to)];
+    const holds = (b: Rect) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
+    const to = this.boards.find((o) => holds(this.box(o)));
+    if (!to) return;
+    const away = list.filter((e) => !this.isBoard(e) && this.isFree(e) && e.parentElement !== to && !holds(this.box(e.parentElement!))).map((e) => ({ e, r: this.box(e) }));
+    const [bt, c] = [this.box(to), this.css(to)];
+    const edge = [parseFloat(c.borderLeftWidth), parseFloat(c.borderTopWidth)];
+    for (const { e, r } of away) {
       this.#take(e);
       this.#insert(e, to);
-      this.place(e, Math.round((r.x - bt.x) / this.cam.z - parseFloat(c.borderLeftWidth)), Math.round((r.y - bt.y) / this.cam.z - parseFloat(c.borderTopWidth)));
+      this.place(e, Math.round((r.x - bt.x) / this.cam.z - edge[0]), Math.round((r.y - bt.y) / this.cam.z - edge[1]));
     }
   }
   rename(e: El, to: string) {
@@ -857,8 +880,8 @@ export class Draw {
       for (const { k, b: r } of was) {
         this.set(k, "position", "absolute");
         this.place(k, (r.x - b.x) / z - edge[0], (r.y - b.y) / z - edge[1]);
-        this.size(k, "width", r.width / z);
       }
+      this.sizes(was.map(({ k, b: r }) => ({ e: k, n: r.width / z })), "width");
       for (const p of ["display", "flex-direction", "align-items", "justify-content", "gap", "padding"]) this.set(e, p, "");
       if (/flex|grid/.test(this.css(e).display)) this.set(e, "display", "block"); // a class says it
       this.size(e, "width", size[0]);
@@ -906,7 +929,13 @@ export class Draw {
 
   /** Where a dragged rectangle meets the edges and middles of others, and how far it is off. */
   snap(r: Rect, but: El[], edge: Edge | "all", p: Element | null | undefined = but[0]?.parentElement): { dx: number; dy: number; guides: Guide[] } {
-    const others = [...(p?.children ?? [])].filter((e) => !but.includes(e as El) && e.localName !== "style" && this.box(e).width).slice(0, 200).map((e) => this.box(e));
+    const mineToo = new Set<Element>(but);
+    const others: Rect[] = [];
+    for (const e of p?.children ?? []) {
+      if (mineToo.has(e) || e.localName === "style") continue;
+      const b = this.box(e);
+      if (b.width && others.push(b) === 200) break;
+    }
     if (p && p !== this.doc?.body) others.push(this.box(p));
     const near = 6;
     const lines = (b: Rect, x: boolean) => (x ? [b.x, b.x + b.width / 2, b.x + b.width] : [b.y, b.y + b.height / 2, b.y + b.height]);
