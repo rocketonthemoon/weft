@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // What is chosen in a design, as numbers and colours.
   import ColourField from "./ColourField.svelte";
   import { FONTS, hex, px, type Draw } from "./draw.svelte.ts";
@@ -14,10 +15,11 @@
   const shadowOf = (e: HTMLElement, now: string) => (now === "none" ? "None" : (shadows.find(([, v]) => { pen.boxShadow = v; return v && pen.boxShadow === e.style.boxShadow; })?.[0] ?? "Custom"));
   function facts(e: HTMLElement) {
     const s = draw.css(e);
+    const on = untrack(() => draw.carried); // it is not written yet
     const p = draw.isFree(e) ? draw.spot(e) : null;
     return {
       board: draw.isBoard(e), text: draw.isText(e), frame: draw.isFrame(e), svg: e.localName === "svg", picture: e.localName === "img",
-      x: p && whole(p.x), y: p && whole(p.y), w: Math.round(e.offsetWidth ?? draw.box(e).width / draw.cam.z), h: Math.round(e.offsetHeight ?? draw.box(e).height / draw.cam.z),
+      x: p && whole(p.x + (on?.x ?? 0)), y: p && whole(p.y + (on?.y ?? 0)), w: Math.round(e.offsetWidth ?? draw.box(e).width / draw.cam.z), h: Math.round(e.offsetHeight ?? draw.box(e).height / draw.cam.z),
       fill: s.backgroundImage !== "none" ? "mixed" : hex(s.backgroundColor), colour: hex(s.color), radius: parseFloat(s.borderTopLeftRadius) || 0, border: parseFloat(s.borderTopWidth) || 0, line: hex(s.borderTopColor), opacity: Math.round(+s.opacity * 100), shadow: shadowOf(e, s.boxShadow),
       font: plain(s.fontFamily), size: whole(parseFloat(s.fontSize)), weight: s.fontWeight, high: s.lineHeight === "normal" ? null : whole(parseFloat(s.lineHeight) / parseFloat(s.fontSize)), space: whole(parseFloat(s.letterSpacing) || 0), align: s.textAlign === "start" ? "left" : s.textAlign === "end" ? "right" : s.textAlign,
       gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
@@ -27,9 +29,10 @@
   const many = $derived(draw.chosen.length > 100);
   let settled = $state(0);
   $effect(() => {
-    const n = draw.edits;
+    void draw.edits;
     if (!many) return;
-    const t = setTimeout(() => (settled = n), 100);
+    void draw.carried;
+    const t = setTimeout(() => settled++, 100);
     return () => clearTimeout(t);
   });
   const all = $derived.by(() => { void (many ? settled : draw.edits); return draw.chosen.filter((e) => e.isConnected).map(facts); });

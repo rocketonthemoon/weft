@@ -1,6 +1,6 @@
 <script lang="ts">
   // The canvas of a design. The frame shows it; everything of weft lies above, so the mouse never touches the frame.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { settings } from "./settings.svelte.ts";
   import { wheelZoom, type Canvas } from "./canvas.ts";
   import type { Code } from "./code.svelte.ts";
@@ -19,8 +19,14 @@
   let picker = $state<HTMLInputElement>();
   const t = $derived(code.tabs.find((x) => x.path === draw.path));
   const read = <T,>(fn: () => T) => { void draw.at; return fn(); };
-  const boxes = $derived(read(() => draw.chosen.filter((e) => e.isConnected).map((e) => draw.box(e))));
-  const around = $derived(draw.join(boxes));
+  const boxes = $derived(read(() => { const [x, y] = untrack(away); return draw.chosen.filter((e) => e.isConnected).map((e) => { const b = draw.box(e); return { ...b, x: b.x - x, y: b.y - y }; }); }));
+  // What is carried moves with one rule, and so do its lines.
+  const away = () => [(draw.carried?.x ?? 0) * draw.cam.z, (draw.carried?.y ?? 0) * draw.cam.z];
+  const joined = $derived(draw.join(boxes));
+  const around = $derived.by(() => { const [x, y] = away(); return joined && { ...joined, x: joined.x + x, y: joined.y + y }; });
+  const MANY = 200; // more lines than that are drawn in one go
+  const dot = (n: number) => Math.round(n * devicePixelRatio) / devicePixelRatio; // so that the lines are sharp
+  const ring = (o: number) => boxes.map((b) => { const [l, t, r, u] = [dot(b.x) - o, dot(b.y) - o, dot(b.x + b.width) + o, dot(b.y + b.height) + o]; return `M${l} ${t}H${r}V${u}H${l}z`; }).join("");
   const hover = $derived(read(() => (draw.over?.isConnected && !draw.chosen.includes(draw.over) && !busy ? draw.box(draw.over) : null)));
   const labels = $derived(read(() => draw.boards.map((e) => ({ e, name: draw.label(e), b: draw.box(e) }))));
   const one = $derived(draw.one);
@@ -99,6 +105,7 @@
       root.removeEventListener("pointerup", on);
       removeEventListener("keydown", keys, true);
       if (edits) draw.stop = null;
+      if (off) draw.land();
       busy = false;
       guides = [];
       drawn = null;
@@ -127,7 +134,7 @@
         const [x, y] = [p.x < from.x ? -1 : 1, p.y < from.y ? -1 : 1];
         if (m.shiftKey) { const s = Math.max(Math.abs(p.x - from.x), Math.abs(p.y - from.y)); p = { x: from.x + x * s, y: from.y + y * s }; }
         else if (!m.ctrlKey && !m.metaKey) {
-          const s = draw.snap(between(from, p), [], `${y < 0 ? "n" : "s"}${x < 0 ? "w" : "e"}`, draw.holder(from.x, from.y) ?? draw.doc?.body);
+          const s = draw.snap(between(from, p), [], `${y < 0 ? "n" : "s"}${x < 0 ? "w" : "e"}`, draw.beside([], draw.holder(from.x, from.y) ?? draw.doc?.body));
           p = { x: p.x + s.dx, y: p.y + s.dy };
           guides = s.guides;
         }
@@ -151,6 +158,10 @@
     let start: { e: HTMLElement; x: number; y: number }[] = [];
     let begin: Rect | null = null;
     let last = from;
+    let [light, placed] = [false, false];
+    let first = { x: 0, y: 0 }; // where they were written at the first step
+    let near: { cam: unknown; r: Rect[] } | null = null;
+    let land = () => {};
     drag(e, (p, m) => {
       if (draw.locked) return;
       if (!begin) {
@@ -159,15 +170,25 @@
         begin = draw.around(start.map((s) => s.e));
       }
       last = p;
+      const list = () => start.map((x) => x.e);
+      const beside = () => { if (!light) return draw.beside(list()); if (near?.cam !== draw.cam) near = { cam: draw.cam, r: draw.beside(list()) }; return near.r; };
       if (!start.length || !begin) { if (draw.one) draw.shift(draw.one, p.x, p.y); return; }
       let [dx, dy] = [p.x - from.x, p.y - from.y];
       if (m.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      const s = m.ctrlKey || m.metaKey ? { dx: 0, dy: 0, guides: [] } : draw.snap({ ...begin, x: begin.x + dx, y: begin.y + dy }, start.map((x) => x.e), "all");
+      const s = m.ctrlKey || m.metaKey ? { dx: 0, dy: 0, guides: [] } : draw.snap({ ...begin, x: begin.x + dx, y: begin.y + dy }, [], "all", beside());
       if (m.shiftKey) { if (dx) s.dy = 0; else s.dx = 0; s.guides = s.guides.filter((g) => (dx ? g.x : g.y) !== undefined); } // it stays on its line
       guides = s.guides;
       const z = draw.cam.z;
-      for (const x of start) draw.place(x.e, Math.round(x.x + (dx + s.dx) / z), Math.round(x.y + (dy + s.dy) / z));
+      const [x, y] = [(dx + s.dx) / z, (dy + s.dy) / z];
+      const put = () => { for (const o of start) draw.place(o.e, Math.round(o.x + x), Math.round(o.y + y)); };
+      if (light) { draw.carry(list(), Math.round(x) - first.x, Math.round(y) - first.y); land = () => { draw.land(); put(); }; return; }
+      put();
+      if (placed) return;
+      placed = true; // it is in the text now, and from here on many move together
+      first = { x: Math.round(x), y: Math.round(y) };
+      light = draw.light(list());
     }, (moved) => {
+      if (moved) land();
       if (moved && begin !== null) {
         draw.settle(start.map((s) => s.e), last.x, last.y);
         draw.end();
@@ -240,15 +261,15 @@
 
   const add = (files: Iterable<File>, x: number, y: number) => { for (const f of files) if (f.type.startsWith("image/")) draw.picture(f, x, y).catch(onerror); };
   const middle = () => ({ x: root.clientWidth / 2, y: root.clientHeight / 2 });
-  const away = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.("input, textarea, select, .term, .monaco-editor, [contenteditable]") || !!getSelection()?.toString();
+  const elsewhere = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.("input, textarea, select, .term, .monaco-editor, [contenteditable]") || !!getSelection()?.toString();
   function copy(e: ClipboardEvent, cut = false) {
-    if (away(e) || !draw.chosen.length) return;
+    if (elsewhere(e) || !draw.chosen.length) return;
     e.preventDefault();
     e.clipboardData?.setData("text/plain", draw.copy());
     if (cut) draw.remove();
   }
   function paste(e: ClipboardEvent) {
-    if (away(e)) return;
+    if (elsewhere(e)) return;
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
     if (files.length) { e.preventDefault(); const m = middle(); add(files, m.x, m.y); }
     else if (draw.paste(e.clipboardData?.getData("text/plain") ?? "")) e.preventDefault();
@@ -281,7 +302,8 @@
   {/each}
   {#each labels as l, i (l.e)}{#if shine.pages[i]}<div class="light" style:left="{l.b.x}px" style:top="{l.b.y}px"><Light width={l.b.width} height={l.b.height} /></div>{/if}{/each}
   {#if hover}<div class="line" style:left="{hover.x}px" style:top="{hover.y}px" style:width="{hover.width}px" style:height="{hover.height}px"></div>{/if}
-  {#each boxes as b, i (i)}<div class="line on" style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px"></div>{/each}
+  {#if boxes.length > MANY}<svg class="rings" aria-hidden="true" style:transform="translate({dot(away()[0])}px, {dot(away()[1])}px)"><path d={ring(1.5)} stroke-opacity="0.25" /><path d={ring(0.5)} /></svg>
+  {:else}<div class="rings" style:transform={draw.carried ? `translate(${away()[0]}px, ${away()[1]}px)` : undefined}>{#each boxes as b, i (i)}<div class="line on" style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px"></div>{/each}</div>{/if}
   {#each guides as g, i (i)}<div class="guide" style={g.x !== undefined ? `left: ${g.x}px; top: ${g.from}px; width: 1px; height: ${g.to - g.from}px` : `left: ${g.from}px; top: ${g.y}px; width: ${g.to - g.from}px; height: 1px`}></div>{/each}
   {#if drawn}<div class="line drawn" style:left="{drawn.x}px" style:top="{drawn.y}px" style:width="{drawn.width}px" style:height="{drawn.height}px"></div>{/if}
   {#if drawn && draw.tool !== "select"}<div class="size" style:left="{drawn.x + drawn.width / 2}px" style:top="{drawn.y + drawn.height + 6}px">{size(drawn)}</div>{/if}
@@ -333,6 +355,8 @@
   .light, .line, .guide { position: absolute; pointer-events: none; }
   .line { box-shadow: 0 0 0 1px var(--focus); }
   .line.on { box-shadow: 0 0 0 1px #1a8cff, 0 0 0 2px rgb(26 140 255 / 25%); }
+  .rings { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .rings path { fill: none; stroke: #1a8cff; }
   .line.drawn { background: rgb(26 140 255 / 10%); }
   .guide { background: #ff4d8d; }
   .name { position: absolute; height: 24px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
