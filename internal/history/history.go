@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
@@ -32,6 +33,8 @@ const (
 	Any = "*"
 	// Unknown is what a file becomes when something else than weft writes it, such as git.
 	Unknown = "?"
+
+	inMemory = 1 << 20 // larger files are kept without being in memory
 )
 
 // Edit is one file that changes. Was and To name contents: "" is no file.
@@ -109,6 +112,9 @@ func (b *Book) Sum(p string) (string, error) {
 	return safe.Sum(root, name)
 }
 
+// packers are used again: a new one takes a megabyte, which is more than most files.
+var packers = sync.Pool{New: func() any { z, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed); return z }}
+
 // Keep keeps contents and names them.
 func (b *Book) Keep(from io.Reader) (string, error) {
 	if err := os.MkdirAll(b.dir, 0o700); err != nil {
@@ -119,9 +125,16 @@ func (b *Book) Keep(from io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.Remove(temp) }()
+	moved := false
+	defer func() {
+		if !moved {
+			_ = os.Remove(temp)
+		}
+	}()
 	h := sha256.New()
-	z, _ := gzip.NewWriterLevel(f, gzip.BestSpeed)
+	z := packers.Get().(*gzip.Writer)
+	defer packers.Put(z)
+	z.Reset(f)
 	_, err = io.Copy(io.MultiWriter(h, z), from)
 	err = errors.Join(err, z.Close())
 	sum := hex.EncodeToString(h.Sum(nil))
@@ -137,7 +150,8 @@ func (b *Book) Keep(from io.Reader) (string, error) {
 	if err := os.MkdirAll(filepath.Join(b.dir, sum[:2]), 0o700); err != nil {
 		return "", err
 	}
-	if err := os.Rename(temp, b.file(sum)); err != nil && !b.has(sum) {
+	err = os.Rename(temp, b.file(sum))
+	if moved = err == nil; !moved && !b.has(sum) {
 		return "", err
 	}
 	if d, err := os.Open(filepath.Join(b.dir, sum[:2])); err == nil {
@@ -148,7 +162,28 @@ func (b *Book) Keep(from io.Reader) (string, error) {
 }
 
 // KeepBytes is Keep for what is in memory.
-func (b *Book) KeepBytes(text []byte) (string, error) { return b.Keep(bytes.NewReader(text)) }
+func (b *Book) KeepBytes(text []byte) (string, error) {
+	if sum := SumOf(text); b.has(sum) {
+		return sum, nil
+	}
+	return b.Keep(bytes.NewReader(text))
+}
+
+// KeepAll is KeepBytes for many.
+func (b *Book) KeepAll(texts []string) ([]string, error) {
+	sums, errs := make([]string, len(texts)), make([]error, len(texts))
+	each(len(texts), workers(len(texts)), func(i int) bool {
+		sums[i], errs[i] = b.KeepBytes([]byte(texts[i]))
+		return errs[i] == nil
+	})
+	return sums, errors.Join(errs...)
+}
+
+// SumOf names contents, without keeping them.
+func SumOf(text []byte) string {
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:])
+}
 
 func (b *Book) file(sum string) string { return filepath.Join(b.dir, sum[:2], sum[2:]+".gz") }
 
@@ -211,10 +246,17 @@ func (b *Book) Do(ctx context.Context, what, who string, edits []Edit, during fu
 
 func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during func() error) (int64, error) {
 	ctx = context.WithoutCancel(ctx) // half of it is worse than all of it
+	found := make([]found, len(edits))
+	each(len(edits), workers(len(edits)), func(i int) bool {
+		found[i] = b.find(edits[i].Path)
+		return found[i].err == nil
+	})
 	files := []store.OpFile{}
 	perms := map[string]fs.FileMode{}
-	for _, e := range edits {
-		was, mode, err := b.copy(e.Path)
+	alone := false // one after the other: they share a file, or something else than its name leads there
+	places := map[string]bool{}
+	for i, e := range edits {
+		was, mode, err := found[i].sum, found[i].mode, found[i].err
 		if err != nil {
 			return 0, Failed{e.Path, err}
 		}
@@ -228,6 +270,8 @@ func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during fu
 			perms[e.Path] = 0o644
 		}
 		files = append(files, store.OpFile{Path: e.Path, Before: was, After: e.To, Mode: uint32(mode)})
+		alone = alone || found[i].linked || places[found[i].place]
+		places[found[i].place] = true
 	}
 	if len(files) == 0 {
 		return 0, nil
@@ -237,24 +281,110 @@ func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during fu
 		return 0, err
 	}
 	b.step("begun")
-	for i, f := range files {
+	tried := make([]bool, len(files))
+	failed := make([]error, len(files))
+	write := func(i int) bool {
+		f := files[i]
 		if f.After == Unknown {
-			continue
+			return true
 		}
+		tried[i] = true
 		if err := b.put(f.Path, f.Before, f.After, perms[f.Path]); err != nil {
-			err = Failed{f.Path, err}
+			failed[i] = Failed{f.Path, err}
 			if errors.Is(err, safe.ErrChanged) {
-				err = Changed{f.Path}
+				failed[i] = Changed{f.Path}
 			}
-			return 0, errors.Join(err, b.back(ctx, id, files[:i+1]))
+			return false
 		}
 		b.step("written")
+		return true
+	}
+	// Files are written side by side. What is deleted keeps its turn, as a folder may go with it that the next one needs.
+	for from, ok := 0, true; ok && from < len(files); {
+		to := from + 1
+		for files[from].After != "" && to < len(files) && files[to].After != "" {
+			to++
+		}
+		n := workers(to - from)
+		if alone {
+			n = 1
+		}
+		ok = each(to-from, n, func(i int) bool { return write(from + i) })
+		from = to
+	}
+	if i := slices.IndexFunc(failed, func(err error) bool { return err != nil }); i >= 0 {
+		back := []store.OpFile{}
+		for j, f := range files {
+			if tried[j] {
+				back = append(back, f)
+			}
+		}
+		return 0, errors.Join(failed[i], b.back(ctx, id, back))
 	}
 	if during != nil {
 		err = during()
 	}
 	b.step("ended")
 	return id, errors.Join(err, b.close(ctx, id, files))
+}
+
+// workers is how many work at the same time on n files. Most of the time goes into waiting for the disk.
+func workers(n int) int {
+	if n < 8 {
+		return 1
+	}
+	return 8
+}
+
+// each does something n times, by so many workers. Once one says no, nothing new is begun; what has begun is finished.
+func each(n, workers int, do func(i int) bool) bool {
+	if workers == 1 {
+		for i := range n {
+			if !do(i) {
+				return false
+			}
+		}
+		return true
+	}
+	var next atomic.Int64
+	var no atomic.Bool
+	var all sync.WaitGroup
+	for range workers {
+		all.Go(func() {
+			for !no.Load() {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				if !do(i) {
+					no.Store(true)
+				}
+			}
+		})
+	}
+	all.Wait()
+	return !no.Load()
+}
+
+// found is what do has to know about a file before it changes it.
+type found struct {
+	sum    string
+	mode   fs.FileMode
+	place  string // the file that the name stands for, the same for every name of it
+	linked bool   // it has more names on the disk
+	err    error
+}
+
+// whole follows the links in a path. What is not there yet stands in the folder that is.
+func whole(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(whole(dir), filepath.Base(p))
 }
 
 // back takes back what was written before something went wrong. If that works too, nothing happened.
@@ -301,24 +431,40 @@ func (b *Book) close(ctx context.Context, id int64, files []store.OpFile) error 
 
 // copy keeps what is in a file now, and tells its mode.
 func (b *Book) copy(p string) (string, fs.FileMode, error) {
+	f := b.find(p)
+	return f.sum, f.mode, f.err
+}
+
+// find keeps what is in a file now, and tells all about it.
+func (b *Book) find(p string) found {
 	root, name, err := b.at(p)
 	if err != nil {
-		return "", 0, err
+		return found{err: err}
 	}
 	defer func() { _ = root.Close() }()
+	place := strings.ToLower(whole(filepath.Join(root.Name(), name)))
 	f, err := safe.Open(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", 0o644, nil
+		return found{mode: 0o644, place: place}
 	} else if err != nil {
-		return "", 0, err
+		return found{err: err}
 	}
 	defer func() { _ = f.Close() }()
 	i, err := f.Stat()
 	if err != nil {
-		return "", 0, err
+		return found{err: err}
 	}
-	sum, err := b.Keep(f)
-	return sum, i.Mode().Perm(), err
+	out := found{mode: i.Mode().Perm(), place: place, linked: safe.Linked(i)}
+	if i.Size() > inMemory {
+		out.sum, out.err = b.Keep(f)
+		return out
+	}
+	text, err := io.ReadAll(f)
+	if err != nil {
+		return found{err: err}
+	}
+	out.sum, out.err = b.KeepBytes(text) // often it is kept already, and then nothing is written
+	return out
 }
 
 // put makes a file hold the contents to, if it still holds was.

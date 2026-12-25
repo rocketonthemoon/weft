@@ -171,6 +171,9 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 	return nil
 }
 
+// Linked reports whether a file has more names on the disk, or belongs to somebody else. Such a file is written in place.
+func Linked(i fs.FileInfo) bool { return shared(i) }
+
 // over writes into the file itself. This is for a file with several names, or in a folder where no file can be made.
 // A crash can leave a part, so the caller must have kept the old contents.
 func over(root *os.Root, name string, from io.Reader, was string) error {
