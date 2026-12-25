@@ -397,23 +397,37 @@ type terminal struct {
 func (t *terminal) Write(b []byte) (int, error) {
 	t.mu.Lock()
 	t.out = append(t.out, b...)
-	if len(t.out) > t.limit {
-		t.out = t.out[len(t.out)-t.limit:]
-		for len(t.out) > 0 && !utf8.RuneStart(t.out[0]) {
-			t.out = t.out[1:]
-		}
-		t.out = append([]byte(nil), t.out...)
-		t.cut = true
+	if len(t.out) > 2*t.limit { // not with every piece, as each time all of the rest is copied
+		t.out, t.cut = append([]byte(nil), t.out[len(t.out)-t.limit:]...), true
 	}
 	t.mu.Unlock()
 	t.told()
 	return len(b), nil
 }
 
+// text is what the command printed, as far as the agent wants it, and whether that is not all.
 func (t *terminal) text() (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return strings.ToValidUTF8(string(t.out), "�"), t.cut
+	return t.last(t.limit), t.cut || len(t.out) > t.limit
+}
+
+// shown is the end of it for the thread.
+func (t *terminal) shown() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return end(t.last(maxShown + 1))
+}
+
+func (t *terminal) last(n int) string {
+	out := t.out
+	if len(out) > n || t.cut {
+		out = out[max(0, len(out)-n):]
+		for len(out) > 0 && !utf8.RuneStart(out[0]) {
+			out = out[1:]
+		}
+	}
+	return strings.ToValidUTF8(string(out), "�")
 }
 
 func (t *terminal) end() {
@@ -567,8 +581,8 @@ func (c *client) ReleaseTerminal(_ context.Context, r acp.ReleaseTerminalRequest
 		return acp.ReleaseTerminalResponse{}, err
 	}
 	t.end()
-	c.m.terminalChanged(c.t, string(r.TerminalId)) // its output stays in the thread
 	c.m.mu.Lock()
+	c.m.printOut(c.t) // its output stays in the thread
 	delete(c.t.terminals, string(r.TerminalId))
 	c.m.mu.Unlock()
 	return acp.ReleaseTerminalResponse{}, nil

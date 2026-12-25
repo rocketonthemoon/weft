@@ -63,6 +63,8 @@ type Manager struct {
 	closed  bool
 	dirty   map[*thread]map[*Entry]bool
 	heads   map[*thread]bool
+	printed map[*thread]map[string]bool // terminals whose output the thread does not have yet
+	sent    int                         // bytes of entries, the last time
 	timer   *time.Timer
 	untidy  context.CancelFunc // stops tidying the snapshots
 	turns   sync.WaitGroup
@@ -135,7 +137,7 @@ type body struct {
 
 // Open prepares the threads of a project. No agent starts yet.
 func Open(ctx context.Context, o Options) (*Manager, error) {
-	m := &Manager{Options: o, dir: o.Dir, roots: []string{filepath.Clean(o.Dir)}, dirty: map[*thread]map[*Entry]bool{}, heads: map[*thread]bool{}}
+	m := &Manager{Options: o, dir: o.Dir, roots: []string{filepath.Clean(o.Dir)}, dirty: map[*thread]map[*Entry]bool{}, heads: map[*thread]bool{}, printed: map[*thread]map[string]bool{}}
 	if real, err := filepath.EvalSymlinks(o.Dir); err == nil {
 		m.dir = real
 		if real != m.roots[0] {
@@ -206,16 +208,20 @@ func (m *Manager) entryChanged(t *thread, e *Entry) {
 	m.soon()
 }
 
-// soon tells the interface what changed. An agent answers in many small pieces, so they are collected for a moment.
+// soon tells the interface what changed. An agent answers in many small pieces, so they are collected for a moment: a
+// longer one when entries are large, as each of them is sent whole.
 func (m *Manager) soon() {
 	if m.timer == nil && !m.closed {
-		m.timer = time.AfterFunc(30*time.Millisecond, m.flush)
+		m.timer = time.AfterFunc(min(max(30*time.Millisecond, time.Duration(m.sent)*time.Second/(2<<20)), 500*time.Millisecond), m.flush)
 	}
 }
 
 func (m *Manager) flush() {
 	m.mu.Lock()
-	m.timer = nil
+	for t := range m.printed {
+		m.printOut(t)
+	}
+	m.timer, m.sent = nil, 0
 	var heads []Head
 	for t := range m.heads {
 		heads = append(heads, t.copyHead())
@@ -227,6 +233,7 @@ func (m *Manager) flush() {
 			if set[e] {
 				if b, err := json.Marshal(e); err == nil {
 					x.Entries = append(x.Entries, b)
+					m.sent += len(b)
 				}
 			}
 		}
@@ -301,6 +308,7 @@ func (m *Manager) save(t *thread) {
 	if !t.loaded || len(t.entries) == 0 && len(t.queue) == 0 {
 		return
 	}
+	m.printOut(t)
 	var changed []*Entry
 	var list []store.ThreadEntry
 	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
@@ -757,6 +765,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 			m.entryChanged(t, e)
 		}
 	}
+	m.printOut(t)
 	for id, x := range t.terminals {
 		go x.end()
 		delete(t.terminals, id)
@@ -1008,6 +1017,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	m.threads = slices.DeleteFunc(m.threads, func(x *thread) bool { return x == t })
 	delete(m.heads, t)
 	delete(m.dirty, t)
+	delete(m.printed, t)
 	p := t.proc
 	if t.cancel != nil {
 		t.cancel()

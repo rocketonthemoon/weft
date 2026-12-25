@@ -176,9 +176,6 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.Diffs, x.Output = diffs, ""
 		for _, c := range v {
 			switch {
-			case c.Diff != nil:
-				d := Compare(m.name(c.Diff.Path), deref(c.Diff.OldText), c.Diff.NewText)
-				x.Diffs = append(x.Diffs, d)
 			case c.Terminal != nil:
 				x.Terminal = string(c.Terminal.TerminalId)
 			case c.Content != nil && c.Content.Content.Text != nil:
@@ -188,8 +185,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.Output = end(x.Output)
 	}
 	if term := t.terminals[x.Terminal]; term != nil {
-		s, _ := term.text()
-		x.Output = end(s)
+		x.Output = term.shown()
 	}
 	for _, d := range x.Diffs {
 		m.touch(t, false, d.Path)
@@ -222,21 +218,36 @@ func end(s string) string {
 	return "…\n" + strings.ToValidUTF8(s, "")
 }
 
+// terminalChanged notes that a command printed something. It can come very often, so the thread gets it later.
 func (m *Manager) terminalChanged(t *thread, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	x := t.terminals[id]
-	if x == nil {
+	if t.terminals[id] == nil {
 		return
 	}
-	for _, e := range slices.Backward(t.entries) {
-		if e.Tool != nil && e.Tool.Terminal == id {
-			s, _ := x.text()
-			e.Tool.Output = end(s)
-			m.entryChanged(t, e)
-			return
+	if m.printed[t] == nil {
+		m.printed[t] = map[string]bool{}
+	}
+	m.printed[t][id] = true
+	m.soon()
+}
+
+// printOut puts what commands printed since the last time into the thread. m.mu is held.
+func (m *Manager) printOut(t *thread) {
+	for id := range m.printed[t] {
+		x := t.terminals[id]
+		if x == nil {
+			continue
+		}
+		for _, e := range slices.Backward(t.entries) {
+			if e.Tool != nil && e.Tool.Terminal == id {
+				e.Tool.Output = x.shown()
+				m.entryChanged(t, e)
+				break
+			}
 		}
 	}
+	delete(m.printed, t)
 }
 
 func (t *thread) add(e *Entry) *Entry {
