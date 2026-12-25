@@ -330,3 +330,43 @@ func TestTakeOfTheSameFiles(t *testing.T) {
 		t.Error("the way back is missing")
 	}
 }
+
+func TestManyAtOnce(t *testing.T) {
+	odd := "a [x]*\tb ü.txt"
+	if runtime.GOOS == "windows" {
+		odd = "a [x] ü.txt"
+	}
+	files := map[string]string{odd: "one\n\ntwo", "empty": "", "sub/bin": "\x00\n1 blob 5\n", "z": "no line at the end"}
+	p := newProject(t, files)
+	id := p.take()
+	for _, paths := range [][]string{{odd, "none"}, {odd, "empty", "sub/bin", "z", "none", "sub"}} {
+		got, err := p.r.Entries(t.Context(), id, paths)
+		if err != nil || got["none"] != "" || got["sub"] != "" {
+			t.Fatal(got, err)
+		}
+		var list []Entry
+		for _, path := range paths {
+			one, err := p.r.Entry(t.Context(), id, path)
+			if err != nil || one != got[path] {
+				t.Errorf("%q: %q, not %q", path, got[path], one)
+			}
+			list = append(list, one)
+		}
+		texts, err := p.r.Texts(t.Context(), list, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			if texts[got[path]] != files[path] {
+				t.Errorf("%q: %q", path, texts[got[path]])
+			}
+		}
+	}
+	e, _ := p.r.Entry(t.Context(), id, "z")
+	if texts, err := p.r.Texts(t.Context(), []Entry{e}, 5); err != nil || len(texts) != 1 {
+		t.Error("a file that is too long:", texts, err)
+	}
+	if _, err := p.r.Texts(t.Context(), []Entry{"100644 0123456789012345678901234567890123456789"}, 100); err == nil {
+		t.Error("a missing text passes for an empty one")
+	}
+}

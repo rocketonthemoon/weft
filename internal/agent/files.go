@@ -135,23 +135,73 @@ func (m *Manager) lookSoon(t *thread) {
 // count sets the list of changed files with their number of lines.
 func (m *Manager) count(ctx context.Context, t *thread) {
 	m.mu.Lock()
-	pending := maps.Clone(t.pending)
+	pending, before := maps.Clone(t.pending), t.counted
 	m.mu.Unlock()
-	files := []File{}
+	files, counted := []File{}, map[restore.Change]File{}
 	if len(pending) > 0 && m.openUndo(ctx) == nil {
+		// This runs after each command of an agent, so only what changed since the last time is compared.
+		var fresh []restore.Change
 		for _, path := range slices.Sorted(maps.Keys(pending)) {
-			if f, err := m.compare(ctx, path, pending[path].Old, pending[path].New); err == nil {
-				files = append(files, f.File)
+			c := pending[path]
+			if f, ok := before[c]; ok {
+				counted[c] = f
+			} else {
+				fresh = append(fresh, c)
+			}
+		}
+		for some := range slices.Chunk(fresh, atOnce) {
+			list, err := m.compareAll(ctx, some)
+			for i, c := range some {
+				if err == nil {
+					counted[c] = list[i].File
+				} else if f, err := m.compare(ctx, c.Path, c.Old, c.New); err == nil { // one is missing: the others still count
+					counted[c] = f.File
+				}
+			}
+		}
+		for _, path := range slices.Sorted(maps.Keys(pending)) {
+			if f, ok := counted[pending[path]]; ok {
+				files = append(files, f)
 			}
 		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t.head.Files = files
+	t.counted, t.head.Files = counted, files
 	m.headChanged(t)
 }
 
 func (m *Manager) compare(ctx context.Context, path string, old, now restore.Entry) (Review, error) {
+	list, err := m.compareAll(ctx, []restore.Change{{Path: path, Old: old, New: now}})
+	if err != nil {
+		return Review{}, err
+	}
+	return list[0], nil
+}
+
+// atOnce is how many files compareAll gets at most: all their texts are in memory together.
+const atOnce = 50
+
+func (m *Manager) compareAll(ctx context.Context, list []restore.Change) ([]Review, error) {
+	var need []restore.Entry
+	for _, c := range list {
+		need = append(need, c.Old, c.New)
+	}
+	texts, err := m.undo.Texts(ctx, need, maxText)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Review, len(list))
+	for i, c := range list {
+		a, okA := texts[c.Old]
+		b, okB := texts[c.New]
+		out[i] = review(c.Path, c.Old, c.New, a, b, okA && okB)
+	}
+	return out, nil
+}
+
+// review compares a file as it was, a, with how it is, b. short is false if one of them is too long for that.
+func review(path string, old, now restore.Entry, a, b string, short bool) Review {
 	sum := sha256.Sum256([]byte(string(old) + "\x00" + string(now)))
 	r := Review{File: File{Path: path, Kind: "changed"}, Rev: hex.EncodeToString(sum[:12]), Hunks: []Hunk{}}
 	if old == "" {
@@ -160,18 +210,14 @@ func (m *Manager) compare(ctx context.Context, path string, old, now restore.Ent
 	if now == "" {
 		r.Kind = "deleted"
 	}
-	a, b, err := m.texts(ctx, old, now)
-	if err != nil {
-		return r, err
-	}
-	if len(a) > maxText || len(b) > maxText || strings.Contains(a, "\x00") || strings.Contains(b, "\x00") ||
+	if !short || strings.Contains(a, "\x00") || strings.Contains(b, "\x00") ||
 		strings.HasPrefix(string(old), "120000") || strings.HasPrefix(string(now), "120000") {
 		r.Binary = true
-		return r, nil
+		return r
 	}
 	d := Compare(path, a, b)
 	r.Plus, r.Minus, r.Hunks = d.Plus, d.Minus, d.Hunks
-	return r, nil
+	return r
 }
 
 func (m *Manager) texts(ctx context.Context, old, now restore.Entry) (a, b string, err error) {
@@ -224,26 +270,33 @@ func (m *Manager) Review(ctx context.Context, id string) ([]Review, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range slices.Sorted(maps.Keys(pending)) {
-		disk, err := m.undo.Entry(ctx, now, path)
+	paths := slices.Sorted(maps.Keys(pending))
+	on, err := m.undo.Entries(ctx, now, paths)
+	if err != nil {
+		return nil, err
+	}
+	var changed []restore.Change
+	for _, path := range paths {
+		if on[path] != pending[path].Old {
+			changed = append(changed, restore.Change{Path: path, Old: pending[path].Old, New: on[path]})
+		}
+	}
+	for some := range slices.Chunk(changed, atOnce) {
+		list, err := m.compareAll(ctx, some)
 		if err != nil {
 			return nil, err
 		}
-		if disk == pending[path].Old {
-			continue
-		}
-		r, err := m.compare(ctx, path, pending[path].Old, disk)
-		if err != nil {
-			return nil, err
-		}
-		if left := pending[path].New; left != disk && !r.Binary {
+		out = append(out, list...)
+	}
+	for i, r := range out {
+		disk := changed[i].New
+		if left := pending[r.Path].New; left != disk && !r.Binary {
 			theirs, now, err := m.texts(ctx, left, disk)
 			if err != nil {
 				return nil, err
 			}
 			Diff{Hunks: r.Hunks}.markYours(theirs, now)
 		}
-		out = append(out, r)
 	}
 	return out, nil
 }
@@ -292,14 +345,16 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 	}
 	m.mu.Unlock()
 	was, put := map[string]restore.Entry{}, map[string]restore.Entry{}
-	for _, p := range slices.Sorted(maps.Keys(pending)) {
-		if path != "" && p != path {
-			continue
-		}
-		disk, err := m.undo.Entry(ctx, now, p)
-		if err != nil {
-			return nil, err
-		}
+	paths := slices.Sorted(maps.Keys(pending))
+	if path != "" {
+		paths = slices.DeleteFunc(paths, func(p string) bool { return p != path })
+	}
+	on, err := m.undo.Entries(ctx, now, paths)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range paths {
+		disk := on[p]
 		if disk != pending[p].New {
 			left = append(left, p)
 			continue
@@ -342,12 +397,13 @@ func (m *Manager) Unreject(ctx context.Context, id string) error {
 	if b == nil {
 		return Refused("Something else happened since, so weft can't bring the changes back. Earlier versions are in the History of each file.")
 	}
-	for _, p := range slices.Sorted(maps.Keys(b.is)) {
-		disk, err := m.undo.Entry(ctx, now, p)
-		if err != nil {
-			return err
-		}
-		if disk != b.is[p] {
+	paths := slices.Sorted(maps.Keys(b.is))
+	on, err := m.undo.Entries(ctx, now, paths)
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		if on[p] != b.is[p] {
 			return Refused(p + " changed since then, so weft can't bring the changes back. Earlier versions are in its History.")
 		}
 	}
@@ -504,11 +560,13 @@ func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string
 		return nil, Refused("There is nothing to undo there.")
 	}
 	was, put := map[string]restore.Entry{}, map[string]restore.Entry{}
-	for _, path := range slices.Sorted(maps.Keys(first)) {
-		disk, err := m.undo.Entry(ctx, now, path)
-		if err != nil {
-			return nil, err
-		}
+	paths := slices.Sorted(maps.Keys(first))
+	on, err := m.undo.Entries(ctx, now, paths)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range paths {
+		disk := on[path]
 		if broken[path] || disk != last[path] {
 			left = append(left, path)
 			continue

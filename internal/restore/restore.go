@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -201,6 +202,98 @@ func (r *Repo) Entry(ctx context.Context, id, path string) (Entry, error) {
 		return "", nil
 	}
 	return Entry(f[0] + " " + f[2]), nil
+}
+
+// Entries finds many files in a snapshot at once. One that is not there has no entry.
+func (r *Repo) Entries(ctx context.Context, id string, paths []string) (map[string]Entry, error) {
+	all := map[string]Entry{}
+	if len(paths) < 3 {
+		for _, p := range paths {
+			e, err := r.Entry(ctx, id, p)
+			if err != nil {
+				return nil, err
+			}
+			if e != "" {
+				all[p] = e
+			}
+		}
+		return all, nil
+	}
+	out, err := r.run(ctx, nil, nil, "ls-tree", "-r", "-z", "--full-tree", id)
+	if err != nil {
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, p := range paths {
+		want[p] = true
+	}
+	for line := range strings.SplitSeq(out, "\x00") { // mode type id, path
+		what, path, _ := strings.Cut(line, "\t")
+		if f := strings.Fields(what); want[path] && len(f) == 3 && f[1] == "blob" {
+			all[path] = Entry(f[0] + " " + f[2])
+		}
+	}
+	return all, nil
+}
+
+// Texts reads what many files held, all at once. Those with more than most bytes are not among them.
+func (r *Repo) Texts(ctx context.Context, list []Entry, most int) (map[Entry]string, error) {
+	all := map[Entry]string{"": ""}
+	list = slices.Compact(slices.Sorted(slices.Values(list)))
+	list = slices.DeleteFunc(list, func(e Entry) bool { return e == "" })
+	sizes, err := r.objects(ctx, "--batch-check", list)
+	if err != nil {
+		return nil, err
+	}
+	var small []Entry
+	for _, e := range list {
+		head, rest, _ := strings.Cut(sizes, "\n")
+		n, err := size(head)
+		if err != nil {
+			return nil, err
+		}
+		if sizes = rest; n <= most {
+			small = append(small, e)
+		}
+	}
+	out, err := r.objects(ctx, "--batch", small)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range small { // a line about it, the text, the end of a line
+		head, rest, _ := strings.Cut(out, "\n")
+		n, err := size(head)
+		if err != nil {
+			return nil, err
+		}
+		if len(rest) <= n {
+			return nil, errors.New("git gave only a part of a file")
+		}
+		all[e], out = rest[:n], rest[n+1:]
+	}
+	return all, nil
+}
+
+func (r *Repo) objects(ctx context.Context, how string, list []Entry) (string, error) {
+	if len(list) == 0 {
+		return "", nil
+	}
+	var in strings.Builder
+	for _, e := range list {
+		_, id, _ := strings.Cut(string(e), " ")
+		in.WriteString(id + "\n")
+	}
+	return r.run(ctx, nil, strings.NewReader(in.String()), "cat-file", how)
+}
+
+// size reads what git tells about a file: its id, "blob" and how long it is.
+func size(line string) (int, error) {
+	if f := strings.Fields(line); len(f) == 3 && f[1] == "blob" {
+		if n, err := strconv.Atoi(f[2]); err == nil && n >= 0 {
+			return n, nil
+		}
+	}
+	return 0, fmt.Errorf("git answered %q", line)
 }
 
 // Text reads what a file held.

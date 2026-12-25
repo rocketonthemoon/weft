@@ -77,6 +77,7 @@ type thread struct {
 	loaded  bool
 	session string                            // the agent's name for it
 	changes map[int]map[string]restore.Change // by request: what the turn changed
+	counted map[restore.Change]File           // how many lines they change; replaced, never written to
 	pending map[string]restore.Change         // not kept or rejected yet; Old is what rejecting goes back to
 	tell    []string                          // what the agent should hear with the next request
 	back    *rejected                         // what the person rejected last, as long as nothing else happened
