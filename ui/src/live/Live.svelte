@@ -1218,6 +1218,17 @@
     if (!design.over && next) design.over = next;
     else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
   }
+  // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
+  $effect(() => {
+    if (!design.over || choosing) return;
+    const off = (e: PointerEvent) => {
+      if ((e.target as Element).closest?.(".tag, iframe")) return;
+      removeEventListener("pointermove", off, true);
+      hover({ kind: "hover", name: "", id: 0, label: "" });
+    };
+    addEventListener("pointermove", off, true);
+    return () => removeEventListener("pointermove", off, true);
+  });
 
   let picture0 = $state(""); // to show in Images
   let choosing = $state(false); // the next click on a page chooses the element there
@@ -1870,7 +1881,7 @@
             <p>Its pages come back when it runs.</p>
             <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start</button>
           {:else}
-            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} {busy} onstop={() => act(core.stop())} onedit={() => (editing = true)} />{/key}
+            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} problem={own.find((p) => p.problem)?.problem ?? ""} {busy} onstop={() => act(core.stop())} onagain={() => act(core.restart())} onedit={() => (editing = true)} />{/key}
           {/if}
         </div>
       {:else if home}

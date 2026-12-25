@@ -15,6 +15,9 @@ import (
 	"github.com/rocketonthemoon/weft/internal/term"
 )
 
+// version is what weft calls itself to agents. shell/build-core.mjs sets it from shell/package.json.
+var version = "dev"
+
 // process is a running agent with the connection to it.
 type process struct {
 	conn  *acp.ClientSideConnection
@@ -112,7 +115,7 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 	defer cancel()
 	p.init, err = p.conn.Initialize(ctx, acp.InitializeRequest{
 		ProtocolVersion: acp.ProtocolVersionNumber,
-		ClientInfo:      &acp.Implementation{Name: "weft", Title: acp.Ptr("weft"), Version: "0.4.0"},
+		ClientInfo:      &acp.Implementation{Name: "weft", Title: acp.Ptr("weft"), Version: version},
 		ClientCapabilities: acp.ClientCapabilities{
 			Auth:     acp.AuthCapabilities{Terminal: true},
 			Fs:       acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},

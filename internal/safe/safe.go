@@ -28,6 +28,9 @@ var (
 	ErrNotFile = errors.New("that is not a normal file")
 )
 
+// errBusy is for when the system says no and does not say that it is because another program has the file open.
+var errBusy = errors.New("another program is using the file")
+
 // busyWait is how long to wait for another program, such as a virus scanner, to let go of a file.
 const busyWait = time.Second
 
@@ -162,7 +165,13 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 		return ErrChanged
 	}
 	step("rename")
-	if err := patiently(func() error { return root.Rename(temp, name) }); err != nil {
+	if err := patiently(func() error {
+		err := root.Rename(temp, name)
+		if old != nil && denied(err) { // the file itself may be written, as was tried above
+			err = fmt.Errorf("%w: %w", errBusy, err)
+		}
+		return err
+	}); err != nil {
 		return err
 	}
 	done = true
@@ -274,11 +283,13 @@ func follow(root *os.Root, name string) (string, error) {
 	return at, nil
 }
 
+func busy(err error) bool { return errors.Is(err, errBusy) || inUse(err) }
+
 // patiently tries again while another program holds the file. Only Windows has that.
 func patiently(do func() error) error {
 	for end := time.Now().Add(busyWait); ; time.Sleep(25 * time.Millisecond) {
 		err := do()
-		if err == nil || !inUse(err) || time.Now().After(end) {
+		if err == nil || !busy(err) || time.Now().After(end) {
 			return err
 		}
 	}
@@ -309,7 +320,7 @@ func Explain(err error) string {
 		return "The disk is full, so nothing was changed. Make some room and try again."
 	case readOnly(err):
 		return "This disk can only be read, so nothing was changed."
-	case inUse(err):
+	case busy(err):
 		return "Another program is using the file, so nothing was changed. Close it there and try again."
 	case badName(err):
 		return "This computer does not allow a file with that name."

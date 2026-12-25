@@ -48,4 +48,8 @@ func TestHome(t *testing.T) {
 	if got := tellAbout(filepath.Join(home, "code", "x"), home).Kinds; len(got) != 1 || got[0] != "Design" {
 		t.Errorf("kinds of a folder with a design = %q", got)
 	}
+	file(t, filepath.Join(home, "code", "y", ".weft", "project.json"), "{}") // weft 0.4 had such a folder
+	if got := tellAbout(filepath.Join(home, "code", "y"), home).Kinds; len(got) != 0 {
+		t.Errorf("kinds of a folder without a design = %q", got)
+	}
 }

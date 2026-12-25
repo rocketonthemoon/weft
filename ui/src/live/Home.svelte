@@ -58,7 +58,7 @@
         <div>
           <h3>Start</h3>
           <div class="way"><button class="do" disabled={busy} onclick={onchoose}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>Open a folder</span></button>{#if !projects.length}<small>A project on this computer. Its files stay where they are.</small>{/if}</div>
-          <div class="way"><button class="do" disabled={busy} title="Draw freely, without an app. You choose the folder where it is saved." onclick={ondesign}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>New design</span></button>{#if !projects.length}<small>Draw screens without an app. You choose the folder where it is saved.</small>{/if}</div>
+          <div class="way"><button class="do" disabled={busy} title="Draw freely, without an app. You choose the folder where it is saved." onclick={ondesign}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>New design</span></button>{#if !projects.length}<small>Draw screens without an app, in a folder you choose.</small>{/if}</div>
           {#if projects.length > 1}<button class="do" aria-expanded={searching} onclick={() => { searching = !searching; query = ""; }}><i aria-hidden="true" class="codicon codicon-search"></i><span>Search projects</span></button>{/if}
           {#if !agent}<div class="way"><button class="do" onclick={onagents}><i aria-hidden="true" class="codicon codicon-sparkle"></i><span>Add an agent</span></button><small>It changes the project when you ask for it.</small></div>{/if}
           <div class="own"><i aria-hidden="true" class="codicon codicon-globe"></i>{@render running()}</div>

@@ -17,6 +17,8 @@ func shared(i fs.FileInfo) bool {
 
 func inUse(err error) bool { return errors.Is(err, syscall.ETXTBSY) }
 
+func denied(error) bool { return false } // an open file can be replaced here
+
 // Full tells whether there is no room left.
 func Full(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
 

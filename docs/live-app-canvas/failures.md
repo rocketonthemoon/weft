@@ -56,7 +56,7 @@ design but has no test of its own.
 | --- | --- | --- |
 | It crashes, or does not start | Says so on the canvas: start again, or let the agent fix it | a crash says so, on the canvas and outside of weft, and starts again |
 | Its page hangs or breaks | weft goes on, and offers to load the pages again | a page of the app that never ends does not stop weft, and is loaded again |
-| Its port is taken | Names the port and what can be done | `TestPortTaken` |
+| Its port is taken | Names the port and what can be done, also when the program goes on without it | `TestPortTaken`, `TestAPortThatIsTaken`, a program that goes on without its port says which port is taken |
 | It runs in containers, with another port outside than inside | Asks Docker for the port on this computer, and takes the container that serves pages, not the API or the database | `TestContainers` |
 | Its containers go on after Stop, or after weft was closed | Stops them with Ctrl+C, then by force, within 11 seconds | `TestContainers` |
 | Its container opens no port, or Docker does not run | Says so, and what to do | `TestContainers`; the second by hand |
@@ -93,6 +93,7 @@ design but has no test of its own.
 | Kept text is damaged | Is put aside, and weft starts | a damaged one is put aside |
 | `settings.json` has a mistake | Says in which line, goes on with what it had, and changes nothing in the file | settings.json is edited in the tab, and a mistake in it takes nothing away |
 | Another program changes `settings.json` at the same time | Takes that over, and overwrites nothing | `TestSettingsFile`, another program's change is taken over, and not overwritten |
+| Another program, such as a virus scanner, reads a file while weft replaces it (Windows) | Waits up to a second for it, then says that another program uses the file | `TestWriteWhileAnotherProgramReads` |
 
 ## Agents that control weft
 

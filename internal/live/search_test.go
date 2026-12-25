@@ -131,7 +131,11 @@ func TestImages(t *testing.T) {
 	if w := get("public/b.svg"); w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" {
 		t.Fatal(w.Header())
 	}
-	for _, no := range []string{"secret.txt", "../x.png", "public", ".git/a.png"} {
+	file(t, filepath.Join(dir, "design", "film.mp4"), "film")
+	if w := get("design/film.mp4"); w.Code != 200 || w.Header().Get("Content-Type") != "video/mp4" {
+		t.Fatal(w)
+	}
+	for _, no := range []string{"../film.mp4", "secret.txt", "../x.png", "public", ".git/a.png"} {
 		if w := get(no); w.Code != http.StatusNotFound {
 			t.Fatal(no, w.Code)
 		}

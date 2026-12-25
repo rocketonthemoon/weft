@@ -5,7 +5,7 @@ mark a part of it and ask your agent. What changes is your code.
 
 ![weft with a ferry site open: its three pages live on the canvas, a heading chosen, its layers on the left and its design on the right, the terminal below](assets/images/weft-canvas.png)
 
-> weft is an early test version (0.5 alpha). It is a desktop app for macOS, Windows and Linux.
+> weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux.
 
 ## What it does
 
@@ -29,9 +29,11 @@ mark a part of it and ask your agent. What changes is your code.
 
 ## Get it
 
-There is no release yet. The installers of each version are kept for 14 days at the
-[CI runs](https://github.com/rocketonthemoon/weft/actions/workflows/ci.yml) (open a run, then "Artifacts"). They are not signed yet, so macOS
-and Windows warn when you open them.
+The installers are at the [releases](https://github.com/rocketonthemoon/weft/releases/latest): `.dmg` for macOS (`arm64` for Apple's own
+processors, `x64` for Intel), `.exe` for Windows, `.deb` for Debian and Ubuntu. They are not signed yet, so macOS and Windows warn when you open them.
+
+**Coming from 0.4?** 0.5 is a new program. It does not open the projects of 0.4, and leaves their files where they are. On Windows, uninstall 0.4
+first; otherwise both stay installed.
 
 Or run it from the code, with [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
 

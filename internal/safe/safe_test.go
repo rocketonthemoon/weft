@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func room(t *testing.T) (string, *os.Root) {
@@ -243,4 +244,25 @@ func TestGitIsLeftAlone(t *testing.T) {
 		}
 	}
 	is(t, dir, ".git/config", "old")
+}
+
+// Another program, such as a virus scanner or an editor, often reads a file at the moment when its new version is ready.
+func TestWriteWhileAnotherProgramReads(t *testing.T) {
+	dir, root := room(t)
+	put(t, dir, "a", "old")
+	was, err := Sum(root, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { _ = f.Close() })
+	if err := Write(root, "a", strings.NewReader("new"), was, 0o600); err != nil {
+		t.Fatalf("%v (%s)", err, Explain(err))
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a")); string(b) != "new" {
+		t.Fatalf("%q", b)
+	}
 }
