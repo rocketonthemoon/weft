@@ -28,10 +28,17 @@ export class Code {
   #saved: (path: string) => void;
   #held = new Map<string, Held>();
   #saving = new Map<string, Promise<boolean>>();
+  #dropping = new Map<string, Promise<void>>();
   #checking = false;
   #waiting: KeptTab[] = []; // typed the last time, into files that could not be opened
 
-  constructor(on: { project: () => number; saved: (path: string) => void }) {
+  #auto: () => { how: string; delay: number };
+  #failed: (e: unknown) => void;
+  #soon = new Map<string, number>();
+
+  constructor(on: { project: () => number; saved: (path: string) => void; auto: () => { how: string; delay: number }; failed: (e: unknown) => void }) {
+    this.#auto = on.auto;
+    this.#failed = on.failed;
     this.#project = on.project;
     this.#saved = on.saved;
     setInterval(() => { if (!document.hidden) this.check().catch(() => {}); }, 1500);
@@ -44,6 +51,7 @@ export class Code {
   address = (path: string, rev: string) => pictureAddress(this.#project(), { path, rev, size: 0 });
 
   async open(path: string, line = 0) {
+    await this.#dropping.get(path)?.catch(() => {}); // it is about to close: then it is opened anew
     const name = await this.#tab(path);
     if (!name) return;
     this.path = name;
@@ -63,7 +71,7 @@ export class Code {
     if (!this.tabs.some((t) => t.path === f.path)) {
       const model = editor.makeModel(f.path, f.text);
       const h: Held = { model, rev: f.rev, saved: model.getAlternativeVersionId(), view: null };
-      model.onDidChangeContent(() => { this.typed++; this.#mark(f.path); });
+      model.onDidChangeContent(() => { this.typed++; this.#mark(f.path); this.#later(f.path); });
       this.#held.set(f.path, h);
       this.tabs.push({ path: f.path, dirty: false, state: "", no: f.no ?? "", asks: false, rev: f.rev, mixed: mixed(f.text, model.getEOL()) });
     }
@@ -110,6 +118,25 @@ export class Code {
     }
     if (this.#waiting.length) throw new Error(`${this.#waiting.map((w) => w.path).join(", ")} can't be opened now. What you typed there is still kept, and comes back when you open this folder again.`);
   }
+
+  /** Saves by itself, if the person wants that. Never over a change from elsewhere: then they decide. */
+  async #own(path: string) {
+    const t = this.tabs.find((x) => x.path === path);
+    if (!t?.dirty || t.state || t.no || t.asks) return !t?.dirty;
+    try { return await this.save(path); } catch (e) { this.#failed(e); return false; }
+  }
+  #later(path: string) {
+    const { how, delay } = this.#auto();
+    clearTimeout(this.#soon.get(path));
+    if (how === "afterDelay") this.#soon.set(path, window.setTimeout(() => { this.#soon.delete(path); this.#own(path); }, delay));
+  }
+  /** The person leaves a file, or weft. */
+  left(what: "file" | "window", path = "") {
+    const { how } = this.#auto();
+    if (how === "onFocusChange" || how === "onWindowChange" && what === "window") for (const t of this.dirty) if (!path || t.path === path) this.#own(t.path);
+  }
+  /** The person chose when files are saved. */
+  chose() { for (const t of this.dirty) this.#later(t.path); }
 
   #mark(path: string) {
     const t = this.tabs.find((x) => x.path === path);
@@ -231,6 +258,10 @@ export class Code {
     const i = this.tabs.findIndex((t) => t.path === path);
     if (i < 0) return;
     if (this.tabs[i].dirty && !anyway) {
+      if (["afterDelay", "onFocusChange"].includes(this.#auto().how) && !this.tabs[i].state && !this.tabs[i].no && !this.tabs[i].asks) {
+        this.#own(path).then((ok) => { const t = this.tabs.find((x) => x.path === path); if (t && ok && !t.dirty) this.close(path); else if (t) t.asks = true; });
+        return;
+      }
       this.path = path;
       this.tabs[i].asks = true;
       return;
@@ -238,15 +269,21 @@ export class Code {
     this.tabs.splice(i, 1);
     if (this.path === path) this.path = (this.tabs[i] ?? this.tabs[i - 1])?.path ?? "";
     if (!this.tabs.length) this.shown = false;
+    clearTimeout(this.#soon.get(path));
+    this.#soon.delete(path);
     this.#held.get(path)?.model.dispose();
     this.#held.delete(path);
   }
 
   /** Closes a file without saving. What was typed goes into its history, in case that was a mistake. */
-  async drop(path: string) {
+  drop(path: string): Promise<void> {
     const h = this.#held.get(path);
-    if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
-    this.close(path, true);
+    const now = this.#dropping.get(path) ?? (async () => {
+      if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
+      this.close(path, true);
+    })().finally(() => this.#dropping.delete(path));
+    this.#dropping.set(path, now);
+    return now;
   }
 
   /** Another project is open. */

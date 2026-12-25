@@ -4,6 +4,8 @@
   import type { Code } from "./code.svelte.ts";
   import { fileIcon, focused } from "./icons.ts";
   import { Rows } from "./rows.svelte.ts";
+  import { settings } from "./settings.svelte.ts";
+  import Sheet from "./Sheet.svelte";
 
   let { code, kinds, project, drawn, fresh, onopen, ongoto, onwrote, onerror, onnote }: { code: Code; kinds: Map<string, string>; onopen: (path: string) => void; ongoto: () => void; onnote: (s: string, brief?: boolean) => void; onwrote: () => void; project: string; drawn: string /* the design on the canvas */; fresh: unknown; onerror: (e: unknown) => void } = $props();
   interface Item { name: string; dir?: boolean; ignored?: boolean }
@@ -85,6 +87,12 @@
     row(path)?.focus();
   }
 
+  /** The focus goes on to another row only if the person has not gone anywhere meanwhile: the next key would be for the wrong file. */
+  function goOn(was: string, to: string) {
+    const at = document.activeElement as HTMLElement | null;
+    if (!at || at === document.body || at.dataset.file === was) return focus(to);
+  }
+
   /** Changed files are coloured, and the folders they are in. */
   const folders = $derived(new Set([...kinds.keys()].flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/")))));
   const mood = (path: string, item: Item) => (item.dir ? (folders.has(path) ? "changed" : "") : kinds.get(path) ?? "");
@@ -104,7 +112,7 @@
     else if (e.key === "ArrowLeft") { if (item.dir && open.get(path)) use(path, item); else go(rows.findIndex((r) => r.path === path.slice(0, path.lastIndexOf("/")))); }
     else if (e.key === "Enter" || e.key === " ") use(path, item);
     else if (e.key === "F2") rename(path);
-    else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) remove(path);
+    else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) ask(path);
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(); choices(path, b.left + 24, b.bottom); }
     else return;
     e.preventDefault();
@@ -122,7 +130,7 @@
     ["New file", "", () => (making = rows.find((r) => r.path === menu!.path)?.item.dir ? `${menu!.path}/` : folder(menu!.path))],
     ...(menu?.path ? [
       ["Rename", "F2", () => rename(menu!.path)],
-      ["Delete", "Del", () => remove(menu!.path)],
+      ["Delete", "Del", () => ask(menu!.path)],
       ["Copy path", "", () => navigator.clipboard.writeText(menu!.path).then(() => onnote("The path is copied.", true), onerror)],
     ] : []),
   ] as [string, string, () => unknown][]);
@@ -167,10 +175,24 @@
       onwrote();
       await Promise.all([again(), read(folder(to).slice(0, -1))]);
       await tick();
-      focus(to);
+      await goOn(from, to);
     } catch (e) {
       onerror(e);
     }
+  }
+  let sure = $state<{ path: string; dir: boolean } | null>(null); // whether it should be deleted
+  let asks = $state(true);
+  function ask(path: string) {
+    if (!settings.now["files.confirmDelete"]) return remove(path);
+    asks = true;
+    sure = { path, dir: !!rows.find((r) => r.path === path)?.item.dir };
+  }
+  async function yes() {
+    const { path } = sure!;
+    sure = null;
+    if (!asks) settings.set("files.confirmDelete", false).catch(onerror);
+    await tick();
+    await remove(path);
   }
   async function remove(path: string) {
     const was = drawn === path || drawn.startsWith(`${path}/`) ? drawn : "";
@@ -180,9 +202,11 @@
       const r = await code.remove(path);
       last = r.op ? { says: `${base(path)} is deleted${r.files > 1 ? `, with ${r.files} files` : ""}.`, op: r.op, drawn: was } : null;
       onwrote();
+      const row = document.activeElement as HTMLElement | null; // it goes with the file
+      const here = !row || row === document.body || row.dataset.file === path;
       await again();
       await tick();
-      if (next) focus(next.path);
+      if (here && next) await goOn(path, next.path);
     } catch (e) {
       onerror(e);
     }
@@ -241,6 +265,10 @@
   {/each}
 </div>
 {#if known.get("")?.length === 0}<p>This folder is empty. Make a file with the button above, or ask your agent.</p>{/if}
+{#if sure}<Sheet label="Delete {base(sure.path)}?" wide={380} onclose={() => (sure = null)}>
+  <p class="ask">{sure.dir ? "All that is in this folder is deleted, too. Files" : "It"} can be brought back in Files, under “Deleted in weft”.</p>
+  <div class="ask"><label><input type="checkbox" checked={!asks} onchange={(e) => (asks = !e.currentTarget.checked)} />Don't ask again</label>
+    <button class="second" onclick={() => (sure = null)}>Cancel</button><button class="go" data-first onclick={yes}>Delete</button></div></Sheet>{/if}
 {#if menu}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="behind" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
@@ -277,6 +305,14 @@
   .was button, .rest { flex: none; height: 22px; padding: 0 8px; border-radius: 2px; color: var(--ink-hi); }
   .was button:hover, .rest:hover { background: var(--line-2); }
   .rest { margin-left: 14px; color: var(--ink-3); }
+  p.ask { margin: 0 0 16px; padding: 0; }
+  div.ask { display: flex; align-items: center; gap: 8px; }
+  .ask label { display: flex; flex: 1; align-items: center; gap: 6px; }
+  .ask input { width: auto; height: auto; margin: 0; accent-color: var(--blue); }
+  .ask button { height: 24px; padding: 0 11px; border-radius: 2px; }
+  .second { border: 1px solid var(--line-2); background: var(--field); }
+  .second:hover { background: var(--line-2); }
+  .go { background: var(--blue); color: #fff; }
   p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
   .row { display: flex; align-items: center; gap: 6px; height: 22px; padding-right: 8px; cursor: pointer; }
   .row:hover { background: var(--hover); }

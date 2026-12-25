@@ -14,9 +14,11 @@ design but has no test of its own.
 
 | What happens | What weft does | Test |
 | --- | --- | --- |
-| A wrong save, replace or design change | Every version is in the file's History, and comes back with one click | an earlier version of a file comes back from its history |
+| A wrong save, replace or design change | The last 50 versions of each file are in its History, also from before it was renamed, and come back with one click. Settings can keep more | an earlier version of a file comes back from its history |
 | Changes discarded, or a file deleted in weft | "Deleted in weft" in Files brings it back, also after a restart | a file that was discarded comes back |
 | Closing weft, a project or the window with unsaved text | Asks nothing; the text is there the next time, still not saved | closing asks nothing, and the text is there the next time, still not saved |
+| Deleting a file or folder in Files | Asks first, until you say not to | deleting asks first, until the person does not want that |
+| Files save themselves (a setting) and something else changed one | Does not write. Both texts stay, and you choose | files save themselves if the person wants that, but never over a change from elsewhere |
 | Closing one file without saving | Asks, and keeps the text in the file's History as well | a file that is closed without saving can still be found in its history |
 | Opening the home folder, a whole disk or a system folder | Says why that is risky, and opens it only after a yes | `TestWide` |
 | The same file open in another editor | Nothing is overwritten: keep yours, or take the other one | no text is lost when a file changes elsewhere while you type |

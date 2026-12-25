@@ -165,17 +165,17 @@ test("the tools draw over what is chosen, and all shows in every size until the 
   const wide = async () => Math.round((await design().locator("[data-board]").first().boundingBox()).width);
   const before = await wide();
   const inView = async () => { const [b, v] = [await design().locator("[data-board]").first().boundingBox(), await win.locator(".drawing").boundingBox()]; return b.y >= v.y && b.y + b.height <= v.y + v.height - 56; };
-  await button("Show the code of the design").click();
-  await until(inView, "all of it shows beside the code, above the tools");
-  await button("Show the code of the design").click();
+  await button("Terminal").click();
+  await until(inView, "all of it shows above the terminal and the tools");
+  await button("Terminal").click();
   await until(async () => (await wide()) === before, "it is as large as before");
   await win.locator(".bar .percent").click();
   await win.getByRole("menuitem", { name: "Zoom to 100%" }).click();
   const mine = await win.locator(".bar .percent").textContent();
   await button("Show the code of the design").click();
   await win.locator(".monaco-editor").first().waitFor();
+  await win.getByRole("tab", { name: "Canvas" }).click();
   assert.equal(await win.locator(".bar .percent").textContent(), mine, "the person zoomed, so it stays");
-  await button("Show the code of the design").click();
   await button("Show all artboards").click();
 });
 
@@ -221,10 +221,10 @@ test("what an agent or another editor writes shows at once, and nothing in it ru
   await saved(/color: var\(--sea\)/, "a colour of the design keeps its name");
 });
 
-test("the code beside it is the same text, and the app comes back", async () => {
+test("the code of it is the same text, and the app comes back", async () => {
   await button("Show the code of the design").click();
   await win.locator(".monaco-editor").getByText("data-board").first().waitFor();
-  await button("Show the code of the design").click();
+  await win.getByRole("tab", { name: "Canvas" }).click();
   await field("Size").fill("30");
   await field("Size").press("Enter");
   await button("Close").click(); // before it was saved by itself
@@ -306,7 +306,7 @@ test("a design that git could not merge, or whose code is not finished, can't be
   await shoot("locked");
   await bar.getByRole("button", { name: "Show the code" }).click();
   await win.locator(".monaco-editor").first().waitFor();
-  await button("Show the code of the design").click();
+  await win.getByRole("tab", { name: "Canvas" }).click();
   writeFileSync(file, good);
   await bar.waitFor({ state: "detached" });
 });
@@ -462,7 +462,7 @@ test("the question to the agent has the design, the part and its picture", async
   await win.getByLabel("Command", { exact: true }).fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
-  await win.getByRole("tab", { name: "Design" }).click();
+  await win.getByRole("tab", { name: "Design", exact: true }).click();
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   await button("Ask agent").click();
   await until(async () => /In “Headline” \(<div>\) on the artboard “Artboard 1” of the design design\.weft/.test(await win.locator(".right textarea").inputValue()), "the message names it");
@@ -479,7 +479,7 @@ test("the question to the agent has the design, the part and its picture", async
 test("Build it in the app gives the agent the whole artboard and says what to do with it", async () => {
   await win.getByLabel("Remove the picture").click();
   await win.locator(".right textarea").fill("");
-  await win.getByRole("tab", { name: "Design" }).click();
+  await win.getByRole("tab", { name: "Design", exact: true }).click();
   await button("Build it in the app").click();
   await until(async () => /^Build the artboard “Artboard 1” of the design design\.weft as a page of this app/.test(await win.locator(".right textarea").inputValue()), "the message says what to build");
   await win.getByAltText("Goes with your message").waitFor();
@@ -511,7 +511,7 @@ test("light runs over the artboard that an agent changed, and over no other", as
 test("artboards become pictures and a PDF", async () => {
   const [png, pdf] = [path.join(tmp, "out.png"), path.join(tmp, "out.pdf")];
   const to = (p) => weft.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, p);
-  await win.getByRole("tab", { name: "Design" }).click();
+  await win.getByRole("tab", { name: "Design", exact: true }).click();
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Ferry today" }).click();
   await button("Export").click();
   const form = win.getByRole("dialog", { name: "Export" });

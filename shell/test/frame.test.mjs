@@ -142,7 +142,7 @@ test("the tab of the open file is always in sight", async () => {
     const [row, tab] = [document.querySelector(".files"), document.querySelector(".files .tab.on")].map((e) => e.getBoundingClientRect());
     return tab.left >= row.left - 1 && tab.right <= row.right + 1;
   });
-  await until(async () => (await win.locator(".files .tab").count()) === 8 && (await inside()), "the last tab");
+  await until(async () => (await win.locator(".files .tab").count()) === 9 /* with the canvas */ && (await inside()), "the last tab");
   await file("one-with-a-long-name.txt").click();
   await until(inside, "the first tab");
 });
@@ -195,6 +195,7 @@ test("a word that something went well goes by itself, and not while the person i
 });
 
 test("the window for export has the keyboard, and gives it back", async () => {
+  await win.getByRole("tab", { name: "Canvas" }).click();
   await button("Export").click();
   const dialog = win.getByRole("dialog", { name: "Export" });
   await dialog.waitFor();

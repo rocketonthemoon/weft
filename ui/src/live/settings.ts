@@ -1,7 +1,7 @@
 // What can be set, and settings.json: the person's own file, with comments and all. It holds only what differs from weft's own way.
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree, printParseErrorCode, type ParseError } from "jsonc-parser";
 
-export const sections = [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["notifications", "Notifications"], ["updates", "Updates"]] as const;
+export const sections = [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as const;
 type Kind = { kind: "switch"; is: boolean } | { kind: "number"; is: number; min: number; max: number; unit: string } | { kind: "words"; is: string; hint: string } | { kind: "choice"; is: string; of: readonly (readonly [string, string])[] } | { kind: "colour"; is: string; of: readonly (readonly [string, string])[]; least: number };
 export type Setting = Kind & { id: string; section: (typeof sections)[number][0]; name: string; about: string };
 
@@ -19,6 +19,10 @@ const all = [
   { id: "terminal.fontFamily", section: "terminal", name: "Font", about: "One that is installed on this computer. Empty is weft's own choice.", kind: "words", is: "", hint: "JetBrains Mono" },
   { id: "terminal.cursorBlink", section: "terminal", name: "Blinking cursor", about: "", kind: "switch", is: false },
   { id: "terminal.scrollback", section: "terminal", name: "Lines to keep", about: "How far you can scroll back.", kind: "number", is: 5000, min: 200, max: 50000, unit: "lines" },
+  { id: "files.autoSave", section: "files", name: "Save by itself", about: "Until a file is saved, its text is kept in weft, also when you close it or the computer stops. Your app gets it only once it is saved.", kind: "choice", is: "off", of: [["off", "Never"], ["afterDelay", "A moment after you stop typing"], ["onFocusChange", "When you leave the file"], ["onWindowChange", "When you leave weft"]] },
+  { id: "files.autoSaveDelay", section: "files", name: "How long that moment is", about: "", kind: "number", is: 1000, min: 100, max: 60000, unit: "ms" },
+  { id: "files.confirmDelete", section: "files", name: "Before deleting", about: "Ask before a file or folder is deleted in Files. It can be brought back either way.", kind: "switch", is: true },
+  { id: "files.versions", section: "files", name: "Earlier versions of each file", about: "When a project opens, older ones than these are deleted for good. What you save within 10 seconds is one version.", kind: "number", is: 50, min: 1, max: 100000, unit: "versions" },
   { id: "notifications.enabled", section: "notifications", name: "Notifications of the system", about: "When an agent asks something or is done, or when the app stops. Only while weft is not in front.", kind: "switch", is: true },
   { id: "updates.checkAtStart", section: "updates", name: "Look for a newer version at the start", about: "weft asks GitHub, and says nothing about you or your projects.", kind: "switch", is: true },
 ] as const satisfies readonly Setting[];

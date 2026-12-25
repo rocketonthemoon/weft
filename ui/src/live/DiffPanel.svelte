@@ -1,14 +1,13 @@
 <script lang="ts">
   import { fileIcon } from "./icons.ts";
-  import type { Snippet } from "svelte";
   // What is different: in the files now, or in one commit.
   import { untrack } from "svelte";
   import DiffLines from "./DiffLines.svelte";
   import { isDesign } from "./draw.svelte.ts";
   import { ago, letter, meaning, type Change, type File, type Git, type Shown } from "./git.svelte.ts";
 
-  let { height, edge, git, shown = $bindable(), onopen, onclose, onerror }: {
-    height: number; edge: Snippet; git: Git; shown: Shown; onopen: (path: string, line: number) => void; onclose: () => void; onerror: (e: unknown) => void } = $props();
+  let { git, shown = $bindable(), onopen, onerror }: {
+    git: Git; shown: Shown; onopen: (path: string, line: number) => void; onerror: (e: unknown) => void } = $props();
 
   let ofCommit = $state.raw<File[]>([]);
   let diff = $state.raw<Change | null>(null);
@@ -41,13 +40,11 @@
   });
 </script>
 
-<section aria-label="Changes" style:height="{height}px">
-  {@render edge()}
+<section aria-label="Changes">
   <div class="tabs">
     <div class="files">
       {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}><i aria-hidden="true" class="codicon codicon-{fileIcon(x.f.path)}"></i>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
     </div>
-    <button class="icon" aria-label="Close the changes" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   {#if shown.commit}<div class="bar"><b>{shown.commit.title}</b><span>{shown.commit.who}, {ago(shown.commit.when)}</span></div>{/if}
   {#if here}
@@ -66,7 +63,7 @@
 </section>
 
 <style>
-  section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
+  section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
@@ -76,7 +73,6 @@
   small.added, small.new, .plus { color: #73c991; }
   small.deleted, .minus { color: #ff7b72; }
   em { font-size: 12px; font-style: normal; color: var(--ink-3); }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
   .icon:hover, .bar button:hover { background: rgb(90 93 94 / 31%); }
   .bar { display: flex; align-items: center; gap: 8px; flex: none; min-height: 28px; padding: 0 8px 0 16px; color: var(--ink-3); }
   .bar b { font-weight: 600; color: var(--ink-hi); }

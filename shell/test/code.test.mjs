@@ -77,6 +77,25 @@ test("a file opens from its folder, and what is typed is saved and shown on the 
   await until(async () => (await (await win.locator("iframe").elementHandle()).contentFrame()).evaluate(() => !!document.querySelector("footer")), "the page has it");
 });
 
+test("a file has the whole height beside the canvas, and the page goes on below it", async () => {
+  const tab = (name) => win.getByRole("tab", { name, exact: true });
+  const page = async () => (await win.locator("iframe").elementHandle()).contentFrame();
+  await (await page()).evaluate(() => { window.mine = 1; });
+  if (!await win.locator(".term").count()) await win.getByRole("button", { name: "Terminal", exact: true }).click();
+  const [code, main, terminal] = await Promise.all([win.getByRole("region", { name: "Code" }), win.locator("main"), win.locator(".term").first()].map((l) => l.boundingBox()));
+  assert.ok(code.y <= main.y + 36 && code.x === main.x && code.width === main.width, "right below the tabs");
+  assert.ok(terminal.y >= code.y + code.height, "the terminal alone is at the bottom");
+  await shoot("tabs");
+  await tab("Canvas").click();
+  await win.getByRole("region", { name: "Code" }).waitFor({ state: "detached" });
+  assert.equal(await (await page()).evaluate(() => window.mine), 1, "the page did not load again");
+  await tab("Row.jsx").click();
+  await shows("return <b>row</b>");
+  await tab("index.html").click();
+  await shows("Split to Hvar");
+  await win.getByRole("button", { name: "Terminal", exact: true }).click();
+});
+
 test("a change made elsewhere is there at once, as long as nothing was typed", async () => {
   writeFileSync(full("index.html"), page.replace("Hvar", "Brac"));
   await shows("Split to Brac");
@@ -175,6 +194,7 @@ test("files are renamed and deleted, with what is typed in them, and come back",
   // A whole folder, with the keys.
   await file("web").focus();
   await win.keyboard.press("Delete");
+  await win.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
   await until(() => !existsSync(full("web")), "the folder is deleted");
   await win.getByText("web is deleted, with 2 files.").waitFor();
   await win.getByText("This file was deleted or moved").waitFor(); // what was typed there is still here
@@ -199,11 +219,112 @@ test("a design stays on the canvas when it gets another name, and comes back whe
   await design("plan.weft").waitFor();
   await file("plan.weft").focus();
   await win.keyboard.press("Delete");
+  await win.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
   await design("plan.weft").waitFor({ state: "detached" });
   await win.getByRole("button", { name: "Undo", exact: true }).click();
   await design("plan.weft").waitFor();
   await win.getByRole("button", { name: "App", exact: true }).click();
   await win.getByRole("tab", { name: "Agent" }).click();
+});
+
+test("deleting asks first, until the person does not want that", async () => {
+  writeFileSync(full("one.txt"), "1");
+  writeFileSync(full("two.txt"), "2");
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  const ask = win.getByRole("dialog", { name: "Delete one.txt?" });
+  await file("one.txt").focus();
+  await win.keyboard.press("Delete");
+  await ask.waitFor();
+  await shoot("delete");
+  await win.keyboard.press("Escape");
+  await ask.waitFor({ state: "detached" });
+  assert.equal(read("one.txt"), "1");
+  assert.equal(await win.evaluate(() => document.activeElement.dataset.file), "one.txt");
+  await win.keyboard.press("Delete");
+  await ask.getByLabel("Don't ask again").check();
+  await ask.getByRole("button", { name: "Delete", exact: true }).click();
+  await until(() => !existsSync(full("one.txt")), "it is deleted");
+  await until(() => win.evaluate(() => document.activeElement.dataset.file), "another row has the focus");
+  await file("two.txt").focus();
+  await win.keyboard.press("Delete");
+  await until(() => !existsSync(full("two.txt")), "it is deleted without a question");
+  assert.match(readFileSync(path.join(tmp, "state", "settings.json"), "utf8"), /"files.confirmDelete": false/);
+  // Who goes to another file while the list is read again stays there: the next Delete is for that one.
+  for (const f of ["go-1.txt", "go-2.txt", "go-3.txt"]) writeFileSync(full(f), f);
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("go-3.txt").waitFor();
+  await win.route("**/live/files?**", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+  await file("go-1.txt").focus();
+  await win.keyboard.press("Delete");
+  await until(() => !existsSync(full("go-1.txt")), "the first is deleted");
+  await file("go-3.txt").focus();
+  await file("go-1.txt").waitFor({ state: "detached" });
+  await win.waitForTimeout(200);
+  assert.equal(await win.evaluate(() => document.activeElement.dataset.file), "go-3.txt");
+  await win.unroute("**/live/files?**");
+});
+
+test("a file that is opened again while it closes without saving stays open", async () => {
+  writeFileSync(full("again.txt"), "as it was");
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("again.txt").click();
+  await shows("as it was");
+  await type(" and more");
+  await win.getByRole("button", { name: /^Close again.txt/ }).click();
+  const slow = "**/live/history/draft?**";
+  let kept = false;
+  await win.route(slow, async (r) => { await new Promise((ok) => setTimeout(ok, 700)); kept = true; await r.continue(); });
+  await win.getByRole("button", { name: "Don't save" }).click();
+  await file("again.txt").click();
+  await until(() => kept, "what was typed is kept first");
+  await new Promise((r) => setTimeout(r, 600));
+  assert.match(await lines(), /^as it was$/);
+  await win.unroute(slow);
+  await win.getByRole("button", { name: /^Close again.txt/ }).click();
+});
+
+test("files save themselves if the person wants that, but never over a change from elsewhere", async () => {
+  const want = async (how) => {
+    await win.getByRole("button", { name: "Settings", exact: true }).click();
+    await win.getByRole("navigation", { name: "Parts of the settings" }).getByRole("button", { name: "Files" }).click();
+    await win.getByLabel("Save by itself", { exact: true }).selectOption({ label: how });
+    await shoot("files-settings");
+    await win.getByRole("button", { name: "Close the settings" }).click();
+  };
+  writeFileSync(full("auto.txt"), "a");
+  writeFileSync(full("other.txt"), "o");
+  await want("A moment after you stop typing");
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("auto.txt").click();
+  await shows("a");
+  await type("b");
+  await until(() => read("auto.txt") === "ab", "it is saved a moment later");
+  // Closing a tab at once saves too, and asks nothing.
+  await type("c");
+  await win.getByRole("button", { name: /^Close auto.txt/ }).click();
+  await until(() => read("auto.txt") === "abc", "it is saved when it is closed");
+  await until(async () => !(await win.getByRole("button", { name: /^Close auto.txt/ }).count()), "it is closed");
+
+  // Something else changed it: both texts stay, and the person decides.
+  await file("auto.txt").click();
+  await shows("abc");
+  await type("d");
+  writeFileSync(full("auto.txt"), "from elsewhere");
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(read("auto.txt"), "from elsewhere");
+  await shows("abcd");
+  await win.getByRole("button", { name: /^Close auto.txt/ }).click();
+  await win.getByRole("button", { name: "Don't save" }).click();
+
+  await want("When you leave the file");
+  await file("auto.txt").click();
+  await shows("from elsewhere");
+  await type("!");
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(read("auto.txt"), "from elsewhere");
+  await file("other.txt").click();
+  await until(() => read("auto.txt") === "from elsewhere!", "it is saved when another file is in front");
+  await want("Never");
 });
 
 test("following the agent opens what it changes", async () => {
@@ -216,6 +337,6 @@ test("following the agent opens what it changes", async () => {
   await win.getByRole("button", { name: "Follow the agent" }).click();
   await win.getByRole("combobox", { name: /^Message/ }).fill("write notes.txt one\\ntwo\\nagent");
   await win.keyboard.press("Enter");
-  await until(() => win.evaluate(() => document.querySelector('.tab [aria-current="true"]')?.textContent.includes("notes.txt")), "the file it changed is in front");
+  await until(() => win.evaluate(() => document.querySelector('.tab [aria-selected="true"]')?.textContent.includes("notes.txt")), "the file it changed is in front");
   await shoot("follow");
 });

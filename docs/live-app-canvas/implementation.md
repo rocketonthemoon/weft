@@ -602,6 +602,28 @@ Measured on 4 processors without a graphics card, before and after:
   Files that are one under two names, and all that is deleted, go one after the other.
 - **Long lists** (`rows.svelte.ts`): from 300 rows on, only those in sight are in the page, and the one with the focus.
 
+## Saving, history and deleting
+
+As in VS Code, checked against its source in December 2026:
+
+| | VS Code | weft |
+| --- | --- | --- |
+| Text that is not saved | Kept when it closes, asks nothing | The same |
+| Closing one file that is not saved | Save, Don't save, Cancel | The same, and "Don't save" keeps the text in History |
+| Saving by itself | Off. After 1 second, when leaving the file, or when leaving the window | The same (`files.autoSave`, `files.autoSaveDelay`) |
+| A file that changed elsewhere, too | Does not save, asks | The same |
+| Savings within 10 seconds | One version | The same, for what the person saves. Changes by agents, Design and Search stay on their own |
+| Versions of each file | 50 | The same (`files.versions`). Older ones go when the project opens |
+| Another name for a file | Its history goes along | The same |
+| Deleting a file | Asks, with "Do not ask me again", then the bin of the system | Asks in the same way. "Deleted in weft" brings it back, with folders |
+
+**On purpose not the same:** VS Code keeps no versions of files over 256 KB, nor of what other programs write. weft keeps large files too, and what
+agents change, as this is also what Undo is made of.
+
+**Tabs** (`OpenTabs.svelte`): files, changes, the review and the settings open in tabs beside the canvas and have its whole height. Only the terminal
+is at the bottom. The canvas goes on below them, so no page loads again. What is chosen for the canvas (a page, a layer, a comment, a result on a
+page) brings it to the front; what an agent does there does not. The text of a design has a tab only while its code is shown.
+
 ## The tools on the canvas
 
 Use the app (V), Choose an element (S), Move the canvas (H), Comment (C) and Ask about an area (A). The first three stay until another

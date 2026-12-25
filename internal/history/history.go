@@ -2,7 +2,7 @@
 //
 // Everything that weft writes goes through Do: it first keeps the old contents and notes what it is about to do, then
 // writes, then closes the note. So whatever happens on the way, it can be finished or taken back, and every version
-// that weft replaced can come back later. It works without git, and nothing is ever thrown away by itself.
+// that weft replaced can come back later. It works without git. Of each file the last versions stay, see Trim.
 package history
 
 import (
@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
@@ -70,7 +71,9 @@ type Book struct {
 	dir     string      // of the contents
 	was     fs.FileInfo // the folder when it was opened
 	mu      sync.Mutex
-	step    func(string) // tests stop there
+	keeping sync.RWMutex  // Trim deletes no contents that are being kept right now
+	join    time.Duration // savings that follow within this time are one entry
+	step    func(string)  // tests stop there
 }
 
 // Open opens the history of a project, kept in dir.
@@ -82,7 +85,7 @@ func Open(st *store.Store, project int64, folder, dir string) *Book {
 	if err == nil {
 		os.SameFile(was, was) // Windows looks only now which folder it is, not when it is asked later
 	}
-	return &Book{store: st, project: project, folder: folder, was: was, dir: dir, step: func(string) {}}
+	return &Book{store: st, project: project, folder: folder, was: was, dir: dir, join: 10 * time.Second, step: func(string) {}}
 }
 
 // at opens the folder that a path is in, and names the file there.
@@ -117,6 +120,8 @@ var packers = sync.Pool{New: func() any { z, _ := gzip.NewWriterLevel(nil, gzip.
 
 // Keep keeps contents and names them.
 func (b *Book) Keep(from io.Reader) (string, error) {
+	b.keeping.RLock()
+	defer b.keeping.RUnlock()
 	if err := os.MkdirAll(b.dir, 0o700); err != nil {
 		return "", err
 	}
@@ -138,7 +143,7 @@ func (b *Book) Keep(from io.Reader) (string, error) {
 	_, err = io.Copy(io.MultiWriter(h, z), from)
 	err = errors.Join(err, z.Close())
 	sum := hex.EncodeToString(h.Sum(nil))
-	if err == nil && b.has(sum) {
+	if err == nil && b.again(sum) {
 		return sum, f.Close()
 	}
 	if err == nil {
@@ -163,7 +168,7 @@ func (b *Book) Keep(from io.Reader) (string, error) {
 
 // KeepBytes is Keep for what is in memory.
 func (b *Book) KeepBytes(text []byte) (string, error) {
-	if sum := SumOf(text); b.has(sum) {
+	if sum := SumOf(text); b.still(sum) {
 		return sum, nil
 	}
 	return b.Keep(bytes.NewReader(text))
@@ -190,6 +195,18 @@ func (b *Book) file(sum string) string { return filepath.Join(b.dir, sum[:2], su
 func (b *Book) has(sum string) bool {
 	i, err := os.Stat(b.file(sum))
 	return err == nil && i.Size() > 0
+}
+
+// again tells whether contents are kept already. They count as new then, as someone is about to name them.
+func (b *Book) again(sum string) bool {
+	now := time.Now()
+	return b.has(sum) && os.Chtimes(b.file(sum), now, now) == nil
+}
+
+func (b *Book) still(sum string) bool {
+	b.keeping.RLock()
+	defer b.keeping.RUnlock()
+	return b.again(sum)
 }
 
 // Read opens kept contents. Reading fails at the end if they are damaged.
@@ -490,7 +507,12 @@ func (b *Book) Text(ctx context.Context, what, who, p, was string, text []byte) 
 	if sum, err = b.KeepBytes(text); err != nil {
 		return 0, "", err
 	}
-	id, err = b.Do(ctx, what, who, []Edit{{Path: p, Was: was, To: sum}}, nil)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	id, err = b.do(ctx, what, who, []Edit{{Path: p, Was: was, To: sum}}, nil)
+	if err == nil && id != 0 && what == "save" && who == "" && b.join > 0 {
+		_ = b.store.JoinSave(context.WithoutCancel(ctx), b.project, id, p, b.join) // if not, there are two entries
+	}
 	return id, sum, err
 }
 
@@ -564,11 +586,20 @@ type Version struct {
 	Files int    `json:"files"` // that this changed together
 }
 
-// Versions lists what a file held, the last first.
+// Versions lists what a file held, the last first. What it held under an earlier name is there too.
 func (b *Book) Versions(ctx context.Context, p string) ([]Version, error) {
 	ops, err := b.store.OpsOf(ctx, b.project, p)
 	if err != nil {
 		return nil, err
+	}
+	for seen := map[int64]bool{}; len(ops) > 0 && ops[0].What == "rename" && ops[0].Files[0].Before == "" && !seen[ops[0].ID]; {
+		first := ops[0]
+		seen[first.ID] = true
+		old, err := b.before(ctx, first)
+		if err != nil {
+			return nil, err
+		}
+		ops = append(old, ops...)
 	}
 	list := []Version{}
 	for _, o := range ops {
@@ -584,6 +615,25 @@ func (b *Book) Versions(ctx context.Context, p string) ([]Version, error) {
 	}
 	slices.Reverse(list)
 	return list, nil
+}
+
+// before lists what was done to a file until it got its name with op.
+func (b *Book) before(ctx context.Context, op store.Op) ([]store.Op, error) {
+	all, ok, err := b.store.Op(ctx, b.project, op.ID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	name, was := op.Files[0], ""
+	for _, f := range all.Files { // of several with the same contents, the one that had the same name in another folder
+		if f.After == "" && f.Before == name.After && (was == "" || path.Base(f.Path) == path.Base(name.Path)) {
+			was = f.Path
+		}
+	}
+	if was == "" {
+		return nil, nil
+	}
+	list, err := b.store.OpsOf(ctx, b.project, was)
+	return slices.DeleteFunc(list, func(o store.Op) bool { return o.ID >= op.ID }), err
 }
 
 // Bring makes a file hold an earlier version again. What it holds now is kept, too.
@@ -702,6 +752,37 @@ func (b *Book) Settle(ctx context.Context, id int64, finish bool) error {
 		return err
 	}
 	return b.store.EndOp(ctx, id, nil) // the new one tells it all
+}
+
+// Trim keeps the last versions of each file, as many as most, and deletes contents that nothing names any more.
+func (b *Book) Trim(ctx context.Context, most int) error {
+	b.mu.Lock()
+	named, err := b.store.TrimHistory(ctx, b.project, max(1, most))
+	b.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	// What is new may not be named yet, and whoever keeps the same contents again makes them new. A month, as a damaged
+	// database is replaced by an older copy, which does not name what came after it.
+	old := time.Now().AddDate(0, -1, 0)
+	return filepath.WalkDir(b.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		sum := strings.TrimSuffix(filepath.Base(filepath.Dir(p))+d.Name(), ".gz")
+		if d.IsDir() || len(sum) != 64 || named[sum] || p != b.file(sum) {
+			return ctx.Err()
+		}
+		b.keeping.Lock()
+		defer b.keeping.Unlock()
+		if i, err := os.Stat(p); err == nil && i.ModTime().Before(old) {
+			return os.Remove(p)
+		}
+		return nil
+	})
 }
 
 // Size counts the bytes on the disk.
