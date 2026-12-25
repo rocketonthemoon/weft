@@ -18,7 +18,7 @@ export function clock() {
   const timers = new Map();
   let next = 1;
   let early = 200; // what a page needs to start must not wait for the film; but nothing may run for ever
-  const real = { setTimeout: window.setTimeout.bind(window), raf: window.requestAnimationFrame.bind(window) };
+  const real = { setTimeout: window.setTimeout.bind(window), fetch: window.fetch.bind(window), raf: window.requestAnimationFrame.bind(window) };
   const run = (fn, args) => {
     try {
       if (typeof fn === "function") fn.apply(window, args);
@@ -83,6 +83,57 @@ export function clock() {
     }));
   };
 
+  // Pictures that move (GIF, WebP, APNG, AVIF) follow the browser's own time, and nothing in a page can hold them. So each is
+  // taken apart, and shows the picture of this moment in its place. One of another site that keeps its data stays as it is.
+  const moving = new WeakMap(); // img -> what it is made of
+  const open = async (src) => {
+    const data = await (await real.fetch(src)).arrayBuffer();
+    // By how it begins, as a browser does. What the server calls it can be wrong.
+    const head = String.fromCharCode(...new Uint8Array(data, 0, Math.min(12, data.byteLength)));
+    const type = /^GIF8/.test(head) ? "image/gif" : /^RIFF[^]{4}WEBP/.test(head) ? "image/webp" : /^\x89PNG/.test(head) ? "image/png" : /^[^]{4}ftypavi[fs]/.test(head) ? "image/avif" : "";
+    if (!type || !window.ImageDecoder || !(await ImageDecoder.isTypeSupported(type))) return null;
+    const decoder = new ImageDecoder({ data, type });
+    await decoder.tracks.ready;
+    await decoder.completed;
+    const { frameCount: count = 0, repetitionCount: again } = decoder.tracks.selectedTrack ?? {};
+    if (count < 2) return decoder.close(), null;
+    return { decoder, count, rounds: again + 1, from: now, at: -1, until: 0, round: 0 };
+  };
+  const show = async (img, m) => {
+    let frame;
+    while (now - m.from >= m.until - 0.01) {
+      if (m.at + 1 === m.count && ++m.round >= m.rounds) break; // it has ended, and its last picture stays
+      m.at = (m.at + 1) % m.count;
+      frame?.close();
+      frame = (await m.decoder.decode({ frameIndex: m.at })).image;
+      m.until += Math.max(10, (frame.duration ?? 100_000) / 1000);
+    }
+    if (!frame) return;
+    const canvas = new OffscreenCanvas(frame.displayWidth, frame.displayHeight);
+    canvas.getContext("2d").drawImage(frame, 0, 0);
+    frame.close();
+    const url = URL.createObjectURL(await canvas.convertToBlob());
+    const ready = new Image();
+    ready.src = url;
+    await ready.decode();
+    img.style.setProperty("content", `url(${url})`, "important");
+    if (m.url) URL.revokeObjectURL(m.url);
+    [m.url, m.keep] = [url, ready]; // kept, so that it stays decoded
+  };
+  window.weftPictures = async () => {
+    await Promise.all([...document.images].map(async (img) => {
+      if (!img.complete || !img.currentSrc) return;
+      let m = moving.get(img);
+      if (m?.src !== img.currentSrc) {
+        if (m?.url) img.style.removeProperty("content");
+        m?.decoder?.close();
+        m = { src: img.currentSrc, ...(await open(img.currentSrc).catch(() => null)) };
+        moving.set(img, m);
+      }
+      if (m.decoder) await show(img, m).catch(() => {});
+    }));
+  };
+
   window.weftStep = async (ms) => {
     filming = true;
     const until = now + ms;
@@ -104,6 +155,7 @@ export function clock() {
     for (const fn of list.values()) run(fn, [now]);
     animations(0);
     await films();
+    await window.weftPictures();
     return now;
   };
 }

@@ -1,7 +1,7 @@
 // The whole window: weft's shell and core with a real app on the canvas. Needs a screen (xvfb-run on a server).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -191,6 +191,17 @@ test("a hostile page gets nothing of weft", async () => {
   await w.close();
 });
 
+test("a page that was opened by its address can be exported too", async () => {
+  const file = path.join(state, "page.png");
+  await weft.evaluate(({ dialog }, to) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: to }); }, file);
+  await win.getByRole("button", { name: "Export", exact: true }).first().click();
+  const dialog = win.getByRole("dialog", { name: "Export" });
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  await dialog.getByRole("status").waitFor({ timeout: 30_000 });
+  assert.equal(readFileSync(file).subarray(1, 4).toString(), "PNG");
+  await dialog.getByRole("button", { name: "Close" }).click();
+});
+
 test("a project: read, approve, and its pages are there", async () => {
   const dir = path.join(state, "shop");
   mkdirSync(dir);
@@ -219,8 +230,12 @@ test("a project: read, approve, and its pages are there", async () => {
   await until(async () => (await win.locator("footer span").first().textContent().then((t) => `http://${t.trim()}`)) !== app && (await tabs()).length === 2, "its pages come back");
 
   // Opened again, it runs without a question. With another script it asks.
+  const address = () => win.locator("footer span").first().textContent();
+  const last = await address();
   await win.click("aside button:has-text('Open a folder')");
-  await until(async () => (await win.locator(".says").textContent()) === "Running" && (await tabs()).length === 2, "it runs by itself");
+  await until(async () => ![last, ""].includes(await address()) && (await tabs()).length === 2, "it runs by itself");
+  await withTerminal(win); // in a narrow window weft has shut it
+  assert.equal(await win.locator(".says").textContent(), "Running");
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node other.mjs" } }));
   await win.click("aside button:has-text('Open a folder')");
   await win.locator(".card", { hasText: "node other.mjs" }).waitFor();
