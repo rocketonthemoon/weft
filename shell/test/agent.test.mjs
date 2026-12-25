@@ -73,9 +73,21 @@ test("model, effort and permission are chosen under the message, before the firs
   await button("Model: Large").waitFor();
   assert.equal(await win.locator(".composer textarea").evaluate((t) => t === document.activeElement), true);
   await button("Effort: Low").click();
-  await win.getByRole("menuitemradio", { name: "High" }).click();
+  const [ask] = await Promise.all([win.waitForRequest(/live\/threads\/option/), win.getByRole("menuitemradio", { name: "High" }).click()]);
   await button("Effort: High").waitFor();
   await shoot("settings-row");
+  // What the agent tells meanwhile does not take the keys away from where the person is in a menu.
+  await button("Model: Large").click();
+  await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys are in the menu");
+  await win.keyboard.press("ArrowUp");
+  const at = () => win.evaluate(() => document.activeElement?.textContent);
+  const there = await at();
+  assert.doesNotMatch(there, /Large/);
+  await win.evaluate(({ url, body, headers }) => fetch(url, { method: "POST", headers, body }), { url: ask.url(), body: ask.postData().replace('"high"', '"low"'), headers: { "Content-Type": "application/json" } });
+  await button("Effort: Low").waitFor();
+  await win.waitForTimeout(100);
+  assert.equal(await at(), there);
+  await win.keyboard.press("Escape");
   const x = async (name) => (await button(name).boundingBox()).x;
   assert.equal((await x(/^Model/)) < (await x(/^Effort/)) && (await x(/^Effort/)) < (await x(/^What the agent may do/)), true);
   // How the agent itself asks stands with when weft asks, and is not mixed up with it.

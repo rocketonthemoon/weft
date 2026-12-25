@@ -211,7 +211,11 @@ export function hands({ win, app, tell, ask }) {
         const s = await sessionOf(name);
         // The focus may still be on its way back to the person from the step before.
         for (let i = 0; i < 100 && returning; i++) await sleep(10);
-        if (m.borrow === true || focused() !== name) borrowed = name;
+        if (m.borrow === true || focused() !== name) {
+          // A key that was pressed just now is still on its way to where the person writes. It must arrive before the focus goes.
+          for (let i = 0; i < 40 && Date.now() - typed < 50; i++) await sleep(5);
+          borrowed = name;
+        }
         if (m.kind === "text") {
           // The helper in the page does it at one moment, so that no key of the person can come between.
           const r = await ask(name, "write", [m.element, m.add === true, String(m.text ?? "")]);

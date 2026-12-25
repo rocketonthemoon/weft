@@ -16,8 +16,10 @@
   const many = $derived(groups.reduce((n, g) => n + g.items.length, 0) > 10);
   const shown = $derived(groups.map((g) => ({ ...g, items: g.items.filter((i) => `${i.name} ${i.about ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())) })).filter((g) => g.items.length));
 
+  // Only when it opens: news of the agent must not take the keys back to the first place while the person chooses.
+  const isOpen = $derived(open);
   $effect(() => {
-    if (!open) return void (q = "");
+    if (!isOpen) return void (q = "");
     tick().then(() => {
       const on = list?.querySelector<HTMLElement>("[aria-checked=true]");
       on?.scrollIntoView({ block: "nearest" });
