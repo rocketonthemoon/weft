@@ -31,14 +31,22 @@ const button = (name) => win.getByRole("button", { name, exact: true });
 const edge = (name) => win.getByRole("separator", { name: `Size of ${name}` });
 const width = async (selector) => { const b = await win.locator(selector).boundingBox(); return Math.round(b?.width ?? 0); };
 const menu = (label) => weft.evaluate(({ Menu }, l) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === l)?.click(); }, label);
+/** Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. */
+async function rest(name) {
+  const b = await edge(name).boundingBox();
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  await until(async () => {
+    await win.mouse.move(x, y);
+    return edge(name).evaluate((e) => e.matches(":hover"));
+  }, `the mouse is on the edge of ${name}`);
+  return [x, y];
+}
 async function pull(name, dx, dy) {
   await win.evaluate(() => {
     if (!window.seen) for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture", "gotpointercapture", "blur"]) addEventListener(t, (e) => window.seen.push(`${t} ${e.clientX},${e.clientY} on ${e.target.className ?? "window"}`), true);
     window.seen = [];
   });
-  const b = await edge(name).boundingBox();
-  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
-  await win.mouse.move(x, y);
+  const [x, y] = await rest(name);
   await win.mouse.down();
   // A hand is never so fast: the window needs a moment to keep the mouse when it is over a page.
   await win.waitForSelector(".sash.held");
@@ -167,9 +175,7 @@ test("the terminal can be pulled, and pulled shut", async () => {
 
 test("a pull goes on when the hold on the mouse is lost halfway", async () => {
   const panel = win.getByRole("region", { name: "Terminal" });
-  const b = await edge("the terminal").boundingBox();
-  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
-  await win.mouse.move(x, y);
+  const [x, y] = await rest("the terminal");
   await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
   await win.mouse.down();
   await win.waitForSelector(".sash.held");
