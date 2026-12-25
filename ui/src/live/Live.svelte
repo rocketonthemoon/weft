@@ -1225,6 +1225,14 @@
   $effect(() => {
     if (design.over && !canvas.frames.some((f) => f.name === design.over!.frame)) design.over = null;
   });
+  let named = "";
+  $effect(() => {
+    if (design.over) named = design.over.frame;
+    else if (named) {
+      core.shell?.ask(named, "forget");
+      named = "";
+    }
+  });
   // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
   $effect(() => {
     if (!design.over || choosing) return;
