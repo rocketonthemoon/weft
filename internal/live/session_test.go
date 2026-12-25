@@ -159,6 +159,23 @@ func TestAChangedScriptAsksAgain(t *testing.T) {
 	}
 }
 
+// Some look for another port themselves. Then nothing is wrong any more.
+func TestAPortThatIsTaken(t *testing.T) {
+	s, _ := server(t)
+	defer s.Close()
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, "package.json"), `{"scripts":{"dev":"node dev.js"}}`)
+	file(t, filepath.Join(dir, "dev.js"), `console.log("Port 3000 is in use, trying another one...");
+setInterval(() => { if (require("fs").existsSync("go")) console.log("http://localhost:1"); }, 50);`)
+	st := post(t, s, "/live/projects", map[string]string{"folder": dir}, 200)
+	post(t, s, "/live/run", map[string]any{"project": st.Project.ID, "processes": st.Plan}, 200)
+	until(t, s, "it says which port", func(st State) bool {
+		return len(st.Processes) > 0 && st.Processes[0].Status == running && strings.Contains(st.Processes[0].Problem, "uses port 3000.")
+	})
+	file(t, filepath.Join(dir, "go"), "")
+	until(t, s, "it has another port", func(st State) bool { return st.Processes[0].Address != "" && st.Processes[0].Problem == "" })
+}
+
 func TestASiteWithoutCommands(t *testing.T) {
 	s, _ := server(t)
 	defer s.Close()

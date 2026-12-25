@@ -2,8 +2,14 @@
   // While the app starts. Some never say their address, so after a while this says what can be done.
   import { onMount } from "svelte";
 
-  let { name, installing, busy, onstop, onedit }: { name: string; installing: boolean; busy: boolean; onstop: () => void; onedit: () => void } = $props();
+  let { name, installing, problem, busy, onstop, onagain, onedit }: { name: string; installing: boolean; problem: string; busy: boolean; onstop: () => void; onagain: () => void; onedit: () => void } = $props();
   let long = $state(false);
+  let stuck = $state(false); // some solve it themselves in a moment, such as by taking another port
+  $effect(() => {
+    if (!problem) return;
+    const timer = setTimeout(() => (stuck = true), 3000);
+    return () => { clearTimeout(timer); stuck = false; };
+  });
   onMount(() => {
     const timer = setTimeout(() => (long = true), 15000);
     return () => clearTimeout(timer);
@@ -11,14 +17,15 @@
 </script>
 
 <div role="status">
-  <h2><i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>{installing ? `Installing what ${name} needs` : long ? `${name} gave no address yet` : `Starting ${name}`}</h2>
-  <p>{installing ? "The first time can take a few minutes. The terminal shows how far it is."
+  <h2><i aria-hidden="true" class="codicon {stuck ? "codicon-error" : "codicon-loading codicon-modifier-spin"}"></i>{stuck ? `${name} can't start` : installing ? `Installing what ${name} needs` : long ? `${name} gave no address yet` : `Starting ${name}`}</h2>
+  <p>{stuck ? problem : installing ? "The first time can take a few minutes. The terminal shows how far it is."
     : long ? "The terminal shows what it does. If you know its address, type it above. If it is the wrong command, change it."
     : "Its pages appear here as soon as it says its address."}</p>
 </div>
 <div class="two">
   <button disabled={busy} onclick={onstop}>Stop</button>
-  {#if long && !installing}<button disabled={busy} onclick={onedit}>Change the commands</button>{/if}
+  {#if stuck}<button disabled={busy} onclick={onagain}>Start again</button>{/if}
+  {#if (long || stuck) && !installing}<button disabled={busy} onclick={onedit}>Change the commands</button>{/if}
 </div>
 
 <style>

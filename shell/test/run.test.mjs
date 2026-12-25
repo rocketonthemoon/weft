@@ -147,3 +147,30 @@ test("the person hears of the agent only while weft is not in front, and only if
   await until(async () => !(await win.getByText("Working", { exact: true }).count()), "it is done");
   assert.deepEqual(await heard(), []);
 });
+
+// Bun with --hot does this, for example: it says the error and waits for a change of the code.
+test("a program that goes on without its port says which port is taken, and starts when it is free", async () => {
+  const { createServer } = await import("node:http");
+  const other = createServer((q, r) => r.end("other"));
+  const port = await new Promise((ok) => other.listen(0, "127.0.0.1", () => ok(other.address().port)));
+  const second = path.join(tmp, "stubborn");
+  mkdirSync(second);
+  writeFileSync(path.join(second, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node server.js" } }));
+  writeFileSync(path.join(second, "server.js"), `import { createServer } from "node:http";
+setInterval(() => {}, 1000);
+createServer((q, r) => { r.setHeader("Content-Type", "text/html"); r.end("<h1>here at last</h1>"); })
+  .on("error", (e) => console.error("Failed to start server. Is port ${port} in use? " + e.code))
+  .listen(${port}, "127.0.0.1", () => console.log("http://localhost:${port}"));
+`);
+  await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, second);
+  await win.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Canvas" }).click();
+  await button("Open a folder").first().click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.getByRole("heading", { name: "stubborn can't start" }).waitFor({ timeout: 15000 });
+  await win.getByText(`Another program already uses port ${port}.`).first().waitFor();
+  await shoot("run-port-taken");
+  other.closeAllConnections();
+  await new Promise((ok) => other.close(ok));
+  await button("Start again").first().click();
+  await says("here at last");
+});

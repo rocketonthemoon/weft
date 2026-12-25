@@ -1881,7 +1881,7 @@
             <p>Its pages come back when it runs.</p>
             <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start</button>
           {:else}
-            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} {busy} onstop={() => act(core.stop())} onedit={() => (editing = true)} />{/key}
+            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} problem={own.find((p) => p.problem)?.problem ?? ""} {busy} onstop={() => act(core.stop())} onagain={() => act(core.restart())} onedit={() => (editing = true)} />{/key}
           {/if}
         </div>
       {:else if home}

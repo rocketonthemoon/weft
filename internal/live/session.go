@@ -440,9 +440,14 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 						p.said = origin
 						return
 					}
-					p.Address = origin
+					p.Address, p.Problem = origin, ""
 					go s.whenAnswering(p, run, origin)
 				}
+			}
+			// Some go on without their port, and wait for a change of the code. Others look for another port and then say it.
+			if port, ok := term.PortTaken(tail); ok && looking && p.Problem == "" {
+				p.Problem = portTaken(port)
+				s.changed()
 			}
 			if len(tail) > 8<<10 {
 				tail = append([]byte(nil), tail[len(tail)-4<<10:]...)
@@ -455,11 +460,11 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 				return
 			}
 			if p.stopped {
-				code = 0 // the person ended it, whatever it says about that
+				code, p.Problem = 0, "" // the person ended it, whatever it says about that
 			}
 			p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
 			if port, ok := term.PortTaken(p.past); ok && code != 0 {
-				p.Problem = "Another program already uses " + port + ". End that one and start again, or type its address above the canvas to work with what runs there."
+				p.Problem = portTaken(port)
 			}
 			if tool != "" && code != 0 && noDocker.Match(p.past) {
 				p.Problem = "Docker is not running on this computer. Start it, then start this again."
@@ -484,6 +489,10 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 		}
 	}
 	s.changed()
+}
+
+func portTaken(port string) string {
+	return "Another program already uses " + port + ". End that one and start again, or type its address above the canvas to work with what runs there."
 }
 
 func lastBreak(b []byte) int {
