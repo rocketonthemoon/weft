@@ -152,6 +152,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		limit = maxExport
 	} else if r.URL.Path == "/live/image" {
 		limit = maxImage
+	} else if r.URL.Path == "/live/file/save" || r.URL.Path == "/live/file/compare" {
+		limit = 6*maxText + maxBody // JSON writes some characters as six
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	s.mux.ServeHTTP(w, r)
@@ -255,7 +257,10 @@ func readJSON(r *http.Request, v any) error {
 	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); ct != "application/json" {
 		return httpError{http.StatusUnsupportedMediaType, "Send JSON."}
 	}
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	var large *http.MaxBytesError
+	if err := json.NewDecoder(r.Body).Decode(v); errors.As(err, &large) {
+		return httpError{http.StatusRequestEntityTooLarge, "That is too large for weft."}
+	} else if err != nil {
 		return httpError{http.StatusBadRequest, "That request could not be read."}
 	}
 	return nil

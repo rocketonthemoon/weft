@@ -125,6 +125,14 @@ test("the person sees that a page fills the screen, and gets out", async () => {
     throw new Error(`Time ${i + 1}: ${e.message}. ${w}. weft's page: ${await win.evaluate(() => said.join(", "))}. The app: ${await frame.evaluate(() => said.join(", "))}`);
   };
   for (let i = 0; i < 2; i++) {
+    // macOS does not answer a page that asks for the full screen in a window that is behind another. A person's click brings it to the front, a made one does not.
+    await until(() => weft.evaluate(({ app: a, BrowserWindow }) => {
+      const w = BrowserWindow.fromId(1);
+      if (process.platform !== "darwin" || w.isFocused()) return true;
+      a.focus({ steal: true });
+      w.focus();
+      return false;
+    }), "weft is in front");
     await click(frame, "#b");
     await says.waitFor().catch((e) => why(e, i));
     if (process.platform === "darwin") assert.equal(await fills(), false, "on a Mac the window stays as it is");

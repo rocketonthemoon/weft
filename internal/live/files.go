@@ -174,6 +174,9 @@ func (s *Server) fileRoutes() {
 		if err != nil {
 			return nil, err
 		}
+		if len(in.Text) > maxText { // it could not be opened again
+			return nil, httpError{http.StatusRequestEntityTooLarge, "With this, the file is larger than 4 MB. weft can't work with files of that size, so it was not saved."}
+		}
 		now, err := readText(root, name)
 		if err != nil {
 			return nil, err

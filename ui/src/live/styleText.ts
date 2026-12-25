@@ -1,18 +1,22 @@
 // Writes a style back so that only what changed is new. The rest stays as the person or the agent wrote it: names of colours, #hex, shorthands and spaces.
 
-const paper = () => document.implementation.createHTMLDocument("").createElement("i"); // nothing loads there
+let sheet: Document | undefined; // nothing loads there
+const paper = () => (sheet ??= document.implementation.createHTMLDocument("")).createElement("i");
 const SHORT = ["border-radius", "border-width", "border-style", "border-color", "padding", "margin", "gap", "background-position", "background-repeat", "overflow"];
 const read = (text: string) => { const e = paper(); e.setAttribute("style", text); return e.style; };
 const said = (s: CSSStyleDeclaration, p: string) => s.getPropertyValue(p) + (s.getPropertyPriority(p) && " !important");
 const names = (s: CSSStyleDeclaration) => Array.from(s);
 const alike = (a: CSSStyleDeclaration, b: CSSStyleDeclaration) => a.length === b.length && names(b).every((p) => said(a, p) === said(b, p));
 
+// Each change writes the whole design again, and nearly all of it is as before. So what was worked out once is kept.
+const MOST = 20_000;
 const known = new Map<string, string>();
+const written = new Map<string, string>();
 /** What a style means, however it is written. */
 export function meaning(style: string) {
   let m = known.get(style);
   if (m === undefined) {
-    if (known.size > 5000) known.clear();
+    if (known.size > MOST) known.clear();
     const s = read(style);
     known.set(style, (m = names(s).map((p) => `${p}: ${said(s, p)}`).sort().join("; ")));
   }
@@ -26,8 +30,18 @@ function cut(text: string) {
   return out;
 }
 
-/** was: as it stood in the file. now: as the browser writes it after a change. hex: how a colour is written. */
+/** was: as it stood in the file. now: as the browser writes it after a change. hex: how a colour is written, always the same way. */
 export function styleText(was: string, now: string, hex: (rgb: string) => string): string {
+  if (was === now) return was;
+  const key = `${was}\0${now}`;
+  let text = written.get(key);
+  if (text === undefined) {
+    if (written.size > MOST) written.clear();
+    written.set(key, (text = write(was, now, hex)));
+  }
+  return text;
+}
+function write(was: string, now: string, hex: (rgb: string) => string): string {
   const [a, b] = [read(was), read(now)];
   if (alike(a, b)) return was;
   const short = (s: string) => s.replace(/rgba?\([^()]*\)/g, hex);

@@ -21,6 +21,8 @@ const ENDS: [RegExp, RegExp][] = [
   [/^li$/, /^li$/], [/^d[td]$/, /^d[td]$/], [/^option$/, /^(option|optgroup)$/], [/^optgroup$/, /^optgroup$/],
   [/^t[dh]$/, /^(td|th|tr|tbody|thead|tfoot)$/], [/^tr$/, /^(tr|tbody|thead|tfoot)$/], [/^(tbody|thead|tfoot|caption|colgroup)$/, /^(tbody|thead|tfoot)$/],
 ];
+/** The end of these also ends what stands open in them. In others, such as noscript or span, the browser would not see their end at all. */
+const ENDING = /^(address|article|aside|blockquote|button|center|details|dialog|dir|div|dl|dd|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|li|listing|main|marquee|menu|nav|object|ol|p|pre|search|section|select|summary|ul|template|table|tbody|thead|tfoot|tr|td|th|caption|colgroup|optgroup|option)$/;
 const HEAD = /^(html|head|meta|link|base|script|style|title)$/;
 
 class No extends Error {
@@ -139,6 +141,8 @@ export function parts(text: string): Parts {
         if (name === "body" || name === "html") { down(0, at); break; }
         const n = stack.findLastIndex((o) => o.part.name === name);
         if (n < 0) throw new No(`</${name}> has no start`, at);
+        const open = stack[n + 1];
+        if (open && !stack[n].foreign && !ENDING.test(name)) throw new No(`<${open.part.name}> is not closed`, open.at);
         down(n + 1, at);
         i = close + 1;
         shut(stack.pop()!, at, text.slice(at, i));

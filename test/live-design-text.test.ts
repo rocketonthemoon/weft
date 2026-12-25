@@ -37,6 +37,8 @@ test("code that is not finished is not edited, and the person hears where", () =
     ["<section><iframe></section><section></section>", "<iframe> is not closed"],
     ["<section><div></section><section></section>", "<div> is not closed"],
     ["<section><div /></section>", "<div> is not closed"],
+    ["<noscript><p>a</noscript><section></section>", "<p> is not closed"],
+    ["<section><span><li>a</span></section>", "<li> is not closed"],
     ["<section></div></section>", "</div> has no start"],
     ['<section style="a><div class="b"></div></section>', "<section> is not finished"],
     ["<section>", "<section> is not closed"],

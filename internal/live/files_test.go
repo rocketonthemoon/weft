@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -70,6 +71,10 @@ func TestFiles(t *testing.T) {
 			t.Error("a link out of the project is shown")
 		}
 	}
+	// What weft opens it can also save, up to the largest file. One that it could not open again is not written.
+	large := strings.Repeat("\x01", maxText)
+	ask(t, s, "POST", "/live/file/save"+q, textFile{Path: "large.txt", Text: large}, &r, http.StatusOK)
+	ask(t, s, "POST", "/live/file/save"+q, textFile{Path: "large.txt", Text: large + "x", Rev: r.Rev}, nil, http.StatusRequestEntityTooLarge)
 	s2 := call(s, "POST", "/live/file/save"+q, `{"path":"away/x.txt","text":"no"}`, nil)
 	if _, err := os.Stat(filepath.Join(outside, "x.txt")); err == nil {
 		t.Errorf("written outside: %d", s2.Code)

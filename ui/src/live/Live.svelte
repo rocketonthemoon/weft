@@ -421,7 +421,8 @@
     changed: (when) => { saves++; if (!agents.busy && when > refreshed) refresh(); },
   });
   $effect(() => {
-    if (project && (approved || left === "git")) untrack(() => git.look().catch(left === "git" ? fail : () => {}));
+    const shown = left === "git"; // opening it shows how it is now, not how it was some seconds ago
+    if (project && (approved || shown)) untrack(() => git.look().catch(shown ? fail : () => {}));
   });
   let notesHigh = $state(0);
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.

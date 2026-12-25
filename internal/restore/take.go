@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -48,8 +49,13 @@ func (r *Repo) add(ctx context.Context) (left map[string]string, err error) {
 		return nil, err
 	}
 	unreadable := map[string]string{}
+	// The first time all files are new. As one pack instead of a file for each, a large project takes less than half the time and much less room.
+	add := []string{"add", "--ignore-errors"}
+	if _, err := os.Stat(filepath.Join(r.git, "index")); errors.Is(err, os.ErrNotExist) {
+		add = append([]string{"-c", "core.bigFileThreshold=1"}, add...)
+	}
 	take := func(stdin string, args ...string) error {
-		_, err := r.run(ctx, nil, strings.NewReader(stdin), append([]string{"add", "--ignore-errors"}, args...)...)
+		_, err := r.run(ctx, nil, strings.NewReader(stdin), append(slices.Clone(add), args...)...)
 		if err == nil {
 			return nil
 		}

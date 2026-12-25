@@ -379,8 +379,33 @@ export class Draw {
   /** Whether a text says exactly what the canvas shows. */
   #says(text: string) {
     const { page, parts: p } = this.#parse(text);
-    const plain = (e: Element) => this.#plain(e).innerHTML.replaceAll(`<!--${PLACE}-->`, "");
-    return !p.no && plain(page.body) === plain(this.doc!.body);
+    return !p.no && this.#same(page.body, this.doc!.body);
+  }
+  /** Whether two elements hold the same, however it is written. It compares in place: a copy of a large design takes too long for each key. */
+  #same(a: Node, b: Node): boolean {
+    const [one, two] = [this.#inside(a), this.#inside(b)];
+    return one.length === two.length && one.every((x, i) => {
+      const y = two[i];
+      if (typeof x === "string" || typeof y === "string") return x === y;
+      if (x.nodeType !== y.nodeType) return false;
+      if (x.nodeType !== 1) return x.nodeValue === y.nodeValue;
+      const [e, f] = [x as Element, y as Element];
+      return tagOf(e) === tagOf(f) && e.namespaceURI === f.namespaceURI && e.attributes.length === f.attributes.length
+        && [...e.attributes].every((v) => { const w = f.getAttribute(v.name); return w !== null && (v.value === w || this.#means(v.name, v.value) === this.#means(v.name, w)); }) && this.#same(e, f);
+    });
+  }
+  #means(name: string, value: string) { const v = this.#names(value); return name === "style" ? meaning(v) : v; }
+  /** What is in an element. Text in several pieces is one, and the places of what weft does not show do not count. */
+  #inside(e: Node): (Node | string)[] {
+    const out: (Node | string)[] = [];
+    for (const n of (e as HTMLTemplateElement).content?.childNodes ?? e.childNodes) {
+      if (n.nodeType === 8 && n.nodeValue === PLACE) continue;
+      if (n.nodeType !== 3) { out.push(n); continue; }
+      const t = this.#names(n.nodeValue!);
+      if (typeof out.at(-1) === "string") out.push(out.pop() + t);
+      else if (t) out.push(t);
+    }
+    return out;
   }
   /** A copy in which all that means the same is written the same. */
   #plain(e: Element) {
@@ -388,8 +413,7 @@ export class Draw {
     for (const n of nodes(copy)) {
       if (n.nodeType === 3 && n.nodeValue!.includes("blob:")) n.nodeValue = this.#names(n.nodeValue!);
       if (n.nodeType === 1) for (const a of (n as Element).attributes) {
-        const v = this.#names(a.value);
-        const m = a.name === "style" ? meaning(v) : v;
+        const m = this.#means(a.name, a.value);
         if (m !== a.value) a.value = m;
       }
     }
