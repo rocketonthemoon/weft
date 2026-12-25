@@ -523,6 +523,21 @@ func TestThreadsStay(t *testing.T) {
 	}
 }
 
+func TestAgentEndsBeforeItGetsTheMessage(t *testing.T) {
+	t.Parallel()
+	for _, after := range []string{"1", "2"} { // before its session is opened, and before the first message
+		b := newBench(t, map[string]string{"FAKE_FAINT": filepath.Join(t.TempDir(), "once"), "FAKE_FAINT_AFTER": after})
+		b.write("a", "1")
+		b.start()
+		b.ask("write a 2")
+		b.is("a", "2")
+		_, list := b.until(Idle)
+		if n := len(slices.DeleteFunc(list, func(e Entry) bool { return e.Type != "user" })); n != 1 {
+			t.Errorf("after %s: the message is there %d times", after, n)
+		}
+	}
+}
+
 func TestTwoThreadsAtOnce(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, nil)

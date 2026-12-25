@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -20,11 +21,28 @@ type process struct {
 	init  acp.InitializeResponse
 	group *term.Group
 	gone  chan struct{}
-	stdin io.Closer
+	stdin *lane
 
 	mu   sync.Mutex
 	said []byte // the end of what it wrote to its error output
 }
+
+// lane is the way to an agent. It keeps the first error: what failed there was never received.
+type lane struct {
+	io.WriteCloser
+	broke atomic.Pointer[error]
+}
+
+func (l *lane) Write(b []byte) (int, error) {
+	n, err := l.WriteCloser.Write(b)
+	if err != nil {
+		l.broke.CompareAndSwap(nil, &err)
+	}
+	return n, err
+}
+
+// missed is a request that never reached the agent, because it had ended. It can be sent again to a new one.
+type missed struct{ error }
 
 const startWait = 90 * time.Second // the first start may download it
 
@@ -72,14 +90,14 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 	if err != nil {
 		return nil, err
 	}
-	p := &process{gone: make(chan struct{}), stdin: in}
+	p := &process{gone: make(chan struct{}), stdin: &lane{WriteCloser: in}}
 	cmd.Stderr = p
 	cmd.WaitDelay = 2 * time.Second
 	if p.group, err = term.StartGroup(cmd); err != nil {
 		return nil, err
 	}
 	paced := newPace(client, out)
-	p.conn = acp.NewClientSideConnection(paced, in, paced)
+	p.conn = acp.NewClientSideConnection(paced, p.stdin, paced)
 	go func() {
 		<-p.conn.Done() // it closed its output: read everything before Wait closes the pipe
 		p.group.Ask()
@@ -123,6 +141,22 @@ func (p *process) Write(b []byte) (int, error) {
 		p.said = append([]byte(nil), p.said[len(p.said)-4<<10:]...)
 	}
 	return len(b), nil
+}
+
+// failed is why a request failed. If the agent did not even get it, that is a missed.
+func (p *process) failed(err error) error {
+	var r *acp.RequestError
+	if broke := p.stdin.broke.Load(); broke != nil && errors.As(err, &r) && strings.HasSuffix(plain(r), (*broke).Error()) {
+		p.stop() // it listens no more
+		return missed{p.explain(err)}
+	}
+	if closed(p.conn.Done()) {
+		select {
+		case <-p.gone:
+		case <-time.After(4 * time.Second):
+		}
+	}
+	return p.explain(err)
 }
 
 // explain adds the last words of an agent that has ended.

@@ -21,6 +21,7 @@
 package fakeagent
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -57,10 +58,36 @@ func Run() {
 		}
 		return
 	}
+	if f := os.Getenv("FAKE_FAINT"); f != "" {
+		if _, err := os.Stat(f); err != nil {
+			_ = os.WriteFile(f, nil, 0o600)
+			faint()
+		}
+	}
 	a := &Agent{model: "small", effort: "low"}
 	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
 	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
 	<-a.conn.Done()
+}
+
+// faint answers as many requests as FAKE_FAINT_AFTER says, then listens no more, as an agent does that is about to end.
+func faint() {
+	n, _ := strconv.Atoi(os.Getenv("FAKE_FAINT_AFTER"))
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 1<<20)
+	for i := range n {
+		var r struct{ ID json.RawMessage }
+		if !in.Scan() || json.Unmarshal(in.Bytes(), &r) != nil {
+			os.Exit(1)
+		}
+		if i == n-1 {
+			_ = os.Stdin.Close()
+		}
+		fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%d,"sessionId":"faint"}}`+"\n", r.ID, acp.ProtocolVersionNumber)
+	}
+	fmt.Fprintln(os.Stderr, "I feel faint")
+	time.Sleep(30 * time.Second)
+	os.Exit(1)
 }
 
 // Initialize implements acp.Agent.

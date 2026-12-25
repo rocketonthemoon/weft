@@ -439,8 +439,17 @@ func plain(err error) string {
 	return err.Error()
 }
 
-// connect starts the agent of a thread and opens its session, if that is not done.
+// connect starts the agent of a thread and opens its session, if that is not done. An agent that ends right after its
+// start gets a second try.
 func (m *Manager) connect(t *thread) error {
+	err := m.connectOnce(t)
+	if errors.As(err, new(missed)) {
+		err = m.connectOnce(t)
+	}
+	return err
+}
+
+func (m *Manager) connectOnce(t *thread) error {
 	t.link.Lock()
 	defer t.link.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -518,7 +527,7 @@ func (m *Manager) connect(t *thread) error {
 	if fresh {
 		r, err := p.conn.NewSession(ctx, acp.NewSessionRequest{Cwd: m.dir, McpServers: m.servers(t, p)})
 		if err != nil {
-			return p.explain(err)
+			return p.failed(err)
 		}
 		modes, opts = r.Modes, r.ConfigOptions
 		m.mu.Lock()
@@ -808,6 +817,16 @@ func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
 	if err := m.snapshot(t); err != nil {
 		return "", err
 	}
+	reason, err := m.send(t, r)
+	if errors.As(err, new(missed)) { // nothing was done yet
+		if err = m.connect(t); err == nil {
+			reason, err = m.send(t, r)
+		}
+	}
+	return reason, err
+}
+
+func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	m.mu.Lock()
 	if t.stopping {
 		m.mu.Unlock()
@@ -829,13 +848,7 @@ func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
 	m.mu.Unlock()
 	res, err := p.conn.Prompt(ctx, acp.PromptRequest{SessionId: session, Prompt: blocks})
 	if err != nil {
-		if closed(p.conn.Done()) {
-			select {
-			case <-p.gone:
-			case <-time.After(4 * time.Second):
-			}
-		}
-		return "", p.explain(err)
+		return "", p.failed(err)
 	}
 	m.mu.Lock()
 	t.tell = nil
