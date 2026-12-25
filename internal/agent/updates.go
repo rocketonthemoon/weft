@@ -12,6 +12,13 @@ const maxShown = 64 << 10 // of a command's output in the thread
 
 func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
 	m, t, u := c.m, c.t, n.Update
+	var diffs []Diff
+	if u.ToolCall != nil {
+		diffs = m.diffs(u.ToolCall.Content)
+	} else if u.ToolCallUpdate != nil {
+		v, _ := u.ToolCallUpdate.Content.Value()
+		diffs = m.diffs(v)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
@@ -68,12 +75,12 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		if x.Locations != nil {
 			set.Locations = acp.PatchSet(x.Locations)
 		}
-		m.patch(t, e, set)
+		m.patch(t, e, set, diffs)
 		m.entryChanged(t, e)
 	case u.ToolCallUpdate != nil:
 		x := u.ToolCallUpdate
 		e := t.tool(string(x.ToolCallId))
-		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations})
+		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations}, diffs)
 		m.entryChanged(t, e)
 	case u.Plan != nil:
 		e := t.last("plan")
@@ -118,8 +125,18 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 	m.entryChanged(t, e)
 }
 
-// patch puts what the agent said about a tool call into its entry.
-func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
+// diffs compares what a tool call changes. Large files take a second, so m.mu is not held.
+func (m *Manager) diffs(content []acp.ToolCallContent) (list []Diff) {
+	for _, c := range content {
+		if c.Diff != nil {
+			list = append(list, Compare(m.name(c.Diff.Path), deref(c.Diff.OldText), c.Diff.NewText))
+		}
+	}
+	return list
+}
+
+// patch puts what the agent said about a tool call into its entry. diffs are those of its content.
+func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff) {
 	x := e.Tool
 	if len(x.Choices) > 0 { // what the person reads stays until they answered
 		was := *x
@@ -156,7 +173,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate) {
 		}
 	}
 	if v, ok := u.Content.Value(); ok {
-		x.Diffs, x.Output = nil, ""
+		x.Diffs, x.Output = diffs, ""
 		for _, c := range v {
 			switch {
 			case c.Diff != nil:

@@ -174,6 +174,8 @@ func (t *thread) agree(x *Tool, u acp.ToolCallUpdate) {
 func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	no := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}
 	m, t := c.m, c.t
+	content, _ := r.ToolCall.Content.Value()
+	diffs := m.diffs(content)
 	m.mu.Lock()
 	if t.stopping || !t.inTurn {
 		m.mu.Unlock()
@@ -184,7 +186,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		m.mu.Unlock()
 		return no, nil
 	}
-	m.patch(t, e, r.ToolCall)
+	m.patch(t, e, r.ToolCall, diffs)
 	rule, words := ruleFor(e.Tool, r.ToolCall)
 	once, never, plainOnes := standard(r.Options)
 	// A tool of weft asks by itself, if it has to.
