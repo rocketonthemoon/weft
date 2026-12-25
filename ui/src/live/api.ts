@@ -60,6 +60,7 @@ export interface WeftShell {
   openWeb(address: string): Promise<void>;
   /** A picture of an artboard, drawn where nobody sees it. */
   draw(html: string, name: string): Promise<string | null>;
+  still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;

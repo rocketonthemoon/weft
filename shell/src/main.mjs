@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain, WebContentsView } from "electron";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -462,6 +462,39 @@ ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
 // Opens a page of the web in the person's browser.
 ipcMain.handle("open-web", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
+});
+
+// For a sharp picture weft shows a part of a page larger for a moment. The person is not to see that: until it is over, a
+// picture of the window as it was lies on top. `capture` takes what is below it.
+let still;
+let stillTimer;
+function unstill() {
+  clearTimeout(stillTimer);
+  if (still && win && !win.isDestroyed()) win.contentView.removeChildView(still);
+  still?.webContents?.close(); // gone already if the window was closed
+  still = undefined;
+}
+ipcMain.handle("still", async (e, on) => {
+  if (!fromWeft(e)) return;
+  unstill();
+  if (on !== true) return;
+  stillTimer = setTimeout(unstill, 3000); // whatever happens, the window comes back
+  const mine = (still = new WebContentsView({ webPreferences: { session: session.fromPartition("still"), nodeIntegration: false, contextIsolation: true, sandbox: true } }));
+  const { width, height } = win.getContentBounds();
+  mine.setBackgroundColor("#00000000"); // nothing of it shows before the picture is there
+  mine.setBounds({ x: 0, y: 0, width, height });
+  const [image] = await Promise.all([win.webContents.capturePage(), mine.webContents.loadURL("about:blank")]);
+  if (still !== mine || image.isEmpty()) return;
+  win.contentView.addChildView(mine);
+  await mine.webContents.executeJavaScript(`(async () => {
+    document.body.style.cssText = "margin:0;overflow:hidden";
+    const i = new Image();
+    i.src = ${JSON.stringify(image.toDataURL())};
+    await i.decode();
+    i.style.cssText = "display:block;width:100vw;height:100vh";
+    document.body.append(i);
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  })()`);
 });
 
 // A picture of a part of the window.

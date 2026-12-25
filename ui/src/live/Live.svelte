@@ -1465,10 +1465,13 @@
   async function picture(r: core.Rect, a: model.Artboard) {
     // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
     // picture the area is really shown larger, with the whole window as its room.
+    // The person does not see that: the window looks as before until it is over.
+    const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
+    const larger = cam.z * devicePixelRatio < 1 && z > cam.z * 1.2;
+    if (larger) await core.shell?.still(true).catch(() => {});
     const was = cam;
     taking = true;
-    const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
-    if (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2) {
+    if (larger) {
       gliding = false;
       closeUp = true;
       cam = { z, x: -(a.x + r.x) * z, y: -(a.y + r.y) * z };
@@ -1481,18 +1484,22 @@
     box.height = Math.min(y + r.height * cam.z, v.bottom) - box.y;
     await frames(3); // until the window shows it, without the outline
     if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
-    return (await core.shell?.capture(box).finally(() => ([cam, closeUp, taking] = [was, false, false]))) ?? null;
+    return (await core.shell?.capture(box).finally(async () => {
+      [cam, closeUp, taking] = [was, false, false];
+      if (!larger) return;
+      await tick();
+      void frames(3).then(() => core.shell?.still(false));
+    })) ?? null;
   }
 
   /** Without an agent, the message can't be seen. So weft says that it is kept. */
   const keptFor = (what: string) => { if (!agents.list.length) notice = `Add an agent. ${what} waits for it.`; };
 
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard, too = false) {
+    mark = m; // `picture` leaves it out
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
     const has = await core.shell?.describe(m.frame, area);
-    mark = null;
     const data = await picture(area, a);
-    mark = m;
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
     let source = has?.file ?? "";
     if (!source && has?.component) {
@@ -1890,9 +1897,9 @@
           <Home bare={settingsTab} {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
-      <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--u={1 / cam.z}>
+      <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
-          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:--high="{Math.min(28, model.GAP_Y * cam.z)}px">
+          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(28px, {model.GAP_Y}px * var(--z))">
             <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
               <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
@@ -1949,7 +1956,7 @@
           {@const a = place(name)}
           {#if a}<div class="hands" style:left="{a.x}px" style:top="{a.y}px"><HandsOnPage {use} stopping={!!agents.threads.find((t) => t.id === use.thread)?.stopping} width={model.WIDTH} height={model.HEIGHT} zoom={cam.z} room={{ left: -cam.x / cam.z - a.x, top: -cam.y / cam.z - a.y, right: (viewWide - cam.x) / cam.z - a.x, bottom: (viewHigh - 50 - cam.y) / cam.z - a.y }} onstop={() => agents.stop(use.thread).catch(fail)} ongoon={() => hands.goOn(name)} /></div>{/if}
         {/each}{/if}
-        {#if mark}
+        {#if mark && !taking}
           {@const a = place(mark.frame)}
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
@@ -2137,8 +2144,10 @@
   .toggle:hover { background: rgb(255 255 255 / 12%); }
   .hands { position: absolute; }
   .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); color: var(--ink-hi); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / 50%); }
-  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-  .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
+  /* Names and lines keep their size on the screen at any zoom. As --z glides along with the canvas, they do so on the way too. */
+  @property --z { syntax: "<number>"; inherits: true; initial-value: 1; }
+  .world { --u: calc(1 / var(--z)); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; outline: calc(1px * var(--u)) solid var(--line-2); }
   iframe.failed { visibility: hidden; }
   /* Instead of a page that is not there, at the size of the interface. */

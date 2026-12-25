@@ -114,8 +114,20 @@ test("a marked area goes to the agent with its picture, page and element", async
   await win.mouse.down();
   await win.mouse.move(...at(400, top + 40), { steps: 3 });
   await win.mouse.move(...at(1270, top + 78), { steps: 3 });
+  // For the picture the page is shown larger for a moment. A still of the window lies over it, so that nobody sees that.
+  await weft.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    const take = w.webContents.capturePage.bind(w.webContents);
+    globalThis.took = [];
+    w.webContents.capturePage = (...a) => (globalThis.took.push([a.length, w.contentView.children.length]), take(...a));
+  });
   await win.mouse.up();
   await win.locator(".composer img").waitFor();
+  const views = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length);
+  for (let i = 0; i < 50 && (await views()) > 1; i++) await win.waitForTimeout(20);
+  const [took, left] = [await weft.evaluate(() => globalThis.took), await views()];
+  const [whole, part] = [took.find(([n]) => n === 0), took.find(([n]) => n === 1)];
+  if (li.zoom * (await win.evaluate("devicePixelRatio")) < 0.8) assert.ok(whole && part[1] === left + 1, `the still lies over the window: ${JSON.stringify({ took, left })}`);
   await win.getByLabel("Message Skipper").pressSequentially("tell");
   await shoot("mark");
   if (process.env.WEFT_SHOTS) writeFileSync(path.join(process.env.WEFT_SHOTS, "picture.png"), Buffer.from((await win.locator(".composer img").getAttribute("src")).split(",")[1], "base64"));
