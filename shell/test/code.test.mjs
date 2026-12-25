@@ -264,6 +264,25 @@ test("deleting asks first, until the person does not want that", async () => {
   await win.unroute("**/live/files?**");
 });
 
+test("a file that is opened again while it closes without saving stays open", async () => {
+  writeFileSync(full("again.txt"), "as it was");
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("again.txt").click();
+  await shows("as it was");
+  await type(" and more");
+  await win.getByRole("button", { name: /^Close again.txt/ }).click();
+  const slow = "**/live/history/draft?**";
+  let kept = false;
+  await win.route(slow, async (r) => { await new Promise((ok) => setTimeout(ok, 700)); kept = true; await r.continue(); });
+  await win.getByRole("button", { name: "Don't save" }).click();
+  await file("again.txt").click();
+  await until(() => kept, "what was typed is kept first");
+  await new Promise((r) => setTimeout(r, 600));
+  assert.match(await lines(), /^as it was$/);
+  await win.unroute(slow);
+  await win.getByRole("button", { name: /^Close again.txt/ }).click();
+});
+
 test("files save themselves if the person wants that, but never over a change from elsewhere", async () => {
   const want = async (how) => {
     await win.getByRole("button", { name: "Settings", exact: true }).click();
