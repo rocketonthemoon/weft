@@ -16,6 +16,7 @@ const boxed = `package main
 import ("fmt"; "net"; "net/http"; "os"; "os/signal"; "syscall")
 
 func main() {
+	if len(os.Args) > 1 { return }
 	if os.Getenv("DEAF") != "" { signal.Ignore(syscall.SIGTERM, syscall.SIGINT) }
 	if os.Getenv("TELL") != "" { fmt.Println("Local: http://localhost:3000/") }
 	kind := os.Getenv("KIND")
@@ -57,10 +58,11 @@ func TestContainers(t *testing.T) {
 	dockerSays(t, "build", "-q", "-t", name, image)
 	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", name).Run() })
 
-	for what, c := range map[string]struct{ compose, command, port, problem string }{
+	for what, c := range map[string]struct{ compose, command, port, problem, first string }{
 		"another port outside":    {compose: "web: {image: X, ports: ['18081:3000'], environment: {TELL: 1, KIND: text/html}}", port: "18081"},
 		"pages, not the api":      {compose: "api: {image: X, ports: ['18082:3000'], environment: {TELL: 1, KIND: application/json}}, web: {image: X, ports: ['18083:3000'], environment: {KIND: text/html}}", port: "18083"},
 		"front, back and store":   {compose: "cache: {image: X, ports: ['18086:3000'], environment: {KIND: store}}, back: {image: X, ports: ['18087:3000'], environment: {TELL: 1, KIND: application/json}}, front: {image: X, ports: ['18088:3000'], environment: {TELL: 1, KIND: text/html}}", port: "18088"},
+		"pages come late":         {compose: "back: {image: X, ports: ['18089:3000'], environment: {TELL: 1, KIND: application/json}, healthcheck: {test: [CMD, /server, check], interval: 13s}}, front: {image: X, ports: ['18090:3000'], environment: {KIND: text/html}, depends_on: {back: {condition: service_healthy}}}", port: "18090", first: "18089"},
 		"it does not want to end": {compose: "web: {image: X, ports: ['18084:3000'], environment: {DEAF: 1, KIND: text/html}}", port: "18084"},
 		"no port":                 {compose: "web: {image: X, environment: {TELL: 1, KIND: text/html}}", problem: "opens no port"},
 		"one container":           {command: "docker run -p 18085:3000 -e DEAF=1 -e KIND=text/html " + name, port: "18085"},
@@ -84,6 +86,9 @@ func TestContainers(t *testing.T) {
 			if c.problem != "" {
 				until(t, s, "says what is wrong", func(st State) bool { return strings.Contains(st.Processes[0].Problem, c.problem) })
 			} else {
+				if c.first != "" {
+					until(t, s, "what there is", func(st State) bool { return st.App == "http://localhost:"+c.first })
+				}
 				until(t, s, "its pages", func(st State) bool { return st.App == "http://localhost:"+c.port })
 			}
 			s.mu.Lock()

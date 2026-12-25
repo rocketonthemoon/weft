@@ -45,6 +45,8 @@ func boxes(folder string, p *proc) string {
 	return ""
 }
 
+const apiWait = 10 * time.Second // for pages, when something else answers already
+
 type box struct {
 	id    string
 	ports [][2]string // on this computer, and inside
@@ -128,7 +130,7 @@ func isInside(folder, dir string) bool {
 func (s *Server) findBoxes(ss *session, p *proc, run int, tool string) {
 	began := time.Now()
 	var answered, seen time.Time
-	told := false
+	told, settled := false, false
 	for wait := time.Second; ; time.Sleep(wait) {
 		if time.Since(began) > time.Minute {
 			wait = 3 * time.Second
@@ -190,11 +192,11 @@ func (s *Server) findBoxes(ss *session, p *proc, run int, tool string) {
 			}
 			continue
 		}
-		// A database has a port too, and an API is often ready before the pages are.
+		// A database has a port too, and an API is often ready before the container with the pages even starts.
 		first := ""
 		for _, o := range origins {
 			any, pages := looksLikePages(o)
-			if pages || any && len(origins) == 1 {
+			if pages {
 				s.boxFound(p, run, o, ids)
 				return
 			}
@@ -206,8 +208,12 @@ func (s *Server) findBoxes(ss *session, p *proc, run int, tool string) {
 			if answered.IsZero() {
 				answered = time.Now()
 			}
-			if time.Since(answered) > 15*time.Second {
+			// Then it has no pages, or they take long: what there is, until they come.
+			if !settled && time.Since(answered) > apiWait {
+				settled = true
 				s.boxFound(p, run, first, ids)
+			}
+			if time.Since(answered) > answerWait {
 				return
 			}
 		}
