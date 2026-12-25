@@ -73,13 +73,16 @@ export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
+  const asked = performance.now();
   try {
     r = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   } catch {
-    throw new Error("weft's core does not answer right now. Try again in a moment.");
+    throw Object.assign(new Error("weft's core does not answer right now. Try again in a moment."), { asked });
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(data.error ?? `weft's core answered ${r.status}.`), { sure: r.status === 428 });
+  // A core that was just started says this too, until the window has opened the project there again.
+  const elsewhere = data.error === "Another project is open now.";
+  if (!r.ok) throw Object.assign(new Error(data.error ?? `weft's core answered ${r.status}.`), { sure: r.status === 428, asked: elsewhere ? asked : undefined });
   return data as T;
 }
 

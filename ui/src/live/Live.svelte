@@ -746,7 +746,14 @@
   });
 
   let waits: string[] = []; // files that have to be saved before the thing that failed
+  // What went wrong because the core stopped, or the new one did not have the project yet. weft says that it started again
+  // instead, as this is not true any more and would hide it.
+  let unanswered = "";
+  let newCore = 0; // since when the new one has the project
   function fail(e: unknown) {
+    const asked = (e as { asked?: number })?.asked;
+    if (asked !== undefined && asked < newCore) return; // on Windows it can take seconds until a question fails
+    if (asked !== undefined) unanswered = (e as Error).message;
     waits = (e as { unsaved?: string[] })?.unsaved ?? [];
     problem = e instanceof Error ? e.message : String(e);
   }
@@ -772,6 +779,10 @@
     const s = await core.getState();
     const other = s.launch !== launch;
     take(other && project && !s.project ? await core.openProject(project.folder) : s);
+    if (other) {
+      newCore = performance.now();
+      if (problem === unanswered) problem = "";
+    }
     if (other && !s.mended) notice = "A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.";
     await agents.show(project?.id ?? 0);
     code.check().catch(() => {});

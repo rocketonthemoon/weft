@@ -233,9 +233,21 @@ test("the core is killed while an agent works: weft starts it again, and nothing
   await type(" typed before");
   const old = await corePid();
   assert.ok(old > 0);
+  // The person saves while nothing answers, and once more when a new core is there that does not have the project yet.
+  // Neither works, but that is over soon, so it must not hide what weft says then.
+  let early = 0;
+  await win.route("**/live/state", async (r) => {
+    early++;
+    const answer = win.waitForResponse(/file\/save/);
+    await save();
+    assert.equal((await answer).status(), 409);
+    await r.continue();
+  }, { times: 1 });
   process.kill(old, "SIGKILL");
+  await save();
   await says(/A part of weft stopped, so weft started it again/);
   assert.notEqual(await corePid(), old);
+  assert.equal(early, 1);
   await unsaved();
   await editorSays("typed before");
   await says(/weft was closed while the agent worked.*changed 1 file/);
@@ -271,7 +283,7 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
     }
     await banner.waitFor({ timeout: 40000 }).catch(async (e) => {
       const now = await weft.evaluate(({ app, BrowserWindow }) => JSON.stringify([BrowserWindow.fromId(1).webContents.mainFrame.frames.map((f) => [f.url, f.osProcessId]), app.getAppMetrics().map((m) => [m.pid, m.type, m.cpu.percentCPUUsage])]));
-      throw new Error(`${e.message}\nThe pages and programs: ${now}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
+      throw new Error(`${e.message}\nThe bars: ${await win.locator(".bars").innerText()}\nThe pages and programs: ${now}\n${readFileSync(path.join(tmp, "state", "logs", "weft.log"), "utf8").slice(-3000)}`);
     });
     await shoot("stuck");
     await button("Load again").click();
