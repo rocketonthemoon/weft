@@ -1212,18 +1212,18 @@
 
   // The name of what is under the pointer. It stays for a moment, so that the pointer can reach it.
   let hoverTimer = 0;
-  let onTag = false;
+  let tag: HTMLElement | undefined = $state();
+  /** Whether the pointer is on the name. Asked of the name itself: one that goes away under the pointer never says that it was left. */
+  const onTag = () => !!tag?.matches(":hover");
   function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
     clearTimeout(hoverTimer);
     const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, place: m.place } : null;
     if (!design.over && next) design.over = next;
-    else hoverTimer = window.setTimeout(() => { if (!onTag) design.over = next; }, next ? 90 : 300);
+    else hoverTimer = window.setTimeout(() => { if (!onTag()) design.over = next; }, next ? 90 : 300);
   }
-  // The name goes with its page, and then the pointer is not on it any more either.
+  // The name goes with its page.
   $effect(() => {
-    if (!design.over || canvas.frames.some((f) => f.name === design.over!.frame)) return;
-    design.over = null;
-    onTag = false;
+    if (design.over && !canvas.frames.some((f) => f.name === design.over!.frame)) design.over = null;
   });
   // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
   $effect(() => {
@@ -1259,7 +1259,6 @@
   /** was: how to find it again if its page loads again at this moment. */
   async function pick(frame: string, id: number, was?: { label: string; place?: number[] }) {
     const mine = ++picks;
-    onTag = false;
     const a = place(frame);
     if (a) active = a.id;
     openSide("design");
@@ -1940,7 +1939,7 @@
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
             <!-- Shown small, the tag lies over other parts of the page. It only takes their clicks from who is designing. -->
             {#if !choosing && (cam.z >= 0.5 || (side === "design" && agentShown))}
-              <button class="tag" title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (onTag = true)} onpointerleave={() => { onTag = false; design.over = null; }} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
+              <button class="tag" bind:this={tag} title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerleave={() => (design.over = null)} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{design.layers.find((l) => l.id === o.id)?.from.name || o.label}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
             {:else}
               <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{design.layers.find((l) => l.id === o.id)?.from.name || o.label}</span>
             {/if}

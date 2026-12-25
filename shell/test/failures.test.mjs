@@ -399,3 +399,29 @@ test("weft's own data is damaged: the last copy takes its place, and the project
   assert.equal(read("notes.txt"), before);
   assert.ok(readdirSync(path.join(tmp, "state")).some((f) => f.startsWith("weft.db.damaged-")), "the damaged file is kept");
 });
+
+test("weft is closed while it starts: it ends, and calls nothing an error", async (t) => {
+  for (let i = 1; ; i++) {
+    const state = path.join(tmp, `closed-early-${i}`);
+    const early = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: state } });
+    const ended = new Promise((ok) => early.process().once("exit", ok));
+    t.after(() => { try { early.process().kill("SIGKILL"); } catch { /* it ended */ } });
+    const inTime = await early.evaluate(({ dialog, BrowserWindow }) => {
+      dialog.showErrorBox = () => {}; // it would wait for a person
+      const load = BrowserWindow.prototype.loadURL;
+      BrowserWindow.prototype.loadURL = function (...a) {
+        setTimeout(() => this.close(), 10);
+        return load.apply(this, a);
+      };
+      return !BrowserWindow.getAllWindows().some((w) => w.webContents.isLoading() || w.webContents.getURL());
+    });
+    if (!inTime && i < 6) { await shut(early, state); continue; } // it was quicker than this test
+    assert.ok(inTime, "the test came before the window loaded");
+    let late;
+    await Promise.race([ended, new Promise((_, no) => { late = setTimeout(no, 15_000, new Error("weft did not end")); })]).finally(() => clearTimeout(late));
+    const log = readFileSync(path.join(state, "logs", "weft.log"), "utf8");
+    assert.doesNotMatch(log, /could not start/);
+    assert.match(log, /weft: ends/);
+    return;
+  }
+});

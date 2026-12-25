@@ -127,17 +127,35 @@ test("the name on an element goes away with the pointer, also while a tool lies 
   assert.ok(!(await names()).includes("Heading"));
 });
 
+test("a name that goes away under the pointer holds up no other name", async () => {
+  await win.getByRole("tab", { name: "Design" }).click();
+  await win.mouse.move(...await spot("h1", 14, 14));
+  await win.mouse.move(...await spot("h1", 10, 10));
+  await win.locator("button.tag").hover();
+  await win.keyboard.down("Alt");
+  await win.locator("button.tag").waitFor({ state: "detached" });
+  await win.mouse.move(...await spot("p", 30, 10));
+  await win.keyboard.up("Alt");
+  await until(async () => {
+    await win.mouse.move(...await spot("nav", 14, 14));
+    await win.mouse.move(...await spot("nav", 10, 10));
+    await win.waitForTimeout(200);
+    return (await win.locator("button.tag").allInnerTexts()).includes("Navigation");
+  }, "the next name shows");
+});
+
 test("a page that loads again while the pointer is on a name, or right after the click on it", async () => {
   const again = '[aria-label="Load / again"]';
   const names = () => win.locator(".tag").allInnerTexts();
   const over = async (selector) => { await win.mouse.move(...await spot(selector, 14, 14)); await win.mouse.move(...await spot(selector, 10, 10)); };
   await win.getByRole("tab", { name: "Design" }).click();
+  let seen;
   await over("nav");
   await over("h1");
   await win.locator("button.tag").hover();
   await win.evaluate((q) => document.querySelector(q).click(), again);
   await until(async () => (await live()).evaluate(() => document.readyState === "complete" && !!document.querySelector("nav")), "it is there again");
-  await until(async () => { await over("h1"); await over("nav"); await win.waitForTimeout(200); return (await names()).includes("Navigation"); }, "names show again");
+  await until(async () => { await over("h1"); await over("nav"); await win.waitForTimeout(200); return (seen = await names()).includes("Navigation"); }, "names show again").catch((e) => assert.fail(`${e.message}: ${seen}`));
   // The click comes as soon as there is a name, before weft has read the page, and the page loads again at once.
   const at = [await spot("nav", 10, 10), await spot("nav", 14, 14)];
   await win.mouse.move(5, 300);

@@ -42,11 +42,16 @@ before(async () => {
   win = await windowOf(weft);
   win.setDefaultTimeout(6000);
   // It can't be made so small that the panes and the pages get in each other's way. Only a small screen makes it smaller.
-  const [size, room] = await weft.evaluate(({ BrowserWindow, screen }) => {
-    const w = BrowserWindow.fromId(1);
-    return [w.getMinimumSize(), screen.getDisplayMatching(w.getBounds()).workArea];
-  });
-  assert.deepEqual(size, [Math.min(1100, room.width), Math.min(700, room.height)]);
+  // The room of a Mac changes by itself while windows open: its Dock gets wider and lower. weft hears of it a moment later.
+  let size, least;
+  await until(async () => {
+    [size, least] = await weft.evaluate(({ BrowserWindow, screen }) => {
+      const w = BrowserWindow.fromId(1);
+      const { width, height } = screen.getDisplayMatching(w.getBounds()).workArea;
+      return [w.getMinimumSize(), [Math.min(1100, width), Math.min(700, height)]];
+    });
+    return `${size}` === `${least}`;
+  }, "it has a least size").catch(() => assert.deepEqual(size, least));
   await weft.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.fromId(1); w.unmaximize(); w.setMinimumSize(1, 1); w.setSize(940, 620); });
   await win.waitForFunction(() => innerWidth < 1000);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
