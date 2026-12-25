@@ -78,7 +78,8 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 	if p.group, err = term.StartGroup(cmd); err != nil {
 		return nil, err
 	}
-	p.conn = acp.NewClientSideConnection(client, in, out)
+	paced := newPace(client, out)
+	p.conn = acp.NewClientSideConnection(paced, in, paced)
 	go func() {
 		<-p.conn.Done() // it closed its output: read everything before Wait closes the pipe
 		p.group.Ask()
