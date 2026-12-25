@@ -21,12 +21,17 @@ const say = async (text) => {
 };
 const stop = () => win.locator(".composer").getByRole("button", { name: "Stop", exact: true });
 const idle = () => stop().waitFor({ state: "detached" });
-/** Asks the agent and gives what it said to that. */
-const ask = async (text) => {
-  const n = await win.locator(".thread > .says").count();
-  await say(text);
+const said = () => win.locator(".thread > .says").count();
+/** The agent has answered and is done. Only that nothing works is not enough: it may not have begun yet. */
+const answered = async (n) => {
   await win.waitForFunction((n) => document.querySelectorAll(".thread > .says").length > n, n);
   await idle();
+};
+/** Asks the agent and gives what it said to that. */
+const ask = async (text) => {
+  const n = await said();
+  await say(text);
+  await answered(n);
   return win.locator(".thread > .says").last().textContent();
 };
 const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
@@ -171,13 +176,14 @@ test("the person can write while the agent types, and each text stays where it b
 test("what is typed while a message is being sent stays", async () => {
   const box = win.getByRole("combobox", { name: /^Message/ });
   await win.route("**/live/threads/ask*", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+  const n = await said();
   await say("one");
   await box.pressSequentially("two");
   await win.waitForTimeout(900);
   assert.equal(await box.inputValue(), "two");
   await win.unroute("**/live/threads/ask*");
   await box.fill("");
-  await idle();
+  await answered(n);
   // If it can't be sent, it comes back.
   await win.route("**/live/threads/ask*", (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":"it did not work"}' }));
   await say("three");
@@ -185,9 +191,8 @@ test("what is typed while a message is being sent stays", async () => {
   const wrong = win.getByRole("alert").filter({ hasText: "it did not work" });
   await wrong.waitFor();
   await win.unroute("**/live/threads/ask*");
-  await say("three");
+  await ask("three");
   await wrong.waitFor({ state: "detached" }); // it is over once it works
-  await idle();
 });
 
 test("a click of the person takes the page over, until they let the agent go on", async () => {
