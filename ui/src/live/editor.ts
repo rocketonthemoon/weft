@@ -102,7 +102,12 @@ function help() {
       if (!name || before.includes("//")) return { suggestions: [] };
       const range = new monaco.Range(at.lineNumber, at.column - name[2].length, at.lineNumber, at.column + (/^[\w.]*"?/.exec(after)?.[0].length ?? 0));
       const has = m.getValue();
-      return { suggestions: settings.filter((s) => !has.includes(`"${s.id}"`)).map((s) => ({ label: { label: s.id, description: s.name }, detail: s.about, filterText: `"${s.id}"`, insertText: `"${s.id}": ${JSON.stringify(s.is)},`, range, kind: monaco.languages.CompletionItemKind.Property })) };
+      // The setting before it may have no comma, and needs one now.
+      let line = at.lineNumber - 1;
+      while (line > 0 && !m.getLineContent(line).replace(/^\s*\/\/.*/, "").trim()) line--;
+      const last = line ? /^((?:"(?:[^"\\]|\\.)*"|[^"/])*?)\s*(\/\/.*)?$/.exec(m.getLineContent(line))?.[1] ?? "" : "";
+      const comma = /["\w\]}]$/.test(last) && !name[1].includes(",") ? [{ range: new monaco.Range(line, last.length + 1, line, last.length + 1), text: "," }] : [];
+      return { suggestions: settings.filter((s) => !has.includes(`"${s.id}"`)).map((s) => ({ label: { label: s.id, description: s.name }, detail: s.about, filterText: `"${s.id}"`, insertText: `"${s.id}": ${JSON.stringify(s.is)},`, range, additionalTextEdits: comma, kind: monaco.languages.CompletionItemKind.Property })) };
     },
   });
 }

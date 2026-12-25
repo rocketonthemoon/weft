@@ -11,8 +11,8 @@
   import { sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
   import { ruleWords } from "./steps.ts";
 
-  let { part = $bindable(), agents, project, id, version, newer, onstart, onrun, onclose, onerror }: {
-    part: Part; agents: Agents; project: string; id: number; version: string; newer: string;
+  let { part = $bindable(), file = $bindable(), agents, project, id, version, newer, onstart, onrun, onclose, onerror }: {
+    part: Part; file: boolean; agents: Agents; project: string; id: number; version: string; newer: string;
     onstart: (agent: string) => void; onrun: () => void; onclose: () => void; onerror: (e: unknown) => void } = $props();
 
   const names: Record<string, string> = Object.fromEntries(sections);
@@ -31,21 +31,22 @@
   const foundParts = $derived(asked.length ? parts.filter(([p, name]) => words[p] && fits(`${name} ${words[p]}`)) : []);
 
   // The file itself
-  let file = $state(false);
-  let maker: { text(now: string): void; go(line: number): void } | null = null;
+  let to = 0; // the line to show in it
+  const trouble = $derived(settings.troubles[0] ? `Line ${settings.troubles[0].line} of settings.json: ${settings.troubles[0].says}. ${settings.broken ? "Until it is right, weft goes on with what it had." : "weft leaves that out."}` : "");
   function code(node: HTMLElement) {
     let gone = false;
     let end = () => {};
     import("./editor.ts").then((m) => {
       if (gone) return;
       const e = m.settingsEditor(node, settings.text, settings.now, (text) => settings.write(text).catch(onerror));
-      maker = e;
+      if (to) e.go(to);
+      to = 0;
       const stop = $effect.root(() => {
         $effect(() => e.text(settings.text));
         $effect(() => e.looks(settings.now));
         $effect(() => e.marks(settings.troubles));
       });
-      end = () => { maker = null; stop(); e.close(); };
+      end = () => { stop(); e.close(); };
     }, onerror);
     return () => { gone = true; end(); };
   }
@@ -113,12 +114,12 @@
     <input type="search" aria-label="Search settings" placeholder="Search settings" spellcheck="false" bind:value={query} disabled={file} />
     <button class="plain" aria-pressed={file} title={settings.path} onclick={() => { file = !file; query = ""; }}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
   </div>
-  {#if settings.troubles.length}
-    <div class="trouble" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>Line {settings.troubles[0].line} of settings.json: {settings.troubles[0].says}. {settings.broken ? "Until it is right, weft goes on with what it had." : "weft leaves that out."}</span>
-      <button class="plain" onclick={() => { const { line } = settings.troubles[0]; if (file) maker?.go(line); else file = true; }}>Show it</button></div>
+  {#if settings.troubles.length && !file}
+    <div class="trouble" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{trouble}</span>
+      <button class="plain" onclick={() => { to = settings.troubles[0].line; file = true; }}>Show it</button></div>
   {/if}
   {#if file}
-    <p class="where">{settings.path}<span>Saved as you type. Only what differs from weft's own way has to stand here.</span></p>
+    <p class="where">{settings.path}<span class:bad={!!trouble} role="status">{trouble || "Saved as you type. Only what differs from weft's own way has to stand here."}</span></p>
     <div class="file" {@attach code}></div>
   {:else}
     <div class="two">
@@ -180,6 +181,7 @@
   .trouble span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
   .where { flex: none; margin: 0; padding: 8px 16px; font: 12px/18px var(--mono); overflow-wrap: anywhere; user-select: text; }
   .where span { display: block; font-family: system-ui, sans-serif; user-select: none; }
+  .where .bad { color: #e2c08d; }
   .file { flex: 1; min-height: 0; }
   .two { display: flex; flex: 1; min-height: 0; }
   nav { flex: none; width: 200px; padding: 8px 0; overflow: auto; border-right: 1px solid var(--line); }

@@ -225,8 +225,9 @@
   let settings = $state(false); // it is in front
   let settingsTab = $state(false);
   let part = $state<Part>("look");
-  function openSettings(p: Part = part) {
-    part = p;
+  let settingsFile = $state(false); // it shows settings.json
+  function openSettings(p?: Part) {
+    if (p) { part = p; settingsFile = false; }
     settings = settingsTab = true;
     chosenSettings.load().catch(fail);
   }
@@ -1739,7 +1740,7 @@
     <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={leftShown && left === "comments"} disabled={!project && !home} onclick={() => rail("comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
     <span class="space"></span>
-    <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : part))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
+    <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]}>
     {#if left === "files" && project}
@@ -1929,7 +1930,7 @@
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
       {#if draw.path}<div class="design" class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { reviewing = false; shownDiff = null; code.open(draw.path, line).catch(fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}{#if hint}<p class="hint" role="status">{hint}</p>{/if}<ToolBar {way} onway={setWay} />{/if}
-      {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
+      {#if settings}<div class="over" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
       {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>

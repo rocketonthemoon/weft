@@ -131,20 +131,20 @@ test("settings.json is edited in the tab, and a mistake in it takes nothing away
   assert.equal(await win.getByRole("checkbox", { name: "Wrap long lines" }).isChecked(), false);
   assert.ok(!read().includes("wordWrap"));
   await button("Show it").click();
+  await until(async () => (await win.locator(".line-numbers.active-line-number").textContent()) === "4", "it shows the line");
   await win.locator(".view-lines").click();
   await win.keyboard.press("ControlOrMeta+a");
   await win.keyboard.insertText('// mine\n{\n  "editor.fontSize": 16,\n  "canvas.wheel": "zoom",\n}\n');
   await until(async () => (await codeSize()) === "16px", "the new size counts");
-  assert.equal(await win.getByRole("alert").filter({ hasText: "settings.json" }).count(), 0);
+  assert.equal(await win.getByText(/^Line \d+ of settings.json/).count(), 0);
   await shoot("settings-json");
 });
 
 test("the names and values are offered while typing", async () => {
   await win.keyboard.press("ControlOrMeta+a");
-  await win.keyboard.insertText("// mine\n{\n  \n}\n");
+  await win.keyboard.insertText('// mine\n{\n  "editor.minimap": true // no comma here\n  \n}\n');
   await win.keyboard.press("ControlOrMeta+Home");
-  await win.keyboard.press("ArrowDown");
-  await win.keyboard.press("ArrowDown");
+  for (let i = 0; i < 3; i++) await win.keyboard.press("ArrowDown");
   await win.keyboard.press("End");
   await win.keyboard.type('"canvas.wh', { delay: 40 });
   await win.locator(".suggest-widget.visible").getByText("canvas.wheel").first().waitFor();
@@ -152,10 +152,13 @@ test("the names and values are offered while typing", async () => {
   await win.waitForTimeout(400); // the list takes no Enter right after it opens
   await win.keyboard.press("Enter");
   await until(() => /"canvas\.wheel": "move",/.test(read()), "the name is put in with its value");
-  assert.equal(await win.getByRole("alert").filter({ hasText: "settings.json" }).count(), 0);
+  assert.match(read(), /"editor\.minimap": true, \/\/ no comma here/);
+  assert.equal(await win.getByText(/^Line \d+ of settings.json/).count(), 0);
 });
 
 test("another program's change is taken over, and not overwritten", async () => {
+  await tab("Canvas").click();
+  await tab("Settings").click(); // the file is still shown
   writeFileSync(file, '{\n  // from outside\n  "canvas.wheel": "zoom",\n  "editor.fontSize": 24\n}\n');
   await front();
   await until(async () => (await codeSize()) === "24px", "the change from outside counts");
