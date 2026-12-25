@@ -1,10 +1,10 @@
 // Puts pictures (PNG) of the same width under each other. The pixels of a long page take hundreds of megabytes, so they are
 // never all there at once, and the work is done beside weft's own, which goes on meanwhile.
-import { once } from "node:events";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 
-const inflate = promisify(zlib.inflate);
+const deflate = promisify(zlib.deflateRaw);
+const LEVEL = 5;
 const START = Buffer.from("\x89PNG\r\n\x1a\n", "latin1");
 
 function read(png) {
@@ -42,32 +42,90 @@ function alone(row, bytes) {
   }
 }
 
-/** @param {Buffer[]} pngs @returns {Promise<Buffer | null>} null if they are not of one kind */
-export async function stack(pngs) {
-  const parts = pngs.map(read);
-  const [first] = parts;
-  const bytes = { 2: 3, 6: 4 }[first?.kind[1]]; // plain colours, with or without see-through
-  if (!bytes || first.kind[0] !== 8 || first.kind[4] || parts.some((p) => p?.width !== first.width || !p.kind.equals(first.kind))) return null;
-  const out = [];
-  const zip = zlib.createDeflate({ level: 4 });
-  const ends = once(zip, "end");
-  zip.on("data", (b) => out.push(b));
-  const line = first.width * bytes + 1;
-  for (const p of parts) {
-    const raw = await inflate(p.data);
-    if (raw.length !== line * p.height) {
-      zip.destroy();
-      ends.catch(() => {});
-      return null;
-    }
-    alone(raw.subarray(0, line), bytes);
-    if (!zip.write(raw)) await once(zip, "drain");
+const BASE = 65521;
+/** The checksum of two pieces one after the other, from the checksum of each. size: of the second. */
+function joined(one, two, size) {
+  const [a, b, c, d] = [one & 0xffff, one >>> 16, two & 0xffff, two >>> 16];
+  return (((b + d + (size % BASE) * (a + BASE - 1)) % BASE) * 0x10000 + ((a + c + BASE - 1) % BASE)) >>> 0;
+}
+/** The checksum of data after its start was changed from was to now. */
+function mended(sum, was, now, size) {
+  let [a, b] = [sum & 0xffff, sum >>> 16];
+  for (let i = 0; i < was.length; i++) {
+    const d = now[i] - was[i];
+    if (!d) continue;
+    a = (a + d + BASE) % BASE;
+    b = (b + (((size - i) % BASE) * ((d + BASE) % BASE))) % BASE;
   }
-  zip.end();
-  await ends;
+  return (b * 0x10000 + a) >>> 0;
+}
+
+const PIECE = 8 << 20; // what one thread packs at a time
+const BACK = 32 << 10; // how far back a packed piece may point
+
+/**
+ * Puts pictures under each other that come one after the other: the next is asked for while the last one is packed.
+ * @param {number} count
+ * @param {(i: number) => Promise<Buffer>} get
+ * @returns {Promise<Buffer | null>} null if they are not of one kind
+ */
+export async function stack(count, get) {
+  const out = [];
+  let [first, bytes, height, sum, end] = [null, 0, 0, 1, null];
+  const pack = async (png) => {
+    const p = read(png);
+    first ??= p;
+    bytes ||= { 2: 3, 6: 4 }[p?.kind[1]]; // plain colours, with or without see-through
+    if (!p || !bytes || p.kind[0] !== 8 || p.kind[4] || p.width !== first.width || !p.kind.equals(first.kind)) return false;
+    const line = p.width * bytes + 1;
+    const raw = Buffer.allocUnsafe(line * p.height);
+    let was = null;
+    const pieces = [];
+    const before = end; // the pieces point back into what comes before them, as if they were packed in one go
+    const go = () => {
+      const at = pieces.length * PIECE;
+      const dictionary = at ? raw.subarray(at - BACK, at) : before;
+      const piece = deflate(raw.subarray(at, at + PIECE), { level: LEVEL, finishFlush: zlib.constants.Z_SYNC_FLUSH, ...(dictionary && { dictionary }) });
+      piece.catch(() => {}); // it is waited for below
+      pieces.push(piece);
+    };
+    // Each piece is packed as soon as it is unpacked.
+    let size = 0;
+    const unzip = zlib.createInflate({ chunkSize: 4 << 20 });
+    unzip.end(p.data);
+    for await (const some of unzip) {
+      if (size + some.length > raw.length) return false;
+      some.copy(raw, size);
+      size += some.length;
+      if (!was && size >= line) {
+        was = Buffer.from(raw.subarray(0, line));
+        alone(raw.subarray(0, line), bytes);
+      }
+      while (was && size >= (pieces.length + 1) * PIECE) go();
+    }
+    if (size !== raw.length) return false;
+    if (pieces.length * PIECE < size) go();
+    // Its checksum is known already: it is read from the picture, and only the first line changed since.
+    sum = joined(sum, mended(p.data.readUInt32BE(p.data.length - 4), was, raw.subarray(0, line), size), size);
+    height += p.height;
+    end = Buffer.from(raw.subarray(-BACK));
+    out.push(...await Promise.all(pieces));
+    return true;
+  };
+  let packed = Promise.resolve(true);
+  for (let i = 0; i < count; i++) {
+    const next = get(i);
+    next.catch(() => {}); // it is waited for below
+    if (!await packed) { await next.catch(() => {}); return null; }
+    packed = pack(await next);
+    packed.catch(() => {});
+  }
+  if (!await packed) return null;
   const head = Buffer.alloc(13);
   head.writeUInt32BE(first.width, 0);
-  head.writeUInt32BE(parts.reduce((n, p) => n + p.height, 0), 4);
+  head.writeUInt32BE(height, 4);
   first.kind.copy(head, 8);
-  return Buffer.concat([START, chunk("IHDR", head), chunk("IDAT", Buffer.concat(out)), chunk("IEND", Buffer.alloc(0))]);
+  const last = Buffer.from([3, 0, 0, 0, 0, 0]); // an empty block that says it is the last, and the checksum
+  last.writeUInt32BE(sum, 2);
+  return Buffer.concat([START, chunk("IHDR", head), chunk("IDAT", Buffer.concat([Buffer.from([0x78, 0x5e]), ...out, last])), chunk("IEND", Buffer.alloc(0))]);
 }
