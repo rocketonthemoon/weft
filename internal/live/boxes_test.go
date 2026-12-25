@@ -1,6 +1,7 @@
 package live
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -45,5 +46,25 @@ func TestReadBoxes(t *testing.T) {
 	}
 	if m := opens.FindAllStringSubmatch("docker run -p 127.0.0.1:8080:80 --publish=90:91 -p81:82 x", -1); len(m) != 3 || m[0][1] != "8080" || m[1][1] != "90" || m[2][1] != "81" {
 		t.Errorf("%v", m)
+	}
+}
+
+func TestIsInside(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "real"), filepath.Join(dir, "link")
+	file(t, filepath.Join(real, "web", "a"), "")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("links need a right here: ", err)
+	}
+	for _, c := range []struct {
+		folder, dir string
+		want        bool
+	}{
+		{link, link, true}, {link, filepath.Join(link, "web"), true}, {link, filepath.Join(real, "web"), true}, {real, filepath.Join(link, "web"), true},
+		{link, filepath.Join(link, "gone"), true}, {real, real + "-other", false}, {filepath.Join(real, "web"), real, false},
+	} {
+		if got := isInside(c.folder, c.dir); got != c.want {
+			t.Errorf("%s in %s: %v", c.dir, c.folder, got)
+		}
 	}
 }

@@ -115,14 +115,17 @@ func readBoxes(out, folder string, named []string, since time.Time) []box {
 
 // isInside reports whether dir is folder or inside it, also when a link leads to one of them.
 func isInside(folder, dir string) bool {
+	in := func(folder, dir string) bool {
+		rel, err := filepath.Rel(folder, dir)
+		return err == nil && fs.ValidPath(filepath.ToSlash(rel))
+	}
 	real := func(p string) string {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			return r
 		}
-		return filepath.Clean(p)
+		return p
 	}
-	rel, err := filepath.Rel(real(folder), real(dir))
-	return err == nil && fs.ValidPath(filepath.ToSlash(rel))
+	return in(folder, dir) || in(real(folder), real(dir))
 }
 
 // findBoxes puts the app of p on the canvas once one of its containers answers. The first time, that can take as long as
