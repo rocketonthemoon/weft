@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -26,6 +27,17 @@ test("the core starts, answers only with the secret, and stops", async () => {
   assert.equal((await fetch(`${core.url}live/state`, { headers: { "X-Weft-Secret": core.secret } })).status, 200);
   await core.stop();
   assert.ok(await goneSoon(core.pid));
+});
+
+test("a connection that nobody used does not hold up the end", async () => {
+  const core = await startCore({ bin, args: ["-ui", ui, "-state", path.join(state, "spare")] });
+  const spare = connect(Number(new URL(core.url).port), "localhost");
+  spare.on("error", () => {});
+  await new Promise((ok) => spare.once("connect", ok));
+  await new Promise((ok) => setTimeout(ok, 200));
+  const from = Date.now();
+  await core.stop();
+  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
 });
 
 test("the core stops when the shell is killed", async () => {

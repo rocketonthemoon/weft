@@ -175,6 +175,8 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	defer handler.Close() // stops what runs
 	// ReadTimeout is for reading a request: an answer that still streams is not cut off by it.
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+	unused := &spares{list: map[net.Conn]bool{}}
+	srv.ConnState = unused.follow
 	done := make(chan error, len(lines))
 	if err := say.Encode(map[string]string{"url": origin + "/"}); err != nil {
 		hangUp()
@@ -190,10 +192,36 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	}
 	shut, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	unused.close()
 	if err := srv.Shutdown(shut); err != nil {
 		_ = srv.Close()
 	}
 	return nil
+}
+
+// spares are the connections that the browser opened ahead of time and never used. The server would wait for them for some
+// seconds before it ends, so weft would too.
+type spares struct {
+	mu   sync.Mutex
+	list map[net.Conn]bool
+}
+
+func (s *spares) follow(c net.Conn, now http.ConnState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now == http.StateNew {
+		s.list[c] = true
+	} else {
+		delete(s.list, c)
+	}
+}
+
+func (s *spares) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.list {
+		_ = c.Close()
+	}
 }
 
 // listen takes a port. The core before may have ended just now, and then the system needs a moment to let go of its port.
