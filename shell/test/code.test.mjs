@@ -77,6 +77,25 @@ test("a file opens from its folder, and what is typed is saved and shown on the 
   await until(async () => (await (await win.locator("iframe").elementHandle()).contentFrame()).evaluate(() => !!document.querySelector("footer")), "the page has it");
 });
 
+test("a file has the whole height beside the canvas, and the page goes on below it", async () => {
+  const tab = (name) => win.getByRole("tab", { name, exact: true });
+  const page = async () => (await win.locator("iframe").elementHandle()).contentFrame();
+  await (await page()).evaluate(() => { window.mine = 1; });
+  if (!await win.locator(".term").count()) await win.getByRole("button", { name: "Terminal", exact: true }).click();
+  const [code, main, terminal] = await Promise.all([win.getByRole("region", { name: "Code" }), win.locator("main"), win.locator(".term").first()].map((l) => l.boundingBox()));
+  assert.ok(code.y <= main.y + 36 && code.x === main.x && code.width === main.width, "right below the tabs");
+  assert.ok(terminal.y >= code.y + code.height, "the terminal alone is at the bottom");
+  await shoot("tabs");
+  await tab("Canvas").click();
+  await win.getByRole("region", { name: "Code" }).waitFor({ state: "detached" });
+  assert.equal(await (await page()).evaluate(() => window.mine), 1, "the page did not load again");
+  await tab("Row.jsx").click();
+  await shows("return <b>row</b>");
+  await tab("index.html").click();
+  await shows("Split to Hvar");
+  await win.getByRole("button", { name: "Terminal", exact: true }).click();
+});
+
 test("a change made elsewhere is there at once, as long as nothing was typed", async () => {
   writeFileSync(full("index.html"), page.replace("Hvar", "Brac"));
   await shows("Split to Brac");
@@ -286,6 +305,6 @@ test("following the agent opens what it changes", async () => {
   await win.getByRole("button", { name: "Follow the agent" }).click();
   await win.getByRole("combobox", { name: /^Message/ }).fill("write notes.txt one\\ntwo\\nagent");
   await win.keyboard.press("Enter");
-  await until(() => win.evaluate(() => document.querySelector('.tab [aria-current="true"]')?.textContent.includes("notes.txt")), "the file it changed is in front");
+  await until(() => win.evaluate(() => document.querySelector('.tab [aria-selected="true"]')?.textContent.includes("notes.txt")), "the file it changed is in front");
   await shoot("follow");
 });

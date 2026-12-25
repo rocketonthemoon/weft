@@ -24,7 +24,6 @@ type layout struct {
 	Left      int  `json:"left"`
 	Right     int  `json:"right"`
 	Bottom    int  `json:"bottom"`
-	Editor    int  `json:"editor"`
 	LeftShut  bool `json:"leftShut"`
 	RightShut bool `json:"rightShut"`
 	// RightSet says that the person chose. Until then it depends on how wide the window is.
@@ -32,7 +31,7 @@ type layout struct {
 }
 
 func (l layout) sane() bool {
-	for _, n := range []int{l.Left, l.Right, l.Bottom, l.Editor} {
+	for _, n := range []int{l.Left, l.Right, l.Bottom} {
 		if n < 0 || n > 10000 {
 			return false
 		}

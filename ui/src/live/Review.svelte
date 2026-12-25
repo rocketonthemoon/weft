@@ -1,6 +1,5 @@
 <script lang="ts">
   import { fileIcon } from "./icons.ts";
-  import type { Snippet } from "svelte";
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
   import { getContext, tick } from "svelte";
   import type { Agents, Review } from "./agents.svelte.ts";
@@ -8,8 +7,8 @@
   import { tabRow } from "./tabs.ts";
   import DiffLines from "./DiffLines.svelte";
 
-  let { height, edge, agents, onclose, onerror, onnote }: {
-    height: number; edge: Snippet; agents: Agents; onclose: () => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { agents, onerror, onnote }: {
+    agents: Agents; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
 
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let list = $state.raw<Review[]>([]);
@@ -80,13 +79,11 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === "F7") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } }} />
 
-<section aria-label="Review changes" style:height="{height}px">
-  {@render edge()}
+<section aria-label="Review changes">
   <div class="tabs">
     <div class="files" use:tabRow={shown?.path}>
       {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
     </div>
-    <button class="icon" aria-label="Close the review" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   {#if shown}
     <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>
@@ -104,7 +101,7 @@
 </section>
 
 <style>
-  section { position: relative; display: flex; flex-direction: column; flex: none; background: var(--bg); border-top: 1px solid var(--line); }
+  section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
@@ -113,8 +110,6 @@
   small { font-size: 12px; color: #e2c08d; }
   small.added { color: #73c991; }
   small.deleted { color: #ff7b72; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
   .bar { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 8px 0 16px; }
   .path { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .bar button, .which button { min-height: 24px; padding: 0 8px; border-radius: 2px; }

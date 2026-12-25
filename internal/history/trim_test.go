@@ -157,7 +157,7 @@ func TestVersionsFollowTheName(t *testing.T) {
 	d.save("b", "3")
 	same(t, d.texts("b"), "3", "2", "2", "2", "1")
 	same(t, d.texts("y/twin"), "2", "2") // not the history of the other one
-	move("b", "x/a") // its old name again
+	move("b", "x/a")                     // its old name again
 	if got := d.texts("x/a"); got[0] != "3" {
 		t.Fatal(got)
 	}

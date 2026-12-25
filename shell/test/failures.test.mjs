@@ -32,7 +32,7 @@ const file = (name) => win.getByRole("treeitem", { name, exact: true });
 /** Opens a file, and waits until it is in front: what is typed before that goes into the file that was. */
 async function openFile(name) {
   await file(name).click();
-  await win.waitForFunction((n) => document.querySelector('.tab [aria-current="true"]')?.textContent.includes(n), name);
+  await win.waitForFunction((n) => document.querySelector('.tab [aria-selected="true"]')?.textContent.includes(n), name);
 }
 const button = (name) => win.getByRole("button", { name, exact: true });
 const says = (text) => win.getByText(text).first().waitFor();

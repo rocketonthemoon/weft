@@ -1,10 +1,8 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
   import { untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import type { Change, Git } from "./git.svelte.ts";
   import { fileIcon } from "./icons.ts";
-  import { tabRow } from "./tabs.ts";
   import History from "./History.svelte";
   import DiffLines from "./DiffLines.svelte";
   import { conflicts, kept } from "./conflicts.ts";
@@ -12,16 +10,14 @@
   import type { Editor } from "./editor.ts";
   import { settings } from "./settings.svelte.ts";
 
-  let { height, edge, code, git, gone, note, onwrote, onerror, onnote }: {
-    height: number; edge: Snippet; code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
+  let { code, git, gone, note, onwrote, onerror, onnote }: {
+    code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
 
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
   let looks: typeof import("./editor.ts").looks | undefined;
   const t = $derived(code.tab);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-  // Two files of the same name are told apart by their folder.
-  const where = (p: string) => (code.tabs.filter((x) => short(x.path) === short(p)).length > 1 ? p.split("/").at(-2) ?? "" : "");
 
   $effect(() => {
     let gone = false;
@@ -36,6 +32,7 @@
     return () => {
       gone = true;
       keep(shows);
+      code.left("file", shows);
       made?.dispose();
     };
   });
@@ -180,20 +177,7 @@
 
 </script>
 
-<section aria-label="Code" style:height="{height}px">
-  {@render edge()}
-  <div class="tabs">
-    <div class="files" use:tabRow={code.path}>
-      {#each code.tabs as f (f.path)}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="tab" class:on={f.path === code.path} title={f.path} onauxclick={(e) => e.button === 1 && code.close(f.path)}>
-          <button class="name" aria-current={f.path === code.path} class:gone={f.state === "gone"} onclick={() => (code.path = f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
-          <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => code.close(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
-        </div>
-      {/each}
-    </div>
-    <button class="icon" aria-label="Hide the code" title="Hide. Files stay open." onclick={() => (code.shown = false)}><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
-  </div>
+<section aria-label="Code">
   {#if t}
     <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
@@ -221,20 +205,7 @@
 </section>
 
 <style>
-  section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 90px; background: var(--bg); border-top: 1px solid var(--line); }
-  .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
-  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
-  .tab { display: flex; align-items: center; flex: none; padding: 0 6px 0 0; border-right: 1px solid var(--line); color: var(--ink-3); }
-  .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
-  .name { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 12px; }
-  .name i { font-size: 14px; color: #519aba; }
-  .name.gone { text-decoration: line-through; }
-  small { font-size: 12px; color: var(--ink-3); }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
-  .tab .icon { opacity: 0; }
-  .tab.on .icon, .tab:hover .icon, .tab .icon:focus-visible, .icon.dirty { opacity: 1; }
-  .icon.dirty:not(:hover) i::before { content: "\ea71"; }
+  section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
   .bar { display: flex; align-items: center; gap: 8px; flex: none; height: 28px; padding: 0 12px 0 16px; color: var(--ink-3); }
   .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar button { height: 24px; padding: 0 8px; border-radius: 2px; color: var(--ink); }
@@ -248,7 +219,7 @@
   .ask .go { background: var(--blue); border-color: var(--blue); color: #fff; }
   .ask .go:hover { background: var(--blue-hover); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
-  .picture { position: absolute; inset: 64px 0 0; display: grid; place-items: center; padding: 16px; }
+  .picture { position: absolute; inset: 28px 0 0; display: grid; place-items: center; padding: 16px; }
   .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(#3a3a3a 0 25%, #2c2c2c 0 50%) 0 0 / 12px 12px; }
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }
