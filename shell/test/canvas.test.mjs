@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { shut, withTerminal } from "./panes.mjs";
+import { shut, withTerminal, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const state = mkdtempSync(path.join(os.tmpdir(), "weft-canvas-"));
@@ -17,7 +17,7 @@ before(async () => {
   checks = spawn(process.execPath, [path.join(shellDir, "..", "test/fixtures/apps/checks/server.mjs")], { env: { ...process.env, PORT: "0" }, stdio: ["ignore", "pipe", "inherit"] });
   origin = await new Promise((ok) => checks.stdout.once("data", (d) => ok(String(d).match(/http\S+/)[0])));
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: state } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(8000);
   await win.waitForSelector("#address");
 });

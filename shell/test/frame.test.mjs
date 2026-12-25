@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { shut } from "./panes.mjs";
+import { shut, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-frame-"));
@@ -39,7 +39,7 @@ before(async () => {
   writeFileSync(path.join(project, "index.html"), "<!doctype html>\n<title>Harbor</title>\n<h1>Ferry</h1>\n");
   for (const n of ["one", "two", "three", "four", "five", "six", "seven", "eight"]) writeFileSync(path.join(project, `${n}-with-a-long-name.txt`), `${n}\nferry\n`);
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(6000);
   // It can't be made so small that the panes and the pages get in each other's way. Only a small screen makes it smaller.
   const [size, room] = await weft.evaluate(({ BrowserWindow, screen }) => {

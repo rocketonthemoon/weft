@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane } from "./panes.mjs";
+import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-comments-"));
@@ -48,7 +48,7 @@ const on = (n, selector) => until(async () => {
 
 async function open() {
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
-  win = await weft.firstWindow({ timeout: 15000 });
+  win = await windowOf(weft);
   win.setDefaultTimeout(6000);
   await withRightPane(win);
   win.on("pageerror", (e) => assert.fail(`weft broke: ${e.stack}`));

@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { ownAgent, realKey, settled, shut } from "./panes.mjs";
+import { ownAgent, realKey, settled, shut, windowOf } from "./panes.mjs";
 
 const { _electron } = createRequire(import.meta.url)("playwright-core");
 const shellDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -21,7 +21,7 @@ let win;
 
 const start = async (env = {}) => {
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: state, ...env } });
-  win = await weft.firstWindow();
+  win = await windowOf(weft);
   win.setDefaultTimeout(8000);
 };
 const until = async (is, what) => {
