@@ -261,7 +261,12 @@ async function start() {
   const { session } = win.webContents;
   await session.clearStorageData({ origin: core.origin, storages: ["serviceworkers", "cachestorage", "indexdb", "localstorage", "filesystem"] }); // not cookies: they are the apps'
   await session.clearCache();
-  await win.loadURL(core.url);
+  // Closing the window while it loads is not an error. weft ends then, as at any other time.
+  if (!win) return;
+  await win.loadURL(core.url).catch(async (e) => {
+    await new Promise((ok) => setTimeout(ok, 200)); // the load fails a moment before the window is closed
+    if (win && !quitting) throw e;
+  });
 }
 
 /** Tells weft's page what happens in the frames of the canvas. A frame is known by the name it was made with. */

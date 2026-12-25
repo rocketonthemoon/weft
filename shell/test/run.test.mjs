@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-run-"));
@@ -106,7 +106,9 @@ test("the commands can be changed while they run", async () => {
   await says("plain");
   await button("Change the commands").click();
   await command.fill("node server.js changed");
+  await settled(win); // the card lies over the page
   await win.locator(".card").getByRole("button", { name: "Run" }).click();
+  await win.locator(".card").waitFor({ state: "detached" });
   await says("changed");
   await view().getByText("node server.js changed").waitFor();
 });
@@ -149,9 +151,10 @@ test("the person hears of the agent only while weft is not in front, and only if
 });
 
 // Bun with --hot does this, for example: it says the error and waits for a change of the code.
-test("a program that goes on without its port says which port is taken, and starts when it is free", async () => {
+test("a program that goes on without its port says which port is taken, and starts when it is free", async (t) => {
   const { createServer } = await import("node:http");
   const other = createServer((q, r) => r.end("other"));
+  t.after(() => { other.closeAllConnections(); other.close(); }); // else a failure keeps this file from ending
   const port = await new Promise((ok) => other.listen(0, "127.0.0.1", () => ok(other.address().port)));
   const second = path.join(tmp, "stubborn");
   mkdirSync(second);

@@ -678,6 +678,8 @@ function editor(say) {
       if (!el.getAttribute("style")) el.removeAttribute("style");
       return same;
     },
+    /** weft shows no name any more. The page may not have felt that the pointer left it, so it says the next one in any case. */
+    forget() { over = 0; },
     under(x, y) {
       const el = outer(document.elementFromPoint(x, y));
       return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), box: box(el), place: place(el) } : null;

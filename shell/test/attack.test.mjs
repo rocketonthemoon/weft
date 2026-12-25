@@ -87,9 +87,12 @@ test("nor right after the person used the page", async () => {
     const got = []; trap.oninput = (e) => got.push(e.data); let on = 0; b.onclick = () => { trap.focus(); }; setInterval(() => { if (on) trap.focus(); }, 15);</script>`);
   await win.getByRole("button", { name: "Close the settings" }).click();
   await settled(win);
+  await frame.evaluate(() => { window.felt = []; for (const t of ["pointerdown", "click", "focus", "blur", "keydown"]) addEventListener(t, (e) => window.felt.push(`${t} ${e.target.id ?? "window"}`), true); });
   await click(frame, "#b");
   for (const k of "ab") await realKey(weft, win, k);
-  await until(() => frame.evaluate(() => got.join("") === "ab"), "the page has the keys that are for it");
+  await until(() => frame.evaluate(() => got.join("") === "ab"), "the page has the keys that are for it").catch(async (e) => {
+    assert.fail(`${e.message}: ${JSON.stringify([await frame.evaluate(() => [window.felt, got, document.activeElement?.id]), await win.evaluate(() => document.activeElement?.outerHTML.slice(0, 200)), await weft.evaluate(() => globalThis.keys)])}`);
+  });
   await win.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Settings" }).click(); // at the agents, as before
   const field = win.getByLabel("Search agents");
   await field.waitFor();
