@@ -232,7 +232,7 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   assert.ok((await height()) < 3000);
 });
 
-test("hundreds of results: all can be reached, and each one replaced", async () => {
+test("hundreds of results: all can be reached, and each one replaced", async (t) => {
   await button("Search").first().click();
   if (!await win.getByLabel("Replace with").count()) await button("Replace").click();
   await win.getByLabel("Search in files and pages").fill("red buoy");
@@ -256,6 +256,15 @@ test("hundreds of results: all can be reached, and each one replaced", async () 
   await button("Undo").click();
   await until(() => read("lots/part-0301.txt") === "buoy 301\na red buoy\n", "it is back");
   await button("Replace 400 in 400 files").click();
-  await until(() => [0, 200, 399].every((i) => read(`lots/part-${String(i).padStart(4, "0")}.txt`) === `buoy ${i}\na green buoy\n`), "all are replaced");
+  // How long this takes depends on the disk. It has to go on, and to reach all of them.
+  const began = Date.now();
+  const done = () => Array.from({ length: 400 }, (_, i) => read(`lots/part-${String(i).padStart(4, "0")}.txt`) === `buoy ${i}\na green buoy\n`).filter(Boolean).length;
+  for (let last = 0, n = 0, since = Date.now(); (n = done()) < 400; last = n) {
+    if (n > last) since = Date.now();
+    const says = Date.now() - since > 15_000 && (await win.locator("aside, .problem, .toast").allInnerTexts()).join(" | ").slice(0, 600);
+    assert.ok(!says, `it stopped at ${n} of 400: ${says}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  t.diagnostic(`400 files replaced in ${Date.now() - began} ms`);
   await win.getByText("Nothing found.").waitFor();
 });
