@@ -52,6 +52,16 @@ async function start() {
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
 }
 
+/** Moves a folder of weft's own. Windows refuses that while a file in it is open, such as one that weft writes at this moment. */
+const move = async (from, to) => {
+  for (let i = 1; ; i++) {
+    try { return renameSync(from, to); } catch (e) {
+      if (process.platform !== "win32" || i === 60 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  }
+};
+
 before(async () => {
   mkdirSync(full("web"), { recursive: true });
   writeFileSync(full("index.html"), page);
@@ -166,7 +176,7 @@ test("closing asks nothing, and the text is there the next time, still not saved
 test("only if the text can't be kept, closing asks", { skip: process.platform === "win32" && "a folder can't be made to refuse so simply there" }, async () => {
   const drafts = path.join(tmp, "state", "drafts");
   await until(() => existsSync(drafts), "drafts are kept");
-  renameSync(drafts, `${drafts}-away`);
+  await move(drafts, `${drafts}-away`);
   writeFileSync(drafts, "in the way");
   await button("Files").click();
   await openFile("notes.txt");
@@ -178,7 +188,7 @@ test("only if the text can't be kept, closing asks", { skip: process.platform ==
   }));
   assert.equal(asked, "Close without saving?");
   rmSync(drafts);
-  renameSync(`${drafts}-away`, drafts);
+  await move(`${drafts}-away`, drafts);
   await win.keyboard.press("Backspace");
   await until(async () => (await win.getByText(/weft can't keep what/).count()) === 0, "it is kept again");
 });
@@ -366,7 +376,7 @@ test("of each file the last versions stay, as many as the person wants", async (
 
 test("a shutdown is never held up, not even by text that can't be kept", async () => {
   const drafts = path.join(tmp, "state", "drafts");
-  renameSync(drafts, `${drafts}-away`);
+  await move(drafts, `${drafts}-away`);
   writeFileSync(drafts, "in the way");
   await type("?");
   await says(/weft can't keep what you did not save/);
