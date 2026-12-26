@@ -120,11 +120,11 @@ test("a setting takes effect at once, and stands in the file only while it diffe
 test("search finds settings in every part", async () => {
   const search = win.getByRole("searchbox", { name: "Search settings" });
   await search.fill("text size");
-  assert.equal(await win.getByRole("spinbutton", { name: "Text size" }).count(), 2);
+  assert.equal(await win.getByRole("spinbutton", { name: "Text size" }).count(), 3);
   await shoot("settings-search");
   await search.fill("exa");
-  await button("Web search").last().click();
-  await win.getByRole("heading", { name: "Web search for agents" }).waitFor();
+  await button("Web").last().click();
+  await win.getByRole("heading", { name: "Web for agents" }).waitFor();
   assert.equal(await search.inputValue(), "");
   await search.fill("nothing like this");
   await win.getByText("No setting has “nothing like this” in it.").waitFor();

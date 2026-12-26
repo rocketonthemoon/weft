@@ -1,20 +1,22 @@
 <script lang="ts">
   // Something the agent did or wants to do. Looking around is a line; what changes something is a card.
   import { getContext } from "svelte";
+  import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
   import { isQuiet } from "./steps.ts";
   import { isDesign } from "./draw.svelte.ts";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { tool, by, onanswer }: { tool: Tool; by: string; onanswer: (choice: string) => void } = $props();
+  let { tool, by, may, note, onanswer }: { tool: Tool; by: string; may?: string; note?: Snippet; onanswer: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
   const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
-  const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[tool.status] ?? "");
+  const status = $derived(tool.status);
+  const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
   const title = $derived(tool.words || tool.title);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -32,17 +34,17 @@
 </script>
 
 {#if quiet}
-  <div class="line" class:bad={tool.status === "failed"}>
+  <div class="line" class:bad={status === "failed"}>
     {#if !read}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}
     {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
     {:else}<span class="file" title={title}>{title}</span>{/if}
-    {#if tool.status === "failed"}<span class="verb">did not work</span>{/if}
+    {#if status === "failed"}<span class="verb">did not work</span>{:else if status === "stopped"}<span class="verb">stopped</span>{/if}
   </div>
 {:else if tool.choices?.length}
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
-    <span class="may">{{ execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
+    <span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono">{short(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
@@ -56,6 +58,7 @@
       {/each}
     </div>
     {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}
   <div class="cards">
@@ -74,7 +77,7 @@
         <button class="head" aria-expanded={!!open.out} disabled={!opens} title={title} onclick={() => (open.out = !open.out)}>
           {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
           {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>{/if}
-          {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={tool.status !== "completed"}>{says}</span>{/if}
+          {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(status)}>{says}</span>{/if}
           {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'} twist"></i>{/if}
         </button>
         {#if open.out && tool.output}<pre class="more">{tool.output}</pre>{/if}

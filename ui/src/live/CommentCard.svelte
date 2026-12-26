@@ -19,7 +19,14 @@
     editing = null;
   }
   const act = (what: Promise<unknown>) => { what.catch(onerror); };
-  const add = () => act(comments.add());
+  /** The keys go to the new pin, as soon as it is there. */
+  const add = () => act(comments.add().then(async (id) => {
+    for (let i = 0; id && i < 40; i++) {
+      const pin = document.querySelector<HTMLElement>(`.pin[aria-label^="Comment ${comments.number(id)}:"]`);
+      if (pin) return pin.focus({ preventScroll: true });
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  }));
   const start = (el: HTMLElement) => el.focus({ preventScroll: true });
 </script>
 

@@ -226,6 +226,15 @@ func (h *Hand) entry(tool string) *Entry {
 	return nil
 }
 
+// Stopped says that the person stopped a tool that runs. The agent only hears an error, and would call it a failure.
+func (h *Hand) Stopped(tool string) {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	if e := h.entry(tool); e != nil {
+		e.Tool.stopped = true
+	}
+}
+
 // ToolRule is what "always" remembers for a tool of weft. what narrows it, "" for every use.
 func ToolRule(tool, what string) string {
 	b, _ := json.Marshal(Rule{Kind: "weft:" + tool, Command: what})

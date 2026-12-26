@@ -6,11 +6,14 @@
   import Composer from "./Composer.svelte";
   import { lastOf, part, rows, together } from "./steps.ts";
   import Says from "./Says.svelte";
+  import { menuKeys } from "./menu.ts";
   import State from "./State.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
+  import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote, web, onweb, onsee }: {
+    web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
@@ -56,6 +59,7 @@
     const v = s.getBoundingClientRect();
     hidden = !!q && (q.top > v.bottom - 20 || q.bottom < v.top + 20);
   }
+  $effect(() => { if (web?.check) tick().then(() => scroller?.scrollTo(0, scroller.scrollHeight)); });
   /** Brings the question of a thread into view, and with it what it is about. */
   export async function show(thread: string) {
     if (thread !== agents.open) await agents.read(thread).catch(onerror);
@@ -134,9 +138,12 @@
     if (agents.thread?.agent === agent) composer?.send();
     focus();
   }
+  let pressed = $state(false); // Send, without an agent
+  $effect(() => { if (agents.agent) pressed = false; });
   function none() {
     if (!agents.list.length) return onsettings();
-    scroller?.querySelector<HTMLElement>(".choose")?.focus();
+    pressed = true; // the question stands right above the message
+    tick().then(() => document.querySelector<HTMLElement>(".which-agent .choose")?.focus());
   }
 
   function plusClicked() {
@@ -202,6 +209,12 @@
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
+{#snippet which()}
+  <div class="trouble which-agent"><strong>Which agent should work on this?</strong>
+    <div class="chips">{#each agents.list as a (a.id)}<button class="choose" onclick={() => choose(a.id)}>{a.name}</button>{/each}</div>
+    <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
+{/snippet}
+
 <aside class="agent" aria-label="Agent">
   {#if !agents.list.length && !agents.threads.length}
     <div class="none">
@@ -215,10 +228,10 @@
       <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
       <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-eye"></i></button>
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-      <button class="icon dotted" aria-label="Threads" title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-history"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
+      <button class="icon dotted" aria-label="Threads" title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
-      {#if menu}
-        <div class="menu">
+      {#if menu}{#key menu}
+        <div class="menu" role="group" aria-label={{ new: "Agents", list: "Threads", more: "More" }[menu]} use:menuKeys={() => (menu = "")}>
           {#if menu === "new"}
             {#each agents.list as a (a.id)}<button class="item" onclick={() => fresh(a.id)}><span>{a.name}</span>{#if a.id === agents.first}<small>Default</small>{/if}</button>{/each}
           {:else if menu === "list"}
@@ -238,7 +251,7 @@
             <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
           {/if}
         </div>
-      {/if}
+      {/key}{/if}
     </div>
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
@@ -256,6 +269,9 @@
         </div>
       {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
       {:else if t?.stopping}<p class="note busy">Stopping</p>
+      {:else if t?.status === "working" && web?.check}<ToolCard tool={{ id: "web", title: "", kind: "", status: "pending", weft: "web", words: `${web.busy === "search" ? "Search the web" : "Read"}: ${web.words}`, choices: [{ id: "stop", name: web.busy === "search" ? "Stop the search" : "Skip this page", kind: "reject" }, { id: "exa", name: "Use Exa", kind: "allow" }] }} by={web.by} may="This site wants to know that you are a person." onanswer={(c) => onweb(c as "stop" | "exa")}>
+          {#snippet note()}Answer it <button class="link" onclick={onsee}>in the page</button>. Then {web!.by} goes on by itself.{/snippet}</ToolCard>
+      {:else if t?.status === "working" && web?.taken}<p class="note busy">Waits for you<State is="loose" /></p>
       {:else if t?.status === "working"}<p class="note busy" class:sr={moves}>Working<State is="working" /></p>
       {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span>
           <div class="chips">{#if last}<button class="choose" onclick={() => { again = { id: last.id, text: last.text ?? "" }; sendAgain(last); }}>Send again</button>{/if}<button class="choose" onclick={onsettings}>Agent settings</button></div></div>
@@ -266,9 +282,7 @@
         </div>
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
-        <div class="trouble"><strong>Which agent should work on this?</strong>
-          <div class="chips">{#each agents.list as a (a.id)}<button class="choose" onclick={() => choose(a.id)}>{a.name}</button>{/each}</div>
-          <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
+        {#if !pressed}{@render which()}{/if}
       {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask about it." : pages.length ? "Say what you want changed. To show it, mark an area of a page." : "Say what you want changed or made."}</p>{/if}
     </div>
     <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={agents.open} /></div>
@@ -290,11 +304,12 @@
         {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</li>{/each}</ul>{/if}
         <div class="tools">
           <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
-          <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Take back everything it changed"} onclick={() => rejectAll().catch(onerror)}>Reject all</button>
+          <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} onclick={() => rejectAll().catch(onerror)}>Reject all</button>
           <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} onclick={() => act("keep", { path: "" })}>Keep all</button>
         </div>
       </div>
     {/if}
+    {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
     <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {design} {onmark} {onpage} {onclearmark} {onpowers} onnone={none} {onerror}
       onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
@@ -386,6 +401,7 @@
   .busy { display: flex; align-items: center; gap: 7px; }
   .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px -8px 6px -23px; padding: 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
   .trouble strong { color: var(--ink-hi); font-weight: 600; }
+  .above { flex: none; padding: 10px 12px; margin: 6px 8px 0; background: var(--raised); }
   .choose { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }

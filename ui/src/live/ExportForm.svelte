@@ -31,6 +31,8 @@
     if (what === "all" && as === "video") what = "page";
   });
 
+  $effect(() => { void [what, as, scale, whole, seconds, fps]; saved = null; }); // it was about something else
+
   async function send(e: SubmitEvent) {
     e.preventDefault();
     busy = true;
@@ -145,7 +147,7 @@
   .end .go:hover { background: var(--blue-hover); }
   .bar { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--over); }
   .bar i { display: block; height: 100%; min-width: 4%; background: var(--blue); transition: width 0.15s; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 2px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover { background: var(--hover-2); }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 </style>

@@ -37,7 +37,7 @@
   .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding-left: 12px; text-align: left; }
   .open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 2px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
   .icon:hover { background: var(--hover-2); }
   .edit { opacity: 0; }
   .row:hover .edit, .row:focus-within .edit { opacity: 1; }

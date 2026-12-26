@@ -62,7 +62,7 @@
   .hex { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink-hi); font: 12px var(--mono); user-select: text; }
   .hex::placeholder { color: var(--ink-3); }
   p { margin: 0 0 4px 72px; font-size: 12px; color: var(--madder); }
-  .none { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-right: -4px; border-radius: 2px; }
+  .none { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -4px; border-radius: 2px; }
   .none:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .own { display: flex; gap: 8px; margin: 2px -12px 0 0; }
   .of { padding-top: 2px; color: var(--ink-3); }

@@ -54,6 +54,8 @@ async function click(p, selector) {
   await win.waitForFunction(() => !document.querySelector(".world.gliding"));
   const page = await board(p);
   await page.waitForSelector(selector);
+  // The canvas can still be on its way, or make room for what came in. A click goes where the page stands.
+  await win.waitForFunction((name) => new Promise((ok) => { const r = () => JSON.stringify(document.getElementsByName(name)[0].getBoundingClientRect()); const a = r(); setTimeout(() => ok(a === r() && !document.querySelector(".world.gliding")), 250); }), await (await page.frameElement()).getAttribute("name"));
   const spot = await page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, selector);
   const [box, zoom] = await win.evaluate((name) => { const f = document.getElementsByName(name)[0]; const r = f.getBoundingClientRect(); return [{ x: r.x, y: r.y }, r.width / f.offsetWidth]; }, await (await page.frameElement()).getAttribute("name"));
   await win.mouse.click(box.x + spot[0] * zoom, box.y + spot[1] * zoom);
@@ -68,7 +70,7 @@ test("an app works on the canvas as in a browser", async () => {
 
   const popup = weft.waitForEvent("window");
   await click("/", "#popup");
-  const second = await popup;
+  const second = await popup.catch(async (e) => { throw new Error(`${e.message}\nThe page: ${await page.evaluate("document.activeElement.outerHTML.slice(0, 300)")}\nweft: ${(await win.locator("main").innerText()).slice(0, 1500)}`); });
   await second.waitForSelector("h1");
   assert.equal(await second.evaluate("typeof weftShell + typeof require"), "undefinedundefined");
   await second.close();

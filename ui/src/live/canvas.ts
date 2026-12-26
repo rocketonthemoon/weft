@@ -8,7 +8,12 @@ export const WIDTH = 1280;
 export const HEIGHT = 800;
 const GAP_X = 105;
 export const GAP_Y = 175; // the name of a page has room above it, also when all is shown small
-const COLUMNS = 2;
+/** The place of the nth page. The canvas grows to a square: 2 by 2, 3 by 3, and so on, so that all of it shows as large as it can. */
+function spot(n: number) {
+  const k = Math.floor(Math.sqrt(n));
+  const [column, row] = n - k * k < k ? [k, n - k * k] : [n - k * k - k, k];
+  return { x: column * (WIDTH + GAP_X), y: row * (HEIGHT + GAP_Y) };
+}
 
 /** How many pages come on the canvas by themselves. Each is a live copy of the app. */
 export const LIMIT = 12;
@@ -103,7 +108,7 @@ function place(c: Canvas, path: string, address: string): Artboard {
   const kept = c.spots[path];
   const taken = (x: number, y: number) => c.artboards.some((a) => a.x === x && a.y === y);
   const held = Object.entries(c.spots).filter(([p]) => p !== path && !c.artboards.some((a) => a.path === p)).map(([, spot]) => spot); // for pages that are still to come
-  const at = () => ({ x: (n % COLUMNS) * (WIDTH + GAP_X), y: Math.floor(n / COLUMNS) * (HEIGHT + GAP_Y) });
+  const at = () => spot(n);
   while (taken(at().x, at().y) || held.some(([x, y]) => x === at().x && y === at().y)) n++;
   const a: Artboard = { id: c.next++, path, address, title: "", ...(kept && !taken(...kept) ? { x: kept[0], y: kept[1] } : at()) };
   c.artboards.push(a);

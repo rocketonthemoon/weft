@@ -76,13 +76,13 @@ test("in a narrow window the page has the room", async () => {
   // What the person opens stays.
   await button("Bottom pane").click();
   const kept = win.waitForResponse((r) => r.url().endsWith("/live/layout") && r.request().method() === "POST" && r.request().postDataJSON().rightSet); // not that of the bottom pane
-  await button("Agent").click();
+  await button("Right pane").click();
   await win.locator(".weft > .right").waitFor();
   await kept;
   await win.reload();
   await win.locator("iframe").waitFor();
   await win.locator(".weft > .right").waitFor();
-  await button("Agent").click();
+  await button("Right pane").click();
 });
 
 test("the page fits again when the window changes, until the person moves it", async () => {

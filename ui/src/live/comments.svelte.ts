@@ -44,6 +44,7 @@ export class Comments {
     if (!f?.text.trim()) return;
     await this.#post("/save", { page: f.page, spot: f.spot, text: f.text });
     this.fresh = null;
+    return this.list.reduce((n, c) => Math.max(n, c.id), 0);
   }
   /** The new one is not made now. What was typed is there for the next one. */
   leave() {

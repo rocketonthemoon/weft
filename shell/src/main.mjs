@@ -15,6 +15,7 @@ import { maps, unravel } from "./made.mjs";
 import { trace } from "./pick.mjs";
 import { newer, page } from "./update.mjs";
 import { watch } from "./watch.mjs";
+import { web } from "./web.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -58,6 +59,7 @@ for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
 let core;
 let win;
 let agentHands;
+let webTabs;
 let appOrigin = "";
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
@@ -171,6 +173,8 @@ ipcMain.handle("end-pages", async (e) => {
   pages.fresh();
 });
 
+const forWeb = () => session.fromPartition("persist:web"); // apart from weft, the app on the canvas and its sign-ins
+
 /** Starts the first core. What keeps it from starting is often something that the person can put right. */
 async function firstCore() {
   for (;;) {
@@ -195,6 +199,7 @@ function smallest() {
 
 async function start() {
   await firstCore();
+  log.write("weft", `the core runs after ${Math.round(performance.now())} ms`);
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#131313", title: "weft",
     webPreferences: {
@@ -239,6 +244,7 @@ async function start() {
     if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
   });
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
+  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
@@ -252,7 +258,7 @@ async function start() {
   });
   // A page that is exported saves nothing by itself.
   win.webContents.session.on("will-download", (e, _, contents) => { if (isHidden(contents)) e.preventDefault(); });
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => { log.write("weft", `the window shows after ${Math.round(performance.now())} ms`); win.show(); });
   // Windows shuts down or the person logs off. There is no time for questions.
   win.on("query-session-end", hurry);
   win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
@@ -464,6 +470,24 @@ ipcMain.handle("open-page", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && appOrigin && originOf(address) === appOrigin) openWindow(address);
 });
 
+// The tabs with pages of the web that agents open.
+ipcMain.handle("web", async (e, what, id, m) => {
+  if (!fromWeft(e)) return null;
+  if (what === "end") return webTabs.end();
+  if (what === "forget") return webTabs.forget();
+  if (!webTabs.good(id)) return null;
+  if (what === "open") return webTabs.open(id, String(m));
+  if (what === "read") return webTabs.read(id, m === true);
+  if (what === "show") { const r = box(m); return webTabs.show(id, r && real(r)); }
+  if (what === "picture") return webTabs.picture(id);
+  if (what === "soon") return webTabs.soon(m);
+  if (what === "rest") return webTabs.rest(id);
+  if (what === "sound") return webTabs.sound(id, m === true);
+  if (what === "close") return webTabs.close(id);
+  if (["back", "forward", "again", "go"].includes(what)) return webTabs.go(id, what, String(m ?? ""));
+  return null;
+});
+
 // The person was in the browser, to sign in: weft comes back to the front.
 ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
 // Opens a page of the web in the person's browser.
@@ -504,11 +528,15 @@ ipcMain.handle("still", async (e, on) => {
   })()`);
 });
 
+/** Where a place of weft's page is in the window, when its text is larger or smaller than usual. */
+const real = (r) => { const z = win.webContents.getZoomFactor(); const [x, y] = [Math.round(r.x * z), Math.round(r.y * z)]; return { x, y, width: Math.round((r.x + r.width) * z) - x, height: Math.round((r.y + r.height) * z) - y }; };
+ipcMain.handle("text-size", (e, percent) => { if (fromWeft(e) && Number.isFinite(percent)) win.webContents.setZoomFactor(Math.min(200, Math.max(80, percent)) / 100); });
+
 // A picture of a part of the window.
 ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);
   if (!fromWeft(e) || !r) return null;
-  let image = await win.webContents.capturePage(r);
+  let image = await win.webContents.capturePage(real(r));
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });
@@ -654,15 +682,23 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
-    { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
+    { label: "Ask About an Area", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
+    { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
     // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.
     ...[["Zoom to 100%", "zoom"], ["This Page", "page", "Shift+2"], ["All Pages", "pages", "Shift+1"]].map(([label, what, keys]) => ({ label, click: () => choose(what), ...(keys && process.platform !== "darwin" ? { accelerator: keys, registerAccelerator: false } : {}) })), { type: "separator" },
+    { label: "Next Part of the Window", accelerator: "F6", click: () => { win?.webContents.focus(); choose("part-next"); } },
+    { label: "Part Before It", accelerator: "Shift+F6", click: () => { win?.webContents.focus(); choose("part-before"); } }, { type: "separator" },
+    { label: "Larger Text", accelerator: "CommandOrControl+=", click: () => choose("larger") },
+    { label: "Larger Text", accelerator: "CommandOrControl+Plus", visible: false, acceleratorWorksWhenHidden: true, click: () => choose("larger") },
+    { label: "Smaller Text", accelerator: "CommandOrControl+-", click: () => choose("smaller") },
+    { label: "Usual Text Size", accelerator: "CommandOrControl+0", click: () => choose("usual") }, { type: "separator" },
     { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
     { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
-    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },
+    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") },
+    { label: "Write to the Agent", accelerator: "CommandOrControl+Shift+J", click: () => { win?.webContents.focus(); choose("write"); } }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
   { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
@@ -674,6 +710,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { win?.show(); win?.focus(); });
   app.whenReady().then(() => {
+    log.write("weft", `ready after ${Math.round(performance.now())} ms`);
     // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.
     for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => { hurry(); app.quit(); });
     powerMonitor.on("shutdown", (e) => { // not on Windows

@@ -1,12 +1,13 @@
 // What can be set, and settings.json: the person's own file, with comments and all. It holds only what differs from weft's own way.
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree, printParseErrorCode, type ParseError } from "jsonc-parser";
 
-export const sections = [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as const;
+export const sections = [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as const;
 type Kind = { kind: "switch"; is: boolean } | { kind: "number"; is: number; min: number; max: number; unit: string } | { kind: "words"; is: string; hint: string } | { kind: "choice"; is: string; of: readonly (readonly [string, string])[] } | { kind: "colour"; is: string; of: readonly (readonly [string, string])[]; least: number };
 export type Setting = Kind & { id: string; section: (typeof sections)[number][0]; name: string; about: string };
 
 const all = [
   { id: "look.accentColor", section: "look", name: "Accent colour", about: "For buttons, what is chosen, and where the keys are.", kind: "colour", is: "#f1f0ed", least: 0, of: [["#f1f0ed", "Linen"], ["#0078d4", "Blue"], ["#7c5cd6", "Violet"], ["#b8428c", "Pink"], ["#c2470c", "Orange"], ["#1f7a45", "Green"], ["#5f6b7a", "Grey"]] },
+  { id: "look.textSize", section: "look", name: "Text size in all of weft", about: "Of everything in weft, with your pages. Ctrl or ⌘ with + and - does the same.", kind: "number", is: 100, min: 80, max: 200, unit: "%" },
   { id: "canvas.background", section: "canvas", name: "Background", about: "What is around your pages and designs.", kind: "colour", is: "#383838", least: 10, of: [["#383838", "Grey"], ["#1f1f1f", "Dark"], ["#0d0d0d", "Black"], ["#1a2230", "Night blue"]] },
   { id: "canvas.wheel", section: "canvas", name: "The mouse wheel", about: "With Ctrl or ⌘ it always zooms.", kind: "choice", is: "move", of: [["move", "Moves the canvas"], ["zoom", "Zooms"]] },
   { id: "editor.fontSize", section: "editor", name: "Text size", about: "", kind: "number", is: 13, min: 8, max: 32, unit: "px" },
@@ -19,6 +20,7 @@ const all = [
   { id: "terminal.fontFamily", section: "terminal", name: "Font", about: "One that is installed on this computer. Empty is weft's own choice.", kind: "words", is: "", hint: "JetBrains Mono" },
   { id: "terminal.cursorBlink", section: "terminal", name: "Blinking cursor", about: "", kind: "switch", is: false },
   { id: "terminal.scrollback", section: "terminal", name: "Lines to keep", about: "How far you can scroll back.", kind: "number", is: 5000, min: 200, max: 50000, unit: "lines" },
+  { id: "web.searchWith", section: "web", name: "Search with", about: "The browser searches with DuckDuckGo in a tab, where you can watch. Some sites then ask if you are a person, and the agent waits for your answer.", kind: "choice", is: "exa", of: [["exa", "Exa"], ["browser", "The browser in weft"]] },
   { id: "files.autoSave", section: "files", name: "Save by itself", about: "Until a file is saved, its text is kept in weft, also when you close it or the computer stops. Your app gets it only once it is saved.", kind: "choice", is: "off", of: [["off", "Never"], ["afterDelay", "A moment after you stop typing"], ["onFocusChange", "When you leave the file"], ["onWindowChange", "When you leave weft"]] },
   { id: "files.autoSaveDelay", section: "files", name: "Wait before saving", about: "", kind: "number", is: 1000, min: 100, max: 60000, unit: "ms" },
   { id: "files.confirmDelete", section: "files", name: "Before deleting", about: "Ask before a file or folder is deleted in Files. It can be brought back either way.", kind: "switch", is: true },

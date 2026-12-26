@@ -132,7 +132,7 @@
       {:else}<span>Nothing marked</span><button class="text" aria-label="{f.path} is solved" onclick={() => act(git.stage([f]))}>Solved</button>{/if}</div>{/if}
 {/snippet}
 
-<h2>Source control</h2>
+<h2>Source Control</h2>
 {#if !s}<p>Reading the history…</p>
 {:else if s.has === "nogit"}<p>git is not installed, or weft can't find it. Install it to keep a history of your project.</p>
 {:else if s.has === "untrusted"}

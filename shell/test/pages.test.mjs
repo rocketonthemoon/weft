@@ -172,7 +172,8 @@ test("a start that fails: without an agent the question waits, then it is asked 
   await addAgent("Skipper");
   await shoot("waits");
   assert.equal(await bar("Add an agent.").count(), 0);
-  assert.match(await win.getByLabel("Message Skipper").inputValue(), /the harbor has no water/);
+  assert.equal(await win.getByLabel("Message Skipper").inputValue(), "Find out why Server does not start, and fix it");
+  assert.match(await win.locator(".chip", { hasText: "Details for the agent" }).getAttribute("title"), /the harbor has no water/);
   await win.getByLabel("Message Skipper").focus();
   await win.keyboard.press("Enter");
   const asked = win.locator(".request", { hasText: "does not start, and fix it" });
@@ -200,12 +201,12 @@ test("with two agents the question waits until one is chosen, and goes there", a
   writeFileSync(broken, "");
   await restart();
   await button("Let the agent fix it").first().click();
-  await bar("Choose an agent. What you wrote waits for it.").waitFor();
+  await bar("Choose an agent. The question about the error waits for it.").waitFor();
   const box = win.locator(".composer textarea");
   await box.focus();
   await win.keyboard.press("Enter"); // goes to the choice
   assert.equal(await win.evaluate(() => document.activeElement.textContent), "Skipper");
-  await win.locator(".thread").getByRole("button", { name: "Bosun" }).click();
+  await win.locator(".which-agent").getByRole("button", { name: "Bosun" }).click();
   await win.locator(".request", { hasText: "does not start, and fix it" }).waitFor();
   assert.equal(await box.inputValue(), "");
   await bar("Bosun is done.").waitFor();

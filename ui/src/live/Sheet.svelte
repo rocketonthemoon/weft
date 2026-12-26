@@ -24,6 +24,6 @@
   dialog.away, dialog.away::backdrop { visibility: hidden; }
   .top { display: flex; align-items: center; margin-bottom: 8px; }
   h2 { flex: 1; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--ink-hi); }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 2px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover { background: var(--hover-2); }
 </style>

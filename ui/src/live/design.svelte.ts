@@ -17,7 +17,7 @@ export interface Shown { want: Want; was: string; why: string; others: number; s
 export interface Step { id: number; property: string; on: string; element: string; file: string; line: number }
 
 /** What happened to the last change. */
-export type Saving = { state: "saving" } | { state: "saved"; file: string; line: number; note?: string };
+export type Saving = { state: "saving" } | { state: "saved"; file: string; line: number; pages?: number; was?: string; note?: string };
 
 export const properties = ["width", "height", "border-radius", "gap", "padding-inline", "padding-block", "font-size", "font-weight", "color", "text-align", "background-color", "border-width", "border-color", "border-style"];
 export const names: Record<string, string> = { words: "words", "border-radius": "corners", width: "width", height: "height", gap: "gap", "padding-inline": "padding left and right", "padding-block": "padding top and bottom", "font-size": "text size", "font-weight": "weight", color: "text colour", "text-align": "alignment", "background-color": "fill", "border-width": "outline", "border-color": "outline colour" };
@@ -311,11 +311,13 @@ export class Design {
     if (this.scope === "one" && this.same.length > 1) return asks("One line of code makes all of them. An exception for this one needs the agent.");
     if (at.from.sure !== "exact") return asks(at.from.sure === "likely" ? "weft is not sure enough where this is in the code." : "weft can't tell where this is in the code.");
     this.saving = { state: "saving" };
+    let pages = 0; // others that change with it
     let others = rule?.others ?? before?.others ?? 0;
     if (rule && !rule.inline && !wide) {
       const kind = await this.#ask<{ tag: string; className: string }>("kind", this.id);
       for (const f of this.#others()) if (f !== this.frame) others += ((await shell?.ask(f, "count", rule.selector, kind?.tag, kind?.className)) as number | null) ?? 0;
     }
+    if (rule && !rule.inline) for (const f of this.#others()) if (f !== this.frame && (await shell?.ask(f, "styles", rule.selector))) pages++;
     const texts = this.#had();
     if (words && !texts.length) texts.push({ place: at.place, text: was });
     const t = await shell?.trace(this.frame, [at.place], texts);
@@ -332,7 +334,7 @@ export class Design {
     if (r.no) return asks(r.no, r.others);
     this.waiting = this.waiting.filter((w) => w.want.property !== property);
     if (this.touched.length) this.#outline();
-    this.saving = { state: "saved", file: r.file, line: r.line };
+    this.saving = { state: "saved", file: r.file, line: r.line, pages, was: rule && /[a-z-]+\(|[\d.](%|v[wh]|cq\w+)\b/i.test(rule.declared) && !/^(rgb|hsl|var|url|oklch|oklab|lab|lch|color)/i.test(rule.declared.trim()) ? rule.declared : undefined };
     if (words) {
       this.#expect = { property, was };
       await this.#ask("said", meant);
@@ -414,14 +416,14 @@ export class Design {
     const shown = this.waiting.at(-1);
     if (shown) {
       await this.#back([shown.want.property]);
-      return `Taken back: ${names[shown.want.property]} of ${this.layer?.from.name || this.layer?.label}.`;
+      return `Undone: ${names[shown.want.property]} of ${this.layer?.from.name || this.layer?.label}.`;
     }
     const s = this.done.at(-1);
     if (!s) return "";
     this.done = this.done.slice(0, -1);
     this.undone = [...this.undone, { ...s, id: await this.#take(s) }];
     await this.#fresh([s]);
-    return `Taken back: ${names[s.property]} of ${s.on}.`;
+    return `Undone: ${names[s.property]} of ${s.on}.`;
   });
   redo = () => this.#then(async () => {
     const s = this.undone.at(-1);

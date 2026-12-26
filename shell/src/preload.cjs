@@ -44,6 +44,8 @@ if (window === window.top) {
       openPage: (address) => ipcRenderer.invoke("open-page", address),
       front: () => ipcRenderer.invoke("front"),
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
+      textSize: (percent) => ipcRenderer.invoke("text-size", percent),
+      web: (what, id, m) => ipcRenderer.invoke("web", what, id, m),
       still: (on) => ipcRenderer.invoke("still", on),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
       export: (job) => ipcRenderer.invoke("export", job),
@@ -614,6 +616,8 @@ function editor(say) {
     count(selector, tag, className) {
       return [...document.querySelectorAll(selector)].filter((x) => x.localName !== tag || x.className !== className).length;
     },
+    // Whether a rule styles anything on this page.
+    styles: (selector) => !!document.querySelector(selector),
     kind(n) {
       const el = element(n);
       return { tag: el.localName, className: String(el.className), label: label(el), text: own(el).slice(0, 60), place: place(el) };

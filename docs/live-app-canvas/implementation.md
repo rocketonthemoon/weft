@@ -423,6 +423,10 @@ weft's own way. A wrong value is left out and shown with its line; a file that c
 file, nothing is overwritten. What agents may do, keys and what belongs to one project are not in the file, because an agent that can write
 files could change them there. The list of settings is `ui/src/live/settings.ts`. The list of keyboard shortcuts is `ui/src/live/shortcuts.ts`.
 
+**State of the keyboard and of large text** (done): F6 goes through the parts of the window, and a page has one stop. Menus, the canvas and
+comments work without a mouse, and what lies behind a file or the settings can't be reached. The menu View makes the text of all of weft
+larger or smaller (80 to 200 %, `look.textSize`); places on pages and pictures stay right at each size. Both are in `keys.test.mjs`.
+
 **State of Run, Settings, crashes and notifications** (done): Run shows each command, where it comes from, its address and why it stopped, and
 changes the commands. A crash of the app is said on the canvas, with "Start again" and "Let the agent fix it". If weft's core or its page breaks, weft offers to
 start again. Notifications of the system come only while weft is not in front: when an agent asks, is done or stops, and when the app stops with an
@@ -533,13 +537,26 @@ What was tried first, and what came of it:
 ## Agents search the web
 
 - **`web`** searches, or reads up to five pages. Many agents can do that by themselves; this is for all others, too.
-- Searches go to a search service (Exa), which allows them without a key up to a limit that it does not publish. The person can add
-  their own key; it is kept in the key store of the computer and never shown again. Asking a search engine's own page was tried
-  first: it wants proof that a person is there, and weft does not get around that.
+- **Pages open in weft's own browser**, in a tab beside the canvas that never comes to the front by itself. The person can
+  watch, take the page over with a click, and let the agent go on. The page has a store of its own, apart from the person's
+  browser, from weft and from the app. It gets no permissions, opens no windows, stores no files, and nothing in it reaches
+  this computer or its network, also not after a redirect. "Forget what sites have stored" is in Settings.
+- **The person chooses what searches:** a search service (Exa), as from the start, or the browser with DuckDuckGo. Exa works
+  without a key up to a limit that it does not publish. The person can add their own key; it is kept in the key store of the
+  computer and never shown again.
+- **Some sites want to know that a person is there.** weft never answers that and does not get around it. The agent waits, and
+  the person answers in the page, stops, or uses Exa for this one.
+- **What the agent gets** is the part with the text, without menus, as Markdown: code as code, each address once. Going on in a
+  long page (`from`) does not load it again for ten minutes. A PDF or another file is not a page: with Exa chosen Exa reads it,
+  otherwise the agent hears that it is a file.
+- **A page is read once its words stand still**, also while pictures still load. When no agent reads a page and nobody looks at
+  it, the browser treats it as hidden and its films stand still, so it costs next to nothing. It goes on when it is seen.
+- Only DuckDuckGo's normal page is offered: the terms of other engines that were looked at forbid programs.
+- The browser reads pages. A file, such as a PDF, is read by Exa, and only if the person searches with it.
 - **An address can carry something out of the project.** So only addresses that a search gave to this thread are read without a
   question. "Always allow" is for one site. Addresses of this computer and its network are refused.
 - What comes back is marked as content, not as an instruction.
-- Without a key the service only answers a direct IPv4 connection. In other networks weft says that it needs a key.
+- Without a key Exa only answers a direct IPv4 connection. In other networks weft says that it needs a key.
 
 ## What agents may do without a question
 
