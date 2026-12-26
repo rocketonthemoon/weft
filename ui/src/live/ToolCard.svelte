@@ -15,8 +15,7 @@
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
   const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
-  // What the person stopped is no fault.
-  const status = $derived(tool.status === "failed" && tool.words && /\bThe person (stopped this|closed the tab)|They stopped the search/.test(tool.output ?? "") ? "stopped" : tool.status);
+  const status = $derived(tool.status);
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
   const title = $derived(tool.words || tool.title);

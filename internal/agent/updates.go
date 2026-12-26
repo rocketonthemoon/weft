@@ -160,7 +160,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.weft, x.Words = "", ""
 	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
-		x.Status = string(v)
+		if x.Status = string(v); x.Status == "failed" && x.stopped {
+			x.Status = "stopped"
+		}
 	}
 	if v, ok := u.Locations.Value(); ok {
 		x.Files = nil

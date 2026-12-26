@@ -59,6 +59,7 @@ export class Webs {
       return { found: r.found, text: r.text };
     }
     const pages = [];
+    this.#shell!.web("soon", m.thread, m.in.pages?.slice(1)).catch(() => {}); // the way to the next ones, while the first is read
     for (const address of m.in.pages ?? []) {
       const r = await this.#visit(m, address, "", left);
       if (r === "exa") pages.push({ address, exa: true });
@@ -116,6 +117,7 @@ export class Webs {
       const t = this.of(id);
       if (t) Object.assign(t, { busy: "", check: false, words: "" });
       if (t?.taken) this.goOn(id);
+      if (t) this.#shell!.web("rest", id).catch(() => {}); // nobody needs it now, unless the person looks at it
     }
   }
 

@@ -480,6 +480,8 @@ ipcMain.handle("web", async (e, what, id, m) => {
   if (what === "read") return webTabs.read(id, m === true);
   if (what === "show") { const r = box(m); return webTabs.show(id, r && real(r)); }
   if (what === "picture") return webTabs.picture(id);
+  if (what === "soon") return webTabs.soon(m);
+  if (what === "rest") return webTabs.rest(id);
   if (what === "sound") return webTabs.sound(id, m === true);
   if (what === "close") return webTabs.close(id);
   if (["back", "forward", "again", "go"].includes(what)) return webTabs.go(id, what, String(m ?? ""));

@@ -58,7 +58,15 @@
     if (what === "go") tab.own = true;
     shell.web(what, tab.id, address).then((r) => { const no = (r as { no?: string } | null)?.no; if (no) wrong = no; else writing = null; }, onerror);
   };
-  const all = (e: FocusEvent) => { writing = tab.address; const f = e.currentTarget as HTMLInputElement; requestAnimationFrame(() => f.select()); };
+  // What is typed stays when the window goes away and comes back.
+  const all = (e: FocusEvent) => {
+    if (writing !== null) return;
+    const f = e.currentTarget as HTMLInputElement;
+    // At once, and not with the next picture: what is typed or pasted right away must take the place of all of it.
+    f.value = writing = tab.address;
+    f.select();
+    requestAnimationFrame(() => { if (f.value === tab.address) f.select(); }); // the click that came here takes the choice away again
+  };
 </script>
 
 <section class="web" aria-label="Page of the web">
@@ -67,7 +75,7 @@
     <button class="icon" aria-label="Forward" title="Forward" disabled={!tab.forward} onclick={() => use("forward")}><i aria-hidden="true" class="codicon codicon-arrow-right"></i></button>
     <button class="icon" aria-label="Load again" title="Load again" onclick={() => use("again")}><i aria-hidden="true" class="codicon codicon-refresh" class:turns={tab.loading}></i></button>
     <form onsubmit={(e) => { e.preventDefault(); use("go", writing ?? ""); }}>
-      <input aria-label="Address on the web" spellcheck="false" autocomplete="off" value={writing ?? ""} oninput={(e) => { writing = e.currentTarget.value; wrong = ""; }} onfocus={all} onblur={() => (writing = null)} onkeydown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} />
+      <input aria-label="Address on the web" spellcheck="false" autocomplete="off" value={writing ?? ""} oninput={(e) => { writing = e.currentTarget.value; wrong = ""; }} onfocus={all} onblur={(e) => { if (document.activeElement !== e.currentTarget) writing = null; }} onkeydown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} />
       {#if writing === null}<span class="where" aria-hidden="true" title={tab.address}>{#if at?.protocol === "http:"}<em>Not secure</em>{/if}<b>{at?.host ?? ""}</b>{rest}</span>{/if}
     </form>
     <button class="icon" aria-label="Open in your browser" title={at?.protocol === "https:" ? "Open in your browser" : "Only a page with https opens in your browser"} disabled={at?.protocol !== "https:"} onclick={() => shell.openWeb(tab.address).catch(onerror)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>

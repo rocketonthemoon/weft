@@ -86,6 +86,7 @@ type Tool struct {
 	Words    string   `json:"words,omitempty"`   // what a tool of weft does, in weft's words
 	Weft     string   `json:"weft,omitempty"`    // the name of that tool
 	weft     string   // which one it is
+	stopped  bool     // the person stopped it, so it is no fault when it fails
 }
 
 // Place is a file, inside the project with /, or as the agent named it.

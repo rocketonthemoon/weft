@@ -62,7 +62,7 @@ export interface WeftShell {
   openWeb(address: string): Promise<void>;
   textSize(percent: number): Promise<void>;
   /** The tabs with pages of the web, one for each thread of an agent. */
-  web(what: "open" | "read" | "show" | "picture" | "sound" | "close" | "back" | "forward" | "again" | "go" | "end" | "forget", id?: string, m?: unknown): Promise<unknown>;
+  web(what: "open" | "soon" | "rest" | "read" | "show" | "picture" | "sound" | "close" | "back" | "forward" | "again" | "go" | "end" | "forget", id?: string, m?: unknown): Promise<unknown>;
   /** A picture of an artboard, drawn where nobody sees it. */
   draw(html: string, name: string): Promise<string | null>;
   still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that

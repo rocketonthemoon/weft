@@ -63,10 +63,11 @@ export function read(search) {
     }
   }
   // The part with the text. Without one that is marked, or if that holds little of it, all of the page.
-  const parts = [...document.querySelectorAll("article, main, [role=main]")].sort((a, b) => b.innerText.length - a.innerText.length);
-  let root = parts[0] && parts[0].innerText.length > all.length * 0.3 ? parts[0] : document.body;
+  const says = new Map([...document.querySelectorAll("article, main, [role=main]")].map((e) => [e, e.innerText.length]));
+  const parts = [...says.keys()].sort((a, b) => says.get(b) - says.get(a));
+  let root = parts[0] && says.get(parts[0]) > all.length * 0.3 ? parts[0] : document.body;
   // One inside it that holds most of its text, such as what a project says about itself below the list of its files.
-  if (root !== document.body) for (const p of parts) if (p !== root && root.contains(p) && p.innerText.length > root.innerText.length * 0.6) root = p;
+  if (root !== document.body) for (const p of parts) if (p !== root && root.contains(p) && says.get(p) > says.get(root) * 0.6) root = p;
   let menus = false; // lists of links to other pages: only if there is nothing else
   const linked = new Set();
   let lines = [""];
@@ -165,11 +166,16 @@ export function web({ win, session, View, tell, call, leave }) {
   function make(id) {
     const view = new View({ webPreferences: { session, preload: undefined, nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, disableDialogs: true, navigateOnDragDrop: false, backgroundThrottling: false, focusOnNavigation: false } });
     const wc = view.webContents;
-    const t = { id, view, wc, file: false, pressed: 0, shown: false, came: false, no: "", now: () => {} };
+    const t = { id, view, wc, file: false, busy: true, inside: true, resting: undefined, pressed: 0, shown: false, came: false, no: "", now: () => {} };
     tabs.set(id, t);
     view.setBackgroundColor("#ffffff");
     // Not before there is something: a page that is not here yet is a white area.
-    t.place = () => view.setVisible(t.shown && t.came && !t.no);
+    t.place = () => {
+      view.setVisible(t.shown && t.came && !t.no);
+      clearTimeout(t.resting);
+      if (t.shown || t.busy) wake(t);
+      else t.resting = setTimeout(() => rest(t), 1000); // not at once: weft's list of commands lies over it only for a moment
+    };
     view.setBounds({ x: 0, y: 0, width: 1100, height: 760 }); // until it is shown; a page looks at how wide it is
     view.setVisible(false);
     win.contentView.addChildView(view);
@@ -210,11 +216,27 @@ export function web({ win, session, View, tell, call, leave }) {
     return t;
   }
 
+  // What nobody sees and no agent reads costs nothing: outside of the window a page draws nothing, and its films stand still.
+  const media = (t, what) => { if (!t.wc.isDestroyed() && t.came) t.wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: what }]).catch(() => {}); };
+  function rest(t) {
+    if (!t.inside || win.isDestroyed() || t.wc.isDestroyed()) return;
+    t.inside = false;
+    win.contentView.removeChildView(t.view);
+    if (t.wc.isAudioMuted()) media(t, `globalThis.still = [...document.querySelectorAll("video, audio")].filter((m) => !m.paused); still.forEach((m) => m.pause())`);
+  }
+  function wake(t) {
+    if (t.inside || win.isDestroyed()) return;
+    t.inside = true;
+    win.contentView.addChildView(t.view);
+    media(t, `globalThis.still?.forEach((m) => m.play().catch(() => {})); globalThis.still = null`);
+  }
+
   function close(id) {
     const t = tabs.get(id);
     if (!t) return;
     show(id, null);
     tabs.delete(id);
+    clearTimeout(t.resting);
     if (!win.isDestroyed()) win.contentView.removeChildView(t.view);
     if (!t.wc.isDestroyed()) t.wc.close();
   }
@@ -232,13 +254,28 @@ export function web({ win, session, View, tell, call, leave }) {
     }
   }
 
-  const look = (t, search) => (t.wc.isDestroyed() ? null : within(4000, t.wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${read})(${!!search})` }]).catch(() => null)));
+  /** Asks the page something, in a world of weft's own. Electron answers that only once everything has loaded, pictures as well; the other way does it before. */
+  const ask = (t, code) => (t.wc.isDestroyed() ? null : within(4000, (t.wc.isLoadingMainFrame() ? early(t.wc, code) : t.wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code }])).catch(() => null)));
+  async function early(wc, code) {
+    const mine = !wc.debugger.isAttached();
+    if (mine) wc.debugger.attach("1.3");
+    try {
+      const { frameTree } = await wc.debugger.sendCommand("Page.getFrameTree");
+      const { executionContextId: contextId } = await wc.debugger.sendCommand("Page.createIsolatedWorld", { frameId: frameTree.frame.id });
+      return (await wc.debugger.sendCommand("Runtime.evaluate", { expression: code, contextId, returnByValue: true })).result.value ?? null;
+    } finally {
+      if (mine && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+    }
+  }
+  const look = (t, search) => ask(t, `(${read})(${!!search})`);
 
   /** Goes to an address and says if that did not work. A page that never ends to load is not waited for. */
   async function open(id, address) {
     if (!isPublic(address)) return { no: "That is not on the public web." };
     const t = tabs.get(id) ?? make(id);
     t.file = false;
+    t.busy = true;
+    t.place();
     const { wc } = t;
     let came = false; // the browser's own page about a failure says that it is ready, too
     let ready;
@@ -260,22 +297,28 @@ export function web({ win, session, View, tell, call, leave }) {
 
   /** What the page says, once it does not grow any more. null: the tab is closed. */
   async function readPage(id, search) {
-    let [before, since] = [-1, 0]; // how much it said, and since when it says that
+    // How much it says, since when, and whether it said something else before.
+    let [size, since, grew] = [-1, 0, false];
     let r = null;
-    for (const start = Date.now(); Date.now() - start < 8000; await sleep(250)) {
+    for (const start = Date.now(); Date.now() - start < 8000; await sleep(60)) {
       const t = tabs.get(id);
       if (!t) return null;
-      if (t.wc.isLoadingMainFrame()) { // it can only be read when it is there; some pages never are
-        if (Date.now() - start < 4000) continue;
-        t.wc.stop();
+      const now = await ask(t, "document.readyState === 'loading' ? -1 : document.body?.innerText.length ?? 0");
+      if (now === null || now < 0) continue;
+      if (now !== size) [grew, size, since] = [size >= 0, now, Date.now()];
+      // A question for a person, a file and the results of a search are known at once. All else is read when it does not change any more.
+      if (search || size < 1500) {
+        r = (await look(t, search)) ?? r;
+        if (r?.check || (search && r?.found.length)) return r;
+        if (r?.file) { t.no = "That is a file. weft shows only pages of the web."; t.now(); }
+        if (r?.file || (r?.plain && r.length)) return r;
       }
-      r = (await look(t, search)) ?? r;
-      if (r?.check || (search && r?.found.length)) return r;
-      if (r?.file) { t.no = "That is a file. weft shows only pages of the web."; t.now(); }
-      if (r?.file || (r?.plain && r.length)) return r;
-      if (r?.length !== before) [before, since] = [r?.length ?? -1, Date.now()];
-      else if (r && (r.length > 200 || (r.length && Date.now() - since > 1900))) return r; // a page that says little may still be loading
+      // While pictures and the like still load, more words can come. A page that says little may only have begun.
+      const quiet = size < 200 ? 1900 : t.wc.isLoadingMainFrame() ? 1000 : grew ? 250 : 120;
+      if (size > 0 && Date.now() - since >= quiet) return (await look(t, search)) ?? r;
     }
+    const t = tabs.get(id);
+    r = (t && (await look(t, search))) ?? r;
     return r ?? { no: "The page does not answer." };
   }
 
@@ -298,11 +341,17 @@ export function web({ win, session, View, tell, call, leave }) {
       }
       return {};
     },
+    /** An agent is done with the page. */
+    rest(id) { const t = tabs.get(id); if (t) { t.busy = false; t.place(); } },
+    /** Finds the way to pages that are opened soon. */
+    async soon(list) {
+      for (const a of Array.isArray(list) ? list.slice(0, 5) : []) if (typeof a === "string" && isPublic(a) && !(await leadsNear(a))) session.preconnect({ url: a });
+    },
     sound(id, on) { tabs.get(id)?.wc.setAudioMuted(!on); },
     async picture(id) {
       const t = tabs.get(id);
       const image = t && (await within(700, t.wc.capturePage().catch(() => null)));
-      return image && !image.isEmpty() ? image.toDataURL() : null;
+      return image && !image.isEmpty() ? `data:image/jpeg;base64,${image.toJPEG(85).toString("base64")}` : null;
     },
     end() { for (const id of [...tabs.keys()]) close(id); },
     /** Everything that sites have stored. The pages that are open load again without it. */

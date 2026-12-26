@@ -170,8 +170,9 @@ test("larger text: weft remembers it, and clicks and pictures still land where t
   const factor = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
   await message().focus();
   await press("ControlOrMeta+=", "ControlOrMeta+=", "ControlOrMeta+=");
-  await until(async () => Math.abs((await factor()) - 1.25) < 0.01, "125%");
-  assert.equal(await win.evaluate(async () => /"look\.textSize":\s*125/.test(JSON.stringify(await (await fetch("/live/settings")).json()).replaceAll("\\", ""))), true, "it is remembered");
+  await win.getByText("Text size: 150%").waitFor(); // each press counts, also while the one before is being saved
+  assert.ok(Math.abs((await factor()) - 1.5) < 0.01);
+  assert.equal(await win.evaluate(async () => /"look\.textSize":\s*150/.test(JSON.stringify(await (await fetch("/live/settings")).json()).replaceAll("\\", ""))), true, "it is remembered");
   await shoot("large");
   await ask("tool weft_state");
   await access(win, "Full access");

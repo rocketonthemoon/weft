@@ -549,6 +549,8 @@ What was tried first, and what came of it:
 - **What the agent gets** is the part with the text, without menus, as Markdown: code as code, each address once. Going on in a
   long page (`from`) does not load it again for ten minutes. A PDF or another file is not a page: with Exa chosen Exa reads it,
   otherwise the agent hears that it is a file.
+- **A page is read once its words stand still**, also while pictures still load. When no agent reads a page and nobody looks at
+  it, it is taken out of the window and its films stand still, so it costs next to nothing. It goes on when it is seen.
 - Only DuckDuckGo's normal page is offered: the terms of other engines that were looked at forbid programs.
 - The browser reads pages. A file, such as a PDF, is read by Exa, and only if the person searches with it.
 - **An address can carry something out of the project.** So only addresses that a search gave to this thread are read without a
