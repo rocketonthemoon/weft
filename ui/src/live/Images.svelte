@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { call } from "./api.ts";
+  import { near, thumbs } from "./thumbs.svelte.ts";
   import { fileIcon } from "./icons.ts";
   import { pictureAddress, putPicture, readPictures, type Picture } from "./pictures.ts";
   import type { Found } from "./search.svelte.ts";
@@ -121,7 +122,7 @@
   <div class="folder" class:over={over === folder} ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = folder; } }} ondragleave={() => (over = null)} ondrop={(e) => { e.preventDefault(); over = null; const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) act(add(folder, f)); }}>
     <h3 title={folder}>{folder || "The project's folder"}</h3>
     {#each all as p (p.path)}
-      <button class="row" class:on={p.path === chosen} aria-current={p.path === chosen || undefined} title={p.path} onclick={() => { chosen = p.path; }}><img loading="lazy" src={address(p)} alt="" onload={(e) => { const i = e.currentTarget as HTMLImageElement; sizes[p.path] = i.naturalWidth ? `${i.naturalWidth} × ${i.naturalHeight}` : ""; }} /><span>{base(p.path)}</span><small>{sizes[p.path] ?? ""}</small></button>
+      <button class="row" class:on={p.path === chosen} aria-current={p.path === chosen || undefined} title={p.path} onclick={() => { chosen = p.path; }}><img use:near={address(p)} src={thumbs.get(address(p))?.src} alt="" onload={(e) => { const i = e.currentTarget as HTMLImageElement; if (i.naturalWidth) sizes[p.path] = thumbs.get(address(p))?.size || `${i.naturalWidth} × ${i.naturalHeight}`; }} /><span>{base(p.path)}</span><small>{sizes[p.path] ?? ""}</small></button>
     {/each}
   </div>
 {:else}
