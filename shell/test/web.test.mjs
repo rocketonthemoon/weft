@@ -150,12 +150,18 @@ test("a page is read without its menus, and little is read quickly", async () =>
 test("a page that nobody looks at stands still, and goes on when it is seen", async () => {
   assert.match(await ask('tool web {"pages":["https://docs.example.com/film"]}'), /A film runs here/);
   const still = () => inPage("new Promise((ok) => { const a = drawn; setTimeout(() => ok(document.querySelector('#v').paused && drawn === a), 400); })");
-  await until(still, "the film stands still");
+  const rests = () => until(still, "the film stands still").catch(async (e) => { throw new Error(`${e.message}: ${await inPage("new Promise((ok) => { const a = drawn; setTimeout(() => ok(`paused ${document.querySelector('#v').paused}, drew ${drawn - a} times, ${document.visibilityState}`), 1000); })")}`); });
+  await rests();
   await win.locator(".files .tab").nth(1).getByRole("tab").click();
   await until(async () => (await views()).some((v) => v.shown), "the page shows");
   await until(async () => !(await still()) && !(await inPage("document.querySelector('#v').paused")), "the film goes on");
   await win.locator(".files .first").getByRole("tab").click();
-  await until(still, "it stands still again");
+  await rests();
+  // An agent that comes back to it finds a page that lives.
+  await say('tool web {"pages":["https://slow.example.com/"]}');
+  await until(async () => (await inPage("location.hostname").catch(() => "")) === "slow.example.com", "the next page comes");
+  assert.equal(await inPage("new Promise((ok) => { requestAnimationFrame(() => ok(true)); setTimeout(() => ok(false), 3000); })"), true, "it draws while the agent reads");
+  await idle();
 });
 
 test("words are read before the last picture is there", async () => {

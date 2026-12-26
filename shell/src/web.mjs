@@ -171,10 +171,10 @@ export function web({ win, session, View, tell, call, leave }) {
     view.setBackgroundColor("#ffffff");
     // Not before there is something: a page that is not here yet is a white area.
     t.place = () => {
-      view.setVisible(t.shown && t.came && !t.no);
       clearTimeout(t.resting);
       if (t.shown || t.busy) wake(t);
-      else t.resting = setTimeout(() => rest(t), 1000); // not at once: weft's list of commands lies over it only for a moment
+      view.setVisible(t.shown && t.came && !t.no);
+      if (!t.shown && !t.busy) t.resting = setTimeout(() => rest(t), 1000); // not at once: weft's list of commands lies over it only for a moment
     };
     view.setBounds({ x: 0, y: 0, width: 1100, height: 760 }); // until it is shown; a page looks at how wide it is
     view.setVisible(false);
@@ -222,11 +222,18 @@ export function web({ win, session, View, tell, call, leave }) {
     if (!t.inside || win.isDestroyed() || t.wc.isDestroyed()) return;
     t.inside = false;
     win.contentView.removeChildView(t.view);
+    // Not every system stops the drawing of a page that is in no window. One that knows it is hidden stops everywhere.
+    t.wc.setBackgroundThrottling(true);
+    t.view.setVisible(true);
+    t.view.setVisible(false);
     if (t.wc.isAudioMuted()) media(t, `globalThis.still = [...document.querySelectorAll("video, audio")].filter((m) => !m.paused); still.forEach((m) => m.pause())`);
   }
   function wake(t) {
     if (t.inside || win.isDestroyed()) return;
     t.inside = true;
+    t.wc.setBackgroundThrottling(false);
+    t.view.setVisible(true); // in no window yet, so nobody sees it; the page knows that it may go on
+    t.view.setVisible(false);
     win.contentView.addChildView(t.view);
     media(t, `globalThis.still?.forEach((m) => m.play().catch(() => {})); globalThis.still = null`);
   }
