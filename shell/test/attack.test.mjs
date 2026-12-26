@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { ownAgent, realKey, settled, shut, windowOf } from "./panes.mjs";
+import { ownAgent, pageHasKeys, realKey, settled, shut, windowOf } from "./panes.mjs";
 
 const { _electron } = createRequire(import.meta.url)("playwright-core");
 const shellDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -89,6 +89,7 @@ test("nor right after the person used the page", async () => {
   await settled(win);
   await frame.evaluate(() => { window.felt = []; for (const t of ["pointerdown", "click", "focus", "blur", "keydown"]) addEventListener(t, (e) => window.felt.push(`${t} ${e.target.id ?? "window"}`), true); });
   await click(frame, "#b");
+  await pageHasKeys(weft);
   for (const k of "ab") await realKey(weft, win, k);
   await until(() => frame.evaluate(() => got.join("") === "ab"), "the page has the keys that are for it").catch(async (e) => {
     assert.fail(`${e.message}: ${JSON.stringify([await frame.evaluate(() => [window.felt, got, document.activeElement?.id]), await win.evaluate(() => document.activeElement?.outerHTML.slice(0, 200)), await weft.evaluate(() => globalThis.keys)])}`);
@@ -107,6 +108,7 @@ test("nor right after the person used the page", async () => {
   await win.getByRole("button", { name: "Close the settings" }).click();
   await settled(win);
   await click(frame, "#b");
+  await pageHasKeys(weft);
   for (const k of "cd") await realKey(weft, win, k);
   await until(() => frame.evaluate(() => got.join("") === "abcd"), "the page gets keys again");
 });
