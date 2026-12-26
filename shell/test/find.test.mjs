@@ -188,7 +188,7 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   assert.ok(there < 200, `${there} rows are there`);
   const pane = win.locator("aside").first();
   const height = () => pane.evaluate((a) => a.scrollHeight);
-  assert.ok((await height()) > 1200 * 22);
+  assert.ok((await height()) > 1200 * 26);
   assert.equal(await row(name(3)).getAttribute("aria-posinset"), "4");
   assert.equal(await row(name(3)).getAttribute("aria-setsize"), "1200");
 
@@ -200,7 +200,7 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   assert.equal(await now(), `lots/${name(90)}`);
   assert.ok(await seen());
   // The wheel goes far away; the row keeps the focus, and the keys go on from there.
-  await pane.evaluate((a) => (a.scrollTop = 20000));
+  await pane.evaluate((a) => (a.scrollTop = 905 * 26));
   await row(name(905)).waitFor();
   assert.equal(await now(), `lots/${name(90)}`);
   await win.keyboard.press("ArrowDown");
@@ -214,7 +214,7 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   await row(name(1199)).waitFor();
   const last = await win.getByRole("treeitem").last().boundingBox();
   const end = await pane.evaluate((a) => a.scrollHeight - a.scrollTop - a.clientHeight);
-  assert.ok(end < 2 && last.height === 22);
+  assert.ok(end < 2 && last.height === 26);
 
   // Another name takes it far away: it has the focus there.
   await row(name(1199)).focus();
@@ -243,12 +243,12 @@ test("hundreds of results: all can be reached, and each one replaced", async (t)
   const pane = win.locator("aside").first();
   const hit = (i) => win.locator(`.results .hit[title="lots/part-${String(i).padStart(4, "0")}.txt, line 2"]`);
   await hit(1).waitFor();
-  await pane.evaluate((a) => (a.scrollTop = 300 * 44 + 100));
+  await pane.evaluate((a) => (a.scrollTop = 300 * 52 + 100));
   await hit(301).waitFor();
   assert.equal(await hit(1).count(), 0);
   await hit(301).hover();
   await win.getByLabel("Replace with").fill("green buoy");
-  await pane.evaluate((a) => (a.scrollTop = 300 * 44 + 100));
+  await pane.evaluate((a) => (a.scrollTop = 300 * 52 + 100));
   await hit(301).hover();
   await button("Replace in line 2 of lots/part-0301.txt").click();
   await until(() => read("lots/part-0301.txt") === "buoy 301\na green buoy\n", "it is replaced");

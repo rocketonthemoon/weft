@@ -18,11 +18,11 @@ test("a file with comments and a last comma is read", () => {
 });
 
 test("a wrong value is weft's own instead, and the others count", () => {
-  const text = '{ "editor.fontSize": 900, "editor.wordWrap": true, "editor.fontsize": 3, "look.accentColor": "#ffffff", "terminal.fontFamily": "x; } body {" }';
+  const text = '{ "editor.fontSize": 900, "editor.wordWrap": true, "editor.fontsize": 3, "canvas.background": "#ffffff", "terminal.fontFamily": "x; } body {" }';
   const r = read(text);
-  assert.equal(r.values!["editor.fontSize"], 12);
+  assert.equal(r.values!["editor.fontSize"], usual["editor.fontSize"]);
   assert.equal(r.values!["editor.wordWrap"], true);
-  assert.equal(r.values!["look.accentColor"], usual["look.accentColor"]);
+  assert.equal(r.values!["canvas.background"], usual["canvas.background"]);
   assert.deepEqual(r.troubles.map((t) => text.slice(t.from, t.to)), ["900", '"editor.fontsize"', '"#ffffff"', '"x; } body {"']);
   assert.match(r.troubles[0].says, /from 8 to 32/);
 });

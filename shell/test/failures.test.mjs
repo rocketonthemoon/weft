@@ -200,7 +200,7 @@ test("the file changed while weft was closed: the person decides", async () => {
   await over;
   writeFileSync(full("index.html"), page.replace("Hvar", "Vis"));
   await again();
-  await win.locator(".tab", { hasText: "index.html" }).click();
+  await win.locator(".files .tab", { hasText: "index.html" }).click();
   await says("This file changed outside of this tab, and you changed it here too.");
   assert.ok(read("index.html").includes("Vis"));
   await button("Keep mine").click();

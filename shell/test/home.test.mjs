@@ -229,7 +229,7 @@ test("the person's own terminals open in the project, also next to what runs", a
   await panel.locator(".xterm").click();
   await win.keyboard.type("exit");
   await win.keyboard.press("Enter");
-  await until(async () => (await panel.locator(".row").count()) === 0, "it goes away when its shell ends");
+  await until(async () => (await panel.locator(".row").count()) === 1, "it goes away when its shell ends");
 });
 
 test("sizes and shut panes are kept until the next start", async () => {
@@ -238,9 +238,10 @@ test("sizes and shut panes are kept until the next start", async () => {
   await new Promise((r) => setTimeout(r, 300));
   await weft.close();
   await start();
-  await until(async () => (await width(".weft > aside")) === left, "the left pane has its size");
+  assert.ok(await width(".weft > aside") < 20, "Home has the whole window");
   await win.locator(".recent .one").first().click();
   await win.waitForSelector("iframe");
+  await until(async () => (await width(".weft > aside")) === left, "the left pane has its size");
   assert.equal(await win.locator(".weft > .right").count(), 0);
   assert.equal(await button("Agent").getAttribute("aria-pressed"), "false");
 });

@@ -49,10 +49,10 @@
 
   .gone { text-decoration: line-through; }
   small { font-size: 12px; color: var(--ink-3); }
-  .icon { position: absolute; right: 0; top: 4px; display: none; place-items: center; width: 24px; height: 24px; border-radius: 2px; background: var(--panel); }
-  .tab.on > .icon { position: static; display: grid; margin: 0 10px 0 -11px; background: none; }
+  .icon { position: absolute; right: 0; top: 4px; display: grid; opacity: 0; place-items: center; width: 24px; height: 24px; border-radius: 2px; background: var(--panel); }
+  .tab.on > .icon { position: static; opacity: 1; margin: 0 10px 0 -11px; background: none; }
   .icon i { font-size: 14px; }
   .icon:hover { background: var(--hover-2); }
-  .tab:hover .icon, .tab:focus-within .icon, .icon.dirty { display: grid; }
+  .tab:hover .icon, .tab:focus-within .icon, .icon.dirty { opacity: 1; }
   .icon.dirty:not(:hover) i::before { mask: radial-gradient(circle closest-side, #000 48%, transparent 52%); }
 </style>

@@ -14,7 +14,7 @@ for (const [id, extensions] of [["html", [".weft", ".vue", ".svelte", ".astro", 
 monaco.editor.defineTheme("weft", {
   base: "vs-dark", inherit: true,
   rules: [
-    { token: "", foreground: "dadad8" }, { token: "keyword", foreground: "f1f0ed", fontStyle: "bold" }, { token: "string", foreground: "b7cca0" }, { token: "attribute.value", foreground: "b7cca0" },
+    { token: "", foreground: "dadad8" }, { token: "keyword", foreground: "f1f0ed", fontStyle: "bold" }, { token: "string", foreground: "b7cca0" }, { token: "attribute.value", foreground: "b7cca0" }, { token: "attribute.value.number.css", foreground: "e0be9a" }, { token: "attribute.value.unit.css", foreground: "e0be9a" }, { token: "attribute.value.hex.css", foreground: "e0be9a" },
     { token: "tag", foreground: "a5c6d4" }, { token: "metatag", foreground: "a5c6d4" }, { token: "metatag.html", foreground: "a5c6d4" }, { token: "metatag.content.html", foreground: "a5c6d4" }, { token: "delimiter.html", foreground: "dadad8" }, { token: "delimiter.xml", foreground: "dadad8" }, { token: "type", foreground: "a5c6d4" }, { token: "attribute.name", foreground: "dadad8" }, { token: "delimiter", foreground: "dadad8" },
     { token: "number", foreground: "e0be9a" }, { token: "constant", foreground: "e0be9a" }, { token: "regexp", foreground: "b7cca0" }, { token: "comment", foreground: "969693" }, { token: "variable", foreground: "dadad8" },
   ],

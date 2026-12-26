@@ -177,7 +177,7 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   writeFileSync(path.join(project, "notes.txt"), "one\ntwo\nthree\nfour\nmine\n");
   await win.getByRole("button", { name: "Review changes" }).click();
   await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();
-  await win.getByText("and your own change").waitFor();
+  await win.getByText("You changed this place too").waitFor();
   await win.getByRole("button", { name: "Reject the change at line 5, with your own" }).waitFor();
   await shoot("review-mine");
   await win.getByRole("button", { name: "Close the review" }).click();
@@ -229,7 +229,7 @@ test("what the agent only looked at is one line, once it is done", async () => {
 test("a command waits for an answer, and always means that command", async () => {
   await idle();
   await say("run echo hello");
-  await win.getByText("“Always allow” covers only").waitFor();
+  await win.getByText("covers only this exact command, in this project.").waitFor();
   await shoot("ask");
   await win.getByRole("button", { name: "Reject", exact: true }).click();
   await win.getByText("not run").waitFor();

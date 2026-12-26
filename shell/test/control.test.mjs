@@ -89,7 +89,7 @@ const press = (k) => realKey(weft, win, k);
 const clickIn = async (title, name) => {
   const frame = await win.locator(`iframe[aria-label="${title}"]`).boundingBox();
   const at = await page(title).getByLabel(name).evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
-  const zoom = frame.width / 1200;
+  const zoom = frame.width / 1280;
   await win.mouse.click(frame.x + at[0] * zoom, frame.y + at[1] * zoom);
 };
 /** The names of the elements of a page, by what they say. */
@@ -273,7 +273,7 @@ test("the agent runs a command in a terminal that the person sees", async () => 
   await asks.waitFor();
   await win.locator(".thread .card").getByText("echo hello from the agent").last().waitFor();
   await asks.getByRole("button", { name: /^Allow/ }).first().click();
-  await win.locator(".body .list").getByText("Skipper", { exact: true }).waitFor();
+  await win.getByRole("tablist", { name: "Terminals" }).getByText("Skipper", { exact: true }).waitFor();
   assert.equal(await win.locator(".thread .card .codicon-terminal").count(), 1);
   await win.locator(".thread > .says").last().getByText(/hello from the agent/).waitFor();
   await idle();

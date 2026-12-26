@@ -79,8 +79,8 @@ test("a setting takes effect at once, and stands in the file only while it diffe
   await until(async () => (await variable("--blue")) === "#7c5cd6", "the accent is violet");
   await until(() => read().includes('"look.accentColor": "#7c5cd6"'), "it stands in the file");
   await shoot("settings-look");
-  await button("Set Accent colour back to Blue").click();
-  await until(async () => (await variable("--blue")) === "#0078d4", "the accent is blue");
+  await button("Set Accent colour back to Linen").click();
+  await until(async () => (await variable("--blue")) === "#f1f0ed", "the accent is linen");
   await until(() => !read().includes("accentColor"), "it is out of the file");
 
   await part("Canvas");
@@ -91,7 +91,7 @@ test("a setting takes effect at once, and stands in the file only while it diffe
   await size.fill("90");
   await size.press("Enter");
   await win.getByText("Text size is a whole number from 8 to 32.").waitFor();
-  assert.equal(await size.inputValue(), "12");
+  assert.equal(await size.inputValue(), "13");
   await size.fill("20");
   await size.press("Enter");
   await until(() => read().includes('"editor.fontSize": 20'), "the size stands in the file");

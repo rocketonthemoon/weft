@@ -31,7 +31,7 @@ const html = (more = "") => `<!doctype html>\n<title>Harbor</title>\n<style>body
 
 /** Where an element of the page is on the screen. */
 async function where(selector) {
-  const [f, el, i] = [await win.locator('iframe[aria-label="Harbor"]').boundingBox(), await (await page()).evaluate(([css, n]) => { const r = document.querySelectorAll(css)[n].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }, [selector.split(" ")[0], Number(selector.split(" ")[1] ?? 0)]), 1200];
+  const [f, el, i] = [await win.locator('iframe[aria-label="Harbor"]').boundingBox(), await (await page()).evaluate(([css, n]) => { const r = document.querySelectorAll(css)[n].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }, [selector.split(" ")[0], Number(selector.split(" ")[1] ?? 0)]), 1280];
   const [x, y, width, height] = el.map((v) => (v * f.width) / i);
   return { x: f.x + x, y: f.y + y, width, height };
 }
@@ -178,7 +178,7 @@ test("resolving, opening again, deleting, and all is there the next time", async
   await until(async () => !(await button("Delete comment 2").count()), "it is deleted");
   await weft.close();
   await open();
-  await button("harbor").click();
+  await win.locator(".recent .one").first().click();
   await button("Comments, 1 open").click();
   await on(1, "h1 1");
   await button("Comment").click();

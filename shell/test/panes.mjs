@@ -13,6 +13,9 @@ export async function windowOf(weft) {
   return win;
 }
 
+/** Opens a folder from the menu, which is there on every screen. */
+export const openFolder = (weft) => weft.evaluate(({ Menu }) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === "Open Folder…")?.click(); });
+
 /** The right pane is open, as if the person had opened it the last time. */
 export async function withRightPane(win) {
   await win.waitForSelector("footer"); // it is all there, and does not load any more
