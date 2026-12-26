@@ -1,0 +1,82 @@
+// The keys that weft listens to, for the list in the settings. test/live-shortcuts.test.ts holds them against the menus.
+
+/** Each way to press it, as its keys. "Mod" is Ctrl, and Command on a Mac. One key after the other is a way with "then". */
+export interface Shortcut { name: string; keys: string[] }
+
+export const shortcuts: { name: string; list: Shortcut[] }[] = [
+  { name: "Files", list: [
+    { name: "Open a folder", keys: ["Mod O"] },
+    { name: "Go to a file", keys: ["Mod P"] },
+    { name: "Search in files and pages", keys: ["Mod Shift F"] },
+    { name: "Save", keys: ["Mod S"] },
+    { name: "Save all", keys: ["Mod Shift S"] },
+    { name: "Close the file", keys: ["Mod W"] },
+  ] },
+  { name: "Window", list: [
+    { name: "Left pane", keys: ["Mod B"] },
+    { name: "Bottom pane", keys: ["Mod J"] },
+    { name: "Right pane", keys: ["Mod Alt B"] },
+    { name: "New terminal", keys: ["Ctrl Shift `"] },
+    { name: "Settings", keys: ["Mod ,"] },
+    { name: "Keyboard shortcuts", keys: ["Mod K then Mod S"] },
+    { name: "Close the window", keys: ["Mod Shift W"] },
+  ] },
+  { name: "Agent", list: [
+    { name: "Send", keys: ["Enter"] },
+    { name: "New line", keys: ["Shift Enter"] },
+    { name: "Stop", keys: ["Esc"] },
+    { name: "Allow", keys: ["Mod Enter"] },
+    { name: "Reject", keys: ["Mod Backspace"] },
+  ] },
+  { name: "Pages on the canvas", list: [
+    { name: "Use the app", keys: ["V"] },
+    { name: "Choose an element", keys: ["S"] },
+    { name: "Move the canvas", keys: ["H"] },
+    { name: "Add a comment", keys: ["C", "Mod Shift M"] },
+    { name: "Ask about an area", keys: ["A", "Mod Shift A"] },
+    { name: "Show this page", keys: ["Shift 2"] },
+    { name: "Show all pages", keys: ["Shift 1"] },
+    { name: "Take a change back", keys: ["Mod Z"] },
+    { name: "Do it again", keys: ["Mod Shift Z"] },
+    { name: "Export", keys: ["Mod Shift E"] },
+  ] },
+  { name: "Designs", list: [
+    { name: "Choose", keys: ["V"] },
+    { name: "Move the canvas", keys: ["H"] },
+    { name: "Artboard, or a frame inside one", keys: ["F"] },
+    { name: "Rectangle", keys: ["R"] },
+    { name: "Ellipse", keys: ["O"] },
+    { name: "Text", keys: ["T"] },
+    { name: "Make a copy", keys: ["Mod D"] },
+    { name: "Choose all", keys: ["Mod A"] },
+    { name: "One forward", keys: ["]"] },
+    { name: "One back", keys: ["["] },
+    { name: "To the front", keys: ["Shift ]"] },
+    { name: "To the back", keys: ["Shift ["] },
+    { name: "Show what is chosen", keys: ["Shift 2"] },
+    { name: "Show all artboards", keys: ["Shift 1"] },
+    { name: "Delete", keys: ["Delete"] },
+  ] },
+];
+
+const onMac: Record<string, string> = { Mod: "⌘", Ctrl: "⌃", Shift: "⇧", Alt: "⌥", Backspace: "⌫", Enter: "↩" };
+/** A key as it stands on the keyboard of this system. */
+export const key = (k: string, mac: boolean) => (mac ? onMac[k] : k === "Mod" ? "Ctrl" : undefined) ?? k;
+
+/** All that a person may look for: "Ctrl+P", "ctrl p", "go to". */
+export const sought = (s: Shortcut, mac: boolean) => [s.name, ...s.keys.flatMap((way) => {
+  const all = way.split(" ").map((k) => key(k, mac));
+  return [all.join("+").replaceAll("+then+", " "), way.replaceAll("Mod", mac ? "Command Cmd" : "Ctrl")];
+})].join(" ");
+
+/** Hears Ctrl+K and then Ctrl+S. It takes nothing from the first: in the code editor other keys can follow it too. */
+export function twoKeys() {
+  let since = -Infinity;
+  return (e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }, now: number): boolean => {
+    if (["Control", "Meta", "Shift", "Alt"].includes(e.key)) return false; // let go and pressed again in between
+    const held = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    const done = held && e.key.toLowerCase() === "s" && now - since < 5000;
+    since = held && e.key.toLowerCase() === "k" ? now : -Infinity;
+    return done;
+  };
+}

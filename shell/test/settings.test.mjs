@@ -69,6 +69,24 @@ test("the settings are a tab of their own, also without a project", async () => 
   assert.throws(read, "nothing was set, so there is no file");
 });
 
+test("the keyboard shortcuts are a part of the settings, two keys away", async () => {
+  await win.keyboard.press("ControlOrMeta+k");
+  await win.keyboard.press("ControlOrMeta+s");
+  await win.getByRole("heading", { name: "Keyboard shortcuts" }).waitFor();
+  const keys = (name) => win.locator("dl > div", { has: win.getByText(name, { exact: true }) }).locator("kbd").allTextContents();
+  assert.deepEqual(await keys("Go to a file"), [process.platform === "darwin" ? "⌘" : "Ctrl", "P"]);
+  await shoot("settings-keys");
+  await win.getByRole("searchbox", { name: "Search settings" }).fill("new term");
+  await until(async () => (await win.locator("dl > div").count()) === 1, "only what fits");
+  assert.equal((await keys("New terminal")).at(-1), "`");
+  await win.getByRole("searchbox", { name: "Search settings" }).fill("nothing like it");
+  await win.getByText("No setting has “nothing like it” in it.").waitFor();
+  await button("Close the settings").click();
+  await menu("Keyboard Shortcuts");
+  await win.getByRole("heading", { name: "Keyboard shortcuts" }).waitFor();
+  await button("Close the settings").click();
+});
+
 test("a setting takes effect at once, and stands in the file only while it differs", async () => {
   await button("Open a folder").first().click();
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
@@ -183,4 +201,21 @@ test("the wheel zooms the canvas, and the settings are there after a new start",
   writeFileSync(file, read().replace('"terminal.cursorBlink": true', '"terminal.cursorBlink": true,\n  "look.accentColor": "#1f7a45"'));
   await open();
   await until(async () => (await variable("--blue")) === "#1f7a45", "the accent is green from the start");
+});
+
+test("how long to wait before saving is asked only when weft waits", async () => {
+  if (!(await tab("Settings").count()) || (await tab("Settings").getAttribute("aria-selected")) !== "true") await gear().click();
+  if (await button("Show the controls").count()) await button("Show the controls").click();
+  await part(/^Files/);
+  const how = win.getByLabel("Save by itself", { exact: true });
+  const wait = win.getByLabel("Wait before saving", { exact: true });
+  await how.selectOption({ label: "Never" });
+  await wait.waitFor({ state: "detached" });
+  await how.selectOption({ label: "A moment after you stop typing" });
+  await wait.waitFor();
+  assert.equal(await wait.inputValue(), "1000");
+  await shoot("settings-wait");
+  await how.selectOption({ label: "When you leave the file" });
+  await wait.waitFor({ state: "detached" });
+  await how.selectOption({ label: "Never" });
 });

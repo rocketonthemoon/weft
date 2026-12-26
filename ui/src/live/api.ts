@@ -49,7 +49,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "terminal" | "zoom" | "page" | "pages" | "goto") => void): void;
+  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -91,7 +91,13 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 export interface Layout { left: number; right: number; bottom: number; leftShut: boolean; rightShut: boolean; rightSet: boolean; bottomShut: boolean }
 export const getLayout = () => call<Layout>("GET", "/live/layout");
 export const keepCanvas = (project: number, c: Kept) => call("POST", `/live/canvas?project=${project}`, c);
-export const setLayout = (l: Layout) => call<Layout>("POST", "/live/layout", l);
+let laid: Promise<unknown> = Promise.resolve();
+/** One after the other, so that the last one is what stays. */
+export const setLayout = (l: Layout) => {
+  const now = laid.then(() => call<Layout>("POST", "/live/layout", l));
+  laid = now.catch(() => {});
+  return now;
+};
 /** What the home screen says of a project. */
 export interface About { id: number; place: string; gone: boolean; branch: string; kinds: string[]; commands: string[]; reads: string[] }
 export const home = () => call<About[]>("GET", "/live/home");

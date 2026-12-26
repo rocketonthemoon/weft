@@ -89,6 +89,13 @@ export async function shut(weft, state) {
   throw new Error(`weft did not end.\nIt says: ${now}\n${log}`);
 }
 
+/** After a click into a page: the browser hears a moment later that the page has the keys, and until then a made key goes to weft. */
+export async function pageHasKeys(weft) {
+  for (const end = Date.now() + 5000; Date.now() < end; await new Promise((r) => setTimeout(r, 20)))
+    if (await weft.evaluate(({ BrowserWindow }) => { const wc = BrowserWindow.fromId(1).webContents; return !!wc.focusedFrame && wc.focusedFrame !== wc.mainFrame; })) return;
+  throw new Error("the click did not give the page the keys");
+}
+
 /** A key of the person. Made keys only go to weft's own page, so a real one's way into a page of the app is taken by hand. */
 export async function realKey(weft, win, k) {
   await weft.evaluate(async ({ BrowserWindow }, k) => {

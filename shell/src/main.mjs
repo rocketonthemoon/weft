@@ -666,7 +666,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
   { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
-  { role: "help", submenu: [{ label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+  { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
 ]));
 
 protocol.registerSchemesAsPrivileged([film]);

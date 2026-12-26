@@ -421,7 +421,7 @@ computer only; there are no accounts, so they have no names.
 are the same: a control changes only its own line, and comments stay. The file is in weft's settings folder and holds only what differs from
 weft's own way. A wrong value is left out and shown with its line; a file that can't be read changes nothing. If another program changed the
 file, nothing is overwritten. What agents may do, keys and what belongs to one project are not in the file, because an agent that can write
-files could change them there. The list of settings is `ui/src/live/settings.ts`.
+files could change them there. The list of settings is `ui/src/live/settings.ts`. The list of keyboard shortcuts is `ui/src/live/shortcuts.ts`.
 
 **State of Run, Settings, crashes and notifications** (done): Run shows each command, where it comes from, its address and why it stopped, and
 changes the commands. A crash of the app is said on the canvas, with "Start again" and "Let the agent fix it". If weft's core or its page breaks, weft offers to

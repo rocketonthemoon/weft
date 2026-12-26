@@ -75,7 +75,7 @@ test("in a narrow window the page has the room", async () => {
   await shoot("frame-small");
   // What the person opens stays.
   await button("Bottom pane").click();
-  const kept = win.waitForResponse((r) => r.url().endsWith("/live/layout") && r.request().method() === "POST");
+  const kept = win.waitForResponse((r) => r.url().endsWith("/live/layout") && r.request().method() === "POST" && r.request().postDataJSON().rightSet); // not that of the bottom pane
   await button("Agent").click();
   await win.locator(".weft > .right").waitFor();
   await kept;
