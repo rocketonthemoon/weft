@@ -68,8 +68,10 @@ test("an app without a project has a way back to the home screen, and no tools t
   await button("Move the canvas").click();
   assert.equal(await button("Move the canvas").getAttribute("aria-pressed"), "true");
   await button("Home").click();
-  await win.getByLabel("Address of your running app").waitFor();
-  assert.equal(await win.locator("iframe").count(), 0);
+  // The field for the address is always there, so it says nothing about the home screen.
+  await until(async () => !(await win.locator("iframe").count()), "the app's page is gone");
+  await button("Open a folder").first().waitFor();
+  assert.equal(await button("Home").count(), 0);
 });
 
 test("the index file is the same page as its folder", async () => {
