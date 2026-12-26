@@ -15,16 +15,18 @@ export interface Tool {
 /** How one of the project's checks went. before: it failed, as it did before the agent began. */
 export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number }
 export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; undo?: boolean;
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; undo?: boolean;
   tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean;
 }
+/** What the agent works towards by itself. checks: it waits until the person lets them run. */
+export interface Goal { text: string; turns: number; spent: number; since?: number; paused?: boolean; checks?: boolean; why?: string }
 export interface Option { id: string; name: string; category?: string; value: string; values: { value: string; name: string; about?: string }[] }
 export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
-  failing?: string[]; // checks that failed at the end
+  goal?: Goal; failing?: string[]; // checks that failed at the end
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }

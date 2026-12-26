@@ -5,6 +5,7 @@
   import type { Bar } from "./Bars.svelte";
   import ChecksCard from "./ChecksCard.svelte";
   import Composer from "./Composer.svelte";
+  import GoalStrip from "./GoalStrip.svelte";
   import { lastOf, part, rows, together } from "./steps.ts";
   import Says from "./Says.svelte";
   import { menuKeys } from "./menu.ts";
@@ -186,7 +187,11 @@
 <svelte:window onpointerdown={away} onkeydown={(e) => e.key === "Escape" && (menu = "")} />
 
 {#snippet entry(e: Entry)}
-        {#if e.type === "user"}
+        {#if e.type === "user" && e.auto}
+          {@const [says, more] = parts(e.text ?? "")}
+          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>weft: {says}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
+            {#if openThought[e.id]}<div class="thinking"><span class="words more">{more}</span></div>{/if}</div>
+        {:else if e.type === "user"}
           <div class="request" class:changing={again?.id === e.id}>
             {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
             {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
@@ -200,7 +205,7 @@
               {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more">{more}</span>{/if}{/if}
               <div class="over">
                 {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
-                {#if !e.auto}<button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
+                <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
               </div>
             {/if}
           </div>
@@ -214,6 +219,8 @@
           <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span>{p.text}</li>{/each}</ul>
         {:else if e.type === "checks"}
           <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
+        {:else if e.type === "goal"}<div class="reached"><State is="done" /><span>{e.text}</span></div>
+        {:else if e.tool?.weft === "goal"}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
           <ToolCard tool={e.tool} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
@@ -251,7 +258,7 @@
               <div class="item sure" role="group" aria-label="Delete this thread?"><span>Delete this thread?{#if x.files.length}<small>{open(x)} {x.files.length === 1 ? "is" : "are"} not reviewed. {x.files.length === 1 ? "It stays as it is." : "They stay as they are."}</small>{/if}</span><button class="choose" onclick={() => remove(x.id)}>Delete</button><button class="choose" autofocus onclick={() => (sure = "")}>Cancel</button></div>
               {:else}
               <div class="item two" class:on={x.id === agents.open}>
-                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || (unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
+                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || (x.goal?.paused ? "Goal paused" : unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
                 <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => (sure = x.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
               </div>
               {/if}
@@ -308,6 +315,7 @@
         {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i aria-hidden="true" class="codicon codicon-send"></i></button>{/if}
         <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/each}
+    {#if t?.goal}<GoalStrip goal={t.goal} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
     {#if offer}
       <div class="offer"><span>weft can run {offer} after each change, and {agentName(t!.agent)} repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Look at it</button><button onclick={() => onchecks(false)}>No</button></div></div>
     {/if}
@@ -370,7 +378,7 @@
   /* What it did ends in what waits for a review. */
   .thread.waits { padding-bottom: 0; }
   .thread.waits::after { flex: 1 0 12px; width: 2px; margin: -8px 0 0 -18px; background: var(--orchil); content: ""; }
-  .waits + .bar-of + .edits, .waits + .bar-of + .offer { margin-top: 0; }
+  .waits + .bar-of + .edits, .waits + .bar-of + .offer, .waits + .bar-of + :global(.goal) { margin-top: 0; }
   .bar-of { position: relative; flex: none; height: 0; z-index: 2; }
   .bar-of > :global(*) { position: absolute; right: 0; top: calc(-1 * var(--high)); }
   /* The answer hangs on the agent's own thread. */
@@ -423,6 +431,8 @@
   .go:hover { background: var(--blue-hover); }
   .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
   .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reached { display: flex; gap: 10px; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .reached > :global(svg) { margin-top: 3.5px; }
   .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
   .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }

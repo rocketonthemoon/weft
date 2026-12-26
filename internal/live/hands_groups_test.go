@@ -39,6 +39,7 @@ func TestEveryToolAsks(t *testing.T) {
 	all := []row{
 		{"answer_wait", `{"id":"x"}`, looks},
 		{"weft_state", `{}`, looks},
+		{"goal", `{"is":"blocked","why":"x"}`, looks},
 		{"page_read", `{}`, looks},
 		{"page_picture", `{}`, looks},
 		{"design_picture", `{"file":"design.weft"}`, looks},

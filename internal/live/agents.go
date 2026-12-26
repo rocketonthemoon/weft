@@ -92,6 +92,12 @@ func (s *Server) agentRoutes() {
 		in.From = "" // the window only sends what the person wrote
 		return done, m.Ask(in.Thread, in.Request)
 	})
+	threads(s, "/live/threads/goal", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		Do string
+	}) (any, error) {
+		return done, m.SetGoal(in.Thread, in.Do)
+	})
 	threads(s, "/live/threads/stop", func(_ context.Context, m *agent.Manager, in thread) (any, error) { return done, m.Stop(in.Thread) })
 	threads(s, "/live/threads/remove", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
 		return done, m.Remove(ctx, in.Thread)

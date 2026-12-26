@@ -39,7 +39,7 @@ type Entry struct {
 	shown   int    // how much of Text the interface has, in bytes; 0: it gets all
 	shownAt int    // the same in UTF-16
 	ID      int    `json:"id"`
-	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks
+	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal
 
 	Text   string  `json:"text,omitempty"`
 	From   string  `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
@@ -186,8 +186,9 @@ type Head struct {
 	Parent   string    `json:"parent,omitempty"`  // the thread whose agent started this one
 	Access   string    `json:"access"`            // what it may do with weft without a question
 	Failing  []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
-	Uses     int       `json:"uses,omitempty"`    // of weft's tools in this turn, once they are many
-	Used     int64     `json:"used,omitempty"`    // of the agent's memory
+	Goal     *Goal     `json:"goal,omitempty"`
+	Uses     int       `json:"uses,omitempty"` // of weft's tools in this turn, once they are many
+	Used     int64     `json:"used,omitempty"` // of the agent's memory
 	Size     int64     `json:"size,omitempty"`
 }
 

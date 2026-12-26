@@ -77,7 +77,8 @@
     const q = m[1].toLowerCase();
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
-      found = (t?.commands ?? []).filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => put(`/${c.name} `) }));
+      const own = [{ name: "goal", about: "Work until this is true" }, ...(t?.goal ? [{ name: "goal clear", about: "Work no more towards the goal" }] : [])];
+      found = [...own, ...(t?.commands ?? []).filter((c) => c.name !== "goal")].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => put(`/${c.name} `) }));
       return;
     }
     const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));
@@ -264,6 +265,7 @@
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.on { background: var(--blue); color: var(--on); }
+  .icon.on:hover:enabled { background: var(--blue-hover); }
   .icon:disabled { color: var(--off); cursor: default; }
   .icon.round { width: 28px; height: 28px; background: var(--blue); color: var(--on); }
   .icon.round[aria-label="Stop"] { border: 1px solid var(--edge); background: none; color: var(--ink); }

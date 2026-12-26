@@ -757,7 +757,7 @@
     for (const t of agents.threads) if (t.status === "idle" || !(t.id in heard)) heard[t.id] = t.turns;
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
     if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
-    for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done${t.failing?.length ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
+    for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
       const uses = `uses ${t.id}`;

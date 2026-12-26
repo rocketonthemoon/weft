@@ -74,7 +74,7 @@ test("the agent repairs what it broke", async () => {
   await line("Checks passed").waitFor();
   await line("Lint failed").getByRole("button", { name: /Lint failed/ }).click();
   await line("Lint failed").getByText("Unexpected var, use let or const instead").waitFor();
-  await win.getByText("From weft, not from you").waitFor();
+  await win.getByRole("button", { name: /^weft: / }).first().waitFor();
   assert.equal(readFileSync(path.join(project, "trips.js"), "utf8"), "const trips = 5;");
   await shoot("checks-repaired");
 });

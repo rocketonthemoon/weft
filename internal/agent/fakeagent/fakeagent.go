@@ -186,7 +186,7 @@ func (a *Agent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.
 	return acp.SetSessionModeResponse{}, nil
 }
 
-// repair takes the next line of a file: what the agent does when weft sends it what failed. The last one stays.
+// repair takes the next line of a file: what the agent does when weft sends it something. The last one stays.
 func repair(file string) string {
 	b, _ := os.ReadFile(file)
 	line, rest, more := strings.Cut(string(b), "\n")
@@ -223,6 +223,9 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 		}
 	}
 	if f := os.Getenv("FAKE_REPAIR"); f != "" && strings.HasPrefix(text, "Repair what failed") {
+		text = repair(f)
+	}
+	if f := os.Getenv("FAKE_GOAL"); f != "" && (strings.HasPrefix(text, "Not reached yet") || strings.HasPrefix(text, "You let it go on")) {
 		text = repair(f)
 	}
 	for line := range strings.SplitSeq(text, "\n") {

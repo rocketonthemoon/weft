@@ -300,6 +300,7 @@ type Thread struct {
 	Parent           string // the thread whose agent started it, or ""
 	Updated          int64  // Unix milliseconds
 	Body             string
+	Goal             string        // read from Body, "" for none
 	Entries          []ThreadEntry // to save: the ones that are new or changed
 }
 
@@ -311,7 +312,7 @@ type ThreadEntry struct {
 
 // Threads lists the threads of a project without their bodies, the last used first.
 func (s *Store) Threads(ctx context.Context, project int64) ([]Thread, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, agent, title, updated_at, parent FROM threads WHERE project_id = ? ORDER BY updated_at DESC, id", project)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, agent, title, updated_at, parent, coalesce(CASE WHEN json_valid(body) THEN json_extract(body, '$.goal') END, '') FROM threads WHERE project_id = ? ORDER BY updated_at DESC, id", project)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +320,7 @@ func (s *Store) Threads(ctx context.Context, project int64) ([]Thread, error) {
 	var list []Thread
 	for rows.Next() {
 		var t Thread
-		if err := rows.Scan(&t.ID, &t.Agent, &t.Title, &t.Updated, &t.Parent); err != nil {
+		if err := rows.Scan(&t.ID, &t.Agent, &t.Title, &t.Updated, &t.Parent, &t.Goal); err != nil {
 			return nil, err
 		}
 		list = append(list, t)

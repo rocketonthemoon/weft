@@ -104,12 +104,14 @@ type thread struct {
 	terminals map[string]*terminal
 	asked     map[int]chan said
 	queue     []Request
-	unsign    func()          // gives up the sign-in that waits for the browser
-	cut       *work           // the turn that never ended, until ready has looked at it
-	lost      []string        // files that this turn changed and that can't be undone
-	held      *Request        // waits until the person has signed in
-	checking  *checking       // the checks that run now
-	began     time.Time       // the last turn
+	unsign    func()    // gives up the sign-in that waits for the browser
+	cut       *work     // the turn that never ended, until ready has looked at it
+	lost      []string  // files that this turn changed and that can't be undone
+	held      *Request  // waits until the person has signed in
+	checking  *checking // the checks that run now
+	began     time.Time // the last turn
+	failed    []Check   // what the last checks found that is new, and what was so before
+	old       []Check
 	auto      bool            // weft began it by itself
 	unchecked bool            // it changed files since the last checks
 	base      string          // the snapshot before that
@@ -149,6 +151,7 @@ type body struct {
 	Queue   []Request                         `json:"queue,omitempty"`
 	Work    *work                             `json:"work,omitempty"`
 	Access  string                            `json:"access,omitempty"`
+	Goal    *Goal                             `json:"goal,omitempty"` // Open reads it
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -167,6 +170,9 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 	for _, x := range list {
 		t := newThread(x.ID, x.Agent)
 		t.head.Title, t.head.Updated, t.head.Parent = x.Title, x.Updated, x.Parent
+		if x.Goal != "" {
+			t.head.Goal = asleep(x.Goal)
+		}
 		m.threads = append(m.threads, t)
 	}
 	return m, nil
@@ -204,6 +210,10 @@ func (t *thread) copyHead() Head {
 	h.Queue = []string{}
 	for _, q := range t.queue {
 		h.Queue = append(h.Queue, q.Text)
+	}
+	if h.Goal != nil {
+		g := *h.Goal
+		h.Goal = &g
 	}
 	h.Options, h.Commands, h.Files = slices.Clone(h.Options), slices.Clone(h.Commands), slices.Clone(h.Files)
 	return h
@@ -340,7 +350,7 @@ func (m *Manager) save(t *thread) {
 	m.printOut(t)
 	var changed []*Entry
 	var list []store.ThreadEntry
-	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access})
+	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal})
 	for _, e := range t.entries {
 		if e.saved == e.V+1 || err != nil {
 			continue
@@ -706,6 +716,11 @@ func (m *Manager) Ask(id string, r Request) error {
 	if m.closed {
 		return Refused("Another project is open now.")
 	}
+	if text, is := r.goalIn(); is && text == "" {
+		return Refused("Write what should be true when it is done, such as: /goal all tests pass")
+	} else if do := goalWord[strings.ToLower(text)]; is && do != "" {
+		return m.setGoal(t, do)
+	}
 	if t.inTurn || t.head.Status == Starting || t.head.Status == SignIn {
 		r.Kept = false
 		t.queue = append(t.queue, r)
@@ -748,13 +763,16 @@ func (m *Manager) Queue(id string, at int, send bool) error {
 	return nil
 }
 
-func (m *Manager) nextInQueue(t *thread) {
+// nextInQueue sends what waits, and says whether something did. m.mu is held.
+func (m *Manager) nextInQueue(t *thread) bool {
 	at := slices.IndexFunc(t.queue, func(r Request) bool { return !r.Kept })
 	if at >= 0 && !m.closed {
 		r := t.queue[at]
 		t.queue = slices.Delete(t.queue, at, at+1)
 		m.begin(t, r, nil)
+		return true
 	}
+	return false
 }
 
 // begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
@@ -763,13 +781,30 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Images: r.Images, About: r.About})
 	}
 	if t.head.Title == "" {
-		if t.head.Title = short(r.Text); t.head.Title == "" {
+		title, is := r.goalIn()
+		if !is {
+			title = r.Text
+		}
+		if t.head.Title = short(title); t.head.Title == "" {
 			t.head.Title = "Picture"
 		}
 	}
 	if r.Auto == "" {
 		t.repairs, t.repaired = 0, ""
 	}
+	if text, is := r.goalIn(); is {
+		t.head.Goal = &Goal{Text: text, Since: time.Now().UnixMilli()}
+	}
+	if g := t.head.Goal; g != nil {
+		g.is, g.why, g.Checks = "", "", false
+		if !g.Paused {
+			g.Turns++
+		}
+		if r.Auto == "" {
+			g.idle = 0
+		}
+	}
+	t.failed, t.old = nil, nil
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
@@ -842,8 +877,22 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	}
 	t.head.Updated = time.Now().UnixMilli()
 	m.save(t)
-	if !stopped && t.head.Status == Idle && !m.checkAfter(t) {
+	switch {
+	case stopped:
+		if m.closed {
+			m.pause(t, "weft was closed meanwhile.")
+		} else {
+			m.pause(t, "You stopped the agent.")
+		}
+	case t.head.Status == Idle && (t.head.Problem != "" || reason == acp.StopReasonRefusal || reason == acp.StopReasonCancelled):
+		m.pause(t, "The agent did not finish its round.")
 		m.nextInQueue(t)
+	case t.head.Status == Idle:
+		if !m.checkAfter(t) {
+			m.goOn(t)
+		}
+	case t.head.Status != SignIn:
+		m.pause(t, "The agent has a problem.")
 	}
 }
 
@@ -881,6 +930,10 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	blocks := []acp.ContentBlock{}
 	if len(t.tell) > 0 {
 		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
+	}
+	if text, is := r.goalIn(); is {
+		r.Text = text
+		blocks = append(blocks, acp.TextBlock(aboutGoal))
 	}
 	if r.From == Weft && r.Auto != "" {
 		blocks = append(blocks, acp.TextBlock("[This message is from weft, the app that you work in. The person did not write it, but they turned this on.]"))
@@ -960,6 +1013,9 @@ func (m *Manager) stop(t *thread) {
 	if t.head.Parent != "" { // what still waits came from the agent that started it
 		t.queue = slices.DeleteFunc(t.queue, func(r Request) bool { return r.From != "" })
 		m.headChanged(t)
+	}
+	if t.head.Status == Checking {
+		m.pause(t, "You stopped the checks.")
 	}
 	m.uncheck(t)
 	if !t.inTurn || t.stopping {

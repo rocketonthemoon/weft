@@ -315,6 +315,17 @@ func (s *Server) handTools() {
 			b, err := json.Marshal(out)
 			return tools.Result{Text: string(b)}, err
 		})
+	add(s, "goal", "Say how the goal stands", looks, "Says that the goal the person set is reached, or that you can't go on without them.", nil,
+		func(_ context.Context, u use, in struct {
+			Is  string `json:"is" about:"reached or blocked"`
+			Why string `json:"why" about:"in one or two sentences: how you know that it works, or what you need"`
+		}) (tools.Result, error) {
+			if in.Is != "reached" && in.Is != "blocked" || strings.TrimSpace(in.Why) == "" {
+				return tools.Result{}, tools.Mistake("Give is as reached or blocked, and why.")
+			}
+			text, err := u.Goal(in.Is, in.Why)
+			return tools.Result{Text: text}, err
+		})
 	for _, g := range groups {
 		s.group = g.ID
 		g.add(s)
