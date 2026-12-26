@@ -63,11 +63,12 @@
 
 <style>
   .sash { position: absolute; z-index: 5; touch-action: none; }
-  .sash::after { content: ""; position: absolute; inset: 0; background: var(--blue); opacity: 0; transition: opacity 0.1s; }
+  .sash::after { content: ""; position: absolute; inset: 0; --rib: var(--ink-hi); background: linear-gradient(90deg, transparent 3px, var(--rib) 3px 4px, transparent 4px 6px, var(--rib) 6px 7px, transparent 7px 9px, var(--rib) 9px 10px, transparent 10px); opacity: 0; transition: opacity 0.1s; }
+  .bottom::after { background: linear-gradient(transparent 3px, var(--rib) 3px 4px, transparent 4px 6px, var(--rib) 6px 7px, transparent 7px 9px, var(--rib) 9px 10px, transparent 10px); }
   /* Only for who rests here, not for who passes. */
   .sash:hover::after { opacity: 1; transition-delay: 0.25s; }
   .sash.held::after, .sash:focus-visible::after { opacity: 1; transition-delay: 0s; }
   .sash:focus-visible { outline: 0; }
-  .left, .right { top: 35px; bottom: 22px; width: 4px; cursor: ew-resize; }
-  .bottom { inset: -2px 0 auto; height: 4px; cursor: ns-resize; }
+  .left, .right { top: 36px; bottom: 26px; width: 13px; cursor: ew-resize; }
+  .bottom { inset: 0 0 auto; height: 13px; cursor: ns-resize; }
 </style>

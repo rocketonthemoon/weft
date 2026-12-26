@@ -62,22 +62,22 @@
 
 <style>
   .pick { display: flex; flex: 0 1 auto; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 6px; border-radius: 4px; color: var(--ink-3); white-space: nowrap; }
-  .option:hover:enabled, .option[aria-expanded="true"] { background: rgb(90 93 94 / 31%); color: var(--ink); }
+  .option { display: flex; align-items: center; gap: 3px; min-width: 0; height: 24px; color: var(--ink); white-space: nowrap; }
+  .option:hover:enabled, .option[aria-expanded="true"] { color: var(--ink-hi); }
   .option:disabled { cursor: default; opacity: 0.6; }
-  .option.warn { color: #e2c08d; }
+  .option.warn { color: var(--weld); }
   .option :global(span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .option :global(i) { flex: none; font-size: 14px; }
-  .ways { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 6; width: 310px; max-width: 100%; max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .ways { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 7; width: 310px; max-width: 100%; max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .end { flex: none; max-width: 65%; }
   .end .ways { left: auto; right: 0; }
-  .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 4px 8px 4px 6px; border-radius: 3px; text-align: left; white-space: normal; }
-  .ways button:hover, .ways button:focus-visible { background: var(--hover); }
+  .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 4px 8px 4px 6px; border-radius: 2px; text-align: left; white-space: normal; }
+  .ways button:hover, .ways button:focus-visible { background: var(--hover-2); }
   .ways span { min-width: 0; overflow-wrap: anywhere; }
   .ways i { flex: none; width: 16px; font-size: 14px; line-height: 18px; }
   .ways button[aria-checked="false"] i { visibility: hidden; }
   .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .ways p { margin: 0; padding: 6px 8px 2px; font-size: 12px; color: var(--ink-3); }
   .ways .last { margin-top: 4px; padding-left: 28px; border-top: 1px solid var(--line-2); border-radius: 0; }
-  .ways input { position: sticky; top: 0; z-index: 1; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--field); color: var(--ink); font: inherit; }
+  .ways input { position: sticky; top: 0; z-index: 1; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
 </style>

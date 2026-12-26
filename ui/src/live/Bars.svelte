@@ -41,19 +41,19 @@
   .bars { max-height: 40vh; overflow: auto; }
   .problem { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 12px; color: var(--ink-hi); user-select: text; }
   .problem + .problem { border-top: 1px solid var(--line-2); }
-  .bad { background: #3a1d1d; }
-  .warn { background: #3a2d14; }
-  .calm { background: #1d2b3a; }
+  .bad { background: var(--bad); }
+  .warn { background: var(--warn); }
+  .calm { background: var(--over); }
   .problem > i { color: var(--red); }
-  .warn > i { color: #e2c08d; }
-  .calm > i { color: #4daafc; }
+  .warn > i { color: var(--weld); }
+  .calm > i { color: var(--ink-hi); }
   span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
   b { font-weight: 600; }
-  .link { flex: none; min-height: 24px; color: #4daafc; }
+  .link { flex: none; min-height: 24px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .link:disabled { opacity: 0.5; cursor: default; }
   .link.first { font-weight: 600; }
   .more { display: flex; align-items: center; gap: 2px; color: var(--ink-hi); }
-  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
 </style>

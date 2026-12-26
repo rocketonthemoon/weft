@@ -4,11 +4,11 @@
 // person follows a link, the frame they used moves to the artboard of the page it now shows, and everything they
 // did stays with it: what they typed, a basket, a session in memory. A fresh frame takes the place it left.
 
-export const WIDTH = 1200;
+export const WIDTH = 1280;
 export const HEIGHT = 800;
-const GAP_X = 100;
-export const GAP_Y = 220; // the name of a page has room above it, also when all is shown small
-const COLUMNS = 3;
+const GAP_X = 105;
+export const GAP_Y = 175; // the name of a page has room above it, also when all is shown small
+const COLUMNS = 2;
 
 /** How many pages come on the canvas by themselves. Each is a live copy of the app. */
 export const LIMIT = 12;
@@ -185,6 +185,8 @@ export function canvasOf(origin: string, routes: string[], kept: Partial<Kept> |
   const c = emptyCanvas(origin, routes);
   c.removed = (kept?.removed ?? []).filter((p) => typeof p === "string");
   c.spots = Object.fromEntries(Object.entries(kept?.spots ?? {}).filter(([, s]) => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite)));
+  // Pages were smaller once, and stood three in a row. What was in that order comes into the new one.
+  if (Object.values(c.spots).some(([x]) => x === 1300 || x === 2600)) for (const [p, [x, y]] of Object.entries(c.spots)) if (!(x % 1300) && !(y % 1020)) delete c.spots[p];
   addRoutes(c);
   for (const p of kept?.added ?? []) if (typeof p === "string" && p.startsWith("/") && !p.startsWith("//")) addPage(c, origin + p);
   return c;
@@ -208,6 +210,16 @@ export const wheelZoom = (dy: number) => Math.exp(-Math.max(-25, Math.min(25, dy
 export function zoomAt(cam: Camera, factor: number, x: number, y: number): Camera {
   const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.z * factor));
   return { z, x: x - ((x - cam.x) * z) / cam.z, y: y - ((y - cam.y) * z) / cam.z };
+}
+
+/** The camera for a canvas that was just opened: the pages fill the width, and go on below. */
+export function start(list: Artboard[], width: number, height: number): Camera {
+  if (!list.length || width <= 0 || height <= 0) return { x: 24, y: 56, z: 0.5 };
+  const x0 = Math.min(...list.map((a) => a.x));
+  const y0 = Math.min(...list.map((a) => a.y));
+  const w = Math.max(...list.map((a) => a.x + WIDTH)) - x0;
+  const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 47) / w, (height - 80) / HEIGHT)));
+  return { z, x: 24 - x0 * z, y: 56 - y0 * z };
 }
 
 /** The camera that shows these artboards in a view of this size. */

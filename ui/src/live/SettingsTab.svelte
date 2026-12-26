@@ -173,17 +173,17 @@
   .settings { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--bg); container-type: inline-size; }
   .head { display: flex; gap: 8px; flex: none; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   .head input { flex: 1; min-width: 80px; }
-  input:not([type="checkbox"], [type="color"]), select { height: 28px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  input:not([type="checkbox"], [type="color"]), select { height: 28px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
   input:disabled { opacity: 0.5; }
-  .plain { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .plain:hover:enabled { background: var(--line-2); }
+  .plain { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; }
+  .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .plain:disabled { opacity: 0.5; cursor: default; }
   .plain i { font-size: 14px; }
-  .trouble { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 16px; background: #3a2d14; color: var(--ink-hi); }
+  .trouble { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 16px; background: var(--warn); color: var(--ink-hi); }
   .trouble span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
   .where { flex: none; margin: 0; padding: 8px 16px; font: 12px/18px var(--mono); overflow-wrap: anywhere; user-select: text; }
   .where span { display: block; font-family: system-ui, sans-serif; user-select: none; }
-  .where .bad { color: #e2c08d; }
+  .where .bad { color: var(--weld); }
   .file { flex: 1; min-height: 0; }
   .two { display: flex; flex: 1; min-height: 0; }
   nav { flex: none; width: 200px; padding: 8px 0; overflow: auto; border-right: 1px solid var(--line); }
@@ -191,7 +191,7 @@
   nav button:hover { background: var(--hover); }
   nav button.on { background: var(--sel); color: var(--ink-hi); }
   nav i { font-size: 14px; }
-  nav b { min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+  nav b { min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
   .scroll { flex: 1; min-width: 0; overflow: auto; }
   .page { max-width: 760px; padding: 20px 32px 48px; }
   h1 { margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--ink-hi); overflow-wrap: anywhere; }
@@ -208,14 +208,14 @@
   input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
   .number { width: 88px; }
   .words, select { width: 100%; max-width: 320px; }
-  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(255 255 255 / 25%); border-radius: 4px; color: #fff; }
+  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(255 255 255 / 25%); border-radius: 2px; color: var(--ink-hi); }
   .swatch.on, .any.on { outline: 1px solid var(--ink-hi); outline-offset: 1px; }
-  .any { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 1px solid var(--line-2); border-radius: 4px; cursor: pointer; }
+  .any { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 1px solid var(--edge); border-radius: 2px; cursor: pointer; }
   .any input { width: 24px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   .icon i { font-size: 14px; }
-  .no { margin: 6px 0 0; color: #f48771; }
+  .no { margin: 6px 0 0; color: var(--madder); }
   .warn { color: var(--ink-hi); }
   .check { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; color: var(--ink-hi); }
   .check input { margin-top: 1px; }
@@ -223,7 +223,7 @@
   .rule { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
   code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); }
   form { display: flex; gap: 8px; }
-  .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: #4daafc; }
+  .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .go:hover { text-decoration: underline; }
   @container (max-width: 620px) {
     nav { width: 176px; }

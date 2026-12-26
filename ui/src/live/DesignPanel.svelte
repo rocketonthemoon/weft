@@ -137,9 +137,9 @@
 <style>
   .none { flex: 1; padding: 21px 20px; }
   h2 { margin: 0 0 6px; font-size: 15px; line-height: 22px; font-weight: 400; color: var(--ink-hi); }
-  .choose { height: 24px; margin-top: 14px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .choose { height: 24px; margin-top: 14px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: var(--on); }
   .choose:hover:enabled { background: var(--blue-hover); }
-  .choose:disabled { background: var(--field); color: var(--ink-3); cursor: default; }
+  .choose:disabled { background: var(--over); color: var(--ink-3); cursor: default; }
   p { margin: 0; color: var(--ink-3); }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .head, section, fieldset { padding: 10px 12px; border-bottom: 1px solid var(--line); }
@@ -148,9 +148,9 @@
   .first strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .first span { min-width: 72px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .head i { font-size: 14px; color: var(--ink-3); }
-  .head .part { color: #ee9d28; }
+  .head .part { color: var(--weld); }
   .file { min-width: 0; overflow: hidden; }
-  .file:hover { color: #4daafc; }
+  .file:hover { color: var(--ink-hi); }
   .file span { overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
   fieldset { margin: 0; border-width: 0 0 1px; min-width: 0; }
   legend, h3 { float: left; width: 100%; margin: 0 0 6px; padding: 0; font-size: 11px; font-weight: 700; }
@@ -164,21 +164,21 @@
   .last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); display: block !important; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
   .line > span { flex: none; width: 76px; }
-  select { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
+  select { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
   .aligns { display: flex; flex: 1; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
-  .aligns button { flex: 1; height: 24px; background: var(--field); }
-  .aligns button[aria-pressed="true"] { background: var(--sel); color: #fff; }
+  .aligns button { flex: 1; height: 24px; background: var(--over); }
+  .aligns button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .state { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
   .says { display: flex; flex: 1; align-items: center; gap: 6px; }
-  .says i { color: #73c991; }
-  .link { color: #4daafc; }
+  .says i { color: var(--lichen); }
+  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .reset { display: flex; align-items: center; gap: 5px; }
   .reset:hover { color: var(--ink-hi); }
   .asks { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
   .does { display: flex; gap: 6px; }
-  .does button { min-height: 24px; padding: 0 9px; white-space: nowrap; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .does button:hover { background: var(--line-2); }
-  .does .go { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .does button { min-height: 24px; padding: 0 9px; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; }
+  .does button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .does .go { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .does .go:hover { background: var(--blue-hover); }
 </style>

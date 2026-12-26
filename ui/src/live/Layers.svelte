@@ -55,9 +55,9 @@
 <div role="tree" aria-label="Layers">
   {#each rows as r, i (r.l.id)}
     <div class="row" class:on={r.l.id === design.id} role="treeitem" aria-label="{r.l.from.name || r.l.label}{r.times > 1 ? `, used ${r.times} times` : r.l.text ? `, ${r.l.text}` : ""}" aria-selected={r.l.id === design.id} aria-expanded={r.kids ? r.open : undefined} aria-level={r.depth + 1} data-layer={r.l.id} tabindex={r.l.id === design.id || (!design.id && !i) ? 0 : -1}
-      style:padding-left="{8 + r.depth * 12}px" title={r.l.text} onclick={() => onchoose(r.l.id)} onkeydown={(e) => key(e, i)}>
+      style:padding-left="{10 + r.depth * 14}px" title={r.l.text} onclick={() => onchoose(r.l.id)} onkeydown={(e) => key(e, i)}>
       {#if r.kids}<button class="twist" tabindex="-1" aria-label={r.open ? "Close" : "Open"} onclick={(e) => { e.stopPropagation(); shut[r.l.id] = r.open; }}><i aria-hidden="true" class="codicon codicon-chevron-{r.open ? 'down' : 'right'}"></i></button>{:else}<span class="twist"></span>{/if}
-      <i aria-hidden="true" class="codicon codicon-{r.l.from.name ? 'symbol-class' : (icons[r.l.label] ?? 'symbol-namespace')}" class:part={!!r.l.from.name}></i>
+      <i aria-hidden="true" class="codicon old codicon-{r.l.from.name ? 'symbol-class' : (icons[r.l.label] ?? 'symbol-namespace')}"></i>
       <span class="name">{r.l.from.name || r.l.label}</span>
       {#if r.times > 1}<small>used {r.times} times</small>{:else if !r.l.from.name && r.l.text}<small>{r.l.text}</small>{/if}
     </div>
@@ -65,14 +65,13 @@
 </div>
 
 <style>
-  .row { display: flex; align-items: center; gap: 5px; height: 22px; padding-right: 8px; cursor: pointer; }
+  .row { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 12px; cursor: pointer; }
   .row:hover { background: var(--hover); }
-  .row.on { background: var(--sel); color: #fff; }
-  .twist { flex: none; display: grid; width: 24px; height: 22px; margin: 0 -4px; place-items: center; }
-  i { flex: none; font-size: 14px; color: var(--ink-3); }
-  .part { color: #ee9d28; }
-  .on i { color: #fff; }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .twist { flex: none; display: grid; width: 16px; height: 22px; place-items: center; }
+  i { flex: none; font-size: 16px; color: var(--ink-hi); }
+  .twist i { color: var(--ink-3); }
   .name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
+  small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink-3); }
   .on small { color: inherit; }
 </style>

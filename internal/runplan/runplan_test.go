@@ -137,8 +137,12 @@ func TestPages(t *testing.T) {
 		files["w/"+f] = &fstest.MapFile{}
 	}
 	want := []string{"/", "/cart", "/blog/[slug]"}
-	if got := pages(files, Process{Dir: "w", FoundIn: "w/package.json"}); !reflect.DeepEqual(got, want) {
+	got, from := pages(files, Process{Dir: "w", FoundIn: "w/package.json"})
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("pages = %q, want %q", got, want)
+	}
+	if want := map[string]string{"/": "w/pages/index.tsx", "/cart": "w/src/routes/(shop)/cart/+page.svelte", "/blog/[slug]": "w/pages/blog/[slug].tsx"}; !reflect.DeepEqual(from, want) {
+		t.Errorf("their files = %q, want %q", from, want)
 	}
 }
 

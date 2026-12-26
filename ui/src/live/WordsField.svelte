@@ -37,6 +37,6 @@
 <style>
   .line { display: flex; gap: 8px; min-height: 30px; padding: 2px 0; }
   label { flex: none; width: 76px; line-height: 26px; }
-  textarea { flex: 1; min-width: 0; min-height: 26px; padding: 3px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; line-height: 18px; resize: none; user-select: text; }
+  textarea { flex: 1; min-width: 0; min-height: 26px; padding: 3px 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; line-height: 18px; resize: none; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--blue); }
 </style>

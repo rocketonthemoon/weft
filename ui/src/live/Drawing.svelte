@@ -356,7 +356,7 @@
   .guide { background: #ff4d8d; }
   .name { position: absolute; height: 24px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
   .name:hover, .name.on { color: var(--focus); }
-  .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 3px; background: #1a8cff; color: #fff; font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 2px; background: #1a8cff; color: #fff; font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
   .grip { position: absolute; }
   /* More of a grip lies outside, so that what is small can still be moved. */
   .grip.n, .grip.s { height: 11px; margin-top: -8px; cursor: ns-resize; }
@@ -374,20 +374,20 @@
   .words { position: absolute; margin: 0; resize: none; overflow: hidden; border: 0 solid transparent; outline: 0; background: none; color: transparent; user-select: text; cursor: text; }
   .words::selection { background: rgb(26 140 255 / 30%); color: transparent; }
   .top { position: absolute; left: 0; right: 0; top: 0; }
-  .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: #1d2b3a; color: var(--ink-hi); }
+  .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: var(--over); color: var(--ink-hi); }
   .ask span { flex: 1; min-width: 200px; }
-  .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .ask button:hover { background: var(--line-2); }
+  .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
+  .ask button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
   h2 { margin: 0; font-size: 18px; font-weight: 400; color: var(--ink-hi); }
   .empty p { margin: 8px 0 0; color: var(--ink-3); }
-  .empty button { justify-self: center; height: 26px; margin-top: 16px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: #fff; pointer-events: auto; }
+  .empty button { justify-self: center; height: 26px; margin-top: 16px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: var(--on); pointer-events: auto; }
   .empty button:hover { background: var(--blue-hover); }
-  .hint { position: absolute; left: 50%; bottom: 62px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; text-align: center; pointer-events: none; }
-  .tools { position: absolute; left: 50%; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 40%); cursor: default; }
-  .tools button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 5px; color: var(--ink-3); cursor: pointer; }
-  .tools button:hover:enabled { background: rgb(255 255 255 / 8%); color: var(--ink-hi); }
+  .hint { position: absolute; left: 50%; bottom: 62px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); border-radius: 2px; text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--bg); }
+  .tools { position: absolute; left: 50%; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--over); border-radius: 2px; cursor: default; box-shadow: 0 0 0 3px var(--bg); }
+  .tools button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 2px; color: var(--ink-3); cursor: pointer; }
+  .tools button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .tools button:disabled { opacity: 0.4; cursor: default; }
-  .tools button[aria-pressed="true"] { background: var(--blue); color: #fff; }
-  .bar { width: 1px; height: 18px; margin: 0 4px; background: #454545; }
+  .tools button[aria-pressed="true"] { background: var(--blue); color: var(--on); }
+  .bar { width: 1px; height: 18px; margin: 0 4px; background: var(--rib); }
 </style>

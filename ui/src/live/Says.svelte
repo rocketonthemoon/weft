@@ -37,16 +37,16 @@
   ul { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
   li { display: flex; gap: 6px; }
   .mark { flex: none; min-width: 10px; color: var(--ink-3); }
-  code { font: 12px/18px var(--mono); background: #2a2a2a; border-radius: 3px; padding: 1px 4px; }
-  pre { margin: 0; padding: 8px 10px; background: #1f1f1f; border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; }
+  code { font: 12px/18px var(--mono); background: var(--well); border-radius: 2px; padding: 1px 4px; }
+  pre { margin: 0; padding: 8px 10px; background: var(--well); border: 1px solid var(--line); border-radius: 2px; overflow-x: auto; }
   pre code { padding: 0; background: none; }
-  a { color: #4daafc; }
+  a { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .wide { overflow-x: auto; }
   table { border-collapse: collapse; }
   th, td { padding: 3px 8px; border: 1px solid var(--line-2); text-align: left; overflow-wrap: normal; }
-  .plan { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 4px; }
+  .plan { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 2px; }
   .plan div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   small { font-size: 12px; color: var(--ink-3); }
-  .plan button { align-self: flex-start; height: 24px; padding: 0 10px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .plan button { align-self: flex-start; height: 24px; padding: 0 10px; border-radius: 2px; background: var(--blue); color: var(--on); }
   .plan button:hover { background: var(--blue-hover); }
 </style>

@@ -37,7 +37,7 @@ function follow(e: MouseEvent, address: string) {
   else window.open(address, "_blank", "noopener");
 }
 
-const looks = (v: Values) => ({ fontSize: v["terminal.fontSize"], fontFamily: `${fontName(v["terminal.fontFamily"])}Menlo, Monaco, Consolas, "Courier New", monospace`, cursorBlink: v["terminal.cursorBlink"], scrollback: v["terminal.scrollback"] });
+const looks = (v: Values) => ({ fontSize: v["terminal.fontSize"], fontFamily: `${fontName(v["terminal.fontFamily"])}"JetBrains Mono Variable", Menlo, Monaco, Consolas, "Courier New", monospace`, cursorBlink: v["terminal.cursorBlink"], scrollback: v["terminal.scrollback"] });
 
 export class Terminals {
   #all = new Map<string, Entry>();
@@ -54,8 +54,12 @@ export class Terminals {
     let e = this.#all.get(id);
     if (!e) {
       const term = new Terminal({
-        convertEol: false, lineHeight: 1.3, ...this.#looks,
-        theme: { background: "#181818", foreground: "#cccccc", cursor: "#cccccc", selectionBackground: "#264f78" },
+        convertEol: false, lineHeight: 1.25, ...this.#looks,
+        theme: {
+          background: "#131313", foreground: "#dadad8", cursor: "#f1f0ed", cursorAccent: "#131313", selectionBackground: "#505050",
+          black: "#2e2e2e", red: "#f68c74", green: "#9dcb8e", yellow: "#e8c95f", blue: "#a5c6d4", magenta: "#e59bcb", cyan: "#a5c6d4", white: "#dadad8",
+          brightBlack: "#a6a6a3", brightRed: "#f9ab99", brightGreen: "#b7dbab", brightYellow: "#efd98b", brightBlue: "#c3dae3", brightMagenta: "#eebadb", brightCyan: "#c3dae3", brightWhite: "#f1f0ed",
+        },
       });
       const says = (address = "") => { if (term.element) term.element.title = address; }; // the text of a link can say something else
       const hints = { hover: (_: MouseEvent, address: string) => says(address), leave: () => says() };

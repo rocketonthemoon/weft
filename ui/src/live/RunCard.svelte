@@ -64,7 +64,7 @@
 </form>
 
 <style>
-  .card { box-sizing: border-box; width: min(520px, 100%); padding: 20px; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); text-align: left; }
+  .card { box-sizing: border-box; width: min(520px, 100%); padding: 20px; background: var(--over); border-radius: 2px; text-align: left; box-shadow: 0 0 0 3px var(--bg); }
   h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); }
   p { margin: 4px 0 0; color: var(--ink-3); }
   .process { margin-top: 16px; }
@@ -72,20 +72,20 @@
   .dir { color: var(--ink-3); }
   label { display: flex; align-items: center; gap: 4px; margin-left: auto; }
   label input { accent-color: var(--blue); margin: 0; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   .command:focus { outline: 0; border-color: var(--blue); }
-  .command { width: 100%; height: 28px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: 12px var(--mono); user-select: text; }
+  .command { width: 100%; height: 28px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); font: 12px var(--mono); user-select: text; }
   code { font: 12px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; }
-  .link { display: flex; align-items: center; gap: 4px; height: 24px; margin-top: 8px; color: #4daafc; }
+  .link { display: flex; align-items: center; gap: 4px; height: 24px; margin-top: 8px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .rights { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-2); }
   .link:hover { text-decoration: underline; }
   footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .end { display: flex; gap: 8px; margin-left: auto; }
   footer button { height: 26px; padding: 0 14px; border-radius: 2px; }
-  .second { background: var(--field); border: 1px solid var(--line-2); }
-  .second:hover { background: var(--line-2); }
-  .go { background: var(--blue); color: #fff; }
+  .second { border: 1px solid var(--edge); }
+  .second:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .go { background: var(--blue); color: var(--on); }
   .go:hover { background: var(--blue-hover); }
-  .go:disabled { background: var(--field); color: var(--ink-3); cursor: default; }
+  .go:disabled { background: var(--over); color: var(--ink-3); cursor: default; }
 </style>

@@ -38,13 +38,13 @@
   h2 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; }
   article { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 10px 20px; border-bottom: 1px solid var(--line); }
   .name { display: flex; align-items: center; gap: 6px; }
-  .name i { width: 14px; font-size: 14px; text-align: center; color: #73c991; }
+  .name i { width: 14px; font-size: 14px; text-align: center; color: var(--lichen); }
   .name .ended { color: var(--ink-3); }
-  .name .waiting, .name .setup { color: #e2c08d; }
+  .name .waiting, .name .setup { color: var(--weld); }
   b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
   .says { color: var(--ink-3); }
-  .says.up { color: #73c991; }
-  .name .failed, .says.failed { color: #ff7b72; }
+  .says.up { color: var(--lichen); }
+  .name .failed, .says.failed { color: var(--madder); }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }
   p { margin: 0; color: var(--ink-3); overflow-wrap: anywhere; user-select: text; }
   .why { color: var(--ink); }
@@ -52,14 +52,14 @@
   .do { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
   .space { flex: 1; }
   .name .running { font-size: 10px; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
-  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
+  .icon:hover:enabled { background: var(--hover-2); }
   button:disabled { opacity: 0.4; cursor: default; }
   .plain, .go { height: 24px; padding: 0 10px; border-radius: 2px; }
-  .plain { border: 1px solid var(--line-2); background: var(--field); }
-  .plain:hover { background: var(--line-2); }
-  .go { background: var(--blue); color: #fff; }
+  .plain { border: 1px solid var(--edge); }
+  .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .go { background: var(--blue); color: var(--on); }
   .go:hover:enabled { background: var(--blue-hover); }
-  .link { min-height: 24px; margin: 8px 20px; color: #4daafc; }
+  .link { min-height: 24px; margin: 8px 20px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
 </style>

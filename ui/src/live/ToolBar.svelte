@@ -19,15 +19,15 @@
   {#each ways as [id, name, key, icon] (id)}
     {#if id === "comment"}<span class="line"></span>{/if}
     <button aria-label={name} aria-pressed={way === id} title="{name} ({key})" onclick={() => onway(id)}>
-      {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3 2.6 13 6.7 8.8 8.4 7 12.8z" fill="none" stroke="currentColor" stroke-linejoin="round" /></svg>{/if}
+      {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 2.5 13 6.8 8.8 8.6 7 13z" fill="none" stroke="currentColor" stroke-width="1.25" /></svg>{/if}
     </button>
   {/each}
 </div>
 
 <style>
-  .tools { position: absolute; left: 50%; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 40%); cursor: default; }
-  button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 5px; color: var(--ink-3); }
-  button:hover { background: rgb(255 255 255 / 8%); color: var(--ink-hi); }
-  button[aria-pressed="true"] { background: var(--blue); color: #fff; }
-  .line { width: 1px; height: 18px; margin: 0 4px; background: #454545; }
+  .tools { position: absolute; left: 50%; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  button { display: grid; place-items: center; width: 34px; height: 32px; border-radius: 0; color: var(--ink-3); }
+  button:hover { background: var(--hover-2); color: var(--ink-hi); }
+  button[aria-pressed="true"] { background: var(--blue); color: var(--on); }
+  .line { width: 9px; height: 32px; margin: 0 4px; background: var(--seam-down) -2px 0 / 13px 100%; }
 </style>

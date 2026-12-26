@@ -105,17 +105,17 @@
   .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
-  .which em { margin-left: 4px; font-style: normal; color: #e2c08d; }
+  .which em { margin-left: 4px; font-style: normal; color: var(--weld); }
   .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
-  small { font-size: 12px; color: #e2c08d; }
-  small.added { color: #73c991; }
-  small.deleted { color: #ff7b72; }
+  small { font-size: 12px; color: var(--weld); }
+  small.added { color: var(--lichen); }
+  small.deleted { color: var(--madder); }
   .bar { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 8px 0 16px; }
   .path { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .bar button, .which button { min-height: 24px; padding: 0 8px; border-radius: 2px; }
-  .bar button:hover:enabled:not(.go), .which button:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .bar button:hover:enabled:not(.go), .which button:hover:enabled { background: var(--hover-2); }
   button:disabled { opacity: 0.5; cursor: default; }
-  .go { background: var(--blue); color: #fff; }
+  .go { background: var(--blue); color: var(--on); }
   .go:hover:enabled { background: var(--blue-hover); }
   .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
   .hunk { border-top: 1px solid var(--line); outline: 0; }

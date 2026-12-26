@@ -176,48 +176,48 @@
   h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
   h3 { display: flex; align-items: center; gap: 2px; height: 24px; margin: 8px 0 0; padding: 0 12px 0 20px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; }
   .t { flex: 1; }
-  .n { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: #616161; color: #f8f8f8; font-weight: 400; line-height: 16px; text-align: center; }
+  .n { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 2px; background: #616161; color: #f8f8f8; font-weight: 400; line-height: 16px; text-align: center; }
   p { margin: 0; padding: 6px 20px; color: var(--ink-3); overflow-wrap: anywhere; }
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 0 20px; }
   .message { position: relative; }
-  textarea { display: block; width: 100%; min-height: 28px; padding: 4px 28px 4px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; line-height: 18px; resize: none; overflow: auto hidden; user-select: text; }
+  textarea { display: block; width: 100%; min-height: 28px; padding: 4px 28px 4px 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; line-height: 18px; resize: none; overflow: auto hidden; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--blue); }
   .message .icon { position: absolute; right: 2px; top: 2px; height: 24px; }
   .go, .plain { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 3px 10px; border-radius: 2px; white-space: normal; }
-  .go { background: var(--blue); color: #fff; }
+  .go { background: var(--blue); color: var(--on); }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go.second, .plain { background: var(--field); border: 1px solid var(--line-2); color: var(--ink); }
-  .go.second:hover:enabled, .plain:hover:enabled { background: var(--line-2); }
+  .go.second, .plain { border: 1px solid var(--edge); color: var(--ink); }
+  .go.second:hover:enabled, .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   button:disabled { opacity: 0.5; cursor: default; }
-  .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1d2b3a; border-radius: 2px; }
+  .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--over); border-radius: 2px; }
   .ask p { color: var(--ink-hi); }
-  .row { display: flex; align-items: center; height: 22px; padding-right: 12px; }
+  .row { display: flex; align-items: center; height: 26px; padding-right: 12px; }
   .row:hover, .row:focus-within { background: var(--hover); }
-  .row.on { background: #04395e; }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .file { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 100%; padding-left: 20px; text-align: left; }
-  .file i { flex: none; font-size: 14px; color: #519aba; }
+  .file i { flex: none; font-size: 14px; color: var(--ink-3); }
   .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file small { flex: 1 2 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
   .hint { margin: 0; padding: 0; color: var(--ink-3); }
   .solve { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; padding: 0 12px 0 40px; white-space: nowrap; font-size: 12px; }
   .solve span { flex: 1 0 auto; color: var(--ink-3); }
-  .text { min-height: 24px; color: #4daafc; }
+  .text { min-height: 24px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .text:hover { text-decoration: underline; }
   .do { display: flex; width: 0; overflow: hidden; }
   .row:hover .do, .row:focus-within .do { width: auto; }
-  .icon { display: grid; place-items: center; width: 24px; height: 22px; flex: none; border-radius: 5px; }
-  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 24px; height: 22px; flex: none; border-radius: 2px; }
+  .icon:hover:enabled { background: var(--hover-2); }
   b { flex: none; width: 16px; margin-left: 4px; font-weight: 400; text-align: center; }
-  .changed, .renamed { color: #e2c08d; }
-  .added, .new { color: #73c991; }
-  .deleted { color: #ff7b72; }
+  .changed, .renamed { color: var(--weld); }
+  .added, .new { color: var(--lichen); }
+  .deleted { color: var(--madder); }
   .file .deleted { text-decoration: line-through; }
-  .conflict { color: #e4676b; }
+  .conflict { color: var(--madder); }
   .graph { padding-bottom: 12px; }
-  .commit { position: relative; display: flex; align-items: center; width: 100%; height: 22px; padding: 0 12px 0 40px; text-align: left; }
+  .commit { position: relative; display: flex; align-items: center; width: 100%; height: 26px; padding: 0 12px 0 40px; text-align: left; }
   .commit:hover { background: var(--hover); }
-  .commit.on { background: #04395e; }
+  .commit.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .commit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .commit::before { position: absolute; left: 25px; top: 0; bottom: 0; width: 1px; background: var(--blue); content: ""; }
   .commit:first-child::before { top: 11px; }

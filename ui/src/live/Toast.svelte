@@ -14,9 +14,9 @@
 </div>
 
 <style>
-  .toast { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; align-items: flex-start; gap: 8px; max-width: min(380px, calc(100% - 24px)); padding: 9px 8px 9px 12px; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); color: var(--ink-hi); cursor: auto; user-select: text; }
-  .toast > i { color: #73c991; line-height: 18px; }
+  .toast { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; align-items: flex-start; gap: 8px; max-width: min(380px, calc(100% - 24px)); padding: 9px 8px 9px 12px; background: var(--over); border-radius: 2px; color: var(--ink-hi); cursor: auto; user-select: text; box-shadow: 0 0 0 3px var(--bg); }
+  .toast > i { color: var(--lichen); line-height: 18px; }
   span { overflow-wrap: anywhere; }
-  button { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin: -2px 0; border-radius: 5px; }
-  button:hover { background: rgb(90 93 94 / 31%); }
+  button { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin: -2px 0; border-radius: 2px; }
+  button:hover { background: var(--hover-2); }
 </style>

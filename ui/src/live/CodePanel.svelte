@@ -179,7 +179,7 @@
 
 <section aria-label="Code">
   {#if t}
-    <div class="bar"><span class="path">{t.path.split("/").join(" › ")}</span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
+    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
         <div class="acts"><button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div></div>
@@ -206,37 +206,42 @@
 
 <style>
   section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-  .bar { display: flex; align-items: center; gap: 8px; flex: none; height: 28px; padding: 0 12px 0 16px; color: var(--ink-3); }
-  .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar button { height: 24px; padding: 0 8px; border-radius: 2px; color: var(--ink); }
+  .bar { display: flex; align-items: center; gap: 14px; flex: none; height: 40px; padding: 0 18px 0 16px; color: var(--ink-3); }
+  .d { color: var(--ink-3); }
+  .bar b { font-weight: 400; color: var(--ink-hi); }
+  .shown { display: flex; align-items: center; gap: 7px; }
+  .bar .chip { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
+  .chip i { font-size: 14px; }
+  .space { flex: 1; }
+  .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
+  .bar button { height: 28px; border-radius: 2px; color: var(--ink); }
   .bar button:disabled { opacity: 0.5; cursor: default; }
-  .bar button:hover:enabled { background: rgb(90 93 94 / 31%); }
-  .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 5px 12px 5px 16px; background: #1d2b3a; color: var(--ink-hi); }
+  .bar button:hover:enabled { color: var(--ink-hi); }
+  .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 6px 18px 6px 16px; background: var(--over); color: var(--ink-hi); }
   .ask span { flex: 1; min-width: 200px; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .ask button:hover { background: var(--line-2); }
-  .ask .go { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .ask button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .ask button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .ask .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .ask .go:hover { background: var(--blue-hover); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
-  .picture { position: absolute; inset: 28px 0 0; display: grid; place-items: center; padding: 16px; }
-  .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(#3a3a3a 0 25%, #2c2c2c 0 50%) 0 0 / 12px 12px; }
+  .picture { position: absolute; inset: 40px 0 0; display: grid; place-items: center; padding: 16px; }
+  .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }
   .out { display: none; }
   .differs { max-height: 45%; flex: none; overflow: auto; border-bottom: 1px solid var(--line-2); }
   .differs p { padding: 6px 16px; }
   .editor :global(.weft-sides) { display: flex; gap: 2px; align-items: center; height: 24px; font: 12px var(--sans, inherit); white-space: nowrap; }
-  .editor :global(.weft-sides button) { height: 20px; padding: 0 8px; border: 0; border-radius: 2px; background: none; color: #4daafc; font: inherit; cursor: pointer; }
-  .editor :global(.weft-sides button:hover) { background: rgb(90 93 94 / 45%); color: var(--ink-hi); }
+  .editor :global(.weft-sides button) { height: 20px; padding: 0 8px; border: 0; border-radius: 2px; background: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; font: inherit; cursor: pointer; }
+  .editor :global(.weft-sides button:hover) { background: var(--hover-2); color: var(--ink-hi); }
   .editor :global(.weft-sides button:focus-visible) { outline: 1px solid var(--focus); }
-  .editor :global(.weft-mine) { background: rgb(64 200 174 / 18%); }
-  .editor :global(.weft-theirs) { background: rgb(64 166 255 / 18%); }
-  .past { display: flex; align-items: center; gap: 4px; }
-  .past i { font-size: 14px; }
-  .past[aria-pressed="true"] { background: rgb(90 93 94 / 45%); color: var(--ink-hi); }
-  .editor :global(:is(.weft-added, .weft-changed)) { width: 3px !important; margin-left: 3px; background: #2ea043; }
-  .editor :global(.weft-changed) { background: #0078d4; }
-  .editor :global(.weft-gone) { width: 0 !important; height: 0 !important; margin: -4px 0 0 3px; border: 4px solid transparent; border-left-color: #f85149; }
-  .editor :global(.weft-note) { color: #6e7681; font-style: italic; }
+  .editor :global(.weft-mine) { background: rgb(157 203 142 / 16%); }
+  .editor :global(.weft-theirs) { background: rgb(165 198 212 / 16%); }
+  .past { display: flex; align-items: center; gap: 6px; }
+  .past[aria-pressed="true"] { color: var(--ink-hi); font-weight: 600; }
+  .editor :global(:is(.weft-added, .weft-changed)) { width: 2px !important; margin-left: 16px; background: var(--orchil); }
+  .editor :global(.margin-view-overlays .line-numbers) { transform: translateX(4px); }
+  .editor :global(.weft-gone) { width: 0 !important; height: 0 !important; margin: -4px 0 0 14px; border: 4px solid transparent; border-left-color: var(--madder); }
+  .editor :global(.weft-note) { color: #969693; font-style: italic; }
 </style>

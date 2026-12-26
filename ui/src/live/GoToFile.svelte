@@ -55,12 +55,12 @@
 
 <style>
   .behind { position: fixed; inset: 0; z-index: 60; }
-  .picker { position: fixed; top: 6px; left: 50%; z-index: 61; width: min(560px, calc(100vw - 32px)); padding: 6px; transform: translateX(-50%); background: #222; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / 45%); }
+  .picker { position: fixed; top: 6px; left: 50%; z-index: 61; width: min(560px, calc(100vw - 32px)); padding: 6px; transform: translateX(-50%); background: var(--well); border: 1px solid var(--rib); border-radius: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 45%); }
   input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   #goto { max-height: min(420px, 60vh); margin-top: 6px; overflow: auto; }
-  [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; border-radius: 3px; text-align: left; }
-  [role="option"].on { background: #04395e; color: var(--ink-hi); }
-  i { flex: none; font-size: 14px; color: #519aba; }
+  [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; border-radius: 2px; text-align: left; }
+  [role="option"].on { background: var(--sel); color: var(--ink-hi); }
+  i { flex: none; font-size: 14px; color: var(--ink-3); }
   span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
   em { flex: none; font-size: 12px; font-style: normal; color: var(--ink-3); }

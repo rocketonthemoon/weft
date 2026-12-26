@@ -98,11 +98,11 @@
 
 <style>
   .behind { position: fixed; inset: 0; z-index: 60; }
-  .picker { position: fixed; top: 6px; left: 50%; z-index: 61; width: min(560px, calc(100vw - 32px)); padding: 6px; transform: translateX(-50%); background: #222; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / 45%); }
+  .picker { position: fixed; top: 6px; left: 50%; z-index: 61; width: min(560px, calc(100vw - 32px)); padding: 6px; transform: translateX(-50%); background: var(--well); border: 1px solid var(--rib); border-radius: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 45%); }
   input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   #branches { max-height: min(420px, 60vh); margin-top: 6px; overflow: auto; }
-  [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 8px; border-radius: 3px; text-align: left; }
-  [role="option"].on { background: #04395e; color: var(--ink-hi); }
+  [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 8px; border-radius: 2px; text-align: left; }
+  [role="option"].on { background: var(--sel); color: var(--ink-hi); }
   i { flex: none; }
   span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { flex: none; font-size: 12px; color: var(--ink-3); }
@@ -112,9 +112,9 @@
   h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
   .way p { padding: 0 0 4px; color: var(--ink); }
-  .way button { min-height: 28px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .way button:hover:enabled { background: var(--line-2); }
-  .way .go { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .way button { min-height: 28px; border: 1px solid var(--edge); border-radius: 2px; }
+  .way button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
+  .way .go { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .way .go:hover:enabled { background: var(--blue-hover); }
   button:disabled { opacity: 0.6; cursor: default; }
 </style>

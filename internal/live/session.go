@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,6 +38,7 @@ type session struct {
 	approved bool
 	trusted  bool // git may run here; guarded by Server.mu
 	routes   []string
+	sources  map[string]string // the file of each route
 	procs    []*proc
 	threads  *agent.Manager
 	code     code
@@ -90,6 +92,7 @@ type State struct {
 	Plan      []runplan.Process `json:"plan"`
 	Processes []proc            `json:"processes"`
 	Routes    []string          `json:"routes"`
+	Sources   map[string]string `json:"sources"`          // the project's file that each route is written in
 	Canvas    json.RawMessage   `json:"canvas,omitempty"` // how the person left the canvas
 }
 
@@ -107,13 +110,14 @@ func (s *Server) current(ctx context.Context) (State, error) {
 // running is the state without the list of projects. s.mu is held.
 func (s *Server) running() State {
 	s.rev++
-	st := State{Launch: s.launch, Mended: s.cfg.Mended, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}}
+	st := State{Launch: s.launch, Mended: s.cfg.Mended, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}, Sources: map[string]string{}}
 	if ss := s.session; ss != nil {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved
 		st.Canvas = ss.canvas
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
+		maps.Copy(st.Sources, ss.sources)
 		for _, p := range ss.procs {
 			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own, By: p.By})
 		}
@@ -369,11 +373,13 @@ func (s *Server) startAll(ss *session) {
 	s.mu.Lock()
 	mine := slices.DeleteFunc(slices.Clone(ss.procs), func(p *proc) bool { return !p.Own })
 	ss.procs = nil
-	ss.routes = nil
+	ss.routes, ss.sources = nil, map[string]string{}
 	for _, p := range ss.plan.Processes {
 		ss.procs = append(ss.procs, &proc{Process: p})
 		if p.Pages {
-			ss.routes = append(ss.routes, runplan.Pages(ss.project.Folder, p)...)
+			list, files := runplan.Sources(ss.project.Folder, p)
+			ss.routes = append(ss.routes, list...)
+			maps.Copy(ss.sources, files)
 		}
 	}
 	list := slices.Clone(ss.procs)

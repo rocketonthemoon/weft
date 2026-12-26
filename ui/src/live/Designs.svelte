@@ -32,13 +32,13 @@
   .title { display: flex; align-items: center; margin-top: 12px; padding-right: 8px; border-top: 1px solid var(--line); }
   h2 { flex: 1; margin: 0; padding: 9px 20px 5px; font-size: 11px; font-weight: 700; }
   p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
-  .row { display: flex; align-items: center; height: 22px; padding-right: 8px; }
+  .row { display: flex; align-items: center; height: 26px; padding-right: 8px; }
   .row:hover { background: var(--hover); }
-  .row.on { background: var(--sel); color: var(--ink-hi); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .open { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 100%; padding-left: 20px; text-align: left; }
   .open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   .edit { opacity: 0; }
   .row:hover .edit, .row:focus-within .edit { opacity: 1; }
   input { display: block; width: calc(100% - 28px); height: 24px; margin: 0 8px 0 20px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }

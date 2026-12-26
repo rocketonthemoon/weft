@@ -48,21 +48,21 @@
 
 <style>
   .room { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
-  .card { position: absolute; width: 252px; padding: 10px 12px; border: 1px solid #454545; border-radius: 6px; background: #202020; color: var(--ink); box-shadow: 0 4px 16px rgb(0 0 0 / 45%); pointer-events: auto; }
+  .card { position: absolute; width: 252px; padding: 10px 12px; border-radius: 2px; background: var(--over); color: var(--ink); pointer-events: auto; box-shadow: 0 0 0 3px var(--bg); }
   p { max-height: 160px; margin: 0; overflow: auto; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .do { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
   .about { display: flex; align-items: center; margin-top: 6px; }
-  .link { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #4daafc; }
+  .link { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
-  .icon:hover { background: var(--line-2); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .about + .do { margin-top: 6px; }
   small { flex: 1; font-size: 12px; color: var(--ink-3); }
   .plain, .go { height: 24px; padding: 0 10px; border-radius: 2px; }
-  .plain { border: 1px solid var(--line-2); background: var(--field); }
-  .plain:hover { background: var(--line-2); }
-  .go { background: var(--blue); color: #fff; }
+  .plain { border: 1px solid var(--edge); }
+  .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .go { background: var(--blue); color: var(--on); }
   .go:disabled { opacity: 0.5; cursor: default; }
-  textarea { display: block; width: 100%; padding: 4px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; resize: none; user-select: text; }
+  textarea { display: block; width: 100%; padding: 4px 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; resize: none; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--blue); }
 </style>

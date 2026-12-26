@@ -1,6 +1,6 @@
 // Long lists: only the rows in sight are in the page, and a few above and below. The room of the others stays, so the list
 // scrolls as if all were there. All rows are equally high.
-const HIGH = 22;
+const HIGH = 26;
 const ALL = 300; // up to this many are simply all there
 const MORE = 20;
 const STEP = 10; // a list changes only every so many rows, not with every pixel

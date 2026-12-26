@@ -40,7 +40,7 @@
   import SettingsTab, { type Part } from "./SettingsTab.svelte";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
-  import { usual as usualSettings } from "./settings.ts";
+  import { onColour, usual as usualSettings } from "./settings.ts";
   import SearchView from "./SearchView.svelte";
   import { Comments, type Comment, type Spot } from "./comments.svelte.ts";
   import CommentsView from "./CommentsView.svelte";
@@ -51,6 +51,9 @@
   import { Shine } from "./shine.svelte.ts";
   import { Hands, No, type Errand } from "./hands.svelte.ts";
   import Pins from "./Pins.svelte";
+  import State from "./State.svelte";
+  import Thumb from "./Thumb.svelte";
+  import { Threads } from "./threads.svelte.ts";
   import { Search, type OnPage } from "./search.svelte.ts";
 
   let canvas = $state(model.emptyCanvas());
@@ -199,6 +202,9 @@
     one(f) { const a = place(f.name); if (a) turnTo(a); },
   });
   // What an agent was asked about a page, it does there.
+  const threads = new Threads();
+  let list: HTMLElement | undefined = $state(); // the pane on the left, which scrolls
+  let sources = $state.raw<Record<string, string>>({}); // page -> the file that it is written in
   let given = $state.raw<Record<string, string>>({}); // thread -> page
   const lit = $derived(new Set([
     ...Object.keys(shine.pages),
@@ -472,16 +478,16 @@
   let high = $state(innerHeight);
   let ready = $state(false);
   const home = $derived(ready && !project && !canvas.artboards.length);
-  const usual = $derived({ left: 216, right: 304, bottom: 200 });
-  const least = { left: 170, right: 240, bottom: 90 };
+  const usual = $derived({ left: 244, right: 336, bottom: 210 });
+  const least = { left: 183, right: 260, bottom: 100 };
   const between = (n: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), n));
   const leftShown = $derived(!sizes.leftShut);
   // In a narrow window the pages come first, until the person wants the agent there.
   const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide >= 1100) && !home);
   const terminalShown = $derived(panel && processes.length > 0);
   const most = $derived.by(() => {
-    const across = wide - 48 - 300;
-    const down = high - 92 - notesHigh - 120;
+    const across = wide - 53 - 300;
+    const down = high - 102 - notesHigh - 120;
     const left = across - (agentShown ? least.right : 0);
     return { left, bottom: down, right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0) };
   });
@@ -746,7 +752,8 @@
     const own = accent !== usualSettings["look.accentColor"];
     look.setProperty("--blue", own ? accent : "");
     look.setProperty("--blue-hover", own ? `color-mix(in srgb, ${accent} 88%, black)` : "");
-    look.setProperty("--sel", own ? `color-mix(in srgb, ${accent} 45%, #101010)` : "");
+    look.setProperty("--sel", own ? `color-mix(in srgb, ${accent} 30%, #1c1c1c)` : "");
+    look.setProperty("--on", own ? onColour(accent) : "");
     look.setProperty("--focus", own ? `color-mix(in srgb, ${accent} 60%, white)` : "");
     look.setProperty("--canvas", chosenSettings.now["canvas.background"]);
   });
@@ -901,6 +908,7 @@
     if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;
     approved = s.approved;
+    sources = s.sources ?? {};
     processes = s.processes;
     if (s.app === canvas.origin) {
       // The app started again at the same address: its pages are of before.
@@ -946,7 +954,9 @@
 
   async function overview() {
     await tick();
-    if (!byHand) look(canvas.artboards);
+    if (byHand) return;
+    glide();
+    cam = model.start(canvas.artboards, view.clientWidth, view.clientHeight - toolRoom);
   }
 
   /** Does something in the core, and shows the result or what went wrong. */
@@ -1750,6 +1760,35 @@
 
   const FEW = 8;
   let allMore = $state(false); // of the pages that are not on the canvas
+  /** The name of a page's file. Frameworks call many files page.tsx, so their folder comes along. */
+  const fileOf = (path: string) => { const f = sources[path] ?? ""; return f.split("/").slice(/(^|\/)(\+?page|index)\.\w+$/.test(f) && f.includes("/") ? -2 : -1).join("/"); };
+  // Where an agent works now, and which pages show what waits for a review.
+  const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path)).map((f) => f.artboard));
+  const waiting = $derived(new Set((agents.thread?.files ?? []).map((f) => inProject(f.path))));
+  const doing = $derived.by(() => { const t = agents.busy ? agents.entries.findLast((e) => e.tool)?.tool : undefined; return t && ["pending", "in_progress"].includes(t.status) ? (t.diffs?.[0]?.path ?? t.files?.[0]?.path ?? "").split("/").at(-1)! : ""; });
+  // The height of a page's name in the window, if it is in sight.
+  const nameAt = (a: model.Artboard | undefined) => {
+    if (!a) return null;
+    const { x, y } = threads.at.view;
+    const [left, high] = [cam.x + a.x * cam.z, cam.y + a.y * cam.z - 6 - Math.min(20, model.GAP_Y * cam.z) / 2];
+    return left > viewWide - 40 || left + model.WIDTH * cam.z < 0 || high < 8 || high > viewHigh - 4 ? null : { x: x + left, y: Math.round(y + high) };
+  };
+  const light = $derived.by(() => {
+    if (home || taking || closeUp) return null;
+    if (facing === "canvas" && left === "canvas" && !draw.path) { const n = nameAt(canvas.artboards.find((a) => a.id === active)); return n && n.x > threads.at.view.x + 16 ? threads.toPage(n.y, n.x - 8) : null; }
+    if ((facing === "code" || facing === "changes") && ["files", "git", "search"].includes(left)) return threads.toPage(threads.at.view.y + 20, threads.at.view.x + 9);
+    return null;
+  });
+  const pink = $derived.by(() => {
+    if (home || taking || closeUp || !agentShown || side !== "agent") return [];
+    if (facing === "review" && threads.at.edits !== null && agents.thread?.files.length) return [threads.toAgent(threads.at.edits, threads.at.view.y + 64, threads.at.view.x + threads.at.view.width - 8)];
+    if (facing !== "canvas" || draw.path || threads.at.end === null || !agents.busy) return [];
+    // One thread for a row of pages, from the first of them.
+    const rows = new Map<number, number>();
+    for (const id of worked) { const n = nameAt(canvas.artboards.find((a) => a.id === id)); if (n) rows.set(n.y, Math.min(n.x, rows.get(n.y) ?? Infinity)); }
+    return [...rows].map(([y, x]) => threads.toAgent(threads.at.end!, y, Math.max(x, threads.at.view.x), 20.5));
+  });
+
   const both = (a: model.Artboard) => (a.title ? `${a.path}\n${a.title}` : a.path);
   const elsewhere = (a: model.Artboard) => {
     const f = canvas.frames.find((x) => x.artboard === a.id);
@@ -1776,7 +1815,14 @@
       <p>Hold Space and drag to move.<br />{mac ? "⌘" : "Ctrl"} and the wheel to zoom.</p></div>{/if}</div>
 {/snippet}
 
-<div class="weft" style:grid-template-columns="48px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+{#snippet lines(behind: boolean)}
+  {@const v = threads.at.view}
+  <svg class="threads" class:gliding aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
+    {#each [light, ...pink] as t, i (i)}{#if t}{#if !behind && t.seam}<path class="cut" d={t.seam} /><path class="cut" d={"out" in t ? `M${t.out} ${t.y}h6` : `M${threads.at.right - 6.5} ${t.y}h6`} style:stroke-width="10" />{/if}<path class:agent={i > 0} class:waits={i > 0 && facing === "review"} d={t.d} />{/if}{/each}
+  </svg>
+{/snippet}
+
+<div class="weft" use:threads.weave style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
   <header>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Terminal (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
@@ -1789,12 +1835,12 @@
     <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={leftShown && left === "search"} disabled={!project && !home} onclick={() => (leftShown && left === "search" ? showPane("left", false) : openSearch())}><i aria-hidden="true" class="codicon codicon-search"></i></button>
     <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project && !home} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
     <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project && !home} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
-    <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments" aria-pressed={leftShown && left === "comments"} disabled={!project && !home} onclick={() => rail("comments")}><i aria-hidden="true" class="codicon codicon-comment"></i>{#if comments.todo.length}<span class="badge">{comments.todo.length}</span>{/if}</button>
-    <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i>{#if git.count}<span class="badge">{git.count > 99 ? "99+" : git.count}</span>{/if}</button>
+    <button aria-label="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" title="Comments{comments.todo.length ? `, ${comments.todo.length} open` : ''}" aria-pressed={leftShown && left === "comments"} disabled={!project && !home} onclick={() => rail("comments")}><i aria-hidden="true" class="codicon codicon-comment"></i></button>
+    <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control{git.count ? `, ${git.count} changed` : ''}" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i></button>
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
-  <aside class:shut={!leftShown} aria-label={names[left]}>
+  <aside class:shut={!leftShown} aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "search" && project}
@@ -1823,15 +1869,15 @@
     {#if adding !== null && canvas.origin}<form class="add" onsubmit={(e) => { e.preventDefault(); if (!adding?.trim()) return; const path = model.asPath(adding); if (!path) return void (problem = "That is the address of an app. Type it above the canvas. A page looks like /about."); problem = ""; adding = null; addPath(path); }}>
       <input use:focused aria-label="Path of the page" placeholder="/path" spellcheck="false" autocomplete="off" bind:value={adding} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); adding = null; } }} /></form>{/if}
     {#each canvas.artboards as a (a.id)}
-      <button class="row" class:on={a.id === active && !draw.path} title={both(a)} onclick={() => { draw.close(); toCanvas(); show(a); }}>
-        <i aria-hidden="true" class="codicon codicon-{a.path === '/' ? 'home' : 'browser'}"></i><span>{a.path}</span>{#if fate(a)}<small>{says[fate(a)]}</small>{/if}
+      <button class="row page" class:on={a.id === active && !draw.path} class:knot={!draw.path} title={both(a)} onclick={() => { draw.close(); toCanvas(); show(a); }}>
+        <span class="m">{a.path}</span>{#if fate(a)}<small>{says[fate(a)]}</small>{:else if worked.includes(a.id)}<State is="working" />{:else if waiting.has(sources[a.path])}<State is="review" />{:else if sources[a.path]}<span class="from">{fileOf(a.path)}</span>{/if}
       </button>
     {:else}
       <p>The pages of your app appear here.</p>
     {/each}
     {#if canvas.more.length}<h3>Not on the canvas</h3>{/if}
     {#each allMore || canvas.more.length <= FEW + 2 ? canvas.more : canvas.more.slice(0, FEW) as p (p.path)}
-      <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; draw.close(); toCanvas(); show(model.addPage(canvas, p.address)); }}><i aria-hidden="true" class="codicon codicon-add"></i><span>{p.path}</span></button>
+      <button class="row more" title="Put {p.path} on the canvas" onclick={() => { byHand = true; draw.close(); toCanvas(); show(model.addPage(canvas, p.address)); }}><span class="m">{p.path}</span><i aria-hidden="true" class="codicon codicon-add"></i></button>
     {/each}
     {#if canvas.more.length > FEW + 2}<button class="row link" aria-expanded={allMore} onclick={() => (allMore = !allMore)}><span>{allMore ? "Show fewer" : `Show all ${canvas.more.length}`}</span></button>{/if}
     {#if project}
@@ -1841,18 +1887,13 @@
       <h2 class="next">Layers of {draw.path.slice(draw.path.lastIndexOf("/") + 1).replace(/\.weft$/i, "")}</h2>
       <DrawLayers {draw} />
     {:else if design.layers.length && design.frame === front}
-      <h2 class="next cut" title={canvas.artboards.find((a) => a.id === active)?.path}>Layers of {canvas.artboards.find((a) => a.id === active)?.path ?? "/"}</h2>
+      <h2 class="next cut" title={canvas.artboards.find((a) => a.id === active)?.path}>Layers of <span class="m">{canvas.artboards.find((a) => a.id === active)?.path ?? "/"}</span></h2>
       <Layers {design} onchoose={(id) => { toCanvas(); pick(design.frame, id).catch(fail); }} />
     {/if}
-    <h2 class="next">Projects</h2>
-    {#if project}<div class="row on" title={project.folder}><i aria-hidden="true" class="codicon codicon-folder-opened"></i><span>{project.name}</span></div>{/if}
-    {#each recent as p (p.id)}
-      <button class="row" title={p.folder} disabled={busy} onclick={() => openProject(p.folder)}><i aria-hidden="true" class="codicon codicon-folder"></i><span>{p.name}</span></button>
-    {/each}
-    <button class="row" disabled={busy} onclick={chooseFolder}><i aria-hidden="true" class="codicon codicon-add"></i><span>Open a folder</span></button>
     {/if}
     {/if}
   </aside>
+  <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
     {#if otherTabs.length || fileTabs.length}<OpenTabs {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} onfront={bring} onclose={shut} />{/if}
@@ -1909,10 +1950,11 @@
           <Home bare={settingsTab} {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
+      {@render lines(true)}
       <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
-          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(28px, {model.GAP_Y}px * var(--z))">
-            <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>
+          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
+            <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
               <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
               <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
@@ -2002,7 +2044,7 @@
   {#if agentShown}
     <div class="right">
       <div class="tabs" role="tablist">
-        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && agents.calls.length}<span class="dot"></span>{/if}</button>{/each}
+        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
       </div>
       <!-- Both stay as they are while the other one is shown. -->
@@ -2018,110 +2060,137 @@
     </div>
   {/if}
 
-  <div class="edge" style:left="{46 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => (sizes.leftShut = shut)} ondone={keepLayout} /></div>
-  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 2 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
+  {@render lines(false)}
+  <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => (sizes.leftShut = shut)} ondone={keepLayout} /></div>
+  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => openFile(p)} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
     {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
-      {#if git.count}<button class="toggle" onclick={() => openLeft("git")}><i aria-hidden="true" class="codicon codicon-edit"></i>{git.count === 1 ? "1 file" : `${git.count} files`} changed</button>
-      {:else if git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
-    <span>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}{/if}</span>
+      {#if !git.count && git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
+    <span class="app">{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{#if home}<i aria-hidden="true" class="codicon codicon-folder"></i>{/if}{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}{/if}</span>
     {#if code.tabs.length}<button class="toggle" aria-pressed={facing === "code"} onclick={() => bring(facing === "code" ? "canvas" : "code")}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
-    {#if agents.calls.length}<button class="toggle calls" onclick={answer}><i aria-hidden="true" class="codicon codicon-bell-dot"></i>{callers}</button>{/if}
-    {#if agents.agent}<button class="toggle" onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
+    {#if agents.calls.length}<button class="toggle calls" onclick={answer}><State is="asks" />{callers}</button>
+    {:else if agents.busy && agents.thread}<button class="toggle calls" onclick={() => openSide("agent")}><State is="working" />{agents.nameOf(agents.thread)} works{#if doing}{" on "}<span class="m">{doing}</span>{/if}</button>
+    {:else if agents.thread?.files.length}<button class="toggle calls" onclick={openReview}><State is="review" />{agents.thread.files.length === 1 ? "1 file waits" : `${agents.thread.files.length} files wait`} for your review</button>
+    {:else if agents.agent}<button class="toggle" onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
   </footer>
 </div>
 
 <style>
-  .weft { position: relative; display: grid; height: 100%; grid-template-rows: 35px minmax(0, 1fr) 22px; }
-  .at { position: absolute; left: 12px; }
-  .panes { position: absolute; right: 8px; display: flex; gap: 4px; }
+  .weft { position: relative; display: grid; height: 100%; grid-template-rows: 36px minmax(0, 1fr) 26px; }
+  .at { position: absolute; left: 10px; color: var(--ink-3); }
+  .panes { position: absolute; right: 11px; display: flex; gap: 8px; }
+  .panes .icon { color: var(--ink-3); background: none !important; }
+  .panes .icon[aria-pressed="true"], .panes .icon:hover:enabled { color: var(--ink-hi); }
+  .panes i { font-size: 18px !important; }
   header .icon { width: 24px; height: 24px; }
-  .edge { position: absolute; top: 0; bottom: 0; width: 4px; pointer-events: none; }
+  .edge { position: absolute; top: 0; bottom: 0; width: 13px; pointer-events: none; }
   .edge > :global(*) { pointer-events: auto; }
   aside.shut { visibility: hidden; border: 0; }
-  .go.wide { display: block; width: calc(100% - 40px); height: 26px; margin: 10px 20px 14px; }
-  .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
-  .tabs { display: flex; align-items: center; gap: 16px; height: 35px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
-  .tabs .dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: #e2c08d; vertical-align: 1px; }
-  .toggle.calls { color: #e2c08d; }
-  .tabs [role="tab"] { height: 35px; border-bottom: 1px solid transparent; margin-bottom: -1px; font-size: 12px; color: var(--ink-3); }
-  .tabs [aria-selected="true"] { color: var(--ink-hi); border-color: var(--blue); }
+  .go.wide { display: block; width: calc(100% - 24px); margin: 10px 12px 14px; }
+  .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-down) 0 0 / 13px 100% no-repeat; }
+  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
+  .tabs .icon { margin-top: 4px; color: var(--ink-3); }
+  .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
+  .toggle.calls { gap: 8px; }
+  .tabs [role="tab"] { height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .tabs [role="tab"]:hover { color: var(--ink-hi); }
+  .tabs [aria-selected="true"] { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .part.away { display: none; }
   .rest { padding: 16px 12px; }
   .rest p { margin: 0; color: var(--ink-3); }
-  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--line); }
-  h1 { margin: 0; font-size: 12px; font-weight: 400; }
-  nav { display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
-  nav button { display: grid; place-items: center; height: 48px; border-left: 2px solid transparent; color: var(--ink-3); }
-  nav button { position: relative; }
-  nav button i { font-size: 24px; }
-  .badge { position: absolute; right: 6px; bottom: 7px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 9px; font-weight: 600; line-height: 16px; }
+  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; }
+  h1 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
+  nav { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat; }
+  nav button { position: relative; display: grid; place-items: center; width: 36px; height: 36px; color: var(--ink-3); }
+  nav button i { font-size: 18px !important; }
+  .badge { position: absolute; right: 2px; bottom: 3px; min-width: 16px; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 9px; font-weight: 600; line-height: 16px; }
   nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
-  nav button[aria-pressed="true"] { border-color: var(--blue); }
+  /* It lies over the seam and is one with its pane. */
+  nav button[aria-pressed="true"] { z-index: 1; width: 49px; padding-right: 13px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  nav button[aria-pressed="true"] .badge { right: 15px; }
   nav button:disabled { opacity: 0.4; cursor: default; }
-  aside { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
-  h2 { margin: 0; padding: 9px 20px 5px; font-size: 11px; font-weight: 700; }
-  h2.next { margin-top: 12px; border-top: 1px solid var(--line); }
-  aside p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
-  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px 0 20px; text-align: left; }
+  aside { padding-right: 13px; background: var(--seam-down) 100% 0 / 13px 100% no-repeat; overflow: hidden auto; scrollbar-width: none; }
+  .bar-of { position: absolute; top: 36px; bottom: 26px; z-index: 6; width: 9px; pointer-events: none; }
+  .bar-of > :global(*) { pointer-events: auto; }
+  .threads { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--ink-hi); stroke-width: 2; }
+  .weft > .threads { z-index: 4; clip-path: none; }
+  .threads .agent { stroke: var(--orchil); }
+  .threads .waits { stroke-dasharray: 6 5; }
+  .threads .cut { stroke: var(--panel); stroke-width: 5; }
+  .threads.gliding path { transition: d 0.25s cubic-bezier(0.2, 0, 0, 1); }
+  .m { font: 12px/19px var(--mono); }
+  h2 .m { font-weight: 600; }
+  h2 { display: flex; align-items: center; height: 34px; margin: 0; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
+  h2.next { margin-top: 12px; }
+  h2.cut { display: block; line-height: 34px; }
+  aside p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px; text-align: left; }
   .row span, .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.row:hover { background: var(--hover); }
-  .row.on { background: var(--sel); color: var(--ink-hi); }
+  /* What is chosen lies over the seam, and joins what it opens. */
+  .row.on { position: relative; z-index: 3; width: calc(100% + 13px); padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(-3px 0); }
+  .row.on .m { font-weight: 700; }
+  .page .m { flex: 1; }
+  .from { flex: none; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-  .bar { display: flex; align-items: center; gap: 4px; height: 35px; flex: none; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  form { display: flex; flex: 0 1 340px; gap: 6px; min-width: 120px; }
-  input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .bar { display: flex; align-items: center; gap: 6px; height: 40px; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: #e4e4e2; }
+  form { display: flex; flex: 0 1 250px; gap: 6px; min-width: 120px; }
+  input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .bar input { border-color: #9a9a98; background: #2a2a2a; }
+  .bar input:focus { border-color: var(--ink-hi); }
+  .bar input::placeholder { color: #c4c4c1; }
   input::placeholder { color: var(--ink-3); }
-  .go { height: 24px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .go { height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover { background: var(--blue-hover); }
-  .go:disabled { background: var(--field); color: var(--ink-3); cursor: default; }
+  .go:disabled { background: var(--over); color: var(--ink-3); cursor: default; }
   .bar.behind { display: none; }
   .space { flex: 1; }
   .zoom { position: relative; }
-  .percent { min-width: 44px; height: 24px; padding: 0 4px; border-radius: 5px; font-variant-numeric: tabular-nums; }
-  .percent:hover, .percent[aria-expanded="true"] { background: rgb(90 93 94 / 31%); }
-  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
-  .drop button { display: flex; width: 100%; height: 24px; align-items: center; padding: 0 8px; border-radius: 3px; text-align: left; }
+  .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }
+  .percent:hover, .percent[aria-expanded="true"] { background: var(--hover-2); }
+  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; padding: 4px; background: var(--over); border-radius: 2px; box-shadow: 0 0 0 3px var(--bg); }
+  .drop button { display: flex; width: 100%; height: 24px; align-items: center; padding: 0 8px; border-radius: 2px; text-align: left; }
   .drop button:hover, .drop button:focus-visible { background: var(--sel); color: var(--ink-hi); }
   .drop span { flex: 1; }
   .drop small { font-size: 12px; color: var(--ink-3); }
   .drop p { margin: 4px 0 0; padding: 6px 8px 4px; border-top: 1px solid var(--line-2); color: var(--ink-3); }
-  .title { display: flex; align-items: center; padding-right: 8px; }
+  .title { display: flex; align-items: center; height: 40px; padding-right: 8px; }
   .design { position: absolute; inset: 0; z-index: 4; }
   .design.away { display: none; }
   .view:has(> .design:not(.away)) > .empty { visibility: hidden; }
   .design.bare :global(.drawing > :not(iframe)) { visibility: hidden; }
-  .back { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 4px; border-radius: 5px; }
-  .back:hover, .icon[aria-pressed="true"] { background: rgb(90 93 94 / 31%); }
+  .back { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 4px; border-radius: 2px; }
+  .back:hover, .icon[aria-pressed="true"] { background: var(--hover-2); }
   .file { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); }
   .says { margin-left: 4px; color: var(--ink-3); }
   .bar:has(> .file) { position: relative; z-index: 5; container-type: inline-size; } /* its menu lies over the canvas */
   @container (max-width: 380px) { .bar .slim { display: none; } } /* the wheel and the keys zoom as well */
   .title h2 { flex: 1; }
-  .add { padding: 0 8px 4px 20px; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .add { padding: 0 8px 4px 12px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   .notes { flex: none; }
-  .view { position: relative; flex: 1; min-height: 120px; overflow: clip; background: var(--canvas, var(--bg)); }
+  .view { position: relative; flex: 1; min-height: 120px; overflow: clip; background: var(--canvas, var(--table)); }
   .view.closeUp { position: fixed; inset: 0; z-index: 50; }
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
   .view.grab { cursor: grab; }
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
-  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: #202020; border: 1px solid #454545; border-radius: 4px; pointer-events: none; }
-  .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); pointer-events: none; }
+  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); border-radius: 2px; pointer-events: none; box-shadow: 0 0 0 3px var(--bg); }
+  .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
   .pins { position: absolute; }
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
-  .same { position: absolute; border: calc(1px * var(--u)) solid color-mix(in srgb, var(--blue) 60%, transparent); }
+  /* On a page of any colour: a light line with a dark one on both sides. */
+  .same { position: absolute; border: calc(1px * var(--u)) solid var(--blue); box-shadow: var(--around); }
   .same.one { border: calc(2px * var(--u)) solid var(--blue); }
-  .same.off { border-color: transparent; }
-  .same.others { border: calc(1px * var(--u)) dashed #cca700; }
-  .tag { position: absolute; display: flex; align-items: center; gap: 4px; height: 18px; margin-top: -18px; padding: 0 6px; background: var(--blue); color: #fff; font-size: 12px; white-space: nowrap; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .same.off { border-color: transparent; box-shadow: none; }
+  .same.others { border: calc(1px * var(--u)) dashed var(--weld); }
+  .tag { position: absolute; display: flex; align-items: center; gap: 4px; height: 18px; margin-top: -18px; padding: 0 6px; background: var(--blue); color: var(--on); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 0 0 1px var(--panel); transform: scale(var(--u)); transform-origin: 0 100%; }
   .tag i { font-size: 12px !important; }
   .tag.fixed { pointer-events: none; }
   .over { position: absolute; inset: 0; z-index: 4; cursor: auto; }
@@ -2129,8 +2198,8 @@
   .close { margin: 0 0 16px; color: var(--ink-3); }
   .closing { display: flex; justify-content: flex-end; gap: 8px; }
   .two { display: flex; gap: 8px; margin-top: 16px; }
-  .second { height: 24px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .second:hover { background: var(--line-2); }
+  .second { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .second:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .view.panning { cursor: grabbing; }
   .grab iframe, .panning iframe { pointer-events: none; }
   .empty { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; padding: 24px; overflow: auto; text-align: center; }
@@ -2138,52 +2207,54 @@
   .empty > p { max-width: 380px; margin: 8px 0 0; color: var(--ink-3); }
   .empty > .go { margin-top: 16px; }
   .icon:disabled { opacity: 0.4; cursor: default; }
-  .plain { min-height: 24px; margin-top: 8px; color: #4daafc; }
+  .plain { min-height: 24px; margin-top: 8px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .plain + .plain { margin-top: 0; }
   .plain:hover { text-decoration: underline; }
   .go.gone { display: none; }
   nav .space { flex: 1; }
-  .badge.bad { background: #c72e0f; }
+  .badge.bad { background: var(--madder); }
   .row.more { color: var(--ink-3); }
-  .row small { flex: none; margin-left: auto; font-size: 12px; color: #e2c08d; }
-  .row.link { padding-left: 42px; color: #4daafc; }
-  h3 { margin: 0; padding: 8px 20px 3px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+  .row.more .m { flex: 1; }
+  .row small { flex: none; margin-left: auto; font-size: 12px; color: var(--weld); }
+  .row.link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  h3 { height: 26px; margin: 6px 0 0; padding: 0 12px; font-size: 12px; font-weight: 400; line-height: 26px; color: var(--ink-3); }
   .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row:disabled { opacity: 0.5; cursor: default; }
-  .toggle { display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 6px; margin-left: 8px; }
-  .toggle.first { margin-left: 0; margin-right: 8px; }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; height: 22px; }
+  .toggle:hover { color: var(--ink-hi); }
+
   .toggle b { max-width: min(240px, 22vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
-  .toggle.first + .toggle { margin: 0 8px 0 0; }
-  .toggle.blue { background: var(--blue); color: #fff; }
-  .toggle.blue:hover { background: var(--blue-hover); }
-  .toggle:hover { background: rgb(255 255 255 / 12%); }
+
+  .toggle.blue { color: var(--ink-hi); font-weight: 600; }
   .hands { position: absolute; }
-  .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); color: var(--ink-hi); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / 50%); }
+  .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; background: var(--over); color: var(--ink-hi); font-size: 13px; box-shadow: 0 0 0 3px var(--panel); }
   /* Names and lines keep their size on the screen at any zoom. As --z glides along with the canvas, they do so on the way too. */
   @property --z { syntax: "<number>"; inherits: true; initial-value: 1; }
-  .world { --u: calc(1 / var(--z)); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .world { --u: calc(1 / var(--z)); --around: 0 0 0 calc(1px * var(--u)) rgb(19 19 19 / 85%), inset 0 0 0 calc(1px * var(--u)) rgb(19 19 19 / 85%); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
-  iframe { position: absolute; border: 0; background: #fff; outline: calc(1px * var(--u)) solid var(--line-2); }
+  iframe { position: absolute; border: 0; background: #fff; }
   iframe.failed { visibility: hidden; }
   /* Instead of a page that is not there, at the size of the interface. */
   .fell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px; background: var(--panel); outline: 1px solid var(--line-2); text-align: center; transform: scale(var(--u)); transform-origin: 0 0; }
-  .fell i { font-size: 16px; color: #e2c08d; }
+  .fell i { font-size: 16px; color: var(--weld); }
   .fell h2 { max-width: 100%; margin-top: 8px; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   .fell p { margin: 4px 0 12px; color: var(--ink-3); }
-  iframe.on { outline: calc(1px * var(--u)) solid var(--blue); }
+  iframe.on { outline: calc(2px * var(--u)) solid var(--blue); outline-offset: calc(3px * var(--u)); }
   /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
      Drawn at the size of the interface at every zoom. */
-  .tab { position: absolute; display: flex; align-items: center; justify-content: center; height: var(--high); margin-top: calc(-1 * var(--high)); color: var(--ink-3); font-size: 12px; line-height: 1.2; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab { position: absolute; display: flex; align-items: center; justify-content: space-between; height: var(--high); margin-top: calc(-1 * var(--high)); padding-bottom: 6px; color: #d2d2d0; font: 12px/20px var(--mono); transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab .from { margin-right: -9px; padding: 0 9px; background: var(--canvas, var(--table)); color: #c4c4c1; }
   .tab.on, .tab:hover { color: var(--ink-hi); }
-  .name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; }
+  .tab.on .name { font-weight: 700; }
+  .name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 20px; margin-left: -9px; padding: 0 9px; background: var(--canvas, var(--table)); }
   .tab .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  em { font-style: normal; color: #e2c08d; white-space: nowrap; }
+  em { font-style: normal; color: var(--weld); white-space: nowrap; }
   /* Over the name, which needs the room more. */
-  .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding-left: 6px; background: var(--canvas, var(--bg)); opacity: 0; }
+  .acts { position: absolute; right: -9px; top: 0; bottom: 6px; display: flex; align-items: center; padding-left: 6px; background: var(--canvas, var(--table)); opacity: 0; }
   .acts.none { display: none; } /* they would hide the whole name */
   .tab:hover .acts, .tab:focus-within .acts { opacity: 1; }
-  footer { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; }
-  footer span { display: inline-flex; align-items: center; gap: 4px; }
+  footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; padding: 0 14px; font-size: 12px; }
+  footer .app { display: inline-flex; align-items: center; gap: 6px; }
   footer i { font-size: 14px !important; }
   @media (prefers-reduced-motion: reduce) { .world.gliding { transition: none; } }
 </style>

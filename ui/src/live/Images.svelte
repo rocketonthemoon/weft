@@ -121,37 +121,37 @@
   h3 { margin: 0; padding: 0 20px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; line-height: 24px; white-space: nowrap; }
   p { margin: 0; padding: 6px 20px; color: var(--ink-3); }
   .flat { padding: 4px 0; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 12px 0 20px; text-align: left; }
   .row:hover { background: var(--hover); }
-  .row.on { background: #37373d; color: var(--ink-hi); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .row span, .what b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .row img, .big { background: repeating-conic-gradient(#3a3a3a 0 25%, #2c2c2c 0 50%) 0 0 / 12px 12px; }
-  .row img { width: 28px; height: 28px; flex: none; border-radius: 3px; object-fit: contain; }
+  .row img, .big { background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }
+  .row img { width: 28px; height: 28px; flex: none; border-radius: 2px; object-fit: contain; }
   .folder { container-type: inline-size; }
   @container (max-width: 200px) { .row small { position: absolute; clip-path: inset(50%); } } /* the name needs the room */
   .use { height: 24px; padding: 0 4px; }
-  .use i { flex: none; font-size: 14px; color: #519aba; }
+  .use i { flex: none; font-size: 14px; color: var(--ink-3); }
   section { margin: 0 12px 8px 20px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
   section h3 { padding: 0; }
-  .big { position: relative; display: grid; place-items: center; height: 150px; padding: 8px; border-radius: 4px; }
+  .big { position: relative; display: grid; place-items: center; height: 150px; padding: 8px; border-radius: 2px; }
   .big img { max-width: 100%; max-height: 134px; min-width: 0; object-fit: contain; }
   .big .icon { position: absolute; top: 4px; right: 4px; background: rgb(31 31 31 / 80%); }
-  .big .icon:hover { background: var(--line-2); }
+  .big .icon:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .what { display: flex; gap: 8px; padding: 6px 0; }
   .what b { flex: 1; color: var(--ink-hi); font-weight: 600; }
   .what span { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .do { display: flex; align-items: center; gap: 4px; }
-  .plain { height: 26px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .plain:hover { background: var(--line-2); }
+  .plain { height: 26px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; }
+  .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .do .icon { margin-left: auto; }
-  .note { display: flex; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: 2px; background: #1d2b3a; color: var(--ink-hi); }
+  .note { display: flex; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: 2px; background: var(--over); color: var(--ink-hi); }
   .note span { flex: 1; }
-  .link { color: #4daafc; }
+  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
-  .filter { width: calc(100% - 32px); height: 26px; margin: 0 12px 4px 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .filter { width: calc(100% - 32px); height: 26px; margin: 0 12px 4px 20px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; outline: 0; color: var(--ink); font: inherit; user-select: text; }
   .filter:focus { border-color: var(--blue); }
   .over { outline: 1px solid var(--blue); outline-offset: -1px; background: rgb(0 120 212 / 12%); }
 </style>

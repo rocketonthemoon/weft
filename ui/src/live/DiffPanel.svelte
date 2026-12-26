@@ -68,12 +68,12 @@
   .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
   .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
   .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
-  .tab i { font-size: 14px; color: #519aba; }
-  small { font-size: 12px; color: #e2c08d; }
-  small.added, small.new, .plus { color: #73c991; }
-  small.deleted, .minus { color: #ff7b72; }
+  .tab i { font-size: 14px; color: var(--ink-3); }
+  small { font-size: 12px; color: var(--weld); }
+  small.added, small.new, .plus { color: var(--lichen); }
+  small.deleted, .minus { color: var(--madder); }
   em { font-size: 12px; font-style: normal; color: var(--ink-3); }
-  .icon:hover, .bar button:hover { background: rgb(90 93 94 / 31%); }
+  .icon:hover, .bar button:hover { background: var(--hover-2); }
   .bar { display: flex; align-items: center; gap: 8px; flex: none; min-height: 28px; padding: 0 8px 0 16px; color: var(--ink-3); }
   .bar b { font-weight: 600; color: var(--ink-hi); }
   .bar b, .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
