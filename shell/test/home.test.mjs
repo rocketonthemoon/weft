@@ -128,8 +128,8 @@ test("the edges of the panes can be pulled, and pulled shut and open again", asy
   await pull("the left pane", 40, 0);
   await until(async () => (await width(".weft > aside")) === left + 40, "its width is left + 40");
   const right = await width(".weft > .right");
-  await pull("the right pane", -50, 0);
-  await until(async () => (await width(".weft > .right")) === right + 50, "its width is right + 50");
+  await pull("the right pane", -30, 0); // on a screen 1024 wide the canvas leaves it no more than 35
+  await until(async () => (await width(".weft > .right")) === right + 30, "its width is right + 30");
   await pull("the left pane", -(left + 30), 0);
   await until(async () => !(await win.locator(".weft > aside").isVisible()), "the left pane is shut");
   assert.equal(await button("Left pane").getAttribute("aria-pressed"), "false");
