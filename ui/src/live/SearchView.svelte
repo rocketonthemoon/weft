@@ -76,7 +76,7 @@
   </div>
   {#if search.done}<div class="note" role="status"><span>{search.done}</span><button class="link" disabled={search.writing} onclick={() => act(search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
 </div>
-<p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked}{#if !total}Nothing found.{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
+<p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked}{#if !total}{search.paged === search.asked ? "Nothing found." : "Searching…"}{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
 
 <div class="results" use:sight.watch={list.length} style:padding-bottom="{12 + sight.below(list.length, shown)}px" onfocusin={(e) => (held = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key ?? held)}>
   {#each shown as { i, above } (list[i].key)}{@const r = list[i]}

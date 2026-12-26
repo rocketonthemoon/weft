@@ -265,6 +265,23 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   assert.ok((await height()) < 3000);
 });
 
+test("the files don't wait for a page that is busy, and one that is new is found at once", async () => {
+  await button("Search").first().click();
+  await field().fill("ferry");
+  await says("and 1 page");
+  await (await page()).evaluate(() => { setTimeout(() => { for (const from = Date.now(); Date.now() - from < 5000;); }, 0); });
+  writeFileSync(full("new.txt"), "a grey seal\n");
+  const from = Date.now();
+  await field().fill("grey seal");
+  await says("1 result in 1 file");
+  assert.ok(Date.now() - from < 2500, `it took ${Date.now() - from} ms`);
+  rmSync(full("new.txt"));
+  await until(() => page().then((p) => p.evaluate(() => true)), "the page answers again");
+  await field().fill("ferry");
+  await says("and 1 page");
+  await button("Files").click();
+});
+
 test("hundreds of results: all can be reached, and each one replaced", async (t) => {
   await button("Search").first().click();
   if (!await win.getByLabel("Replace with").count()) await button("Replace").click();

@@ -333,13 +333,15 @@ func (s *Server) lastOutput(r *http.Request) (any, error) {
 // projectFiles lists the project's own files: not what git ignores, and no installed packages. git is only asked if the
 // person trusts the project, as it runs what the project's settings name.
 func (s *Server) projectFiles(ctx context.Context, ss *session) []string {
-	return listFiles(ctx, ss.project.Folder, s.trusts(ss))
+	names, _ := listFiles(ctx, ss.project.Folder, s.trusts(ss))
+	return names
 }
 
 // madeIn are the folders of what is made or installed. git would say so, but it is not asked yet.
 var madeIn = map[string]bool{"dist": true, "build": true, "out": true, "target": true, "vendor": true, "coverage": true, "venv": true, "__pycache__": true}
 
-func listFiles(ctx context.Context, dir string, withGit bool) []string {
+// listFiles also says whether these are all: a slow disk or a very large project can take too long.
+func listFiles(ctx context.Context, dir string, withGit bool) ([]string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var all []string
@@ -366,7 +368,7 @@ func listFiles(ctx context.Context, dir string, withGit bool) []string {
 			return nil
 		})
 	}
-	return slices.DeleteFunc(all, func(f string) bool { return f == "" })
+	return slices.DeleteFunc(all, func(f string) bool { return f == "" }), ctx.Err() == nil
 }
 
 // listing is the list of files as it was read last. Reading it means looking into every folder.
@@ -386,19 +388,19 @@ func (s *Server) listed(ctx context.Context, ss *session, most time.Duration) []
 	age := time.Since(l.read)
 	if l.names == nil || age > most {
 		from := time.Now()
-		names := s.projectFiles(ctx, ss)
-		if ctx.Err() != nil {
-			return names // given up, so it may not be all of them
+		names, all := listFiles(ctx, ss.project.Folder, s.trusts(ss))
+		if !all {
+			return names
 		}
 		l.names, l.read = names, from
 	} else if age > 3*time.Second && !l.reading.Swap(true) {
 		go func() {
 			defer l.reading.Store(false)
 			from := time.Now()
-			names := s.projectFiles(context.Background(), ss)
+			names, all := listFiles(context.Background(), ss.project.Folder, s.trusts(ss))
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			if from.After(l.read) {
+			if all && from.After(l.read) {
 				l.names, l.read = names, from
 			}
 		}()

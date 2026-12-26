@@ -217,7 +217,7 @@ func (s *Server) search(ctx context.Context, ss *session, root *os.Root, q query
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchTime)
 	defer cancel()
-	names := s.listed(ctx, ss, 3*time.Second)
+	names, all := listFiles(ctx, ss.project.Folder, s.trusts(ss)) // each time: a file that is new is found too
 	found := make([]foundFile, len(names))
 	var next atomic.Int64
 	var enough atomic.Bool
@@ -276,7 +276,7 @@ func (s *Server) search(ctx context.Context, ss *session, root *os.Root, q query
 		Files []foundFile `json:"files"`
 		Count int         `json:"count"`
 		More  bool        `json:"more"` // than are listed
-	}{Files: []foundFile{}, More: ctx.Err() != nil}
+	}{Files: []foundFile{}, More: ctx.Err() != nil || !all}
 	for _, f := range found {
 		if f.Count == 0 {
 			continue

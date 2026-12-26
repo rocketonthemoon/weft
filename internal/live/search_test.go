@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -187,6 +188,30 @@ func TestImages(t *testing.T) {
 }
 
 // Looking at files waits for no change that still goes on, and a new search gives up the one before.
+func TestSearchFindsAFileThatIsNew(t *testing.T) {
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, "a.txt"), "price")
+	s, _ := server(t)
+	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	for i, name := range []string{"b.txt", "c.txt"} {
+		file(t, filepath.Join(dir, name), "price")
+		var r searched
+		ask(t, s, "POST", "/live/search"+q, query{Text: "price"}, &r, http.StatusOK)
+		if r.Count != i+2 {
+			t.Errorf("%+v", r)
+		}
+	}
+}
+
+// A list that took too long is not all of it, so it is not kept.
+func TestAHalfListIsNotKept(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if _, all := listFiles(ctx, t.TempDir(), false); all {
+		t.Error("it says that these are all")
+	}
+}
+
 func TestLookingWaitsForNothing(t *testing.T) {
 	dir := t.TempDir()
 	file(t, filepath.Join(dir, "a.txt"), "price")
