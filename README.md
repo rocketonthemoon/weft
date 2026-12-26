@@ -25,7 +25,7 @@ mark a part of it and ask your agent. What changes is your code.
 - **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
   work to another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
 - **An editor underneath.** Files that open in tabs beside the canvas, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
-- **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: <kbd>Ctrl+Shift+`</kbd>), right `Ctrl+Alt+B`.
+- **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: `` Ctrl+Shift+` ``), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
 - **Comments** stay at their element when the page changes.
 - **Export.** Pages, artboards or one element as PNG or PDF, and pages as video.
