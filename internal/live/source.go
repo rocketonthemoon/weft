@@ -17,6 +17,7 @@ import (
 // code is what weft knows of the code of the open project.
 type code struct {
 	mu    sync.Mutex // one change at a time
+	look  sync.Mutex // guards the rest: who wants both, takes mu first
 	index *source.Index
 	files []string
 	read  time.Time
@@ -77,14 +78,20 @@ func lookInProject[T any](s *Server, path string, fn func(context.Context, *sess
 	})
 }
 
-// source gives the index of the project's code. The list of files is read again after a few seconds.
+// source gives the index of the project's code. The list of files is read again after a few seconds. c.look is held.
 func (s *Server) source(ctx context.Context, ss *session) *source.Index {
 	c := &ss.code
 	if c.index == nil {
 		c.index = &source.Index{Dir: ss.project.Folder, Files: func() ([]string, error) { return c.files, nil }}
 	}
 	if time.Since(c.read) > 3*time.Second {
-		c.files, c.read = slices.DeleteFunc(s.projectFiles(ctx, ss), made), time.Now()
+		files := slices.DeleteFunc(s.projectFiles(ctx, ss), made)
+		if ctx.Err() == nil || c.files == nil { // given up, it may not be all of them
+			c.files, c.read = files, time.Now()
+		}
+		if ctx.Err() != nil {
+			c.read = time.Time{}
+		}
 	}
 	return c.index
 }
@@ -99,13 +106,15 @@ func made(name string) bool {
 
 func (s *Server) sourceRoutes() {
 	// Where elements of a page come from.
-	inProject(s, "/live/source", func(ctx context.Context, ss *session, in struct {
+	lookInProject(s, "/live/source", func(ctx context.Context, ss *session, in struct {
 		Page  string   `json:"page"`
 		Nodes []node   `json:"nodes"`
 		Ask   []int    `json:"ask"`
 		Codes []string `json:"codes"`
 	}) (any, error) {
-		tags, err := s.source(ctx, ss).Tags()
+		ss.code.look.Lock()
+		defer ss.code.look.Unlock()
+		tags, err := s.source(ctx, ss).Set()
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +123,7 @@ func (s *Server) sourceRoutes() {
 			in.Nodes[i].Remember()
 		}
 		for _, p := range in.Ask[:min(len(in.Ask), maxAsked)] {
-			f := source.Find(tags, in.Page, around(in.Nodes, p), in.Codes...)
+			f := tags.Find(in.Page, around(in.Nodes, p), in.Codes...)
 			l := place{Sure: f.Sure, Also: f.Also}
 			if t := f.Tag; t != nil {
 				l.File, l.Line, l.Col, l.Words = t.File, t.Line, t.Col, t.Words()
@@ -140,12 +149,14 @@ func (s *Server) sourceRoutes() {
 		Codes []string    `json:"codes"`
 		Want  source.Want `json:"want"`
 	}) (any, error) {
+		ss.code.look.Lock()
+		defer ss.code.look.Unlock()
 		x := s.source(ctx, ss)
-		tags, err := x.Tags()
+		tags, err := x.Set()
 		if err != nil {
 			return nil, err
 		}
-		f := source.Find(tags, in.Page, around(in.Nodes, len(in.Nodes)-1), in.Codes...)
+		f := tags.Find(in.Page, around(in.Nodes, len(in.Nodes)-1), in.Codes...)
 		if f.Sure != source.Exact {
 			return no{No: "weft is not sure where this is in the code."}, nil
 		}

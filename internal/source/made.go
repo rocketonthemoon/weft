@@ -1,6 +1,7 @@
 package source
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -17,17 +18,11 @@ type Made struct {
 
 // written gives the tag that a page says it made the element of. It is nil when anything speaks against that: the
 // file may have changed since then, and a wrong place would change the wrong code.
-func written(tags []*Tag, e Element, codes []string) *Tag {
+func written(tags []*Tag, e Element, codes []string) *Tag { return Sorted(tags).written(e, codes) }
+
+func (x *Set) written(e Element, codes []string) *Tag {
 	for _, m := range e.Made {
-		var now []*Tag // of that file
-		for _, t := range tags {
-			if isFile(m.File, t.File) && (len(now) == 0 || len(t.File) >= len(now[0].File)) {
-				if len(now) > 0 && t.File != now[0].File {
-					now = nil // src/a.jsx ends like a.jsx too
-				}
-				now = append(now, t)
-			}
-		}
+		now := x.filesOf(m.File)
 		if len(now) == 0 {
 			continue // of a library
 		}
@@ -36,7 +31,7 @@ func written(tags []*Tag, e Element, codes []string) *Tag {
 			if m.Code >= len(codes) {
 				return nil
 			}
-			t = since(Scan(now[0].File, codes[m.Code]), now, offset(codes[m.Code], m.Line, m.Col))
+			t = since(x.scan(now[0].File, codes[m.Code]), now, offset(codes[m.Code], m.Line, m.Col))
 		} else if i := slices.IndexFunc(now, func(t *Tag) bool { return t.Line == m.Line && t.Col == m.Col }); i >= 0 {
 			t = now[i]
 		} else {
@@ -45,7 +40,7 @@ func written(tags []*Tag, e Element, codes []string) *Tag {
 		if t == nil {
 			return nil
 		}
-		if _, _, ok := alike(t, e); !ok {
+		if _, _, ok := alike(t, e, math.MaxInt); !ok {
 			if t.component() {
 				continue // a component of the project, whose own tag was not found
 			}

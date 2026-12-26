@@ -388,6 +388,8 @@ func (s *scanner) brace() {
 	s.tags = s.tags[:had]
 }
 
+var shorthand = regexp.MustCompile(`^\s*([A-Za-z_]\w*)\s*\}`)
+
 func (s *scanner) htmlTag() {
 	t := &Tag{File: s.file, From: s.at}
 	s.at++
@@ -429,7 +431,7 @@ func (s *scanner) htmlTag() {
 			return
 		case c == '{' && s.braces:
 			s.at++
-			name := regexp.MustCompile(`^\s*([A-Za-z_]\w*)\s*\}`).FindStringSubmatch(s.text[s.at:min(len(s.text), s.at+100)])
+			name := shorthand.FindStringSubmatch(s.text[s.at:min(len(s.text), s.at+100)])
 			at := s.at
 			s.brace()
 			if name != nil {

@@ -181,8 +181,15 @@ var ownWords = regexp.MustCompile(`(?i)Call web_fetch_exa[^\n]*?offset\W{1,3}(\d
 // lastRead is what a thread read last in the browser, so that going on in a long page does not load it again.
 type lastRead struct {
 	at    time.Time
-	pages map[string]webPage
+	pages []readPage // the last ones are at the end
 }
+
+type readPage struct {
+	asked string
+	webPage
+}
+
+const mostRead = 10
 
 const readStays = 10 * time.Minute
 
@@ -200,13 +207,13 @@ func (s *Server) keepRead(thread string, asked []string, pages []webPage) {
 	if len(asked) != len(pages) || len(pages) == 0 {
 		return
 	}
-	r := lastRead{time.Now(), map[string]webPage{}}
+	list := s.webRead[thread].pages
 	for i, p := range pages {
 		if p.No == "" && !p.Exa {
-			r.pages[asked[i]], r.pages[p.Address] = p, p
+			list = append(slices.DeleteFunc(list, func(x readPage) bool { return x.asked == asked[i] }), readPage{asked[i], p})
 		}
 	}
-	s.webRead[thread] = r
+	s.webRead[thread] = lastRead{time.Now(), list[max(0, len(list)-mostRead):]}
 }
 
 // readBefore gives the pages as they were read, or nil if one of them is not there any more.
@@ -219,11 +226,11 @@ func (s *Server) readBefore(thread string, asked []string) []webPage {
 	}
 	var out []webPage
 	for _, a := range asked {
-		p, ok := r.pages[a]
-		if !ok {
+		i := slices.IndexFunc(r.pages, func(p readPage) bool { return p.asked == a || p.Address == a })
+		if i < 0 {
 			return nil
 		}
-		out = append(out, p)
+		out = append(out, r.pages[i].webPage)
 	}
 	return out
 }

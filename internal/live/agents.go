@@ -1,6 +1,7 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"io/fs"
@@ -159,7 +162,11 @@ func (s *Server) agentRoutes() {
 		return m.Review(ctx, in.Thread)
 	})
 	s.handle("GET /live/files", s.withSession(func(r *http.Request, ss *session) (any, error) {
-		return findFiles(s.projectFiles(r.Context(), ss), r.URL.Query().Get("q")), nil
+		q := r.URL.Query().Get("q")
+		if found := findFiles(s.listed(r.Context(), ss, 30*time.Second), q); len(found) > 0 {
+			return found, nil
+		}
+		return findFiles(s.listed(r.Context(), ss, time.Second), q), nil // it may be new
 	}))
 	s.handle("GET /live/output", s.lastOutput)
 }
@@ -362,20 +369,76 @@ func listFiles(ctx context.Context, dir string, withGit bool) []string {
 	return slices.DeleteFunc(all, func(f string) bool { return f == "" })
 }
 
+// listing is the list of files as it was read last. Reading it means looking into every folder.
+type listing struct {
+	mu      sync.Mutex
+	names   []string // never changed, only replaced
+	read    time.Time
+	reading atomic.Bool
+}
+
+// listed is projectFiles that may be a little old. After three seconds it is read again: right away if it is older than
+// most, or else while the old one is used.
+func (s *Server) listed(ctx context.Context, ss *session, most time.Duration) []string {
+	l := &ss.list
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	age := time.Since(l.read)
+	if l.names == nil || age > most {
+		from := time.Now()
+		names := s.projectFiles(ctx, ss)
+		if ctx.Err() != nil {
+			return names // given up, so it may not be all of them
+		}
+		l.names, l.read = names, from
+	} else if age > 3*time.Second && !l.reading.Swap(true) {
+		go func() {
+			defer l.reading.Store(false)
+			from := time.Now()
+			names := s.projectFiles(context.Background(), ss)
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if from.After(l.read) {
+				l.names, l.read = names, from
+			}
+		}()
+	}
+	return l.names
+}
+
 // findFiles looks for files of the project by parts of their path, the shortest first.
 func findFiles(all []string, q string) []string {
 	words := strings.Fields(strings.ToLower(q))
-	all = slices.DeleteFunc(all, func(f string) bool {
-		f2 := strings.ToLower(f)
-		return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(f2, w) })
-	})
-	score := func(f string) int {
-		n := len(f)
-		if len(words) > 0 && strings.Contains(strings.ToLower(f[strings.LastIndex(f, "/")+1:]), words[len(words)-1]) {
-			n -= 1000 // in the name itself
-		}
-		return n
+	const most = 30
+	type hit struct {
+		name  string
+		score int
 	}
-	slices.SortStableFunc(all, func(a, b string) int { return score(a) - score(b) })
-	return append([]string{}, all[:min(len(all), 30)]...)
+	best := make([]hit, 0, most+1)
+next:
+	for _, f := range all {
+		score := len(f)
+		if len(words) > 0 {
+			low := strings.ToLower(f)
+			for _, w := range words {
+				if !strings.Contains(low, w) {
+					continue next
+				}
+			}
+			if strings.Contains(low[strings.LastIndexByte(low, '/')+1:], words[len(words)-1]) {
+				score -= 1000 // in the name itself
+			}
+		}
+		if len(best) == most && best[most-1].score <= score {
+			continue
+		}
+		at, _ := slices.BinarySearchFunc(best, score, func(h hit, n int) int { return cmp.Or(cmp.Compare(h.score, n), -1) })
+		best = slices.Insert(best, at, hit{f, score})
+		best = best[:min(len(best), most)]
+	}
+	out := []string{}
+	for _, h := range best {
+		out = append(out, h.name)
+	}
+	return out
 }

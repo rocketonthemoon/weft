@@ -25,6 +25,12 @@ type git struct {
 	mu     sync.Mutex // held while something changes, not while weft only looks
 	branch string     // last seen; guarded by Server.mu
 	seen   bool
+	repo   gitcli.Repo // as it was found last; guarded by Server.mu
+	found  time.Time
+	asked  string // what canAsk and remote were worked out for
+	when   time.Time
+	remote string
+	canAsk bool
 	thrown []discarded  // since the last commit; the last one comes back first
 	gone   atomic.Int32 // how many files that was; 0 if there is none
 }
@@ -109,10 +115,30 @@ func (s *Server) openGit(ctx context.Context, ss *session, change bool) (r *gitc
 		if !lockSoon(ctx, &ss.git.mu, gitWait) {
 			return nil, done, httpError{http.StatusConflict, "git is still busy. If it asks something, the terminal shows it."}
 		}
-		done = ss.git.mu.Unlock
+		done = func() {
+			s.mu.Lock()
+			ss.git.asked, ss.git.found = "", time.Time{} // the next look asks anew
+			s.mu.Unlock()
+			ss.git.mu.Unlock()
+		}
 		ctx = context.WithoutCancel(ctx)
 	}
+	if !change { // a change always looks again
+		s.mu.Lock()
+		known := ss.git.repo
+		fresh := time.Since(ss.git.found) < 30*time.Second
+		s.mu.Unlock()
+		if fresh && known.Still() {
+			return &known, done, nil
+		}
+	}
 	r, err = gitcli.Open(ctx, ss.project.Folder, term.Env())
+	if err == nil {
+		r.Own(filepath.Join(s.cfg.State, "look", strconv.FormatInt(ss.project.ID, 10)))
+		s.mu.Lock()
+		ss.git.repo, ss.git.found = *r, time.Now()
+		s.mu.Unlock()
+	}
 	if errors.Is(err, gitcli.ErrNoGit) || errors.Is(err, gitcli.ErrNoRepo) {
 		err = errNoHistory
 	}
@@ -187,10 +213,21 @@ func (s *Server) gitRoutes() {
 			}
 		}
 		if st.Branch != "" {
-			if st.Remote, err = r.Remote(ctx, st.Branch); err != nil {
-				return nil, err
+			// Five questions to git, whose answers change with these things only, or with a fetch.
+			key := strings.Join([]string{st.Branch, st.Commit, st.Upstream, strconv.Itoa(st.Ahead), strconv.Itoa(st.Behind), r.Settings()}, "\n")
+			s.mu.Lock()
+			known := ss.git.asked == key && time.Since(ss.git.when) < 30*time.Second
+			st.Remote, st.CanAsk = ss.git.remote, ss.git.canAsk
+			s.mu.Unlock()
+			if !known {
+				if st.Remote, err = r.Remote(ctx, st.Branch); err != nil {
+					return nil, err
+				}
+				st.CanAsk = r.CanAsk(ctx, st.Branch, st.Remote)
+				s.mu.Lock()
+				ss.git.asked, ss.git.when, ss.git.remote, ss.git.canAsk = key, time.Now(), st.Remote, st.CanAsk
+				s.mu.Unlock()
 			}
-			st.CanAsk = r.CanAsk(ctx, st.Branch, st.Remote)
 		}
 		if err := s.branchIs(ctx, ss, st.Status); err != nil {
 			return nil, err

@@ -2,6 +2,7 @@
 package term
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -334,5 +335,8 @@ func Plain(output []byte) string {
 
 // Address finds the first address of a local server in output. Colours in the middle of it don't matter.
 func Address(output []byte) string {
+	if !bytes.Contains(output, []byte("http")) {
+		return ""
+	}
 	return strings.TrimRight(address.FindString(escapes.ReplaceAllString(string(output), "")), ".")
 }

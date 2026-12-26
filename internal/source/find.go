@@ -1,6 +1,7 @@
 package source
 
 import (
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,10 +30,15 @@ type Element struct {
 type note struct {
 	kids  map[string]int // how many of each tag are in it
 	alike map[*Tag]fit   // no tag: they are not alike
+	text  string         // its own, tidied
+	says  bool
 }
 
 // Remember keeps what is found out about this element, for as long as neither it nor the code changes. Copies share it.
-func (e *Element) Remember() { e.note = &note{tally(e.Kids), map[*Tag]fit{}} }
+func (e *Element) Remember() {
+	text := clean(e.Text)
+	e.note = &note{tally(e.Kids), map[*Tag]fit{}, text, letters.MatchString(text)}
+}
 
 func tally(names []string) map[string]int {
 	n := map[string]int{}
@@ -69,22 +75,32 @@ type fit struct {
 // The page is its address without the host; pages of plain files can be told apart by it.
 // The codes are the files as they were when the page got them.
 func Find(tags []*Tag, page string, path []Element, codes ...string) Found {
+	return Sorted(tags).Find(page, path, codes...)
+}
+
+// Find is the function Find for tags that are sorted already.
+func (x *Set) Find(page string, path []Element, codes ...string) Found {
 	if len(path) == 0 {
 		return Found{Sure: Unknown}
 	}
 	if at := path[0].At; at != "" {
-		for _, t := range tags {
+		for _, t := range x.filesOf(at[:max(0, strings.LastIndexByte(at[:max(0, strings.LastIndexByte(at, ':'))], ':'))]) {
 			if s, ok := strings.CutSuffix(at, ":"+strconv.Itoa(t.Line)+":"+strconv.Itoa(t.Col)); ok && isFile(s, t.File) {
 				return Found{Sure: Exact, Tag: t}
 			}
 		}
 	}
-	if t := written(tags, path[0], codes); t != nil {
+	if t := x.written(path[0], codes); t != nil {
 		return Found{Sure: Exact, Tag: t}
 	}
 	var fits []fit
-	for _, t := range tags {
-		if f, ok := compare(t, path); ok {
+	// Only those with the fewest things against them count, so a comparison ends once it has more.
+	fewest := math.MaxInt
+	for _, t := range x.could(path[0]) {
+		if f, ok := compare(t, path, fewest); ok {
+			if f.wrong < fewest {
+				fits, fewest = fits[:0], f.wrong
+			}
 			fits = append(fits, f)
 		}
 	}
@@ -160,23 +176,80 @@ var becomes = map[string]string{"Link": "a", "NextLink": "a", "NavLink": "a", "R
 
 var renamed = map[string]string{"className": "class", "htmlFor": "for", "tabIndex": "tabindex", "readOnly": "readonly", "autoFocus": "autofocus", "autoComplete": "autocomplete", "maxLength": "maxlength", "minLength": "minlength", "srcSet": "srcset", "defaultValue": "value", "defaultChecked": "checked", "colSpan": "colspan", "rowSpan": "rowspan", "to": "href", "strokeWidth": "stroke-width", "strokeLinecap": "stroke-linecap", "strokeLinejoin": "stroke-linejoin", "crossOrigin": "crossorigin"}
 
+// stands is the element that a tag becomes, "" if nobody can say.
+func (t *Tag) becomes() (name string, other bool) {
+	if !t.component() && becomes[t.Name] == "" {
+		return t.Name, false
+	}
+	name = becomes[t.Name]
+	if strings.HasPrefix(t.Name, "motion.") || strings.HasPrefix(t.Name, "svelte:") {
+		name = t.Name[strings.IndexAny(t.Name, ".:")+1:]
+	}
+	return name, true
+}
+
+// look is what comparing a tag needs to know, worked out once.
+type look struct {
+	name  string   // the element that it becomes, "" if nobody can say
+	other bool     // it has another name in the code
+	part  bool     // it stands for something else than an element
+	fixed []string // classes that are always there
+	may   []string
+	free  bool // the page may show classes that are not written here
+}
+
+func (t *Tag) look() *look {
+	if t.ready.Load() {
+		return &t.seen
+	}
+	t.once.Do(func() {
+		t.seen.name, t.seen.other = t.becomes()
+		t.seen.part = t.component()
+		t.seen.free = t.Rest || t.seen.other
+		for _, a := range t.Attrs {
+			if a.Name != "class" && a.Name != "className" {
+				continue
+			}
+			if a.Fixed {
+				t.seen.fixed = append(t.seen.fixed, strings.Fields(a.Value)...)
+				continue
+			}
+			if a.From > 0 && looksLikeText(t, a) {
+				// "row {% if x %}big{% endif %}": words outside the marks are always there.
+				out, in := split(a.Value)
+				t.seen.fixed = append(t.seen.fixed, out...)
+				t.seen.may = append(t.seen.may, in...)
+				t.seen.free = t.seen.free || strings.Contains(a.Value, "{{") || strings.Contains(a.Value, "<%=") || strings.Contains(a.Value, "{")
+				continue
+			}
+			for _, l := range literals.FindAllString(a.Value, -1) {
+				t.seen.may = append(t.seen.may, tokens.FindAllString(l, -1)...)
+			}
+			t.seen.free = true
+		}
+		t.ready.Store(true)
+	})
+	return &t.seen
+}
+
 // alike compares one tag with one element, without what is around them.
-func alike(t *Tag, e Element) (points, wrong int, ok bool) {
-	stands := ""
-	if t.component() || becomes[t.Name] != "" {
-		stands = becomes[t.Name]
-		if strings.HasPrefix(t.Name, "motion.") || strings.HasPrefix(t.Name, "svelte:") {
-			stands = t.Name[strings.IndexAny(t.Name, ".:")+1:]
-		}
-		if stands == "" || !strings.EqualFold(stands, e.Tag) {
-			return 0, 0, false
-		}
-	} else if !strings.EqualFold(t.Name, e.Tag) {
+func alike(t *Tag, e Element, most int) (points, wrong int, ok bool) {
+	l := t.look()
+	name, other := l.name, l.other
+	if name == "" || !strings.EqualFold(name, e.Tag) {
 		return 0, 0, false
 	}
-
-	var fixed, may []string
-	free := t.Rest || stands != "" // the page may show classes that are not written here
+	stands := ""
+	if other {
+		stands = name
+	}
+	fixed, may, free := l.fixed, l.may, l.free
+	for _, c := range fixed {
+		if !slices.Contains(e.Classes, c) {
+			return 0, 0, false
+		}
+		points += 2
+	}
 	has := map[string]bool{}
 	for _, a := range t.Attrs {
 		name := a.Name
@@ -205,28 +278,6 @@ func alike(t *Tag, e Element) (points, wrong int, ok bool) {
 			}
 			continue
 		}
-		if a.Fixed {
-			fixed = append(fixed, strings.Fields(a.Value)...)
-			continue
-		}
-		if a.From > 0 && looksLikeText(t, a) {
-			// "row {% if x %}big{% endif %}": words outside the marks are always there.
-			out, in := split(a.Value)
-			fixed = append(fixed, out...)
-			may = append(may, in...)
-			free = free || strings.Contains(a.Value, "{{") || strings.Contains(a.Value, "<%=") || strings.Contains(a.Value, "{")
-			continue
-		}
-		for _, l := range literals.FindAllString(a.Value, -1) {
-			may = append(may, tokens.FindAllString(l, -1)...)
-		}
-		free = true
-	}
-	for _, c := range fixed {
-		if !slices.Contains(e.Classes, c) {
-			return 0, 0, false
-		}
-		points += 2
 	}
 	for _, c := range e.Classes {
 		switch {
@@ -243,7 +294,13 @@ func alike(t *Tag, e Element) (points, wrong int, ok bool) {
 		}
 	}
 
-	text := clean(e.Text)
+	text, says := "", false
+	if e.note != nil {
+		text, says = e.note.text, e.note.says
+	} else {
+		text = clean(e.Text)
+		says = letters.MatchString(text)
+	}
 	for _, w := range t.Texts {
 		if !strings.Contains(text, w) {
 			wrong += 2
@@ -251,8 +308,11 @@ func alike(t *Tag, e Element) (points, wrong int, ok bool) {
 			points += 2 + min(4, len(w)/8)
 		}
 	}
-	if letters.MatchString(text) && len(t.Texts) == 0 && !t.Says && !slices.ContainsFunc(t.Kids, func(k *Tag) bool { return see[k.Name] }) {
+	if says && len(t.Texts) == 0 && !t.Says && !slices.ContainsFunc(t.Kids, func(k *Tag) bool { return see[k.Name] }) {
 		wrong += 2
+	}
+	if wrong > most {
+		return points, wrong, false
 	}
 	p, w := inside(t, e)
 	return points + p, wrong + w, true
@@ -261,11 +321,11 @@ func alike(t *Tag, e Element) (points, wrong int, ok bool) {
 // alikeAgain is alike for the elements around others, which are compared with the same few tags each time.
 func alikeAgain(t *Tag, e Element) (points, wrong int, ok bool) {
 	if e.note == nil {
-		return alike(t, e)
+		return alike(t, e, math.MaxInt)
 	}
 	f, there := e.note.alike[t]
 	if !there {
-		if points, wrong, ok := alike(t, e); ok {
+		if points, wrong, ok := alike(t, e, math.MaxInt); ok {
 			f = fit{t, points, wrong}
 		}
 		e.note.alike[t] = f
@@ -276,7 +336,7 @@ func alikeAgain(t *Tag, e Element) (points, wrong int, ok bool) {
 // inside compares what is in a tag with what is in an element.
 func inside(t *Tag, e Element) (points, wrong int) {
 	// Frameworks and extensions put things of their own into the whole page.
-	if t.component() || t.Name == "svg" || t.Name == "html" || t.Name == "body" || t.Name == "head" {
+	if t.look().part || t.Name == "svg" || t.Name == "html" || t.Name == "body" || t.Name == "head" {
 		return 0, 0
 	}
 	var kids map[string]int
@@ -289,7 +349,7 @@ func inside(t *Tag, e Element) (points, wrong int) {
 	open := t.Vary || t.Says || t.Rest
 	for _, k := range t.Kids {
 		name := strings.ToLower(k.Name)
-		if see[name] || k.component() || strings.Contains(name, "-") {
+		if see[name] || k.look().part || strings.Contains(name, "-") {
 			open = true
 			continue
 		}
@@ -361,8 +421,8 @@ func split(v string) (always, sometimes []string) {
 	return always, sometimes
 }
 
-func compare(t *Tag, path []Element) (fit, bool) {
-	points, wrong, ok := alike(t, path[0])
+func compare(t *Tag, path []Element, most int) (fit, bool) {
+	points, wrong, ok := alike(t, path[0], most)
 	if !ok {
 		return fit{}, false
 	}
@@ -384,10 +444,13 @@ func compare(t *Tag, path []Element) (fit, bool) {
 		}
 	}
 	// The tags around it have to be the elements around it.
+	if f.wrong > most {
+		return f, false
+	}
 	at := 1
 	whole := true // nothing between t and up that could add elements
 	for up := t.Up; up != nil && at < len(path); up = up.Up {
-		if up.component() && becomes[up.Name] == "" || see[up.Name] {
+		if up.look().part && becomes[up.Name] == "" || see[up.Name] {
 			whole = false
 			continue // it may show elements of its own around its children
 		}
@@ -395,7 +458,9 @@ func compare(t *Tag, path []Element) (fit, bool) {
 		for i := at; i < len(path) && (i == at || !whole); i++ {
 			if p, w, ok := alikeAgain(up, path[i]); ok && w <= 2 {
 				f.points += min(2, p)
-				f.wrong += w
+				if f.wrong += w; f.wrong > most {
+					return f, false
+				}
 				at, found = i+1, true
 				break
 			}
@@ -407,14 +472,14 @@ func compare(t *Tag, path []Element) (fit, bool) {
 		whole = true
 	}
 	// Neighbours that are all written out keep their order.
-	if t.Up != nil && !t.Up.Vary && !t.Up.Says && !see[t.Up.Name] && len(path) > 1 && (!t.Up.component() || becomes[t.Up.Name] != "") {
+	if t.Up != nil && !t.Up.Vary && !t.Up.Says && !see[t.Up.Name] && len(path) > 1 && (!t.Up.look().part || becomes[t.Up.Name] != "") {
 		if t.Nth == path[0].Nth {
 			f.points++
 		} else {
 			f.wrong++
 		}
 	}
-	return f, true
+	return f, f.wrong <= most
 }
 
 // Tags of frameworks that are not elements themselves.

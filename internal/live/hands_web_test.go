@@ -155,3 +155,20 @@ func TestRoomForPages(t *testing.T) {
 		t.Errorf("Exa = %v", r)
 	}
 }
+
+func TestPagesReadBefore(t *testing.T) {
+	var s Server
+	read := func(a string) { s.keepRead("t", []string{a}, []webPage{{Address: a + "/", Text: a}}) }
+	for _, a := range []string{"one", "two", "one"} {
+		read(a)
+	}
+	if got := s.readBefore("t", []string{"two", "one/"}); len(got) != 2 || got[0].Text != "two" || got[1].Text != "one" {
+		t.Errorf("%+v", got)
+	}
+	for i := range mostRead {
+		read(string(rune('a' + i)))
+	}
+	if s.readBefore("t", []string{"one"}) != nil || s.readBefore("t", []string{"a"}) == nil {
+		t.Error("not the last ten are kept")
+	}
+}

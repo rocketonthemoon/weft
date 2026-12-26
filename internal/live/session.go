@@ -43,6 +43,7 @@ type session struct {
 	threads  *agent.Manager
 	code     code
 	git      git
+	list     listing
 	book     *history.Book
 	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
 	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
