@@ -481,7 +481,9 @@
   const usual = $derived({ left: 244, right: 336, bottom: 210 });
   const least = { left: 183, right: 260, bottom: 100 };
   const between = (n: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), n));
-  const leftShown = $derived(!sizes.leftShut);
+  let homeLeft = $state(false); // Home has the whole window, until the person opens a view there
+  const leftShown = $derived(project || canvas.artboards.length ? !sizes.leftShut : homeLeft);
+  $effect(() => { if (!home) homeLeft = false; });
   // In a narrow window the pages come first, until the person wants the agent there.
   const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide >= 1100) && !home);
   const terminalShown = $derived(panel && processes.length > 0);
@@ -499,6 +501,7 @@
   }
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
     if (p === "bottom") return useTerminal(shown);
+    if (p === "left" && home) return void (homeLeft = shown);
     if (p === "right" ? agentShown === shown : sizes.leftShut === !shown) return;
     sizes[`${p}Shut`] = !shown;
     if (p === "right") sizes.rightSet = true;
@@ -1763,9 +1766,9 @@
   /** The name of a page's file. Frameworks call many files page.tsx, so their folder comes along. */
   const fileOf = (path: string) => { const f = sources[path] ?? ""; return f.split("/").slice(/(^|\/)(\+?page|index)\.\w+$/.test(f) && f.includes("/") ? -2 : -1).join("/"); };
   // Where an agent works now, and which pages show what waits for a review.
-  const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path)).map((f) => f.artboard));
+  const doing = $derived.by(() => { const t = agents.busy ? agents.entries.findLast((e) => e.tool)?.tool : undefined; return t && ["pending", "in_progress"].includes(t.status) ? inProject(t.diffs?.[0]?.path ?? t.files?.[0]?.path ?? "") : ""; });
+  const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path) || (doing && sources[place(f.name)?.path ?? ""] === doing)).map((f) => f.artboard));
   const waiting = $derived(new Set((agents.thread?.files ?? []).map((f) => inProject(f.path))));
-  const doing = $derived.by(() => { const t = agents.busy ? agents.entries.findLast((e) => e.tool)?.tool : undefined; return t && ["pending", "in_progress"].includes(t.status) ? (t.diffs?.[0]?.path ?? t.files?.[0]?.path ?? "").split("/").at(-1)! : ""; });
   // The height of a page's name in the window, if it is in sight.
   const nameAt = (a: model.Artboard | undefined) => {
     if (!a) return null;
@@ -1817,7 +1820,7 @@
 
 {#snippet lines(behind: boolean)}
   {@const v = threads.at.view}
-  <svg class="threads" class:gliding aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
+  <svg class="threads" class:gliding class:outside={!behind && facing === "canvas"} style:--hole={behind ? undefined : `path(evenodd, "M0 0H9999V9999H0ZM${v.x} ${v.y}h${v.width}v${v.height}h${-v.width}Z")`} aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
     {#each [light, ...pink] as t, i (i)}{#if t}{#if !behind && t.seam}<path class="cut" d={t.seam} /><path class="cut" d={"out" in t ? `M${t.out} ${t.y}h6` : `M${threads.at.right - 6.5} ${t.y}h6`} style:stroke-width="10" />{/if}<path class:agent={i > 0} class:waits={i > 0 && facing === "review"} d={t.d} />{/if}{/each}
   </svg>
 {/snippet}
@@ -1896,7 +1899,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    {#if otherTabs.length || fileTabs.length}<OpenTabs {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} onfront={bring} onclose={shut} />{/if}
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} onfront={bring} onclose={shut} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -1947,7 +1950,7 @@
       {:else if home}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="start" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
-          <Home bare={settingsTab} {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
+          <Home {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
       {@render lines(true)}
@@ -2027,7 +2030,7 @@
       {#if facing === "code" || facing === "changes" || facing === "review"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
-        {:else}<CodePanel {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
+        {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
       {#if settings}<div class="over" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
       {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
@@ -2051,7 +2054,7 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => (proposed = list)} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
+            onplan={(list) => (proposed = list)} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
@@ -2061,7 +2064,7 @@
   {/if}
 
   {@render lines(false)}
-  <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => (sizes.leftShut = shut)} ondone={keepLayout} /></div>
+  <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => openFile(p)} onclose={() => (going = false)} onerror={fail} />{/if}
@@ -2074,7 +2077,7 @@
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
     {#if agents.calls.length}<button class="toggle calls" onclick={answer}><State is="asks" />{callers}</button>
-    {:else if agents.busy && agents.thread}<button class="toggle calls" onclick={() => openSide("agent")}><State is="working" />{agents.nameOf(agents.thread)} works{#if doing}{" on "}<span class="m">{doing}</span>{/if}</button>
+    {:else if agents.busy && agents.thread}<button class="toggle calls" onclick={() => openSide("agent")}><State is="working" />{agents.nameOf(agents.thread)} works{#if doing}{" on "}<span class="m">{doing.split("/").at(-1)}</span>{/if}</button>
     {:else if agents.thread?.files.length}<button class="toggle calls" onclick={openReview}><State is="review" />{agents.thread.files.length === 1 ? "1 file waits" : `${agents.thread.files.length} files wait`} for your review</button>
     {:else if agents.agent}<button class="toggle" onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
   </footer>
@@ -2086,6 +2089,7 @@
   .panes { position: absolute; right: 11px; display: flex; gap: 8px; }
   .panes .icon { color: var(--ink-3); background: none !important; }
   .panes .icon[aria-pressed="true"], .panes .icon:hover:enabled { color: var(--ink-hi); }
+  .panes .icon:disabled { opacity: 1; }
   .panes i { font-size: 18px !important; }
   header .icon { width: 24px; height: 24px; }
   .edge { position: absolute; top: 0; bottom: 0; width: 13px; pointer-events: none; }
@@ -2119,7 +2123,8 @@
   .bar-of { position: absolute; top: 36px; bottom: 26px; z-index: 6; width: 9px; pointer-events: none; }
   .bar-of > :global(*) { pointer-events: auto; }
   .threads { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--ink-hi); stroke-width: 2; }
-  .weft > .threads { z-index: 4; clip-path: none; }
+  .weft > .threads { z-index: 4; }
+  .threads.outside { clip-path: var(--hole); }
   .threads .agent { stroke: var(--orchil); }
   .threads .waits { stroke-dasharray: 6 5; }
   .threads .cut { stroke: var(--panel); stroke-width: 5; }
@@ -2136,8 +2141,8 @@
   /* What is chosen lies over the seam, and joins what it opens. */
   .row.on { position: relative; z-index: 3; width: calc(100% + 13px); padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(-3px 0); }
   .row.on .m { font-weight: 700; }
-  .page .m { flex: 1; }
-  .from { flex: none; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
+  .page .m { flex: 1 0 auto; max-width: 100%; }
+  .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   .bar { display: flex; align-items: center; gap: 6px; height: 40px; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: #e4e4e2; }
   form { display: flex; flex: 0 1 250px; gap: 6px; min-width: 120px; }

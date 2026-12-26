@@ -1,4 +1,5 @@
 <script lang="ts">
+  import State from "./State.svelte";
   import { tick } from "svelte";
   import { fileIcon } from "./icons.ts";
   import { ago, letter, meaning, type Commit, type File, type Git, type Shown } from "./git.svelte.ts";
@@ -76,10 +77,45 @@
     void git.message;
     if (box) { box.style.height = "0"; box.style.height = `${Math.min(220, box.scrollHeight + 2)}px`; box.style.overflowY = box.scrollHeight > 218 ? "auto" : "hidden"; }
   });
+
+  const age = (s: number) => {
+    const m = (Date.now() / 1000 - s) / 60;
+    return m < 1 ? "now" : m < 60 ? `${Math.floor(m)} min` : m < 1440 ? `${Math.floor(m / 60)} h` : m < 2880 ? "1 day" : m < 86400 ? `${Math.floor(m / 1440)} days` : new Date(s * 1000).toLocaleDateString(undefined, { month: "short", year: "2-digit" });
+  };
+  // Which commit follows which: a line per branch, at most three beside each other.
+  const woven = $derived.by(() => {
+    const at = new Map(git.log.map((c, i) => [c.id, i]));
+    const lane: number[] = [];
+    const lines: { d: string; lane: number; there: boolean }[] = [];
+    const next: (string | undefined)[] = []; // the commit that each line goes on with
+    const y = (i: number) => 13 + i * 26;
+    const x = (l: number) => 8 + l * 16;
+    git.log.forEach((c, i) => {
+      let l = next.indexOf(c.id);
+      if (l < 0) { l = next.findIndex((n) => n === undefined); if (l < 0) l = next.length; }
+      lane[i] = l;
+      next.forEach((n, k) => { if (n === c.id) next[k] = undefined; });
+      (c.parents ?? []).forEach((p, k) => {
+        if (!k) next[l] = p;
+        else if (!next.includes(p)) { const free = next.findIndex((n, q) => q > 0 && n === undefined); next[free < 0 ? next.length : free] = p; }
+      });
+    });
+    git.log.forEach((c, i) => (c.parents ?? []).forEach((p) => {
+      const to = at.get(p) ?? git.log.length;
+      const [a, b] = [lane[i], lane[to] ?? lane[i]];
+      const there = c.there;
+      if (Math.max(a, b) > 2) return;
+      const [ya, yb] = [y(i), to < git.log.length ? y(to) : git.log.length * 26];
+      if (a === b) lines.push({ d: `M${x(a)} ${ya}V${yb}`, lane: a, there });
+      else if (a < b) lines.push({ d: `M${x(a)} ${ya}H${x(b) - 8}Q${x(b)} ${ya} ${x(b)} ${ya + 8}V${yb}`, lane: b, there });
+      else lines.push({ d: `M${x(a)} ${ya}V${yb - 8}Q${x(a)} ${yb} ${x(a) - 8} ${yb}H${x(b)}`, lane: a, there });
+    }));
+    return { lane: lane.map((l) => Math.min(l, 2)), lines, wide: Math.min(2, Math.max(1, ...lane)) };
+  });
 </script>
 
 {#snippet row(f: File, staged: boolean, conflict = false)}
-  <div class="row" class:on={is(f, staged)}>
+  <div class="row knot" class:on={is(f, staged)}>
     <button class="file" title="{f.from ? `${f.from} → ` : ''}{f.path}: {meaning[f.kind].toLowerCase()}" onclick={() => (conflict ? onopen(f.path) : onshow({ path: f.path, staged }))}>
       <i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span class={f.kind}>{base(f.path)}</span>{" "}<small>{dir(f.path)}</small>
     </button>
@@ -96,7 +132,7 @@
       {:else}<span>Nothing marked</span><button class="text" aria-label="{f.path} is solved" onclick={() => act(git.stage([f]))}>Solved</button>{/if}</div>{/if}
 {/snippet}
 
-<h2>Source Control</h2>
+<h2>Source control</h2>
 {#if !s}<p>Reading the history…</p>
 {:else if s.has === "nogit"}<p>git is not installed, or weft can't find it. Install it to keep a history of your project.</p>
 {:else if s.has === "untrusted"}
@@ -164,28 +200,34 @@
 
   {#if git.log.length}
     <h3><span class="t">History</span></h3>
-    <div class="graph">
+    <div class="graph" style:--in="{30 + woven.wide * 16}px">
       {#each git.log as c, i (c.id)}
-        <button class="commit" class:on={shown?.commit?.id === c.id} class:there={c.there} aria-label="{c.title}, {c.who}, {ago(c.when)}{c.there ? '' : ', only here'}" title="{c.title}{c.text ? `\n\n${c.text}` : ''}&#10;&#10;{c.who}, {ago(c.when)}{c.there ? '' : '\nNot pushed yet'}" onclick={() => choose(c)}><i class:first={!i}></i><span>{c.title}</span></button>
+        <button class="commit knot" class:on={shown?.commit?.id === c.id} aria-label="{c.title}, {c.who}, {ago(c.when)}{c.there ? '' : ', only here'}" title="{c.title}{c.text ? `\n\n${c.text}` : ''}&#10;&#10;{c.who}, {ago(c.when)}{c.there ? '' : '\nNot pushed yet'}" onclick={() => choose(c)}><span>{c.title}</span><small>{age(c.when)}</small></button>
       {/each}
+      <!-- The branch as a thread. What only lies here is loose. -->
+      <svg aria-hidden="true" width={16 + woven.wide * 16} height={git.log.length * 26}>
+        {#each woven.lines as l, i (i)}<path class:side={l.lane > 0} class:loose={!l.there} d={l.d} />{/each}
+        {#each git.log as c, i (c.id)}<path class="tick" d="M{3 + woven.lane[i] * 16} {13 + i * 26}h10" />{/each}
+      </svg>
     </div>
+    {#if git.log.some((c) => !c.there)}<div class="legend"><State is="loose" />Only here, not pushed yet</div>{/if}
   {/if}
 {/if}
 
 <style>
-  h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
-  h3 { display: flex; align-items: center; gap: 2px; height: 24px; margin: 8px 0 0; padding: 0 12px 0 20px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; }
+  h2 { margin: 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 40px; color: var(--ink-hi); }
+  h3 { display: flex; align-items: center; gap: 2px; height: 34px; margin: 8px 0 0; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   .t { flex: 1; }
-  .n { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 2px; background: #616161; color: #f8f8f8; font-weight: 400; line-height: 16px; text-align: center; }
-  p { margin: 0; padding: 6px 20px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .n { min-width: 8px; margin-left: 4px; color: var(--ink-3); text-align: right; }
+  p { margin: 0; padding: 6px 12px; color: var(--ink-3); overflow-wrap: anywhere; }
   .flat, .calm { padding: 0; }
-  .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 0 20px; }
+  .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
   .message { position: relative; }
-  textarea { display: block; width: 100%; min-height: 28px; padding: 4px 28px 4px 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; line-height: 18px; resize: none; overflow: auto hidden; user-select: text; }
-  textarea:focus { outline: 0; border-color: var(--blue); }
-  .message .icon { position: absolute; right: 2px; top: 2px; height: 24px; }
-  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 3px 10px; border-radius: 2px; white-space: normal; }
-  .go { background: var(--blue); color: var(--on); }
+  textarea { display: block; width: 100%; height: 58px; min-height: 58px; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
+  textarea:focus { outline: 0; border-color: var(--ink-hi); }
+  .message .icon { position: absolute; right: 4px; bottom: 4px; height: 24px; color: var(--ink-3); }
+  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 13px; border-radius: 2px; white-space: normal; }
+  .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
   .go.second, .plain { border: 1px solid var(--edge); color: var(--ink); }
   .go.second:hover:enabled, .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
@@ -193,11 +235,12 @@
   .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--over); border-radius: 2px; }
   .ask p { color: var(--ink-hi); }
   .row { display: flex; align-items: center; height: 26px; padding-right: 12px; }
+  .row.on .file span { font-weight: 700; }
   .row:hover, .row:focus-within { background: var(--hover); }
   .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
-  .file { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 100%; padding-left: 20px; text-align: left; }
-  .file i { flex: none; font-size: 14px; color: var(--ink-3); }
-  .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding-left: 12px; text-align: left; }
+  .file i { flex: none; font-size: 16px; }
+  .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   .file small { flex: 1 2 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
   .hint { margin: 0; padding: 0; color: var(--ink-3); }
   .solve { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; padding: 0 12px 0 40px; white-space: nowrap; font-size: 12px; }
@@ -208,20 +251,20 @@
   .row:hover .do, .row:focus-within .do { width: auto; }
   .icon { display: grid; place-items: center; width: 24px; height: 22px; flex: none; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
-  b { flex: none; width: 16px; margin-left: 4px; font-weight: 400; text-align: center; }
-  .changed, .renamed { color: var(--weld); }
+  b { flex: none; min-width: 7px; margin-left: 4px; font: 12px/19px var(--mono); text-align: right; }
   .added, .new { color: var(--lichen); }
   .deleted { color: var(--madder); }
   .file .deleted { text-decoration: line-through; }
   .conflict { color: var(--madder); }
-  .graph { padding-bottom: 12px; }
-  .commit { position: relative; display: flex; align-items: center; width: 100%; height: 26px; padding: 0 12px 0 40px; text-align: left; }
+  .graph { position: relative; }
+  svg { position: absolute; left: 12px; top: 0; fill: none; stroke: var(--ink-hi); stroke-width: 2; pointer-events: none; }
+  svg .side { stroke: var(--ink-3); }
+  svg .loose { stroke-dasharray: 6 5; }
+  svg .tick { stroke: var(--ink-hi); stroke-width: 4; }
+  .legend { display: flex; align-items: center; gap: 8px; padding: 22px 12px 14px; font-size: 12px; line-height: 17px; color: var(--ink-3); }
+  .commit { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px 0 var(--in); text-align: left; }
+  .commit small { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-3); }
   .commit:hover { background: var(--hover); }
-  .commit.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .commit.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); width: calc(100% + 13px); }
   .commit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .commit::before { position: absolute; left: 25px; top: 0; bottom: 0; width: 1px; background: var(--blue); content: ""; }
-  .commit:first-child::before { top: 11px; }
-  .commit:last-child::before { bottom: 11px; }
-  .commit i { position: absolute; left: 22px; width: 7px; height: 7px; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--blue); }
-  .commit.there i { background: var(--blue); }
 </style>

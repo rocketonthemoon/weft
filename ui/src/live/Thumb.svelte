@@ -31,5 +31,5 @@
 <style>
   .thumb { width: 9px; padding: 0 3px; opacity: 0; transition: opacity 0.15s; }
   .thumb::before { content: ""; display: block; height: 100%; background: var(--edge); }
-  :global(aside:hover + .bar-of) .thumb, .thumb:hover, .thumb:active { opacity: 1; }
+  :global(:is(aside, .thread):hover + .bar-of) .thumb, .thumb:hover, .thumb:active { opacity: 1; }
 </style>

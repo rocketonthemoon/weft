@@ -15,7 +15,7 @@ monaco.editor.defineTheme("weft", {
   base: "vs-dark", inherit: true,
   rules: [
     { token: "", foreground: "dadad8" }, { token: "keyword", foreground: "f1f0ed", fontStyle: "bold" }, { token: "string", foreground: "b7cca0" }, { token: "attribute.value", foreground: "b7cca0" },
-    { token: "tag", foreground: "a5c6d4" }, { token: "metatag", foreground: "a5c6d4" }, { token: "type", foreground: "a5c6d4" }, { token: "attribute.name", foreground: "dadad8" }, { token: "delimiter", foreground: "dadad8" },
+    { token: "tag", foreground: "a5c6d4" }, { token: "metatag", foreground: "a5c6d4" }, { token: "metatag.html", foreground: "a5c6d4" }, { token: "metatag.content.html", foreground: "a5c6d4" }, { token: "delimiter.html", foreground: "dadad8" }, { token: "delimiter.xml", foreground: "dadad8" }, { token: "type", foreground: "a5c6d4" }, { token: "attribute.name", foreground: "dadad8" }, { token: "delimiter", foreground: "dadad8" },
     { token: "number", foreground: "e0be9a" }, { token: "constant", foreground: "e0be9a" }, { token: "regexp", foreground: "b7cca0" }, { token: "comment", foreground: "969693" }, { token: "variable", foreground: "dadad8" },
   ],
   colors: {
@@ -43,7 +43,7 @@ export const looks = (v: Values) => ({
 
 export const makeEditor = (el: HTMLElement, v: Values) => monaco.editor.create(el, {
   theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, scrollBeyondLastLine: false, editContext: false,
-  ...looks(v), padding: { top: 8 }, glyphMargin: false, lineNumbersMinChars: 5, lineDecorationsWidth: 34, folding: false, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  ...looks(v), padding: { top: 8 }, glyphMargin: false, lineNumbersMinChars: 5, lineDecorationsWidth: 34, folding: false, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
 });
 
@@ -69,6 +69,17 @@ export function above(e: Editor, line: number, node: HTMLElement, id: string) {
 }
 
 /** Takes over the line endings of a text, if another program gave the whole file the other kind. */
+monaco.editor.setTheme("weft");
+
+/** Lines of a file as HTML, with the colours of the editor. */
+export async function ink(path: string, lines: string[]): Promise<string[] | null> {
+  const ext = path.slice(path.lastIndexOf(".")).toLowerCase();
+  const language = monaco.languages.getLanguages().find((l) => l.extensions?.includes(ext))?.id;
+  if (!language || lines.length > 2000 || lines.some((l) => l.length > 2000)) return null;
+  const html = (await monaco.editor.colorize(lines.join("\n"), language, { tabSize: 4 })).split("<br/>");
+  return html.length >= lines.length ? html : null;
+}
+
 export function endings(m: Model, text: string) {
   const all = text.match(/\r\n?|\n/g);
   if (all?.every((e) => e === all[0]) && all[0] !== "\r" && all[0] !== m.getEOL()) m.pushEOL(all[0] === "\n" ? monaco.editor.EndOfLineSequence.LF : monaco.editor.EndOfLineSequence.CRLF);

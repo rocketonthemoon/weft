@@ -25,7 +25,7 @@
 </div>
 
 <style>
-  .tools { position: absolute; left: 50%; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   button { display: grid; place-items: center; width: 34px; height: 32px; border-radius: 0; color: var(--ink-3); }
   button:hover { background: var(--hover-2); color: var(--ink-hi); }
   button[aria-pressed="true"] { background: var(--blue); color: var(--on); }

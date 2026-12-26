@@ -10,8 +10,8 @@
   import type { Editor } from "./editor.ts";
   import { settings } from "./settings.svelte.ts";
 
-  let { code, git, gone, note, onwrote, onerror, onnote }: {
-    code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
+  let { page, onpage, code, git, gone, note, onwrote, onerror, onnote }: {
+    page: string; onpage: (path: string) => void; code: Code; git: Git; gone: boolean; note: { path: string; line: number; text: string } | null; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
 
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
@@ -179,7 +179,7 @@
 
 <section aria-label="Code">
   {#if t}
-    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
+    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<span class="space"></span>{#if page}<span class="shown">Shown on<button class="chip" title="Look at it on the canvas" onclick={() => onpage(page)}><i aria-hidden="true" class="codicon codicon-browser"></i>{page}</button></span>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
         <div class="acts"><button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div></div>

@@ -91,22 +91,22 @@
 </div>
 
 <style>
-  h2 { margin: 0; padding: 0 20px; font-size: 11px; font-weight: 700; line-height: 35px; }
-  p { margin: 0; padding: 6px 20px; color: var(--ink-3); overflow-wrap: anywhere; }
-  .pad { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 0 2px; }
+  h2 { margin: 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 40px; color: var(--ink-hi); }
+  p { margin: 0; padding: 6px 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .pad { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 0 0; }
   .fields { display: flex; gap: 0; }
   .col { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
   .more { width: 16px; height: auto; min-height: 26px; }
-  .field { display: flex; align-items: center; gap: 1px; height: 26px; padding-right: 2px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
-  .field:focus-within { border-color: var(--blue); }
+  .field { display: flex; align-items: center; gap: 1px; height: 28px; padding-right: 2px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
+  .field:focus-within { border-color: var(--ink-hi); }
   input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; user-select: text; }
   .icon { display: grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
-  .icon.active { background: rgb(36 137 219 / 32%); box-shadow: inset 0 0 0 1px #2488db; color: var(--ink-hi); }
+  .icon.active { background: var(--blue); color: var(--on); }
   button:disabled { opacity: 0.4; cursor: default; }
-  .all { min-height: 26px; border-radius: 2px; background: var(--blue); color: var(--on); }
+  .all { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .all:hover:enabled { background: var(--blue-hover); }
-  .note { display: flex; gap: 8px; margin-left: 18px; padding: 6px 8px; border-radius: 2px; background: var(--over); color: var(--ink-hi); }
+  .note { display: flex; gap: 8px; margin-left: 16px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }
   .note span { flex: 1; }
   .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
@@ -115,15 +115,15 @@
   .row:hover, .row:focus-within { background: var(--hover); }
   .open { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; height: 100%; padding-left: 4px; text-align: left; }
   .open i { flex: none; }
-  .kind { font-size: 14px; color: var(--ink-3); }
-  .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kind { font-size: 16px; }
+  .name { flex: 0 1 auto; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   small { flex: 1 2 0; min-width: 0; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
-  .n { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 2px; background: #616161; color: #f8f8f8; font-size: 11px; line-height: 16px; text-align: center; }
+  .n { min-width: 8px; margin-left: 4px; color: var(--ink-3); text-align: right; }
   .hit { flex: 1; min-width: 0; height: 100%; padding-left: 28px; text-align: left; }
-  .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-  mark { border-radius: 1px; background: #613214; color: var(--ink-hi); }
-  del { background: rgb(255 0 0 / 20%); }
-  ins { background: rgb(155 185 85 / 25%); text-decoration: none; }
+  .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; font: 12px/26px var(--mono); }
+  mark { background: var(--rib); color: var(--ink-hi); }
+  del { background: #64352b; }
+  ins { background: #35502f; text-decoration: none; }
   .row > .icon { display: none; }
   .row:hover > .icon, .row:focus-within > .icon { display: grid; }
 </style>

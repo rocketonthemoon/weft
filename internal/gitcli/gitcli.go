@@ -468,12 +468,13 @@ func (r *Repo) BringBack(ctx context.Context, id string) error {
 
 // Commit is one of the history.
 type Commit struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Text  string `json:"text,omitempty"`
-	Who   string `json:"who"`
-	When  int64  `json:"when"`
-	There bool   `json:"there"` // the remote has it
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Text    string   `json:"text,omitempty"`
+	Who     string   `json:"who"`
+	When    int64    `json:"when"`
+	There   bool     `json:"there"`   // the remote has it
+	Parents []string `json:"parents"` // the commits before it
 }
 
 // Log is the newest history of what is checked out.
@@ -482,7 +483,7 @@ func (r *Repo) Log(ctx context.Context, n int) ([]Commit, error) {
 	if _, err := r.run(ctx, nil, "rev-parse", "-q", "--verify", "HEAD"); err != nil {
 		return list, nil
 	}
-	const format = "--format=%H%x1f%s%x1f%b%x1f%an%x1f%ct"
+	const format = "--format=%H%x1f%s%x1f%b%x1f%an%x1f%ct%x1f%P"
 	out, err := r.run(ctx, nil, "log", "-z", "-n", strconv.Itoa(n), format, "HEAD")
 	if err != nil {
 		return nil, err
@@ -493,11 +494,11 @@ func (r *Repo) Log(ctx context.Context, n int) ([]Commit, error) {
 	}
 	for _, l := range strings.Split(string(out), "\x00") {
 		p := strings.Split(l, "\x1f")
-		if len(p) < 5 {
+		if len(p) < 6 {
 			continue
 		}
 		when, _ := strconv.ParseInt(p[4], 10, 64)
-		list = append(list, Commit{ID: p[0], Title: p[1], Text: strings.TrimSpace(p[2]), Who: p[3], When: when, There: !strings.Contains(string(mine), p[0])})
+		list = append(list, Commit{ID: p[0], Title: p[1], Text: strings.TrimSpace(p[2]), Who: p[3], When: when, There: !strings.Contains(string(mine), p[0]), Parents: strings.Fields(p[5])})
 	}
 	return list, nil
 }

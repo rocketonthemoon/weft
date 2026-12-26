@@ -7,7 +7,7 @@
   import type { Code } from "./code.svelte.ts";
   import { fileIcon } from "./icons.ts";
   import { tabRow } from "./tabs.ts";
-  let { code, files, front, canvas, others, onfront, onclose }: { code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onclose: (what: Front) => void } = $props();
+  let { home, code, files, front, canvas, others, onfront, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onclose: (what: Front) => void } = $props();
 
   const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review changes", "check", "Close the review"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -20,7 +20,7 @@
 </script>
 
 <div class="files" role="tablist" aria-label="Open tabs" use:tabRow={`${front} ${code.path} ${files.length}`}>
-  <div class="tab first" class:on={front === "canvas"}><button class="name" role="tab" aria-selected={front === "canvas"} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
+  <div class="tab first" class:on={front === "canvas"} style:--front={front !== "canvas" ? undefined : home ? "var(--panel)" : "var(--canvas, var(--table))"}><button class="name" role="tab" aria-selected={front === "canvas"} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
   {#each files as f (f.path)}{@const on = front === "code" && f.path === code.path}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="tab" class:on title={f.path} onauxclick={(e) => e.button === 1 && shut(f.path)}>

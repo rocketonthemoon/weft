@@ -9,7 +9,7 @@ const all = [
   { id: "look.accentColor", section: "look", name: "Accent colour", about: "For buttons, what is chosen, and where the keys are.", kind: "colour", is: "#f1f0ed", least: 3, of: [["#f1f0ed", "Linen"], ["#0078d4", "Blue"], ["#7c5cd6", "Violet"], ["#b8428c", "Pink"], ["#c2470c", "Orange"], ["#1f7a45", "Green"], ["#5f6b7a", "Grey"]] },
   { id: "canvas.background", section: "canvas", name: "Background", about: "What is around your pages and designs.", kind: "colour", is: "#383838", least: 10, of: [["#383838", "Grey"], ["#1f1f1f", "Dark"], ["#0d0d0d", "Black"], ["#1a2230", "Night blue"]] },
   { id: "canvas.wheel", section: "canvas", name: "The mouse wheel", about: "With Ctrl or ⌘ it always zooms.", kind: "choice", is: "move", of: [["move", "Moves the canvas"], ["zoom", "Zooms"]] },
-  { id: "editor.fontSize", section: "editor", name: "Text size", about: "", kind: "number", is: 12, min: 8, max: 32, unit: "px" },
+  { id: "editor.fontSize", section: "editor", name: "Text size", about: "", kind: "number", is: 13, min: 8, max: 32, unit: "px" },
   { id: "editor.fontFamily", section: "editor", name: "Font", about: "One that is installed on this computer. Empty is weft's own choice.", kind: "words", is: "", hint: "JetBrains Mono" },
   { id: "editor.wordWrap", section: "editor", name: "Wrap long lines", about: "Otherwise they go on to the right.", kind: "switch", is: false },
   { id: "editor.lineNumbers", section: "editor", name: "Line numbers", about: "", kind: "switch", is: true },

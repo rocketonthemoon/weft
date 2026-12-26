@@ -17,11 +17,14 @@
 @font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("inter-ui/variable/InterVariable.woff2") format("woff2"); }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03"; font-optical-sizing: auto; user-select: none; }
+body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03"; font-optical-sizing: none; user-select: none; }
 code, pre { font-feature-settings: "liga" 0, "calt" 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button { white-space: nowrap; }
-* { scrollbar-width: thin; scrollbar-color: rgb(140 140 140 / 45%) transparent; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; background: var(--edge) content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--ink-3); }
+::-webkit-scrollbar-corner { background: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 ::placeholder { color: var(--ink-3); opacity: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

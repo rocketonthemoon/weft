@@ -1,4 +1,5 @@
 <script lang="ts">
+  import State from "./State.svelte";
   import type { Running } from "./api.ts";
 
   let { processes, helper, busy, onrestart, onstop, onshow, onfix, onedit }: { processes: Running[]; helper: string; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
@@ -14,7 +15,7 @@
 </div>
 {#each processes as p (p.id)}
   <article aria-label={p.name}>
-    <div class="name"><i aria-hidden="true" class="codicon codicon-{failed(p) ? 'error' : p.status === 'ended' ? 'circle-outline' : p.status === 'running' ? 'circle-filled' : 'loading codicon-modifier-spin'} {p.status}" class:failed={failed(p)}></i><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running"}>{says(p)}</span></div>
+    <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" ? "runs" : "working"} /><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running"}>{says(p)}</span></div>
     {#if p.static}<p>weft shows the folder itself.</p>{:else}<code title={p.means || p.command}>{p.command}</code>{/if}
     {#if p.address}<p>{p.address}</p>{:else if p.status === "running" && p.pages && !p.static}<p>{p.problem || "It gave no address yet."}</p>{/if}
     {#if p.dir || p.foundIn}<p>{[p.dir ? `In ${p.dir}` : "", p.foundIn ? `${p.dir ? "from" : "From"} ${p.foundIn}` : ""].filter(Boolean).join(", ")}</p>{/if}
@@ -34,32 +35,29 @@
 {#if processes.length}<button class="link" onclick={onedit}>Change the commands</button>{/if}
 
 <style>
-  .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
-  h2 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; }
-  article { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 10px 20px; border-bottom: 1px solid var(--line); }
-  .name { display: flex; align-items: center; gap: 6px; }
-  .name i { width: 14px; font-size: 14px; text-align: center; color: var(--lichen); }
-  .name .ended { color: var(--ink-3); }
-  .name .waiting, .name .setup { color: var(--weld); }
+  .top { display: flex; align-items: center; height: 40px; padding: 0 8px 0 12px; }
+  .top .icon { color: var(--ink); }
+  h2 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
+  article { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 14px; }
+  .name { display: flex; align-items: center; gap: 8px; }
   b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
   .says { color: var(--ink-3); }
-  .says.up { color: var(--lichen); }
-  .name .failed, .says.failed { color: var(--madder); }
+  .says.up { color: var(--ink); }
+  .says.failed { color: var(--madder); }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }
   p { margin: 0; color: var(--ink-3); overflow-wrap: anywhere; user-select: text; }
   .why { color: var(--ink); }
-  .none { padding: 0 20px; }
+  .none { padding: 0 12px; }
   .do { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
   .space { flex: 1; }
-  .name .running { font-size: 10px; }
   .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   button:disabled { opacity: 0.4; cursor: default; }
-  .plain, .go { height: 24px; padding: 0 10px; border-radius: 2px; }
+  .plain, .go { height: 28px; padding: 0 13px; border-radius: 2px; }
   .plain { border: 1px solid var(--edge); }
   .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .go { background: var(--blue); color: var(--on); }
+  .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .link { min-height: 24px; margin: 8px 20px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .link { min-height: 24px; margin: 8px 12px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
 </style>
