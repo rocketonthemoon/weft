@@ -270,11 +270,20 @@ test("changes of several elements are taken back one by one with the keys", asyn
     await win.keyboard.press("ControlOrMeta+z");
     await win.waitForTimeout(700);
   }
-  assert.equal(read("site.css"), css);
+  await until(() => read("site.css") === css, "all of them are taken back");
   await win.keyboard.press("ControlOrMeta+Shift+z");
   await until(() => read("site.css") === css.replace("padding: 0 20px", "padding: 0 16px"), "the first one is there again");
   await win.keyboard.press("ControlOrMeta+z");
   await until(() => read("site.css") === css, "the file is as before");
+  // One that can't be taken back now can be a moment later.
+  await win.keyboard.press("ControlOrMeta+Shift+z");
+  await until(() => read("site.css") !== css, "it is there again");
+  await win.route("**/live/edit/undo?*", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Another program holds that file." }) }), { times: 1 });
+  await win.keyboard.press("ControlOrMeta+z");
+  await win.getByText("Another program holds that file.").first().waitFor();
+  assert.notEqual(read("site.css"), css);
+  await win.keyboard.press("ControlOrMeta+z");
+  await until(() => read("site.css") === css, "the second time it works");
 });
 
 test("what an element says is changed in its field", async () => {

@@ -84,7 +84,9 @@ func Open(root *os.Root, name string) (*os.File, error) {
 	if !i.Mode().IsRegular() {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: ErrNotFile}
 	}
-	return root.Open(name)
+	var f *os.File
+	err = patiently(func() (err error) { f, err = root.Open(name); return err })
+	return f, err
 }
 
 // Write gives a file new contents. was is what Sum said of the file that the caller saw; if it is something else by now,

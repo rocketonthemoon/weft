@@ -88,7 +88,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   const data = await r.json().catch(() => ({}));
   // A core that was just started says this too, until the window has opened the project there again.
   const elsewhere = data.error === "Another project is open now.";
-  if (!r.ok) throw Object.assign(new Error(data.error ?? `weft's core answered ${r.status}.`), { sure: r.status === 428, asked: elsewhere ? asked : undefined });
+  if (!r.ok) throw Object.assign(new Error(data.error ?? `weft's core answered ${r.status}.`), { sure: r.status === 428, status: r.status, asked: elsewhere ? asked : undefined });
   return data as T;
 }
 

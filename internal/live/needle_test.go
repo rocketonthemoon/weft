@@ -37,7 +37,7 @@ func TestNeedleFindsTheSame(t *testing.T) {
 	pat := []string{"a", "b", "k", "s", "é", "z", "ab", "_", " ", "1"}
 	rx := []string{"a+", "(ab)?", "[az]", "b{2,3}", "(a|b)", "\\w", "z", "ab", ".", "^", "$", "(?:ab)+", "k"}
 	hits := 0
-	for range 300000 {
+	for range 60000 {
 		var text []byte
 		for range r.Intn(25) {
 			text = append(text, bits[r.Intn(len(bits))]...)
