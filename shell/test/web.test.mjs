@@ -172,6 +172,18 @@ test("words are read before the last picture is there", async () => {
   assert.ok(Date.now() - start < 3500, `it took ${Date.now() - start} ms`);
 });
 
+test("several pages are read at the same time, in one tab", async () => {
+  await setSearch("browser");
+  const start = Date.now();
+  const got = await ask('tool web {"pages":["https://slow.example.com/1","https://slow.example.com/2","https://slow.example.com/3","https://docs.example.com/paper.pdf","https://docs.example.com/code"]}');
+  assert.equal(got.split("Slow page").length, 4, got.slice(0, 900));
+  assert.match(got, /That is a file and not a page/);
+  assert.match(got, /What it is/);
+  assert.ok(Date.now() - start < 8000, `it took ${Date.now() - start} ms, and one after the other needs 7.5 s for the first three alone`);
+  assert.equal((await views()).length, 1, "the others are closed again");
+  await setSearch(null);
+});
+
 test("a PDF is a file, not an empty page", async () => {
   await setSearch("browser");
   assert.match(await ask('tool web {"pages":["https://docs.example.com/paper.pdf"]}'), /That is a file and not a page/);

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -121,8 +122,33 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 	e.Text += text
 	if img != nil {
 		e.Images = append(e.Images, *img)
+		m.entryChanged(t, e)
+		return
 	}
-	m.entryChanged(t, e)
+	m.changed(t, e)
+}
+
+// news is what the interface does not have yet of an entry: of a text that only grew, the new end.
+func (e *Entry) news() ([]byte, error) {
+	from, at := e.shown, e.shownAt
+	if e.Type != "text" && e.Type != "thought" {
+		return json.Marshal(e)
+	}
+	for _, r := range e.Text[from:] { // places are counted as the interface counts them
+		if e.shownAt++; r > 0xffff {
+			e.shownAt++
+		}
+	}
+	if e.shown = len(e.Text); from == 0 {
+		e.shownAt -= at
+		return json.Marshal(e)
+	}
+	return json.Marshal(struct {
+		ID   int    `json:"id"`
+		V    int64  `json:"v"`
+		At   int    `json:"at"`
+		More string `json:"more"`
+	}{e.ID, int64(e.V), at, e.Text[from:]})
 }
 
 // diffs compares what a tool call changes. Large files take a second, so m.mu is not held.

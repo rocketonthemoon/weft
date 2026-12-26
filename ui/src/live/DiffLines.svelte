@@ -21,6 +21,17 @@
     const of = hunk;
     if (path && !wrap) import("./editor.ts").then((m) => m.ink(path, (of.lines ?? []).map((l) => l.text))).then((html) => (inked = html ? { of, html } : null), () => {});
   });
+  // Very many lines come in pieces, each once it is near what is seen. Until then its room stands there.
+  // With fewer all are there, so that they can be copied together.
+  const PIECE = 200, HIGH = 21, MANY = 2000;
+  const pieces = $derived(wrap || lines.length <= MANY ? [lines] : Array.from({ length: Math.ceil(lines.length / PIECE) }, (_, i) => lines.slice(i * PIECE, (i + 1) * PIECE)));
+  const widest = $derived(pieces.length > 1 ? Math.max(...pieces.map((p) => p.reduce((n, l) => Math.max(n, l.text.length), 0))) : 0);
+  let near = $state<Record<number, boolean>>({ 0: true });
+  const watch = (node: HTMLElement, i: number) => {
+    const o = new IntersectionObserver(([e]) => (near[i] = e.isIntersecting), { rootMargin: "1500px 0px", scrollMargin: "1500px 0px" } as IntersectionObserverInit);
+    o.observe(node);
+    return { destroy: () => o.disconnect() };
+  };
   type Part = { text: string; from: number; to: number };
   function mark(x: Part, y: Part) {
     const least = Math.min(x.text.length, y.text.length);
@@ -32,11 +43,14 @@
   }
 </script>
 
+{#snippet some(list: typeof lines, from: number)}{#each list as l, i (i)}
+      <div class:add={l.op === "+"} class:del={l.op === "-"}>{#if numbers}<span class="n">{l.b || l.a}</span>{/if}<span class="op">{l.op === "-" ? "−" : l.op}</span><span class="t">{#if inked?.of === hunk}<!-- eslint-disable-next-line svelte/no-at-html-tags -- the editor made it of the text, and escaped it -->{@html inked.html[from + i] || " "}{:else if l.to > l.from}{l.text.slice(0, l.from)}<mark>{l.text.slice(l.from, l.to)}</mark>{l.text.slice(l.to)}{:else}{l.text || " "}{/if}</span></div>
+{/each}{/snippet}
+
 <div class="lines" class:wrap>
-  <div class="in">
-    {#each lines as l, i (i)}
-      <div class:add={l.op === "+"} class:del={l.op === "-"}>{#if numbers}<span class="n">{l.b || l.a}</span>{/if}<span class="op">{l.op === "-" ? "−" : l.op}</span><span class="t">{#if inked?.of === hunk}<!-- eslint-disable-next-line svelte/no-at-html-tags -- the editor made it of the text, and escaped it -->{@html inked.html[i] || " "}{:else if l.to > l.from}{l.text.slice(0, l.from)}<mark>{l.text.slice(l.from, l.to)}</mark>{l.text.slice(l.to)}{:else}{l.text || " "}{/if}</span></div>
-    {/each}
+  <div class="in" style:min-width={widest ? `calc(${widest}ch + 86px)` : undefined}>
+    {#if pieces.length === 1}{@render some(lines, 0)}
+    {:else}{#each pieces as piece, k (k)}<section use:watch={k} style:height="{piece.length * HIGH}px">{#if near[k]}{@render some(piece, k * PIECE)}{/if}</section>{/each}{/if}
   </div>
 </div>
 

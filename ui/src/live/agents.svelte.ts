@@ -26,6 +26,8 @@ export class Agents {
 
   readonly thread = $derived(this.threads.find((t) => t.id === this.open));
   readonly agent = $derived(this.list.find((a) => a.id === (this.thread?.agent ?? (this.#coming || this.first))));
+  /** Another one when other changes wait, and not with everything else that the thread says of itself. */
+  readonly look = $derived(this.thread ? `${this.thread.id} ${this.thread.look}` : "");
   /** What the open thread asks now. */
   readonly question = $derived(this.entries.find((e) => e.tool?.choices?.length));
   /** The threads that stand still until the person answers. */
@@ -100,10 +102,21 @@ export class Agents {
     this.threads = known ? this.threads.map((x) => (x.id === t.id ? t : x)) : [t, ...this.threads];
   }
 
-  #merge(list: Entry[]) {
-    const all = new Map(this.entries.map((e) => [e.id, e]));
-    for (const e of list) if (e.v >= (all.get(e.id)?.v ?? -1)) all.set(e.id, e);
-    this.entries = [...all.values()].sort((a, b) => a.id - b.id);
+  #merge(list: (Entry & { at?: number; more?: string })[]) {
+    const all = this.entries.slice();
+    for (const e of list) {
+      let i = all.length; // what changes is nearly always at the end
+      while (i > 0 && all[i - 1].id > e.id) i--;
+      const had = all[i - 1]?.id === e.id ? all[i - 1] : undefined;
+      if (had && e.v < had.v) continue;
+      if (e.more !== undefined) {
+        const text = had?.text ?? "";
+        if (!had || text.length < e.at!) return void this.read(this.open).catch(() => {}); // a piece is missing
+        all[i - 1] = { ...had, v: e.v, text: text.slice(0, e.at) + e.more };
+      } else if (had) all[i - 1] = e;
+      else all.splice(i, 0, e);
+    }
+    this.entries = all;
   }
 
   /** alone: what the person typed stays with the thread that is open now. */

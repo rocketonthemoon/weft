@@ -302,7 +302,7 @@
   const unsaved = $derived(code.dirty.filter((t) => t.path !== draw.path || t.state || t.no).length); // a design saves itself, and says so above the canvas
   const inOrder = (l: string[]) => l.map((p) => p.replace(/\.weft$/i, "")).map((p, i) => ({ p, was: l[i] })).sort((a, b) => a.p.localeCompare(b.p, undefined, { numeric: true })).map((x) => x.was);
   $effect(() => {
-    void [saves, agents.thread?.files, agents.busy];
+    void [saves, agents.look, agents.busy];
     const id = project?.id;
     if (!id) return void (designs = []);
     core.call<string[]>("POST", `/live/designs?project=${id}`, {}).then((l) => { if (id === project?.id) designs = inOrder(l); }, () => {});
@@ -2056,11 +2056,11 @@
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} fresh={[saves, agents.thread?.files, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "search" && project}
-      {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.thread?.files, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
+      {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.look, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
-      {#key project.id}<Images project={project.id} first={picture0} fresh={[built, saves, agents.thread?.files, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
+      {#key project.id}<Images project={project.id} first={picture0} fresh={[built, saves, agents.look, agents.busy]} pages={async (name) => (await everyPage<number[]>("pictures", name)).flatMap(({ frame, path, value }) => value.slice(0, 1).map((id) => ({ frame, path, id })))}
         onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onask={askAboutFile} onwrote={wrote} onerror={fail} onnote={say} />{/key}
     {:else if left === "comments" && project}
       <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
@@ -2271,7 +2271,7 @@
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
-      {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => { toCanvas(); setWay("choose"); } : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.thread?.files, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
+      {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => { toCanvas(); setWay("choose"); } : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.look, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
         onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
     </div>
   {/if}

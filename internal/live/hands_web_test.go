@@ -142,3 +142,16 @@ func TestWebAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomForPages(t *testing.T) {
+	long, short := webPage{Text: strings.Repeat("ü", 40_000)}, webPage{Text: "short"}
+	if r := roomFor([]webPage{short, long, {No: "it did not load"}, long}, 0); r[3]-r[1] > 1 || r[1] < mostPageText/2-5 || r[1]+r[3]+5 > mostPageText {
+		t.Errorf("room = %v", r)
+	}
+	if r := roomFor([]webPage{long}, 0); r[0] != mostPageText {
+		t.Errorf("alone = %v", r)
+	}
+	if r := roomFor([]webPage{{Exa: true}, {Exa: true}}, 0); r[0] != mostPageText/2 || r[1] != mostPageText/2 {
+		t.Errorf("Exa = %v", r)
+	}
+}

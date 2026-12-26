@@ -128,6 +128,8 @@ const why = (e) => {
  */
 export function web({ win, session, View, tell, call, leave }) {
   const tabs = new Map();
+  const coming = new Map(); // code and data that a page waits for: it may say more once they are here
+  const beside = new Set(); // pages that are read while the person sees another one: their web contents
 
   const hosts = new Map(); // whether a name leads to this computer or its network, for a minute
   async function leadsNear(address) {
@@ -148,8 +150,14 @@ export function web({ win, session, View, tell, call, leave }) {
   session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (d, done) => {
     if (/^(data|blob|about):/i.test(d.url)) return done({});
     if (!isPublic(d.url)) return done({ cancel: true });
+    // Nobody sees such a page, and its words do not need them.
+    if (beside.has(d.webContentsId) && /^(image|media|font)$/.test(d.resourceType)) return done({ cancel: true });
+    if (/^(xhr|script)$/.test(d.resourceType)) { if (!coming.has(d.webContentsId)) coming.set(d.webContentsId, new Set()); coming.get(d.webContentsId).add(d.id); }
     leadsNear(d.url).then((is) => done({ cancel: is }));
   });
+  const came = (d) => coming.get(d.webContentsId)?.delete(d.id);
+  session.webRequest.onCompleted(came);
+  session.webRequest.onErrorOccurred(came);
   // The browser's own reader of PDFs does not work here. As a file, weft knows what it is.
   session.webRequest.onHeadersReceived((d, done) => {
     const h = d.responseHeaders ?? {};
@@ -168,6 +176,7 @@ export function web({ win, session, View, tell, call, leave }) {
     const wc = view.webContents;
     const t = { id, view, wc, file: false, busy: true, awake: true, resting: undefined, pressed: 0, shown: false, came: false, no: "", now: () => {} };
     tabs.set(id, t);
+    if (/-r\d$/.test(id)) beside.add(wc.id);
     view.setBackgroundColor("#ffffff");
     // Not before there is something: a page that is not here yet is a white area.
     t.place = () => {
@@ -236,6 +245,8 @@ export function web({ win, session, View, tell, call, leave }) {
     if (!t) return;
     show(id, null);
     tabs.delete(id);
+    beside.delete(t.wc.id);
+    coming.delete(t.wc.id);
     clearTimeout(t.resting);
     if (!win.isDestroyed()) win.contentView.removeChildView(t.view);
     if (!t.wc.isDestroyed()) t.wc.close();
@@ -314,7 +325,7 @@ export function web({ win, session, View, tell, call, leave }) {
         if (r?.file || (r?.plain && r.length)) return r;
       }
       // While pictures and the like still load, more words can come. A page that says little may only have begun.
-      const quiet = size < 200 ? 1900 : t.wc.isLoadingMainFrame() ? 1000 : grew ? 250 : 120;
+      const quiet = size < 200 ? 1900 : t.wc.isLoadingMainFrame() || (beside.has(t.wc.id) && coming.get(t.wc.id)?.size) ? 1000 : beside.has(t.wc.id) ? 400 : grew ? 250 : 120;
       if (size > 0 && Date.now() - since >= quiet) return (await look(t, search)) ?? r;
     }
     const t = tabs.get(id);

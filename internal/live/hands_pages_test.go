@@ -70,9 +70,13 @@ func (d *deck) fakeWindow(does func(what string, in json.RawMessage) string) *we
 	d.Cleanup(func() { _ = c.CloseNow() })
 	go func() {
 		for {
-			var m message
-			if wsjson.Read(d.Context(), c, &m) != nil {
+			kind, b, err := c.Read(d.Context())
+			if err != nil {
 				return
+			}
+			var m message
+			if kind != websocket.MessageText || json.Unmarshal(b, &m) != nil {
+				continue // output of a program
 			}
 			if m.Type != "do" {
 				continue

@@ -277,10 +277,22 @@ test("the core is killed while an agent works: weft starts it again, and nothing
 test("a page of the app that never ends does not stop weft, and is loaded again", async () => {
   const inPage = (code) => weft.evaluate(({ BrowserWindow }, c) => { BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript(c).catch(() => {}); }, code);
   const banner = win.getByText(/A page of your app is stuck/);
+  writeFileSync(full("second.html"), page);
   // What was undone before is a change that weft sees at its next look at git, and then it loads the pages once more.
   await (await win.waitForRequest(/\/live\/git\?/, { timeout: 60_000 })).response();
-  // The second time the person loads the page again before weft has noticed. That does not help while its process hangs.
-  for (const again of [false, true]) {
+  const renewed = () => until(() => weft.evaluate(({ BrowserWindow }) => Promise.race([
+    BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'").catch(() => false),
+    new Promise((ok) => setTimeout(ok, 1000, false)),
+  ])), "the page is new");
+  // First the person waits. Then they load the page again before weft has noticed: that is enough for the only page of an app.
+  // With a second page it is not, as both share the process that hangs.
+  for (const how of ["wait", "again", "again with two"]) {
+    if (how === "again with two") {
+      await win.getByRole("tab", { name: "Canvas" }).click();
+      await win.locator("#address").fill("/second.html");
+      await win.locator("#address").press("Enter");
+      await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).webContents.mainFrame.frames.filter((f) => f.url.startsWith("http")).length === 2), "both pages are there");
+    }
     // What came before loads the pages again. The one that hangs must be the last.
     const still = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("window.before"));
     await until(async () => {
@@ -293,9 +305,13 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
       BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && document.readyState === 'complete' && !!setTimeout(() => { for (;;); }, 10)").catch(() => false),
       new Promise((ok) => setTimeout(ok, 1000, false)),
     ])), "the page hangs");
-    if (again) {
+    if (how !== "wait") {
       await new Promise((r) => setTimeout(r, 300));
       await win.getByRole("button", { name: /^Load .* again$/ }).first().evaluate((b) => b.click());
+    }
+    if (how === "again") {
+      await renewed();
+      continue;
     }
     await banner.waitFor({ timeout: 40000 }).catch(async (e) => {
       const now = await weft.evaluate(({ app, BrowserWindow }) => JSON.stringify([BrowserWindow.fromId(1).webContents.mainFrame.frames.map((f) => [f.url, f.osProcessId]), app.getAppMetrics().map((m) => [m.pid, m.type, m.cpu.percentCPUUsage])]));
@@ -304,7 +320,7 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
     await shoot("stuck");
     await button("Load again").click();
     await banner.waitFor({ state: "detached" });
-    await until(() => weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'")), "the page is new");
+    await renewed();
   }
 });
 
