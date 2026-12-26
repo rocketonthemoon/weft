@@ -199,6 +199,7 @@ function smallest() {
 
 async function start() {
   await firstCore();
+  log.write("weft", `the core runs after ${Math.round(performance.now())} ms`);
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#131313", title: "weft",
     webPreferences: {
@@ -257,7 +258,7 @@ async function start() {
   });
   // A page that is exported saves nothing by itself.
   win.webContents.session.on("will-download", (e, _, contents) => { if (isHidden(contents)) e.preventDefault(); });
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => { log.write("weft", `the window shows after ${Math.round(performance.now())} ms`); win.show(); });
   // Windows shuts down or the person logs off. There is no time for questions.
   win.on("query-session-end", hurry);
   win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
@@ -696,6 +697,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { win?.show(); win?.focus(); });
   app.whenReady().then(() => {
+    log.write("weft", `ready after ${Math.round(performance.now())} ms`);
     // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.
     for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => { hurry(); app.quit(); });
     powerMonitor.on("shutdown", (e) => { // not on Windows

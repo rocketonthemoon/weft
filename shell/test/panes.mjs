@@ -8,9 +8,22 @@ import path from "node:path";
  * there takes the pointer from another one, and then a name or a drag is gone. Playwright's mouse goes to the page directly.
  */
 export async function windowOf(weft) {
-  const win = await weft.firstWindow({ timeout: 15000 });
+  const win = await weft.firstWindow({ timeout: 15000 }).catch(async (e) => { throw new Error(`${e.message}\n${await since(weft)}`); });
   await weft.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true); });
   return win;
+}
+
+/** How far weft came: what its main program says now, and what it wrote down. */
+async function since(weft) {
+  let timer;
+  const now = await Promise.race([
+    weft.evaluate(({ app, BrowserWindow }) => JSON.stringify({ ready: app.isReady(), windows: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL(), w.webContents.isLoading()]), programs: app.getAppMetrics().map((m) => m.type), after: Math.round(process.uptime() * 1000), state: process.env.WEFT_STATE_DIR })),
+    new Promise((ok) => { timer = setTimeout(ok, 5000, "its main program does not answer"); }),
+  ]).catch((e) => e.message);
+  clearTimeout(timer);
+  let log = "";
+  try { log = readFileSync(path.join(JSON.parse(now).state, "logs", "weft.log"), "utf8").slice(-3000); } catch (e) { log = `no log: ${e.message}`; }
+  return `Now: ${now}\n${log}`;
 }
 
 /** Opens a folder from the menu, which is there on every screen. */
