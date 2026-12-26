@@ -3,6 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { tick } from "svelte";
   import type { Draw } from "./draw.svelte.ts";
+  import { Rows } from "./rows.svelte.ts";
 
   let { draw }: { draw: Draw } = $props();
   type El = HTMLElement;
@@ -24,6 +25,9 @@
     draw.boards.forEach((b, i) => add(b, 0, String(i)));
     return out;
   });
+  const sight = new Rows();
+  const front = $derived(rows.findIndex((r) => r.e === draw.one || r.e === naming));
+  const there = $derived(sight.shown(rows.length, [front, 0]));
   // What is chosen on the canvas is in sight here.
   $effect(() => {
     const e = draw.one;
@@ -37,7 +41,7 @@
   });
   function key(e: KeyboardEvent, i: number) {
     const r = rows[i];
-    const go = (n: number) => { const to = rows[n]; if (!to) return; draw.choose([to.e]); tick().then(() => (list.querySelectorAll<HTMLElement>("[role=treeitem]")[n])?.focus()); };
+    const go = (n: number) => { const to = rows[n]; if (!to) return; draw.choose([to.e]); tick().then(() => list.querySelector<HTMLElement>(`[data-row="${n}"]`)?.focus()); };
     if (e.key === "ArrowDown") go(i + 1);
     else if (e.key === "ArrowUp") go(i - 1);
     else if (e.key === "ArrowRight" && r.more) shut.set(r.key, false);
@@ -51,16 +55,17 @@
   const done = (e: El, to: string | null) => { if (naming !== e) return; naming = null; if (to !== null && to.trim() !== draw.label(e)) draw.rename(e, to); };
 </script>
 
-<div class="list" role="tree" aria-label="Layers" aria-multiselectable="true" bind:this={list}>
-  {#each rows as r, i (r.key)}
+<div class="list" role="tree" aria-label="Layers" aria-multiselectable="true" bind:this={list} use:sight.watch={rows.length} style:padding-bottom="{sight.below(rows.length, there)}px">
+  {#each there as { i, above } (rows[i].key)}
+    {@const r = rows[i]}
     {#if naming === r.e}
-      <input aria-label="Name of the layer" value={draw.label(r.e)} use:focused style:margin-left="{20 + r.depth * 12}px" onblur={(e) => done(r.e, e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") done(r.e, e.currentTarget.value); else if (e.key === "Escape") done(r.e, null); }} />
+      <input style:margin-top="{above}px" aria-label="Name of the layer" value={draw.label(r.e)} use:focused style:margin-left="{20 + r.depth * 12}px" onblur={(e) => done(r.e, e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") done(r.e, e.currentTarget.value); else if (e.key === "Escape") done(r.e, null); }} />
     {:else}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="row" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
+      <div class="row" style:margin-top="{above}px" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
         <span style:width="{10 + r.depth * 14}px"></span>
         <button class="open" class:none={!r.more} tabindex="-1" aria-label="Show what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, !(shut.get(r.key) ?? r.depth > 1))}><i aria-hidden="true" class="codicon codicon-chevron-{(shut.get(r.key) ?? r.depth > 1) ? 'right' : 'down'}"></i></button>
-        <button class="what" role="treeitem" title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={chosen.has(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
+        <button class="what" role="treeitem" data-row={i} title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={chosen.has(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
           onclick={(e) => draw.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (draw.chosen.includes(r.e) ? draw.chosen.filter((x) => x !== r.e) : [...draw.chosen, r.e]) : [r.e])} ondblclick={() => { if (!draw.locked) naming = r.e; }} onkeydown={(e) => key(e, i)}><i aria-hidden="true" class="codicon old codicon-{draw.icon(r.e)}"></i><span>{draw.label(r.e)}</span></button>
       </div>
     {/if}
