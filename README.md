@@ -3,9 +3,12 @@
 Design on your running app. Open your project, and every page of it stands live on one canvas. Use it, change it, or
 mark a part of it and ask your agent. What changes is your code.
 
-![weft with a ferry site open: its three pages live on the canvas, a heading chosen, its layers on the left and its design on the right, the terminal below](assets/images/weft-canvas.png)
+![weft with a music app open: its pages live on the canvas, a part of a page marked for the agent, the agent makes the title smaller, and the change is reviewed and kept](assets/images/weft.webp)
 
-> weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux.
+[Website](https://weftdesign.vercel.app/index.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
+
+> weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux, and
+> [isn't released yet](#get-it). The film shows the look that comes in the version after 0.5.0. It is already in this code.
 
 ## What it does
 
@@ -21,7 +24,7 @@ mark a part of it and ask your agent. What changes is your code.
   page and it gets the picture, the page and the element. You see every change, keep it or reject it, and can undo a whole turn.
 - **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
   work to another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
-- **An editor underneath.** Files, code tabs, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
+- **An editor underneath.** Files that open in tabs beside the canvas, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: <kbd>Ctrl+Shift+`</kbd>), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
 - **Comments** stay at their element when the page changes.
@@ -29,18 +32,21 @@ mark a part of it and ask your agent. What changes is your code.
 
 ## Get it
 
-The installers are at the [releases](https://github.com/rocketonthemoon/weft/releases/latest): `.dmg` for macOS (`arm64` for Apple's own
-processors, `x64` for Intel), `.exe` for Windows, `.deb` for Debian and Ubuntu. They are not signed yet, so macOS and Windows warn when you open them.
-
-**Coming from 0.4?** 0.5 is a new program. It does not open the projects of 0.4, and leaves their files where they are. On Windows, uninstall 0.4
-first; otherwise both stay installed.
-
-Or run it from the code, with [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
+**0.5 has no release yet.** What the [releases](https://github.com/rocketonthemoon/weft/releases) offer until then is 0.4, an older and different
+program. So run weft from the code, with git, [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
 
 ```sh
+git clone https://github.com/rocketonthemoon/weft.git
+cd weft
 npm ci && npm --prefix shell ci
 npm start
 ```
+
+With the release come installers: `.dmg` for macOS (`arm64` for Apple's own processors, `x64` for Intel), `.exe` for Windows, `.deb` for Debian and
+Ubuntu. They are not signed yet, so macOS and Windows will warn when you open them.
+
+**Coming from 0.4?** 0.5 is a new program. It does not open the projects of 0.4, and leaves their files where they are. On Windows, uninstall 0.4
+first; otherwise both stay installed.
 
 ## Your files and your safety
 
@@ -67,12 +73,17 @@ npm start
 | [`shell/`](shell/) | the desktop window (Electron), and the installers |
 | [`ui/`](ui/) | the interface (Svelte 5) |
 | [`cmd/weft-core/`](cmd/weft-core/) | the Go program behind the window. It works with files, commands, git and agents |
-| [`internal/`](internal/) | its parts: `live` (what the interface asks for), `agent`, `gitcli`, `source` (finds the code of an element), `runplan` (how to run a project), `term`, `restore` (undo), `store` (SQLite), `pdfutil`, `videoutil` |
-| [`docs/live-app-canvas/`](docs/live-app-canvas/) | the plan and the design |
+| [`internal/`](internal/) | its parts: `live` (what the interface asks for), `agent`, `gitcli`, `source` (finds the code of an element), `runplan` (how to run a project), `term`, `restore` (undo), `history` (earlier versions), `safe` (writes whole files), `disk` (room that is left), `store` (SQLite), `tools` (what an agent can use in weft), `pdfutil`, `videoutil` |
+| [`docs/live-app-canvas/`](docs/live-app-canvas/) | the plan, the first design, and [what can go wrong](docs/live-app-canvas/failures.md) |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to work on it.
+
+weft's look is a design language of its own, "Over and under": what you choose lies over three fine lines, and a thread leads from a name to the thing
+it names. White is yours, pink is the agent's. [Read about it](https://weftdesign.vercel.app/design.html), or open this folder in weft and
+choose [`language.weft`](docs/live-app-canvas/design/language.weft) under Designs.
 
 ## Licence
 
 [Apache 2.0](LICENSE). The licences of the software and icons that weft contains come with every installer, in the folder `resources`.
-The icons are [Codicons](https://github.com/microsoft/vscode-codicons) (CC BY 4.0).
+The icons are [Codicons](https://github.com/microsoft/vscode-codicons) (CC BY 4.0). The fonts are [Inter](https://github.com/rsms/inter) and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (both SIL Open Font License 1.1).
