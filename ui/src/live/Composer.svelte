@@ -4,9 +4,9 @@
   import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
 
-  let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onnone, onsent, onanswer, onerror }: {
+  let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onusage, onnone, onsent, onanswer, onerror }: {
     agents: Agents; draft: Request; pages: string[]; marking: boolean; design: boolean; // a design is on the canvas, not the app
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
+    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onusage: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -48,8 +48,15 @@
     box?.focus();
   }
 
+  function usage() {
+    draft.text = "";
+    found = [];
+    onusage();
+  }
+
   export async function send() {
     if (empty) return;
+    if (/^\/(usage|cost)\s*$/.test(draft.text)) return usage();
     if (!agents.agent) return onnone();
     const { more, ...r } = $state.snapshot(draft) as Request;
     if (more) r.text = `${r.text}\n\n---\n${more}`;
@@ -78,7 +85,7 @@
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
       const own = [{ name: "goal", about: "Work until this is true" }, ...(t?.goal ? [{ name: "goal clear", about: "Work no more towards the goal" }] : [])];
-      found = [...own, ...(t?.commands ?? []).filter((c) => c.name !== "goal")].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => put(`/${c.name} `) }));
+      found = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost"].includes(c.name)), { name: "usage", about: "Turns, time, tokens and cost" }].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => (c.name === "usage" ? usage() : put(`/${c.name} `)) }));
       return;
     }
     const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));

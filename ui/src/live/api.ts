@@ -54,7 +54,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto" | "part-next" | "part-before" | "larger" | "smaller" | "usual" | "write" | "commands") => void): void;
+  onMenu(fn: (what: "details" | "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto" | "part-next" | "part-before" | "larger" | "smaller" | "usual" | "write" | "commands") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;

@@ -13,6 +13,7 @@
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
 //	rest MS             does nothing for a while
+//	used IN OUT CACHE $ tells what this turn used, and what the whole session cost until now
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -228,6 +229,7 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 	if f := os.Getenv("FAKE_GOAL"); f != "" && (strings.HasPrefix(text, "Not reached yet") || strings.HasPrefix(text, "You let it go on")) {
 		text = repair(f)
 	}
+	var used *acp.Usage
 	for line := range strings.SplitSeq(text, "\n") {
 		if ctx.Err() != nil {
 			return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
@@ -246,6 +248,12 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			say("Round the ")
 			say("corners")
 			return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+		case "used":
+			var in, out, cache int64
+			var cost float64
+			_, _ = fmt.Sscan(rest, &in, &out, &cache, &cost)
+			used = &acp.Usage{InputTokens: in, OutputTokens: out, CachedReadTokens: &cache, TotalTokens: in + out + cache}
+			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: in + out + cache, Size: 200000, Cost: &acp.Cost{Amount: cost, Currency: "USD"}}})
 		case "say":
 			for word := range strings.SplitAfterSeq(strings.ReplaceAll(rest, `\n`, "\n"), " ") {
 				say(word)
@@ -340,7 +348,7 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 	if ctx.Err() != nil {
 		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: used}, nil
 }
 
 func (a *Agent) run(ctx context.Context, session acp.SessionId, id acp.ToolCallId, command string, send func(acp.SessionUpdate), say func(string)) {

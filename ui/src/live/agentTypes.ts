@@ -14,9 +14,12 @@ export interface Tool {
 }
 /** How one of the project's checks went. before: it failed, as it did before the agent began. */
 export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number }
+/** What a turn used, as far as the agent tells it. */
+export interface Used { total?: number; input: number; output: number; read?: number; written?: number; cost?: number; currency?: string }
 export interface Entry {
   id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; undo?: boolean;
   tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean;
+  began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }
 /** What the agent works towards by itself. checks: it waits until the person lets them run. */
 export interface Goal { text: string; turns: number; spent: number; since?: number; paused?: boolean; checks?: boolean; why?: string }

@@ -1,19 +1,17 @@
 <script lang="ts">
   // What the agent works towards by itself, for how long, and how to stop that.
   import type { Goal } from "./agentTypes.ts";
+  import { took } from "./usage.ts";
   import State from "./State.svelte";
 
   let { goal, by, busy, checking, ondo, oncheck }: { goal: Goal; by: string; busy: boolean; checking: boolean; ondo: (what: "pause" | "resume" | "clear") => void; oncheck: () => void } = $props();
   let now = $state(Date.now());
   $effect(() => { const t = setInterval(() => (now = Date.now()), 1000); return () => clearInterval(t); });
-  const took = $derived.by(() => {
-    const s = Math.max(0, Math.round((goal.spent + (goal.since ? now - goal.since : 0)) / 1000));
-    return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
-  });
+  const spent = $derived(took(Math.max(0, Math.round((goal.spent + (goal.since ? now - goal.since : 0)) / 1000)) * 1000));
 </script>
 
 <section class="goal" aria-label="Goal">
-  <div class="line"><State is={goal.checks ? "asks" : goal.paused ? "loose" : "working"} /><strong>{goal.paused ? "Goal paused" : "Goal"}</strong><span class="took">{took}</span><span class="space"></span>
+  <div class="line"><State is={goal.checks ? "asks" : goal.paused ? "loose" : "working"} /><strong>{goal.paused ? "Goal paused" : "Goal"}</strong><span class="took">{spent}</span><span class="space"></span>
     {#if goal.paused}<button class="go" onclick={() => ondo("resume")}>Go on</button>
     {:else if goal.checks && !checking}<button class="go" onclick={oncheck}>Check now</button>
     {:else}<button title="It ends what it does now, and then waits for you" onclick={() => ondo("pause")}>Pause</button>{/if}

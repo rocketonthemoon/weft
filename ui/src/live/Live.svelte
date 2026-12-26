@@ -824,6 +824,7 @@
       else if (what === "part-next" || what === "part-before") toPart(what === "part-next" ? 1 : -1);
       else if (what === "larger" || what === "smaller" || what === "usual") textSize({ larger: 1, smaller: -1, usual: 0 }[what]);
       else if (what === "write") writeToAgent();
+      else if (what === "details") details();
       else if (what === "open") chooseFolder().catch(fail);
       else if (what === "goto") goTo();
       else if (what === "settings") settingsByKeys();
@@ -1809,6 +1810,13 @@
     }
   }
   const goTo = () => { if (project && !home) { picking = calling = false; going = true; } };
+  /** Each step of the agent, or the short way again. */
+  function details() {
+    if (!project || home) return;
+    const shown = agentShown && side === "agent" && !settings;
+    if (!shown) openSide("agent");
+    agents.details = !shown || !agents.details;
+  }
   let calling = $state(false); // the list of all commands
   /** What can be done now. The names are those of the list of keys, so each shows its keys. */
   function commands(): Command[] {
@@ -1824,6 +1832,7 @@
     can(inFiles && agents.list.length, "New thread", "sparkle", () => { openSide("agent"); if (agents.agent) tick().then(() => agentPanel?.begin(agents.agent!.id)); });
     can(true, "Add an agent", "hubot", () => openSettings("agents"), agents.list.length > 0);
     can(inFiles, "Write to the agent", "comment", writeToAgent);
+    can(inFiles && agents.entries.length, "Details of the agent's work", "list-tree", details);
     can(covered && !home, "Back to the canvas", "browser", toCanvas);
     can(pages, "Choose an element", "inspect", () => { toCanvas(); if (!choosing) setWay("choose"); });
     can(pages && project, "Add a comment", "comment-discussion", () => { toCanvas(); if (!comments.placing) setWay("comment"); });
@@ -1852,7 +1861,7 @@
     can(true, "Larger text", "zoom-in", () => textSize(1));
     can(true, "Smaller text", "zoom-out", () => textSize(-1));
     can(chosenSettings.now["look.textSize"] !== 100, "Usual text size", "text-size", () => textSize(0));
-    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
+    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["usage", "Usage"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
     can(true, "Keyboard shortcuts", "keyboard", () => openSettings("keys"));
     return [...new Map(list.map((c) => [c.name, c])).values()];
   }
@@ -2307,7 +2316,7 @@
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
+            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onusage={() => openSettings("usage")} ondetails={details} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>

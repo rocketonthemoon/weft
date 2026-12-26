@@ -238,6 +238,7 @@ func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string
 	t.head.Status = Asking
 	m.entryChanged(t, e)
 	m.headChanged(t)
+	over := t.waits(e)
 	m.mu.Unlock()
 	select {
 	case a := <-answer:
@@ -245,6 +246,7 @@ func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string
 	case <-ctx.Done():
 	}
 	m.mu.Lock()
+	over()
 	delete(t.asked, e.ID)
 	for _, o := range e.Tool.Choices {
 		if o.ID == id && strings.HasPrefix(o.Kind, "reject") {

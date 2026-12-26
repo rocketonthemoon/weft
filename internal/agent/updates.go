@@ -50,6 +50,7 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		}
 	case u.UsageUpdate != nil:
 		t.head.Used, t.head.Size = u.UsageUpdate.Used, u.UsageUpdate.Size
+		t.paid(u.UsageUpdate.Cost)
 		m.headChanged(t)
 	}
 	if t.replay { // the agent tells an old thread again; weft has its own copy
@@ -120,6 +121,7 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 		e = t.add(&Entry{Type: kind})
 	}
 	e.Text += text
+	e.Ended = now()
 	if img != nil {
 		e.Images = append(e.Images, *img)
 		m.entryChanged(t, e)
@@ -148,7 +150,8 @@ func (e *Entry) news() ([]byte, error) {
 		V    int64  `json:"v"`
 		At   int    `json:"at"`
 		More string `json:"more"`
-	}{e.ID, int64(e.V), at, e.Text[from:]})
+		End  int64  `json:"ended"`
+	}{e.ID, int64(e.V), at, e.Text[from:], e.Ended})
 }
 
 // diffs compares what a tool call changes. Large files take a second, so m.mu is not held.
@@ -188,6 +191,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && x.stopped {
 			x.Status = "stopped"
+		}
+		if e.Ended = 0; x.Status != "pending" && x.Status != "in_progress" {
+			e.Ended = now()
 		}
 	}
 	if v, ok := u.Locations.Value(); ok {
@@ -280,7 +286,7 @@ func (m *Manager) printOut(t *thread) {
 
 func (t *thread) add(e *Entry) *Entry {
 	t.lastID++
-	e.ID = t.lastID
+	e.ID, e.Began = t.lastID, now()
 	t.entries = append(t.entries, e)
 	return e
 }

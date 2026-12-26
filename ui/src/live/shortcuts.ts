@@ -36,6 +36,7 @@ export const shortcuts: { name: string; list: Shortcut[] }[] = [
     { name: "Send", keys: ["Enter"] },
     { name: "New line", keys: ["Shift Enter"] },
     { name: "Stop", keys: ["Esc"] },
+    { name: "Details of the agent's work", keys: ["Mod Shift O"] },
     { name: "Allow", keys: ["Mod Enter"] },
     { name: "Reject", keys: ["Mod Backspace"] },
   ] },

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
-import { part, rows, ruleWords, together } from "../ui/src/live/steps.ts";
+import { has, part, rows, ruleWords, together } from "../ui/src/live/steps.ts";
 
 let id = 0;
 const tool = (kind: string, more: object = {}) => ({ id: ++id, v: 0, type: "tool", tool: { id: `${id}`, kind, title: kind, status: "completed", ...more } }) as Entry;
 const said = (type: "user" | "text" | "thought") => ({ id: ++id, v: 0, type, text: type }) as Entry;
-const shown = (list: Entry[], busy: boolean) => rows(list, busy).map((r) => ("fold" in r ? together(r.fold) : r.type === "tool" ? r.tool!.kind : r.type));
+const shown = (list: Entry[], busy: boolean) => rows(list, busy).map((r) => ("fold" in r ? together(r.fold) : "end" in r ? "end" : r.type === "tool" ? r.tool!.kind : r.type));
 
 test("quiet steps in a row are one line once the turn is over", () => {
   const list = [said("user"), said("thought"), tool("read", { files: [{ path: "a" }, { path: "b" }] }), tool("search"), said("thought"), tool("edit"), said("thought"), said("text"),
@@ -38,4 +38,13 @@ test("rules in words", () => {
   assert.equal(say("weft:terminal", "npm test"), "Run in a terminal: npm test");
   assert.equal(say("weft:web", "example.com"), "Read pages of example.com");
   assert.equal(say("execute", '["npm","test"]'), "npm test");
+});
+
+test("a turn ends before its checks, and each step can be seen", () => {
+  const asked = { ...said("user"), began: 1000, ended: 5000 } as Entry;
+  const list = [asked, said("thought"), tool("read"), { ...said("text"), type: "checks" } as Entry, { ...said("user"), began: 6000, ended: 7000 } as Entry, said("text")];
+  assert.deepEqual(shown(list, false), ["user", "Read 1 file, thought once", "end", "checks", "user", "text", "end"]);
+  assert.deepEqual(rows(list, false, true).length, 8);
+  assert.equal(new Set(rows(list, false).map((r) => r.id)).size, 7);
+  assert.ok(has(tool("execute", { output: "No such File" }), "such file"));
 });

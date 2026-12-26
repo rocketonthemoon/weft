@@ -1,6 +1,7 @@
 <script lang="ts">
   // How the project's checks went after a turn: one line, which opens to what they printed.
   import type { Entry } from "./agentTypes.ts";
+  import { took } from "./usage.ts";
   import State from "./State.svelte";
 
   let { entry, busy, latest, by, onrepair, oncheck, onrun }: { entry: Entry; busy: boolean; latest: boolean; by: string; onrepair: () => void; oncheck: () => void; onrun: () => void } = $props();
@@ -21,7 +22,7 @@
   });
   const how = $derived(offered ? "loose" : runs ? "working" : of("failed").length ? "failed" : of("passed").length === list.length && list.length ? "done" : "loose");
   const says: Record<string, string> = { running: "Running", passed: "Passed", failed: "Failed", stopped: "Stopped", before: "Failed before too" };
-  const took = (ms = 0) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s` : ms >= 950 ? `${Math.round(ms / 1000)} s` : "");
+  const time = (ms = 0) => (ms >= 950 ? took(ms) : "");
   const opens = $derived(!offered && list.some((c) => c.name));
   const wide = $derived(list.some((c) => c.status === "failed"));
   let open = $state(false);
@@ -35,7 +36,7 @@
   {#if open && opens}
     <ul>
       {#each list as c (c.name)}
-        <li><button class="row" aria-expanded={c.output ? (shown[c.name] ?? c.status === "failed") : undefined} disabled={!c.output} title={[c.command, c.dir && `in ${c.dir}`].filter(Boolean).join(" ")} onclick={() => (shown[c.name] = !(shown[c.name] ?? c.status === "failed"))}><b>{c.name}</b>{#if c.command}<code>{c.command}</code>{:else}<span class="space"></span>{/if}<small class:bad={c.status === "failed"}>{says[c.status]}{took(c.ms) ? `, ${took(c.ms)}` : ""}</small></button>
+        <li><button class="row" aria-expanded={c.output ? (shown[c.name] ?? c.status === "failed") : undefined} disabled={!c.output} title={[c.command, c.dir && `in ${c.dir}`].filter(Boolean).join(" ")} onclick={() => (shown[c.name] = !(shown[c.name] ?? c.status === "failed"))}><b>{c.name}</b>{#if c.command}<code>{c.command}</code>{:else}<span class="space"></span>{/if}<small class:bad={c.status === "failed"}>{says[c.status]}{time(c.ms) ? `, ${time(c.ms)}` : ""}</small></button>
           {#if c.output && (shown[c.name] ?? c.status === "failed")}<pre>{c.output}</pre>{/if}</li>
       {/each}
     </ul>

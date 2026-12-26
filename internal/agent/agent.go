@@ -46,8 +46,12 @@ type Entry struct {
 	Auto   string  `json:"auto,omitempty"` // of a request of weft: why
 	Images []Image `json:"images,omitempty"`
 	About  *About  `json:"about,omitempty"`
-	Undo   bool    `json:"undo,omitempty"` // this request changed files, and that can be undone
-	V      int     `json:"v"`              // grows with every change
+	Undo   bool    `json:"undo,omitempty"`  // this request changed files, and that can be undone
+	V      int     `json:"v"`               // grows with every change
+	Began  int64   `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
+	Ended  int64   `json:"ended,omitempty"`
+	Waited int64   `json:"waited,omitempty"` // milliseconds of that for the person
+	Used   *Used   `json:"used,omitempty"`   // of a request: what its turn used
 
 	Tool *Tool `json:"tool,omitempty"`
 	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.
@@ -239,9 +243,9 @@ func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Opti
 	return out
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
 	}
-	return *s
+	return v
 }

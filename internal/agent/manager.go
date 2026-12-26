@@ -110,7 +110,14 @@ type thread struct {
 	held      *Request  // waits until the person has signed in
 	checking  *checking // the checks that run now
 	began     time.Time // the last turn
-	failed    []Check   // what the last checks found that is new, and what was so before
+	used      *Used     // by this turn
+	turnCost  float64   // of this turn
+	cost      float64   // of the session, as the agent counts it
+	currency  string
+	waiting   int // questions that the person has not answered
+	waitFrom  int64
+	waited    int64   // for the person, in this turn
+	failed    []Check // what the last checks found that is new, and what was so before
 	old       []Check
 	auto      bool            // weft began it by itself
 	unchecked bool            // it changed files since the last checks
@@ -152,6 +159,8 @@ type body struct {
 	Work    *work                             `json:"work,omitempty"`
 	Access  string                            `json:"access,omitempty"`
 	Goal    *Goal                             `json:"goal,omitempty"` // Open reads it
+	Cost    float64                           `json:"cost,omitempty"` // of the session, as the agent counts it
+	Money   string                            `json:"money,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -324,6 +333,7 @@ func (m *Manager) load(t *thread) error {
 		}
 		b.Entries = append(b.Entries, &e)
 	}
+	t.cost, t.currency = b.Cost, b.Money
 	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
 	for _, r := range b.Queue {
 		r.Kept = true
@@ -350,7 +360,7 @@ func (m *Manager) save(t *thread) {
 	m.printOut(t)
 	var changed []*Entry
 	var list []store.ThreadEntry
-	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal})
+	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal, t.cost, t.currency})
 	for _, e := range t.entries {
 		if e.saved == e.V+1 || err != nil {
 			continue
@@ -805,6 +815,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		}
 	}
 	t.failed, t.old = nil, nil
+	t.used, t.turnCost, t.waited = nil, 0, 0
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
@@ -848,9 +859,11 @@ func (m *Manager) runTurn(t *thread, r Request) {
 			if stopped {
 				e.Tool.Status = "stopped"
 			}
+			e.Ended = now()
 			m.entryChanged(t, e)
 		}
 	}
+	m.countTurn(t)
 	m.printOut(t)
 	for id, x := range t.terminals {
 		go x.end()
@@ -949,6 +962,7 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	}
 	m.mu.Lock()
 	t.tell = nil
+	t.spent(res.Usage)
 	m.mu.Unlock()
 	return res.StopReason, nil
 }

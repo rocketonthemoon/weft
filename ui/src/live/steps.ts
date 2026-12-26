@@ -19,32 +19,47 @@ export function together(list: Entry[]): string {
 }
 
 export interface Fold { id: number; fold: Entry[] }
-/** The entries of a thread as they are shown. Two or more quiet ones in a row are one line, once the turn is over. */
-export function rows(list: Entry[], busy: boolean): (Entry | Fold)[] {
+/** The end of a turn, with the request that began it. */
+export interface End { id: number; end: Entry }
+export type Row = Entry | Fold | End;
+/** The entries of a thread as they are shown. Two or more quiet ones in a row are one line, once the turn is over, unless each one is to be seen. */
+export function rows(list: Entry[], busy: boolean, each = false): Row[] {
   const over = busy ? list.findLastIndex((e) => e.type === "user") : list.length;
-  const out: (Entry | Fold)[] = [];
+  const out: Row[] = [];
+  let asked: Entry | undefined;
   let run: Entry[] = [];
   const end = () => {
     if (run.length > 1) out.push({ id: run[0].id, fold: run });
     else out.push(...run);
     run = [];
   };
+  // The checks and what weft says of a goal come after the turn.
+  const ends = (e?: Entry) => {
+    if (asked?.ended && (!e || ["user", "checks", "goal"].includes(e.type))) { out.push({ id: (e ? e.id : asked.id + 1e9) - 0.5, end: asked }); asked = undefined; }
+    if (e?.type === "user") asked = e;
+  };
   list.forEach((e, i) => {
-    if (i < over && (e.type === "thought" || (e.tool && isQuiet(e.tool) && e.tool.status !== "failed"))) return void run.push(e);
+    if (!each && i < over && (e.type === "thought" || (e.tool && isQuiet(e.tool) && e.tool.status !== "failed"))) return void run.push(e);
     end();
+    ends(e);
     out.push(e);
   });
   end();
+  ends();
   return out;
 }
 
-export const lastOf = (r: Entry | Fold) => ("fold" in r ? r.fold.at(-1)!.id : r.id);
+export const lastOf = (r: Row) => ("fold" in r ? r.fold.at(-1)!.id : r.id);
 /** The rows that show: the last ones, or all from an entry on. The one that asks the person is always among them. */
-export function part(all: (Entry | Fold)[], since: number | null, asks?: number, most = 200) {
+export function part(all: Row[], since: number | null, asks?: number, most = 200) {
   const from = since === null ? all.length - most : all.findIndex((r) => lastOf(r) >= since);
   const ask = asks === undefined ? from : all.findIndex((r) => lastOf(r) >= asks);
   return all.slice(Math.max(0, Math.min(from, ask < 0 ? from : ask)));
 }
+
+/** Whether a step has these words in it. */
+export const has = (e: Entry, words: string) => [e.text, e.tool?.title, e.tool?.words, e.tool?.output, ...(e.tool?.files ?? []).map((f) => f.path), ...(e.plan ?? []).map((p) => p.text), ...(e.checks ?? []).flatMap((c) => [c.name, c.output])].some((s) => s?.toLowerCase().includes(words.toLowerCase()));
+export const wentWrong = (e: Entry) => e.tool?.status === "failed" || !!e.checks?.some((c) => c.status === "failed");
 
 /** What a rule that the person allowed covers, in words. */
 export function ruleWords(rule: string): string {
