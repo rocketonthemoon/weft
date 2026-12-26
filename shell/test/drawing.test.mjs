@@ -484,8 +484,14 @@ test("two changes at the same time: the person decides", async () => {
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   const theirs = text().replace("Ferry", "Night ferry");
   await field("Size").fill("36");
-  writeFileSync(file, theirs); // before weft saves its own
+  // weft looks for other changes every 1.5 seconds. One that it sees before Enter is taken over, and then there is nothing to decide.
+  let entered;
+  const typed = new Promise((ok) => (entered = ok));
+  await win.route("**/live/file/revs**", async (r) => { await typed; await r.continue(); }); // after Enter it lets all through
+  await win.waitForTimeout(200); // a look that was under way is over
+  writeFileSync(file, theirs);
   await field("Size").press("Enter");
+  entered();
   const bar = win.locator(".drawing [role=alert]");
   await bar.waitFor();
   await shoot("conflict");
