@@ -54,6 +54,7 @@
   import Light from "./Shine.svelte";
   import ToolBar, { type Way } from "./ToolBar.svelte";
   import { Shine } from "./shine.svelte.ts";
+  import { Stills } from "./stills.svelte.ts";
   import { Hands, No, type Errand } from "./hands.svelte.ts";
   import Pins from "./Pins.svelte";
   import State from "./State.svelte";
@@ -1249,6 +1250,7 @@
       since[m.name] = Date.now();
       delete fell[m.name];
       built++;
+      stills.changed(m.name, true);
       const to = model.moved(canvas, m.name, m.address, m.title, m.used);
       if (to) {
         byHand = true;
@@ -1258,6 +1260,7 @@
     } else if (m.kind === "changed") {
       if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
       if (m.name === front) survey(m.name, false);
+      stills.changed(m.name);
     } else if (m.kind === "hover") hover(m);
     else if (m.kind === "boxes") {
       if (m.name === design.frame && design.id) design.boxes = m.boxes;
@@ -1615,6 +1618,11 @@
     // picture the area is really shown larger, with the whole window as its room.
     // The person does not see that: the window looks as before until it is over.
     const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
+    const page = canvas.frames.find((f) => f.artboard === a.id)?.name ?? "";
+    if (stills.resting.has(page)) {
+      stills.wake(page);
+      await new Promise((ok) => setTimeout(ok, 250)); // it is drawn again
+    }
     const larger = cam.z * devicePixelRatio < 1 && z > cam.z * 1.2;
     if (larger) await core.shell?.still(true).catch(() => {});
     const was = cam;
@@ -1751,6 +1759,7 @@
   let refreshed = 0;
   function refresh(anyway = false) {
     refreshed = Date.now();
+    stills.all();
     const p = processes.find((x) => x.pages && x.address === canvas.origin);
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
   }
@@ -1979,6 +1988,21 @@
   // Where an agent works now, and which pages show what waits for a review.
   const doing = $derived.by(() => { const t = agents.busy ? agents.entries.findLast((e) => e.tool)?.tool : undefined; return t && ["pending", "in_progress"].includes(t.status) ? inProject(t.diffs?.[0]?.path ?? t.files?.[0]?.path ?? "") : ""; });
   const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path) || (doing && sources[place(f.name)?.path ?? ""] === doing)).map((f) => f.artboard));
+  // With many pages, the small ones rest: a picture is in their place.
+  let pointed = $state(""); // the page that the pointer went to
+  const everyone = $derived(taking || closeUp || marking || choosing || altHeld || comments.placing || !!comments.fresh); // any page may be needed
+  const seen = () => {
+    const v = view?.getBoundingClientRect();
+    return { view: v, calm: !!v && !gliding && !panning && !home && Date.now() - touched > 700, pages: canvas.frames.flatMap((f) => {
+      const a = canvas.artboards.find((x) => x.id === f.artboard);
+      return a ? [{ name: f.name, needed: everyone || a.id === active || f.name === pointed || f.name === design.frame && !!design.id || lit.has(f.name) || worked.includes(a.id) || !!hands.pages[f.name] || !!fell[f.name] || !since[f.name] || !!comments.at[f.name]?.length,
+        x: (v?.left ?? 0) + cam.x + a.x * cam.z, y: (v?.top ?? 0) + cam.y + a.y * cam.z, width: model.WIDTH * cam.z, height: model.HEIGHT * cam.z }] : [];
+    }) };
+  };
+  const stills = new Stills({ look: seen, capture: async (r) => (await core.shell?.capture(r)) ?? null });
+  $effect(() => stills.start());
+  $effect(() => { const { pages } = seen(); untrack(() => stills.settle(pages)); });
+
   const waiting = $derived(new Set((agents.thread?.files ?? []).map((f) => inProject(f.path))));
   // The height of a page's name in the window, if it is in sight.
   const nameAt = (a: model.Artboard | undefined) => {
@@ -2182,7 +2206,11 @@
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={covered || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={covered || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            {#if stills.pics.has(f.name) && !taking}
+              <!-- svelte-ignore a11y_no_static_element_interactions (the page itself is there for the keys and for screen readers) -->
+              <img class="still" class:gone={!stills.resting.has(f.name)} src={stills.pics.get(f.name)!.url} alt="" draggable="false" onpointermove={(e) => { if (e.movementX || e.movementY) pointed = f.name; }} onpointerdown={() => (pointed = f.name)} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" />
+            {/if}
             {#if fell[f.name] === "failed"}
               <div class="fell" inert={covered} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
                 <i aria-hidden="true" class="codicon codicon-warning"></i>
@@ -2457,6 +2485,8 @@
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; }
   iframe.failed { visibility: hidden; }
+  .still { position: absolute; background: #fff; }
+  .still.gone { pointer-events: none; }
   /* Instead of a page that is not there, at the size of the interface. */
   .fell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px; background: var(--panel); outline: 1px solid var(--line-2); text-align: center; transform: scale(var(--u)); transform-origin: 0 0; }
   .fell i { font-size: 16px; color: var(--weld); }
