@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Front = "canvas" | "code" | "changes" | "review" | "settings";
+  export type Front = "canvas" | "code" | "changes" | "review" | "settings" | `web ${string}`; // the last with the thread that opened it
 </script>
 
 <script lang="ts">
@@ -7,8 +7,10 @@
   import type { Code } from "./code.svelte.ts";
   import { fileIcon } from "./icons.ts";
   import { tabRow } from "./tabs.ts";
-  let { home, code, files, front, canvas, others, onfront, onfile, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void } = $props();
+  import { nameOf, type WebTab } from "./webs.svelte.ts";
+  let { home, code, files, front, canvas, others, webs, onfront, onfile, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; webs: WebTab[]; onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void } = $props();
 
+  const web = (o: Front): [string, string, string] => { const t = webs.find((x) => `web ${x.id}` === o); const name = nameOf(t); return [name, "globe", `Close ${name}`]; };
   const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review changes", "check", "Close the review"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   // Two files of the same name are told apart by their folder.
@@ -28,9 +30,9 @@
       <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => shut(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
     </div>
   {/each}
-  {#each others as o (o)}{@const [name, icon, close] = about[o]}
+  {#each others as o (o)}{@const [name, icon, close] = about[o] ?? web(o)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="tab" class:on={front === o} onauxclick={(e) => e.button === 1 && onclose(o)}><button class="name" role="tab" aria-selected={front === o} onclick={() => onfront(o)}><i aria-hidden="true" class="codicon codicon-{icon}"></i>{name}</button>
+    <div class="tab" class:on={front === o} title={o.startsWith("web") ? name : undefined} onauxclick={(e) => e.button === 1 && onclose(o)}><button class="name" role="tab" aria-selected={front === o} onclick={() => onfront(o)}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span>{name}</span></button>
       <button class="icon" aria-label={close} title="Close" onclick={() => onclose(o)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
   {/each}
 </div>

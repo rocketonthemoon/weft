@@ -21,7 +21,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-// WebSearch answers searches and reads pages of the web. It works without a key, up to a limit per day.
+// WebSearch answers searches, and reads files such as PDFs. It works without a key, up to a limit per day.
 const WebSearch = "https://mcp.exa.ai/mcp"
 
 const (
@@ -77,7 +77,7 @@ func (s *Server) webTools() {
 		Pages  []string `json:"pages,omitempty" about:"or addresses to read, at most 5"`
 		From   int      `json:"from,omitempty" about:"the character to go on from in a long page"`
 	}
-	h := add(s, "web", "Use the web", danger, "Searches the web, or reads pages of it, such as from a search. For your running app use page_read. Never put secrets or code of the project into a search.",
+	h := add(s, "web", "Use the web", danger, "Searches the web, or reads pages of it, such as from a search. Pages open in a tab of weft, where the person sees them. For your running app use page_read. Never put secrets or code of the project into a search.",
 		func(_ context.Context, u use, in looking) (words, error) {
 			in.Search = strings.TrimSpace(in.Search)
 			if (in.Search == "") == (len(in.Pages) == 0) {
@@ -115,22 +115,115 @@ func (s *Server) webTools() {
 			return w, nil
 		},
 		func(ctx context.Context, u use, in looking) (tools.Result, error) {
+			thread, _ := u.Thread()
+			var got browsed
+			if err := s.inWindow(ctx, u, "web", browsing{in.Search, in.Pages}, &got); err != nil {
+				return tools.Result{}, err
+			}
+			if in.Search != "" && !got.Exa {
+				return tools.Result{Text: quoted("from the web", s.results(thread, got))}, nil
+			}
 			if in.Search != "" {
 				text, err := s.askWeb(ctx, "web_search_exa", map[string]any{"query": in.Search, "objective": in.Search, "numResults": mostOfOne})
 				if err != nil {
 					return tools.Result{}, err
 				}
-				thread, _ := u.Thread()
-				s.find(thread, text)
+				var list []string
+				for _, m := range resultLine.FindAllStringSubmatch(text, mostOfOne) {
+					list = append(list, m[1])
+				}
+				s.find(thread, list)
 				return tools.Result{Text: quoted("from the web", text)}, nil
 			}
-			text, err := s.askWeb(ctx, "web_fetch_exa", map[string]any{"urls": in.Pages, "maxCharacters": mostPageText / len(in.Pages), "offset": max(0, in.From)})
+			text, err := s.pageTexts(ctx, got.Pages, max(0, in.From))
 			if err != nil {
 				return tools.Result{}, err
 			}
 			return tools.Result{Text: quoted("from the web", text)}, nil
 		})
 	h.Outside = true
+}
+
+// browsing is what weft's own browser does for an agent, in a tab that the person sees.
+type browsing struct {
+	Search string   `json:"search,omitempty"`
+	Pages  []string `json:"pages,omitempty"`
+}
+
+// webPage is one page as the browser read it. Exa: the browser can't read it, and the search service may.
+type webPage struct {
+	Address, Title, Text, No string
+	Exa                      bool
+}
+
+type browsed struct {
+	Exa   bool // the person wants searches with the search service
+	Text  string
+	Found []struct{ Address, Title, Says string }
+	Pages []webPage
+}
+
+const mostResults = 8
+
+// results says what a search in the browser gave.
+func (s *Server) results(thread string, got browsed) string {
+	var b strings.Builder
+	var list []string
+	for _, f := range got.Found[:min(len(got.Found), mostResults)] {
+		if _, err := webHost(f.Address); err != nil {
+			continue
+		}
+		list = append(list, f.Address)
+		fmt.Fprintf(&b, "Title: %s\nURL: %s\n%s\n\n", oneLine(f.Title), f.Address, f.Says)
+	}
+	s.find(thread, list)
+	if len(list) == 0 {
+		return "The search page shows no results. It says:\n" + cutAt(got.Text, 0, 2000)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// cutAt gives a part of a text, counted in characters, and how to go on if there is more.
+func cutAt(text string, from, most int) string {
+	r := []rune(text)
+	end := min(len(r), from+most)
+	if from >= len(r) && from > 0 {
+		return fmt.Sprintf("There is nothing after character %d. The page has %d.", from, len(r))
+	}
+	if end < len(r) {
+		return fmt.Sprintf("%s\n(The page has %d characters. Go on with from %d.)", string(r[from:end]), len(r), end)
+	}
+	return string(r[from:end])
+}
+
+// pageTexts puts together what the browser read. What is a file goes to the search service, if the person uses that.
+func (s *Server) pageTexts(ctx context.Context, pages []webPage, from int) (string, error) {
+	if len(pages) == 0 {
+		return "", badReply
+	}
+	most, read := mostPageText/len(pages), 0
+	var out []string
+	var last error
+	for _, p := range pages {
+		text, err := "", error(agent.Refused(p.No))
+		switch {
+		case p.Exa:
+			text, err = s.askWeb(ctx, "web_fetch_exa", map[string]any{"urls": []string{p.Address}, "maxCharacters": most, "offset": from})
+		case p.No == "":
+			text, err = fmt.Sprintf("Title: %s\nURL: %s\n%s", oneLine(p.Title), p.Address, cutAt(p.Text, from, most)), nil
+		}
+		if err != nil {
+			last = err
+			text = fmt.Sprintf("URL: %s\nThis was not read: %s", p.Address, err)
+		} else {
+			read++
+		}
+		out = append(out, text)
+	}
+	if read == 0 && len(pages) == 1 {
+		return "", last
+	}
+	return strings.Join(out, "\n\n"), nil
 }
 
 var resultLine = regexp.MustCompile(`(?m)^(?:Title: .*\n)?URL: (https?://\S+)$`)
@@ -140,17 +233,17 @@ const (
 	mostOfOne = 6 // as many as a search asks for; the text of a page can hold lines that look the same
 )
 
-// find remembers which addresses the searches of a thread gave.
-func (s *Server) find(thread, text string) {
+// find remembers the addresses that a search of a thread gave.
+func (s *Server) find(thread string, addresses []string) {
 	s.webMu.Lock()
 	defer s.webMu.Unlock()
 	if s.webFound == nil {
 		s.webFound = map[string][]string{}
 	}
 	list := s.webFound[thread]
-	for _, m := range resultLine.FindAllStringSubmatch(text, mostOfOne) {
-		if !slices.Contains(list, m[1]) {
-			list = append(list, m[1])
+	for _, a := range addresses {
+		if !slices.Contains(list, a) {
+			list = append(list, a)
 		}
 	}
 	s.webFound[thread] = list[max(0, len(list)-mostFound):]

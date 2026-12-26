@@ -15,6 +15,7 @@ import { maps, unravel } from "./made.mjs";
 import { trace } from "./pick.mjs";
 import { newer, page } from "./update.mjs";
 import { watch } from "./watch.mjs";
+import { web } from "./web.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -58,6 +59,7 @@ for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
 let core;
 let win;
 let agentHands;
+let webTabs;
 let appOrigin = "";
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
@@ -171,6 +173,8 @@ ipcMain.handle("end-pages", async (e) => {
   pages.fresh();
 });
 
+const forWeb = () => session.fromPartition("persist:web"); // apart from weft, the app on the canvas and its sign-ins
+
 /** Starts the first core. What keeps it from starting is often something that the person can put right. */
 async function firstCore() {
   for (;;) {
@@ -239,6 +243,7 @@ async function start() {
     if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
   });
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
+  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m) });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
@@ -464,6 +469,22 @@ ipcMain.handle("open-page", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && appOrigin && originOf(address) === appOrigin) openWindow(address);
 });
 
+// The tabs with pages of the web that agents open.
+ipcMain.handle("web", async (e, what, id, m) => {
+  if (!fromWeft(e)) return null;
+  if (what === "end") return webTabs.end();
+  if (what === "forget") return webTabs.forget();
+  if (!webTabs.good(id)) return null;
+  if (what === "open") return webTabs.open(id, String(m));
+  if (what === "read") return webTabs.read(id, m === true);
+  if (what === "show") return webTabs.show(id, box(m));
+  if (what === "picture") return webTabs.picture(id);
+  if (what === "sound") return webTabs.sound(id, m === true);
+  if (what === "close") return webTabs.close(id);
+  if (["back", "forward", "again", "go"].includes(what)) return webTabs.go(id, what, String(m ?? ""));
+  return null;
+});
+
 // The person was in the browser, to sign in: weft comes back to the front.
 ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
 // Opens a page of the web in the person's browser.
@@ -656,6 +677,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   { label: "View", submenu: [
     { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
+    { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
     // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.

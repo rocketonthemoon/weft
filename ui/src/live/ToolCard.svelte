@@ -1,13 +1,14 @@
 <script lang="ts">
   // Something the agent did or wants to do. Looking around is a line; what changes something is a card.
   import { getContext } from "svelte";
+  import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
   import { isQuiet } from "./steps.ts";
   import { isDesign } from "./draw.svelte.ts";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { tool, by, onanswer }: { tool: Tool; by: string; onanswer: (choice: string) => void } = $props();
+  let { tool, by, may, note, onanswer }: { tool: Tool; by: string; may?: string; note?: Snippet; onanswer: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
 
@@ -42,7 +43,7 @@
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
-    <span class="may">{{ execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
+    <span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono">{short(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
@@ -56,6 +57,7 @@
       {/each}
     </div>
     {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}
   <div class="cards">
