@@ -31,13 +31,18 @@ const button = (name) => win.getByRole("button", { name, exact: true });
 const edge = (name) => win.getByRole("separator", { name: `Size of ${name}` });
 const width = async (selector) => { const b = await win.locator(selector).boundingBox(); return Math.round(b?.width ?? 0); };
 const menu = (label) => weft.evaluate(({ Menu }, l) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === l)?.click(); }, label);
-/** Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. */
+/**
+ * Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. weft's own page is
+ * told too when the mouse enters a page, so its first move there and the hover prove nothing. The next move does.
+ */
 async function rest(name) {
   const b = await edge(name).boundingBox();
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await until(async () => {
+    await win.mouse.move(x - 1, y);
+    await edge(name).evaluate((e) => { window.felt = false; e.onpointermove = () => (window.felt = true); });
     await win.mouse.move(x, y);
-    return edge(name).evaluate((e) => e.matches(":hover"));
+    return win.evaluate(() => window.felt);
   }, `the mouse is on the edge of ${name}`);
   return [x, y];
 }
