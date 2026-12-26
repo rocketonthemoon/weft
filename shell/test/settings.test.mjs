@@ -69,6 +69,24 @@ test("the settings are a tab of their own, also without a project", async () => 
   assert.throws(read, "nothing was set, so there is no file");
 });
 
+test("the keyboard shortcuts are a part of the settings, two keys away", async () => {
+  await win.keyboard.press("ControlOrMeta+k");
+  await win.keyboard.press("ControlOrMeta+s");
+  await win.getByRole("heading", { name: "Keyboard shortcuts" }).waitFor();
+  const keys = (name) => win.locator("dl > div", { has: win.getByText(name, { exact: true }) }).locator("kbd").allTextContents();
+  assert.deepEqual(await keys("Go to a file"), [process.platform === "darwin" ? "⌘" : "Ctrl", "P"]);
+  await shoot("settings-keys");
+  await win.getByRole("searchbox", { name: "Search settings" }).fill("new term");
+  await until(async () => (await win.locator("dl > div").count()) === 1, "only what fits");
+  assert.equal((await keys("New terminal")).at(-1), "`");
+  await win.getByRole("searchbox", { name: "Search settings" }).fill("nothing like it");
+  await win.getByText("No setting has “nothing like it” in it.").waitFor();
+  await button("Close the settings").click();
+  await menu("Keyboard Shortcuts");
+  await win.getByRole("heading", { name: "Keyboard shortcuts" }).waitFor();
+  await button("Close the settings").click();
+});
+
 test("a setting takes effect at once, and stands in the file only while it differs", async () => {
   await button("Open a folder").first().click();
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();

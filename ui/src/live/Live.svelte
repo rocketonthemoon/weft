@@ -40,6 +40,7 @@
   import SettingsTab, { type Part } from "./SettingsTab.svelte";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
+  import { twoKeys } from "./shortcuts.ts";
   import { keepFocus } from "./icons.ts";
   import { onColour, usual as usualSettings } from "./settings.ts";
   import SearchView from "./SearchView.svelte";
@@ -788,6 +789,7 @@
       if (what === "open") chooseFolder().catch(fail);
       else if (what === "goto") goTo();
       else if (what === "settings") openSettings();
+      else if (what === "keys") openSettings("keys");
       else if (what === "home") goHome().catch(fail);
       else if (what === "ending") { keepCanvas(); drafts.now(); }
       else if (what === "save" || what === "save-all") save(what === "save-all");
@@ -1661,9 +1663,15 @@
   let going = $state(false); // to a file
   const goTo = () => { if (project && !home) { picking = false; going = true; } };
 
+  const second = twoKeys();
   /** Save and close, wherever the focus is. In a terminal the keys belong to what runs there. */
   function fileKeys(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement).closest(".term, dialog")) return;
+    if ((e.target as HTMLElement).closest(".term, dialog")) return;
+    if (second(e, e.timeStamp)) { // the editor hears it too, or it would go on waiting for a second key
+      e.preventDefault();
+      return openSettings("keys");
+    }
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === "s") save(e.shiftKey);
     else if (k === "w" && !e.shiftKey) closeFile();

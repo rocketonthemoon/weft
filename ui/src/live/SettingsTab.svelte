@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Part = "look" | "canvas" | "editor" | "terminal" | "agents" | "access" | "web" | "files" | "notifications" | "updates";
+  export type Part = "look" | "canvas" | "editor" | "terminal" | "keys" | "agents" | "access" | "web" | "files" | "notifications" | "updates";
 </script>
 
 <script lang="ts">
@@ -7,6 +7,8 @@
   import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
   import AgentSettings from "./AgentSettings.svelte";
   import * as core from "./api.ts";
+  import Shortcuts from "./Shortcuts.svelte";
+  import { shortcuts, sought } from "./shortcuts.ts";
   import { size } from "./history.ts";
   import { settings } from "./settings.svelte.ts";
   import { onColour, sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
@@ -19,7 +21,7 @@
   const names: Record<string, string> = Object.fromEntries(sections);
   const parts = $derived<[Part, string, string][]>([
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
-    ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", "Web search", "globe"],
+    ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", "Web search", "globe"],
     ["files", project ? "Files and commands" : names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
 
@@ -27,8 +29,10 @@
   let query = $state("");
   const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
-  const words = $derived<Partial<Record<Part, string>>>({ agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", ...(project ? { files: "files history versions commands run" } : {}) });
+  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", ...(project ? { files: "files history versions commands run" } : {}) });
   const found = $derived(asked.length ? all.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
+  const mac = /Mac/.test(navigator.platform);
+  const foundKeys = $derived(!!asked.length && shortcuts.some((g) => g.list.some((s) => fits(sought(s, mac)))));
   const foundParts = $derived(asked.length ? parts.filter(([p, name]) => words[p] && fits(`${name} ${words[p]}`)) : []);
 
   // The file itself
@@ -112,7 +116,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="settings" aria-label="Settings">
   <div class="head">
-    <input type="search" aria-label="Search settings" placeholder="Search settings" spellcheck="false" bind:value={query} disabled={file} />
+    <input type="search" aria-label="Search settings" placeholder="Search settings and shortcuts" spellcheck="false" bind:value={query} disabled={file} />
     <button class="plain" aria-pressed={file} title={settings.path} onclick={() => { file = !file; query = ""; }}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
   </div>
   {#if settings.troubles.length && !file}
@@ -127,11 +131,16 @@
       <nav aria-label="Parts of the settings">
         {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i>{name}{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{/if}</button>{/each}
       </nav>
-      <div class="scroll">{#key asked.length ? "" : at}<div class="page">
+      <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
         {#if asked.length}
           {#each found as s, i (s.id)}{#if s.section !== found[i - 1]?.section}<h1 class:next={i > 0}>{names[s.section]}</h1>{/if}{@render row(s)}{/each}
           {#each foundParts as [p, name] (p)}<button class="go" onclick={() => { query = ""; part = p; }}>{name}<i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{/each}
-          {#if !found.length && !foundParts.length}<p>No setting has “{query.trim()}” in it.</p>{/if}
+          {#if foundKeys}<h1 class:next={found.length || foundParts.length}>Keyboard shortcuts</h1><Shortcuts {fits} />{/if}
+          {#if !found.length && !foundParts.length && !foundKeys}<p>No setting has “{query.trim()}” in it.</p>{/if}
+        {:else if at === "keys"}
+          <h1>Keyboard shortcuts</h1>
+          <p>The shortcuts of weft, in one place.{mac ? "" : " While you type in a terminal, most keys go to the program in it."}</p>
+          <Shortcuts />
         {:else if at === "agents"}
           <AgentSettings {agents} project={!!project} {onstart} {onclose} />
         {:else if at === "access"}
@@ -195,6 +204,7 @@
   nav b { min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
   .scroll { flex: 1; min-width: 0; overflow: auto; }
   .page { max-width: 760px; padding: 20px 32px 48px; }
+  .page.broad { max-width: 1064px; }
   h1 { margin: 0 0 8px; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); overflow-wrap: anywhere; }
   h1.next { margin-top: 24px; }
   h2 { margin: 24px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
