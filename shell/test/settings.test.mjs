@@ -202,3 +202,20 @@ test("the wheel zooms the canvas, and the settings are there after a new start",
   await open();
   await until(async () => (await variable("--blue")) === "#1f7a45", "the accent is green from the start");
 });
+
+test("how long to wait before saving is asked only when weft waits", async () => {
+  if (!(await tab("Settings").count()) || (await tab("Settings").getAttribute("aria-selected")) !== "true") await gear().click();
+  if (await button("Show the controls").count()) await button("Show the controls").click();
+  await part(/^Files/);
+  const how = win.getByLabel("Save by itself", { exact: true });
+  const wait = win.getByLabel("Wait before saving", { exact: true });
+  await how.selectOption({ label: "Never" });
+  await wait.waitFor({ state: "detached" });
+  await how.selectOption({ label: "A moment after you stop typing" });
+  await wait.waitFor();
+  assert.equal(await wait.inputValue(), "1000");
+  await shoot("settings-wait");
+  await how.selectOption({ label: "When you leave the file" });
+  await wait.waitFor({ state: "detached" });
+  await how.selectOption({ label: "Never" });
+});

@@ -20,7 +20,7 @@ const all = [
   { id: "terminal.cursorBlink", section: "terminal", name: "Blinking cursor", about: "", kind: "switch", is: false },
   { id: "terminal.scrollback", section: "terminal", name: "Lines to keep", about: "How far you can scroll back.", kind: "number", is: 5000, min: 200, max: 50000, unit: "lines" },
   { id: "files.autoSave", section: "files", name: "Save by itself", about: "Until a file is saved, its text is kept in weft, also when you close it or the computer stops. Your app gets it only once it is saved.", kind: "choice", is: "off", of: [["off", "Never"], ["afterDelay", "A moment after you stop typing"], ["onFocusChange", "When you leave the file"], ["onWindowChange", "When you leave weft"]] },
-  { id: "files.autoSaveDelay", section: "files", name: "How long that moment is", about: "", kind: "number", is: 1000, min: 100, max: 60000, unit: "ms" },
+  { id: "files.autoSaveDelay", section: "files", name: "Wait before saving", about: "", kind: "number", is: 1000, min: 100, max: 60000, unit: "ms" },
   { id: "files.confirmDelete", section: "files", name: "Before deleting", about: "Ask before a file or folder is deleted in Files. It can be brought back either way.", kind: "switch", is: true },
   { id: "files.versions", section: "files", name: "Earlier versions of each file", about: "When a project opens, older ones than these are deleted for good. What you save within 10 seconds is one version.", kind: "number", is: 50, min: 1, max: 100000, unit: "versions" },
   { id: "notifications.enabled", section: "notifications", name: "Notifications of the system", about: "When an agent asks something or is done, or when the app stops. Only while weft is not in front.", kind: "switch", is: true },

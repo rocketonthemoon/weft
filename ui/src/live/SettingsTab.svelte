@@ -30,7 +30,9 @@
   const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
   const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", ...(project ? { files: "files history versions commands run" } : {}) });
-  const found = $derived(asked.length ? all.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
+  // The wait means nothing while weft saves at another moment, or never.
+  const useful = $derived(all.filter((s) => s.id !== "files.autoSaveDelay" || settings.now["files.autoSave"] === "afterDelay"));
+  const found = $derived(asked.length ? useful.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
   const mac = /Mac/.test(navigator.platform);
   const foundKeys = $derived(!!asked.length && shortcuts.some((g) => g.list.some((s) => fits(sought(s, mac)))));
   const foundParts = $derived(asked.length ? parts.filter(([p, name]) => words[p] && fits(`${name} ${words[p]}`)) : []);
@@ -158,7 +160,7 @@
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
         {:else if at === "files"}
           <h1>Files</h1>
-          {#each all.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
+          {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
           {#if project}
           <h2>Commands</h2>
           <p>What weft starts for this project, and where you can change it.</p>
@@ -172,7 +174,7 @@
           <h1>{names[at]}</h1>
           {#if at === "updates"}<p>This is weft {version}.</p>
             {#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer()}>Get weft {newer}</button>{/if}{/if}
-          {#each all.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
+          {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
         {/if}
       </div>{/key}</div>
     </div>
