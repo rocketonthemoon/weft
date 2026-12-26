@@ -16,7 +16,7 @@
 
 <style>
   /* Drawn at the size of the interface at every zoom. The tip of a pin is on its place. */
-  .pin { position: absolute; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; margin-top: -24px; border: 2px solid #fff; border-radius: 12px 12px 12px 2px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / 45%); transform: scale(var(--u)); transform-origin: 0 100%; }
-  .pin.on { background: #003e6b; }
+  .pin { position: absolute; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; margin-top: -24px; border: 2px solid #131313; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .pin.on { border-color: var(--blue); background: var(--panel); color: var(--ink-hi); }
   .pin i { font-size: 12px; }
 </style>

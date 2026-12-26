@@ -488,6 +488,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		t.proc = p
 		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
 		t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
+		t.head.Met = true
 		t.head.Ways = ways(p.init.AuthMethods)
 		over := m.closed
 		m.mu.Unlock()

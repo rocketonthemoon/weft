@@ -17,13 +17,13 @@
 </dialog>
 
 <style>
-  dialog { max-height: calc(100% - 48px); margin: 64px auto auto; padding: 16px 20px 20px; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; color: var(--ink); }
+  dialog { max-height: calc(100% - 48px); margin: 64px auto auto; padding: 16px 20px 20px; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 0; color: var(--ink); }
   @media (max-height: 700px) { dialog { margin-top: 24px; } }
   dialog::backdrop { background: rgb(0 0 0 / 55%); }
   /* A picture of the canvas is taken: nothing may lie over it. */
   dialog.away, dialog.away::backdrop { visibility: hidden; }
   .top { display: flex; align-items: center; margin-bottom: 8px; }
-  h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; color: var(--ink-hi); }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  h2 { flex: 1; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--ink-hi); }
+  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
 </style>

@@ -23,5 +23,5 @@ export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
-  images: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
+  images: boolean; met?: boolean; files: ChangedFile[]; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }

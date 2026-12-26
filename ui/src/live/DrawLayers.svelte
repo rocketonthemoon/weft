@@ -58,26 +58,26 @@
     {:else}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="row" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
-        <span style:width="{4 + r.depth * 12}px"></span>
+        <span style:width="{10 + r.depth * 14}px"></span>
         <button class="open" class:none={!r.more} tabindex="-1" aria-label="Show what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, !(shut.get(r.key) ?? r.depth > 1))}><i aria-hidden="true" class="codicon codicon-chevron-{(shut.get(r.key) ?? r.depth > 1) ? 'right' : 'down'}"></i></button>
         <button class="what" role="treeitem" title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={chosen.has(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
-          onclick={(e) => draw.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (draw.chosen.includes(r.e) ? draw.chosen.filter((x) => x !== r.e) : [...draw.chosen, r.e]) : [r.e])} ondblclick={() => { if (!draw.locked) naming = r.e; }} onkeydown={(e) => key(e, i)}><i aria-hidden="true" class="codicon codicon-{draw.icon(r.e)}"></i><span>{draw.label(r.e)}</span></button>
+          onclick={(e) => draw.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (draw.chosen.includes(r.e) ? draw.chosen.filter((x) => x !== r.e) : [...draw.chosen, r.e]) : [r.e])} ondblclick={() => { if (!draw.locked) naming = r.e; }} onkeydown={(e) => key(e, i)}><i aria-hidden="true" class="codicon old codicon-{draw.icon(r.e)}"></i><span>{draw.label(r.e)}</span></button>
       </div>
     {/if}
   {:else}<p>Nothing is drawn yet.</p>{/each}
 </div>
 
 <style>
-  .row { display: flex; align-items: center; height: 22px; padding-right: 8px; }
-  p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; height: 26px; padding-right: 8px; }
+  p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
   .row:hover, .row.over { background: var(--hover); }
-  .row.on { background: var(--sel); color: var(--ink-hi); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .row > span { flex: none; }
-  .open { display: grid; place-items: center; flex: none; width: 16px; height: 22px; }
+  .open { margin-right: 6px; display: grid; place-items: center; flex: none; width: 16px; height: 22px; }
   .open.none { visibility: hidden; }
-  .open i { font-size: 12px; }
+  .open i { font-size: 16px; color: var(--ink-3); }
   .what { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 22px; text-align: left; }
-  .what i { flex: none; font-size: 14px; color: var(--ink-3); }
+  .what i { flex: none; font-size: 16px; color: var(--ink-hi); }
   .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   input { width: calc(100% - 48px); height: 22px; padding: 0 4px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
 </style>

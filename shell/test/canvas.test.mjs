@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { shut, withTerminal, windowOf } from "./panes.mjs";
+import { openFolder, shut, windowOf, withTerminal } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const state = mkdtempSync(path.join(os.tmpdir(), "weft-canvas-"));
@@ -31,11 +31,11 @@ const open = async (address) => {
   await win.fill("#address", address);
   await win.press("#address", "Enter");
 };
-const tabs = () => win.locator(".tab .name span").allTextContents();
+const tabs = () => win.locator(".world .tab .name span").allTextContents();
 /** The live page on the artboard of this path. */
 async function board(p) {
   const el = await win.waitForSelector(`iframe[aria-label]:not([aria-label=""])[src]`, { state: "attached" }).then(() => win.evaluateHandle((name) => {
-    const tab = [...document.querySelectorAll(".tab")].find((t) => t.querySelector(".name span").textContent === name);
+    const tab = [...document.querySelectorAll(".world .tab")].find((t) => t.querySelector(".name span").textContent === name);
     return [...document.querySelectorAll("iframe")].find((f) => tab && f.style.left === tab.style.left && f.style.top === tab.style.top);
   }, p));
   return el.asElement().contentFrame();
@@ -83,7 +83,7 @@ test("a link moves to the artboard of its page, and what you did goes along", as
   await at("/second", "/second");
   await at("/", "/");
   await until(async () => (await tabs()).join() === "/,/second", "a link to a file is no page"); // known once it answers
-  await until(async () => (await win.locator(".row.on").first().textContent()).trim() === "/second", "the list marks the page");
+  await until(async () => (await win.locator(".row.on .m").first().textContent()).trim() === "/second", "the list marks the page");
 
   // A route inside the page: the same live page moves, with its memory.
   let page = await board("/");
@@ -105,12 +105,12 @@ test("a link moves to the artboard of its page, and what you did goes along", as
 test("a redirect stays on its artboard and says where it went", async () => {
   await open(`${origin}/moved`);
   await at("/moved", "/second");
-  await win.locator(".tab", { hasText: "/moved" }).getByText("shows /second").waitFor();
+  await win.locator(".world .tab", { hasText: "/moved" }).getByText("shows /second").waitFor();
 });
 
 test("a page that does not load says so, and can be loaded again", async () => {
   await open(`${origin}/dead`);
-  await win.locator(".tab", { hasText: "/dead" }).getByText("did not load").waitFor();
+  await win.locator(".world .tab", { hasText: "/dead" }).getByText("did not load").waitFor();
   await win.getByRole("heading", { name: "/dead did not load" }).waitFor();
   await win.getByRole("button", { name: "Load again", exact: true }).click();
   await win.getByRole("heading", { name: "/dead did not load" }).waitFor({ state: "detached" });
@@ -208,7 +208,7 @@ test("a project: read, approve, and its pages are there", async () => {
   cpSync(path.join(shellDir, "..", "test/fixtures/apps/checks/server.mjs"), path.join(dir, "server.mjs"));
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node server.mjs 0" } }));
   await weft.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, dir);
-  await win.click("aside button:has-text('Open a folder')");
+  await openFolder(weft);
   await win.locator(".card h2", { hasText: "Run shop" }).waitFor();
   assert.equal(await win.inputValue(".command"), "npm run dev");
   assert.match(await win.locator(".card").textContent(), /node server\.mjs 0/);
@@ -232,12 +232,12 @@ test("a project: read, approve, and its pages are there", async () => {
   // Opened again, it runs without a question. With another script it asks.
   const address = () => win.locator("footer span").first().textContent();
   const last = await address();
-  await win.click("aside button:has-text('Open a folder')");
+  await openFolder(weft);
   await until(async () => ![last, ""].includes(await address()) && (await tabs()).length === 2, "it runs by itself");
   await withTerminal(win); // in a narrow window weft has shut it
   assert.equal(await win.locator(".says").textContent(), "Running");
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { dev: "node other.mjs" } }));
-  await win.click("aside button:has-text('Open a folder')");
+  await openFolder(weft);
   await win.locator(".card", { hasText: "node other.mjs" }).waitFor();
   assert.equal(await win.locator("iframe").count(), 0);
 });

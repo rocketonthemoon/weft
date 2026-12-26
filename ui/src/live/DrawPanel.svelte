@@ -22,7 +22,7 @@
       x: p && whole(p.x + (on?.x ?? 0)), y: p && whole(p.y + (on?.y ?? 0)), w: Math.round(e.offsetWidth ?? draw.box(e).width / draw.cam.z), h: Math.round(e.offsetHeight ?? draw.box(e).height / draw.cam.z),
       fill: s.backgroundImage !== "none" ? "mixed" : hex(s.backgroundColor), colour: hex(s.color), radius: parseFloat(s.borderTopLeftRadius) || 0, border: parseFloat(s.borderTopWidth) || 0, line: hex(s.borderTopColor), opacity: Math.round(+s.opacity * 100), shadow: shadowOf(e, s.boxShadow),
       font: plain(s.fontFamily), size: whole(parseFloat(s.fontSize)), weight: s.fontWeight, high: s.lineHeight === "normal" ? null : whole(parseFloat(s.lineHeight) / parseFloat(s.fontSize)), space: whole(parseFloat(s.letterSpacing) || 0), align: s.textAlign === "start" ? "left" : s.textAlign === "end" ? "right" : s.textAlign,
-      gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
+      gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: new Set([s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]).size > 1 ? "mixed" as const : parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
     };
   }
   // With many layers chosen, reading them all takes longer than a picture on the screen. So the numbers follow once a drag pauses.
@@ -183,33 +183,33 @@
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
   dt { color: var(--ink-hi); }
   dd { margin: 0; color: var(--ink-3); }
-  kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--field); font: 11px/16px var(--mono); text-align: center; }
+  kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 2px; font: 11px/16px var(--mono); text-align: center; }
   h3 { margin: 0 0 6px; font-size: 11px; font-weight: 700; color: var(--ink-hi); }
   h2 { margin: 0 0 6px; font-size: 13px; line-height: 26px; font-weight: 600; color: var(--ink-hi); }
-  input, select { width: 100%; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  input, select { width: 100%; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
   input:focus, select:focus { border-color: var(--blue); }
   .title { width: calc(100% + 14px); margin: 0 -7px 6px; border-color: transparent; background: none; font-weight: 600; text-overflow: ellipsis; }
   .title:hover { border-color: var(--line-2); }
-  .title:focus { background: var(--field); }
+  .title:focus { background: var(--over); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin: 2px 0; }
   .grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .num { display: flex; align-items: center; min-width: 0; height: 26px; padding-left: 7px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
+  .num { display: flex; align-items: center; min-width: 0; height: 26px; padding-left: 7px; border: 1px solid var(--edge); border-radius: 2px; }
   .num:focus-within { border-color: var(--blue); }
   .num span { flex: none; color: var(--ink-3); }
   .num input { height: 24px; border: 0; background: none; text-align: right; appearance: textfield; }
   .num input::-webkit-inner-spin-button { display: none; }
-  .num select { height: 24px; padding: 0 2px; border: 0; text-align-last: right; text-overflow: ellipsis; }
+  .num select { justify-content: flex-end; gap: 4px; height: 24px; padding: 0 4px 0 8px; border: 0; background: none; white-space: nowrap; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
   .line > span { flex: none; width: 76px; }
   .several { display: flex; margin: 6px 0; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
-  .several button { flex: 1; height: 24px; background: var(--field); }
-  .several button:hover { background: var(--line-2); }
-  .several button[aria-pressed="true"] { background: var(--sel); color: #fff; }
+  .several button { flex: 1; height: 24px; background: var(--field); color: var(--ink-3); }
+  .several button:hover { color: var(--ink-hi); }
+  .several button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .row button { height: 26px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .row button:hover { background: var(--line-2); }
-  .row .go { border-color: var(--blue); background: var(--blue); color: #fff; }
+  .row button { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
+  .row button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .row .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .row .go:hover { background: var(--blue-hover); }
-  .link { min-height: 24px; margin-top: 4px; color: #4daafc; }
+  .link { min-height: 24px; margin-top: 4px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
 </style>

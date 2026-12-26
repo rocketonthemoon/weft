@@ -3,6 +3,7 @@
   import { tick, untrack } from "svelte";
   import type { Code } from "./code.svelte.ts";
   import { fileIcon, focused } from "./icons.ts";
+  import { letter } from "./git.svelte.ts";
   import { Rows } from "./rows.svelte.ts";
   import { settings } from "./settings.svelte.ts";
   import Sheet from "./Sheet.svelte";
@@ -254,12 +255,12 @@
 <div role="tree" class="tree" aria-label="Files" use:sight.watch={rows.length} style:padding-bottom="{sight.below(rows.length, shown)}px" onfocusin={(e) => (held = (e.target as HTMLElement).dataset.file ?? held)} oncontextmenu={(e) => { e.preventDefault(); choices("", e.clientX, e.clientY); }}>
   {#each shown as { i, above } (rows[i].path)}{@const r = rows[i]}
     {#if naming === r.path}
-      <input style:margin-top="{above}px" style:margin-left="{8 + r.depth * 12}px" style:width="calc(100% - {16 + r.depth * 12}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => focus(r.path)); } e.stopPropagation(); }} onblur={() => (naming = "")} />
+      <input style:margin-top="{above}px" style:margin-left="{12 + r.depth * 14}px" style:width="calc(100% - {24 + r.depth * 14}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => focus(r.path)); } e.stopPropagation(); }} onblur={() => (naming = "")} />
     {:else}
-    <div class="row" class:on={r.path === front} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === front} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} aria-posinset={r.at} aria-setsize={r.of} data-file={r.path} tabindex={r.path === front || (!i && !rows.some((x) => x.path === front)) ? 0 : -1}
-      style:margin-top="{above}px" style:padding-left="{8 + r.depth * 12}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
+    <div class="row knot" class:on={r.path === front} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-selected={r.path === front} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} aria-posinset={r.at} aria-setsize={r.of} data-file={r.path} tabindex={r.path === front || (!i && !rows.some((x) => x.path === front)) ? 0 : -1}
+      style:margin-top="{above}px" style:padding-left="{12 + r.depth * 14}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
       {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-{fileIcon(r.path)} leaf"></i>{/if}
-      <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}
+      <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}{#if mood(r.path, r.item)}<span class="letter" aria-hidden="true">{r.item.dir ? "•" : letter[mood(r.path, r.item) as keyof typeof letter]}</span>{/if}
     </div>
     {/if}
   {/each}
@@ -284,45 +285,47 @@
 
 <style>
   .tree { display: flow-root; }
-  .top { display: flex; align-items: center; height: 35px; padding: 0 8px 0 20px; }
-  h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 700; white-space: nowrap; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
-  input { width: calc(100% - 16px); height: 24px; margin: 0 8px 4px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .top { display: flex; align-items: center; height: 40px; padding: 0 8px 0 12px; }
+  .top .icon { color: var(--ink); }
+  h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--ink-hi); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
+  input { width: calc(100% - 24px); height: 28px; margin: 0 12px 6px; padding: 0 10px; border: 1px solid var(--ink-hi); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: 12px var(--mono); user-select: text; }
   .behind { position: fixed; inset: 0; z-index: 60; }
-  .menu { position: fixed; z-index: 61; width: 172px; padding: 4px; background: #1f1f1f; border: 1px solid #454545; border-radius: 5px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
-  .menu button { display: flex; align-items: center; width: 100%; height: 24px; padding: 0 10px; border-radius: 3px; text-align: left; }
-  .menu button:is(:hover, :focus) { background: #04395e; color: var(--ink-hi); outline: 0; }
+  .menu { position: fixed; z-index: 61; width: 182px; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .menu button { display: flex; align-items: center; width: 100%; height: 26px; padding: 0 10px; text-align: left; }
+  .menu button:is(:hover, :focus) { background: var(--hover-2); color: var(--ink-hi); outline: 0; }
+  .menu:hover button:focus:not(:hover) { background: none; }
   .menu span { flex: 1; }
   .menu small { color: var(--ink-3); }
-  .note { display: flex; gap: 8px; margin: 0 8px 6px; padding: 6px 8px; border-radius: 2px; background: #1d2b3a; color: var(--ink-hi); }
+  .note { display: flex; gap: 8px; margin: 0 12px 6px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }
   .note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .note button { flex: none; color: #4daafc; }
+  .note button { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .note button:hover { text-decoration: underline; }
-  h3 { margin: 12px 0 0; padding: 8px 20px 4px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; }
-  .row.was { height: 26px; padding-left: 20px; cursor: default; }
+  h3 { margin: 12px 0 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 34px; color: var(--ink-hi); }
+  .row.was { height: 26px; padding-left: 12px; cursor: default; }
   .was span { flex: 1; color: var(--ink-3); text-decoration: line-through; }
   .was button, .rest { flex: none; height: 22px; padding: 0 8px; border-radius: 2px; color: var(--ink-hi); }
-  .was button:hover, .rest:hover { background: var(--line-2); }
-  .rest { margin-left: 14px; color: var(--ink-3); }
+  .was button:hover, .rest:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .rest { margin-left: 4px; color: var(--ink-3); }
   p.ask { margin: 0 0 16px; padding: 0; }
   div.ask { display: flex; align-items: center; gap: 8px; }
   .ask label { display: flex; flex: 1; align-items: center; gap: 6px; }
   .ask input { width: auto; height: auto; margin: 0; accent-color: var(--blue); }
-  .ask button { height: 24px; padding: 0 11px; border-radius: 2px; }
-  .second { border: 1px solid var(--line-2); background: var(--field); }
-  .second:hover { background: var(--line-2); }
-  .go { background: var(--blue); color: #fff; }
-  p { margin: 0; padding: 2px 20px; color: var(--ink-3); }
-  .row { display: flex; align-items: center; gap: 6px; height: 22px; padding-right: 8px; cursor: pointer; }
+  .ask button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .second:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .ask .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
+  p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; gap: 8px; height: 26px; padding-right: 12px; cursor: pointer; font: 12px/19px var(--mono); }
+  .row.on span { font-weight: 700; }
   .row:hover { background: var(--hover); }
-  .row.on { background: #37373d; color: var(--ink-hi); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .changed, .renamed { color: #e2c08d; }
-  .new, .added { color: #73c991; }
-  .conflict { color: #e4676b; }
+  .letter { flex: none; margin-left: auto; color: var(--ink-3); }
+  .new, .added { color: var(--lichen); }
+  .conflict { color: var(--madder); }
   .row i { flex: none; font-size: 16px; color: var(--ink-3); }
-  .row .leaf { font-size: 14px; margin: 0 1px; color: #519aba; }
+  .row .leaf { color: var(--ink); }
   .row .dot { margin-left: auto; font-size: 8px; color: var(--ink); }
   .dim { opacity: 0.55; }
 </style>

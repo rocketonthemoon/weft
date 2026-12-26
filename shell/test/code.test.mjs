@@ -83,7 +83,7 @@ test("a file has the whole height beside the canvas, and the page goes on below 
   await (await page()).evaluate(() => { window.mine = 1; });
   if (!await win.locator(".term").count()) await win.getByRole("button", { name: "Terminal", exact: true }).click();
   const [code, main, terminal] = await Promise.all([win.getByRole("region", { name: "Code" }), win.locator("main"), win.locator(".term").first()].map((l) => l.boundingBox()));
-  assert.ok(code.y <= main.y + 36 && code.x === main.x && code.width === main.width, "right below the tabs");
+  assert.ok(code.y <= main.y + 40 && code.x === main.x && code.width === main.width, "right below the tabs");
   assert.ok(terminal.y >= code.y + code.height, "the terminal alone is at the bottom");
   await shoot("tabs");
   await tab("Canvas").click();
@@ -121,9 +121,9 @@ test("no text is lost when a file changes elsewhere while you type", async () =>
   await win.getByRole("button", { name: "History", exact: true }).click();
   await win.getByRole("option", { name: /Closed, not saved|not saved/ }).first().waitFor(); // what was typed
   // The versions show for this file only.
-  await win.locator(".tab", { hasText: "index.html" }).locator(".name").click();
+  await win.locator(".files .tab", { hasText: "index.html" }).locator(".name").click();
   await shows("Split to Brac");
-  await win.locator(".tab", { hasText: "notes.txt" }).locator(".name").click();
+  await win.locator(".files .tab", { hasText: "notes.txt" }).locator(".name").click();
   await win.getByRole("button", { name: "History", exact: true }).click();
   // What was typed can be brought back.
   await win.locator(".view-lines").click();

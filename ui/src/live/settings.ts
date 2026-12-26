@@ -6,10 +6,10 @@ type Kind = { kind: "switch"; is: boolean } | { kind: "number"; is: number; min:
 export type Setting = Kind & { id: string; section: (typeof sections)[number][0]; name: string; about: string };
 
 const all = [
-  { id: "look.accentColor", section: "look", name: "Accent colour", about: "For buttons, what is chosen, and where the keys are.", kind: "colour", is: "#0078d4", least: 3, of: [["#0078d4", "Blue"], ["#7c5cd6", "Violet"], ["#b8428c", "Pink"], ["#c2470c", "Orange"], ["#1f7a45", "Green"], ["#5f6b7a", "Grey"]] },
-  { id: "canvas.background", section: "canvas", name: "Background", about: "What is around your pages and designs.", kind: "colour", is: "#1f1f1f", least: 10, of: [["#1f1f1f", "Dark"], ["#0d0d0d", "Black"], ["#2b2b2b", "Grey"], ["#1a2230", "Night blue"]] },
+  { id: "look.accentColor", section: "look", name: "Accent colour", about: "For buttons, what is chosen, and where the keys are.", kind: "colour", is: "#f1f0ed", least: 0, of: [["#f1f0ed", "Linen"], ["#0078d4", "Blue"], ["#7c5cd6", "Violet"], ["#b8428c", "Pink"], ["#c2470c", "Orange"], ["#1f7a45", "Green"], ["#5f6b7a", "Grey"]] },
+  { id: "canvas.background", section: "canvas", name: "Background", about: "What is around your pages and designs.", kind: "colour", is: "#383838", least: 10, of: [["#383838", "Grey"], ["#1f1f1f", "Dark"], ["#0d0d0d", "Black"], ["#1a2230", "Night blue"]] },
   { id: "canvas.wheel", section: "canvas", name: "The mouse wheel", about: "With Ctrl or ⌘ it always zooms.", kind: "choice", is: "move", of: [["move", "Moves the canvas"], ["zoom", "Zooms"]] },
-  { id: "editor.fontSize", section: "editor", name: "Text size", about: "", kind: "number", is: 12, min: 8, max: 32, unit: "px" },
+  { id: "editor.fontSize", section: "editor", name: "Text size", about: "", kind: "number", is: 13, min: 8, max: 32, unit: "px" },
   { id: "editor.fontFamily", section: "editor", name: "Font", about: "One that is installed on this computer. Empty is weft's own choice.", kind: "words", is: "", hint: "JetBrains Mono" },
   { id: "editor.wordWrap", section: "editor", name: "Wrap long lines", about: "Otherwise they go on to the right.", kind: "switch", is: false },
   { id: "editor.lineNumbers", section: "editor", name: "Line numbers", about: "", kind: "switch", is: true },
@@ -40,6 +40,9 @@ function light(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/** The colour of words on another colour: the one that can be read better. */
+export const onColour = (hex: string) => (light(hex) > 0.21 ? "#131313" : "#ffffff");
+
 /** Why a value can't be, or "". */
 export function wrong(s: Setting, v: unknown): string {
   switch (s.kind) {
@@ -48,7 +51,7 @@ export function wrong(s: Setting, v: unknown): string {
     case "words": return typeof v === "string" && v.length <= 200 && !/[;{}<>\\\n]/.test(v) ? "" : "is the name of a font";
     case "choice": return s.of.some(([id]) => id === v) ? "" : `is ${s.of.map(([id]) => `"${id}"`).join(" or ")}`;
     case "colour":
-      if (typeof v !== "string" || !/^#[0-9a-f]{6}$/i.test(v)) return 'is a colour such as "#0078d4"';
+      if (typeof v !== "string" || !/^#[0-9a-f]{6}$/i.test(v)) return 'is a colour such as "#f1f0ed"';
       return 1.05 / (light(v) + 0.05) >= s.least ? "" : "is too light: the text on it could not be read";
   }
 }

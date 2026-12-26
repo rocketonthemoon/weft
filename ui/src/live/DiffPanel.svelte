@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { fileIcon } from "./icons.ts";
   // What is different: in the files now, or in one commit.
   import { untrack } from "svelte";
   import DiffLines from "./DiffLines.svelte";
@@ -41,21 +40,19 @@
 </script>
 
 <section aria-label="Changes">
-  <div class="tabs">
-    <div class="files">
-      {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}><i aria-hidden="true" class="codicon codicon-{fileIcon(x.f.path)}"></i>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
-    </div>
+  <div class="files">
+      {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
   </div>
   {#if shown.commit}<div class="bar"><b>{shown.commit.title}</b><span>{shown.commit.who}, {ago(shown.commit.when)}</span></div>{/if}
   {#if here}
-    <div class="bar"><span class="path">{#if here.f.from}{here.f.from} → {/if}{here.f.path.split("/").join(" › ")}</span>{#if diff}<span class="plus">+{diff.plus}</span><span class="minus">-{diff.minus}</span>{/if}
+    <div class="bar"><span class="path">{#if here.f.from}{here.f.from} → {/if}{#if here.f.path.includes("/")}<span class="d">{here.f.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}{base(here.f.path)}</span>{#if diff}<span class="plus">+{diff.plus}</span><span class="minus">−{diff.minus}</span>{/if}
       {#if here.f.kind !== "deleted"}<button onclick={() => onopen(here.f.path, diff?.hunks[0] ? line(diff.hunks[0]) : 0)}>Open the file</button>{/if}</div>
     <div class="body">
       {#if diff?.binary}<p>This is not text, so weft can't show what changed in it.</p>
       {:else if diff && !diff.hunks.length}<p>{here.f.kind === "renamed" ? "Only the name changed." : "The text is the same."}</p>{/if}
       {#each diff?.hunks ?? [] as h, i (i)}
         {#if i}<div class="gap"></div>{/if}
-        <DiffLines hunk={h} numbers wrap={isDesign(here.f.path)} />
+        <DiffLines hunk={h} numbers path={here.f.path} wrap={isDesign(here.f.path)} />
       {/each}
       {#if diff?.cut}<p>The rest is too long to show here.</p>{/if}
     </div>
@@ -64,22 +61,23 @@
 
 <style>
   section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-  .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
-  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; }
-  .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
-  .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
-  .tab i { font-size: 14px; color: #519aba; }
-  small { font-size: 12px; color: #e2c08d; }
-  small.added, small.new, .plus { color: #73c991; }
-  small.deleted, .minus { color: #ff7b72; }
+  .files { display: flex; flex: none; height: 38px; padding: 10px 16px 0; overflow-x: auto; scrollbar-width: none; }
+  .tab { display: flex; align-items: center; gap: 10px; flex: none; height: 28px; padding: 0 12px; font: 12px/19px var(--mono); }
+  .tab.on { background: var(--over); color: var(--ink-hi); }
+  small { font: inherit; color: var(--ink-3); }
+  .d { color: var(--ink-3); }
+  .plus, .minus { font: 12px/19px var(--mono); }
+  small.added, small.new, .plus { color: var(--lichen); }
+  small.deleted, .minus { color: var(--madder); }
   em { font-size: 12px; font-style: normal; color: var(--ink-3); }
-  .icon:hover, .bar button:hover { background: rgb(90 93 94 / 31%); }
-  .bar { display: flex; align-items: center; gap: 8px; flex: none; min-height: 28px; padding: 0 8px 0 16px; color: var(--ink-3); }
+  .bar button:hover { background: var(--hover-2); }
+  .bar { display: flex; align-items: center; gap: 10px; flex: none; min-height: 40px; padding: 0 16px 0 30px; color: var(--ink-3); }
   .bar b { font-weight: 600; color: var(--ink-hi); }
   .bar b, .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .path { flex: 1; min-width: 0; }
-  .bar button { min-height: 22px; padding: 0 8px; border-radius: 2px; color: var(--ink); }
-  .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
-  .gap { height: 8px; margin: 4px 0; background: var(--panel); border-block: 1px solid var(--line); }
+  .bar span:not(.path, .d) { flex: none; white-space: nowrap; }
+  .path { flex: 1; min-width: 0; font: 12px/19px var(--mono); color: var(--ink-hi); }
+  .bar button { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 16px; }
+  .gap { height: 14px; }
   p { margin: 0; padding: 12px 16px; color: var(--ink-3); }
 </style>

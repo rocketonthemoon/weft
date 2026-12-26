@@ -3,12 +3,13 @@
 </script>
 
 <script lang="ts">
+  import { orBack } from "./icons.ts";
   import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
   import AgentSettings from "./AgentSettings.svelte";
   import * as core from "./api.ts";
   import { size } from "./history.ts";
   import { settings } from "./settings.svelte.ts";
-  import { sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
+  import { onColour, sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
   import { ruleWords } from "./steps.ts";
 
   let { part = $bindable(), file = $bindable(), agents, project, id, version, newer, onstart, onrun, onclose, onerror }: {
@@ -93,14 +94,14 @@
     {#if s.kind === "switch"}
       <div class="line"><input id={s.id} type="checkbox" aria-label={s.name} checked={now(s) as boolean} onchange={(e) => set(s, e.currentTarget.checked, e.currentTarget)} />{#if s.about}<label class="about" for={s.id}>{s.about}</label>{:else}<label class="about" for={s.id}>{now(s) ? "On" : "Off"}</label>{/if}</div>
     {:else if s.kind === "number"}
-      <div class="line"><input id={s.id} class="number" type="number" min={s.min} max={s.max} value={now(s)} onchange={(e) => { set(s, e.currentTarget.valueAsNumber, e.currentTarget); }} /><span class="about">{s.unit}</span></div>
+      <div class="line"><input id={s.id} class="number" type="number" min={s.min} max={s.max} value={now(s)} onchange={(e) => { set(s, e.currentTarget.valueAsNumber, e.currentTarget); }} onkeydown={orBack(String(now(s)))} /><span class="about">{s.unit}</span></div>
     {:else if s.kind === "words"}
-      <input id={s.id} class="words" aria-describedby="{s.id}-about" spellcheck="false" autocomplete="off" placeholder={s.hint} value={now(s)} onchange={(e) => set(s, e.currentTarget.value.trim(), e.currentTarget)} />
+      <input id={s.id} class="words" aria-describedby="{s.id}-about" spellcheck="false" autocomplete="off" placeholder={s.hint} value={now(s)} onchange={(e) => set(s, e.currentTarget.value.trim(), e.currentTarget)} onkeydown={orBack(String(now(s)))} />
     {:else if s.kind === "choice"}
       <select id={s.id} aria-describedby="{s.id}-about" value={now(s)} onchange={(e) => set(s, e.currentTarget.value, e.currentTarget)}>{#each s.of as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
     {:else}
       <div class="line colours">
-        {#each s.of as [v, name] (v)}<button class="swatch" class:on={now(s) === v} style:background={v} aria-label="{s.name}: {name}" aria-pressed={now(s) === v} title={name} onclick={() => set(s, v)}>{#if now(s) === v}<i aria-hidden="true" class="codicon codicon-check"></i>{/if}</button>{/each}
+        {#each s.of as [v, name] (v)}<button class="swatch" class:on={now(s) === v} style:background={v} style:color={onColour(v)} aria-label="{s.name}: {name}" aria-pressed={now(s) === v} title={name} onclick={() => set(s, v)}>{#if now(s) === v}<i aria-hidden="true" class="codicon codicon-check"></i>{/if}</button>{/each}
         <label class="any" class:on={!s.of.some(([v]) => v === now(s))}><input id={s.id} type="color" value={now(s)} onchange={(e) => { set(s, e.currentTarget.value, e.currentTarget); }} />Your own</label>
       </div>
     {/if}
@@ -173,17 +174,17 @@
   .settings { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--bg); container-type: inline-size; }
   .head { display: flex; gap: 8px; flex: none; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   .head input { flex: 1; min-width: 80px; }
-  input:not([type="checkbox"], [type="color"]), select { height: 28px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  input:not([type="checkbox"], [type="color"]), select { height: 28px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
   input:disabled { opacity: 0.5; }
-  .plain { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .plain:hover:enabled { background: var(--line-2); }
+  .plain { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; }
+  .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .plain:disabled { opacity: 0.5; cursor: default; }
   .plain i { font-size: 14px; }
-  .trouble { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 16px; background: #3a2d14; color: var(--ink-hi); }
+  .trouble { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 16px; background: var(--warn); color: var(--ink-hi); }
   .trouble span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
   .where { flex: none; margin: 0; padding: 8px 16px; font: 12px/18px var(--mono); overflow-wrap: anywhere; user-select: text; }
-  .where span { display: block; font-family: system-ui, sans-serif; user-select: none; }
-  .where .bad { color: #e2c08d; }
+  .where span { display: block; font-family: Inter, system-ui, sans-serif; user-select: none; }
+  .where .bad { color: var(--weld); }
   .file { flex: 1; min-height: 0; }
   .two { display: flex; flex: 1; min-height: 0; }
   nav { flex: none; width: 200px; padding: 8px 0; overflow: auto; border-right: 1px solid var(--line); }
@@ -191,10 +192,10 @@
   nav button:hover { background: var(--hover); }
   nav button.on { background: var(--sel); color: var(--ink-hi); }
   nav i { font-size: 14px; }
-  nav b { min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+  nav b { min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
   .scroll { flex: 1; min-width: 0; overflow: auto; }
   .page { max-width: 760px; padding: 20px 32px 48px; }
-  h1 { margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--ink-hi); overflow-wrap: anywhere; }
+  h1 { margin: 0 0 8px; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); overflow-wrap: anywhere; }
   h1.next { margin-top: 24px; }
   h2 { margin: 24px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 0 0 8px; color: var(--ink-3); }
@@ -208,14 +209,14 @@
   input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
   .number { width: 88px; }
   .words, select { width: 100%; max-width: 320px; }
-  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(255 255 255 / 25%); border-radius: 4px; color: #fff; }
+  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(255 255 255 / 25%); border-radius: 2px; color: var(--ink-hi); }
   .swatch.on, .any.on { outline: 1px solid var(--ink-hi); outline-offset: 1px; }
-  .any { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 1px solid var(--line-2); border-radius: 4px; cursor: pointer; }
+  .any { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 1px solid var(--edge); border-radius: 2px; cursor: pointer; }
   .any input { width: 24px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   .icon i { font-size: 14px; }
-  .no { margin: 6px 0 0; color: #f48771; }
+  .no { margin: 6px 0 0; color: var(--madder); }
   .warn { color: var(--ink-hi); }
   .check { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; color: var(--ink-hi); }
   .check input { margin-top: 1px; }
@@ -223,7 +224,7 @@
   .rule { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
   code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); }
   form { display: flex; gap: 8px; }
-  .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: #4daafc; }
+  .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .go:hover { text-decoration: underline; }
   @container (max-width: 620px) {
     nav { width: 176px; }

@@ -6,12 +6,14 @@
   import Composer from "./Composer.svelte";
   import { lastOf, part, rows, together } from "./steps.ts";
   import Says from "./Says.svelte";
+  import State from "./State.svelte";
+  import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onplan, onreview, onsettings, onpowers, onerror, onnote }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote }: {
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
-    onreview: () => void; onsettings: () => void; onpowers: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
+    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
 
   const openFile = getContext<(path: string, line?: number) => void>("file");
@@ -20,6 +22,7 @@
   let edits = $state(false);
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
+  let high = $state(0);
   let scroller: HTMLElement | undefined = $state();
   let atEnd = $state(true);
   let top = 0; // where the thread was when that was found
@@ -63,6 +66,8 @@
   }
 
   const t = $derived(agents.thread);
+  // The last step says by itself that the agent is at work.
+  const moves = $derived(["pending", "in_progress"].includes(agents.entries.at(-1)?.tool?.status ?? "") && !agents.entries.at(-1)?.tool?.choices);
   // The agent of a thread can give work to others: each thread leads to the other.
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
@@ -167,7 +172,7 @@
 
 {#snippet entry(e: Entry)}
         {#if e.type === "user"}
-          <div class="request">
+          <div class="request" class:changing={again?.id === e.id}>
             {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
             {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
             {#if again?.id === e.id}
@@ -188,12 +193,12 @@
           <Says text={e.text ?? ""} {onplan} />
           {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
         {:else if e.type === "thought"}
-          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}><i aria-hidden="true" class="codicon codicon-lightbulb"></i>Thought<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
+          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
             {#if openThought[e.id]}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
-          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><i aria-hidden="true" class="codicon codicon-{p.status === 'completed' ? 'pass' : p.status === 'in_progress' ? 'arrow-circle-right' : 'circle-large'}"></i>{p.text}</li>{/each}</ul>
+          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span>{p.text}</li>{/each}</ul>
         {:else if e.tool}
-          <ToolCard tool={e.tool} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -237,7 +242,7 @@
     </div>
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
-    <div class="thread" bind:this={scroller} onscroll={see} aria-live={older ? "off" : "polite"}>
+    <div class="thread" class:woven={agents.busy} class:waits={!agents.busy && !!t?.files.length} bind:this={scroller} bind:clientHeight={high} onscroll={see} aria-live={older ? "off" : "polite"}>
       {#each shown as e (e.id)}
         {#if "fold" in e}
           <div class="fold"><button class="thought" aria-expanded={!!openThought[-e.id]} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !openThought[-e.id]; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{together(e.fold)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[-e.id] ? 'down' : 'right'}"></i></button>
@@ -251,7 +256,7 @@
         </div>
       {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
       {:else if t?.stopping}<p class="note busy">Stopping</p>
-      {:else if t?.status === "working"}<p class="note busy">Working</p>
+      {:else if t?.status === "working"}<p class="note busy" class:sr={moves}>Working<State is="working" /></p>
       {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span>
           <div class="chips">{#if last}<button class="choose" onclick={() => { again = { id: last.id, text: last.text ?? "" }; sendAgain(last); }}>Send again</button>{/if}<button class="choose" onclick={onsettings}>Agent settings</button></div></div>
       {:else if t?.status === "signin"}
@@ -266,6 +271,7 @@
           <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
       {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask about it." : pages.length ? "Say what you want changed. To show it, mark an area of a page." : "Say what you want changed or made."}</p>{/if}
     </div>
+    <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={agents.open} /></div>
 
     {#if call}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>
     {:else if !atEnd}<button class="jump" onclick={() => scroller?.scrollTo(0, scroller.scrollHeight)}><i aria-hidden="true" class="codicon codicon-arrow-down"></i><span>Go to the end</span></button>{/if}
@@ -280,12 +286,12 @@
     {/each}
     {#if t?.files.length}
       <div class="edits">
-        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span class="which">{t.files.length === 1 ? short(t.files[0].path) : `${t.files.length} files`}</span><span class="space"></span>{#if plus}<span class="plus">+{plus}</span>{/if}{#if minus}<span class="minus">-{minus}</span>{/if}</button>
-        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">-{f.minus}</span>{/if}</li>{/each}</ul>{/if}
+        <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span class="which">{t.files.length === 1 ? short(t.files[0].path) : `${t.files.length} files`}</span><span class="space"></span>{#if plus}<span class="plus">+{plus}</span>{/if}{#if minus}<span class="minus">−{minus}</span>{/if}</button>
+        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</li>{/each}</ul>{/if}
         <div class="tools">
-          <button aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
+          <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
           <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Take back everything it changed"} onclick={() => rejectAll().catch(onerror)}>Reject all</button>
-          <button class="go" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} onclick={() => act("keep", { path: "" })}>Keep all</button>
+          <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} onclick={() => act("keep", { path: "" })}>Keep all</button>
         </div>
       </div>
     {/if}
@@ -296,17 +302,18 @@
 
 <style>
   .agent { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
-  .top { position: relative; display: flex; align-items: center; gap: 2px; height: 30px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
-  .title { flex: 1 0 64px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .who { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
-  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 5px; }
+  .top { position: relative; display: flex; align-items: center; gap: 4px; height: 40px; flex: none; padding: 0 10px 0 12px; }
+  .title { flex: 1 0 64px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-hi); }
+  .who { min-width: 0; max-width: 40%; margin: 0 4px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .top > .icon { color: var(--ink-3); }
+  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:disabled { opacity: 0.4; cursor: default; }
-  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
-  .icon.lit { color: #4daafc; }
-  .path:hover:enabled { color: #4daafc; }
-  .menu { position: absolute; right: 8px; top: 28px; z-index: 6; width: 272px; max-height: 60vh; overflow: auto; padding: 4px; background: #202020; border: 1px solid #454545; border-radius: 5px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
+  .icon:hover:enabled { background: var(--hover-2); }
+  .icon.lit { color: var(--ink-hi); }
+  .path:hover:enabled { color: var(--ink-hi); }
+  .menu { position: absolute; right: 8px; top: 36px; z-index: 8; width: 280px; max-height: 60vh; overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
-  .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; border-radius: 3px; }
+  .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; }
   button.item { padding: 0 8px; justify-content: space-between; }
   .two .pick { height: 40px; }
   .two .pick span { line-height: 18px; }
@@ -314,90 +321,100 @@
   .two .icon { margin-right: 4px; opacity: 0; }
   .two:hover .icon, .two .icon:focus-visible { opacity: 1; }
   .two:hover .icon:disabled { opacity: 0.4; }
-  .sure { flex-wrap: wrap; padding: 6px 8px; background: var(--field); }
+  .sure { flex-wrap: wrap; padding: 6px 8px; background: var(--over); }
   .sure > span { flex: 1 0 100%; }
   .sure small { white-space: normal; }
-  .item:hover { background: var(--hover); }
-  .item.on { background: var(--sel); color: #fff; }
-  .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 24px; padding: 0 0 0 8px; text-align: left; }
+  .item:hover { background: var(--hover-2); }
+  .item.on { background: var(--panel); color: var(--ink-hi); }
+  .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 26px; padding: 0 0 0 8px; text-align: left; }
   .pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { font-size: 12px; color: var(--ink-3); }
   .item.on small { color: inherit; }
-  small.calls { color: #e2c08d; }
-  .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; border-bottom: 1px solid var(--line); color: var(--ink-3); text-align: left; }
+  small.calls { color: var(--weld); }
+  .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; color: var(--ink-3); text-align: left; }
   .from:hover { color: var(--ink); }
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sender { display: flex; align-items: center; gap: 5px; }
   .sender i { font-size: 14px; }
-  .helper { display: flex; align-items: center; gap: 4px; flex: none; margin: 0 12px 6px; padding: 0 4px 0 8px; border: 1px solid var(--line-2); border-radius: 4px; }
+  .helper { display: flex; align-items: center; gap: 4px; flex: none; margin: 6px 8px 0; padding: 0 4px 0 10px; background: var(--raised); }
   .helper > i { color: var(--ink-3); }
-  .thread { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
-  .thread > :global(*) { flex: none; }
+  .thread { display: flex; flex: 1; flex-direction: column; gap: 7px; min-height: 0; margin-left: -13px; padding: 6px 16px 12px 44px; overflow: hidden auto; scrollbar-width: none; }
+  /* What it did ends in what waits for a review. */
+  .thread.waits { padding-bottom: 0; }
+  .thread.waits::after { flex: 1 0 12px; width: 2px; margin: -8px 0 0 -18px; background: var(--orchil); content: ""; }
+  .waits ~ .edits { margin-top: 0; }
+  .bar-of { position: relative; flex: none; height: 0; z-index: 2; }
+  .bar-of > :global(*) { position: absolute; right: 0; top: calc(-1 * var(--high)); }
+  /* The answer hangs on the agent's own thread. */
+  .thread > :global(:not(.request, .trouble, .sr, .cards.asks))::before { position: absolute; left: -18px; top: -8px; bottom: 0; width: 2px; background: var(--orchil); content: ""; }
+  .thread > .note:only-child::before { display: none; }
+  .thread > :global(.request + *)::before { top: -7px; }
+  .thread > :global(.says) { padding: 4px 0; }
+  .thread.woven > :global(:last-child)::before, .thread.woven > :global(:has(+ .sr))::before { bottom: 17px; }
+  .thread > :global(*) { position: relative; flex: none; }
   .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }
-  .request { position: relative; display: flex; flex-direction: column; gap: 6px; align-self: flex-end; max-width: 88%; padding: 8px 10px; background: #262626; border-radius: 10px 10px 2px; }
-  .request:has(textarea) { align-self: stretch; max-width: none; }
-  .request:not(:first-child) { margin-top: 8px; }
+  .request { position: relative; display: flex; flex-direction: column; gap: 7px; margin: 0 -8px 4px -23px; padding: 10px 12px; background: var(--over); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); }
+  .request:not(:first-child) { margin-top: 14px; }
   .dotted { position: relative; }
-  .dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; border-radius: 50%; background: #e2c08d; }
-  .dot.works { background: #4daafc; }
-  .jump { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 26px; margin: 0 12px 6px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--field); }
+  .dot { position: absolute; top: 4px; right: 1px; width: 2px; height: 10px; background: var(--weld); }
+  .dot.works { background: var(--orchil); }
+  .jump { display: flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 28px; margin: 6px 8px 0; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .jump span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .jump:hover { background: var(--line-2); }
-  .jump.asks { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .jump:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .jump.asks { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .jump.asks:hover { background: var(--blue-hover); }
   .words.more { display: block; color: var(--ink-3); }
   .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-  .over { position: absolute; right: 4px; top: -12px; display: flex; background: #202020; border: 1px solid var(--line-2); border-radius: 5px; opacity: 0; }
+  .over { position: absolute; right: 4px; top: 4px; display: flex; background: var(--over); opacity: 0; }
   .request:hover .over, .request:focus-within .over { opacity: 1; }
-  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 2px; resize: none; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 20px; padding: 0 6px; background: #363636; border-radius: 4px; }
-  .chip i { font-size: 14px; color: var(--ink-3); }
-  .thought { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px; background: var(--well); border-radius: 2px; font: 12px/22px var(--mono); }
+  .chip i { font-size: 14px; }
+  .thought { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-3); }
   .thought i { font-size: 14px; }
   .thought:hover { color: var(--ink); }
   .fold .thinking { display: flex; flex-direction: column; gap: 6px; }
-  .thinking { margin: 6px 0 0 6px; padding-left: 14px; border-left: 1px solid var(--line-2); color: var(--ink-3); }
-  .steps { margin: 0; padding: 8px; list-style: none; border: 1px solid var(--line-2); border-radius: 4px; }
-  .steps li { display: flex; gap: 8px; padding: 2px 0; }
-  .steps i { flex: none; font-size: 14px; margin-top: 2px; color: var(--ink-3); }
-  .steps .completed { color: var(--ink-3); }
-  .steps .completed i { color: #73c991; }
-  .steps .in_progress i { color: #4daafc; }
+  .thinking { margin: 6px 0 0; color: var(--ink-3); }
+  .steps { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 8px 0 18px; list-style: none; }
+  .steps li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-3); }
+  .how { flex: none; width: 25px; padding-top: 3.5px; }
+  .steps .in_progress { color: var(--ink-hi); }
   .note { margin: 0; color: var(--ink-3); user-select: text; overflow-wrap: anywhere; }
-  .busy::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: #4daafc; vertical-align: middle; animation: beat 1.2s ease-in-out infinite; }
-  @keyframes beat { 50% { opacity: 0.25; } }
-  @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
-  .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 4px; user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .busy { display: flex; align-items: center; gap: 7px; }
+  .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px -8px 6px -23px; padding: 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
   .trouble strong { color: var(--ink-hi); font-weight: 600; }
-  .choose { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .choose:hover { background: var(--line-2); }
-  .link { color: #4daafc; }
+  .choose { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
-  .go { min-height: 24px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: #fff; }
+  .go { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover { background: var(--blue-hover); }
-  .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 12px 6px; padding: 2px 4px 2px 8px; border: 1px dashed var(--line-2); border-radius: 4px; color: var(--ink-3); }
+  .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
   .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .edits { flex: none; margin: 0 12px 8px; border: 1px solid var(--line-2); border-radius: 6px; }
-  .sum { display: flex; align-items: center; gap: 5px; width: 100%; height: 26px; padding: 0 8px; color: var(--ink-3); }
-  .sum strong { color: var(--ink); font-weight: 600; }
+  .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
+  .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }
+  .sum strong { color: var(--ink-hi); font-weight: 600; }
   .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space { flex: 1; }
-  .plus { color: #73c991; }
-  .minus { color: #ff7b72; }
-  .edits ul { margin: 0; padding: 0 8px 4px; list-style: none; max-height: 132px; overflow: auto; }
+  .plus, .minus { font: 12px/19px var(--mono); }
+  .plus { color: var(--lichen); }
+  .minus { color: var(--madder); }
+  .edits ul { margin: 0; padding: 0 6px 0 24px; list-style: none; max-height: 132px; overflow: auto; }
   .edits li { display: flex; align-items: center; gap: 6px; height: 24px; }
-  .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools { display: flex; align-items: center; gap: 4px; }
-  .edits .tools { padding: 2px 4px 4px; }
   .request .tools { justify-content: flex-end; }
-  .tools button { min-height: 24px; padding: 0 6px; border-radius: 2px; }
+  .tools .see[aria-pressed="true"] { padding: 0 14px; background: var(--over); }
+  .tools button { height: 28px; padding: 0 8px; border-radius: 2px; }
+  .tools .keep, .tools .go { padding: 0 13px; border: 1px solid var(--edge); }
+  .tools .go { border-color: var(--blue); }
   .tools button:hover:enabled:not(.go) { background: var(--hover); }
-  .tools button:disabled { opacity: 0.5; cursor: default; }
-  .none { padding: 24px 20px; }
-  h3 { margin: 0; font-size: 15px; font-weight: 400; color: var(--ink-hi); }
+  .tools button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
+  .none { padding: 24px 12px; }
+  h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-hi); }
   .none p { margin: 8px 0 16px; color: var(--ink-3); }
 </style>

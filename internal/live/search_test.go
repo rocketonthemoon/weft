@@ -20,7 +20,18 @@ type searched struct {
 	More  bool
 }
 
-func TestSearchAndReplace(t *testing.T) {
+func TestSearchAndReplace(t *testing.T) { searchAndReplace(t) }
+
+// The same when not all new texts are in memory at a time: each file still gets its own.
+func TestReplaceInParts(t *testing.T) {
+	was := keepAtOnce
+	defer func() { keepAtOnce = was }()
+	keepAtOnce = 1
+	searchAndReplace(t)
+}
+
+func searchAndReplace(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := exec.Command("git", "init", "-q", dir).Run(); err != nil {
 		t.Skip(err)

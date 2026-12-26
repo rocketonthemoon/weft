@@ -4,9 +4,10 @@
   import type { Tool } from "./agents.svelte.ts";
   import { isQuiet } from "./steps.ts";
   import { isDesign } from "./draw.svelte.ts";
+  import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { tool, onanswer }: { tool: Tool; onanswer: (choice: string) => void } = $props();
+  let { tool, by, onanswer }: { tool: Tool; by: string; onanswer: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
 
@@ -19,6 +20,7 @@
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
   const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
+  const always = $derived(tool.choices?.find((c) => c.kind === "allow_always" && tool.choices!.length > 1));
   const quiet = $derived(isQuiet(tool));
   // A title that does not fit opens too.
   let name: HTMLElement | undefined = $state();
@@ -36,79 +38,98 @@
     {:else}<span class="file" title={title}>{title}</span>{/if}
     {#if tool.status === "failed"}<span class="verb">did not work</span>{/if}
   </div>
+{:else if tool.choices?.length}
+  <!-- What the agent asks lies over everything around it. -->
+  <div class="cards asks">
+    <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
+    <span class="may">{{ execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
+    {#each tool.diffs ?? [] as d, i (i)}
+      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono">{short(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
+        <!-- The lines of a design are long, so here are only those that change. -->
+        <div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div></div>
+    {:else}
+      <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute"}>{title}</span></div></div>
+    {/each}
+    <div class="ask" role="group" aria-label="The agent asks">
+      {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
+        <button title={c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
+      {/each}
+    </div>
+    {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+  </div>
 {:else}
   <div class="cards">
     {#each tool.diffs ?? [] as d, i (i)}
-      <div class="card" class:plain={!tool.choices}>
+      <div class="card plain">
         <button class="head" aria-expanded={!!open[`d${i}`]} title={d.path} onclick={() => (open[`d${i}`] = !open[`d${i}`])}>
-          {#if tool.choices}<i aria-hidden="true" class="codicon codicon-edit"></i>{:else}<span class="did" class:busy={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span>{/if}<span class="name">{short(d.path)}</span>
+          <span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{short(d.path)}</span>
           {#if says && tool.status !== "completed" && !busy}<span class="says bad">{says}</span>{/if}
-          <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">-{d.minus}</span>{/if}
-          <i aria-hidden="true" class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'}"></i>
+          <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}{#if busy}<State is="working" />{/if}
+          <i aria-hidden="true" class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'} twist"></i>
         </button>
-        <!-- The lines of a design are long, so here are only those that change. -->
-        {#if open[`d${i}`] || tool.choices}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div>{/if}
+        {#if open[`d${i}`]}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div>{/if}
       </div>
     {:else}
-      <div class="card" class:plain={!tool.choices}>
+      <div class="card plain">
         <button class="head" aria-expanded={!!open.out} disabled={!opens} title={title} onclick={() => (open.out = !open.out)}>
-          <i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={!!tool.choices || open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>
-          {#if says}<span class="says" class:bad={!["in_progress", "completed"].includes(tool.status)}>{says}</span>{/if}
-          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'}"></i>{/if}
+          {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
+          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>{/if}
+          {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={tool.status !== "completed"}>{says}</span>{/if}
+          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'} twist"></i>{/if}
         </button>
         {#if open.out && tool.output}<pre class="more">{tool.output}</pre>{/if}
       </div>
     {/each}
-    {#if tool.choices?.length}
-      <div class="ask" role="group" aria-label="The agent asks">
-        {#each tool.choices as c (c.id)}
-          <button class:first={c.kind === "allow_once"} title={c.kind === "allow_always" && tool.always ? `Never asks again in this project for: ${tool.always}` : c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}</button>
-        {/each}
-      </div>
-      {#if tool.always}<p>“Always allow” covers only {#if tool.always === title}this exact command{:else}<code>{tool.always}</code>{/if}, in this project</p>{/if}
-    {/if}
   </div>
 {/if}
 
 <style>
-  .line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; min-width: 0; }
-  .line i { color: var(--ink-3); font-size: 14px; margin-right: 2px; }
-  .verb { color: var(--ink); }
+  .line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7px; min-width: 0; }
+  .line i { color: var(--ink-3); font-size: 14px; }
+  .verb { color: var(--ink-3); }
   .file { min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  button.file:hover { color: #4daafc; }
-  .bad .file { color: var(--ink-3); }
-  .cards { display: flex; flex-direction: column; gap: 8px; }
-  .card { border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
-  /* What is done or under way is a line, as it needs nothing from the person. Only a question has a frame. */
-  .plain { border: 0; border-radius: 0; }
-  .plain .head { min-height: 22px; padding: 2px 4px; margin: 0 -4px; width: calc(100% + 8px); border-radius: 4px; }
-  .plain .name { flex: 0 1 auto; color: var(--ink-3); }
-  .plain .head:hover .name { color: var(--ink); }
-  .plain .more { margin-top: 4px; border: 1px solid var(--line-2); border-radius: 4px; }
-  .did { color: var(--ink); }
-  .did.busy { animation: fade 1.6s ease-in-out infinite; }
-  @keyframes fade { 50% { opacity: 0.45; } }
-  @media (prefers-reduced-motion: reduce) { .did.busy { animation: none; } }
-  .head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 3px 7px; text-align: left; }
-  .head:hover:enabled { background: var(--hover); }
+  button.file { color: var(--ink-hi); font: 12px/19px var(--mono); }
+  button.file:hover { text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .cards { display: flex; flex-direction: column; gap: 7px; }
+  .head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 19px; text-align: left; }
   .head:disabled { cursor: default; }
   .head i { flex: none; color: var(--ink-3); font-size: 14px; }
+  .plain .name { flex: 0 1 auto; color: var(--ink-3); }
+  .plain .name.mono { color: var(--ink-hi); }
+  .plain .head:hover:enabled .name { color: var(--ink-hi); }
+  .plain .more { margin-top: 6px; }
+  .twist { opacity: 0; }
+  .head:hover .twist, .head:focus-visible .twist, .head[aria-expanded="true"] .twist { opacity: 1; }
+  .did { flex: none; color: var(--ink-3); }
+  .did.now { color: var(--ink); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head:has(.whole) { align-items: flex-start; }
-  .head:has(.whole) i { line-height: 18px; }
   .name.whole { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-  .mono { font: 12px/18px var(--mono); }
-  .says { color: var(--ink-3); }
-  .says.bad { color: #ff7b72; }
-  .plus { color: #73c991; }
-  .minus { color: #ff7b72; }
-  .more { margin: 0; max-height: 280px; overflow: auto; border-top: 1px solid var(--line-2); background: #1f1f1f; }
+  .mono { font: 12px/19px var(--mono); }
+  .says { flex: none; color: var(--ink-3); }
+  .says.bad { color: var(--madder); }
+  .plus, .minus { flex: none; font: 12px/19px var(--mono); }
+  .plus { color: var(--lichen); }
+  .minus { color: var(--madder); }
+  .more { margin: 0; max-height: 280px; overflow: auto; background: var(--well); }
   pre.more { padding: 6px 8px; font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-  .ask { display: flex; flex-wrap: wrap; gap: 6px; }
-  .ask button { min-height: 26px; padding: 3px 11px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .ask button:hover { background: var(--line-2); }
-  .ask .first { background: var(--blue); border-color: var(--blue); color: #fff; }
-  .ask .first:hover { background: var(--blue-hover); }
-  p { margin: 0; color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
+  .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .who { display: flex; align-items: center; gap: 10px; }
+  h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
+  .may { margin: 9px 0; }
+  .asks .card { margin-bottom: 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); }
+  .asks .head { padding: 4px 12px; gap: 10px; }
+  .asks .head.big { min-height: 38px; padding: 9px 12px; }
+  .asks .head i { font-size: 16px; line-height: 19px; color: var(--ink-hi); }
+  .asks .name { color: var(--ink-hi); }
+  .asks .mono { font-size: 13px; }
+  .asks .more { border-top: 1px solid var(--line-2); }
+  .ask { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 20px; }
+  .ask button { position: relative; flex: 1 1 130px; min-height: 32px; padding: 3px 11px; border: 1px solid var(--ink-hi); border-radius: 2px; color: var(--ink-hi); font-weight: 600; white-space: normal; }
+  .ask button:hover { background: var(--blue); color: var(--on); }
+  kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: var(--ink-2); pointer-events: none; }
+  .ask:not(:has(kbd)) { margin-bottom: 6px; }
+  p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+  .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }
 </style>

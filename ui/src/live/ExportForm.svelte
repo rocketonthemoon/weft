@@ -1,6 +1,6 @@
 <script lang="ts">
   // Export: what, as what, and how large. The shell makes the files.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { shell, type ExportJob } from "./api.ts";
   import Sheet from "./Sheet.svelte";
 
@@ -19,6 +19,7 @@
   let seconds = $state(5);
   let fps = $state(30);
   let busy = $state(false);
+  let form: HTMLFormElement;
   let problem = $state("");
   let saved = $state<{ name: string; count: number } | null>(null);
 
@@ -58,6 +59,8 @@
       problem = err instanceof Error ? err.message : String(err);
     } finally {
       busy = false;
+      await tick();
+      if (!document.activeElement?.closest("dialog")) form.querySelector<HTMLElement>(".end .go")?.focus(); // the button was off meanwhile, and lost the keys
     }
   }
   function close() {
@@ -68,7 +71,7 @@
 </script>
 
 <Sheet label="Export" wide={480} {away} onclose={close}>
-  <form onsubmit={send}>
+  <form bind:this={form} onsubmit={send}>
     <fieldset disabled={busy}>
       <legend>What</legend>
       <div class="pick">
@@ -119,30 +122,30 @@
   .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   input { margin: 0; accent-color: var(--blue); }
   .kinds { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
-  .kinds label { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--field); }
+  .kinds label { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--edge); border-radius: 2px; }
   .kinds i { font-size: 20px; }
   .kinds label:has(:checked), .parts label:has(:checked) { border-color: var(--blue); background: var(--sel); color: var(--ink-hi); }
   label:has(.sr:focus-visible) { outline: 1px solid var(--ink-hi); outline-offset: 1px; }
   .options { display: flex; flex-direction: column; gap: 8px; }
   .line { display: flex; align-items: center; justify-content: space-between; }
   .parts { display: flex; }
-  .parts label { min-width: 48px; padding: 4px 10px; margin-left: -1px; border: 1px solid var(--line-2); background: var(--field); text-align: center; }
-  .parts label:first-child { border-radius: 3px 0 0 3px; }
-  .parts label:last-child { border-radius: 0 3px 3px 0; }
+  .parts label { min-width: 48px; padding: 4px 10px; margin-left: -1px; border: 1px solid var(--edge); text-align: center; }
+  .parts label:first-child { border-radius: 2px 0 0 2px; }
+  .parts label:last-child { border-radius: 0 2px 2px 0; }
   .parts label:has(:checked) { position: relative; }
   .off, fieldset:disabled { opacity: 0.5; }
-  .bad { margin-bottom: 12px; padding: 8px 12px; background: #3a1d1d; color: var(--ink-hi); user-select: text; }
-  .good { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 8px 12px; background: #1d2b3a; color: var(--ink-hi); }
-  .good button { margin-left: auto; color: #4daafc; }
+  .bad { margin-bottom: 12px; padding: 8px 12px; background: var(--bad); color: var(--ink-hi); user-select: text; }
+  .good { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 8px 12px; background: var(--over); color: var(--ink-hi); }
+  .good button { margin-left: auto; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .good button:hover { text-decoration: underline; }
   .end { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 28px; }
-  .end button { min-height: 28px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .end button:hover { background: var(--line-2); }
-  .end .go { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .end button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .end button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .end .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .end .go:hover { background: var(--blue-hover); }
-  .bar { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--field); }
+  .bar { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--over); }
   .bar i { display: block; height: 100%; min-width: 4%; background: var(--blue); transition: width 0.15s; }
-  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
+  .icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 2px; }
+  .icon:hover { background: var(--hover-2); }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 </style>

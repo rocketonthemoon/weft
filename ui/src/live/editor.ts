@@ -12,10 +12,22 @@ for (const [id, extensions] of [["html", [".weft", ".vue", ".svelte", ".astro", 
   monaco.languages.register({ id, extensions: [...extensions] });
 }
 monaco.editor.defineTheme("weft", {
-  base: "vs-dark", inherit: true, rules: [],
+  base: "vs-dark", inherit: true,
+  rules: [
+    { token: "", foreground: "dadad8" }, { token: "keyword", foreground: "f1f0ed", fontStyle: "bold" }, { token: "string", foreground: "b7cca0" }, { token: "attribute.value", foreground: "b7cca0" }, { token: "attribute.value.number.css", foreground: "e0be9a" }, { token: "attribute.value.unit.css", foreground: "e0be9a" }, { token: "attribute.value.hex.css", foreground: "e0be9a" },
+    { token: "tag", foreground: "a5c6d4" }, { token: "metatag", foreground: "a5c6d4" }, { token: "metatag.html", foreground: "a5c6d4" }, { token: "metatag.content.html", foreground: "a5c6d4" }, { token: "delimiter.html", foreground: "dadad8" }, { token: "delimiter.xml", foreground: "dadad8" }, { token: "type", foreground: "a5c6d4" }, { token: "attribute.name", foreground: "dadad8" }, { token: "delimiter", foreground: "dadad8" },
+    { token: "number", foreground: "e0be9a" }, { token: "constant", foreground: "e0be9a" }, { token: "regexp", foreground: "b7cca0" }, { token: "comment", foreground: "969693" }, { token: "variable", foreground: "dadad8" },
+  ],
   colors: {
-    "editor.background": "#1f1f1f", "editorGutter.background": "#1f1f1f", "editor.lineHighlightBorder": "#282828", "editorLineNumber.foreground": "#6e7681", "editorLineNumber.activeForeground": "#cccccc",
-    "editorWidget.background": "#202020", "editorWidget.border": "#454545", "input.background": "#313131", "focusBorder": "#0078d4", "editorStickyScroll.background": "#1f1f1f",
+    "editor.background": "#191919", "editorGutter.background": "#191919", "editor.foreground": "#dadad8", "editor.lineHighlightBackground": "#242424", "editor.lineHighlightBorder": "#00000000",
+    "editorLineNumber.foreground": "#8f8f8c", "editorLineNumber.activeForeground": "#f1f0ed", "editorCursor.foreground": "#f1f0ed", "editor.selectionBackground": "#505050", "editor.inactiveSelectionBackground": "#3a3a3a",
+    "editorBracketMatch.background": "#383838", "editorBracketMatch.border": "#7a7a7a", "editorIndentGuide.background1": "#00000000", "editorIndentGuide.activeBackground1": "#383838",
+    "editorBracketHighlight.foreground1": "#dadad8", "editorBracketHighlight.foreground2": "#dadad8", "editorBracketHighlight.foreground3": "#dadad8", "editorOverviewRuler.border": "#00000000",
+    "editorWidget.background": "#2e2e2e", "editorWidget.border": "#131313", "editorSuggestWidget.selectedBackground": "#434343", "input.background": "#0b0b0b", "input.border": "#7a7a7a", "focusBorder": "#f1f0ed", "widget.shadow": "#00000000",
+    "list.focusBackground": "#434343", "list.activeSelectionBackground": "#434343", "list.hoverBackground": "#383838", "list.activeSelectionForeground": "#f1f0ed", "list.focusForeground": "#f1f0ed", "list.highlightForeground": "#f1f0ed", "list.focusHighlightForeground": "#f1f0ed", "list.focusOutline": "#00000000",
+    "quickInput.background": "#2e2e2e", "quickInputList.focusBackground": "#434343", "quickInputList.focusForeground": "#f1f0ed", "pickerGroup.foreground": "#a6a6a3", "pickerGroup.border": "#505050", "editorSuggestWidget.highlightForeground": "#f1f0ed", "editorSuggestWidget.focusHighlightForeground": "#f1f0ed",
+    "editor.findMatchBackground": "#7a7a7a", "editor.findMatchHighlightBackground": "#505050", "editor.findRangeHighlightBackground": "#24242480", "inputOption.activeBackground": "#505050", "inputOption.activeBorder": "#7a7a7a", "inputOption.activeForeground": "#f1f0ed", "menu.background": "#2e2e2e",
+    "editorStickyScroll.background": "#191919", "editorStickyScroll.shadow": "#00000000", "scrollbar.shadow": "#00000000", "scrollbarSlider.background": "#50505080", "scrollbarSlider.hoverBackground": "#7a7a7a80", "scrollbarSlider.activeBackground": "#7a7a7a",
   },
 });
 
@@ -27,14 +39,14 @@ export const makeModel = (path: string, text: string) => monaco.editor.createMod
 
 /** What the person set for the code. */
 export const looks = (v: Values) => ({
-  fontSize: v["editor.fontSize"], lineHeight: Math.round(v["editor.fontSize"] * 1.5), fontFamily: `${fontName(v["editor.fontFamily"])}Menlo, Monaco, Consolas, 'Courier New', monospace`,
+  fontSize: v["editor.fontSize"], lineHeight: Math.round(v["editor.fontSize"] * 1.6), fontLigatures: false, fontFamily: `${fontName(v["editor.fontFamily"])}'JetBrains Mono Variable', Menlo, Monaco, Consolas, 'Courier New', monospace`,
   wordWrap: v["editor.wordWrap"] ? "on" as const : "off" as const, lineNumbers: v["editor.lineNumbers"] ? "on" as const : "off" as const,
   minimap: { enabled: v["editor.minimap"] }, renderWhitespace: v["editor.showSpaces"] ? "all" as const : "selection" as const,
 });
 
 export const makeEditor = (el: HTMLElement, v: Values) => monaco.editor.create(el, {
   theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, scrollBeyondLastLine: false, editContext: false,
-  ...looks(v), padding: { top: 4 }, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  ...looks(v), padding: { top: 8 }, glyphMargin: false, lineNumbersMinChars: 5, lineDecorationsWidth: 34, folding: false, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
 });
 
@@ -60,6 +72,17 @@ export function above(e: Editor, line: number, node: HTMLElement, id: string) {
 }
 
 /** Takes over the line endings of a text, if another program gave the whole file the other kind. */
+monaco.editor.setTheme("weft");
+
+/** Lines of a file as HTML, with the colours of the editor. */
+export async function ink(path: string, lines: string[]): Promise<string[] | null> {
+  const ext = path.slice(path.lastIndexOf(".")).toLowerCase();
+  const language = monaco.languages.getLanguages().find((l) => l.extensions?.includes(ext))?.id;
+  if (!language || lines.length > 2000 || lines.some((l) => l.length > 2000)) return null;
+  const html = (await monaco.editor.colorize(lines.join("\n"), language, { tabSize: 4 })).split("<br/>");
+  return html.length >= lines.length ? html : null;
+}
+
 export function endings(m: Model, text: string) {
   const all = text.match(/\r\n?|\n/g);
   if (all?.every((e) => e === all[0]) && all[0] !== "\r" && all[0] !== m.getEOL()) m.pushEOL(all[0] === "\n" ? monaco.editor.EndOfLineSequence.LF : monaco.editor.EndOfLineSequence.CRLF);

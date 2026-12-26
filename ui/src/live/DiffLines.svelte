@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Hunk } from "./agents.svelte.ts";
 
-  let { hunk, numbers = false, wrap = false }: { hunk: Hunk; numbers?: boolean; wrap?: boolean } = $props();
+  let { hunk, numbers = false, path = "", wrap = false }: { hunk: Hunk; numbers?: boolean; path?: string; wrap?: boolean } = $props();
   const lines = $derived.by(() => {
     let a = hunk.oldLine;
     let b = hunk.newLine;
@@ -14,6 +14,12 @@
       i += gone + came || 1;
     }
     return all;
+  });
+  // The words of the code have the same colours as in the editor.
+  let inked = $state.raw<{ of: Hunk; html: string[] } | null>(null);
+  $effect(() => {
+    const of = hunk;
+    if (path && !wrap) import("./editor.ts").then((m) => m.ink(path, (of.lines ?? []).map((l) => l.text))).then((html) => (inked = html ? { of, html } : null), () => {});
   });
   type Part = { text: string; from: number; to: number };
   function mark(x: Part, y: Part) {
@@ -29,23 +35,26 @@
 <div class="lines" class:wrap>
   <div class="in">
     {#each lines as l, i (i)}
-      <div class:add={l.op === "+"} class:del={l.op === "-"}>{#if numbers}<span class="n">{l.a}</span><span class="n">{l.b}</span>{/if}<span class="op">{l.op}</span><span class="t">{#if l.to > l.from}{l.text.slice(0, l.from)}<mark>{l.text.slice(l.from, l.to)}</mark>{l.text.slice(l.to)}{:else}{l.text || " "}{/if}</span></div>
+      <div class:add={l.op === "+"} class:del={l.op === "-"}>{#if numbers}<span class="n">{l.b || l.a}</span>{/if}<span class="op">{l.op === "-" ? "−" : l.op}</span><span class="t">{#if inked?.of === hunk}<!-- eslint-disable-next-line svelte/no-at-html-tags -- the editor made it of the text, and escaped it -->{@html inked.html[i] || " "}{:else if l.to > l.from}{l.text.slice(0, l.from)}<mark>{l.text.slice(l.from, l.to)}</mark>{l.text.slice(l.to)}{:else}{l.text || " "}{/if}</span></div>
     {/each}
   </div>
 </div>
 
 <style>
-  .lines { overflow-x: auto; font: 12px/18px var(--mono); user-select: text; }
+  .lines { overflow-x: auto; padding: 6px 0; background: var(--panel); font: 12px/21px var(--mono); user-select: text; }
   .in { min-width: max-content; }
   .in div { display: flex; white-space: pre; }
-  .n { flex: none; width: 44px; padding-right: 10px; text-align: right; color: #a8a8a8; user-select: none; }
-  .op { flex: none; width: 20px; text-align: center; user-select: none; }
+  .n { flex: none; width: 40px; text-align: right; color: #8f8f8c; user-select: none; }
+  :is(.add, .del) .n { color: var(--ink-3); }
+  .op { flex: none; width: 34px; text-align: center; font-weight: 700; user-select: none; }
+  .add .op { color: var(--lichen); }
+  .del .op { color: var(--madder); }
   .t { padding-right: 12px; }
   .wrap .in { min-width: 0; }
   .wrap .t { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  mark { border-radius: 2px; color: var(--ink-hi); }
-  .add mark { background: #2c6236; }
-  .del mark { background: #7d2a2a; }
-  .add { background: #1d3a24; }
-  .del { background: #4b1e1e; }
+  mark { border-radius: 0; color: var(--ink-hi); }
+  .add mark { background: var(--added); }
+  .del mark { background: var(--taken); }
+  .add { background: #1e2a1c; }
+  .del { background: #321e1a; }
 </style>

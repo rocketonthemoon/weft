@@ -175,6 +175,7 @@
 </script>
 
 <div class="composer">
+  <div class="field">
   {#if found.length}
     <div class="found" id="found" role="listbox" aria-label="Add">
       {#each found as f, i (i)}
@@ -186,7 +187,7 @@
   {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
     <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
   {/each}</div>{/if}
-  {#if draft.images.length && t && !t.images && t.status !== "starting"}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
+  {#if draft.images.length && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if draft.about || draft.files.length}
     <div class="chips">
       {#if draft.about}
@@ -204,8 +205,8 @@
   {/if}
   <div class="foot">
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-    {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>
-    {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Mark an area" title={pages.length ? `Mark an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Mark an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-target"></i></button>{/if}
+    {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>
+    {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Mark an area" title={pages.length ? `Mark an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Mark an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>{/if}
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
@@ -215,22 +216,23 @@
       <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
     {/if}
   </div>
+  </div>
   {#if t || agents.agent}
     <div class="set">
       <div class="models">
       {#if !t || (t.status === "starting" && !models.length)}
-        <button class="option" disabled={!!t || wants} title="Choose the model and how hard it thinks" onclick={first}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{t || wants ? "Starting" : "Model"}</button>
+        <button class="option" disabled={!!t || wants} title="Choose the model and how hard it thinks" onclick={first}>{t || wants ? "Starting" : "Model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
       {#each models as o (o.id)}
         <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
-          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}>{#if order(o) === 1}<i aria-hidden="true" class="codicon codicon-sparkle"></i>{/if}<span>{order(o) === 3 || (order(o) === 2 && /^default/i.test(said(o))) ? `${o.name}: ` : ""}{said(o)}</span></Pick>
+          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}><span>{#if order(o) > 1}<span class="d">{o.name}</span>{" "}{/if}{said(o)}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/each}
       </div>
       {#if t}
         <Pick end label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
           groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, ...w })), take: (access) => agents.act("access", { access }).catch(onerror) },
             ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
-          last={{ name: "Turn powers off for this project", take: onpowers }}><i aria-hidden="true" class="codicon codicon-shield"></i><span>{way}</span>{#if mode}<span class="own">· {said(mode)}</span>{/if}</Pick>
+          last={{ name: "Turn powers off for this project", take: onpowers }}><span>{way}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/if}
     </div>
   {/if}
@@ -238,49 +240,53 @@
 </div>
 
 <style>
-  .composer { position: relative; display: flex; flex-direction: column; gap: 6px; flex: none; padding: 12px 12px 8px; border-top: 1px solid var(--line-2); }
-  textarea { width: 100%; min-height: 72px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  .composer { position: relative; flex: none; padding: 23px 8px 12px; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-height: 92px; padding: 9px 8px 7px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--well); }
+  .field:focus-within { border-color: var(--ink-hi); }
+  .d { color: var(--ink-3); }
+  textarea { flex: 1; width: 100%; min-height: 40px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
   .words { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-  .words button { min-height: 24px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: #3c3c3c; }
-  .words button:hover { background: var(--line-2); }
-  .words .first { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .words button { min-height: 28px; padding: 2px 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .words button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .words .first { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .words .first:hover { background: var(--blue-hover); }
-  .foot { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: -4px; }
+  .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { container-type: inline-size; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin: 0 -6px; }
-  @container (max-width: 460px) { .own { display: none; } }
-  .models { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: 4px; color: var(--ink-3); }
-  .option:hover:enabled { background: rgb(90 93 94 / 31%); color: var(--ink); }
+  .set { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 32px; min-width: 0; padding: 0 2px; }
+  .models { display: flex; flex: 1; gap: 14px; min-width: 0; }
+  .option { display: flex; align-items: center; gap: 3px; height: 24px; color: var(--ink); }
+  .option:hover:enabled { color: var(--ink-hi); }
   .option:disabled { cursor: default; }
   .option i { font-size: 14px; }
-  .icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 5px; }
-  .icon:hover:enabled { background: rgb(90 93 94 / 31%); }
-  .icon.on { background: var(--blue); color: #fff; }
-  .icon:disabled { color: #6e6e6e; cursor: default; }
-  .round { width: 30px; height: 30px; border-radius: 50%; background: #fff; color: #181818; }
-  .round:hover:enabled { background: #ddd; }
-  .round:disabled { background: var(--field); }
+  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
+  .icon:hover:enabled { background: var(--hover-2); }
+  .icon.on { background: var(--blue); color: var(--on); }
+  .icon:disabled { color: var(--off); cursor: default; }
+  .icon.round { width: 28px; height: 28px; background: var(--blue); color: var(--on); }
+  .icon.round[aria-label="Stop"] { border: 1px solid var(--edge); background: none; color: var(--ink); }
+  .icon.round:hover:enabled { background: var(--blue-hover); }
+  .icon.round[aria-label="Stop"]:hover:enabled { background: var(--hover-2); }
+  .icon.round:disabled { background: var(--over); color: var(--off); }
   .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
   .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
   .picture { position: relative; max-width: 100%; min-width: 32px; }
   .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
   .picture img { display: block; max-width: 100%; max-height: 120px; border-radius: 2px; background: #fff; }
-  .picture .icon { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; background: #1f1f1f; }
+  .picture .icon { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; background: var(--well); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 6px; border-radius: 3px; background: #3c3c3c; }
-  .chip.page { background: #0b3350; color: #9cd4ff; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: 2px; background: var(--over); font: 12px/24px var(--mono); }
+  .chip.page { background: var(--over); color: var(--ink-hi); }
   .chip.page i { color: inherit; }
   .chip i { font-size: 14px; color: var(--ink-3); }
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 3px; }
-  .chip button:hover { background: rgb(90 93 94 / 50%); }
-  .warn { margin: 0; color: #e2c08d; font-size: 12px; }
-  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 5; max-height: 264px; overflow: auto; padding: 4px 0; background: #202020; border: 1px solid #454545; border-radius: 4px; box-shadow: 0 0 8px 2px rgb(0 0 0 / 36%); }
-  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px; text-align: left; cursor: pointer; }
+  .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 2px; }
+  .chip button:hover { background: var(--hover-2); }
+  .warn { margin: 0; color: var(--weld); font-size: 12px; }
+  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 7; max-height: 264px; overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; cursor: pointer; }
   .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }
   .row:hover { background: var(--hover); }
-  .row.on { background: var(--sel); color: #fff; }
+  .row.on { background: var(--hover-2); color: var(--ink-hi); }
 </style>

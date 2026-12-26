@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { fileIcon } from "./icons.ts";
   // The changes of a thread that wait for the person: keep or reject each place, each file, or all.
   import { getContext, tick } from "svelte";
   import type { Agents, Review } from "./agents.svelte.ts";
   import { isDesign } from "./draw.svelte.ts";
   import { tabRow } from "./tabs.ts";
+  import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
   let { agents, onerror, onnote }: {
@@ -80,20 +80,18 @@
 <svelte:window onkeydown={(e) => { if (e.key === "F7") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } }} />
 
 <section aria-label="Review changes">
-  <div class="tabs">
-    <div class="files" use:tabRow={shown?.path}>
-      {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title={f.path} onclick={() => (path = f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}<small class={f.kind}>{f.kind === "added" ? "A" : f.kind === "deleted" ? "D" : "M"}</small></button>{/each}
-    </div>
+  <div class="files" use:tabRow={shown?.path}>
+    {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title="{f.path}: {f.kind}" onclick={() => (path = f.path)}><span class={f.kind}>{short(f.path)}</span>{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</button>{/each}
   </div>
   {#if shown}
-    <div class="bar"><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{shown.path.split("/").join(" › ")}</button>
-      <button disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep file</button></div>
+    <div class="bar"><State is="review" /><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}{short(shown.path)}</button><span class="g"></span>
+      <button class="plain" disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep file</button></div>
     <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}
         <div class="hunk" tabindex="-1" role="group" aria-label="Change at line {line(h)}">
-          <div class="which"><span title="F7: next change, Shift+F7: the one before">{#if isDesign(shown.path) && layers(h)}<b>{layers(h)}</b> · line {line(h)}{:else}Line {line(h)}{/if}{#if h.yours}<em title="You changed this place too. Reject takes back both.">and your own change</em>{/if}</span><button disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
-          <DiffLines hunk={h} numbers wrap={isDesign(shown.path)} />
+          <div class="which"><b title="F7: next change, Shift+F7: the one before">Line {line(h)}</b>{#if isDesign(shown.path) && layers(h)}<span>{layers(h)}</span>{/if}{#if h.yours}<em title="Reject takes back both.">You changed this place too</em>{/if}<span class="g"></span><button class="quiet" disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button class="plain" disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+          <DiffLines hunk={h} numbers path={shown.path} wrap={isDesign(shown.path)} />
         </div>
       {/each}
     </div>
@@ -102,27 +100,31 @@
 
 <style>
   section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-  .tabs { display: flex; align-items: center; height: 35px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding-right: 8px; }
-  .files { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
-  .tab { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px; border-right: 1px solid var(--line); color: var(--ink-3); }
-  .which em { margin-left: 4px; font-style: normal; color: #e2c08d; }
-  .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
-  small { font-size: 12px; color: #e2c08d; }
-  small.added { color: #73c991; }
-  small.deleted { color: #ff7b72; }
-  .bar { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 8px 0 16px; }
-  .path { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
-  .bar button, .which button { min-height: 24px; padding: 0 8px; border-radius: 2px; }
-  .bar button:hover:enabled:not(.go), .which button:hover:enabled { background: rgb(90 93 94 / 31%); }
-  button:disabled { opacity: 0.5; cursor: default; }
-  .go { background: var(--blue); color: #fff; }
+  .files { display: flex; flex: none; gap: 2px; height: 38px; padding: 10px 16px 0; overflow-x: auto; scrollbar-width: none; }
+  .tab { display: flex; align-items: center; gap: 10px; flex: none; height: 28px; padding: 0 12px; font: 12px/19px var(--mono); }
+  .tab:hover { color: var(--ink-hi); }
+  .tab.on { background: var(--over); color: var(--ink-hi); }
+  .deleted { text-decoration: line-through; }
+  .plus { color: var(--lichen); }
+  .minus { color: var(--madder); }
+  .bar { display: flex; align-items: center; gap: 10px; flex: none; height: 52px; padding: 0 16px 0 30px; }
+  .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); color: var(--ink-hi); }
+  .path:hover:enabled { text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .d { color: var(--ink-3); }
+  .g { flex: 1; }
+  .plain, .go, .quiet { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .plain:hover:enabled, .quiet:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
+  .quiet { padding: 0 8px; border: 0; }
+  button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
+  .path:disabled { color: var(--ink-hi); }
+  .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
-  .hunk { border-top: 1px solid var(--line); outline: 0; }
-  .hunk:focus .which { box-shadow: inset 2px 0 var(--focus); }
-  .which { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 16px; background: var(--panel); color: var(--ink-3); font-size: 12px; }
-  .which span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .which b { font-weight: 400; color: var(--ink-hi); }
-  .which button { color: var(--ink); }
+  .go:disabled { background: var(--over); }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 6px 16px 16px; }
+  .hunk { margin-bottom: 14px; outline: 0; }
+  .hunk:focus-visible .which b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  .which { display: flex; align-items: center; gap: 8px; height: 34px; padding-left: 14px; }
+  .which b { font-weight: 600; color: var(--ink-hi); }
+  .which span:not(.g), .which em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; color: var(--ink-3); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
 </style>

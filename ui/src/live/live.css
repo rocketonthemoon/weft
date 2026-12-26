@@ -1,19 +1,45 @@
-/* The look of weft's live interface: the colours and measures of docs/live-app-canvas/design. */
+/* The look of weft: "Over and under", docs/live-app-canvas/design/language.weft.
+   What is chosen lies over and joins what it opens. Three lines are the seam between two panes. A light thread is the person's, a pink one the agent's. */
 :root {
   color-scheme: dark;
-  --ink: #ccc; --ink-hi: #fff; --ink-3: #9d9d9d;
-  --bg: #1f1f1f; --panel: #181818; --field: #313131;
-  --line: #2b2b2b; --line-2: #3c3c3c;
-  --hover: #2a2d2e; --sel: #04395e; --blue: #0078d4; --blue-hover: #026ec1; --red: #f85149; --focus: #4daafc;
-  --mono: Menlo, Monaco, Consolas, "Courier New", monospace;
+  --ink: #dadad8; --ink-hi: #f1f0ed; --ink-2: #c4c4c1; --ink-3: #a6a6a3; --off: #8c8c89;
+  --panel: #131313; --bg: #191919; --field: #0b0b0b; --well: #0b0b0b; --raised: #1f1f1f; --over: #2e2e2e; --table: #383838;
+  --line: #2e2e2e; --line-2: #505050; --rib: #505050; --edge: #7a7a7a; --edge-2: #8e8e8c; --edge-3: #9a9a98; --edge-off: #4a4a4a; /* 2 and 3 are for fields that lie over */
+  --hover: rgb(255 255 255 / 6%); --hover-2: rgb(255 255 255 / 11%); --sel: #2e2e2e;
+  --blue: #f1f0ed; --blue-hover: #fff; --on: #131313; --focus: #f1f0ed; /* --blue is the accent, which the person can choose */
+  --orchil: #e59bcb; --weld: #e8c95f; --madder: #f68c74; --lichen: #9dcb8e; --red: var(--madder);
+  --added: #35502f; --taken: #64352b; --bad: #40241d; --warn: #373014;
+  --mono: "JetBrains Mono Variable", Menlo, Consolas, monospace;
+  /* The menus of the code editor, which lie outside of it. */
+  --vscode-menu-background: var(--over); --vscode-menu-foreground: var(--ink); --vscode-menu-selectionBackground: #434343; --vscode-menu-selectionForeground: var(--ink-hi); --vscode-menu-separatorBackground: var(--line-2); --vscode-widget-shadow: transparent;
+  /* Three lines in 13 px, across or down. */
+  --seam-down: linear-gradient(90deg, transparent 3px, var(--rib) 3px 4px, transparent 4px 6px, var(--rib) 6px 7px, transparent 7px 9px, var(--rib) 9px 10px, transparent 10px);
+  --seam-across: linear-gradient(transparent 3px, var(--rib) 3px 4px, transparent 4px 6px, var(--rib) 6px 7px, transparent 7px 9px, var(--rib) 9px 10px, transparent 10px);
 }
+@font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("inter-ui/variable/InterVariable.woff2") format("woff2"); }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--bg); color: var(--ink); font: 13px/18px -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, sans-serif; user-select: none; }
+body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03", "tnum"; font-optical-sizing: none; user-select: none; }
+code, pre { font-feature-settings: "liga" 0, "calt" 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button { white-space: nowrap; }
-* { scrollbar-width: thin; scrollbar-color: rgb(121 121 121 / 40%) transparent; }
-:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; background: var(--edge) content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--ink-3); }
+::-webkit-scrollbar-corner { background: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* On a light button the ring lies around it, and on a light tool it is dark. */
+button:is(.go, .send, .asks):focus-visible { outline-offset: 2px; }
+:is(button:is([aria-pressed="true"], .on, .active, .round):is(.tool, .icon), .tools button[aria-pressed="true"]):focus-visible { outline-color: var(--on); outline-offset: -4px; }
+::selection { background: var(--edge); color: var(--ink-hi); }
+/* Lists to choose from open in weft's own look. */
+select, ::picker(select) { appearance: base-select; }
+select { display: inline-flex; align-items: center; justify-content: space-between; }
+select::picker-icon { content: "\eab4"; font: 14px/1 codicon; color: var(--ink-3); }
+::picker(select) { margin: 3px 0; padding: 4px 0; border: 0; background: var(--over); color: var(--ink); box-shadow: 0 0 0 3px var(--panel); }
+option { min-height: 26px; padding: 0 10px 0 6px; gap: 6px; }
+option::checkmark { content: "\eab2"; font: 14px/26px codicon; }
+option:is(:hover, :focus-visible) { background: var(--hover-2); color: var(--ink-hi); outline: 0; }
 ::placeholder { color: var(--ink-3); opacity: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sizing iframe { pointer-events: none; }

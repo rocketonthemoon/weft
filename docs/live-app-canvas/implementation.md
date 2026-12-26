@@ -24,7 +24,7 @@ internal/gitcli   the person's own git
 internal/source   finds the code behind an element
 internal/restore  snapshots for undo
 internal/store    weft's own state, in one SQLite file
-ui/src/live       the new interface (Svelte), in VS Code's design language
+ui/src/live       the interface (Svelte), in weft's own design language, "Over and under"
 ```
 
 The new interface is separate from the current editor (`ui/src/editor`), which is built around weft's own

@@ -67,20 +67,20 @@
   .list { flex: none; width: min(260px, 40%); overflow: auto; border-right: 1px solid var(--line); }
   .list button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 24px; padding: 0 12px 0 16px; text-align: left; }
   .list button:hover { background: var(--hover); }
-  .list .on { background: #37373d; color: var(--ink-hi); }
+  .list .on { background: var(--well); color: var(--ink-hi); }
   .list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { flex: none; font-size: 12px; color: var(--ink-3); }
   .on small { color: var(--ink); }
   .shown { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: none; min-height: 32px; padding: 3px 12px; color: var(--ink-3); }
   .space { flex: 1; }
-  .bar button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); }
-  .bar button:hover { background: var(--line-2); }
-  .bar .go { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .bar button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
+  .bar button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .bar .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .bar .go:hover { background: var(--blue-hover); }
   .bar button:disabled { opacity: 0.5; }
-  .plus { color: #73c991; }
-  .minus { color: #ff7b72; }
+  .plus { color: var(--lichen); }
+  .minus { color: var(--madder); }
   .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
   .gap { height: 8px; margin: 4px 0; background: var(--panel); border-block: 1px solid var(--line); }
   p { margin: 0; padding: 10px 16px; color: var(--ink-3); }

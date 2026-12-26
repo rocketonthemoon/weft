@@ -29,7 +29,7 @@ const until = async (fn, what) => {
 };
 const button = (name) => win.getByRole("button", { name, exact: true });
 const bar = (text) => win.locator(".problem", { hasText: text });
-const tabs = async () => (await win.locator(".tab .name span").allTextContents()).sort();
+const tabs = async () => (await win.locator(".world .tab .name span").allTextContents()).sort();
 const pages = (list) => until(async () => JSON.stringify(await tabs()) === JSON.stringify([...list].sort()), `the pages are ${list}`);
 const type = async (text) => { await win.fill("#address", text); await win.press("#address", "Enter"); };
 const frame = async (p) => win.frames().filter((f) => f.url().endsWith(p));
@@ -112,7 +112,7 @@ test("a restart on another port keeps the pages as the person left them, and so 
   await win.getByRole("button", { name: "Take /crew off the canvas" }).click();
   const left = await until(async () => { const t = await tabs(); return !t.includes("/crew") && t; }, "the page is gone");
   await until(async () => win.locator("aside button.row.on", { hasText: /^\// }).count(), "another page is in sight");
-  const spot = () => win.locator(".tab", { has: win.getByText("/trips/[id]", { exact: true }) }).evaluate((t) => [t.style.left, t.style.top]);
+  const spot = () => win.locator(".world .tab", { has: win.getByText("/trips/[id]", { exact: true }) }).evaluate((t) => [t.style.left, t.style.top]);
   const [place, was] = [await spot(), await port()];
   await win.locator("nav").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("article").getByRole("button", { name: /^Restart / }).click();

@@ -21,11 +21,12 @@ import (
 
 // layout is how wide and high the person made the panes, in pixels. 0 is weft's own size.
 type layout struct {
-	Left      int  `json:"left"`
-	Right     int  `json:"right"`
-	Bottom    int  `json:"bottom"`
-	LeftShut  bool `json:"leftShut"`
-	RightShut bool `json:"rightShut"`
+	Left       int  `json:"left"`
+	Right      int  `json:"right"`
+	Bottom     int  `json:"bottom"`
+	LeftShut   bool `json:"leftShut"`
+	RightShut  bool `json:"rightShut"`
+	BottomShut bool `json:"bottomShut"`
 	// RightSet says that the person chose. Until then it depends on how wide the window is.
 	RightSet bool `json:"rightSet"`
 }

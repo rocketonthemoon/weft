@@ -68,9 +68,13 @@ async function spot(selector, x = 10, y = 10) {
 async function choose(selector, line) {
   await win.getByRole("tab", { name: "Design" }).click(); // shown small, a click on a name is only for who is designing
   await win.waitForFunction(() => !document.querySelector(".world.gliding"));
-  await win.mouse.move(...await spot(selector, 14, 14));
-  await win.mouse.move(...await spot(selector, 10, 10));
-  await win.locator("button.tag").click();
+  // A save loads the page again. A name that shows just then goes with the old page, until the mouse moves again, as a person's does.
+  await until(async () => {
+    await win.mouse.move(...await spot(selector, 14, 14));
+    await win.mouse.move(...await spot(selector, 10, 10));
+    await win.locator("button.tag").click({ timeout: 1000 });
+    return true;
+  }, `the name of ${selector} can be clicked`);
   await win.locator(".head").getByText(`index.html:${line}`).waitFor();
 }
 const set = async (name, value) => {

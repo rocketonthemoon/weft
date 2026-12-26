@@ -721,15 +721,17 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 			s.setApp("")
 		}
 	}
-	routes := []string{}
+	routes, sources := []string{}, map[string]string{}
 	for _, p := range now.Processes {
 		if p.Pages {
-			routes = append(routes, runplan.Pages(ss.project.Folder, p)...)
+			list, files := runplan.Sources(ss.project.Folder, p)
+			routes = append(routes, list...)
+			maps.Copy(sources, files)
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ss.plan, ss.approved, ss.routes = now, approved, routes
+	ss.plan, ss.approved, ss.routes, ss.sources = now, approved, routes, sources
 	s.changed()
 	return nil
 }

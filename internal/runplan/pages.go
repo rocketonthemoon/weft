@@ -11,39 +11,55 @@ import (
 // Pages lists the routes that the files of a process show, such as /trips/[id]. Frameworks that keep their routes in
 // code give none: their pages are found through links.
 func Pages(folder string, p Process) []string {
+	list, _ := Sources(folder, p)
+	return list
+}
+
+// Sources lists the routes as Pages does, and the file of the project that each one is written in.
+func Sources(folder string, p Process) ([]string, map[string]string) {
 	fsys, done := inside(folder)
 	defer done()
-	list := pages(fsys, p)
+	list, files := pages(fsys, p)
 	if p.Static || !inContainers.MatchString(p.Command) {
-		return list
+		return list, files
 	}
 	// The command says nothing about what is in the containers, so the project's own files do.
 	if found, err := Detect(folder); err == nil {
 		for _, f := range found.Processes {
 			if f.Pages && !f.Static {
-				for _, r := range pages(fsys, f) {
+				more, from := pages(fsys, f)
+				for _, r := range more {
 					if !slices.Contains(list, r) {
 						list = append(list, r)
+						files[r] = from[r]
 					}
 				}
 			}
 		}
 	}
-	return list
+	return list, files
 }
 
 var inContainers = regexp.MustCompile(`\b(?:docker|podman)\b`)
 
-func pages(fsys fs.FS, p Process) []string {
+func pages(fsys fs.FS, p Process) ([]string, map[string]string) {
 	dir := p.Dir
 	if dir == "" {
 		dir = "."
 	}
-	set := map[string]bool{}
+	files := map[string]string{}
+	add := func(route, file string) {
+		if route = strings.TrimSuffix(route, "/"); route == "" {
+			route = "/"
+		}
+		if was, ok := files[route]; !ok || file < was {
+			files[route] = file
+		}
+	}
 	if p.Static {
 		walk(fsys, dir, func(f string) {
 			if strings.HasSuffix(f, ".html") {
-				set[strings.TrimSuffix("/"+f, "index.html")] = true
+				add(strings.TrimSuffix("/"+f, "index.html"), path.Join(dir, f))
 			}
 		})
 	}
@@ -61,17 +77,14 @@ func pages(fsys fs.FS, p Process) []string {
 			walk(fsys, path.Join(dir, r.root), func(f string) {
 				if m := r.file.FindStringSubmatch(f); m != nil {
 					if route, ok := route(m[1]); ok {
-						set[route] = true
+						add(route, path.Join(dir, r.root, f))
 					}
 				}
 			})
 		}
 	}
-	list := make([]string, 0, len(set))
-	for r := range set {
-		if r = strings.TrimSuffix(r, "/"); r == "" {
-			r = "/"
-		}
+	list := make([]string, 0, len(files))
+	for r := range files {
 		list = append(list, r)
 	}
 	slices.SortFunc(list, func(a, b string) int {
@@ -80,7 +93,7 @@ func pages(fsys fs.FS, p Process) []string {
 		}
 		return strings.Compare(a, b)
 	})
-	return slices.Compact(list)
+	return list, files
 }
 
 func walk(fsys fs.FS, root string, file func(string)) {

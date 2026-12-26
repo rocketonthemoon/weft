@@ -7,9 +7,9 @@
   import type { Code } from "./code.svelte.ts";
   import { fileIcon } from "./icons.ts";
   import { tabRow } from "./tabs.ts";
-  let { code, files, front, canvas, others, onfront, onclose }: { code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onclose: (what: Front) => void } = $props();
+  let { home, code, files, front, canvas, others, onfront, onfile, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void } = $props();
 
-  const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review", "checklist", "Close the review"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
+  const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review changes", "check", "Close the review"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   // Two files of the same name are told apart by their folder.
   const where = (p: string) => (code.tabs.filter((x) => short(x.path) === short(p)).length > 1 ? p.split("/").at(-2) ?? "" : "");
@@ -20,11 +20,11 @@
 </script>
 
 <div class="files" role="tablist" aria-label="Open tabs" use:tabRow={`${front} ${code.path} ${files.length}`}>
-  <div class="tab first" class:on={front === "canvas"}><button class="name" role="tab" aria-selected={front === "canvas"} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
+  <div class="tab first" class:on={front === "canvas"} style:--front={front !== "canvas" ? undefined : home ? "var(--panel)" : "var(--canvas, var(--table))"}><button class="name" role="tab" aria-selected={front === "canvas"} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
   {#each files as f (f.path)}{@const on = front === "code" && f.path === code.path}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="tab" class:on title={f.path} onauxclick={(e) => e.button === 1 && shut(f.path)}>
-      <button class="name file" role="tab" aria-selected={on} class:gone={f.state === "gone"} onclick={() => { code.path = f.path; onfront("code"); }}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
+      <button class="name file" role="tab" aria-selected={on} class:gone={f.state === "gone"} onclick={() => onfile(f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{short(f.path)}</span>{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
       <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => shut(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
     </div>
   {/each}
@@ -36,18 +36,25 @@
 </div>
 
 <style>
-  .files { display: flex; flex: none; height: 35px; min-width: 0; overflow-x: auto; scrollbar-width: none; background: var(--panel); border-bottom: 1px solid var(--line); }
-  .tab { display: flex; align-items: center; flex: none; padding: 0 6px 0 0; border-right: 1px solid var(--line); color: var(--ink-3); }
-  .first { position: sticky; left: 0; z-index: 1; background: var(--panel); } /* the way back is always there */
-  .tab.on { background: var(--bg); color: var(--ink-hi); box-shadow: inset 0 1px var(--blue); }
-  .name { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 12px; white-space: nowrap; }
-  .first .name { padding-right: 6px; }
-  .name i { font-size: 14px; }
-  .file i { color: #519aba; }
+  .files { display: flex; flex: none; gap: 3px; height: 40px; min-width: 0; overflow-x: auto; scrollbar-width: none; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
+  .tab { position: relative; display: flex; align-items: center; flex: none; height: 31px; color: var(--ink-3); }
+  .first { position: sticky; left: 0; z-index: 1; }
+  .first:not(.on)::before { position: absolute; inset: 0; z-index: -1; background: var(--panel); content: ""; } /* the way back is always there */
+  /* It cuts the three lines and is one with what it opens. */
+  .tab.on { height: 40px; padding-bottom: 9px; background: var(--front, var(--bg)); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
+  .first.on { --front: var(--canvas, var(--table)); }
+  .name { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 14px; white-space: nowrap; }
+
+  .name span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .name i { flex: none; font-size: 16px; }
+
   .gone { text-decoration: line-through; }
   small { font-size: 12px; color: var(--ink-3); }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 5px; opacity: 0; }
-  .icon:hover { background: rgb(90 93 94 / 31%); }
-  .tab.on .icon, .tab:hover .icon, .icon:focus-visible, .icon.dirty { opacity: 1; }
-  .icon.dirty:not(:hover) i::before { content: "\ea71"; }
+  .icon { position: absolute; right: 0; top: 4px; display: grid; opacity: 0; place-items: center; width: 24px; height: 24px; border-radius: 2px; background: var(--panel); }
+  .tab.on > .icon { position: static; opacity: 1; margin: 0 10px 0 -11px; background: none; }
+  .tab:not(.on) .name:has(+ .icon) { padding-right: 26px; }
+  .icon i { font-size: 14px; }
+  .icon:hover { background: var(--hover-2); }
+  .tab:hover .icon, .tab:focus-within .icon, .icon.dirty { opacity: 1; }
+  .icon.dirty:not(:hover) i::before { mask: radial-gradient(circle closest-side, #000 48%, transparent 52%); }
 </style>

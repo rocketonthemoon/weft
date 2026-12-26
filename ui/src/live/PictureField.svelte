@@ -44,9 +44,9 @@
   p { margin: 0; color: var(--ink-3); }
   .line { display: flex; align-items: center; gap: 10px; }
   .line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  img { flex: none; width: 40px; height: 40px; border: 1px solid var(--line-2); border-radius: 2px; background: repeating-conic-gradient(#3a3a3a 0 25%, #2a2a2a 0 50%) 0 0 / 10px 10px; object-fit: contain; }
+  img { flex: none; width: 40px; height: 40px; border: 1px solid var(--line-2); border-radius: 2px; background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 10px 10px; object-fit: contain; }
   .do { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .do button { min-height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--field); }
-  .do button:hover { background: var(--line-2); }
-  .do .link { border-color: transparent; background: none; color: #4daafc; }
+  .do button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
+  .do button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .do .link { border-color: transparent; background: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
 </style>

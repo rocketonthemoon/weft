@@ -111,7 +111,7 @@ test("a long page comes out whole and sharp, also behind the sign-in", async () 
   const file = await save("trips.png");
   // 800 for the first part, 9000 for the long one, and the last line: at 2x.
   const p = await pixels(file, [[2000, 1700], [2000, 2 * 9790], [10, 100]]);
-  assert.equal(p.width, 2400);
+  assert.equal(p.width, 2560);
   assert.ok(p.height > 2 * 9800 && p.height < 2 * 9900, `${p.height}`);
   assert.match(p.at[0], /^25\d,25\d,25\d$/, "the top of the long part is white");
   assert.match(p.at[1], /^1\d,10\d,9\d$/, "its end is green, so nothing is repeated or left out");
@@ -129,7 +129,7 @@ test("all pages: a picture of each, and no file is replaced", async () => {
   assert.deepEqual(readdirSync(path.join(out, "all")).sort(), ["home 2.png", "home.png", "trips.png"]);
   assert.equal(readFileSync(path.join(out, "all", "home.png"), "utf8"), "mine");
   // A finished animation is at its end, which is where the page puts it.
-  assert.deepEqual((await pixels(path.join(out, "all", "home 2.png"), [[50, 350], [600, 700]])), { width: 1200, height: 800, at: ["0,0,255", "255,255,255"] });
+  assert.deepEqual((await pixels(path.join(out, "all", "home 2.png"), [[50, 350], [600, 700]])), { width: 1280, height: 800, at: ["0,0,255", "255,255,255"] });
   await close();
 });
 
@@ -139,8 +139,8 @@ test("a PDF has one sheet for each page, as large as the page, with real text", 
   const pdf = readFileSync(await save("harbor.pdf")).toString("latin1");
   assert.equal(pdf.match(/\/Type\s*\/Page\b/g).length >= 2, true);
   const boxes = [...pdf.matchAll(/\/MediaBox\s*\[\s*([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)\s*\]/g)].slice(-2).map((m) => [m[3] - m[1], m[4] - m[2]].map(Math.round)); // the last ones count
-  assert.ok(boxes.some(([w, h]) => w === 900 && h === 600), JSON.stringify(boxes));
-  assert.ok(boxes.some(([w, h]) => w === 900 && h > 7350 && h < 7425), JSON.stringify(boxes));
+  assert.ok(boxes.some(([w, h]) => w === 960 && h === 600), JSON.stringify(boxes));
+  assert.ok(boxes.some(([w, h]) => w === 960 && h > 7350 && h < 7425), JSON.stringify(boxes));
   assert.match(pdf, /\/ToUnicode/);
   await close();
 });
@@ -176,7 +176,7 @@ test("a film is smooth: every picture is at its own moment", async () => {
     w.destroy();
     return r;
   }, readFileSync(film).toString("base64"));
-  assert.deepEqual([seen.width, seen.height, Math.round(seen.long)], [1200, 800, 3]);
+  assert.deepEqual([seen.width, seen.height, Math.round(seen.long)], [1280, 800, 3]);
   assert.deepEqual(seen.colours, ["220", "210", "010", "022"], "a picture that moves keeps the time of the film too: yellow, orange, green, cyan");
   for (const [i, x] of [250, 500, 750, 0].entries()) assert.ok(Math.abs(seen.at[i] - x) <= 12, `${seen.at}`);
   await close();
@@ -211,8 +211,8 @@ test("only the chosen element", async () => {
   await win.getByRole("tab", { name: "Design" }).or(win.getByRole("button", { name: "Design", exact: true })).first().waitFor();
   await until(async () => { await openExport(); return (await dialog().getByText("the chosen element").count()) || (await close(), false); }, "the element is offered");
   const picture = await save("trip.png");
-  const got = await pixels(picture, [[10, 68], [2230, 68], [66, 80]]);
-  assert.deepEqual([got.width, got.height], [2240, 136], "the element and nothing around it, at 2x");
+  const got = await pixels(picture, [[10, 68], [2390, 68], [66, 80]]);
+  assert.deepEqual([got.width, got.height], [2400, 136], "the element and nothing around it, at 2x");
   assert.deepEqual(got.at, ["255,255,255", "255,255,255", "11,101,94"], "with its picture");
   await close();
 });

@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { openFolder, ownAgent, settled, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-run-"));
@@ -166,8 +166,7 @@ createServer((q, r) => { r.setHeader("Content-Type", "text/html"); r.end("<h1>he
   .listen(${port}, "127.0.0.1", () => console.log("http://localhost:${port}"));
 `);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, second);
-  await win.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Canvas" }).click();
-  await button("Open a folder").first().click();
+  await openFolder(weft);
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.getByRole("heading", { name: "stubborn can't start" }).waitFor({ timeout: 15000 });
   await win.getByText(`Another program already uses port ${port}.`).first().waitFor();
