@@ -76,6 +76,7 @@ type proc struct {
 	said    string   // the address that an app in a container prints: the one inside of it
 	boxes   []string // the containers it started
 	past    []byte
+	flow    *flow
 	printed int // how much in all
 	term    *term.Term
 }
@@ -358,6 +359,7 @@ func (s *Server) end(list []*proc) {
 		halt := p.halt
 		p.stopped = true
 		p.halt = nil
+		p.flow.release() // it ends at once, also if the window is far behind
 		s.mu.Unlock()
 		if halt != nil {
 			n++
@@ -395,6 +397,7 @@ func (s *Server) start(ss *session, p *proc) {
 	p.run++
 	run := p.run
 	p.stopped, p.Status, p.Code, p.Address, p.Problem, p.said, p.boxes, p.past, p.term = false, waiting, 0, "", "", "", nil, nil, nil
+	p.flow = nil
 	s.send(message{Type: "clear", ID: p.ID})
 	s.mu.Unlock()
 	switch {
@@ -428,6 +431,7 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 	var tail []byte
 	t, err := term.Start(command, filepath.Join(ss.project.Folder, filepath.FromSlash(p.Dir)), env, term.Events{
 		Output: func(b []byte) {
+			defer s.slow(p)
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if p.run != run {
@@ -600,5 +604,5 @@ func (s *Server) output(p *proc, b []byte) {
 	if len(p.past) > keepOutput+keepOutput/4 {
 		p.past = append([]byte(nil), p.past[len(p.past)-keepOutput:]...)
 	}
-	s.send(message{Type: "output", ID: p.ID, Data: b})
+	s.flowOut(p, b)
 }

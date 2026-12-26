@@ -126,16 +126,24 @@ type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } 
   | { type: "threads" | "thread" | "entries"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
 
 /** Keeps a socket to the core open. After a break it gets the state and the output again. */
-export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array): void; told(type: "threads" | "thread" | "entries", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
   let socket: WebSocket;
   let before = false;
   const open = () => {
     socket = new WebSocket(location.origin.replace(/^http/, "ws") + "/live/ws");
+    socket.binaryType = "arraybuffer";
     socket.onopen = () => {
       if (before) on.again();
       before = true;
     };
     socket.onmessage = (e) => {
+      if (typeof e.data !== "string") {
+        const b = new Uint8Array(e.data as ArrayBuffer);
+        const id = new TextDecoder().decode(b.subarray(2, 2 + b[1]));
+        const from = socket;
+        const n = b.length - 2 - b[1];
+        return on.output(id, b.subarray(2 + b[1]), () => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type: "read", id, cols: n })); });
+      }
       const m = JSON.parse(e.data) as FromCore;
       if (m.type === "state") on.state(m.state);
       else if (m.type === "clear") on.clear(m.id);

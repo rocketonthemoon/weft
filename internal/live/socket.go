@@ -72,6 +72,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	first := []message{{Type: "state", State: &st}}
 	if s.session != nil {
 		for _, p := range s.session.procs {
+			s.flush(p) // it is part of what the new window gets below
 			first = append(first, message{Type: "clear", ID: p.ID}, message{Type: "output", ID: p.ID, Data: p.past})
 		}
 	}
@@ -86,6 +87,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.windows, win)
 		s.windowGone(win)
+		s.hasRead("", 0)
 		s.mu.Unlock()
 	}()
 
@@ -96,6 +98,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			var m message
 			if err != nil || json.Unmarshal(b, &m) != nil {
 				return
+			}
+			if m.Type == "read" {
+				s.mu.Lock()
+				s.hasRead(m.ID, m.Cols)
+				s.mu.Unlock()
+				continue
 			}
 			if m.Type == "got" || m.Type == "done" {
 				s.mu.Lock()
@@ -112,7 +120,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			return
 		case b := <-win.out:
 			wait, stop := context.WithTimeout(ctx, 10*time.Second)
-			err := c.Write(wait, websocket.MessageText, b)
+			kind := websocket.MessageText
+			if b[0] == 0 { // output: a zero, how long the name is, the name, the bytes. JSON never begins so
+				kind = websocket.MessageBinary
+			}
+			err := c.Write(wait, kind, b)
 			stop()
 			if err != nil {
 				return

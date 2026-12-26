@@ -247,35 +247,50 @@ export async function make(job, on) {
     return Buffer.from(await r.arrayBuffer());
   };
   const film = job.kind === "video";
-  const page = await new Page({ width: job.width, height: job.height, scale: job.kind === "png" || film ? job.scale : 1, origin, signal }).start(film, job.pages.every((p) => p.html));
+  const make = () => new Page({ width: job.width, height: job.height, scale: job.kind === "png" || film ? job.scale : 1, origin, signal }).start(film, job.pages.every((p) => p.html));
   const files = names(job.pages);
   const total = job.pages.length;
-  try {
-    if (film) return await on.save(null, await record(page, job, on, join));
-    const sheets = [];
-    for (const [i, p] of job.pages.entries()) {
-      tell(i, total);
+  // Most of the time goes by waiting for a page to come to rest. So several are open side by side.
+  // Very sharp pictures of long pages take a lot of memory each.
+  const lanes = Math.min(total, job.kind === "png" && job.scale > 2 ? 1 : 3);
+  const open = [];
+  const sheets = [];
+  let next = 0;
+  let done = 0;
+  let over = false;
+  const lane = async () => {
+    const page = await make();
+    open.push(page);
+    while (next < total && !over) {
+      const i = next++;
+      const p = job.pages[i];
       if (p.html) {
         const r = await page.draw(p);
-        if (job.kind === "pdf") sheets.push(await print(page, r, r.height));
+        if (job.kind === "pdf") sheets[i] = await print(page, r, r.height);
         else await on.save(files[i], await page.picture(r));
-        continue;
+      } else {
+        await page.open(p);
+        if (job.element) await page.find(job.element); // before the page changes its size
+        const height = job.element || job.kind === "pdf" || job.whole ? await page.whole() : job.height;
+        if (job.kind === "pdf") sheets[i] = await print(page, job.element ? await page.find(job.element) : { x: 0, y: 0, width: job.width, height }, height);
+        else {
+          if (!job.element && height > page.shown) await page.lower(height);
+          await on.save(files[i], await page.picture(job.element ? await page.find(job.element) : { x: 0, y: 0, width: job.width, height }));
+        }
       }
-      await page.open(p);
-      if (job.element) await page.find(job.element); // before the page changes its size
-      const height = job.element || job.kind === "pdf" || job.whole ? await page.whole() : job.height;
-      if (job.kind === "pdf") {
-        sheets.push(await print(page, job.element ? await page.find(job.element) : { x: 0, y: 0, width: job.width, height }, height));
-        continue;
-      }
-      if (!job.element && height > page.shown) await page.lower(height);
-      await on.save(files[i], await page.picture(job.element ? await page.find(job.element) : { x: 0, y: 0, width: job.width, height }));
+      tell(++done, total);
     }
-    tell(total, total);
+  };
+  try {
+    if (film) { open.push(await make()); return await on.save(null, await record(open[0], job, on, join)); }
+    tell(0, total);
+    // One that fails ends the others. Only when all have ended are their windows closed, so that none is left behind.
+    const ends = await Promise.allSettled(Array.from({ length: lanes }, () => lane().catch((e) => { over = true; throw e; })));
+    const failed = ends.find((e) => e.status === "rejected");
+    if (failed) throw failed.reason;
     if (job.kind === "pdf") await on.save(null, await join("pdf", parts(sheets)));
   } finally {
-    signal.removeEventListener("abort", page.close);
-    page.close();
+    for (const page of open) { signal.removeEventListener("abort", page.close); page.close(); }
   }
 }
 
@@ -359,15 +374,21 @@ async function record(page, job, { signal, tell }, join) {
     const codec = await js(`start(${width}, ${height}, ${fps})`);
     if (!codec) throw new Trouble("This computer can't make films of this size. Choose 1x.");
     await page.js("weftPictures()");
+    const going = [];
     for (let i = 0; i < count; i++) {
       if (i) {
         await page.js(`weftStep(${1000 / fps})`);
         await page.quiet(0, 3000);
       }
       const { data } = await page.send("Page.captureScreenshot", { format: "jpeg", quality: 95, clip: { ...r, scale: 1 }, captureBeyondViewport: Boolean(job.element) });
-      await js(`add("${data}", ${Math.round((i * 1e6) / fps)}, ${i % (fps * 2) === 0})`);
+      // Up to so many pictures are on their way into the film while the page goes on.
+      const added = js(`add("${data}", ${Math.round((i * 1e6) / fps)}, ${i % (fps * 2) === 0})`);
+      added.catch(() => {});
+      going.push(added);
+      if (going.length >= 4) await going.shift();
       tell(i + 1, count);
     }
+    await Promise.all(going);
     const chunks = (await js("finish()")).map((c) => {
       const head = Buffer.alloc(9);
       head[0] = c.key ? 1 : 0;

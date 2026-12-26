@@ -561,6 +561,10 @@
     signing = t?.signing ? t.id : "";
   });
 
+  // The editor of code is large. Where files are chosen it is fetched before the first one is opened.
+  $effect(() => {
+    if (project && (going || (leftShown && ["files", "search", "git"].includes(left)))) requestIdleCallback(() => { import("./editor.ts").catch(() => {}); }, { timeout: 1000 });
+  });
   function openLeft(what: Left) {
     left = what;
     showPane("left", true);
@@ -792,7 +796,7 @@
     addEventListener("keydown", (e) => { // Sending is the end of writing.
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
     }, { capture: true });
-    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data) => terminals.write(id, data), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
     const again = () => chosenSettings.load().catch(fail); // another editor can have changed them
     addEventListener("focus", again);
     core.shell?.onComment(() => { if (draw.path) say("Comments are for the pages of the app."); else if (canvas.artboards.length && project) startComment(); });
@@ -1281,6 +1285,20 @@
   // A page that takes long, and one that never came: its frame has loaded, but nothing in it answers.
   let fell = $state<Record<string, "slow" | "failed">>({});
   const lastLoad: Record<string, number> = {};
+  // The page in front loads first, then the others, two at a time: a server that builds each page when it is asked for would else build all of them at once, and none would show.
+  let begun = $state.raw(new Set<string>());
+  let late = $state.raw(new Set<string>()); // nobody waits for these any longer
+  $effect(() => {
+    void built;
+    const list = [...canvas.frames].sort((a, b) => Number(b.artboard === active) - Number(a.artboard === active));
+    const first = list[0];
+    const done = (f: model.Frame) => !!since[f.name] || late.has(f.name);
+    let room = (first && !done(first) ? 1 : 2) - list.filter((f) => begun.has(f.name) && !done(f)).length;
+    const next = list.filter((f) => !begun.has(f.name)).filter(() => room-- > 0);
+    if (!next.length) return;
+    begun = new Set([...begun, ...next.map((f) => f.name)]);
+    for (const f of next) setTimeout(() => { if (!since[f.name]) late = new Set([...late, f.name]); }, 4000);
+  });
   function awaited(f: HTMLIFrameElement) {
     const name = f.name;
     const timer = setTimeout(() => { if (!since[name] && !fell[name]) fell[name] = "slow"; }, 2000);
@@ -2164,7 +2182,7 @@
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} tabindex={covered || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => frameLoaded(f.name)} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={covered || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
             {#if fell[f.name] === "failed"}
               <div class="fell" inert={covered} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
                 <i aria-hidden="true" class="codicon codicon-warning"></i>

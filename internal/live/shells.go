@@ -50,6 +50,7 @@ func (s *Server) startShell(project int64, thread, by string) (*proc, error) {
 	p.ID = "t" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	t, name, err := term.Shell(ss.project.Folder, term.Events{
 		Output: func(b []byte) {
+			defer s.slow(p)
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.output(p, b)

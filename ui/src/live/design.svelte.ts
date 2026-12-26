@@ -86,10 +86,10 @@ export class Design {
 
   #misses = 0; // how often a page did not answer, one after the other
   /** Reads what is on a page, and where in the code each part comes from. */
-  async survey(frame: string, again = true) {
+  async survey(frame: string, again = true, want = this.id) {
     const turn = ++this.#turn;
     const same = frame === this.frame;
-    const list = (await shell?.ask(frame, "layers")) as Omit<Layer, "from">[] | null;
+    const list = (await shell?.ask(frame, "layers", want)) as Omit<Layer, "from">[] | null;
     if (turn !== this.#turn) return;
     // The page tells of every small change. Only other elements are worth looking for in the code.
     const seen = frame + JSON.stringify(list?.map((l) => [l.id, l.text]));
@@ -153,7 +153,7 @@ export class Design {
     for (let i = 0; i < 5 && !known(); i++) {
       if (!this.#others().includes(frame)) return false; // its page loaded again
       if (i) await sleep(150);
-      if (!known()) await this.survey(frame);
+      if (!known()) await this.survey(frame, true, id);
     }
     if (!known() || (label && this.layers.find((l) => l.id === id)!.label !== label)) return false;
     const other = id !== this.id;
