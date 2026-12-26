@@ -5,9 +5,25 @@
   import type { WebTab, Webs } from "./webs.svelte.ts";
 
   // hidden: something of weft lies over the page. The page would cover it, so a picture of the page takes its place.
-  let { webs, tab, shell, hidden, onnote, onerror }: { webs: Webs; tab: WebTab; shell: WeftShell; hidden: boolean; onnote: (text: string) => void; onerror: (e: unknown) => void } = $props();
+  let { webs, tab, shell, hidden: away, note, onerror }: { webs: Webs; tab: WebTab; shell: WeftShell; hidden: boolean; note: string; onerror: (e: unknown) => void } = $props();
   let place: HTMLElement;
   let picture = $state("");
+  // Whatever else of weft opens over the page: a menu, a question.
+  let lies = $state(false);
+  const hidden = $derived(away || lies);
+  $effect(() => {
+    let soon = 0;
+    const look = () => {
+      soon = 0;
+      const p = place.getBoundingClientRect();
+      lies = [...document.querySelectorAll("dialog[open], [role=menu], [role=dialog], .menu")].some((e) => { const b = e.getBoundingClientRect(); return e.tagName === "DIALOG" || (b.width > 0 && b.right > p.left && b.left < p.right && b.bottom > p.top && b.top < p.bottom); });
+    };
+    const see = new MutationObserver(() => { soon ||= requestAnimationFrame(look); });
+    see.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open"] });
+    look();
+    return () => { see.disconnect(); cancelAnimationFrame(soon); };
+  });
+  let wrong = $state(""); // about what was typed as an address, until something else is typed
   let writing = $state<string | null>(null);
   const at = $derived(URL.parse(tab.address));
   const rest = $derived(at ? tab.address.slice(tab.address.indexOf(at.host) + at.host.length).replace(/^\/$/, "") : "");
@@ -37,8 +53,10 @@
   $effect(() => { const id = tab.id; return () => { shell.web("show", id, null).catch(() => {}); }; });
 
   const use = (what: "back" | "forward" | "again" | "go", address = "") => {
-    webs.take(tab.id); // now the person has it
-    shell.web(what, tab.id, address).then((r) => { const no = (r as { no?: string } | null)?.no; if (no) onnote(no); else writing = null; }, onerror);
+    wrong = "";
+    if (!tab.check || what === "go") webs.take(tab.id); // now the person has it. A site that asks for a person can load again
+    if (what === "go") tab.own = true;
+    shell.web(what, tab.id, address).then((r) => { const no = (r as { no?: string } | null)?.no; if (no) wrong = no; else writing = null; }, onerror);
   };
   const all = (e: FocusEvent) => { writing = tab.address; const f = e.currentTarget as HTMLInputElement; requestAnimationFrame(() => f.select()); };
 </script>
@@ -49,17 +67,19 @@
     <button class="icon" aria-label="Forward" title="Forward" disabled={!tab.forward} onclick={() => use("forward")}><i aria-hidden="true" class="codicon codicon-arrow-right"></i></button>
     <button class="icon" aria-label="Load again" title="Load again" onclick={() => use("again")}><i aria-hidden="true" class="codicon codicon-refresh" class:turns={tab.loading}></i></button>
     <form onsubmit={(e) => { e.preventDefault(); use("go", writing ?? ""); }}>
-      <input aria-label="Address on the web" spellcheck="false" autocomplete="off" value={writing ?? ""} oninput={(e) => (writing = e.currentTarget.value)} onfocus={all} onblur={() => (writing = null)} onkeydown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} />
+      <input aria-label="Address on the web" spellcheck="false" autocomplete="off" value={writing ?? ""} oninput={(e) => { writing = e.currentTarget.value; wrong = ""; }} onfocus={all} onblur={() => (writing = null)} onkeydown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} />
       {#if writing === null}<span class="where" aria-hidden="true" title={tab.address}>{#if at?.protocol === "http:"}<em>Not secure</em>{/if}<b>{at?.host ?? ""}</b>{rest}</span>{/if}
     </form>
     <button class="icon" aria-label="Open in your browser" title={at?.protocol === "https:" ? "Open in your browser" : "Only a page with https opens in your browser"} disabled={at?.protocol !== "https:"} onclick={() => shell.openWeb(tab.address).catch(onerror)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
   </div>
-  <div class="page" bind:this={place}>{#if picture}<img src={picture} alt="" />{/if}</div>
+  <div class="page" bind:this={place}>{#if picture}<img src={picture} alt="" />{:else if tab.no}<p><strong>This page did not open.</strong>{tab.no}</p>{/if}</div>
   <div class="who" role="status">
-    {#if tab.check}<State is="asks" /><span>Only you can answer this.</span><small>weft never does it for you.</small>
+    {#if wrong || note}<span>{wrong || note}</span>{:else if tab.check}<State is="asks" /><span>Only you can answer this.</span><small>weft never does it for you.</small>
     {:else if tab.taken}<State is="loose" /><span>You have this page.</span><small>{tab.by} waits.</small><button class="strong" onclick={() => webs.goOn(tab.id)}>Let {tab.by} go on</button>
     {:else if tab.busy}<State is="working" /><span>{tab.by} {tab.busy === "search" ? "searches here" : "reads this page"}.</span><button onclick={() => webs.take(tab.id)}>Take over</button>
-    {:else}<State is="done" /><span>{tab.by} opened this page.</span>{/if}
+    {:else if tab.no}<State is="failed" /><span>This page did not open.</span>
+    {:else if tab.loading}<State is="working" /><span>Loading {at?.hostname}</span>
+    {:else}<State is="done" /><span>{tab.own ? "You" : tab.by} opened this page.</span>{/if}
   </div>
 </section>
 
@@ -79,7 +99,9 @@
   .where { border: 1px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); pointer-events: none; }
   .where b { font-weight: inherit; color: var(--ink-hi); }
   .where em { margin-right: 8px; font-style: normal; color: var(--weld); }
-  .page { flex: 1; min-height: 0; overflow: hidden; background: #fff; }
+  .page { flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
+  .page p { display: grid; gap: 6px; max-width: 420px; margin: 18vh auto 0; padding: 0 24px; color: var(--ink-3); }
+  .page strong { font-size: 15px; font-weight: 600; color: var(--ink-hi); }
   img { display: block; width: 100%; height: 100%; object-fit: fill; }
   .who { display: flex; align-items: center; gap: 10px; flex: none; height: 44px; padding: 0 16px; white-space: nowrap; overflow: hidden; }
   .who span { color: var(--ink-hi); }

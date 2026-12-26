@@ -15,6 +15,8 @@ export interface WebTab {
   words: string; // what it searches, or the address it reads
   taken: boolean; // the person has it, and the agent waits
   check: boolean; // the site wants to know that a person is there
+  no: string; // why there is no page to see
+  own: boolean; // the person typed the address
 }
 interface Read { address: string; title: string; text: string; check: boolean; found: { address: string; title: string; says: string }[]; no?: string }
 
@@ -68,7 +70,7 @@ export class Webs {
   async #visit(m: Errand, address: string, search: string, left: () => boolean): Promise<Read | "exa"> {
     const id = m.thread;
     const nothing = { address, title: "", text: "", check: false, found: [] };
-    if (!this.of(id)) this.tabs.push({ id, by: m.by, address, title: "", back: false, forward: false, loading: true, busy: "", words: "", taken: false, check: false });
+    if (!this.of(id)) this.tabs.push({ id, by: m.by, address, title: "", back: false, forward: false, loading: true, busy: "", words: "", taken: false, check: false, no: "", own: false });
     const tab = () => {
       if (left()) throw new No("The person stopped this.");
       const t = this.of(id);
@@ -81,7 +83,7 @@ export class Webs {
       while (tab().taken) { had = true; await sleep(150); }
       return had;
     };
-    Object.assign(tab(), { by: m.by, busy: search ? "search" : "read", words: search || address });
+    Object.assign(tab(), { own: false, by: m.by, busy: search ? "search" : "read", words: search || address });
     this.#said.delete(id);
     try {
       for (;;) {
@@ -136,16 +138,14 @@ export class Webs {
     this.tabs = [];
     this.#shell?.web("end");
   }
-  /** What the shell tells. Gives what the person should hear. */
-  heard(m: PageMessage): string {
-    if (!("name" in m)) return "";
+  /** What the shell tells. */
+  heard(m: PageMessage) {
+    if (!("name" in m)) return;
     const t = this.of(m.name);
-    if (!t) return "";
-    if (m.kind === "web") Object.assign(t, { address: m.address || t.address, title: m.title === m.address ? "" : m.title, back: m.back, forward: m.forward, loading: m.loading });
+    if (!t) return;
+    if (m.kind === "web") Object.assign(t, { no: m.no, address: m.address || t.address, title: m.title === m.address ? "" : m.title, back: m.back, forward: m.forward, loading: m.loading });
     // Who answers the site has to click in the page, and the agent goes on right after that.
     else if (m.kind === "web-press" && !t.check) this.take(t.id);
     else if (m.kind === "web-gone") this.tabs = this.tabs.filter((x) => x !== t);
-    else if (m.kind === "web-no") return m.no;
-    return "";
   }
 }

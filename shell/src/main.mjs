@@ -243,7 +243,7 @@ async function start() {
     if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
   });
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
-  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m) });
+  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); } });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,

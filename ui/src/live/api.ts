@@ -24,9 +24,8 @@ export type PageMessage =
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name: ""; done: number; total: number }
   | { kind: "links"; name: string; links: string[] }
-  | { kind: "web"; name: string; address: string; title: string; back: boolean; forward: boolean; loading: boolean }
+  | { kind: "web"; name: string; address: string; title: string; back: boolean; forward: boolean; loading: boolean; no: string }
   | { kind: "web-press" | "web-gone"; name: string }
-  | { kind: "web-no"; name: string; no: string }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
 
 export interface Rect { x: number; y: number; width: number; height: number }

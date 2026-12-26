@@ -164,7 +164,7 @@
           {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
           <h2>Pages that agents open</h2>
-          <p>They open in a tab of weft, apart from your app and its sign-ins.{#if hasExa} Files such as PDFs are read through Exa.{/if}</p>
+          <p>They open in a tab of weft, apart from your app and its sign-ins.{#if hasExa}{" "}Files such as PDFs are read through Exa.{/if}</p>
           <button class="plain" disabled={forgot === "now"} onclick={forgetSites}>Forget what sites have stored</button>{#if forgot === "done"}<span class="said" role="status">Forgotten.</span>{/if}
         {:else if at === "files"}
           <h1>Files</h1>

@@ -63,6 +63,7 @@ before(async () => {
         return html(`<title>Results</title><article><h2><a href="https://duckduckgo.com/y.js?ad=1">An advertisement</a></h2></article><article><h2><a href="https://docs.example.com/ferry">Ferries</a></h2><div>All the ferries to Hvar, with their times and prices for this summer.</div></article>
           <article><h2><a href="http://127.0.0.1:${port}/found">Near</a></h2></article>`);
       }
+      if (u.hostname === "broken.example.com") return Response.error();
       return html("<title>Nothing</title>");
     });
   }, nearPort);
@@ -159,6 +160,24 @@ test("the bar above the page", async () => {
   await tab("Ferries").waitFor();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await tab("Slow").waitFor();
+  // A page that does not open says why in its place, and weft's list opens from inside a page.
+  await field.fill("broken.example.com");
+  await win.keyboard.press("Enter");
+  await page.getByText("This page did not open.").first().waitFor();
+  await until(async () => !(await views()).some((v) => v.shown), "no empty page over it");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await until(async () => (await views()).some((v) => v.shown), "the page is there again");
+  await weft.evaluate(({ webContents, session }) => { const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("persist:web")); w.focus(); w.sendInputEvent({ type: "keyDown", keyCode: "k", modifiers: [process.platform === "darwin" ? "meta" : "control"] }); });
+  await win.getByRole("dialog", { name: "All commands" }).waitFor();
+  await win.keyboard.press("Escape");
+  // A menu of weft that reaches over the page is not cut.
+  await win.locator('nav button[aria-label^="Files"]').click();
+  await win.locator("aside").getByText("index.html").first().click({ button: "right" });
+  await win.getByRole("menuitem", { name: "Delete" }).click();
+  await win.getByRole("dialog", { name: /Delete/ }).waitFor();
+  await until(async () => !(await views()).some((v) => v.shown), "the question lies over the page");
+  await win.keyboard.press("Escape");
+  await until(async () => (await views()).some((v) => v.shown), "the page is back after the question");
   // What lies over the page is seen: a picture takes the place of the page.
   await win.locator("header h1").click();
   await win.keyboard.press("ControlOrMeta+k");

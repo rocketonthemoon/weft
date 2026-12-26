@@ -103,9 +103,9 @@ const why = (e) => {
 };
 
 /**
- * @param {{ win: Electron.BrowserWindow, session: Electron.Session, View: typeof Electron.WebContentsView, tell: (m: object) => void }} options
+ * @param {{ win: Electron.BrowserWindow, session: Electron.Session, View: typeof Electron.WebContentsView, tell: (m: object) => void, call: () => void }} options
  */
-export function web({ win, session, View, tell }) {
+export function web({ win, session, View, tell, call }) {
   const tabs = new Map();
 
   const hosts = new Map(); // whether a name leads to this computer or its network, for a minute
@@ -133,15 +133,17 @@ export function web({ win, session, View, tell }) {
   session.setPermissionCheckHandler(() => false);
   session.on("will-download", (e, _, contents) => {
     e.preventDefault();
-    for (const t of tabs.values()) if (t.wc === contents) t.file = true;
+    for (const t of tabs.values()) if (t.wc === contents) { t.file = true; t.no = "That is a file. weft keeps no files from the web."; t.now(); }
   });
 
   function make(id) {
     const view = new View({ webPreferences: { session, preload: undefined, nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, disableDialogs: true, navigateOnDragDrop: false, backgroundThrottling: false } });
     const wc = view.webContents;
-    const t = { id, view, wc, file: false, pressed: 0, shown: false };
+    const t = { id, view, wc, file: false, pressed: 0, shown: false, came: false, no: "", now: () => {} };
     tabs.set(id, t);
     view.setBackgroundColor("#ffffff");
+    // Not before there is something: a page that is not here yet is a white area.
+    t.place = () => view.setVisible(t.shown && t.came && !t.no);
     view.setBounds({ x: 0, y: 0, width: 1100, height: 760 }); // until it is shown; a page looks at how wide it is
     view.setVisible(false);
     win.contentView.addChildView(view);
@@ -150,8 +152,12 @@ export function web({ win, session, View, tell }) {
     const now = () => {
       if (wc.isDestroyed()) return;
       const h = wc.navigationHistory;
-      tell({ kind: "web", name: id, address: wc.getURL(), title: wc.getTitle(), back: h.canGoBack(), forward: h.canGoForward(), loading: wc.isLoadingMainFrame() });
+      tell({ kind: "web", name: id, address: wc.getURL(), title: wc.getTitle(), back: h.canGoBack(), forward: h.canGoForward(), loading: wc.isLoadingMainFrame(), no: t.no });
     };
+    t.now = () => { t.place(); now(); };
+    wc.on("did-start-navigation", (e) => { if (e.isMainFrame && !e.isSameDocument) t.no = ""; });
+    wc.on("did-navigate", () => { t.came = true; t.place(); });
+    wc.on("did-fail-load", (_, code, name, __, main) => { if (main && code !== -3) { t.no = why({ message: name }); t.now(); } });
     for (const e of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) wc.on(e, now);
     const outside = (e) => { if (!/^https?:/i.test(e.url)) e.preventDefault(); };
     wc.on("will-navigate", outside);
@@ -162,6 +168,12 @@ export function web({ win, session, View, tell }) {
       return { action: "deny" };
     });
     wc.on("will-prevent-unload", (e) => e.preventDefault()); // a page can't hold on to its tab
+    // The keys for weft's list of commands work here, too.
+    wc.on("before-input-event", (e, k) => {
+      if (k.type !== "keyDown" || k.isAutoRepeat || k.key.toLowerCase() !== "k" || k.alt || k.shift || !(process.platform === "darwin" ? k.meta && !k.control : k.control && !k.meta)) return;
+      e.preventDefault();
+      call();
+    });
     wc.on("input-event", (_, input) => {
       if (input.type !== "mouseDown" && input.type !== "rawKeyDown" && input.type !== "keyDown") return;
       t.pressed = Date.now();
@@ -189,7 +201,7 @@ export function web({ win, session, View, tell }) {
       // Keys never go to a page that nobody sees.
       if (!on && t.wc.isFocused() && !win.isDestroyed()) win.webContents.focus();
       t.shown = on;
-      t.view.setVisible(on);
+      t.place();
     }
   }
 
@@ -252,7 +264,7 @@ export function web({ win, session, View, tell }) {
       else {
         const to = typed(address);
         if (!to) return { no: "That is not an address on the web. Your own app is on the canvas." };
-        t.wc.loadURL(to).catch((e) => { if (!/ERR_ABORTED/.test(String(e?.message)) && tabs.has(id)) tell({ kind: "web-no", name: id, no: why(e) }); });
+        t.wc.loadURL(to).catch(() => {}); // the page says why
         t.wc.focus();
       }
       return {};

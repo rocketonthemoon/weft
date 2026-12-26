@@ -15,6 +15,10 @@
     box?.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   });
   const focused = (node: HTMLElement) => node.focus();
+  // However it closes, the focus goes back, unless something else took it.
+  $effect(() => () => { setTimeout(() => { if (document.activeElement === document.body) from?.focus(); }); });
+  let mouse = ""; // A list that opens under the mouse hears a move that nobody made.
+  const over = (e: PointerEvent, i: number) => { const now = `${e.clientX} ${e.clientY}`; if (mouse && mouse !== now) at = i; mouse = now; };
   const leave = () => { onclose(); from?.focus(); };
   const take = (one: T) => { leave(); onchoose(one); };
   function key(e: KeyboardEvent) {
@@ -36,7 +40,7 @@
   <input use:focused role="combobox" aria-expanded="true" aria-controls="picks" aria-activedescendant="pick-{at}" aria-label={field} placeholder={hint} spellcheck="false" bind:value={text} />
   <div id="picks" role="listbox" aria-label={name}>
     {#each list ?? [] as one, i (id(one))}
-      <button id="pick-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} title={title?.(one)} onclick={() => take(one)} onpointermove={() => (at = i)}>{@render row(one)}</button>
+      <button id="pick-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} title={title?.(one)} onclick={() => take(one)} onpointermove={(e) => over(e, i)}>{@render row(one)}</button>
     {/each}
     {#if list && !list.length}<p>{none}</p>{/if}
   </div>

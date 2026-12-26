@@ -64,8 +64,12 @@ test("type, and Enter does it", async () => {
   await press("Enter");
   await win.getByRole("region", { name: "Settings" }).getByRole("heading", { name: "Terminal" }).waitFor();
   await press("ControlOrMeta+k");
-  await win.keyboard.type("zzz");
-  await win.getByText("weft has nothing with this in its name.").waitFor();
+  for (const [word, name] of [["undo", "Take a change back"], ["theme", "Settings: Look"], ["commit", "Show Source Control"]]) {
+    await win.getByRole("combobox", { name: "What do you want to do?" }).fill(word);
+    assert.ok((await names()).includes(name), word);
+  }
+  await win.getByRole("combobox", { name: "What do you want to do?" }).fill("zzz");
+  await win.getByText("weft has no command like this.").waitFor();
   await press("Escape");
   await list().waitFor({ state: "detached" });
 });
