@@ -31,13 +31,18 @@ const button = (name) => win.getByRole("button", { name, exact: true });
 const edge = (name) => win.getByRole("separator", { name: `Size of ${name}` });
 const width = async (selector) => { const b = await win.locator(selector).boundingBox(); return Math.round(b?.width ?? 0); };
 const menu = (label) => weft.evaluate(({ Menu }, l) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === l)?.click(); }, label);
-/** Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. */
+/**
+ * Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. weft's own page is
+ * told too when the mouse enters a page, so its first move there and the hover prove nothing. The next move does.
+ */
 async function rest(name) {
   const b = await edge(name).boundingBox();
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await until(async () => {
+    await win.mouse.move(x - 1, y);
+    await edge(name).evaluate((e) => { window.felt = false; e.onpointermove = () => (window.felt = true); });
     await win.mouse.move(x, y);
-    return edge(name).evaluate((e) => e.matches(":hover"));
+    return win.evaluate(() => window.felt);
   }, `the mouse is on the edge of ${name}`);
   return [x, y];
 }
@@ -48,11 +53,8 @@ const listen = () => win.evaluate(() => {
 });
 /** The edge has the mouse. */
 const held = () => win.waitForSelector(".sash.held").catch(async (e) => {
-  const more = await win.evaluate(() => { const r = document.querySelector(".sash.bottom")?.getBoundingClientRect(); const at = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return JSON.stringify({ seen: window.seen, focus: document.hasFocus(), rect: r, at: at && `${at.tagName}.${at.className}`, body: document.body.className, inner: [innerWidth, innerHeight], hidden: document.hidden }); });
-  const pages = await Promise.all(win.frames().slice(1).map((f) => f.evaluate(() => `${location.href} ${innerWidth}x${innerHeight}: ${window.heard?.join("; ")}`).catch((x) => x.message)));
-  throw new Error(`${e.message}\nWEFT ${more}\nPAGES ${pages.join(" | ")}`);
+  throw new Error(`${e.message}\nThe window saw: ${await win.evaluate(() => `${window.seen.join("; ")}. It has the focus: ${document.hasFocus()}`)}`);
 });
-const spy = () => Promise.all(win.frames().slice(1).map((f) => f.evaluate(() => { window.heard = []; for (const t of ["pointerdown", "pointermove", "pointerup"]) addEventListener(t, (e) => window.heard.push(`${t} ${e.buttons} ${e.clientX},${e.clientY}`), true); }).catch(() => {})));
 async function pull(name, dx, dy) {
   await listen();
   const [x, y] = await rest(name);
@@ -187,7 +189,6 @@ test("a pull goes on when the hold on the mouse is lost halfway", async () => {
   const panel = win.getByRole("region", { name: "Terminal" });
   const [x, y] = await rest("the terminal");
   await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
-  await spy();
   await win.mouse.down();
   await held();
   await win.mouse.move(x, y + 5);
