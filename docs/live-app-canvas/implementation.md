@@ -533,13 +533,21 @@ What was tried first, and what came of it:
 ## Agents search the web
 
 - **`web`** searches, or reads up to five pages. Many agents can do that by themselves; this is for all others, too.
-- Searches go to a search service (Exa), which allows them without a key up to a limit that it does not publish. The person can add
-  their own key; it is kept in the key store of the computer and never shown again. Asking a search engine's own page was tried
-  first: it wants proof that a person is there, and weft does not get around that.
+- **Pages open in weft's own browser**, in a tab beside the canvas that never comes to the front by itself. The person can
+  watch, take the page over with a click, and let the agent go on. The page has a store of its own, apart from the person's
+  browser, from weft and from the app. It gets no permissions, opens no windows, stores no files, and nothing in it reaches
+  this computer or its network, also not after a redirect. "Forget what sites have stored" is in Settings.
+- **The person chooses what searches:** a search service (Exa), as from the start, or the browser with DuckDuckGo. Exa works
+  without a key up to a limit that it does not publish. The person can add their own key; it is kept in the key store of the
+  computer and never shown again.
+- **Some sites want to know that a person is there.** weft never answers that and does not get around it. The agent waits, and
+  the person answers in the page, stops, or uses Exa for this one.
+- Only DuckDuckGo's normal page is offered: the terms of other engines that were looked at forbid programs.
+- The browser reads pages. A file, such as a PDF, is read by Exa, and only if the person searches with it.
 - **An address can carry something out of the project.** So only addresses that a search gave to this thread are read without a
   question. "Always allow" is for one site. Addresses of this computer and its network are refused.
 - What comes back is marked as content, not as an instruction.
-- Without a key the service only answers a direct IPv4 connection. In other networks weft says that it needs a key.
+- Without a key Exa only answers a direct IPv4 connection. In other networks weft says that it needs a key.
 
 ## What agents may do without a question
 

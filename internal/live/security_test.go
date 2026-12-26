@@ -132,6 +132,7 @@ func TestAPageDoesNotNameWhatASearchFound(t *testing.T) {
 		}
 		return 200, text
 	}
+	d.fakeWindow(func(string, json.RawMessage) string { return `{"is":{"exa":true}}` })
 	d.ask(`tool web {"search":"x"}`)
 	if n := len(d.s.webFound[d.thread]); n != mostOfOne || !d.s.found(d.thread, "https://blog.example.com/a") {
 		t.Errorf("%d addresses are free", n)

@@ -1,0 +1,151 @@
+// The pages of the web that agents open, one tab for each thread. The shell has the pages; this says who has them now, and does
+// the errands of the core there. A tab opens in the background: it never takes the person from what they do.
+import type { PageMessage, WeftShell } from "./api.ts";
+import { No, type Errand } from "./hands.svelte.ts";
+
+export interface WebTab {
+  id: string; // the thread
+  by: string;
+  address: string;
+  title: string;
+  back: boolean;
+  forward: boolean;
+  loading: boolean;
+  busy: "" | "read" | "search"; // what the agent does there now
+  words: string; // what it searches, or the address it reads
+  taken: boolean; // the person has it, and the agent waits
+  check: boolean; // the site wants to know that a person is there
+}
+interface Read { address: string; title: string; text: string; check: boolean; found: { address: string; title: string; says: string }[]; no?: string }
+
+export const nameOf = (t: WebTab | undefined) => t?.title || URL.parse(t?.address ?? "")?.hostname || "Web";
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const engine = "https://duckduckgo.com/?q=";
+
+export class Webs {
+  tabs = $state<WebTab[]>([]);
+  #shell: WeftShell | undefined;
+  #browser: () => boolean; // the person wants searches in the browser
+  #turns = new Map<string, Promise<unknown>>(); // one errand of a thread after the other
+  #said = new Map<string, "stop" | "exa">(); // what the person answered instead of the site
+
+  constructor(shell: WeftShell | undefined, browser: () => boolean) {
+    this.#shell = shell;
+    this.#browser = browser;
+  }
+  of = (id: string) => this.tabs.find((t) => t.id === id);
+
+  /** Does an errand: a search, or some pages to read. */
+  async run(m: Errand, left: () => boolean): Promise<object> {
+    if (!this.#shell) throw new No("There is no browser here.");
+    if (m.in.search !== undefined && !this.#browser()) return { exa: true };
+    const before = this.#turns.get(m.thread) ?? Promise.resolve();
+    const mine = before.catch(() => {}).then(() => this.#do(m, left));
+    this.#turns.set(m.thread, mine);
+    try {
+      return await mine;
+    } finally {
+      if (this.#turns.get(m.thread) === mine) this.#turns.delete(m.thread);
+    }
+  }
+
+  async #do(m: Errand, left: () => boolean): Promise<object> {
+    if (m.in.search !== undefined) {
+      const r = await this.#visit(m, engine + encodeURIComponent(m.in.search), m.in.search, left);
+      if (r === "exa") return { exa: true };
+      if (r.no) throw new No(r.no);
+      return { found: r.found, text: r.text };
+    }
+    const pages = [];
+    for (const address of m.in.pages ?? []) {
+      const r = await this.#visit(m, address, "", left);
+      if (r === "exa") pages.push({ address, exa: true });
+      else pages.push(r.no ? { address, no: r.no } : { address: r.address, title: r.title, text: r.text });
+    }
+    return { pages };
+  }
+
+  async #visit(m: Errand, address: string, search: string, left: () => boolean): Promise<Read | "exa"> {
+    const id = m.thread;
+    const nothing = { address, title: "", text: "", check: false, found: [] };
+    if (!this.of(id)) this.tabs.push({ id, by: m.by, address, title: "", back: false, forward: false, loading: true, busy: "", words: "", taken: false, check: false });
+    const tab = () => {
+      if (left()) throw new No("The person stopped this.");
+      const t = this.of(id);
+      if (!t) throw new No("The person closed the tab with that page.");
+      return t;
+    };
+    /** Waits while the person has the page. Says whether they had it. */
+    const free = async () => {
+      let had = false;
+      while (tab().taken) { had = true; await sleep(150); }
+      return had;
+    };
+    Object.assign(tab(), { by: m.by, busy: search ? "search" : "read", words: search || address });
+    this.#said.delete(id);
+    try {
+      for (;;) {
+        await free();
+        const went = (await this.#shell!.web("open", id, address)) as { no?: string; file?: boolean } | null;
+        if (await free()) continue; // the person went somewhere else in it
+        if (went?.file) return this.#browser() ? { ...nothing, no: "That is a file and not a page, so weft can't read it." } : "exa";
+        if (went?.no) return { ...nothing, no: went.no };
+        let asked = 0; // since when the site asks for a person
+        let r: Read | null;
+        for (;;) {
+          r = (await this.#shell!.web("read", id, !!search)) as Read | null;
+          const t = tab();
+          if (r?.no || !r?.check || t.taken) break;
+          // Some sites only look at the browser for a moment, and then go on by themselves.
+          asked ||= Date.now();
+          if (Date.now() - asked > 2000) t.check = true;
+          await sleep(400);
+          const said = this.#said.get(id);
+          if (said === "exa") return "exa";
+          if (said) return { ...nothing, no: `The site wants to know that a person is there, and the person did not go on with it.${search ? " They stopped the search." : ""}` };
+        }
+        tab().check = false;
+        if (await free()) continue;
+        return r ?? { ...nothing, no: "The page does not answer." };
+      }
+    } finally {
+      const t = this.of(id);
+      if (t) Object.assign(t, { busy: "", check: false, words: "" });
+      if (t?.taken) this.goOn(id);
+    }
+  }
+
+  /** The person's answer when a site asks for a person. */
+  answer(id: string, what: "stop" | "exa") { this.#said.set(id, what); }
+  take(id: string) {
+    const t = this.of(id);
+    if (!t?.busy) return;
+    t.taken = true;
+    this.#shell?.web("sound", id, true);
+  }
+  goOn(id: string) {
+    const t = this.of(id);
+    if (t) t.taken = false;
+    this.#shell?.web("sound", id, false);
+  }
+  close(id: string) {
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    this.#shell?.web("close", id);
+  }
+  end() {
+    this.tabs = [];
+    this.#shell?.web("end");
+  }
+  /** What the shell tells. Gives what the person should hear. */
+  heard(m: PageMessage): string {
+    if (!("name" in m)) return "";
+    const t = this.of(m.name);
+    if (!t) return "";
+    if (m.kind === "web") Object.assign(t, { address: m.address || t.address, title: m.title === m.address ? "" : m.title, back: m.back, forward: m.forward, loading: m.loading });
+    // Who answers the site has to click in the page, and the agent goes on right after that.
+    else if (m.kind === "web-press" && !t.check) this.take(t.id);
+    else if (m.kind === "web-gone") this.tabs = this.tabs.filter((x) => x !== t);
+    else if (m.kind === "web-no") return m.no;
+    return "";
+  }
+}

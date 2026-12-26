@@ -33,6 +33,9 @@
   import DiffPanel from "./DiffPanel.svelte";
   import ExportForm from "./ExportForm.svelte";
   import GoToFile from "./GoToFile.svelte";
+  import Commands, { type Command } from "./Commands.svelte";
+  import WebPage from "./WebPage.svelte";
+  import { nameOf, Webs } from "./webs.svelte.ts";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
   import Images from "./Images.svelte";
@@ -86,6 +89,7 @@
   let spaceHeld = $state(false);
   let view: HTMLElement;
   const agents = new Agents();
+  const webs = new Webs(core.shell, () => chosenSettings.now["web.searchWith"] === "browser");
   let touched = 0; // when the person last moved the canvas
   const hands = new Hands(core.shell, {
     canvas: () => canvas,
@@ -107,6 +111,7 @@
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
+    web: (m, left) => webs.run(m, left),
     async other(m, spot, left) {
       const i = m.in;
       const board = (page: string) => {
@@ -440,14 +445,19 @@
   let shownDiff = $state<Shown | null>(null);
   let diffTab = $state<Shown | null>(null); // it stays when something else is in front
   $effect(() => { if (shownDiff) diffTab = shownDiff; });
-  const facing = $derived<Front>(settings ? "settings" : reviewing ? "review" : shownDiff ? "changes" : code.shown && code.tabs.length ? "code" : "canvas");
+  // Pages of the web that agents opened. This one is in front.
+  let webShown = $state("");
+  const webTab = $derived(webs.of(webShown));
+  $effect(() => { if (shownDiff || reviewing || code.shown) webShown = ""; });
+  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : shownDiff ? "changes" : code.shown && code.tabs.length ? "code" : "canvas");
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
-  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(settingsTab ? ["settings"] as const : [])]);
+  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
   function bring(to: Front) {
     if (to === "settings") return openSettings();
     settings = false;
+    webShown = to.startsWith("web ") ? to.slice(4) : "";
     reviewing = to === "review";
     if (reviewing) return void (reviewTab = true);
     shownDiff = to === "changes" ? diffTab : null;
@@ -458,6 +468,7 @@
     if (what === "settings") shutSettings();
     else if (what === "review") reviewing = reviewTab = false;
     else if (what === "changes") shownDiff = diffTab = null;
+    else if (what.startsWith("web ")) webs.close(what.slice(4));
   }
   const git = new Git({
     project: () => project?.id ?? 0,
@@ -768,6 +779,7 @@
   const wheelZooms = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; deltaX: number }) => e.ctrlKey || e.metaKey || chosenSettings.now["canvas.wheel"] === "zoom" && !e.shiftKey && !e.deltaX;
 
   onMount(() => {
+    core.shell?.web("end").catch(() => {}); // from before the window was loaded again
     core.shell?.onPage(fromPage);
     addEventListener("keydown", (e) => { // Sending is the end of writing.
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
@@ -786,7 +798,8 @@
     core.shell?.onExport(() => { openExport().catch(fail); });
     core.shell?.onMark(point);
     core.shell?.onMenu((what) => {
-      if (what === "open") chooseFolder().catch(fail);
+      if (what === "commands") calling = !calling;
+      else if (what === "open") chooseFolder().catch(fail);
       else if (what === "goto") goTo();
       else if (what === "settings") openSettings();
       else if (what === "keys") openSettings("keys");
@@ -893,7 +906,8 @@
       left = "canvas";
       follow = false;
       git.clear();
-      picking = asking = editing = going = false;
+      picking = asking = editing = going = calling = false;
+      webs.end();
       drafts.end();
       code.clear();
       draft = blank();
@@ -1154,6 +1168,7 @@
   function fromPage(m: core.PageMessage) {
     if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
     if (m.kind === "health") return void (health = m.now);
+    if (m.kind === "web" || m.kind === "web-press" || m.kind === "web-gone" || m.kind === "web-no") { const no = webs.heard(m); if (no) say(no, true); return; }
     if (m.kind === "back") return void hands.back().catch(fail);
     if (m.kind === "took") return hands.took(m.key);
     const frame = canvas.frames.find((f) => f.name === m.name);
@@ -1602,6 +1617,14 @@
   }
   // An agent that asks stands still, so it shows wherever the person is.
   const callers = $derived(new Set(agents.calls.map(agents.nameOf)).size > 1 || agents.calls.length > 1 ? `${agents.calls.length} agents ask you` : agents.calls[0] ? `${agents.nameOf(agents.calls[0])} asks you` : "");
+  /** A site asks the person something, while an agent wants to read it. */
+  const webCheck = $derived(webs.tabs.find((t) => t.check && t.id === agents.open) ?? webs.tabs.find((t) => t.check));
+  let webAsked = "";
+  $effect(() => {
+    const now = webCheck?.id ?? "";
+    if (now && now !== webAsked) untrack(() => tell(`${webCheck!.by} asks you something`, "A site wants to know that you are a person.", now));
+    webAsked = now;
+  });
   async function answer() {
     const t = agents.calls.find((x) => x.id === agents.open) ?? agents.calls[0];
     if (!t) return;
@@ -1661,7 +1684,48 @@
   }
 
   let going = $state(false); // to a file
-  const goTo = () => { if (project && !home) { picking = false; going = true; } };
+  const goTo = () => { if (project && !home) { picking = calling = false; going = true; } };
+  let calling = $state(false); // the list of all commands
+  /** What can be done now. The names are those of the list of keys, so each shows its keys. */
+  function commands(): Command[] {
+    const list: Command[] = [];
+    const can = (when: unknown, name: string, icon: string, run: () => void, more = false) => { if (when) list.push({ name, icon, run, more }); };
+    const pages = canvas.artboards.length > 0 && !draw.path && !home;
+    const inFiles = project && !home;
+    can(inFiles, "Go to a file", "go-to-file", goTo);
+    can(inFiles, "Search in files and pages", "search", openSearch);
+    can(facing === "code" && code.tab, "Save", "save", () => save());
+    can(code.dirty.length, "Save all", "save-all", () => save(true));
+    can(inFiles && agents.agent, "New thread", "sparkle", () => { openSide("agent"); tick().then(() => agentPanel?.begin(agents.agent!.id)); });
+    can(inFiles, "Write to the agent", "comment", () => { openSide("agent"); tick().then(() => agentPanel?.focus()); });
+    can(covered && !home, "Back to the canvas", "browser", toCanvas);
+    can(pages, "Choose an element", "inspect", () => { toCanvas(); if (!choosing) setWay("choose"); });
+    can(pages && project, "Add a comment", "comment-discussion", () => { toCanvas(); if (!comments.placing) setWay("comment"); });
+    can(pages && project, "Ask about an area", "screen-cut", () => { toCanvas(); if (!marking) setWay("area"); });
+    can(pages, "Show this page", "screen-normal", () => { toCanvas(); zooms[1][2](); });
+    can(pages, "Show all pages", "screen-full", () => { toCanvas(); zooms[2][2](); });
+    can(draw.path, "Show all artboards", "screen-full", () => { toCanvas(); zooms[2][2](); });
+    can(pages || draw.path, "Zoom to 100%", "zoom-in", () => { toCanvas(); zooms[0][2](); });
+    can(pages && project, "Take a change back", "discard", () => { design.undo().then((s) => { if (s) say(s, true); }, fail); });
+    can(pages && project, "Do it again", "redo", () => { design.redo().then((s) => { if (s) say(s, true); }, fail); });
+    can(pages || draw.path && draw.boards.length, "Export", "export", () => { toCanvas(); openExport().catch(fail); });
+    can(project, "New terminal", "terminal", () => { newTerminal().catch(fail); });
+    can(agents.thread?.files.length, "Review what the agent changed", "check", openReview);
+    can(git.now?.has === "yes", "Change the branch", "git-branch", () => (picking = true));
+    can(git.now?.canAsk && git.now.upstream, "Create a pull request", "git-pull-request-create", () => (asking = true));
+    can(true, "Left pane", "layout-sidebar-left", () => showPane("left", !leftShown));
+    can(project, "Bottom pane", "layout-panel", toggleTerminal);
+    can(!home, "Right pane", "layout-sidebar-right", () => showPane("right", !agentShown));
+    for (const [to, icon] of [["canvas", "browser"], ["files", "files"], ["images", "file-media"], ["run", "run-all"], ["comments", "comment"], ["git", "source-control"]] as [Left, string][]) can(inFiles, `Show ${names[to]}`, icon, () => openLeft(to), true);
+    for (const a of pages ? canvas.artboards : []) can(true, `Show the page ${a.path}`, "browser", () => { byHand = true; toCanvas(); show(a); }, true);
+    for (const t of webs.tabs) can(true, `Show the web page ${nameOf(t)}`, "globe", () => bring(`web ${t.id}`), true);
+    can(true, "Open a folder", "folder-opened", () => { chooseFolder().catch(fail); });
+    can(inFiles, "Close the project", "home", () => { goHome().catch(fail); });
+    can(true, "Settings", "settings-gear", () => openSettings());
+    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
+    can(true, "Keyboard shortcuts", "keyboard", () => openSettings("keys"));
+    return [...new Map(list.map((c) => [c.name, c])).values()];
+  }
 
   const second = twoKeys();
   /** Save and close, wherever the focus is. In a terminal the keys belong to what runs there. */
@@ -1669,7 +1733,14 @@
     if ((e.target as HTMLElement).closest(".term, dialog")) return;
     if (second(e, e.timeStamp)) { // the editor hears it too, or it would go on waiting for a second key
       e.preventDefault();
+      calling = false;
       return openSettings("keys");
+    }
+    // In the code editor and in fields for code, more keys can follow this one.
+    if (e.key.toLowerCase() === "k" && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && !(e.target as HTMLElement).closest(".monaco-editor")) {
+      e.preventDefault();
+      if (!e.repeat) { calling = !calling; going = picking = false; }
+      return;
     }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -1922,7 +1993,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -2054,8 +2125,9 @@
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
+      {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!exporting || taking} onnote={(s) => say(s, true)} onerror={fail} /></div>{/if}
       {#if settings}<div class="over" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
-      {#if toast.text && !taking}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 96 : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
+      {#if toast.text && !taking}{#key toast}<Toast text={toast.text} above={webTab && !settings ? 5 : facing !== "canvas" || home ? 30 : hint && !draw.path ? 96 : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
@@ -2076,7 +2148,7 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
+          <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
             onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
@@ -2091,6 +2163,7 @@
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => openFile(p)} onclose={() => (going = false)} onerror={fail} />{/if}
+  {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
     {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
@@ -2099,7 +2172,9 @@
     {#if code.tabs.length}<button class="toggle" aria-pressed={facing === "code"} onclick={() => bring(facing === "code" ? "canvas" : "code")}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
-    {#if agents.calls.length}<button class="toggle calls" onclick={answer}><State is="asks" />{callers}</button>
+    {#if webCheck}<button class="toggle calls" onclick={() => { bring(`web ${webCheck.id}`); openSide("agent"); agentPanel?.show(webCheck.id); }}><State is="asks" />{webCheck.by} asks you</button>
+    {:else if agents.calls.length}<button class="toggle calls" onclick={answer}><State is="asks" />{callers}</button>
+    {:else if webs.of(agents.open)?.taken}<button class="toggle calls" onclick={() => bring(`web ${agents.open}`)}><State is="loose" />{webs.of(agents.open)?.by} waits for you</button>
     {:else if agents.busy && agents.thread}<button class="toggle calls" onclick={() => openSide("agent")}><State is="working" />{agents.nameOf(agents.thread)} works{#if doing}{" on "}<span class="m">{doing.split("/").at(-1)}</span>{/if}</button>
     {:else if agents.thread?.files.length}<button class="toggle calls" onclick={openReview}><State is="review" />{agents.thread.files.length === 1 ? "1 file waits" : `${agents.thread.files.length} files wait`} for your review</button>
     {:else if agents.agent}<button class="toggle" onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}

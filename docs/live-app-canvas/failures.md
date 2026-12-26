@@ -107,6 +107,9 @@ design but has no test of its own.
 | weft's core breaks or starts again | The keys from before open nothing. A new one comes with the next request | `TestKeysEndWithTheCore` |
 | An agent that another one started asks for more | It starts with the same access, can't start others, and stops with the first | `TestAgentTools` |
 | The web search is offline, used up or refuses a key | The agent hears which it is, in words, and works on without it | `TestWebTool` |
+| A site wants to know that a person is there | weft does not answer it. The agent waits, and you answer, stop it, or use the search service | `web.test.mjs` |
+| A page on the web never finishes loading, or can't be read | What is there is read after a few seconds. One page that fails does not hide the others | `web.test.mjs`, `TestWebTool` |
+| A page on the web leads to this computer, opens windows, or wants the camera or your place | All of that is refused | `web.test.mjs` |
 
 ## Someone means harm
 
@@ -139,7 +142,7 @@ design but has no test of its own.
 - **What a page tells an agent.** A page can hold text that tries to mislead it. weft marks such text as content, but an agent
   can still fall for it. Use full access only for apps and agents that you trust.
 - **What a click does in your app.** Clicks are real: they can send a mail or change data there. weft can't take that back.
-- **What an agent searches for.** It goes to a search service on the web. weft tells agents to put no secrets or code into it, but can't
+- **What an agent searches for.** It goes to the search service or the search engine that you chose. weft tells agents to put no secrets or code into it, but can't
   check that. Turn "The web" off in Settings if that is not all right for a project.
 - **Files and commands that an agent does by itself.** "Ask always" covers what goes through weft: its tools, and the files and commands that an
   agent hands to it. Many agents work without that and only ask by their own settings. Add only agents that you trust.

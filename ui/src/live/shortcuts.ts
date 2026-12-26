@@ -13,6 +13,7 @@ export const shortcuts: { name: string; list: Shortcut[] }[] = [
     { name: "Close the file", keys: ["Mod W"] },
   ] },
   { name: "Window", list: [
+    { name: "All commands", keys: ["Mod K", "Mod Shift P"] },
     { name: "Left pane", keys: ["Mod B"] },
     { name: "Bottom pane", keys: ["Mod J"] },
     { name: "Right pane", keys: ["Mod Alt B"] },
@@ -69,7 +70,7 @@ export const sought = (s: Shortcut, mac: boolean) => [s.name, ...s.keys.flatMap(
   return [all.join("+").replaceAll("+then+", " "), way.replaceAll("Mod", mac ? "Command Cmd" : "Ctrl")];
 })].join(" ");
 
-/** Hears Ctrl+K and then Ctrl+S. It takes nothing from the first: in the code editor other keys can follow it too. */
+/** Hears Ctrl+K and then Ctrl+S. It takes nothing from the first: that opens the list of commands, and in the code editor other keys can follow it. */
 export function twoKeys() {
   let since = -Infinity;
   return (e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }, now: number): boolean => {

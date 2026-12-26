@@ -24,6 +24,9 @@ export type PageMessage =
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name: ""; done: number; total: number }
   | { kind: "links"; name: string; links: string[] }
+  | { kind: "web"; name: string; address: string; title: string; back: boolean; forward: boolean; loading: boolean }
+  | { kind: "web-press" | "web-gone"; name: string }
+  | { kind: "web-no"; name: string; no: string }
   | { kind: "wheel"; name: string; dx: number; dy: number; x: number; y: number; zoom: boolean };
 
 export interface Rect { x: number; y: number; width: number; height: number }
@@ -49,7 +52,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto") => void): void;
+  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto" | "commands") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -58,6 +61,8 @@ export interface WeftShell {
   openPage(address: string): Promise<void>;
   front(): Promise<void>; // brings the window to the front
   openWeb(address: string): Promise<void>;
+  /** The tabs with pages of the web, one for each thread of an agent. */
+  web(what: "open" | "read" | "show" | "picture" | "sound" | "close" | "back" | "forward" | "again" | "go" | "end" | "forget", id?: string, m?: unknown): Promise<unknown>;
   /** A picture of an artboard, drawn where nobody sees it. */
   draw(html: string, name: string): Promise<string | null>;
   still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that

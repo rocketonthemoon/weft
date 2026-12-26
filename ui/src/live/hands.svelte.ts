@@ -6,7 +6,7 @@ import { pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[] }
+interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. */
@@ -32,6 +32,8 @@ interface Weft {
   open(address: string): Artboard;
   picture(name: string): Promise<string | null>;
   show(a: Artboard): void; // unless the person is busy
+  /** Pages of the web, in tabs of their own. */
+  web(m: Errand, left: () => boolean): Promise<object>;
   /** All that is not on a page: panes, comments, export. left: nobody waits for it any more. */
   other(m: Errand, spot: (element: string) => Promise<{ frame: string; x: number; y: number }>, left: () => boolean): Promise<Seen>;
 }
@@ -55,12 +57,13 @@ export class Hands {
   leave(id: string) { this.#left.add(id); }
 
   /** Does an errand and gives the answer for the core. */
-  async run(id: string, m: Errand): Promise<{ is?: Seen; no?: string }> {
+  async run(id: string, m: Errand): Promise<{ is?: object; no?: string }> {
     try {
       const now = () => {
         if (this.#left.has(id)) throw new No("The person stopped this.");
       };
       if (!this.#shell) throw new No("There are no pages here.");
+      if (m.what === "web") return { is: await this.#weft.web(m, () => this.#left.has(id)) };
       if (/^(show|canvas|comments|comment|design|export|unsaved)$/.test(m.what)) {
         return { is: await this.#weft.other(m, async (element) => {
           const frame = this.#find(m);

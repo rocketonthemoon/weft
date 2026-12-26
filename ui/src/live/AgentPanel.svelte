@@ -9,8 +9,10 @@
   import State from "./State.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
+  import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote, web, onweb, onsee }: {
+    web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
@@ -56,6 +58,7 @@
     const v = s.getBoundingClientRect();
     hidden = !!q && (q.top > v.bottom - 20 || q.bottom < v.top + 20);
   }
+  $effect(() => { if (web?.check) tick().then(() => scroller?.scrollTo(0, scroller.scrollHeight)); });
   /** Brings the question of a thread into view, and with it what it is about. */
   export async function show(thread: string) {
     if (thread !== agents.open) await agents.read(thread).catch(onerror);
@@ -256,6 +259,9 @@
         </div>
       {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}. The first time can take a minute.</p>
       {:else if t?.stopping}<p class="note busy">Stopping</p>
+      {:else if t?.status === "working" && web?.check}<ToolCard tool={{ id: "web", title: "", kind: "", status: "pending", weft: "web", words: `${web.busy === "search" ? "Search the web" : "Read"}: ${web.words}`, choices: [{ id: "stop", name: web.busy === "search" ? "Stop the search" : "Skip this page", kind: "reject" }, { id: "exa", name: "Use Exa", kind: "allow" }] }} by={web.by} may="This site wants to know that you are a person." onanswer={(c) => onweb(c as "stop" | "exa")}>
+          {#snippet note()}Answer it <button class="link" onclick={onsee}>in the page</button>. Then {web!.by} goes on by itself.{/snippet}</ToolCard>
+      {:else if t?.status === "working" && web?.taken}<p class="note busy">Waits for you<State is="loose" /></p>
       {:else if t?.status === "working"}<p class="note busy" class:sr={moves}>Working<State is="working" /></p>
       {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span>
           <div class="chips">{#if last}<button class="choose" onclick={() => { again = { id: last.id, text: last.text ?? "" }; sendAgain(last); }}>Send again</button>{/if}<button class="choose" onclick={onsettings}>Agent settings</button></div></div>

@@ -21,7 +21,7 @@
   const names: Record<string, string> = Object.fromEntries(sections);
   const parts = $derived<[Part, string, string][]>([
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
-    ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", "Web search", "globe"],
+    ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", names.web, "globe"],
     ["files", project ? "Files and commands" : names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
 
@@ -29,7 +29,7 @@
   let query = $state("");
   const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
-  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key", ...(project ? { files: "files history versions commands run" } : {}) });
+  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key browser pages sites forget cookies", ...(project ? { files: "files history versions commands run" } : {}) });
   // The wait means nothing while weft saves at another moment, or never.
   const useful = $derived(all.filter((s) => s.id !== "files.autoSaveDelay" || settings.now["files.autoSave"] === "afterDelay"));
   const found = $derived(asked.length ? useful.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
@@ -84,6 +84,9 @@
   let key = $state("");
   $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
   const saveKey = async (value: string) => { hasKey = (await setWebKey(value)).key; key = ""; };
+  const hasExa = $derived(settings.now["web.searchWith"] === "exa");
+  let forgot = $state("");
+  const forgetSites = async () => { forgot = "now"; try { await core.shell?.web("forget"); forgot = "done"; } catch (e) { forgot = ""; onerror(e); } };
   let kept = $state(-1);
   let sure = $state(false);
   const past = <T>(what: string) => core.call<T>("POST", `/live/history/${what}?project=${id}`, {});
@@ -154,10 +157,15 @@
             {#each rules as r (r)}<div class="rule"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="plain" aria-label="Ask again before: {ruleWords(r)}" onclick={() => forget(r).catch(onerror)}>Ask again</button></div>{/each}
           {/if}
         {:else if at === "web"}
-          <h1>Web search for agents</h1>
-          <p>Searches go to Exa (exa.ai), with nothing else about you or your project. Free up to a limit.</p>
-          {#if hasKey}<p>Your own key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
+          <h1>Web for agents</h1>
+          {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
+          <h2>Your own Exa key</h2>
+          <p>Searches with Exa are free up to a limit. Exa (exa.ai) gets the words of the search, and nothing else about you or your project.</p>
+          {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
+          <h2>Pages that agents open</h2>
+          <p>They open in a tab of weft, apart from your app and its sign-ins.{#if hasExa} Files such as PDFs are read through Exa.{/if}</p>
+          <button class="plain" disabled={forgot === "now"} onclick={forgetSites}>Forget what sites have stored</button>{#if forgot === "done"}<span class="said" role="status">Forgotten.</span>{/if}
         {:else if at === "files"}
           <h1>Files</h1>
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
@@ -229,6 +237,7 @@
   .icon:hover { background: var(--hover-2); }
   .icon i { font-size: 14px; }
   .no { margin: 6px 0 0; color: var(--madder); }
+  .said { margin-left: 10px; color: var(--ink-3); }
   .warn { color: var(--ink-hi); }
   .check { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; color: var(--ink-hi); }
   .check input { margin-top: 1px; }
