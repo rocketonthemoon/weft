@@ -20,8 +20,10 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
 - The terminal opens at the bottom, chat is on the right.
 - **Designs are files too.** A design ends in `.weft` and is plain HTML and CSS, so git, the editor and every agent can work with it.
 - The Vector Store and the Design System are gone.
-- The look is VS Code's design language: title bar with a command centre, activity bar, side bar, editor
-  tabs, panel, status bar, codicons and the Dark Modern colours. We use neither its name nor its logo.
+- The look is weft's own, "Over and under" (`design/language.weft`), chosen in December 2026 over the earlier
+  VS Code look. What is chosen lies over and joins what it opens. Three fine lines are the seam between two panes.
+  A light thread leads from a page or file in the list to where it is shown, a pink one from the agent to the page it
+  changes. The icons of the layers stayed as they were, in white.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.
 - **weft is a desktop app** and nothing else.
 - **State in SQLite.** weft's own state is one database file on the person's computer. Nothing is added to the project.

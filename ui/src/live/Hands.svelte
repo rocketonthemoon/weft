@@ -21,12 +21,12 @@
 
 <style>
   .edge, .bar { position: absolute; left: 0; }
-  .edge { top: 0; pointer-events: none; outline: calc(1.5px * var(--u)) solid var(--blue); }
+  .edge { top: 0; pointer-events: none; outline: calc(1.5px * var(--u)) solid var(--orchil); }
   .edge.taken { outline-color: var(--ink-3); }
   /* At the size of the interface at every zoom. */
   .bar { z-index: 2; display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; padding: 0 4px 0 10px; white-space: nowrap; background: var(--over); border-radius: 2px; color: var(--ink-hi); transform: scale(var(--u)); transform-origin: 0 0; box-shadow: 0 0 0 3px var(--bg); }
   .bar span { overflow: hidden; text-overflow: ellipsis; }
-  .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+  .dot { flex: none; width: 14px; height: 6px; border-radius: 50%; background: var(--orchil); }
   .bar button { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: 2px; background: var(--hover-2); color: var(--ink-hi); font: inherit; cursor: pointer; }
   .bar button:hover:enabled { background: rgb(255 255 255 / 18%); }
   .bar button.go { background: var(--blue); color: var(--on); }

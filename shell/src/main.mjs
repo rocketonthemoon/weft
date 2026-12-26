@@ -196,7 +196,7 @@ function smallest() {
 async function start() {
   await firstCore();
   win = new BrowserWindow({
-    width: 1440, height: 900, show: false, backgroundColor: "#1f1f1f", title: "weft",
+    width: 1440, height: 900, show: false, backgroundColor: "#131313", title: "weft",
     webPreferences: {
       // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
       // So there a page fills weft's window, and the window stays as it is.

@@ -17,7 +17,7 @@
 @font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("inter-ui/variable/InterVariable.woff2") format("woff2"); }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03"; font-optical-sizing: none; user-select: none; }
+body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03", "tnum"; font-optical-sizing: none; user-select: none; }
 code, pre { font-feature-settings: "liga" 0, "calt" 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button { white-space: nowrap; }

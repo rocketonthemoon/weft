@@ -1956,7 +1956,7 @@
       {@render lines(true)}
       <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
-          <div class="tab" class:on={a.id === active} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
+          <div class="tab" class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
             <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
               <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
@@ -2248,6 +2248,7 @@
   /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
      Drawn at the size of the interface at every zoom. */
   .tab { position: absolute; display: flex; align-items: center; justify-content: space-between; height: var(--high); margin-top: calc(-1 * var(--high)); padding-bottom: 6px; color: #d2d2d0; font: 12px/20px var(--mono); transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab.tiny { padding-bottom: 2px; font-size: min(12px, var(--high) - 3px); line-height: calc(var(--high) - 2px); } /* many pages at once: the names fit between them */
   .tab .from { margin-right: -9px; padding: 0 9px; background: var(--canvas, var(--table)); color: #c4c4c1; }
   .tab.on, .tab:hover { color: var(--ink-hi); }
   .tab.on .name { font-weight: 700; }

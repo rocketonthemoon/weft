@@ -38,7 +38,7 @@
   const low = $derived(read(() => (around && root ? Math.min(around.y + around.height + 6, Math.max(around.y + 6, root.clientHeight - 76)) : 0)));
   const canSize = $derived(!!one && draw.tool === "select" && !space && !draw.typing && !draw.locked && one.offsetWidth !== undefined);
 
-  const tools: [Tool, string, string, string][] = [["select", "Choose and move", "V", ""], ["hand", "Move the canvas", "H", "move"], ["frame", "Artboard or frame", "F", "layout"], ["box", "Rectangle", "R", "chrome-maximize"], ["round", "Ellipse", "O", "circle-large"], ["text", "Text", "T", "case-sensitive"]];
+  const tools: [Tool, string, string, string][] = [["select", "Choose and move", "V", ""], ["hand", "Move the canvas", "H", "move"], ["frame", "Artboard or frame", "F", "browser"], ["box", "Rectangle", "R", "chrome-maximize"], ["round", "Ellipse", "O", "circle-large"], ["text", "Text", "T", "case-sensitive"]];
 
   // The same light as over the pages of the app, over the artboards that an agent changed.
   let changed: Record<string, number> = {};
@@ -297,7 +297,7 @@
   {/each}
   {#each labels as l, i (l.e)}{#if shine.pages[i]}<div class="light" style:left="{l.b.x}px" style:top="{l.b.y}px"><Light width={l.b.width} height={l.b.height} /></div>{/if}{/each}
   {#if hover}<div class="line" style:left="{hover.x}px" style:top="{hover.y}px" style:width="{hover.width}px" style:height="{hover.height}px"></div>{/if}
-  {#if boxes.length > MANY}<svg class="rings" aria-hidden="true" style:transform="translate({dot(away()[0])}px, {dot(away()[1])}px)"><path d={ring(1.5)} stroke-opacity="0.25" /><path d={ring(0.5)} /></svg>
+  {#if boxes.length > MANY}<svg class="rings" aria-hidden="true" style:transform="translate({dot(away()[0])}px, {dot(away()[1])}px)"><path class="under" d={ring(0.5)} /><path d={ring(0.5)} /></svg>
   {:else}<div class="rings" style:transform={draw.carried ? `translate(${away()[0]}px, ${away()[1]}px)` : undefined}>{#each boxes as b, i (i)}<div class="line on" style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px"></div>{/each}</div>{/if}
   {#each guides as g, i (i)}<div class="guide" style={g.x !== undefined ? `left: ${g.x}px; top: ${g.from}px; width: 1px; height: ${g.to - g.from}px` : `left: ${g.from}px; top: ${g.y}px; width: ${g.to - g.from}px; height: 1px`}></div>{/each}
   {#if drawn}<div class="line drawn" style:left="{drawn.x}px" style:top="{drawn.y}px" style:width="{drawn.width}px" style:height="{drawn.height}px"></div>{/if}
@@ -348,22 +348,23 @@
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: light; }
   .glass { position: absolute; inset: 0; }
   .light, .line, .guide { position: absolute; pointer-events: none; }
-  .line { box-shadow: 0 0 0 1px var(--focus); }
-  .line.on { box-shadow: 0 0 0 1px #1a8cff, 0 0 0 2px rgb(26 140 255 / 25%); }
+  .line { box-shadow: 0 0 0 1px var(--focus), 0 0 0 2px rgb(19 19 19 / 85%); }
+  .line.on { box-shadow: 0 0 0 1px var(--blue), 0 0 0 2px rgb(19 19 19 / 85%), inset 0 0 0 1px rgb(19 19 19 / 85%); }
   .rings { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-  .rings path { fill: none; stroke: #1a8cff; }
-  .line.drawn { background: rgb(26 140 255 / 10%); }
-  .guide { background: #ff4d8d; }
+  .rings path { fill: none; stroke: var(--blue); }
+  .rings path.under { stroke: rgb(19 19 19 / 85%); stroke-width: 3; }
+  .line.drawn { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+  .guide { background: repeating-linear-gradient(135deg, var(--ink-hi) 0 4px, #131313 4px 8px); } /* can be seen on every colour */
   .name { position: absolute; height: 24px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
   .name:hover, .name.on { color: var(--focus); }
-  .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 2px; background: #1a8cff; color: #fff; font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
   .grip { position: absolute; }
   /* More of a grip lies outside, so that what is small can still be moved. */
   .grip.n, .grip.s { height: 11px; margin-top: -8px; cursor: ns-resize; }
   .grip.s { margin-top: -3px; }
   .grip.e, .grip.w { width: 11px; margin-left: -8px; cursor: ew-resize; }
   .grip.e { margin-left: -3px; }
-  .corner { width: 9px; height: 9px; margin: -4.5px; border: 1px solid #1a8cff; border-radius: 2px; background: #fff; }
+  .corner { width: 9px; height: 9px; margin: -4.5px; border: 1px solid #131313; background: var(--blue); }
   .corner::after { content: ""; position: absolute; inset: -8px; }
   .nw::after { right: 0; bottom: 0; }
   .ne::after { left: 0; bottom: 0; }
@@ -383,11 +384,11 @@
   .empty p { margin: 8px 0 0; color: var(--ink-3); }
   .empty button { justify-self: center; height: 26px; margin-top: 16px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: var(--on); pointer-events: auto; }
   .empty button:hover { background: var(--blue-hover); }
-  .hint { position: absolute; left: 50%; bottom: 62px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); border-radius: 2px; text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--bg); }
-  .tools { position: absolute; left: 50%; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--over); border-radius: 2px; cursor: default; box-shadow: 0 0 0 3px var(--bg); }
-  .tools button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 2px; color: var(--ink-3); cursor: pointer; }
+  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); border-radius: 2px; text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--bg); }
+  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .tools button { display: grid; place-items: center; width: 34px; height: 32px; color: var(--ink-3); cursor: pointer; }
   .tools button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .tools button:disabled { opacity: 0.4; cursor: default; }
   .tools button[aria-pressed="true"] { background: var(--blue); color: var(--on); }
-  .bar { width: 1px; height: 18px; margin: 0 4px; background: var(--rib); }
+  .bar { width: 9px; height: 32px; margin: 0 4px; background: var(--seam-down) -2px 0 / 13px 100%; }
 </style>

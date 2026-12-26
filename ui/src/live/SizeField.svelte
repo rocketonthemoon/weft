@@ -28,8 +28,8 @@
   button { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   button:hover { text-decoration: underline; }
   input[type="range"] { flex: 1; min-width: 0; height: 16px; margin: 0; appearance: none; background: none; cursor: pointer; }
-  input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--blue) var(--at), #5a5a5a var(--at)); }
-  input[type="range"]::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -5px; border-radius: 50%; background: #ccc; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--blue) var(--at), var(--rib) var(--at)); }
+  input[type="range"]::-webkit-slider-thumb { appearance: none; width: 4px; height: 14px; margin-top: -6px; border-radius: 0; background: var(--ink-hi); }
   .box { display: flex; align-items: center; flex: none; width: 74px; height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
   .box:focus-within { border-color: var(--blue); }
   .box input { flex: 1; width: 0; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink-hi); font: inherit; appearance: textfield; user-select: text; }
