@@ -109,6 +109,8 @@ design but has no test of its own.
 | The web search is offline, used up or refuses a key | The agent hears which it is, in words, and works on without it | `TestWebTool` |
 | A site wants to know that a person is there | weft does not answer it. The agent waits, and you answer, stop it, or use the search service | `web.test.mjs` |
 | A page on the web never finishes loading, or can't be read | What is there is read after a few seconds. One page that fails does not hide the others | `web.test.mjs`, `TestWebTool` |
+| An address on the web is a PDF or another file | It is not shown as an empty page. The search service reads it if you use that; otherwise the agent hears that it is a file | `web.test.mjs`, `TestWebTool` |
+| You type while an agent opens a page | The keyboard stays with you | `web.test.mjs` |
 | A page on the web leads to this computer, opens windows, or wants the camera or your place | All of that is refused | `web.test.mjs` |
 
 ## Someone means harm

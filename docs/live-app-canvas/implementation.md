@@ -423,6 +423,10 @@ weft's own way. A wrong value is left out and shown with its line; a file that c
 file, nothing is overwritten. What agents may do, keys and what belongs to one project are not in the file, because an agent that can write
 files could change them there. The list of settings is `ui/src/live/settings.ts`. The list of keyboard shortcuts is `ui/src/live/shortcuts.ts`.
 
+**State of the keyboard and of large text** (done): F6 goes through the parts of the window, and a page has one stop. Menus, the canvas and
+comments work without a mouse, and what lies behind a file or the settings can't be reached. The menu View makes the text of all of weft
+larger or smaller (80 to 200 %, `look.textSize`); places on pages and pictures stay right at each size. Both are in `keys.test.mjs`.
+
 **State of Run, Settings, crashes and notifications** (done): Run shows each command, where it comes from, its address and why it stopped, and
 changes the commands. A crash of the app is said on the canvas, with "Start again" and "Let the agent fix it". If weft's core or its page breaks, weft offers to
 start again. Notifications of the system come only while weft is not in front: when an agent asks, is done or stops, and when the app stops with an
@@ -542,6 +546,9 @@ What was tried first, and what came of it:
   computer and never shown again.
 - **Some sites want to know that a person is there.** weft never answers that and does not get around it. The agent waits, and
   the person answers in the page, stops, or uses Exa for this one.
+- **What the agent gets** is the part with the text, without menus, as Markdown: code as code, each address once. Going on in a
+  long page (`from`) does not load it again for ten minutes. A PDF or another file is not a page: with Exa chosen Exa reads it,
+  otherwise the agent hears that it is a file.
 - Only DuckDuckGo's normal page is offered: the terms of other engines that were looked at forbid programs.
 - The browser reads pages. A file, such as a PDF, is read by Exa, and only if the person searches with it.
 - **An address can carry something out of the project.** So only addresses that a search gave to this thread are read without a
