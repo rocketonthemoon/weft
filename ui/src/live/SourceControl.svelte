@@ -115,7 +115,7 @@
 </script>
 
 {#snippet row(f: File, staged: boolean, conflict = false)}
-  <div class="row knot" class:on={is(f, staged)}>
+  <div class="row knot" class:on={is(f, staged)} aria-current={is(f, staged) || undefined}>
     <button class="file" title="{f.from ? `${f.from} → ` : ''}{f.path}: {meaning[f.kind].toLowerCase()}" onclick={() => (conflict ? onopen(f.path) : onshow({ path: f.path, staged }))}>
       <i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span class={f.kind}>{base(f.path)}</span>{" "}<small>{dir(f.path)}</small>
     </button>
@@ -202,7 +202,7 @@
     <h3><span class="t">History</span></h3>
     <div class="graph" style:--in="{30 + woven.wide * 16}px">
       {#each git.log as c, i (c.id)}
-        <button class="commit knot" class:on={shown?.commit?.id === c.id} aria-label="{c.title}, {c.who}, {ago(c.when)}{c.there ? '' : ', only here'}" title="{c.title}{c.text ? `\n\n${c.text}` : ''}&#10;&#10;{c.who}, {ago(c.when)}{c.there ? '' : '\nNot pushed yet'}" onclick={() => choose(c)}><span>{c.title}</span><small>{age(c.when)}</small></button>
+        <button class="commit knot" class:on={shown?.commit?.id === c.id} aria-current={shown?.commit?.id === c.id || undefined} aria-label="{c.title}, {c.who}, {ago(c.when)}{c.there ? '' : ', only here'}" title="{c.title}{c.text ? `\n\n${c.text}` : ''}&#10;&#10;{c.who}, {ago(c.when)}{c.there ? '' : '\nNot pushed yet'}" onclick={() => choose(c)}><span>{c.title}</span><small>{age(c.when)}</small></button>
       {/each}
       <!-- The branch as a thread. What only lies here is loose. -->
       <svg aria-hidden="true" width={16 + woven.wide * 16} height={git.log.length * 26}>

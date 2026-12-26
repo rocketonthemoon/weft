@@ -44,6 +44,9 @@ export function pagePath(address: string, routes: string[] = []): string {
   let { pathname: path } = new URL(address);
   if (path.length > 1) path = path.replace(/\/+$/, "") || "/";
   if (routes.includes(path)) return path;
+  // A server gives the index file of a folder at the address of the folder as well.
+  path = path.replace(/\/index\.html?$/i, "") || "/";
+  if (routes.includes(path)) return path;
   const route = routes.find((r) => hasPart(r) && matches(r, path));
   return route ?? path.split("/").map((s) => (partly.test(s) ? "[id]" : s)).join("/");
 }

@@ -1,10 +1,10 @@
 <script lang="ts">
   import type { Design, Layer } from "./design.svelte.ts";
+  import { layerIcon } from "./icons.ts";
 
   let { design, onchoose }: { design: Design; onchoose: (id: number) => void } = $props();
   let shut = $state<Record<number, boolean>>({});
 
-  const icons: Record<string, string> = { Text: "symbol-key", Heading: "symbol-key", Link: "link", Image: "file-media", Icon: "star-empty", Button: "inspect", List: "list-unordered", Field: "symbol-field", Form: "checklist" };
   const kids = $derived.by(() => {
     const m = new Map<number, Layer[]>();
     for (const l of design.layers) m.set(l.up, [...(m.get(l.up) ?? []), l]);
@@ -57,7 +57,7 @@
     <div class="row" class:on={r.l.id === design.id} role="treeitem" aria-label="{r.l.from.name || r.l.label}{r.times > 1 ? `, used ${r.times} times` : r.l.text ? `, ${r.l.text}` : ""}" aria-selected={r.l.id === design.id} aria-expanded={r.kids ? r.open : undefined} aria-level={r.depth + 1} data-layer={r.l.id} tabindex={r.l.id === design.id || (!design.id && !i) ? 0 : -1}
       style:padding-left="{10 + r.depth * 14}px" title={r.l.text} onclick={() => onchoose(r.l.id)} onkeydown={(e) => key(e, i)}>
       {#if r.kids}<button class="twist" tabindex="-1" aria-label={r.open ? "Close" : "Open"} onclick={(e) => { e.stopPropagation(); shut[r.l.id] = r.open; }}><i aria-hidden="true" class="codicon codicon-chevron-{r.open ? 'down' : 'right'}"></i></button>{:else}<span class="twist"></span>{/if}
-      <i aria-hidden="true" class="codicon old codicon-{r.l.from.name ? 'symbol-class' : (icons[r.l.label] ?? 'symbol-namespace')}"></i>
+      <i aria-hidden="true" class="codicon old codicon-{layerIcon(r.l)}"></i>
       <span class="name">{r.l.from.name || r.l.label}</span>
       {#if r.times > 1}<small>used {r.times} times</small>{:else if !r.l.from.name && r.l.text}<small>{r.l.text}</small>{/if}
     </div>

@@ -40,6 +40,7 @@
   import SettingsTab, { type Part } from "./SettingsTab.svelte";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
+  import { keepFocus } from "./icons.ts";
   import { onColour, usual as usualSettings } from "./settings.ts";
   import SearchView from "./SearchView.svelte";
   import { Comments, type Comment, type Spot } from "./comments.svelte.ts";
@@ -180,7 +181,7 @@
       }
       const view = i.view!;
       return { text: offer(m.by, view === "changes" ? "its changes" : view, () => {
-        if (view === "terminal") useTerminal(processes.length > 0);
+        if (view === "terminal" && processes.length) { panel = true; openedFor = ""; }
         else if (view === "changes") { openSide("agent"); if (agents.open !== m.thread) agents.read(m.thread).catch(fail); openReview(); }
         else { if (view === "pages") toCanvas(); openLeft(view === "pages" ? "canvas" : view as Left); }
       }) };
@@ -472,7 +473,7 @@
   });
   let notesHigh = $state(0);
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
-  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false });
+  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false });
   let laid = $state(0); // counts the times that a size was settled
   let wide = $state(innerWidth);
   let high = $state(innerHeight);
@@ -500,7 +501,7 @@
     core.setLayout($state.snapshot(sizes)).catch(fail);
   }
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
-    if (p === "bottom") return useTerminal(shown);
+    if (p === "bottom") { useTerminal(shown); return keepLayout(); }
     if (p === "left" && home) return void (homeLeft = shown);
     if (p === "right" ? agentShown === shown : sizes.leftShut === !shown) return;
     sizes[`${p}Shut`] = !shown;
@@ -510,6 +511,7 @@
   let openedFor = ""; // the command that opened the pane, until the person uses the pane
   function useTerminal(shown: boolean) {
     panel = shown;
+    sizes.bottomShut = !shown;
     openedFor = "";
     untouched = false;
   }
@@ -523,6 +525,7 @@
     if (!project || busy) return;
     if (!(await act(core.openShell(project.id)))) return;
     useTerminal(true);
+    keepLayout();
     await tick();
     terminals.focus(chosen);
   }
@@ -684,7 +687,7 @@
   const mayLeave = (to = "Open the other project") => drafts.now() || !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved and could not be kept. ${to} without saving them?`);
   const openProject = async (folder: string) => (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)) : false;
 
-  const goHome = async () => { if (project && await mayStop() && mayLeave("Close the project")) await act(core.closeProject()); };
+  const goHome = async () => { if (!home && await mayStop() && mayLeave("Close the project")) await act(core.closeProject()); };
   /** From the home screen: opens the project, and gives the agent what the person wrote. */
   async function startWith(folder: string, text: string) {
     folder ||= (await core.shell?.chooseFolder()) ?? "";
@@ -803,7 +806,7 @@
       else if (what === "terminal") newTerminal();
       else toggleTerminal();
     });
-    core.getLayout().then((l) => { sizes = l; laid++; }, fail);
+    core.getLayout().then((l) => { sizes = l; laid++; if (l.bottomShut) panel = false; }, fail);
     agents.load().catch(fail);
     core.getState().then(take, fail);
   });
@@ -1155,6 +1158,7 @@
     if (!frame) return;
     if (m.kind === "moved") {
       started();
+      if (design.over?.frame === m.name) design.over = null; // it was on the page before
       loads[m.name] = (loads[m.name] ?? 0) + 1;
       since[m.name] = Date.now();
       delete fell[m.name];
@@ -1393,7 +1397,7 @@
   const comments = new Comments(() => project?.id ?? 0);
   const way = $derived<Way>(marking ? "area" : comments.placing ? "comment" : choosing ? "choose" : moving ? "move" : "use");
   function setWay(to: Way) {
-    if (!project || home || !canvas.artboards.length) return;
+    if (home || !canvas.artboards.length || !project && to !== "use" && to !== "move") return;
     if (to === way) to = "use";
     draw.close();
     if (to === "comment") return startComment();
@@ -1671,7 +1675,11 @@
   }
   function key(e: KeyboardEvent) {
     if ((e.target as HTMLElement).closest("input, textarea, select, .term, .monaco-editor")) return;
-    if (covered) return; // what can't be seen does not change
+    if (document.querySelector("dialog[open]")) return; // it lies over all of this
+    if (covered) { // what can't be seen does not change
+      if (e.key === "Escape" && (facing === "review" || facing === "changes") && (document.activeElement === document.body || view.closest("main")?.contains(document.activeElement))) shut(facing);
+      return;
+    }
     if (draw.path) return drawKey(e);
     if (e.key === "Escape") {
       if (marking) marking = false;
@@ -1745,6 +1753,13 @@
   const byItself = (go: () => void) => { byHand = true; go(); };
   const focused = (node: HTMLElement) => node.focus();
   const first = (node: HTMLElement) => node.querySelector<HTMLElement>("button")?.focus();
+  /** The menu shuts when the person goes on somewhere else, a page of the app included. */
+  const goesOn = (menu: HTMLElement) => {
+    const shut = (e: Event) => { if (e.target === window || !menu.parentElement?.contains(e.target as Node)) zooming = false; };
+    addEventListener("pointerdown", shut, true);
+    addEventListener("blur", shut);
+    return { destroy: () => { removeEventListener("pointerdown", shut, true); removeEventListener("blur", shut); } };
+  };
   function menuKeys(e: KeyboardEvent) {
     const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button")];
     const at = all.indexOf(document.activeElement as HTMLElement);
@@ -1773,7 +1788,7 @@
   const nameAt = (a: model.Artboard | undefined) => {
     if (!a) return null;
     const { x, y } = threads.at.view;
-    const [left, high] = [cam.x + a.x * cam.z, cam.y + a.y * cam.z - 6 - Math.min(20, model.GAP_Y * cam.z) / 2];
+    const [left, high] = [cam.x + a.x * cam.z, cam.y + a.y * cam.z - (model.GAP_Y * cam.z < 26 ? 2 + (model.GAP_Y * cam.z - 2) / 2 : 16)];
     return left > viewWide - 40 || left + model.WIDTH * cam.z < 0 || high < 8 || high > viewHigh - 4 ? null : { x: x + left, y: Math.round(y + high) };
   };
   const light = $derived.by(() => {
@@ -1799,7 +1814,7 @@
   };
 </script>
 
-<svelte:document onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
+<svelte:document onkeydowncapture={(e) => { if (["Enter", " ", "Escape"].includes(e.key)) keepFocus(); }} onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
 <!-- A page can look like anything when it has the whole screen. -->
 <p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} is in full screen. Press Esc to leave.</p>
 <svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={fileKeys} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { code.left("window"); spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
@@ -1813,7 +1828,7 @@
 {/snippet}
 {#snippet zoomMenu(z: number)}
   <div class="zoom"><button class="percent" aria-label="Zoom, {Math.round(z * 100)}%" title="Zoom and move" aria-haspopup="menu" aria-expanded={zooming} onclick={() => (zooming = !zooming)}>{Math.round(z * 100)}%</button>
-    {#if zooming}<div class="drop" role="menu" tabindex="-1" use:first onkeydown={menuKeys}>
+    {#if zooming}<div class="drop" role="menu" tabindex="-1" use:first use:goesOn onkeydown={menuKeys}>
       {#each zooms as [name, keys, go] (name)}<button role="menuitem" onclick={() => { zooming = false; go(); }}><span>{name}</span><small>{keys}</small></button>{/each}
       <p>Hold Space and drag to move.<br />{mac ? "⌘" : "Ctrl"} and the wheel to zoom.</p></div>{/if}</div>
 {/snippet}
@@ -1872,7 +1887,7 @@
     {#if adding !== null && canvas.origin}<form class="add" onsubmit={(e) => { e.preventDefault(); if (!adding?.trim()) return; const path = model.asPath(adding); if (!path) return void (problem = "That is the address of an app. Type it above the canvas. A page looks like /about."); problem = ""; adding = null; addPath(path); }}>
       <input use:focused aria-label="Path of the page" placeholder="/path" spellcheck="false" autocomplete="off" bind:value={adding} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); adding = null; } }} /></form>{/if}
     {#each canvas.artboards as a (a.id)}
-      <button class="row page" class:on={a.id === active && !draw.path} class:knot={!draw.path} title={both(a)} onclick={() => { draw.close(); toCanvas(); show(a); }}>
+      <button class="row page" class:on={a.id === active && !draw.path} aria-current={a.id === active && !draw.path ? "page" : undefined} class:knot={!draw.path} title={both(a)} onclick={() => { draw.close(); toCanvas(); show(a); }}>
         <span class="m">{a.path}</span>{#if fate(a)}<small>{says[fate(a)]}</small>{:else if worked.includes(a.id)}<State is="working" />{:else if waiting.has(sources[a.path])}<State is="review" />{:else if sources[a.path]}<span class="from">{fileOf(a.path)}</span>{/if}
       </button>
     {:else}
@@ -1899,7 +1914,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} onfront={bring} onclose={shut} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -1913,9 +1928,9 @@
     </div>{:else if !home}<div class="bar" class:behind={covered}>
       {@render where()}
       <span class="space"></span>
-      <button class="icon" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
+      <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
-      <button class="icon" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
+      <button class="icon slim" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
       <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
@@ -1953,11 +1968,12 @@
           <Home {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
+      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}{#if hint}<p class="hint" role="status">{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} />{/if}
       {@render lines(true)}
       <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
           <div class="tab" class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
-            <button class="name" title={both(a)} onclick={() => show(a)}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
+            <button class="name" title={both(a)} onclick={() => show(a)} onfocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !nameAt(a)) look([a]); }}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
               <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
               <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
@@ -1969,7 +1985,7 @@
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} class:on={a.id === active} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => frameLoaded(f.name)} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => frameLoaded(f.name)} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
             {#if fell[f.name] === "failed"}
               <div class="fell" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
                 <i aria-hidden="true" class="codicon codicon-warning"></i>
@@ -2026,13 +2042,12 @@
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
       {#if draw.path}<div class="design" class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
-      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}{#if hint}<p class="hint" role="status">{hint}</p>{/if}<ToolBar {way} onway={setWay} />{/if}
       {#if facing === "code" || facing === "changes" || facing === "review"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
       {#if settings}<div class="over" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
-      {#if toast.text && !taking}{#key toast}<Toast text={toast.text} onclose={() => (toast = { text: "" })} />{/key}{/if}
+      {#if toast.text && !taking}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 96 : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
@@ -2100,7 +2115,7 @@
   .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
   .tabs .icon { margin-top: 4px; color: var(--ink-3); }
   .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
-  .toggle.calls { gap: 8px; }
+  .toggle.calls { gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tabs [role="tab"] { height: 31px; padding: 0 14px; color: var(--ink-3); }
   .tabs [role="tab"]:hover { color: var(--ink-hi); }
   .tabs [aria-selected="true"] { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
@@ -2137,7 +2152,7 @@
   aside p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px; text-align: left; }
   .row span, .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  button.row:hover { background: var(--hover); }
+  button.row:not(.on):hover { background: var(--hover); }
   /* What is chosen lies over the seam, and joins what it opens. */
   .row.on { position: relative; z-index: 3; width: calc(100% + 13px); padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(-3px 0); }
   .row.on .m { font-weight: 700; }
@@ -2145,11 +2160,12 @@
   .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   .bar { display: flex; align-items: center; gap: 6px; height: 40px; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: #e4e4e2; }
-  form { display: flex; flex: 0 1 250px; gap: 6px; min-width: 120px; }
+  form { display: flex; flex: 0 1 var(--address, 250px); gap: 6px; min-width: 120px; }
   input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
-  .bar input { border-color: #9a9a98; background: #2a2a2a; }
+  .bar input { border-color: var(--edge-3); background: #2a2a2a; }
   .bar input:focus { border-color: var(--ink-hi); }
-  .bar input::placeholder { color: #c4c4c1; }
+  .bar input::placeholder { color: var(--ink-2); }
+  input:placeholder-shown { text-overflow: ellipsis; }
   input::placeholder { color: var(--ink-3); }
   .go { height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover { background: var(--blue-hover); }
@@ -2159,9 +2175,9 @@
   .zoom { position: relative; }
   .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }
   .percent:hover, .percent[aria-expanded="true"] { background: var(--hover-2); }
-  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; padding: 4px; background: var(--over); border-radius: 2px; box-shadow: 0 0 0 3px var(--bg); }
-  .drop button { display: flex; width: 100%; height: 24px; align-items: center; padding: 0 8px; border-radius: 2px; text-align: left; }
-  .drop button:hover, .drop button:focus-visible { background: var(--sel); color: var(--ink-hi); }
+  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .drop button { display: flex; width: 100%; height: 26px; align-items: center; padding: 0 8px; border-radius: 2px; text-align: left; }
+  .drop button:hover, .drop button:focus-visible { background: var(--hover-2); color: var(--ink-hi); }
   .drop span { flex: 1; }
   .drop small { font-size: 12px; color: var(--ink-3); }
   .drop p { margin: 4px 0 0; padding: 6px 8px 4px; border-top: 1px solid var(--line-2); color: var(--ink-3); }
@@ -2174,7 +2190,7 @@
   .back:hover, .icon[aria-pressed="true"] { background: var(--hover-2); }
   .file { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); }
   .says { margin-left: 4px; color: var(--ink-3); }
-  .bar:has(> .file) { position: relative; z-index: 5; container-type: inline-size; } /* its menu lies over the canvas */
+  .bar { position: relative; z-index: 5; container-type: inline-size; } /* its menu lies over the canvas */
   @container (max-width: 380px) { .bar .slim { display: none; } } /* the wheel and the keys zoom as well */
   .title h2 { flex: 1; }
   .add { padding: 0 8px 4px 12px; }
@@ -2186,7 +2202,7 @@
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
   .view.grab { cursor: grab; }
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
-  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); border-radius: 2px; pointer-events: none; box-shadow: 0 0 0 3px var(--bg); }
+  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
   .pins { position: absolute; }
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
@@ -2245,11 +2261,12 @@
   .fell h2 { max-width: 100%; margin-top: 8px; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   .fell p { margin: 4px 0 12px; color: var(--ink-3); }
   iframe.on { outline: calc(2px * var(--u)) solid var(--blue); outline-offset: calc(3px * var(--u)); }
+  iframe.near { outline-offset: 0; } /* its name is right above */
   /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
      Drawn at the size of the interface at every zoom. */
   .tab { position: absolute; display: flex; align-items: center; justify-content: space-between; height: var(--high); margin-top: calc(-1 * var(--high)); padding-bottom: 6px; color: #d2d2d0; font: 12px/20px var(--mono); transform: scale(var(--u)); transform-origin: 0 100%; }
   .tab.tiny { padding-bottom: 2px; font-size: min(12px, var(--high) - 3px); line-height: calc(var(--high) - 2px); } /* many pages at once: the names fit between them */
-  .tab .from { margin-right: -9px; padding: 0 9px; background: var(--canvas, var(--table)); color: #c4c4c1; }
+  .tab .from { margin-right: -9px; padding: 0 9px; background: var(--canvas, var(--table)); color: var(--ink-2); }
   .tab.on, .tab:hover { color: var(--ink-hi); }
   .tab.on .name { font-weight: 700; }
   .name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 20px; margin-left: -9px; padding: 0 9px; background: var(--canvas, var(--table)); }
@@ -2262,5 +2279,5 @@
   footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; padding: 0 14px; font-size: 12px; }
   footer .app { display: inline-flex; align-items: center; gap: 6px; }
   footer i { font-size: 14px !important; }
-  @media (prefers-reduced-motion: reduce) { .world.gliding { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path { transition: none; } }
 </style>

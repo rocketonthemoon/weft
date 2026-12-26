@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { fileIcon } from "./icons.ts";
   import { Rows } from "./rows.svelte.ts";
@@ -46,6 +46,7 @@
   });
   const sight = new Rows();
   let held = $state("");
+  let instead = $state<HTMLInputElement>();
   const shown = $derived(sight.shown(list.length, [0, list.length - 1, held ? list.findIndex((r) => r.key === held) : -1]));
   const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); };
 </script>
@@ -62,12 +63,12 @@
 <h2>Search</h2>
 <div class="pad">
   <div class="fields">
-    <button class="icon more" aria-label="Replace" title="Replace" aria-expanded={search.replacing} onclick={() => (search.replacing = !search.replacing)}><i aria-hidden="true" class="codicon codicon-chevron-{search.replacing ? 'down' : 'right'}"></i></button>
+    <button class="icon more" aria-label="Replace" title="Replace" aria-expanded={search.replacing} onclick={() => { search.replacing = !search.replacing; if (search.replacing) tick().then(() => instead?.focus()); }}><i aria-hidden="true" class="codicon codicon-chevron-{search.replacing ? 'down' : 'right'}"></i></button>
     <div class="col">
       <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") search.look(); else if (e.key === "Escape") search.query.text = ""; }} />
         {#each ways as [way, icon, what] (way)}<button class="icon" class:active={search.query[way]} aria-label={what} title={what} aria-pressed={search.query[way]} onclick={() => (search.query[way] = !search.query[way])}><i aria-hidden="true" class="codicon codicon-{icon}"></i></button>{/each}</div>
       {#if search.replacing}
-        <div class="field"><input bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
+        <div class="field"><input bind:this={instead} bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
 </div>
         {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => act(search.replace(search.files))}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
       {/if}
@@ -122,8 +123,8 @@
   .hit { flex: 1; min-width: 0; height: 100%; padding-left: 28px; text-align: left; }
   .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; font: 12px/26px var(--mono); }
   mark { background: var(--rib); color: var(--ink-hi); }
-  del { background: #64352b; }
-  ins { background: #35502f; text-decoration: none; }
+  del { background: var(--taken); }
+  ins { background: var(--added); text-decoration: none; }
   .row > .icon { display: none; }
   .row:hover > .icon, .row:focus-within > .icon { display: grid; }
 </style>

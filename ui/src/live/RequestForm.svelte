@@ -120,7 +120,7 @@
   .bad { color: var(--madder); user-select: text; }
   .late { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 8px 12px; border-radius: 2px; background: var(--over); color: var(--ink-hi); }
   .late span { flex: 1; }
-  .late button { min-height: 26px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: var(--on); }
+  .late button { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .late button:hover:enabled { background: var(--blue-hover); }
   code { font: 12px var(--mono); color: var(--ink); }
   label { display: block; margin: 0 0 4px; }
@@ -132,7 +132,7 @@
   .end { display: flex; justify-content: flex-end; gap: 8px; }
   .end button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
   .end button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
-  .end .go { background: var(--blue); border-color: var(--blue); color: var(--on); }
+  .end .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .end .go:hover:enabled { background: var(--blue-hover); }
   button:disabled { opacity: 0.5; cursor: default; }
 </style>

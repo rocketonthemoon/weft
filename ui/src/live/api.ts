@@ -88,7 +88,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 }
 
 /** Sizes of the panes in pixels; 0 is weft's own size. */
-export interface Layout { left: number; right: number; bottom: number; leftShut: boolean; rightShut: boolean; rightSet: boolean }
+export interface Layout { left: number; right: number; bottom: number; leftShut: boolean; rightShut: boolean; rightSet: boolean; bottomShut: boolean }
 export const getLayout = () => call<Layout>("GET", "/live/layout");
 export const keepCanvas = (project: number, c: Kept) => call("POST", `/live/canvas?project=${project}`, c);
 export const setLayout = (l: Layout) => call<Layout>("POST", "/live/layout", l);

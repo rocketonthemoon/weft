@@ -117,7 +117,7 @@
   .who { display: flex; align-items: center; gap: 10px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
   .may { margin: 9px 0; }
-  .asks .card { margin-bottom: 8px; border: 1px solid #8e8e8c; border-radius: 2px; background: var(--well); }
+  .asks .card { margin-bottom: 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); }
   .asks .head { padding: 4px 12px; gap: 10px; }
   .asks .head.big { min-height: 38px; padding: 9px 12px; }
   .asks .head i { font-size: 16px; line-height: 19px; color: var(--ink-hi); }
@@ -127,9 +127,9 @@
   .ask { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 20px; }
   .ask button { position: relative; flex: 1 1 130px; min-height: 32px; padding: 3px 11px; border: 1px solid var(--ink-hi); border-radius: 2px; color: var(--ink-hi); font-weight: 600; white-space: normal; }
   .ask button:hover { background: var(--blue); color: var(--on); }
-  kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: #c4c4c1; pointer-events: none; }
+  kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: var(--ink-2); pointer-events: none; }
   .ask:not(:has(kbd)) { margin-bottom: 6px; }
-  p { margin: 9px 0 0; color: #c4c4c1; font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+  p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }
 </style>

@@ -108,7 +108,7 @@
   <div class="folder" class:over={over === folder} ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = folder; } }} ondragleave={() => (over = null)} ondrop={(e) => { e.preventDefault(); over = null; const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) act(add(folder, f)); }}>
     <h3 title={folder}>{folder || "The project's folder"}</h3>
     {#each all as p (p.path)}
-      <button class="row" class:on={p.path === chosen} title={p.path} onclick={() => { chosen = p.path; }}><img loading="lazy" src={address(p)} alt="" onload={(e) => { const i = e.currentTarget as HTMLImageElement; sizes[p.path] = i.naturalWidth ? `${i.naturalWidth} × ${i.naturalHeight}` : ""; }} /><span>{base(p.path)}</span><small>{sizes[p.path] ?? ""}</small></button>
+      <button class="row" class:on={p.path === chosen} aria-current={p.path === chosen || undefined} title={p.path} onclick={() => { chosen = p.path; }}><img loading="lazy" src={address(p)} alt="" onload={(e) => { const i = e.currentTarget as HTMLImageElement; sizes[p.path] = i.naturalWidth ? `${i.naturalWidth} × ${i.naturalHeight}` : ""; }} /><span>{base(p.path)}</span><small>{sizes[p.path] ?? ""}</small></button>
     {/each}
   </div>
 {:else}
@@ -127,7 +127,7 @@
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 12px; text-align: left; }
   .row span { font: 12px/19px var(--mono); }
   .row:hover { background: var(--hover); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; width: calc(100% + 13px); margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .row span, .what b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .row img, .big { background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }

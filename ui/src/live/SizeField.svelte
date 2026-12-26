@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { orBack } from "./icons.ts";
   // auto: nothing sets it, so the page works it out. onauto: it can be that again.
   let { name, value, max, auto = false, ontry, onsave, onauto }: { name: string; value: string; max: number; auto?: boolean; ontry: (v: string) => void; onsave: (v: string) => void; onauto?: () => void } = $props();
   const px = $derived(/^-?[\d.]+px$/.test(value) ? Math.round(parseFloat(value) * 10) / 10 : value === "normal" ? 0 : null);
@@ -11,11 +12,11 @@
   <span id="size-{name}">{name}</span>
   {#if open}
     <span class="said">{auto ? "Auto" : ""}</span>
-    <label class="box" title={auto ? "As large as it comes out. A number makes it fixed." : "The sides differ. A number sets all of them."}><input type="number" aria-label="{name} in pixels" min="0" value="" placeholder={auto ? String(px ?? "") : "Mixed"} onchange={save} /><small>px</small></label>
+    <label class="box" title={auto ? "As large as it comes out. A number makes it fixed." : "The sides differ. A number sets all of them."}><input type="number" aria-label="{name} in pixels" min="0" value="" placeholder={auto ? String(px ?? "") : "Mixed"} onchange={save} onkeydown={orBack("")} /><small>px</small></label>
   {:else if px === null}<span class="said">{value || "None"}</span>
   {:else}
     <input type="range" aria-labelledby="size-{name}" min="0" max={most} value={px} style:--at="{(px / most) * 100}%" oninput={(e) => { e.currentTarget.style.setProperty("--at", `${(+e.currentTarget.value / most) * 100}%`); ontry(`${e.currentTarget.value}px`); }} onchange={(e) => onsave(`${e.currentTarget.value}px`)} />
-    <label class="box"><input type="number" aria-label="{name} in pixels" min="0" value={px} onchange={save} /><small>px</small></label>
+    <label class="box"><input type="number" aria-label="{name} in pixels" min="0" value={px} onchange={save} onkeydown={orBack(String(px))} /><small>px</small></label>
     {#if onauto}<button aria-label="{name}: Auto" title="Let the page work it out again" onclick={onauto}>Auto</button>{/if}
   {/if}
 </div>

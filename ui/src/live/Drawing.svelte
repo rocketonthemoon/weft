@@ -373,18 +373,18 @@
   .nw, .se { cursor: nwse-resize; }
   .ne, .sw { cursor: nesw-resize; }
   .words { position: absolute; margin: 0; resize: none; overflow: hidden; border: 0 solid transparent; outline: 0; background: none; color: transparent; user-select: text; cursor: text; }
-  .words::selection { background: rgb(26 140 255 / 30%); color: transparent; }
+  .words::selection { background: rgb(122 122 122 / 45%); color: transparent; }
   .top { position: absolute; left: 0; right: 0; top: 0; }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: var(--over); color: var(--ink-hi); }
   .ask span { flex: 1; min-width: 200px; }
-  .ask button { min-height: 24px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
+  .ask button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
   .ask button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
   h2 { margin: 0; font-size: 18px; font-weight: 400; color: var(--ink-hi); }
   .empty p { margin: 8px 0 0; color: var(--ink-3); }
-  .empty button { justify-self: center; height: 26px; margin-top: 16px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: var(--on); pointer-events: auto; }
+  .empty button { justify-self: center; height: 28px; margin-top: 16px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; pointer-events: auto; }
   .empty button:hover { background: var(--blue-hover); }
-  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); border-radius: 2px; text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--bg); }
+  .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .tools button { display: grid; place-items: center; width: 34px; height: 32px; color: var(--ink-3); cursor: pointer; }
   .tools button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }

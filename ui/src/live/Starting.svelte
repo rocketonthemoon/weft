@@ -33,7 +33,7 @@
   i { flex: none; color: var(--ink-3); }
   p { max-width: 380px; margin: 8px auto 0; color: var(--ink-3); }
   .two { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
-  button { height: 26px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
+  button { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
   button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   button:disabled { opacity: 0.5; cursor: default; }
   @media (prefers-reduced-motion: reduce) { i { animation: none; } }

@@ -115,7 +115,7 @@
   .plain, .go, .quiet { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .plain:hover:enabled, .quiet:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .quiet { padding: 0 8px; border: 0; }
-  button:disabled { border-color: #4a4a4a; color: var(--off); cursor: default; }
+  button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .path:disabled { color: var(--ink-hi); }
   .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }

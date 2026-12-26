@@ -1,6 +1,6 @@
 <script lang="ts">
   // Export: what, as what, and how large. The shell makes the files.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { shell, type ExportJob } from "./api.ts";
   import Sheet from "./Sheet.svelte";
 
@@ -19,6 +19,7 @@
   let seconds = $state(5);
   let fps = $state(30);
   let busy = $state(false);
+  let form: HTMLFormElement;
   let problem = $state("");
   let saved = $state<{ name: string; count: number } | null>(null);
 
@@ -58,6 +59,8 @@
       problem = err instanceof Error ? err.message : String(err);
     } finally {
       busy = false;
+      await tick();
+      if (!document.activeElement?.closest("dialog")) form.querySelector<HTMLElement>(".end .go")?.focus(); // the button was off meanwhile, and lost the keys
     }
   }
   function close() {
@@ -68,7 +71,7 @@
 </script>
 
 <Sheet label="Export" wide={480} {away} onclose={close}>
-  <form onsubmit={send}>
+  <form bind:this={form} onsubmit={send}>
     <fieldset disabled={busy}>
       <legend>What</legend>
       <div class="pick">
@@ -136,9 +139,9 @@
   .good button { margin-left: auto; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .good button:hover { text-decoration: underline; }
   .end { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 28px; }
-  .end button { min-height: 28px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 2px; }
+  .end button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .end button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .end .go { background: var(--blue); border-color: var(--blue); color: var(--on); }
+  .end .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .end .go:hover { background: var(--blue-hover); }
   .bar { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--over); }
   .bar i { display: block; height: 100%; min-width: 4%; background: var(--blue); transition: width 0.15s; }

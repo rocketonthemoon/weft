@@ -64,8 +64,8 @@
 </form>
 
 <style>
-  .card { box-sizing: border-box; width: min(520px, 100%); padding: 20px; background: var(--over); border-radius: 2px; text-align: left; box-shadow: 0 0 0 3px var(--bg); }
-  h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); }
+  .card { box-sizing: border-box; width: min(520px, 100%); padding: 20px; background: var(--over); text-align: left; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 4px 0 0; color: var(--ink-3); }
   .process { margin-top: 16px; }
   .top { display: flex; align-items: center; gap: 8px; min-height: 24px; }
@@ -75,17 +75,17 @@
   .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover { background: var(--hover-2); }
   .command:focus { outline: 0; border-color: var(--blue); }
-  .command { width: 100%; height: 28px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); font: 12px var(--mono); user-select: text; }
+  .command { width: 100%; height: 28px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: 12px var(--mono); user-select: text; }
   code { font: 12px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; }
   .link { display: flex; align-items: center; gap: 4px; height: 24px; margin-top: 8px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .rights { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-2); }
   .link:hover { text-decoration: underline; }
   footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .end { display: flex; gap: 8px; margin-left: auto; }
-  footer button { height: 26px; padding: 0 14px; border-radius: 2px; }
+  footer button { height: 28px; padding: 0 13px; border-radius: 2px; }
   .second { border: 1px solid var(--edge); }
   .second:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .go { background: var(--blue); color: var(--on); }
+  .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover { background: var(--blue-hover); }
-  .go:disabled { background: var(--over); color: var(--ink-3); cursor: default; }
+  .go:disabled { background: var(--hover-2); color: var(--ink-3); cursor: default; }
 </style>

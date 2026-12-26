@@ -3,8 +3,8 @@
 </script>
 
 <script lang="ts">
-  // What the mouse does on the canvas.
-  let { way, onway }: { way: Way; onway: (w: Way) => void } = $props();
+  // What the mouse does on the canvas. What goes to an agent or stays with a page needs a project.
+  let { way, project, onway }: { way: Way; project: boolean; onway: (w: Way) => void } = $props();
 
   const ways: [Way, string, string, string][] = [
     ["use", "Use the app", "V", ""],
@@ -16,7 +16,7 @@
 </script>
 
 <div class="tools" role="toolbar" aria-label="Canvas">
-  {#each ways as [id, name, key, icon] (id)}
+  {#each project ? ways : ways.filter(([id]) => id === "use" || id === "move") as [id, name, key, icon] (id)}
     {#if id === "comment"}<span class="line"></span>{/if}
     <button aria-label={name} aria-pressed={way === id} title="{name} ({key})" onclick={() => onway(id)}>
       {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 2.5 13 6.8 8.8 8.6 7 13z" fill="none" stroke="currentColor" stroke-width="1.25" /></svg>{/if}

@@ -23,7 +23,10 @@ monaco.editor.defineTheme("weft", {
     "editorLineNumber.foreground": "#8f8f8c", "editorLineNumber.activeForeground": "#f1f0ed", "editorCursor.foreground": "#f1f0ed", "editor.selectionBackground": "#505050", "editor.inactiveSelectionBackground": "#3a3a3a",
     "editorBracketMatch.background": "#383838", "editorBracketMatch.border": "#7a7a7a", "editorIndentGuide.background1": "#00000000", "editorIndentGuide.activeBackground1": "#383838",
     "editorBracketHighlight.foreground1": "#dadad8", "editorBracketHighlight.foreground2": "#dadad8", "editorBracketHighlight.foreground3": "#dadad8", "editorOverviewRuler.border": "#00000000",
-    "editorWidget.background": "#2e2e2e", "editorWidget.border": "#131313", "editorSuggestWidget.selectedBackground": "#131313", "input.background": "#0b0b0b", "input.border": "#7a7a7a", "focusBorder": "#f1f0ed", "widget.shadow": "#00000000",
+    "editorWidget.background": "#2e2e2e", "editorWidget.border": "#131313", "editorSuggestWidget.selectedBackground": "#434343", "input.background": "#0b0b0b", "input.border": "#7a7a7a", "focusBorder": "#f1f0ed", "widget.shadow": "#00000000",
+    "list.focusBackground": "#434343", "list.activeSelectionBackground": "#434343", "list.hoverBackground": "#383838", "list.activeSelectionForeground": "#f1f0ed", "list.focusForeground": "#f1f0ed", "list.highlightForeground": "#f1f0ed", "list.focusHighlightForeground": "#f1f0ed", "list.focusOutline": "#00000000",
+    "quickInput.background": "#2e2e2e", "quickInputList.focusBackground": "#434343", "quickInputList.focusForeground": "#f1f0ed", "pickerGroup.foreground": "#a6a6a3", "pickerGroup.border": "#505050", "editorSuggestWidget.highlightForeground": "#f1f0ed", "editorSuggestWidget.focusHighlightForeground": "#f1f0ed",
+    "editor.findMatchBackground": "#7a7a7a", "editor.findMatchHighlightBackground": "#505050", "editor.findRangeHighlightBackground": "#24242480", "inputOption.activeBackground": "#505050", "inputOption.activeBorder": "#7a7a7a", "inputOption.activeForeground": "#f1f0ed", "menu.background": "#2e2e2e",
     "editorStickyScroll.background": "#191919", "editorStickyScroll.shadow": "#00000000", "scrollbar.shadow": "#00000000", "scrollbarSlider.background": "#50505080", "scrollbarSlider.hoverBackground": "#7a7a7a80", "scrollbarSlider.activeBackground": "#7a7a7a",
   },
 });

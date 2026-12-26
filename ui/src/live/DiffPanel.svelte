@@ -74,6 +74,7 @@
   .bar { display: flex; align-items: center; gap: 10px; flex: none; min-height: 40px; padding: 0 16px 0 30px; color: var(--ink-3); }
   .bar b { font-weight: 600; color: var(--ink-hi); }
   .bar b, .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar span:not(.path, .d) { flex: none; white-space: nowrap; }
   .path { flex: 1; min-width: 0; font: 12px/19px var(--mono); color: var(--ink-hi); }
   .bar button { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); }
   .body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 16px; }

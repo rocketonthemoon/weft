@@ -168,6 +168,7 @@ type Head struct {
 	Stopping bool      `json:"stopping,omitempty"` // the person stopped it, and it is not over yet
 	Turns    int       `json:"turns"`              // how many ended since the project was opened
 	Images   bool      `json:"images"`             // the agent can see pictures
+	Met      bool      `json:"met,omitempty"`      // it has run, so it said what it can do
 	Files    []File    `json:"files"`
 	Queue    []string  `json:"queue"`
 	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one

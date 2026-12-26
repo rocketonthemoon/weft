@@ -294,7 +294,8 @@
   .behind { position: fixed; inset: 0; z-index: 60; }
   .menu { position: fixed; z-index: 61; width: 182px; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .menu button { display: flex; align-items: center; width: 100%; height: 26px; padding: 0 10px; text-align: left; }
-  .menu button:is(:hover, :focus) { background: var(--panel); color: var(--ink-hi); outline: 0; }
+  .menu button:is(:hover, :focus) { background: var(--hover-2); color: var(--ink-hi); outline: 0; }
+  .menu:hover button:focus:not(:hover) { background: none; }
   .menu span { flex: 1; }
   .menu small { color: var(--ink-3); }
   .note { display: flex; gap: 8px; margin: 0 12px 6px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fileIcon } from "./icons.ts";
+  import { fileIcon, layerIcon } from "./icons.ts";
   import { names, type Design } from "./design.svelte.ts";
   import ColourField from "./ColourField.svelte";
   import PictureField from "./PictureField.svelte";
@@ -57,12 +57,12 @@
 {/snippet}
 
 {#if !l || !design.look}
-  <div class="none">{#if design.id}<p>Reading the element</p>{:else}<h2>Nothing chosen</h2><p>Choose an element on a page to change its size, colours and text here.</p>{#if onchoose}<button class="choose" disabled={choosing} onclick={onchoose}>{choosing ? "Click it on the page" : "Choose an element"}</button>{/if}{/if}</div>
+  <div class="none">{#if design.id}<p>Reading the element</p>{:else}<h2>Nothing chosen</h2><p>Choose an element on a page to change its size, colours and text here.</p>{#if onchoose}<button class="go choose" disabled={choosing} onclick={onchoose}>{choosing ? "Click it on the page" : "Choose an element"}</button>{/if}{/if}</div>
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" onkeydown={keys} oninput={(e) => typing(e, true)} onchange={(e) => typing(e, false)} onfocusout={(e) => typing(e, false)}>
     <div class="head">
-      <div class="first"><i aria-hidden="true" class="codicon codicon-{l.from.name ? 'symbol-class' : 'symbol-namespace'}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
+      <div class="first"><i aria-hidden="true" class="codicon old codicon-{layerIcon(l)}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
         <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft leaves changes to the agent.</p>{/if}
@@ -135,11 +135,11 @@
 {/if}
 
 <style>
-  .none { flex: 1; padding: 21px 20px; }
-  h2 { margin: 0 0 6px; font-size: 15px; line-height: 22px; font-weight: 400; color: var(--ink-hi); }
-  .choose { height: 24px; margin-top: 14px; padding: 0 11px; border-radius: 2px; background: var(--blue); color: var(--on); }
-  .choose:hover:enabled { background: var(--blue-hover); }
-  .choose:disabled { background: var(--over); color: var(--ink-3); cursor: default; }
+  .none { flex: 1; padding: 21px 12px; }
+  h2 { margin: 0 0 6px; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--ink-hi); }
+  .go.choose { height: 28px; margin-top: 14px; padding: 0 13px; font-weight: 600; border-radius: 2px; background: var(--blue); color: var(--on); }
+  .go.choose:hover:enabled { background: var(--blue-hover); }
+  .go.choose:disabled { background: var(--over); color: var(--off); cursor: default; }
   p { margin: 0; color: var(--ink-3); }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .head, section, fieldset { padding: 10px 12px; border-bottom: 1px solid var(--line); }
@@ -166,7 +166,8 @@
   .line > span { flex: none; width: 76px; }
   select { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
   .aligns { display: flex; flex: 1; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
-  .aligns button { flex: 1; height: 24px; background: var(--over); }
+  .aligns button { flex: 1; height: 24px; background: var(--field); color: var(--ink-3); }
+  .aligns button:hover { color: var(--ink-hi); }
   .aligns button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .state { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
   .says { display: flex; flex: 1; align-items: center; gap: 6px; }
@@ -177,8 +178,8 @@
   .reset:hover { color: var(--ink-hi); }
   .asks { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
   .does { display: flex; gap: 6px; }
-  .does button { min-height: 24px; padding: 0 9px; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; }
+  .does button { min-height: 28px; padding: 0 12px; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; }
   .does button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .does .go { background: var(--blue); border-color: var(--blue); color: var(--on); }
+  .does .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .does .go:hover { background: var(--blue-hover); }
 </style>

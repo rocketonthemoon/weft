@@ -22,7 +22,7 @@
       x: p && whole(p.x + (on?.x ?? 0)), y: p && whole(p.y + (on?.y ?? 0)), w: Math.round(e.offsetWidth ?? draw.box(e).width / draw.cam.z), h: Math.round(e.offsetHeight ?? draw.box(e).height / draw.cam.z),
       fill: s.backgroundImage !== "none" ? "mixed" : hex(s.backgroundColor), colour: hex(s.color), radius: parseFloat(s.borderTopLeftRadius) || 0, border: parseFloat(s.borderTopWidth) || 0, line: hex(s.borderTopColor), opacity: Math.round(+s.opacity * 100), shadow: shadowOf(e, s.boxShadow),
       font: plain(s.fontFamily), size: whole(parseFloat(s.fontSize)), weight: s.fontWeight, high: s.lineHeight === "normal" ? null : whole(parseFloat(s.lineHeight) / parseFloat(s.fontSize)), space: whole(parseFloat(s.letterSpacing) || 0), align: s.textAlign === "start" ? "left" : s.textAlign === "end" ? "right" : s.textAlign,
-      gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
+      gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: new Set([s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]).size > 1 ? "mixed" as const : parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
     };
   }
   // With many layers chosen, reading them all takes longer than a picture on the screen. So the numbers follow once a drag pauses.
@@ -198,17 +198,17 @@
   .num span { flex: none; color: var(--ink-3); }
   .num input { height: 24px; border: 0; background: none; text-align: right; appearance: textfield; }
   .num input::-webkit-inner-spin-button { display: none; }
-  .num select { height: 24px; padding: 0 2px; border: 0; text-align-last: right; text-overflow: ellipsis; }
+  .num select { justify-content: flex-end; gap: 4px; height: 24px; padding: 0 4px 0 8px; border: 0; background: none; white-space: nowrap; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
   .line > span { flex: none; width: 76px; }
   .several { display: flex; margin: 6px 0; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
-  .several button { flex: 1; height: 24px; background: var(--over); }
-  .several button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .several button { flex: 1; height: 24px; background: var(--field); color: var(--ink-3); }
+  .several button:hover { color: var(--ink-hi); }
   .several button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .row button { height: 26px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; }
+  .row button { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
   .row button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .row .go { border-color: var(--blue); background: var(--blue); color: var(--on); }
+  .row .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .row .go:hover { background: var(--blue-hover); }
   .link { min-height: 24px; margin-top: 4px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }

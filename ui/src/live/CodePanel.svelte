@@ -173,6 +173,7 @@
     compared = { path, is: await code.compare(path) };
   }
 
+  const goOn = () => { if (t) t.asks = false; editor?.focus(); };
   const act = (what: Promise<unknown> | void) => { Promise.resolve(what).catch(onerror); };
 
 </script>
@@ -181,8 +182,9 @@
   {#if t}
     <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<span class="space"></span>{#if page}<span class="shown">Shown on<button class="chip" title="Look at it on the canvas" onclick={() => onpage(page)}><i aria-hidden="true" class="codicon codicon-browser"></i>{page}</button></span>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
-      <div class="ask" role="alert"><span>Save your changes to {short(t.path)}?</span>
-        <div class="acts"><button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={() => (t.asks = false)}>Cancel</button></div></div>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div class="ask" role="alert" {@attach (n) => n.querySelector<HTMLElement>(".go")?.focus()} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); goOn(); } }}><span>Save your changes to {short(t.path)}?</span>
+        <div class="acts"><button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={goOn}>Cancel</button></div></div>
     {:else if t.state === "changed"}
       <div class="ask" role="alert"><span>This file changed outside of this tab, and you changed it here too.</span>
         <div class="acts"><button aria-pressed={!!differs} onclick={() => act(compare())}>{differs ? "Hide the difference" : "Compare"}</button><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="What you typed goes into the history of this file" onclick={() => act(code.take(t.path).then(() => onnote("The other text is here. What you typed is in the history of this file.", true)))}>Take the other one</button></div></div>
@@ -213,7 +215,10 @@
   .bar .chip { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
   .chip i { font-size: 14px; }
   .space { flex: 1; }
-  .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
+  .path { display: flex; min-width: 0; white-space: pre; font: 12px/19px var(--mono); }
+  .path > * { overflow: hidden; text-overflow: ellipsis; }
+  .path .d { flex: 0 1000 auto; } /* the name goes last */
+  .says { flex: none; white-space: nowrap; }
   .bar button { height: 28px; border-radius: 2px; color: var(--ink); }
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .bar button:hover:enabled { color: var(--ink-hi); }

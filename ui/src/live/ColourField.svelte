@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { Colour } from "./design.svelte.ts";
+  import { orBack } from "./icons.ts";
 
   let { name, value, colours, none = false, ontry, onsave }: { none?: boolean; name: string; value: string; colours: Colour[]; ontry: (v: string) => void; onsave: (v: string, variable?: string) => void } = $props();
   let all = $state(false);
   let wrong = $state(false);
   const clear = $derived(value === "transparent");
+  const hex = $derived(clear || value === "mixed" ? "" : value.toUpperCase());
   const shown = $derived(all ? colours : [...colours].sort((a, b) => Number(b.value === value) - Number(a.value === value)).slice(0, 4));
   const said = (n: string) => n.replace(/^--(?:color-|colour-)?/, "");
 
@@ -33,7 +35,7 @@
   <span>{name}</span>
   <div class="box">
     <input type="color" aria-label="{name}, choose" value={/^#.{6}/.test(value) ? value.slice(0, 7) : "#ffffff"} class:clear oninput={(e) => ontry(e.currentTarget.value)} onchange={(e) => onsave(e.currentTarget.value)} />
-    <input class="hex" aria-label="{name}, as #RRGGBB" value={clear || value === "mixed" ? "" : value.toUpperCase()} placeholder={value === "mixed" ? "Mixed" : "None"} spellcheck="false" aria-invalid={wrong} onchange={typed} oninput={() => (wrong = false)} />
+    <input class="hex" aria-label="{name}, as #RRGGBB" value={hex} placeholder={value === "mixed" ? "Mixed" : "None"} spellcheck="false" aria-invalid={wrong} onchange={typed} oninput={() => (wrong = false)} onkeydown={(e) => { if (e.key === "Escape") wrong = false; orBack(hex)(e); }} />
     {#if none && !clear}<button class="none" aria-label="No fill" title="No fill" onclick={() => { wrong = false; onsave("transparent"); }}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}
   </div>
 </div>

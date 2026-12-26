@@ -47,6 +47,6 @@
   .plan { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 2px; }
   .plan div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   small { font-size: 12px; color: var(--ink-3); }
-  .plan button { align-self: flex-start; height: 24px; padding: 0 10px; border-radius: 2px; background: var(--blue); color: var(--on); }
+  .plan button { align-self: flex-start; height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .plan button:hover { background: var(--blue-hover); }
 </style>

@@ -21,7 +21,7 @@
   {#if p === naming}
     <input {@attach (e) => { e.focus(); e.select(); }} aria-label="Name of the design" spellcheck="false" autocomplete="off" bind:value={name} onblur={named} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") named(); else if (e.key === "Escape") naming = ""; }} />
   {:else}
-    <div class="row" class:on={p === path}>
+    <div class="row" class:on={p === path} aria-current={p === path || undefined}>
       <button class="open" title="{p}. F2 renames it." onclick={() => onopen(p)} ondblclick={() => rename(p)} onkeydown={(e) => { if (e.key === "F2") { e.preventDefault(); e.stopPropagation(); rename(p); } }}><i aria-hidden="true" class="codicon codicon-symbol-color"></i><span>{short(p)}</span></button>
       <button class="icon edit" aria-label="Rename {short(p)}" title="Rename (F2)" onclick={() => rename(p)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
     </div>

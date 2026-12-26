@@ -74,9 +74,9 @@
   .shown { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: none; min-height: 32px; padding: 3px 12px; color: var(--ink-3); }
   .space { flex: 1; }
-  .bar button { min-height: 24px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
+  .bar button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
   .bar button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .bar .go { background: var(--blue); border-color: var(--blue); color: var(--on); }
+  .bar .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .bar .go:hover { background: var(--blue-hover); }
   .bar button:disabled { opacity: 0.5; }
   .plus { color: var(--lichen); }

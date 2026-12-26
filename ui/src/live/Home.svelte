@@ -40,7 +40,7 @@
 </script>
 
 <!-- The projects are the warp, the wish goes across. -->
-<section class="home" aria-label="Welcome" bind:clientWidth={wide} style:--col="{col}px">
+<section class="home" aria-label="Welcome" bind:clientWidth={wide} style:--col="{col}px" style:--address="{col - 44}px">
   <div class="cloth" class:narrow={n < 5}>
     {#each { length: n - 1 } as _, i (i)}{#if at || i}<i class="warp" class:low={n < 5 || !i} style:left="{34 + (i + 1) * col}px"></i>{/if}{/each}
     <div class="head">
@@ -133,7 +133,7 @@
 
   .across { position: relative; background: var(--seam-across) 3px 45px / 100% 13px no-repeat; }
   .ask { position: relative; width: calc(100% - 80px); max-width: calc(100% - 80px); margin-left: 40px; padding: 16px 16px 11px; background: var(--over); box-shadow: 0 -3px var(--panel), 3px 0 var(--panel), -3px 0 var(--panel); }
-  .wish { display: flex; align-items: center; min-height: 48px; padding: 0 8px 0 14px; border: 1px solid #8e8e8c; border-radius: 2px; background: var(--field); }
+  .wish { display: flex; align-items: center; min-height: 48px; padding: 0 8px 0 14px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--field); }
   .wish:focus-within { border-color: var(--ink-hi); }
   textarea { flex: 1; min-width: 0; max-height: 200px; padding: 10px 0; border: 0; outline: 0; resize: none; field-sizing: content; background: none; color: var(--ink-hi); font: inherit; font-size: 17px; line-height: 25px; user-select: text; }
   textarea::placeholder { color: var(--ink-hi); opacity: 1; }
@@ -145,7 +145,7 @@
   .which > .codicon-chevron-down { flex: none; margin-left: -23px; font-size: 14px; pointer-events: none; }
   select { appearance: none; min-width: 0; field-sizing: content; height: 19px; padding: 0 23px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; }
   option { background: var(--field); }
-  .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c4c4c1; }
+  .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
   button:disabled { cursor: default; }
   .send:disabled { background: var(--panel); color: var(--off); }
 
@@ -159,9 +159,9 @@
   .rest .one { margin-left: 16px; }
   .empty { display: block; padding: 0; }
   .empty .rest { display: none; }
-  .empty .more { padding-left: 59px; }
+  .empty .more { padding: 24px 16px 24px 59px; }
   .one { display: flex; flex-direction: column; align-self: start; gap: 4px; width: calc(var(--col) - 44px); text-align: left; color: var(--ink-3); }
-  .chosen .one { width: 100%; color: #c4c4c1; }
+  .chosen .one { width: 100%; color: var(--ink-2); }
   .one > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name { font-size: 20px; line-height: 26px; font-weight: 500; color: var(--ink-hi); font-variation-settings: "opsz" 32; }
   .one:hover:enabled .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
@@ -173,17 +173,18 @@
   p { margin: 0; color: var(--ink-3); }
   .rest p { grid-column: 1 / -1; padding-left: 16px; }
   .facts { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; margin-top: 36px; }
-  .facts p { color: #c4c4c1; }
+  .facts p { color: var(--ink-2); }
   dl { width: 100%; margin: 0; }
-  dt { color: #c4c4c1; }
+  dt { color: var(--ink-2); }
   dt:not(:first-child) { margin-top: 12px; }
   dd { display: flex; align-items: center; gap: 7px; min-width: 0; margin: 0; color: var(--ink-hi); user-select: text; }
   dd i { flex: none; }
   dd span, dd code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   code { font: 12px/19px var(--mono); }
-  .open { height: 28px; max-width: 100%; padding: 0 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #9a9a98; border-radius: 2px; color: var(--ink-hi); }
+  .open { height: 28px; max-width: 100%; padding: 0 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge-3); border-radius: 2px; color: var(--ink-hi); }
   .open:hover:enabled { background: var(--panel); }
-  .more { grid-area: 3 / 2; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 8px 16px; padding: 0 16px 24px 21px; }
+  .more { grid-area: 3 / 2; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 8px 16px; padding: 0 16px 24px 29px; }
+  .more > button:first-child { margin-left: -8px; }
   .more > button { height: 28px; padding: 0 8px; border-radius: 2px; }
   .more > button:hover { background: var(--hover-2); }
 </style>

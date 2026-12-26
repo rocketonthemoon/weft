@@ -7,7 +7,7 @@
   import type { Code } from "./code.svelte.ts";
   import { fileIcon } from "./icons.ts";
   import { tabRow } from "./tabs.ts";
-  let { home, code, files, front, canvas, others, onfront, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onclose: (what: Front) => void } = $props();
+  let { home, code, files, front, canvas, others, onfront, onfile, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void } = $props();
 
   const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review changes", "check", "Close the review"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -24,7 +24,7 @@
   {#each files as f (f.path)}{@const on = front === "code" && f.path === code.path}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="tab" class:on title={f.path} onauxclick={(e) => e.button === 1 && shut(f.path)}>
-      <button class="name file" role="tab" aria-selected={on} class:gone={f.state === "gone"} onclick={() => { code.path = f.path; onfront("code"); }}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i>{short(f.path)}{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
+      <button class="name file" role="tab" aria-selected={on} class:gone={f.state === "gone"} onclick={() => onfile(f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{short(f.path)}</span>{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
       <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => shut(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
     </div>
   {/each}
@@ -45,12 +45,14 @@
   .first.on { --front: var(--canvas, var(--table)); }
   .name { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 14px; white-space: nowrap; }
 
-  .name i { font-size: 16px; }
+  .name span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .name i { flex: none; font-size: 16px; }
 
   .gone { text-decoration: line-through; }
   small { font-size: 12px; color: var(--ink-3); }
   .icon { position: absolute; right: 0; top: 4px; display: grid; opacity: 0; place-items: center; width: 24px; height: 24px; border-radius: 2px; background: var(--panel); }
   .tab.on > .icon { position: static; opacity: 1; margin: 0 10px 0 -11px; background: none; }
+  .tab:not(.on) .name:has(+ .icon) { padding-right: 26px; }
   .icon i { font-size: 14px; }
   .icon:hover { background: var(--hover-2); }
   .tab:hover .icon, .tab:focus-within .icon, .icon.dirty { opacity: 1; }

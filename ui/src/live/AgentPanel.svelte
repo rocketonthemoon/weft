@@ -324,7 +324,7 @@
   .sure { flex-wrap: wrap; padding: 6px 8px; background: var(--over); }
   .sure > span { flex: 1 0 100%; }
   .sure small { white-space: normal; }
-  .item:hover { background: var(--hover); }
+  .item:hover { background: var(--hover-2); }
   .item.on { background: var(--panel); color: var(--ink-hi); }
   .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 26px; padding: 0 0 0 8px; text-align: left; }
   .pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -367,7 +367,7 @@
   .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .over { position: absolute; right: 4px; top: 4px; display: flex; background: var(--over); opacity: 0; }
   .request:hover .over, .request:focus-within .over { opacity: 1; }
-  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 2px; resize: none; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -413,7 +413,7 @@
   .tools .keep, .tools .go { padding: 0 13px; border: 1px solid var(--edge); }
   .tools .go { border-color: var(--blue); }
   .tools button:hover:enabled:not(.go) { background: var(--hover); }
-  .tools button:disabled { border-color: #4a4a4a; color: var(--off); cursor: default; }
+  .tools button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .none { padding: 24px 12px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-hi); }
   .none p { margin: 8px 0 16px; color: var(--ink-3); }

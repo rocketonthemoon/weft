@@ -53,8 +53,8 @@
   .wrap .in { min-width: 0; }
   .wrap .t { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   mark { border-radius: 0; color: var(--ink-hi); }
-  .add mark { background: #35502f; }
-  .del mark { background: #64352b; }
+  .add mark { background: var(--added); }
+  .del mark { background: var(--taken); }
   .add { background: #1e2a1c; }
   .del { background: #321e1a; }
 </style>
