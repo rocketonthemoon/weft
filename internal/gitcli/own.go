@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -13,7 +14,7 @@ import (
 
 // weft only looks, so it never takes git's lock, and git can't write down what it found out about the files. Then git reads
 // each file that is as new as its list again, every time: after a checkout or a clone that is most of them. So weft looks with
-// a copy of the list, in its own folder. There git may write, and also remembers which folders have nothing new.
+// a copy of the list, in its own folder. There git may write, and also remembers which folders have nothing new, except on Windows.
 
 // owns holds a lock for each such folder. git replaces the copy when it ends, so two at a time could put an old one back
 // after a new one was made.
@@ -96,7 +97,11 @@ func (r *Repo) runStatus(ctx context.Context) ([]byte, error) {
 		q := *r
 		q.env = append(slices.Clone(r.env), "GIT_INDEX_FILE="+own)
 		q.locks = true
-		if out, err := q.run(ctx, nil, append([]string{"-c", "core.untrackedCache=true", "-c", "core.splitIndex=false", "-c", "status.showUntrackedFiles=all"}, args...)...); err == nil || ctx.Err() != nil {
+		how := []string{"-c", "core.splitIndex=false", "-c", "status.showUntrackedFiles=all"}
+		if runtime.GOOS != "windows" { // there the time of a folder can be late, and a new file in it would be missed
+			how = append(how, "-c", "core.untrackedCache=true")
+		}
+		if out, err := q.run(ctx, nil, append(how, args...)...); err == nil || ctx.Err() != nil {
 			return out, err
 		}
 		_ = os.Remove(own)

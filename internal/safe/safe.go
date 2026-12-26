@@ -77,7 +77,8 @@ func Sum(root *os.Root, name string) (string, error) {
 
 // Open opens a normal file for reading. Anything else, such as a pipe that would never end, is refused.
 func Open(root *os.Root, name string) (*os.File, error) {
-	i, err := root.Stat(name)
+	var i fs.FileInfo
+	err := patiently(func() (err error) { i, err = root.Stat(name); return err })
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,8 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 		return ErrGit
 	}
 	dir := filepath.Dir(name)
-	old, err := root.Stat(name)
+	var old fs.FileInfo
+	err = patiently(func() (err error) { old, err = root.Stat(name); return err })
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if was != "" {
@@ -265,7 +267,8 @@ func follow(root *os.Root, name string) (string, error) {
 			continue
 		}
 		here := filepath.Join(at, next)
-		i, err := root.Lstat(here)
+		var i fs.FileInfo
+		err := patiently(func() (err error) { i, err = root.Lstat(here); return err })
 		if err != nil || i.Mode()&fs.ModeSymlink == 0 {
 			at = here // what is wrong with it shows when it is used
 			continue

@@ -3,6 +3,7 @@ package safe
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,12 +30,22 @@ func TestSumOfHeldFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0) // shared with nobody
-	if err != nil {
-		t.Fatal(err)
+	hold := func() {
+		h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0) // shared with nobody
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(200*time.Millisecond, func() { _ = windows.CloseHandle(h) })
 	}
-	time.AfterFunc(200*time.Millisecond, func() { _ = windows.CloseHandle(h) })
+	hold()
 	if got, err := Sum(root, "a.css"); err != nil || got != want {
 		t.Fatalf("%q %v", got, err)
+	}
+	hold()
+	if err := Write(root, "a.css", strings.NewReader("b"), want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "b" {
+		t.Fatalf("%q %v", b, err)
 	}
 }
