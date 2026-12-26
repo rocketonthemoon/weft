@@ -166,7 +166,7 @@ export function web({ win, session, View, tell, call, leave }) {
   function make(id) {
     const view = new View({ webPreferences: { session, preload: undefined, nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, disableDialogs: true, navigateOnDragDrop: false, backgroundThrottling: false, focusOnNavigation: false } });
     const wc = view.webContents;
-    const t = { id, view, wc, file: false, busy: true, inside: true, resting: undefined, pressed: 0, shown: false, came: false, no: "", now: () => {} };
+    const t = { id, view, wc, file: false, busy: true, awake: true, resting: undefined, pressed: 0, shown: false, came: false, no: "", now: () => {} };
     tabs.set(id, t);
     view.setBackgroundColor("#ffffff");
     // Not before there is something: a page that is not here yet is a white area.
@@ -216,25 +216,18 @@ export function web({ win, session, View, tell, call, leave }) {
     return t;
   }
 
-  // What nobody sees and no agent reads costs nothing: outside of the window a page draws nothing, and its films stand still.
+  // What nobody sees and no agent reads costs next to nothing: a hidden page draws nothing, its clocks go slowly, and its films stand still.
   const media = (t, what) => { if (!t.wc.isDestroyed() && t.came) t.wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: what }]).catch(() => {}); };
   function rest(t) {
-    if (!t.inside || win.isDestroyed() || t.wc.isDestroyed()) return;
-    t.inside = false;
-    win.contentView.removeChildView(t.view);
-    // Not every system stops the drawing of a page that is in no window. One that knows it is hidden stops everywhere.
-    t.wc.setBackgroundThrottling(true);
-    t.view.setVisible(true);
-    t.view.setVisible(false);
+    if (!t.awake || win.isDestroyed() || t.wc.isDestroyed()) return;
+    t.awake = false;
+    t.wc.setBackgroundThrottling(true); // only so does the page count as hidden
     if (t.wc.isAudioMuted()) media(t, `globalThis.still = [...document.querySelectorAll("video, audio")].filter((m) => !m.paused); still.forEach((m) => m.pause())`);
   }
   function wake(t) {
-    if (t.inside || win.isDestroyed()) return;
-    t.inside = true;
+    if (t.awake || win.isDestroyed()) return;
+    t.awake = true;
     t.wc.setBackgroundThrottling(false);
-    t.view.setVisible(true); // in no window yet, so nobody sees it; the page knows that it may go on
-    t.view.setVisible(false);
-    win.contentView.addChildView(t.view);
     media(t, `globalThis.still?.forEach((m) => m.play().catch(() => {})); globalThis.still = null`);
   }
 
