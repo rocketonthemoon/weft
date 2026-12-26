@@ -31,25 +31,36 @@ const button = (name) => win.getByRole("button", { name, exact: true });
 const edge = (name) => win.getByRole("separator", { name: `Size of ${name}` });
 const width = async (selector) => { const b = await win.locator(selector).boundingBox(); return Math.round(b?.width ?? 0); };
 const menu = (label) => weft.evaluate(({ Menu }, l) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === l)?.click(); }, label);
-/** Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. */
+/**
+ * Brings the mouse to an edge. Where a pane has just opened, the page below still gets the mouse for a moment. weft's own page is
+ * told too when the mouse enters a page, so its first move there and the hover prove nothing. The next move does.
+ */
 async function rest(name) {
   const b = await edge(name).boundingBox();
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await until(async () => {
+    await win.mouse.move(x - 1, y);
+    await edge(name).evaluate((e) => { window.felt = false; e.onpointermove = () => (window.felt = true); });
     await win.mouse.move(x, y);
-    return edge(name).evaluate((e) => e.matches(":hover"));
+    return win.evaluate(() => window.felt);
   }, `the mouse is on the edge of ${name}`);
   return [x, y];
 }
+/** Writes down what the window hears of the mouse from now on. */
+const listen = () => win.evaluate(() => {
+  if (!window.seen) for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture", "gotpointercapture", "blur"]) addEventListener(t, (e) => window.seen.push(`${t} ${e.buttons} ${e.clientX},${e.clientY} on ${e.target.className ?? "window"}`), true);
+  window.seen = [];
+});
+/** The edge has the mouse. */
+const held = () => win.waitForSelector(".sash.held").catch(async (e) => {
+  throw new Error(`${e.message}\nThe window saw: ${await win.evaluate(() => `${window.seen.join("; ")}. It has the focus: ${document.hasFocus()}`)}`);
+});
 async function pull(name, dx, dy) {
-  await win.evaluate(() => {
-    if (!window.seen) for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture", "gotpointercapture", "blur"]) addEventListener(t, (e) => window.seen.push(`${t} ${e.clientX},${e.clientY} on ${e.target.className ?? "window"}`), true);
-    window.seen = [];
-  });
+  await listen();
   const [x, y] = await rest(name);
   await win.mouse.down();
   // A hand is never so fast: the window needs a moment to keep the mouse when it is over a page.
-  await win.waitForSelector(".sash.held");
+  await held();
   await new Promise((r) => setTimeout(r, 100));
   await win.mouse.move(x + dx / 2, y + dy / 2);
   await win.mouse.move(x + dx, y + dy);
@@ -174,11 +185,12 @@ test("the terminal can be pulled, and pulled shut", async () => {
 });
 
 test("a pull goes on when the hold on the mouse is lost halfway", async () => {
+  await listen();
   const panel = win.getByRole("region", { name: "Terminal" });
   const [x, y] = await rest("the terminal");
   await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
   await win.mouse.down();
-  await win.waitForSelector(".sash.held");
+  await held();
   await win.mouse.move(x, y + 5);
   await edge("the terminal").evaluate((e) => e.releasePointerCapture(window.finger));
   await win.mouse.move(x, y + 300);
