@@ -31,7 +31,7 @@ func (t *thread) works() bool {
 	if t.head.Status == Broken || t.head.Status == SignIn { // only the person can help it
 		return false
 	}
-	return t.inTurn || t.head.Status == Starting || slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
+	return t.inTurn || t.head.Status == Checking || t.head.Status == Starting || slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
 }
 
 // room says whether a thread may give work to one more. m.mu is held.

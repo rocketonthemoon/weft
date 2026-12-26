@@ -124,7 +124,7 @@
       e.preventDefault();
       if (instead) reject();
       else send();
-    } else if (e.key === "Escape" && agents.busy && !t?.stopping) agents.act("stop").catch(onerror);
+    } else if (e.key === "Escape" && (agents.busy || agents.checking) && !t?.stopping) agents.act("stop").catch(onerror);
   }
 
   async function add(files: Iterable<File>) {
@@ -212,8 +212,8 @@
     {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
-    {:else if agents.busy && empty}
-      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+    {:else if (agents.busy || agents.checking) && empty}
+      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
       <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
     {/if}

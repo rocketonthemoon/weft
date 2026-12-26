@@ -27,6 +27,7 @@ type Config struct {
 const (
 	Starting = "starting"
 	Idle     = "idle"
+	Checking = "checking" // the agent is done, and weft looks at what it did
 	Working  = "working"
 	Asking   = "asking" // waits for the person
 	SignIn   = "signin" // the agent wants the person to sign in first
@@ -38,20 +39,27 @@ type Entry struct {
 	shown   int    // how much of Text the interface has, in bytes; 0: it gets all
 	shownAt int    // the same in UTF-16
 	ID      int    `json:"id"`
-	Type    string `json:"type"` // user, text, thought, tool, plan, note, problem
+	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks
 
 	Text   string  `json:"text,omitempty"`
-	From   string  `json:"from,omitempty"` // of a request: the agent that sent it; "" is the person
+	From   string  `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
+	Auto   string  `json:"auto,omitempty"` // of a request of weft: why
 	Images []Image `json:"images,omitempty"`
 	About  *About  `json:"about,omitempty"`
 	Undo   bool    `json:"undo,omitempty"` // this request changed files, and that can be undone
 	V      int     `json:"v"`              // grows with every change
 
-	Tool *Tool      `json:"tool,omitempty"`
-	Plan []PlanItem `json:"plan,omitempty"`
+	Tool *Tool `json:"tool,omitempty"`
+	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.
+	Checks []Check    `json:"checks,omitempty"`
+	Repair bool       `json:"repair,omitempty"`
+	Plan   []PlanItem `json:"plan,omitempty"`
 
 	saved int // V as it was saved, and one more; 0 if it never was
 }
+
+// Weft is who a request is from that weft sends by itself.
+const Weft = "weft"
 
 // Image is a picture that goes with a request.
 type Image struct {
@@ -175,10 +183,11 @@ type Head struct {
 	Files    []File    `json:"files"`
 	Look     int       `json:"look"` // grows when the changes that wait are others
 	Queue    []string  `json:"queue"`
-	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one
-	Access   string    `json:"access"`           // what it may do with weft without a question
-	Uses     int       `json:"uses,omitempty"`   // of weft's tools in this turn, once they are many
-	Used     int64     `json:"used,omitempty"`   // of the agent's memory
+	Parent   string    `json:"parent,omitempty"`  // the thread whose agent started this one
+	Access   string    `json:"access"`            // what it may do with weft without a question
+	Failing  []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
+	Uses     int       `json:"uses,omitempty"`    // of weft's tools in this turn, once they are many
+	Used     int64     `json:"used,omitempty"`    // of the agent's memory
 	Size     int64     `json:"size,omitempty"`
 }
 

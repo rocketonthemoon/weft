@@ -33,6 +33,7 @@ type Options struct {
 	// Terminal shows a command to the person, for agents that let them sign in there.
 	Terminal func(name, command string, args, env []string, done func(code int)) error
 	Control  *Control // weft's own tools; nil for none
+	Checks   *Checker // the project's checks; nil for none
 }
 
 // Entries are the entries of a thread that changed.
@@ -68,6 +69,11 @@ type Manager struct {
 	timer   *time.Timer
 	untidy  context.CancelFunc // stops tidying the snapshots
 	turns   sync.WaitGroup
+
+	oneCheck sync.Mutex         // the checks of one thread run at a time; taken before files
+	outcome  *outcome           // of the last checks
+	learning context.CancelFunc // ends the checks that run without a thread
+	busy     context.CancelFunc // no more of them start: an agent works
 }
 
 type thread struct {
@@ -102,6 +108,14 @@ type thread struct {
 	cut       *work           // the turn that never ended, until ready has looked at it
 	lost      []string        // files that this turn changed and that can't be undone
 	held      *Request        // waits until the person has signed in
+	checking  *checking       // the checks that run now
+	began     time.Time       // the last turn
+	auto      bool            // weft began it by itself
+	unchecked bool            // it changed files since the last checks
+	base      string          // the snapshot before that
+	was       *outcome        // how the checks were before that; nil if nobody knows
+	repairs   int             // how often it tried to repair what the checks found, since the person asked
+	repaired  string          // what they found the last time
 	key       string          // the running agent uses weft's tools with it
 	doing     context.Context // ends with the turn, or when it is stopped
 	endDoing  context.CancelFunc
@@ -114,6 +128,7 @@ type Request struct {
 	About  *About   `json:"about"`
 	Files  []string `json:"files"`          // inside the project
 	From   string   `json:"from,omitempty"` // the agent that sends it; "" is the person
+	Auto   string   `json:"-"`              // why weft sends it, if From is Weft
 	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed: only the person sends it
 }
 
@@ -289,6 +304,14 @@ func (m *Manager) load(t *thread) error {
 			return damaged
 		}
 		e.saved = e.V + 1
+		if e.Type == "checks" && len(e.Checks) == 0 && e.Text == "" { // weft was closed meanwhile
+			e.Checks = []Check{{Status: CheckStopped}}
+		}
+		for i := range e.Checks {
+			if e.Checks[i].Status == CheckRuns {
+				e.Checks[i].Status = CheckStopped
+			}
+		}
 		b.Entries = append(b.Entries, &e)
 	}
 	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
@@ -690,6 +713,7 @@ func (m *Manager) Ask(id string, r Request) error {
 		m.save(t)
 		return nil
 	}
+	m.uncheck(t) // what the person says goes first. The checks run after that.
 	m.begin(t, r, nil)
 	return nil
 }
@@ -713,6 +737,9 @@ func (m *Manager) Queue(id string, at int, send bool) error {
 	}
 	r := t.queue[at]
 	t.queue = slices.Delete(t.queue, at, at+1)
+	if send {
+		m.uncheck(t)
+	}
 	m.headChanged(t)
 	m.save(t)
 	if send {
@@ -733,16 +760,24 @@ func (m *Manager) nextInQueue(t *thread) {
 // begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
 func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	if e == nil {
-		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Images: r.Images, About: r.About})
+		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Images: r.Images, About: r.About})
 	}
 	if t.head.Title == "" {
 		if t.head.Title = short(r.Text); t.head.Title == "" {
 			t.head.Title = "Picture"
 		}
 	}
+	if r.Auto == "" {
+		t.repairs, t.repaired = 0, ""
+	}
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
+	if m.busy != nil {
+		m.busy()
+	}
+	t.head.Failing = nil
+	t.began, t.auto = time.Now(), r.Auto != ""
 	t.head.Stopping = false
 	t.agreed = nil
 	t.lost, t.back = nil, nil
@@ -807,7 +842,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	}
 	t.head.Updated = time.Now().UnixMilli()
 	m.save(t)
-	if !stopped && t.head.Status == Idle {
+	if !stopped && t.head.Status == Idle && !m.checkAfter(t) {
 		m.nextInQueue(t)
 	}
 }
@@ -823,6 +858,7 @@ func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
 	if err := m.snapshot(t); err != nil {
 		return "", err
 	}
+	m.checksBefore(t)
 	reason, err := m.send(t, r)
 	if errors.As(err, new(missed)) { // nothing was done yet
 		if err = m.connect(t); err == nil {
@@ -846,7 +882,9 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	if len(t.tell) > 0 {
 		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
 	}
-	if r.From != "" {
+	if r.From == Weft && r.Auto != "" {
+		blocks = append(blocks, acp.TextBlock("[This message is from weft, the app that you work in. The person did not write it, but they turned this on.]"))
+	} else if r.From != "" {
 		blocks = append(blocks, acp.TextBlock("[This message is from "+r.From+", another agent that works in this project for the person. The person did not write it. "+r.From+" reads your answer, so say in it what you did and found.]"))
 	}
 	blocks = append(blocks, m.blocks(r, t.head.Images)...)
@@ -923,6 +961,7 @@ func (m *Manager) stop(t *thread) {
 		t.queue = slices.DeleteFunc(t.queue, func(r Request) bool { return r.From != "" })
 		m.headChanged(t)
 	}
+	m.uncheck(t)
 	if !t.inTurn || t.stopping {
 		return
 	}
@@ -1035,6 +1074,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		return Refused("The agent is still working in that thread. Stop it first.")
 	}
 	m.threads = slices.DeleteFunc(m.threads, func(x *thread) bool { return x == t })
+	m.uncheck(t)
 	delete(m.heads, t)
 	delete(m.dirty, t)
 	delete(m.printed, t)
@@ -1060,7 +1100,13 @@ func (m *Manager) Close() {
 		m.untidy()
 	}
 	var all sync.WaitGroup
+	if m.learning != nil {
+		m.learning()
+	}
 	for _, t := range m.threads {
+		if t.checking != nil {
+			t.checking.cancel()
+		}
 		if t.inTurn {
 			t.stopping = true
 			t.endDoing()

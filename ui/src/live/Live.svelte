@@ -67,6 +67,7 @@
   let projects = $state<core.Project[]>([]);
   let project = $state.raw<core.Project | null>(null);
   let plan = $state.raw<core.Process[]>([]);
+  let checks = $state.raw<core.Checks | null>(null);
   let approved = $state(false);
   let processes = $state.raw<core.Running[]>([]);
   let hintHeight = $state(0);
@@ -582,6 +583,10 @@
     git: "Open a project folder to see its branch and what changed.",
   };
   /** Like in other editors: the view that is open already shuts. */
+  const writing = $derived(!!draft.text.trim());
+  $effect(() => { if (writing && checks?.set && project?.id) core.readyChecks(project.id).catch(() => {}); });
+  // The project's scripts can be others since it was opened.
+  $effect(() => { if (leftShown && left === "run" && project?.id) { const id = project.id; core.findChecks(id).then((c) => { if (project?.id === id) checks = c; }, () => {}); } });
   const rail = (what: Left) => (leftShown && left === what ? showPane("left", false) : openLeft(what));
 
   /** Asks every page on the canvas the same thing. */
@@ -744,11 +749,15 @@
   // While weft is not in front, the person hears when something needs them.
   let before: Record<string, string> = {};
   let turns: Record<string, number> = {};
+  const heard: Record<string, number> = {}; // of each thread, the turns that the person knows are done
   $effect(() => {
     const ended = agents.threads.filter((t) => t.turns > (turns[t.id] ?? Infinity));
+    // It is done once weft has looked at it too, and the agent has repaired what it could.
+    const done = agents.threads.filter((t) => t.status === "idle" && t.turns > (heard[t.id] ?? Infinity));
+    for (const t of agents.threads) if (t.status === "idle" || !(t.id in heard)) heard[t.id] = t.turns;
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
     if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
-    for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
+    for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done${t.failing?.length ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
       const uses = `uses ${t.id}`;
@@ -996,6 +1005,7 @@
     }
     if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;
+    checks = s.checks;
     approved = s.approved;
     sources = s.sources ?? {};
     // The terminal in front was closed: the one next to it comes, and not the first of the list.
@@ -2089,7 +2099,8 @@
     {:else if left === "comments" && project}
       <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "run" && project}
-      <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
+      <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)}
+        {checks} onchecks={(list, repair) => core.setChecks(project!.id, { list, repair })} oncheck={(on) => core.runChecks(project!.id, on).catch(fail)} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { diffTab = d; bring("changes"); }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => openSettings("agents")} onerror={fail} onnote={say} />{/key}
@@ -2294,7 +2305,8 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
+          <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
             onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>

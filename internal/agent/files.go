@@ -334,6 +334,7 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 	if err := m.ready(ctx, id); err != nil {
 		return nil, err
 	}
+	m.stopChecks(id) // what they look at is about to change
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -388,6 +389,7 @@ func (m *Manager) Unreject(ctx context.Context, id string) error {
 	if err := m.ready(ctx, id); err != nil {
 		return err
 	}
+	m.stopChecks(id) // what they look at is about to change
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -537,6 +539,7 @@ func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string
 	if err := m.ready(ctx, id); err != nil {
 		return nil, err
 	}
+	m.stopChecks(id) // what they look at is about to change
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)

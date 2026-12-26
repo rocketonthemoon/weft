@@ -6,8 +6,11 @@ export interface Process {
   id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
 }
 export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
+export interface Check { id: string; name: string; command: string; dir: string; foundIn?: string; means?: string; on: boolean; own?: boolean }
+/** The project's own checks. Nothing runs until the person chose. asks: a script is another one now. */
+export interface Checks { set: boolean; asks?: boolean; repair: boolean; list: Check[]; last: Record<string, { status: "running" | "passed" | "failed" | "stopped"; output?: string; ms?: number }> }
 export interface State {
-  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
+  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; checks: Checks | null; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
 }
 
 export type PageMessage =
@@ -69,7 +72,7 @@ export interface WeftShell {
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
-  hands(what: "act" | "run" | "log" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
+  hands(what: "act" | "run" | "log" | "errors" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
   trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;
   platform: string;
   version: string;
@@ -117,6 +120,11 @@ export const openProject = (folder: string, sure = false): Promise<State> => cal
 export const lookAt = (address: string) => call<{ app: string }>("POST", "/live/app", { address, look: true });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
 export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
+export const findChecks = (project: number) => call<Checks>("GET", `/live/checks?project=${project}`);
+export const setChecks = (project: number, c: { list: Check[]; repair: boolean }) => call<Checks>("POST", `/live/checks?project=${project}`, c);
+/** The person writes to an agent: weft looks how the project does before that changes it. */
+export const readyChecks = (project: number) => call("POST", `/live/checks/ready?project=${project}`, {});
+export const runChecks = (project: number, on: boolean) => call("POST", `/live/checks/${on ? "run" : "stop"}?project=${project}`, {});
 export const openShell = (project: number) => call<State>("POST", "/live/shells", { project });
 export const closeShell = (id: string) => call<State>("POST", "/live/shells/close", { id });
 export const restart = (id = "") => call<State>("POST", "/live/restart", { id });

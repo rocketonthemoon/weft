@@ -6,7 +6,7 @@ import { pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string }
+interface Input { page?: string; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. */
@@ -71,6 +71,7 @@ export class Hands {
           return { frame, x, y };
         }, () => this.#left.has(id)) };
       }
+      if (m.what === "errors") return { is: await this.#errors(m) };
       if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
       // Uses of pages wait for each other; looking does not have to.
       if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
@@ -312,6 +313,15 @@ export class Hands {
     if (!before) return all;
     const fresh = all.filter((l) => !before.includes(l));
     return fresh.length ? `New errors in the log:\n${fresh.slice(-5).map((l) => `  ${l.slice(0, 300)}`).join("\n")}` : "";
+  }
+
+  /** What went wrong on the pages since an agent changed something. A server and a page need a moment until they show that. */
+  async #errors(m: Errand) {
+    const at = { began: m.in.began ?? 0, since: m.in.since ?? 0 };
+    const pages = this.#weft.canvas().origin ? this.#weft.canvas().frames : [];
+    if (pages.length) await sleep(Math.max(0, at.since + 2500 - Date.now()));
+    const all = await Promise.all(pages.map(async ({ name }) => ({ page: this.#shows(name), lines: ((await this.#shell!.hands("errors", name, at)) as string[] | null) ?? [] })));
+    return { pages: pages.length, errors: all.filter((p) => p.lines.length) };
   }
 
   async #open(m: Errand, now: () => void): Promise<Seen> {

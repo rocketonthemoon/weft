@@ -397,6 +397,7 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what === "returned") return agentHands.returned(String(name));
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name));
+  if (what === "errors") return agentHands.errors(String(name), { began: Number(m?.began), since: Number(m?.since) });
   const frame = frameNamed(e, name);
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});

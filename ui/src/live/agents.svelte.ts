@@ -32,6 +32,8 @@ export class Agents {
   readonly question = $derived(this.entries.find((e) => e.tool?.choices?.length));
   /** The threads that stand still until the person answers. */
   readonly calls = $derived(this.threads.filter((t) => t.status === "asking" || (t.status === "signin" && !t.signing)));
+  /** weft looks at what the agent did. A message does not have to wait for that. */
+  readonly checking = $derived(this.thread?.status === "checking");
   readonly busy = $derived(this.thread ? ["working", "asking"].includes(this.thread.status) : false);
 
   #take = (l: AgentList) => {

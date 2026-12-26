@@ -117,6 +117,7 @@ func New(cfg Config) (*Server, error) {
 	s.imageRoutes()
 	s.historyRoutes()
 	s.commentRoutes()
+	s.checkRoutes()
 	s.canvasRoutes()
 	s.prefRoutes()
 	if s.cfg.Web == "" {

@@ -84,6 +84,22 @@ func Detect(dir string) (Plan, error) {
 	fsys, done := inside(dir)
 	defer done()
 	d := detector{fsys: fsys}
+	d.folders(d.folder)
+	for _, name := range []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"} { // the order that Docker has
+		if !d.has(name) {
+			continue
+		}
+		// Next to other ways to start it, such a file is often only the database, or how the app runs on a server.
+		if len(d.found) == 0 || d.develops(d.read(name)) {
+			d.found = []Process{{Name: "Containers", Command: "docker compose up", FoundIn: name, Pages: true}}
+		}
+		break
+	}
+	return d.plan(), nil
+}
+
+// folders calls fn for each folder that can hold a part of the project.
+func (d *detector) folders(fn func(dir string)) {
 	_ = fs.WalkDir(d.fsys, ".", func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			if e != nil && e.IsDir() {
@@ -97,20 +113,9 @@ func Detect(dir string) (Plan, error) {
 		if p != "." && (strings.HasPrefix(e.Name(), ".") || skip[e.Name()] || strings.Count(p, "/") >= maxDepth) {
 			return fs.SkipDir
 		}
-		d.folder(p)
+		fn(p)
 		return nil
 	})
-	for _, name := range []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"} { // the order that Docker has
-		if !d.has(name) {
-			continue
-		}
-		// Next to other ways to start it, such a file is often only the database, or how the app runs on a server.
-		if len(d.found) == 0 || d.develops(d.read(name)) {
-			d.found = []Process{{Name: "Containers", Command: "docker compose up", FoundIn: name, Pages: true}}
-		}
-		break
-	}
-	return d.plan(), nil
 }
 
 var mounts = regexp.MustCompile(`(?:-\s*|\[\s*|,\s*|source:\s*)["']?(\.{1,2}(?:/[^:"'\s,\]]*)?)["']?(?::|\s*(?:\n|$))`)
@@ -293,37 +298,40 @@ func (d *detector) packageTool(dir, declared string) (tool, home string) {
 }
 
 func (d *detector) django(dir string) {
-	if !strings.Contains(d.read(dir, "manage.py"), "django") {
+	if !d.isDjango(dir) {
 		return
 	}
+	python, setup := d.python(dir)
+	d.add(Process{Name: "Django", Command: python + " manage.py runserver", Dir: dir, Setup: setup, FoundIn: path.Join(dir, "manage.py"), Pages: true})
+}
+
+func (d *detector) isDjango(dir string) bool {
+	return strings.Contains(d.read(dir, "manage.py"), "django")
+}
+
+// python is how a project runs it, and what installs what it needs if that is missing.
+func (d *detector) python(dir string) (python, setup string) {
 	bin, system := "bin/python", "python3"
 	if runtime.GOOS == "windows" {
 		bin, system = `Scripts\python.exe`, "python"
 	}
-	p := Process{Name: "Django", Dir: dir, FoundIn: path.Join(dir, "manage.py"), Pages: true}
-	python := ""
 	for _, v := range []string{".venv", "venv", "env"} {
 		if d.has(dir, v) {
-			python = v + string(filepath.Separator) + bin
-			break
+			return v + string(filepath.Separator) + bin, ""
 		}
 	}
 	switch {
-	case python != "":
 	case d.has(dir, "uv.lock"):
-		python = "uv run python"
+		return "uv run python", ""
 	case d.has(dir, "poetry.lock"):
-		python = "poetry run python"
+		return "poetry run python", ""
 	case d.has(dir, "Pipfile.lock"):
-		python = "pipenv run python"
+		return "pipenv run python", ""
 	case d.has(dir, "requirements.txt"):
 		python = ".venv" + string(filepath.Separator) + bin
-		p.Setup = system + " -m venv .venv && " + python + " -m pip install -r requirements.txt"
-	default:
-		python = system
+		return python, system + " -m venv .venv && " + python + " -m pip install -r requirements.txt"
 	}
-	p.Command = python + " manage.py runserver"
-	d.add(p)
+	return system, ""
 }
 
 var (

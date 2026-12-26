@@ -12,6 +12,7 @@
 //	quiet NAME JSON     the same, without telling the thread
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
+//	rest MS             does nothing for a while
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -185,6 +186,16 @@ func (a *Agent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.
 	return acp.SetSessionModeResponse{}, nil
 }
 
+// repair takes the next line of a file: what the agent does when weft sends it what failed. The last one stays.
+func repair(file string) string {
+	b, _ := os.ReadFile(file)
+	line, rest, more := strings.Cut(string(b), "\n")
+	if more && strings.TrimSpace(rest) != "" {
+		_ = os.WriteFile(file, []byte(rest), 0o600)
+	}
+	return strings.ReplaceAll(line, "; ", "\n")
+}
+
 // Cancel implements acp.Agent.
 func (a *Agent) Cancel(context.Context, acp.CancelNotification) error {
 	if a.stop != nil {
@@ -210,6 +221,9 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			text = b.Text.Text
 			break
 		}
+	}
+	if f := os.Getenv("FAKE_REPAIR"); f != "" && strings.HasPrefix(text, "Repair what failed") {
+		text = repair(f)
 	}
 	for line := range strings.SplitSeq(text, "\n") {
 		if ctx.Err() != nil {
@@ -302,6 +316,9 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				list = append(list, acp.PlanEntry{Content: s, Priority: "medium", Status: "pending"})
 			}
 			send(acp.UpdatePlan(list...))
+		case "rest":
+			ms, _ := strconv.Atoi(rest)
+			time.Sleep(time.Duration(ms) * time.Millisecond)
 		case "wait":
 			<-ctx.Done()
 		case "hang":

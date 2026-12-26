@@ -1,8 +1,9 @@
 <script lang="ts">
   import { getContext, tick, untrack } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
-  import type { Process } from "./api.ts";
+  import type { Checks, Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
+  import ChecksCard from "./ChecksCard.svelte";
   import Composer from "./Composer.svelte";
   import { lastOf, part, rows, together } from "./steps.ts";
   import Says from "./Says.svelte";
@@ -12,7 +13,8 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote, web, onweb, onsee }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+    checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
@@ -76,12 +78,18 @@
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
   const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
+  // Offered once there is something to check, until the person has chosen.
+  const offer = $derived.by(() => {
+    if (!checks || checks.set || !t?.files.length || agents.busy) return "";
+    const on = [...new Set(checks.list.filter((c) => c.on).map((c) => c.command))];
+    return on.length > 2 ? `${on.length} checks` : on.join(" and ");
+  });
   const plus = $derived(t?.files.reduce((n, f) => n + f.plus, 0) ?? 0);
   const minus = $derived(t?.files.reduce((n, f) => n + f.minus, 0) ?? 0);
   const src = (p: { data: string; mime: string }) => `data:${p.mime};base64,${p.data}`;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const agentName = (id: string) => agents.list.find((a) => a.id === id)?.name ?? "Removed agent";
-  const waits: Record<Thread["status"], string> = { starting: "Starting", idle: "", working: "Working", asking: "Asks you", signin: "Sign in", broken: "Problem" };
+  const waits: Record<Thread["status"], string> = { starting: "Starting", idle: "", working: "Working", checking: "Checking", asking: "Asks you", signin: "Sign in", broken: "Problem" };
 
   /** A new thread with this agent. */
   export const begin = (agent: string) => fresh(agent);
@@ -192,7 +200,7 @@
               {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more">{more}</span>{/if}{/if}
               <div class="over">
                 {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
-                <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
+                {#if !e.auto}<button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
               </div>
             {/if}
           </div>
@@ -204,6 +212,8 @@
             {#if openThought[e.id]}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
           <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span>{p.text}</li>{/each}</ul>
+        {:else if e.type === "checks"}
+          <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
         {:else if e.tool}
           <ToolCard tool={e.tool} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
@@ -298,6 +308,9 @@
         {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i aria-hidden="true" class="codicon codicon-send"></i></button>{/if}
         <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/each}
+    {#if offer}
+      <div class="offer"><span>weft can run {offer} after each change, and {agentName(t!.agent)} repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Look at it</button><button onclick={() => onchecks(false)}>No</button></div></div>
+    {/if}
     {#if t?.files.length}
       <div class="edits">
         <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span class="which">{t.files.length === 1 ? short(t.files[0].path) : `${t.files.length} files`}</span><span class="space"></span>{#if plus}<span class="plus">+{plus}</span>{/if}{#if minus}<span class="minus">−{minus}</span>{/if}</button>
@@ -357,7 +370,7 @@
   /* What it did ends in what waits for a review. */
   .thread.waits { padding-bottom: 0; }
   .thread.waits::after { flex: 1 0 12px; width: 2px; margin: -8px 0 0 -18px; background: var(--orchil); content: ""; }
-  .waits ~ .edits { margin-top: 0; }
+  .waits + .bar-of + .edits, .waits + .bar-of + .offer { margin-top: 0; }
   .bar-of { position: relative; flex: none; height: 0; z-index: 2; }
   .bar-of > :global(*) { position: absolute; right: 0; top: calc(-1 * var(--high)); }
   /* The answer hangs on the agent's own thread. */
@@ -410,6 +423,7 @@
   .go:hover { background: var(--blue-hover); }
   .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
   .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
   .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }
   .sum strong { color: var(--ink-hi); font-weight: 600; }

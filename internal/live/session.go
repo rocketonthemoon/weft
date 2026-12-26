@@ -45,6 +45,7 @@ type session struct {
 	git      git
 	list     listing
 	book     *history.Book
+	checks   checks
 	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
 	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
 }
@@ -93,6 +94,7 @@ type State struct {
 	Approved  bool              `json:"approved"`
 	Plan      []runplan.Process `json:"plan"`
 	Processes []proc            `json:"processes"`
+	Checks    *ChecksState      `json:"checks"`
 	Routes    []string          `json:"routes"`
 	Sources   map[string]string `json:"sources"`          // the project's file that each route is written in
 	Canvas    json.RawMessage   `json:"canvas,omitempty"` // how the person left the canvas
@@ -117,6 +119,7 @@ func (s *Server) running() State {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved
 		st.Canvas = ss.canvas
+		st.Checks = ss.checks.state()
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
 		maps.Copy(st.Sources, ss.sources)
@@ -184,10 +187,14 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 		ss.approved = approved.Covers(now)
 		ss.plan = now
 	}
+	if err := s.readChecks(r.Context(), ss); err != nil {
+		return nil, err
+	}
 	ss.threads, err = agent.Open(r.Context(), agent.Options{
 		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
 		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
 		Control: &agent.Control{Address: strings.Replace(s.cfg.Origin, "localhost", "127.0.0.1", 1) + handsPath, Program: []string{s.cfg.Program, "tools"}, Known: s.knownTool},
+		Checks:  s.checker(ss),
 	})
 	if err != nil {
 		return nil, err
