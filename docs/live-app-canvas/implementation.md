@@ -610,6 +610,15 @@ Measured on 4 processors without a graphics card, before and after:
 | Rejecting changes in 500 files (`TestRejectMany`) | 2.9 s | 0.74 s |
 | Opening a folder of 5,000 files, the window is busy | 363 ms | 22 ms |
 | Showing 2,000 search results, the window is busy | about 130 ms | 20 ms |
+| Finding the code of 200 elements in 5,000 files, the first time and after | 4.1 s and 3.6 s | 0.4 s and 5 ms |
+| Search in 5,000 files | 265 to 305 ms | 14 to 25 ms |
+| Go to a file among 5,000, each key | 33 ms | 2 ms |
+| A look at git in a new clone of 5,000 files | 55 ms | 18 ms |
+| Moving a layer of a design with 10,000 | 212 ms | 27 ms |
+| Scrolling 140 large pictures: frames over 50 ms | 55 of 372 | 0 of 343 |
+| PDF of 12 pages | 13.7 s | 5.0 s |
+| A comparison of 20,000 lines | 1.6 s | 0.1 s |
+| An agent reads five web pages with many pictures | 8.0 s | 2.0 s |
 
 - **Dragging** (`carry` in `draw.svelte.ts`): more than 100 layers get a mark, and one rule moves all that have it. Where each one stands is
   written once, when they are let go. The mark is gone before anything is written.
@@ -618,6 +627,22 @@ Measured on 4 processors without a graphics card, before and after:
 - **Many files** (`history.go`): eight files at a time are kept and written. The operation is noted only when all old versions are on the disk.
   Files that are one under two names, and all that is deleted, go one after the other.
 - **Long lists** (`rows.svelte.ts`): from 300 rows on, only those in sight are in the page, and the one with the focus.
+- **Many pages** (`preload.cjs`, `Live.svelte`): the page in front loads first, the others two at a time. All pages share a process, where the
+  browser calls the animation functions of each page once for every page in sight; weft calls each once. Pins and boxes rest while nothing moves.
+- **Much output** (`flow.go`): what a terminal prints goes together and as it is. A program that prints faster than the window draws waits, at
+  most 5 seconds, so nothing is lost.
+- **Exports** (`export.mjs`): three hidden windows work side by side.
+- **Large designs** (`draw.svelte.ts`): only the artboard that changed is written and read. Before the file is saved all of it is read once more;
+  if it does not say what the canvas shows, those steps are taken back.
+- **The code behind an element** (`source/set.go`): tags are sorted by the element that they become and by their rarest class.
+- **Search** (`needle.go`): the longest text that every hit must hold is looked for first.
+- **git** (`gitcli/own.go`): weft never takes git's lock, so git could not note which files it had read. weft looks with a copy of git's list in
+  its own folder, where git may write. The copy keeps the time of the list, or git would miss changes.
+- **Pictures in the list** (`thumbs.worker.ts`): small ones are made outside of the window's own work.
+- **Several web pages** (`webs.svelte.ts`): the first is read in the tab, the others beside it in pages that nobody sees.
+
+Tried, and not worth it: another search program or a search index, a cache for weft's own code at start, another editor, noting history in
+another way, a shorter way to take the snapshot for undo.
 
 ## Saving, history and deleting
 
