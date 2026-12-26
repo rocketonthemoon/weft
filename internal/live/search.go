@@ -221,6 +221,9 @@ func (q *query) replace(text []byte, with string, only *int) ([]byte, int) {
 	return append(out, text[from:]...), done
 }
 
+// keepAtOnce is how many bytes of new texts are in memory before they go to the disk.
+var keepAtOnce = 32 << 20
+
 func (s *Server) searchRoutes() {
 	lookInFolder(s, "/live/search", func(ctx context.Context, ss *session, root *os.Root, q query) (any, error) {
 		if q.Text == "" {
@@ -253,6 +256,20 @@ func (s *Server) searchRoutes() {
 			return nil, err
 		}
 		var list []history.Edit
+		// The new texts are kept side by side, as each waits for the disk. Only so much of them is in memory at a time.
+		var texts []string
+		size := 0
+		keep := func() error {
+			sums, err := ss.book.KeepAll(texts)
+			if err != nil {
+				return err
+			}
+			for i, sum := range sums {
+				list[len(list)-len(sums)+i].To = sum
+			}
+			texts, size = nil, 0
+			return nil
+		}
 		count := 0
 		for _, f := range in.Files {
 			name, err := within(f.Path)
@@ -266,12 +283,17 @@ func (s *Server) searchRoutes() {
 			now, n := in.Query.replace(b, in.With, in.Only)
 			count += n
 			if !bytes.Equal(now, b) {
-				to, err := ss.book.KeepBytes(now)
-				if err != nil {
-					return nil, err
+				list = append(list, history.Edit{Path: name, Was: f.Rev})
+				texts = append(texts, string(now))
+				if size += len(now); size > keepAtOnce {
+					if err := keep(); err != nil {
+						return nil, err
+					}
 				}
-				list = append(list, history.Edit{Path: name, Was: f.Rev, To: to})
 			}
+		}
+		if err := keep(); err != nil {
+			return nil, err
 		}
 		if n, ok := disk.Least(s.cfg.State, ss.project.Folder); ok && n < disk.None {
 			return nil, httpError{http.StatusConflict, "Only " + disk.Words(n) + " is free on this disk, so weft can't keep the earlier files. Nothing was replaced. Make some room and try again."}

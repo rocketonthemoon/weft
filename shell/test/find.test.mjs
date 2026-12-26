@@ -262,7 +262,7 @@ test("hundreds of results: all can be reached, and each one replaced", async (t)
   const done = () => Array.from({ length: 400 }, (_, i) => read(`lots/part-${String(i).padStart(4, "0")}.txt`) === `buoy ${i}\na green buoy\n`).filter(Boolean).length;
   for (let last = 0, n = 0, since = Date.now(); (n = done()) < 400; last = n) {
     if (n > last) since = Date.now();
-    const says = Date.now() - since > 15_000 && (await win.locator("aside, .problem, .toast").allInnerTexts()).join(" | ").slice(0, 600);
+    const says = Date.now() - since > 15_000 && [...await win.locator(".problem, .toast").allInnerTexts(), await win.locator("aside .pad").innerText(), `can be pressed: ${await win.locator("aside .all").isEnabled()}`].join(" | ");
     assert.ok(!says, `it stopped at ${n} of 400: ${says}`);
     await new Promise((r) => setTimeout(r, 200));
   }
