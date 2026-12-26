@@ -2047,7 +2047,7 @@
   {#if agentShown}
     <div class="right">
       <div class="tabs" role="tablist">
-        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
+        {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && side !== "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
       </div>
       <!-- Both stay as they are while the other one is shown. -->
