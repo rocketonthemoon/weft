@@ -144,6 +144,25 @@ test("a name that goes away under the pointer holds up no other name", async () 
   }, "the next name shows");
 });
 
+test("a page that loads again under a name the pointer rests on holds up no other name", async () => {
+  const over = async (selector) => { await win.mouse.move(...await spot(selector, 14, 14)); await win.mouse.move(...await spot(selector, 10, 10)); };
+  await win.getByRole("tab", { name: "Design" }).click();
+  await over("h1");
+  await win.locator("button.tag", { hasText: "Heading" }).hover();
+  await win.evaluate(() => { window.was = document.querySelector("iframe"); document.querySelector('[aria-label="Load / again"]').click(); });
+  await win.waitForFunction(() => document.querySelector("iframe") && document.querySelector("iframe") !== window.was);
+  await until(async () => (await live()).evaluate(() => document.readyState === "complete" && !!document.querySelector("nav")), "it is there again");
+  await win.waitForTimeout(400); // the pointer rests until weft and the page are done
+  let seen;
+  for (let i = 0; i < 5 && !seen?.includes("Navigation"); i++) {
+    await over("h1");
+    await over("nav");
+    await win.waitForTimeout(250);
+    seen = await win.locator(".tag").allInnerTexts();
+  }
+  assert.ok(seen.includes("Navigation"), `it shows ${seen}`);
+});
+
 test("a page that loads again while the pointer is on a name, or right after the click on it", async () => {
   const again = '[aria-label="Load / again"]';
   const names = () => win.locator(".tag").allInnerTexts();
