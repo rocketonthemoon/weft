@@ -46,7 +46,8 @@
 
 <svelte:window onpointerdown={(e) => { if (open && !root.contains(e.target as Node)) open = false; }} />
 
-<div class="pick" class:end bind:this={root}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="pick" class:end bind:this={root} onfocusout={(e) => { const to = e.relatedTarget as Node | null; if (open && to && !root.contains(to)) open = false; }}>
   <button class="option" class:warn aria-haspopup="menu" aria-expanded={open} aria-label={label} {title} {disabled} onclick={() => (open = !open)}>{@render children()}</button>
   {#if open}
     <div class="ways" role="menu" tabindex="-1" aria-label={menu} bind:this={list} onkeydown={steer}>

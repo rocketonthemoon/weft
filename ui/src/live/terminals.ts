@@ -13,8 +13,10 @@ const mac = navigator.userAgent.includes("Mac OS");
 
 /** What the terminal leaves to weft and to the system: false. All other keys go to the program in it. */
 function keys(e: KeyboardEvent, term: Terminal) {
+  if (e.key === "F6") return false; // to the next part of the window
   if (mac ? e.metaKey : e.ctrlKey) {
-    if (e.code === "KeyJ" || e.code === "KeyB") return false; // the panes
+    if (e.code === "KeyJ" || e.code === "KeyB") return false; // the panes, and to the agent
+    if (/^(Equal|Minus|Digit0)$/.test(e.code) && !e.altKey && (!e.shiftKey || e.code === "Equal")) return false; // the size of the text
   }
   if (e.ctrlKey && e.shiftKey && e.code === "Backquote") return false;
   if (mac || !e.ctrlKey || e.altKey) return true;
@@ -54,7 +56,7 @@ export class Terminals {
     let e = this.#all.get(id);
     if (!e) {
       const term = new Terminal({
-        convertEol: false, lineHeight: 1.25, ...this.#looks,
+        convertEol: false, lineHeight: 1.25, minimumContrastRatio: 4.5, ...this.#looks,
         theme: {
           background: "#131313", foreground: "#dadad8", cursor: "#f1f0ed", cursorAccent: "#131313", selectionBackground: "#505050",
           black: "#2e2e2e", red: "#f68c74", green: "#9dcb8e", yellow: "#e8c95f", blue: "#a5c6d4", magenta: "#e59bcb", cyan: "#a5c6d4", white: "#dadad8",

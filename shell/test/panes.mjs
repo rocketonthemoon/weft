@@ -33,7 +33,7 @@ export const openFolder = (weft) => weft.evaluate(({ Menu }) => { for (const m o
 export async function withRightPane(win) {
   await win.waitForSelector("footer"); // it is all there, and does not load any more
   await win.waitForLoadState();
-  const pane = win.locator("header").getByRole("button", { name: "Agent", exact: true });
+  const pane = win.locator("header").getByRole("button", { name: "Right pane", exact: true });
   if (await pane.isEnabled()) {
     await win.waitForTimeout(300); // the sizes of the last time have come
     if ((await pane.getAttribute("aria-pressed")) === "false") {

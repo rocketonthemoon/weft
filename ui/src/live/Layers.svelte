@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Design, Layer } from "./design.svelte.ts";
+  import { tick } from "svelte";
   import { layerIcon } from "./icons.ts";
 
   let { design, onchoose }: { design: Design; onchoose: (id: number) => void } = $props();
@@ -38,6 +39,13 @@
     return out;
   });
 
+  // What was chosen on the page is in sight here, too.
+  let list: HTMLElement;
+  $effect(() => {
+    void [design.id, design.layers];
+    tick().then(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }));
+  });
+
   function key(e: KeyboardEvent, i: number) {
     const r = rows[i];
     const go = (n: number) => (document.querySelector(`[data-layer="${rows[n]?.l.id}"]`) as HTMLElement | null)?.focus();
@@ -52,7 +60,7 @@
   }
 </script>
 
-<div role="tree" aria-label="Layers">
+<div role="tree" aria-label="Layers" bind:this={list}>
   {#each rows as r, i (r.l.id)}
     <div class="row" class:on={r.l.id === design.id} role="treeitem" aria-label="{r.l.from.name || r.l.label}{r.times > 1 ? `, used ${r.times} times` : r.l.text ? `, ${r.l.text}` : ""}" aria-selected={r.l.id === design.id} aria-expanded={r.kids ? r.open : undefined} aria-level={r.depth + 1} data-layer={r.l.id} tabindex={r.l.id === design.id || (!design.id && !i) ? 0 : -1}
       style:padding-left="{10 + r.depth * 14}px" title={r.l.text} onclick={() => onchoose(r.l.id)} onkeydown={(e) => key(e, i)}>

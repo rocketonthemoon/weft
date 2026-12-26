@@ -85,8 +85,8 @@ test("the first start says what to do, without tools that have nothing to work o
   assert.equal(await win.getByRole("heading", { name: "Recent", exact: true }).count(), 0);
   assert.equal(await button("Export").count(), 0);
   assert.equal(await win.locator(".weft > .right").count(), 0);
-  assert.equal(await button("Agent").isDisabled(), true);
-  for (const name of ["Files", "Search", "Images", "Run", "Comments", "Source Control", "Canvas"]) {
+  assert.equal(await button("Right pane").isDisabled(), true);
+  for (const name of ["Files", "Search", "Images", "Run", "Comments", "Source Control", "Pages and layers"]) {
     await win.locator("nav").getByRole("button", { name, exact: true }).click();
     assert.match(await win.locator(".weft > aside").textContent(), /Open a project folder/, name);
   }
@@ -141,7 +141,7 @@ test("the edges of the panes can be pulled, and pulled shut and open again", asy
   await until(async () => (await width(".weft > aside")) === left + 10, "its width is left + 10");
   await pull("the right pane", 5000, 0);
   await until(async () => (await win.locator(".weft > .right").count()) === 0, "the right pane is shut");
-  await button("Agent").click();
+  await button("Right pane").click();
   await win.waitForSelector(".weft > .right");
 });
 
@@ -157,7 +157,7 @@ test("a view's own button, the menu and the title bar shut and open the panes", 
   assert.equal(await button("Files").getAttribute("aria-pressed"), "true");
   await button("Files").click();
   assert.equal(await win.locator(".weft > aside").isVisible(), false);
-  await button("Canvas").click();
+  await button("Pages and layers").click();
   assert.equal(await win.locator(".weft > aside").isVisible(), true);
   await menu("Left Pane");
   await until(async () => !(await win.locator(".weft > aside").isVisible()), "the menu shuts the left pane");
@@ -243,7 +243,7 @@ test("sizes and shut panes are kept until the next start", async () => {
   await win.waitForSelector("iframe");
   await until(async () => (await width(".weft > aside")) === left, "the left pane has its size");
   assert.equal(await win.locator(".weft > .right").count(), 0);
-  assert.equal(await button("Agent").getAttribute("aria-pressed"), "false");
+  assert.equal(await button("Right pane").getAttribute("aria-pressed"), "false");
 });
 
 test("a folder with only designs opens with its design, which can get another name", async () => {

@@ -169,7 +169,7 @@ export class Draw {
     if (!w || !d) return;
     // Rules of the canvas that never come into the file.
     const sheet = new w.CSSStyleSheet();
-    sheet.replaceSync("body { position: absolute !important; left: 0 !important; top: 0 !important; width: 0 !important; height: 0 !important; margin: 0 !important; overflow: visible !important; transform-origin: 0 0 !important; } html { overflow: hidden !important; } html, body { background: none !important; }");
+    sheet.replaceSync("body { position: absolute !important; left: 0 !important; top: 0 !important; width: 0 !important; height: 0 !important; margin: 0 !important; overflow: visible !important; transform-origin: 0 0 !important; } html { overflow: hidden !important; } html, body { background: none !important; } :where([data-board]) { position: absolute; }");
     sheet.insertRule(`[${HELD}] {}`, 1);
     d.adoptedStyleSheets = [sheet];
     this.#rule = (sheet.cssRules[0] as CSSStyleRule).style;
@@ -566,7 +566,7 @@ export class Draw {
     const named = e.getAttribute("data-board") ?? e.getAttribute("data-name");
     if (named) return named;
     if (this.isText(e)) return [...e.childNodes].map((n) => (n.nodeName === "BR" ? " " : n.textContent)).join("").trim().replace(/\s+/g, " ").slice(0, 80);
-    return ({ img: "Picture", svg: "Drawing", button: "Button", a: "Link", input: "Field", video: "Film" } as Record<string, string>)[e.localName] ?? (this.isFrame(e) ? "Frame" : e.localName !== "div" ? e.localName : this.#isRound(e) ? "Ellipse" : "Rectangle");
+    return ({ img: "Picture", svg: "Drawing", button: "Button", a: "Link", input: "Field", video: "Film" } as Record<string, string>)[e.localName] ?? (this.isFrame(e) ? "Frame" : /^(video|audio|canvas|iframe|hr|table|select|textarea)$/.test(e.localName) ? e.localName : this.#isRound(e) ? "Ellipse" : e.children.length ? "Group" : "Rectangle");
   }
   #isRound(e: Element) { return (e as El).style.borderRadius === "50%"; }
   icon(e: Element) { return this.isBoard(e) ? "window" : this.isText(e) ? "case-sensitive" : e.localName === "img" ? "file-media" : this.isFrame(e) ? "layout" : e.localName === "svg" ? "edit" : this.#isRound(e) ? "circle-large" : "chrome-maximize"; }

@@ -21,8 +21,9 @@ export function keepFocus() {
   const me = ++latest;
   const was = document.activeElement;
   if (!was || was === document.body || was.closest("dialog, .monaco-editor, .term, [role=tree]")) return; // these do it themselves
+  const inWorld = !!was.closest(".world"); // else not to a page on the canvas: the canvas would glide there
   // Not a small button: that often closes or removes, and the same key again would do it to the next one.
-  const others = (n: Element) => [...n.querySelectorAll<HTMLElement>(stops)].filter((e) => e !== was && !e.matches(".icon"));
+  const others = (n: Element) => [...n.querySelectorAll<HTMLElement>(stops)].filter((e) => e !== was && !e.matches(".icon") && !e.closest("[inert]") && (inWorld || !e.closest(".world")));
   const around: { node: Element; before: number }[] = [];
   for (let n = was.parentElement; n && n !== document.body; n = n.parentElement) around.push({ node: n, before: others(n).filter((e) => e.compareDocumentPosition(was) & Node.DOCUMENT_POSITION_FOLLOWING).length });
   /** Whether it can still happen. */

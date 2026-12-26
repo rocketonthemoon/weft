@@ -8,7 +8,7 @@ const all = shortcuts.flatMap((g) => g.list);
 test("every shortcut of the menus is in the list", () => {
   const main = readFileSync(new URL("../shell/src/main.mjs", import.meta.url), "utf8");
   const menus = main.slice(main.indexOf("Menu.setApplicationMenu"), main.indexOf("protocol.registerSchemesAsPrivileged"));
-  const there = [...menus.matchAll(/accelerator: "([^"]+)"/g), ...menus.matchAll(/, "(Shift\+\d)"\]/g)].map((m) => m[1]!.replace("CommandOrControl", "Mod").replace("Control", "Ctrl").replaceAll("+", " "));
+  const there = [...menus.matchAll(/accelerator: "([^"]+)"/g), ...menus.matchAll(/, "(Shift\+\d)"\]/g)].map((m) => m[1]!.replace("CommandOrControl", "Mod").replace("Control", "Ctrl").replaceAll("+", " ").replace(/Plus$/, "+"));
   assert.ok(there.length > 15, `found only ${there.length}`);
   const listed = new Set(all.flatMap((s) => s.keys));
   assert.deepEqual(there.filter((k) => !listed.has(k)), []);

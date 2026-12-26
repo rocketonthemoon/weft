@@ -29,12 +29,17 @@ func TestWebTool(t *testing.T) {
 	var sent map[string]any
 	d.web = func(tool string, args map[string]any, _ string) (int, string) {
 		sent = args
-		return 200, "from " + tool
+		return 200, "from " + tool + " [Showing characters 0 to 8996. Call web_fetch_exa with this URL and offset=8996 to read more.]"
 	}
 	d.has(d.ask(`tool web {"pages":["https://docs.example.com/runes"],"from":50}`), "URL: https://docs.example.com/runes\n"+strings.Repeat("é", 10)+"end")
 	if sent != nil {
 		t.Errorf("the service got %v", sent)
 	}
+	// Going on in it does not load it again.
+	before := window
+	window = `{"no":"It was loaded again."}`
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/runes"],"from":61}`), "https://docs.example.com/runes\nnd")
+	window = before
 	d.send(`tool web {"pages":["https://docs.example.com/runes?code=abc"]}`)
 	if w := d.answer("weft:always"); w != "Read on the web:\nhttps://docs.example.com/runes?code=abc" {
 		t.Errorf("%q", w)
@@ -50,7 +55,7 @@ func TestWebTool(t *testing.T) {
 
 	// A file goes to the service. One page that can't be read does not hide the others.
 	window = `{"is":{"pages":[{"address":"https://docs.example.com/a.pdf","exa":true},{"address":"https://docs.example.com/b","no":"There is no such site."}]}}`
-	d.has(d.ask(`tool web {"pages":["https://docs.example.com/a.pdf","https://docs.example.com/b"],"from":50}`), "from web_fetch_exa", "URL: https://docs.example.com/b\nThis was not read: There is no such site.")
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/a.pdf","https://docs.example.com/b"],"from":50}`), "from web_fetch_exa [Showing characters 0 to 8996. Go on with from 8996 to read more.]", "URL: https://docs.example.com/b\nThis was not read: There is no such site.")
 	if sent["offset"] != 50.0 || len(sent) != 3 || len(sent["urls"].([]any)) != 1 {
 		t.Errorf("sent %v", sent)
 	}

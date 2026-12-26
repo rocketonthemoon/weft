@@ -18,7 +18,7 @@ export interface WebTab {
   no: string; // why there is no page to see
   own: boolean; // the person typed the address
 }
-interface Read { address: string; title: string; text: string; check: boolean; found: { address: string; title: string; says: string }[]; no?: string }
+interface Read { address: string; title: string; text: string; check: boolean; found: { address: string; title: string; says: string }[]; no?: string; file?: boolean }
 
 export const nameOf = (t: WebTab | undefined) => t?.title || URL.parse(t?.address ?? "")?.hostname || "Web";
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
@@ -90,13 +90,15 @@ export class Webs {
         await free();
         const went = (await this.#shell!.web("open", id, address)) as { no?: string; file?: boolean } | null;
         if (await free()) continue; // the person went somewhere else in it
-        if (went?.file) return this.#browser() ? { ...nothing, no: "That is a file and not a page, so weft can't read it." } : "exa";
+        const file = () => (this.#browser() ? { ...nothing, no: "That is a file and not a page, so weft can't read it." } : "exa" as const);
+        if (went?.file) return file();
         if (went?.no) return { ...nothing, no: went.no };
         let asked = 0; // since when the site asks for a person
         let r: Read | null;
         for (;;) {
           r = (await this.#shell!.web("read", id, !!search)) as Read | null;
           const t = tab();
+          if (r?.file) return file();
           if (r?.no || !r?.check || t.taken) break;
           // Some sites only look at the browser for a moment, and then go on by themselves.
           asked ||= Date.now();

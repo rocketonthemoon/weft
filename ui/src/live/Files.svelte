@@ -104,6 +104,7 @@
     if (open.get(path)) read(path);
   }
 
+  let [sought, soughtAt] = ["", 0];
   function key(e: KeyboardEvent, i: number) {
     const { path, item } = rows[i];
     const go = (n: number) => { if (rows[n]) focus(rows[n].path); };
@@ -112,7 +113,15 @@
     else if (e.key === "ArrowRight" && item.dir) { if (open.get(path)) go(i + 1); else use(path, item); }
     else if (e.key === "ArrowLeft") { if (item.dir && open.get(path)) use(path, item); else go(rows.findIndex((r) => r.path === path.slice(0, path.lastIndexOf("/")))); }
     else if (e.key === "Enter" || e.key === " ") use(path, item);
-    else if (e.key === "F2") rename(path);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(rows.length - 1);
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { // the first letters of a name
+      sought = (e.timeStamp - soughtAt < 800 ? sought : "") + e.key.toLowerCase();
+      soughtAt = e.timeStamp;
+      const from = sought.length > 1 ? i : i + 1;
+      const found = [...rows.slice(from), ...rows.slice(0, from)].find((r) => r.item.name.toLowerCase().startsWith(sought));
+      if (found) focus(found.path);
+    } else if (e.key === "F2") rename(path);
     else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) ask(path);
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(); choices(path, b.left + 24, b.bottom); }
     else return;

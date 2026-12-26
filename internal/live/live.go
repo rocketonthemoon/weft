@@ -68,6 +68,7 @@ type Server struct {
 	groupMu  sync.Mutex
 	webMu    sync.Mutex
 	webFound map[string][]string // by thread: addresses that its searches gave
+	webRead  map[string]lastRead // what each thread read last
 	jobs     jobs
 
 	opening sync.Mutex // one project opens, runs or stops at a time

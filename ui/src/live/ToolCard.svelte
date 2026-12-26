@@ -15,7 +15,9 @@
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
   const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
-  const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[tool.status] ?? "");
+  // What the person stopped is no fault.
+  const status = $derived(tool.status === "failed" && tool.words && /\bThe person (stopped this|closed the tab)|They stopped the search/.test(tool.output ?? "") ? "stopped" : tool.status);
+  const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
   const title = $derived(tool.words || tool.title);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -33,11 +35,11 @@
 </script>
 
 {#if quiet}
-  <div class="line" class:bad={tool.status === "failed"}>
+  <div class="line" class:bad={status === "failed"}>
     {#if !read}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}
     {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
     {:else}<span class="file" title={title}>{title}</span>{/if}
-    {#if tool.status === "failed"}<span class="verb">did not work</span>{/if}
+    {#if status === "failed"}<span class="verb">did not work</span>{:else if status === "stopped"}<span class="verb">stopped</span>{/if}
   </div>
 {:else if tool.choices?.length}
   <!-- What the agent asks lies over everything around it. -->
@@ -76,7 +78,7 @@
         <button class="head" aria-expanded={!!open.out} disabled={!opens} title={title} onclick={() => (open.out = !open.out)}>
           {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
           {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>{/if}
-          {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={tool.status !== "completed"}>{says}</span>{/if}
+          {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(status)}>{says}</span>{/if}
           {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'} twist"></i>{/if}
         </button>
         {#if open.out && tool.output}<pre class="more">{tool.output}</pre>{/if}

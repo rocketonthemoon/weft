@@ -7,8 +7,8 @@
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { agents, onerror, onnote }: {
-    agents: Agents; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { agents, onerror, onnote, ondone }: {
+    agents: Agents; onerror: (e: unknown) => void; onnote: (s: string) => void; ondone: () => void } = $props();
 
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let list = $state.raw<Review[]>([]);
@@ -47,6 +47,7 @@
       const r = await agents.act(what, { path: p });
       if (r.left?.length) onnote(`${r.left.join(", ")} changed since the agent was done, so weft left it alone. Reject its changes one by one instead.`);
       await load();
+      if (!list.length) ondone();
     } catch (e) {
       onerror(e);
     }
@@ -54,6 +55,7 @@
   async function hunk(at: number, keep: boolean) {
     try {
       list = await agents.hunk(shown.path, shown.rev, at, keep);
+      if (!list.length) ondone();
     } catch (e) {
       onerror(e);
       load();
@@ -95,7 +97,7 @@
         </div>
       {/each}
     </div>
-  {:else if loaded}<p>Nothing waits for you. Every change was kept or taken back.</p>{/if}
+  {:else if loaded}<p>Nothing waits for you. Every change was kept or rejected.</p>{/if}
 </section>
 
 <style>

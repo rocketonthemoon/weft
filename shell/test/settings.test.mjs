@@ -120,7 +120,7 @@ test("a setting takes effect at once, and stands in the file only while it diffe
 test("search finds settings in every part", async () => {
   const search = win.getByRole("searchbox", { name: "Search settings" });
   await search.fill("text size");
-  assert.equal(await win.getByRole("spinbutton", { name: "Text size" }).count(), 2);
+  assert.equal(await win.getByRole("spinbutton", { name: "Text size" }).count(), 3);
   await shoot("settings-search");
   await search.fill("exa");
   await button("Web").last().click();

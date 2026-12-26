@@ -16,7 +16,7 @@
     "Go to a file": "open file find quick", "Search in files and pages": "find grep replace text", "Save": "write", "New thread": "chat agent ask ai conversation",
     "Write to the agent": "chat ask ai message prompt", "Add an agent": "ai model connect", "Back to the canvas": "design pages", "Choose an element": "select inspect pick pointer design",
     "Add a comment": "note comments", "Ask about an area": "screenshot region select mark picture", "Show this page": "fit zoom", "Show all pages": "fit zoom out overview", "Zoom to 100%": "actual size reset",
-    "Take a change back": "undo revert", "Do it again": "redo", "Export": "png pdf video image download share", "New terminal": "shell console command line", "Review what the agent changed": "diff changes accept reject",
+    "Undo": "take back revert", "Redo": "again", "Export": "png pdf video image download share", "New terminal": "shell console command line", "Review what the agent changed": "diff changes accept reject",
     "Change the branch": "git checkout switch", "Create a pull request": "git github pr merge", "Left pane": "sidebar toggle hide panel", "Bottom pane": "terminal toggle hide panel", "Right pane": "sidebar agent toggle hide panel",
     "Show all artboards": "fit zoom out", "Show Source Control": "git commit push pull changes diff", "Show Run": "start stop restart server app logs", "Show Comments": "notes", "Show Images": "pictures assets", "Show Files": "explorer tree folder",
     "Open a folder": "project new", "Close the project": "home welcome quit leave", "Settings": "preferences options configure", "Settings: Look": "theme dark light colours colors font size text", "Settings: Code editor": "font tab wrap",

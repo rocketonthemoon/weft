@@ -3,8 +3,8 @@
   import State from "./State.svelte";
   import type { About, Project } from "./api.ts";
 
-  let { projects, about, agent, busy, onopen, onstart, onchoose, ondesign, onagents, running }: {
-    projects: Project[]; about: About[]; agent: string; busy: boolean;
+  let { projects, about, agent, agents, busy, onopen, onstart, onchoose, ondesign, onagents, running }: {
+    projects: Project[]; about: About[]; agent: string; agents: number; busy: boolean;
     onopen: (folder: string) => void; onstart: (folder: string, text: string) => void; onchoose: () => void; ondesign: () => void; onagents: () => void;
     running: Snippet; // the field for the address of an app that already runs
   } = $props();
@@ -50,7 +50,7 @@
         <div class="way"><i aria-hidden="true" class="codicon codicon-folder"></i><button class="do" disabled={busy} onclick={onchoose}>Open a folder</button><span>A project on this computer. Its files stay where they are.</span></div>
         <div class="way"><i aria-hidden="true" class="codicon codicon-edit"></i><button class="do" disabled={busy} title="Draw freely, without an app. You choose the folder where it is saved." onclick={ondesign}>New design</button><span>Draw screens without an app, in a folder you choose.</span></div>
         {#if projects.length > 1}<div class="way"><i aria-hidden="true" class="codicon codicon-search"></i><button class="do" aria-expanded={searching} onclick={() => { searching = !searching; query = ""; }}>Search projects</button><span>By name or folder, in all {projects.length}.</span></div>
-        {:else if !agent}<div class="way"><i aria-hidden="true" class="codicon codicon-sparkle"></i><button class="do" onclick={onagents}>Add an agent</button><span>It changes the project when you ask for it.</span></div>{/if}
+        {:else if !agent}<div class="way"><i aria-hidden="true" class="codicon codicon-sparkle"></i><button class="do" onclick={onagents}>{agents ? "Choose your usual agent" : "Add an agent"}</button><span>It changes the project when you ask for it.</span></div>{/if}
       </div>
     </div>
 
@@ -98,7 +98,7 @@
       </div>
       <div class="more">
         {#if !query.trim() && others.length > few}<button onclick={() => (all = !all)}>{all ? "Show fewer" : `Show all ${projects.length}`}</button>{/if}
-        {#if !agent && projects.length > 1}<button title="It changes the project when you ask for it." onclick={onagents}>Add an agent</button>{/if}
+        {#if !agent && projects.length > 1}<button title="It changes the project when you ask for it." onclick={onagents}>{agents ? "Choose your usual agent" : "Add an agent"}</button>{/if}
         {@render running()}
       </div>
     </div>

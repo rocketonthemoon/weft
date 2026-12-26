@@ -22,7 +22,7 @@
   const parts = $derived<[Part, string, string][]>([
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
     ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", names.web, "globe"],
-    ["files", project ? "Files and commands" : names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
+    ["files", names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
 
   // Finding one

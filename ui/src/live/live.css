@@ -23,6 +23,7 @@ body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, syste
 code, pre { font-feature-settings: "liga" 0, "calt" 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button { white-space: nowrap; }
+input:is([type="radio"], [type="checkbox"]) { width: 16px; height: 16px; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { border: 3px solid transparent; background: var(--edge) content-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--ink-3); }
@@ -30,7 +31,7 @@ button { white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* On a light button the ring lies around it, and on a light tool it is dark. */
 button:is(.go, .send, .asks):focus-visible { outline-offset: 2px; }
-:is(button:is([aria-pressed="true"], .on, .active, .round):is(.tool, .icon), .tools button[aria-pressed="true"]):focus-visible { outline-color: var(--on); outline-offset: -4px; }
+:is([role="toolbar"] button[aria-pressed="true"], .field .icon.active, .icon.round:not([aria-label="Stop"])):focus-visible { outline-color: var(--on); outline-offset: -4px; }
 ::selection { background: var(--edge); color: var(--ink-hi); }
 /* Lists to choose from open in weft's own look. */
 select, ::picker(select) { appearance: base-select; }

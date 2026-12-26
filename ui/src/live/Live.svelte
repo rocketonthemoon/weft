@@ -68,6 +68,7 @@
   let plan = $state.raw<core.Process[]>([]);
   let approved = $state(false);
   let processes = $state.raw<core.Running[]>([]);
+  let hintHeight = $state(0);
   let chosen = $state("");
   let panel = $state(true);
   let untouched = true; // nobody used the terminal since weft showed it
@@ -253,7 +254,7 @@
   let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
   // Each thread has its own. "" is for a thread that is still to come.
   const blank = (): Request => ({ text: "", images: [], about: null, files: [] });
-  const typed = (r: Request) => !!r.text.trim() || !!r.images.length || !!r.about || !!r.files.length;
+  const typed = (r: Request) => !!r.text.trim() || !!r.more || !!r.images.length || !!r.about || !!r.files.length;
   let others = $state.raw<Record<string, Request>>({}); // of the threads that are not open
   const unsent = $derived(new Set(Object.keys(others)));
   agents.opens = (from, to, carry) => {
@@ -546,7 +547,10 @@
   /** Without anything in it, the pane opens with a new terminal. */
   function toggleTerminal() {
     if (!project) return;
-    if (processes.length) showPane("bottom", !panel);
+    if (processes.length) {
+      showPane("bottom", !panel);
+      if (panel) tick().then(() => terminals.focus((processes.find((p) => p.id === chosen) ?? processes[0]).id)); else focusFront();
+    }
     else newTerminal();
   }
   // Who has signed in, in the browser, comes back here.
@@ -699,9 +703,11 @@
   }
   /** Unsaved text stays kept when the project closes. Only if that did not work, weft asks. */
   const mayLeave = (to = "Open the other project") => drafts.now() || !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved and could not be kept. ${to} without saving them?`);
-  const openProject = async (folder: string) => (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)) : false;
+  const openProject = async (folder: string) => (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)).then(moved) : false;
+  /** What was typed or said in the other place is not about this one. */
+  function moved<T>(ok: T) { if (ok) { address = ""; adding = null; } return ok; }
 
-  const goHome = async () => { if (!home && await mayStop() && mayLeave("Close the project")) await act(core.closeProject()); };
+  const goHome = async () => { if (!home && await mayStop() && mayLeave("Close the project")) { notice = ""; moved(await act(core.closeProject())); } };
   /** From the home screen: opens the project, and gives the agent what the person wrote. */
   async function startWith(folder: string, text: string) {
     folder ||= (await core.shell?.chooseFolder()) ?? "";
@@ -801,9 +807,12 @@
     core.shell?.onMark(point);
     core.shell?.onMenu((what) => {
       if (what === "commands") calling = !calling;
+      else if (what === "part-next" || what === "part-before") toPart(what === "part-next" ? 1 : -1);
+      else if (what === "larger" || what === "smaller" || what === "usual") textSize({ larger: 1, smaller: -1, usual: 0 }[what]);
+      else if (what === "write") writeToAgent();
       else if (what === "open") chooseFolder().catch(fail);
       else if (what === "goto") goTo();
-      else if (what === "settings") openSettings();
+      else if (what === "settings") settingsByKeys();
       else if (what === "keys") openSettings("keys");
       else if (what === "home") goHome().catch(fail);
       else if (what === "ending") { keepCanvas(); drafts.now(); }
@@ -854,7 +863,58 @@
     if (room.gone) return; // the bar says it
     for (const t of all ? [...code.dirty] : code.tab ? [code.tab] : []) code.save(t.path).catch(fail);
   }
-  const closeFile = () => { if (facing === "code") code.close(code.path); else shut(facing); };
+  const closeFile = () => { if (facing === "code") code.close(code.path); else shut(facing); focusFront(); };
+  /** The keyboard goes to the tab in front, if what had it is gone. */
+  async function focusFront(anyway = false) {
+    await tick();
+    if (anyway || document.activeElement === document.body) document.querySelector<HTMLElement>('main .files [aria-selected="true"]')?.focus();
+  }
+  function settingsByKeys() {
+    openSettings();
+    tick().then(() => document.querySelector<HTMLElement>(".settings input[type=search]")?.focus());
+  }
+  function writeToAgent() {
+    if (!project || home) return;
+    openSide("agent");
+    tick().then(() => agentPanel?.focus());
+  }
+  const textSizes = [80, 90, 100, 110, 125, 150, 175, 200];
+  let sizeSoon = 0; // while it is being saved: the keys can be pressed quickly
+  function textSize(by: number) {
+    const now = sizeSoon || chosenSettings.now["look.textSize"];
+    const to = by > 0 ? textSizes.find((n) => n > now) : by < 0 ? textSizes.findLast((n) => n < now) : 100;
+    if (!to || to === now) return;
+    sizeSoon = to;
+    chosenSettings.set("look.textSize", to === 100 ? undefined : to).then(() => say(`Text size: ${to}%`, true), fail).finally(() => { if (sizeSoon === to) sizeSoon = 0; });
+  }
+  $effect(() => { core.shell?.textSize(chosenSettings.now["look.textSize"]); });
+  /** The parts of the window, for who goes through it with the keys, and what has the keyboard first in each. */
+  function toPart(by: number) {
+    const parts: [string, string][] = [
+      [".weft > nav, .weft > aside", '[aria-current], [aria-selected="true"], input, button, [tabindex="0"]'],
+      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button' : '.start textarea, .empty button, .tab.on .name, .tab .name, .design [tabindex="0"], [role=tab]'],
+      ['section[aria-label="Terminal"]', ".term textarea, button"],
+      [".right", ".part:not(.away) textarea, .part:not(.away) :is(input, button)"],
+    ];
+    const boxes = parts.map(([where]) => [...document.querySelectorAll<HTMLElement>(where)]);
+    const at = Math.max(boxes[2].some((b) => b.contains(document.activeElement)) ? 2 : boxes.findIndex((b) => b.some((x) => x.contains(document.activeElement))), by > 0 ? -1 : 0);
+    for (let i = 1; i <= parts.length; i++) {
+      const n = (at + by * i + parts.length * 2) % parts.length;
+      // In the order of the list, not of the page.
+      for (const what of parts[n][1].split(/, (?![^(]*\))/)) for (const box of [...boxes[n]].reverse()) {
+        const to = [...box.querySelectorAll<HTMLElement>(what)].find((e) => !e.matches(":disabled") && !e.closest("[inert]") && (n !== 1 || !e.closest('section[aria-label="Terminal"]')) && e.checkVisibility());
+        if (to) return to.focus();
+      }
+    }
+  }
+  /** From the name of a page, left and right go to its buttons. */
+  function beside(e: KeyboardEvent & { currentTarget: HTMLElement }) {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+    all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length]?.focus();
+    e.preventDefault();
+  }
 
   /** Shows what the core says. */
   /** The connection to the core is there again. If that is a new one, it gets the project; the window kept the rest. */
@@ -933,6 +993,9 @@
     plan = s.plan;
     approved = s.approved;
     sources = s.sources ?? {};
+    // The terminal in front was closed: the one next to it comes, and not the first of the list.
+    const place = processes.findIndex((p) => p.id === chosen);
+    if (place > 0 && !s.processes.some((p) => p.id === chosen)) chosen = s.processes[Math.min(place, s.processes.length) - 1]?.id ?? "";
     processes = s.processes;
     if (s.app === canvas.origin) {
       // The app started again at the same address: its pages are of before.
@@ -1369,6 +1432,7 @@
   }
 
   async function show(a: model.Artboard) {
+    byHand = true; // it stays there, also when the room changes
     active = a.id;
     await tick();
     // Keep the zoom if the page fits at that size, so that following a link does not jump back and forth.
@@ -1428,7 +1492,7 @@
   }
   const hint = $derived({
     use: "", move: "Drag to move the canvas. Esc to stop.", choose: "Click what you want to change. Esc to stop.",
-    comment: "Click to leave a comment, or drag over an area to ask your agent about it. Esc to stop.", area: "Drag over what you want to ask about. Esc to stop.",
+    comment: "Click or press Enter to leave a comment, or drag over an area to ask your agent about it. Esc to stop.", area: "Drag over what you want to ask about. Esc to stop.",
   }[way]);
   const opened = $derived(project?.id); // each news of the core brings a new object for the same project
   $effect(() => { void opened; untrack(() => comments.read().catch(fail)); });
@@ -1457,7 +1521,17 @@
     comments.leave();
     comments.placing = !comments.placing;
   }
-  async function placeComment(e: PointerEvent) {
+  /** With the keys: on what is chosen in the page, or else in the middle of the page in front. */
+  function commentHere() {
+    const b = design.id && design.boxes.find((x) => x.id === design.id);
+    const a = b ? place(design.frame) : canvas.artboards.find((x) => x.id === active);
+    if (!a) return;
+    const r = view.getBoundingClientRect();
+    const mid = (at: number, size: number, from: number, room: number) => (Math.max(at, 0) + Math.min(at + size, room)) / 2 + from;
+    const box = b ? { x: a.x + b.x, y: a.y + b.y, width: b.width, height: b.height } : { x: a.x, y: a.y, width: model.WIDTH, height: model.HEIGHT };
+    placeComment({ button: 0, preventDefault() {}, clientX: mid(box.x * cam.z + cam.x, box.width * cam.z, r.left, viewWide), clientY: mid(box.y * cam.z + cam.y, box.height * cam.z, r.top, viewHigh - toolRoom) }).catch(fail);
+  }
+  async function placeComment(e: Pick<PointerEvent, "button" | "preventDefault" | "clientX" | "clientY">) {
     if (e.button !== 0) return;
     e.preventDefault();
     const r = view.getBoundingClientRect();
@@ -1607,8 +1681,10 @@
     if (!agents.agent && !agents.first) {
       if (agents.list.length) agents.read("").catch(fail);
       else openSettings("agents");
-      draft.text = draft.text.trim() && !draft.text.includes(text) ? `${text}\n\n${draft.text}` : text;
-      notice = agents.list.length ? "Choose an agent. What you wrote waits for it." : `Add an agent. ${about || "The question"} waits for it.`;
+      const [says, more] = text.split("\n\n---\n"); // the second part is only for the agent
+      draft.text = draft.text.trim() && !draft.text.includes(says) ? `${says}\n\n${draft.text}` : says;
+      draft.more = more;
+      notice = agents.list.length ? `Choose an agent. ${about || "The question"} waits for it.` : `Add an agent. ${about || "The question"} waits for it.`;
       return;
     }
     try {
@@ -1686,6 +1762,15 @@
   }
 
   let going = $state(false); // to a file
+  /** The person chose a file by its name, so they can write in it at once. */
+  async function writeIn(path: string) {
+    for (let i = 0; i < 40; i++) {
+      await new Promise((ok) => setTimeout(ok, 50));
+      if (document.querySelector("dialog[open]")) continue;
+      const field = facing === "code" && code.path === path && document.querySelector<HTMLElement>(".monaco-editor textarea, .monaco-editor [role=textbox]");
+      if (field) return field.focus();
+    }
+  }
   const goTo = () => { if (project && !home) { picking = calling = false; going = true; } };
   let calling = $state(false); // the list of all commands
   /** What can be done now. The names are those of the list of keys, so each shows its keys. */
@@ -1701,7 +1786,7 @@
     can(code.dirty.length, "Save all", "save-all", () => save(true));
     can(inFiles && agents.list.length, "New thread", "sparkle", () => { openSide("agent"); if (agents.agent) tick().then(() => agentPanel?.begin(agents.agent!.id)); });
     can(true, "Add an agent", "hubot", () => openSettings("agents"), agents.list.length > 0);
-    can(inFiles, "Write to the agent", "comment", () => { openSide("agent"); tick().then(() => agentPanel?.focus()); });
+    can(inFiles, "Write to the agent", "comment", writeToAgent);
     can(covered && !home, "Back to the canvas", "browser", toCanvas);
     can(pages, "Choose an element", "inspect", () => { toCanvas(); if (!choosing) setWay("choose"); });
     can(pages && project, "Add a comment", "comment-discussion", () => { toCanvas(); if (!comments.placing) setWay("comment"); });
@@ -1710,8 +1795,8 @@
     can(pages, "Show all pages", "screen-full", () => { toCanvas(); zooms[2][2](); });
     can(draw.path, "Show all artboards", "screen-full", () => { toCanvas(); zooms[2][2](); });
     can(pages || draw.path, "Zoom to 100%", "zoom-in", () => { toCanvas(); zooms[0][2](); });
-    can(pages && project, "Take a change back", "discard", () => { design.undo().then((s) => { if (s) say(s, true); }, fail); });
-    can(pages && project, "Do it again", "redo", () => { design.redo().then((s) => { if (s) say(s, true); }, fail); });
+    can(pages && project, "Undo", "discard", () => { design.undo().then((s) => { if (s) say(s, true); }, fail); });
+    can(pages && project, "Redo", "redo", () => { design.redo().then((s) => { if (s) say(s, true); }, fail); });
     can(pages || draw.path && draw.boards.length, "Export", "export", () => { toCanvas(); openExport().catch(fail); });
     can(project, "New terminal", "terminal", () => { newTerminal().catch(fail); });
     can(agents.thread?.files.length, "Review what the agent changed", "check", openReview);
@@ -1726,7 +1811,10 @@
     for (const t of webs.tabs) can(true, `Show the web page ${nameOf(t)}`, "globe", () => bring(`web ${t.id}`), true);
     can(true, "Open a folder", "folder-opened", () => { chooseFolder().catch(fail); });
     can(inFiles, "Close the project", "home", () => { goHome().catch(fail); });
-    can(true, "Settings", "settings-gear", () => openSettings());
+    can(true, "Settings", "settings-gear", settingsByKeys);
+    can(true, "Larger text", "zoom-in", () => textSize(1));
+    can(true, "Smaller text", "zoom-out", () => textSize(-1));
+    can(chosenSettings.now["look.textSize"] !== 100, "Usual text size", "text-size", () => textSize(0));
     for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
     can(true, "Keyboard shortcuts", "keyboard", () => openSettings("keys"));
     return [...new Map(list.map((c) => [c.name, c])).values()];
@@ -1735,6 +1823,7 @@
   const second = twoKeys();
   /** Save and close, wherever the focus is. In a terminal the keys belong to what runs there. */
   function fileKeys(e: KeyboardEvent) {
+    if (!(e.target as HTMLElement).closest("dialog") && e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); return toPart(e.shiftKey ? -1 : 1); }
     if ((e.target as HTMLElement).closest(".term, dialog")) return;
     if (second(e, e.timeStamp) || (calling && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s")) { // the editor hears it too, or it would go on waiting for a second key
       e.preventDefault();
@@ -1752,7 +1841,11 @@
     if (k === "s") save(e.shiftKey);
     else if (k === "w" && !e.shiftKey) closeFile();
     else if (k === "p" && !e.shiftKey) goTo();
-    else if (k === "," && !e.shiftKey) openSettings();
+    else if (k === "," && !e.shiftKey) settingsByKeys();
+    else if (k === "j" && e.shiftKey) writeToAgent();
+    else if (k === "=" || k === "+") textSize(1);
+    else if (k === "-") textSize(-1);
+    else if (k === "0") textSize(0);
     else return;
     e.preventDefault(); // so that the menu does not do it once more
     e.stopPropagation();
@@ -1765,6 +1858,7 @@
       return;
     }
     if (draw.path) return drawKey(e);
+    if (e.key === "Enter" && comments.placing) { e.preventDefault(); return commentHere(); }
     if (e.key === "Escape") {
       if (marking) marking = false;
       else if (comments.placing) comments.placing = false;
@@ -1792,8 +1886,8 @@
     if (e.code === "Space" && !(e.target as HTMLElement).closest("button")) {
       spaceHeld = true;
       e.preventDefault();
-    } else if (e.shiftKey && e.code === "Digit1") look(canvas.artboards);
-    else if (e.shiftKey && e.code === "Digit2") look(canvas.artboards.filter((a) => a.id === active));
+    } else if (e.shiftKey && e.code === "Digit1") zooms[2][2]();
+    else if (e.shiftKey && e.code === "Digit2") zooms[1][2]();
   }
 
   function drawKey(e: KeyboardEvent) {
@@ -1906,7 +2000,7 @@
 {#snippet where()}
   <form onsubmit={openAddress}>
     <label class="sr" for="address">Address of your running app</label>
-    <input id="address" bind:value={address} placeholder={app ? "Add a page, such as /about" : (home ? "Address of a running app" : "Address, such as localhost:3000")} spellcheck="false" autocomplete="off" />
+    <input id="address" bind:value={address} placeholder={app ? "Add a page, such as /about" : (home ? "Address of a running app" : "Such as localhost:3000")} spellcheck="false" autocomplete="off" />
     <button class="go" class:gone={!address.trim() && (home || canvas.artboards.length > 0)} disabled={!address.trim()}>{canvas.artboards.length ? "Add page" : "Open"}</button>
   </form>
 {/snippet}
@@ -1927,12 +2021,12 @@
 <div class="weft" use:threads.weave style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
   <header>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
-    <button class="icon" aria-label="Bottom pane" title="Terminal (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
-    <button class="icon" aria-label="Agent" title="Agent and design (Ctrl+Alt+B)" aria-pressed={agentShown} disabled={home} onclick={() => showPane("right", !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button>
+    <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
+    <button class="icon" aria-label="Right pane" title="Right pane (Ctrl+Alt+B)" aria-pressed={agentShown} disabled={home} onclick={() => showPane("right", !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button>
   </div></header>
 
   <nav aria-label="Views">
-    <button aria-label="Canvas" title="Pages and layers" aria-pressed={leftShown && left === "canvas"} onclick={() => rail("canvas")}><i aria-hidden="true" class="codicon codicon-browser"></i></button>
+    <button aria-label="Pages and layers" title="Pages and layers" aria-pressed={leftShown && left === "canvas"} onclick={() => rail("canvas")}><i aria-hidden="true" class="codicon codicon-browser"></i></button>
     <button aria-label="Files" title="Files" aria-pressed={leftShown && left === "files"} disabled={!project && !home} onclick={() => rail("files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
     <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={leftShown && left === "search"} disabled={!project && !home} onclick={() => (leftShown && left === "search" ? showPane("left", false) : openSearch())}><i aria-hidden="true" class="codicon codicon-search"></i></button>
     <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project && !home} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
@@ -2015,7 +2109,7 @@
       <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
       <button class="icon slim" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
-      <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => look(canvas.artboards)}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
+      <button class="icon" aria-label="Show all pages" title="Show all pages (Shift+1)" onclick={() => byItself(() => look(canvas.artboards))}><i aria-hidden="true" class="codicon codicon-screen-full"></i></button>
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
     <div class="notes" bind:clientHeight={notesHigh}><Bars {bars} {busy} /></div>
@@ -2023,9 +2117,9 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
-        <div class="empty">{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
+        <div class="empty" inert={covered}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
-        <div class="empty">
+        <div class="empty" inert={covered}>
           {#if own.some(failed)}{@const bad = own.find(failed)!}
             {#if helping}
             <h2>{fixer} is looking at why {project.name} did not start</h2>
@@ -2048,30 +2142,31 @@
         </div>
       {:else if home}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="start" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
-          <Home {projects} {about} agent={agents.agent?.name ?? ""} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
+        <div class="start" inert={covered} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+          <Home {projects} {about} agent={agents.agent?.name ?? ""} agents={agents.list.length} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
-      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}{#if hint}<p class="hint" role="status">{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} />{/if}
+      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}<div class="with" inert={covered}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
       {@render lines(true)}
       <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
-          <div class="tab" class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
-            <button class="name" title={both(a)} onclick={() => show(a)} onfocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !nameAt(a)) look([a]); }}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="tab" inert={covered} onkeydown={beside} class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
+            <button class="name" title={both(a)} onclick={() => show(a)} onfocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !nameAt(a)) byItself(() => look([a])); }}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
-              <button class="icon" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
-              <button class="icon" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
-              <button class="icon" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => takeOff(a)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+              <button class="icon" tabindex="-1" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
+              <button class="icon" tabindex="-1" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
+              <button class="icon" tabindex="-1" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => takeOff(a)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
             </div>
           </div>
         {/each}
         {#each canvas.frames as f (f.name)}
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}
-            <!-- svelte-ignore a11y_missing_attribute (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => frameLoaded(f.name)} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
+            <iframe name={f.name} src={f.src} aria-label={a.title || a.path} tabindex={covered || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} {@attach awaited} onload={() => frameLoaded(f.name)} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
             {#if fell[f.name] === "failed"}
-              <div class="fell" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
+              <div class="fell" inert={covered} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
                 <i aria-hidden="true" class="codicon codicon-warning"></i>
                 {#if model.WIDTH * cam.z > 300}<h2>{f.path} did not load</h2><p>Your app gave no answer for this page. The terminal may say why.</p><button class="second" onclick={() => model.reload(canvas, a)}>Load again</button>{/if}
               </div>
@@ -2106,7 +2201,7 @@
         {/if}
         {#if !taking}{#each canvas.frames as f (f.name)}
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
-          {#if a}<div class="pins" style:left="{a.x}px" style:top="{a.y}px"><Pins {comments} frame={f.name} page={f.path} width={model.WIDTH} height={model.HEIGHT} /></div>{/if}
+          {#if a}<div class="pins" inert={covered} style:left="{a.x}px" style:top="{a.y}px"><Pins {comments} frame={f.name} page={f.path} width={model.WIDTH} height={model.HEIGHT} /></div>{/if}
         {/each}{/if}
         {#if !taking}{#each canvas.frames.filter((f) => lit.has(f.name)) as f (f.name)}
           {@const a = place(f.name)}
@@ -2122,17 +2217,17 @@
         {/if}
       </div>
       {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
-      {#if cardAt && !taking && !gliding}<CommentCard {comments} x={cardAt.x} y={cardAt.y} onsolved={() => say("Resolved. You can open it again in Comments.", true)} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />{/if}
+      {#if cardAt && !taking && !gliding}<div class="with" inert={covered}><CommentCard {comments} x={cardAt.x} y={cardAt.y} onsolved={() => say("Resolved. You can open it again in Comments.", true)} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} /></div>{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
-      {#if draw.path}<div class="design" class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
+      {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "changes" || facing === "review"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
-        {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} />
+        {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review."); focusFront(); }} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
       {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
       {#if settings}<div class="over" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
-      {#if toast.text && !taking && !inWeb}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 96 : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
+      {#if toast.text && !taking && !inWeb}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 63 + hintHeight : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
@@ -2148,7 +2243,7 @@
     <div class="right">
       <div class="tabs" role="tablist">
         {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && side !== "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
-        <span class="space"></span><button class="icon" aria-label="Hide this column" title="Hide" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+        <span class="space"></span><button class="icon" aria-label="Close the right pane" title="Close the right pane (Ctrl+Alt+B)" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
       </div>
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
@@ -2167,7 +2262,7 @@
   <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
-  {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => openFile(p)} onclose={() => (going = false)} onerror={fail} />{/if}
+  {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => { openFile(p); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
@@ -2290,6 +2385,7 @@
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
   .view.grab { cursor: grab; }
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
+  .with { display: contents; }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
   .pins { position: absolute; }
@@ -2329,7 +2425,7 @@
   h3 { height: 26px; margin: 6px 0 0; padding: 0 12px; font-size: 12px; font-weight: 400; line-height: 26px; color: var(--ink-3); }
   .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row:disabled { opacity: 0.5; cursor: default; }
-  .toggle { display: inline-flex; align-items: center; gap: 6px; height: 22px; }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; height: 24px; }
   .toggle:hover { color: var(--ink-hi); }
 
   .toggle b { max-width: min(240px, 22vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }

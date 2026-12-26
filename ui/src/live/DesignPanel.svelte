@@ -119,16 +119,17 @@
           <div class="does">
             {#if design.others}<button onclick={() => design.wide()}>Change all</button>{/if}
             <button class="go" onclick={onask}>Ask agent</button>
-            <button onclick={() => design.drop().catch(onerror)}>Take back</button>
+            <button onclick={() => design.drop().catch(onerror)}>Undo</button>
           </div>
         </div>
       {:else}
         {#if s?.state === "saving"}<span class="says">Saving</span>
         {:else if s}<span class="says"><i aria-hidden="true" class="codicon codicon-check"></i>Saved in code<button class="link" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>
         {:else if last}<span class="says last" title="The last change: {names[last.property]} of {last.on}">Last: {names[last.property]} of {last.on}</span>{/if}
-        {#if last}<button class="reset" title="Take back {names[last.property]} of {last.on} ({mac ? '⌘Z' : 'Ctrl+Z'})" onclick={() => turn(false)}><i aria-hidden="true" class="codicon codicon-discard"></i>Undo</button>{/if}
-        {#if design.mine > 1}<button class="reset" title="Take back all {design.mine} changes of this one: {list([...new Set(design.done.slice(-design.mine).map((e) => names[e.property]))])}" onclick={() => design.reset().catch(onerror)}>Reset</button>{/if}
+        {#if last}<button class="reset" title="Undo {names[last.property]} of {last.on} ({mac ? '⌘Z' : 'Ctrl+Z'})" onclick={() => turn(false)}><i aria-hidden="true" class="codicon codicon-discard"></i>Undo</button>{/if}
+        {#if design.mine > 1}<button class="reset" title="Undo all {design.mine} changes of this one: {list([...new Set(design.done.slice(-design.mine).map((e) => names[e.property]))])}" onclick={() => design.reset().catch(onerror)}>Reset</button>{/if}
       {/if}
+      {#if s?.state === "saved" && (s.pages || s.was)}<p>{#if s.pages}It also changed {s.pages === 1 ? "another page" : `${s.pages} other pages`} on the canvas.{/if}{#if s.was}{" "}Before, it was {s.was}.{/if}</p>{/if}
       {#if s?.state === "saved" && s.note}<p>{s.note}</p>{/if}
     </div>
   {/if}
@@ -148,7 +149,7 @@
   .first strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .first span { min-width: 72px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .head i { font-size: 14px; color: var(--ink-3); }
-  .head .part { color: var(--weld); }
+  .head .part { color: var(--ink-hi); }
   .file { min-width: 0; overflow: hidden; }
   .file:hover { color: var(--ink-hi); }
   .file span { overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }

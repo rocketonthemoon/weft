@@ -117,8 +117,14 @@ func (s *Server) webTools() {
 		func(ctx context.Context, u use, in looking) (tools.Result, error) {
 			thread, _ := u.Thread()
 			var got browsed
-			if err := s.inWindow(ctx, u, "web", browsing{in.Search, in.Pages}, &got); err != nil {
-				return tools.Result{}, err
+			if in.From > 0 {
+				got.Pages = s.readBefore(thread, in.Pages)
+			}
+			if got.Pages == nil {
+				if err := s.inWindow(ctx, u, "web", browsing{in.Search, in.Pages}, &got); err != nil {
+					return tools.Result{}, err
+				}
+				s.keepRead(thread, in.Pages, got.Pages)
 			}
 			if in.Search != "" && !got.Exa {
 				return tools.Result{Text: quoted("from the web", s.results(thread, got))}, nil
@@ -165,6 +171,59 @@ type browsed struct {
 
 const mostResults = 8
 
+// ownWords is how the search service says how to go on. An agent of weft has another tool for it.
+var ownWords = regexp.MustCompile(`(?i)Call web_fetch_exa[^\n]*?offset\W{1,3}(\d+)`)
+
+// lastRead is what a thread read last in the browser, so that going on in a long page does not load it again.
+type lastRead struct {
+	at    time.Time
+	pages map[string]webPage
+}
+
+const readStays = 10 * time.Minute
+
+func (s *Server) keepRead(thread string, asked []string, pages []webPage) {
+	s.webMu.Lock()
+	defer s.webMu.Unlock()
+	if s.webRead == nil {
+		s.webRead = map[string]lastRead{}
+	}
+	for t, r := range s.webRead {
+		if time.Since(r.at) > readStays {
+			delete(s.webRead, t)
+		}
+	}
+	if len(asked) != len(pages) || len(pages) == 0 {
+		return
+	}
+	r := lastRead{time.Now(), map[string]webPage{}}
+	for i, p := range pages {
+		if p.No == "" && !p.Exa {
+			r.pages[asked[i]], r.pages[p.Address] = p, p
+		}
+	}
+	s.webRead[thread] = r
+}
+
+// readBefore gives the pages as they were read, or nil if one of them is not there any more.
+func (s *Server) readBefore(thread string, asked []string) []webPage {
+	s.webMu.Lock()
+	defer s.webMu.Unlock()
+	r := s.webRead[thread]
+	if time.Since(r.at) > readStays {
+		return nil
+	}
+	var out []webPage
+	for _, a := range asked {
+		p, ok := r.pages[a]
+		if !ok {
+			return nil
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // results says what a search in the browser gave.
 func (s *Server) results(thread string, got browsed) string {
 	var b strings.Builder
@@ -209,6 +268,7 @@ func (s *Server) pageTexts(ctx context.Context, pages []webPage, from int) (stri
 		switch {
 		case p.Exa:
 			text, err = s.askWeb(ctx, "web_fetch_exa", map[string]any{"urls": []string{p.Address}, "maxCharacters": most, "offset": from})
+			text = ownWords.ReplaceAllStringFunc(text, func(m string) string { return "Go on with from " + ownWords.FindStringSubmatch(m)[1] })
 		case p.No == "":
 			text, err = fmt.Sprintf("Title: %s\nURL: %s\n%s", oneLine(p.Title), p.Address, cutAt(p.Text, from, most)), nil
 		}

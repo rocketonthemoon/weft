@@ -244,7 +244,7 @@ async function start() {
     if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
   });
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
-  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); } });
+  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
@@ -478,7 +478,7 @@ ipcMain.handle("web", async (e, what, id, m) => {
   if (!webTabs.good(id)) return null;
   if (what === "open") return webTabs.open(id, String(m));
   if (what === "read") return webTabs.read(id, m === true);
-  if (what === "show") return webTabs.show(id, box(m));
+  if (what === "show") { const r = box(m); return webTabs.show(id, r && real(r)); }
   if (what === "picture") return webTabs.picture(id);
   if (what === "sound") return webTabs.sound(id, m === true);
   if (what === "close") return webTabs.close(id);
@@ -526,11 +526,15 @@ ipcMain.handle("still", async (e, on) => {
   })()`);
 });
 
+/** Where a place of weft's page is in the window, when its text is larger or smaller than usual. */
+const real = (r) => { const z = win.webContents.getZoomFactor(); const [x, y] = [Math.round(r.x * z), Math.round(r.y * z)]; return { x, y, width: Math.round((r.x + r.width) * z) - x, height: Math.round((r.y + r.height) * z) - y }; };
+ipcMain.handle("text-size", (e, percent) => { if (fromWeft(e) && Number.isFinite(percent)) win.webContents.setZoomFactor(Math.min(200, Math.max(80, percent)) / 100); });
+
 // A picture of a part of the window.
 ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);
   if (!fromWeft(e) || !r) return null;
-  let image = await win.webContents.capturePage(r);
+  let image = await win.webContents.capturePage(real(r));
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });
@@ -676,16 +680,23 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
-    { label: "Mark an Area for the Agent", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
+    { label: "Ask About an Area", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
     // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.
     ...[["Zoom to 100%", "zoom"], ["This Page", "page", "Shift+2"], ["All Pages", "pages", "Shift+1"]].map(([label, what, keys]) => ({ label, click: () => choose(what), ...(keys && process.platform !== "darwin" ? { accelerator: keys, registerAccelerator: false } : {}) })), { type: "separator" },
+    { label: "Next Part of the Window", accelerator: "F6", click: () => { win?.webContents.focus(); choose("part-next"); } },
+    { label: "Part Before It", accelerator: "Shift+F6", click: () => { win?.webContents.focus(); choose("part-before"); } }, { type: "separator" },
+    { label: "Larger Text", accelerator: "CommandOrControl+=", click: () => choose("larger") },
+    { label: "Larger Text", accelerator: "CommandOrControl+Plus", visible: false, acceleratorWorksWhenHidden: true, click: () => choose("larger") },
+    { label: "Smaller Text", accelerator: "CommandOrControl+-", click: () => choose("smaller") },
+    { label: "Usual Text Size", accelerator: "CommandOrControl+0", click: () => choose("usual") }, { type: "separator" },
     { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
     { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
-    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") }, { type: "separator" },
+    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") },
+    { label: "Write to the Agent", accelerator: "CommandOrControl+Shift+J", click: () => { win?.webContents.focus(); choose("write"); } }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
   { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },

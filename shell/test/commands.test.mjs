@@ -64,7 +64,7 @@ test("type, and Enter does it", async () => {
   await press("Enter");
   await win.getByRole("region", { name: "Settings" }).getByRole("heading", { name: "Terminal" }).waitFor();
   await press("ControlOrMeta+k");
-  for (const [word, name] of [["undo", "Take a change back"], ["theme", "Settings: Look"], ["commit", "Show Source Control"]]) {
+  for (const [word, name] of [["revert", "Undo"], ["theme", "Settings: Look"], ["commit", "Show Source Control"]]) {
     await win.getByRole("combobox", { name: "What do you want to do?" }).fill(word);
     assert.ok((await names()).includes(name), word);
   }

@@ -101,7 +101,7 @@ test("model, effort and permission are chosen under the message, before the firs
 });
 
 test("a marked area goes to the agent with its picture, page and element", async () => {
-  await win.getByRole("button", { name: "Mark an area" }).click();
+  await win.locator(".composer").getByRole("button", { name: "Ask about an area" }).click();
   await settled(win);
   await win.waitForFunction(() => !document.querySelector(".world.gliding")); // from here on it holds still
   const li = await win.evaluate(() => {

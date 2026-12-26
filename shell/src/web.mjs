@@ -45,7 +45,9 @@ export function read(search) {
   const check = [...document.querySelectorAll('.anomaly-modal__modal, #challenge-form, #challenge-stage, #cf-challenge-running, iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha.com"][src*="challenge"], #px-captcha')].some(seen)
     || (all.length < 1500 && /(verif|confirm|prove|check|make sure)\w*[^.\n]{0,60}\b(human|not a (ro)?bot|a person|isn.t a (ro)?bot)\b|\bare you (a )?(human|robot|bot)\b|\bi.?m not a robot\b|unusual traffic/i.test(`${document.title}\n${all}`))
     || (all.length < 1500 && /^just a moment/i.test(document.title));
-  const out = { address: location.href, title: document.title.slice(0, 300), check, length: all.length, found: [], text: "" };
+  const out = { address: location.href, title: document.title.slice(0, 300), check, length: all.length, found: [], text: "",
+    file: !/^(text\/|application\/(json|xml|xhtml|.*\+(xml|json)))/.test(document.contentType), plain: document.contentType !== "text/html" };
+  if (out.file) return out;
   if (search) {
     // Links that lead away from the search engine, each with the words around it. Its advertisements lead over the engine itself.
     const home = location.hostname.split(".").slice(-2).join(".");
@@ -62,25 +64,37 @@ export function read(search) {
   }
   // The part with the text. Without one that is marked, or if that holds little of it, all of the page.
   const parts = [...document.querySelectorAll("article, main, [role=main]")].sort((a, b) => b.innerText.length - a.innerText.length);
-  const root = parts[0] && parts[0].innerText.length > all.length * 0.3 ? parts[0] : document.body;
-  const lines = [""];
+  let root = parts[0] && parts[0].innerText.length > all.length * 0.3 ? parts[0] : document.body;
+  // One inside it that holds most of its text, such as what a project says about itself below the list of its files.
+  if (root !== document.body) for (const p of parts) if (p !== root && root.contains(p) && p.innerText.length > root.innerText.length * 0.6) root = p;
+  let menus = false; // lists of links to other pages: only if there is nothing else
+  const linked = new Set();
+  let lines = [""];
   const say = (s) => { lines[lines.length - 1] += s; };
   const line = (start = "") => { if (lines.at(-1).trim()) lines.push(start); else lines[lines.length - 1] = start; };
   const gone = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "IFRAME", "BUTTON", "SELECT", "DIALOG"]);
   const room = 400_000;
   let size = 0;
+  /** Code whose lines are blocks of their own comes with an empty line after each. */
+  const code = (s) => { const l = s.trimEnd().split("\n"); return (l.length > 2 && l.every((x, i) => i % 2 === 0 || !x.trim()) ? l.filter((_, i) => i % 2 === 0) : l).join("\n"); };
   const go = (n) => {
     if (size > room) return;
     if (n.nodeType === Node.TEXT_NODE) { const s = n.data.replace(/\s+/g, " "); size += s.length; return say(lines.at(-1).endsWith(" ") ? s.trimStart() : s); }
     if (n.nodeType !== Node.ELEMENT_NODE) return;
     const tag = n.tagName.toUpperCase();
-    if (gone.has(tag) || (root === document.body && (tag === "NAV" || tag === "FOOTER"))) return;
+    if (gone.has(tag) || (!menus && (tag === "NAV" || n.getAttribute("role") === "navigation")) || (root === document.body && tag === "FOOTER")) return;
     const look = getComputedStyle(n);
     if (look.display === "none" || look.visibility === "hidden" || n.getAttribute("aria-hidden") === "true") return;
     if (tag === "BR") return line();
-    if (tag === "PRE") { size += n.innerText.length; line(); lines[lines.length - 1] = `\`\`\`\n${n.innerText.trimEnd()}\n\`\`\``; return void lines.push(""); }
+    if (tag === "PRE") { size += n.innerText.length; line(); lines[lines.length - 1] = `\`\`\`\n${code(n.innerText)}\n\`\`\``; return void lines.push(""); }
     if (tag === "IMG") return n.alt ? say(` [picture: ${n.alt.slice(0, 200)}] `) : undefined;
-    if (tag === "A" && /^https?:$/.test(n.protocol) && text(n) && !n.querySelector("p, div, li, h1, h2, h3, h4") && n.href.split("#")[0] !== location.href.split("#")[0]) { size += n.href.length; return say(`[${text(n)}](${n.href})`); }
+    if (tag === "A" && /^https?:$/.test(n.protocol) && text(n) && !n.querySelector("p, div, li, h1, h2, h3, h4") && n.href.split("#")[0] !== location.href.split("#")[0]) {
+      if (linked.has(n.href)) return say(text(n)); // its address was said already
+      linked.add(n.href);
+      const to = n.href.length > 200 && n.hostname !== location.hostname ? n.href.split(/[?#]/)[0] : n.href; // the rest only says where the person came from
+      size += to.length;
+      return say(`[${text(n)}](${to})`);
+    }
     if (tag === "CODE") return say(`\`${text(n)}\``);
     const head = /^H([1-6])$/.exec(tag);
     const block = head || !/^(inline|contents|table-cell)/.test(look.display);
@@ -89,8 +103,14 @@ export function read(search) {
     if (tag === "TD" || tag === "TH") say(" | ");
     if (block) line();
   };
-  if (root) go(root);
-  out.text = lines.map((l) => (l.startsWith("```") ? l : l.trim())).filter((l) => l && l !== "-" && !/^#+$/.test(l)).join("\n").slice(0, room);
+  const got = () => { if (root) go(root); return lines.map((l) => (l.startsWith("```") ? l : l.trim())).filter((l) => l && l !== "-" && !/^#+$/.test(l)).join("\n").slice(0, room); };
+  out.text = got();
+  if (out.text.length < 200 && all.length > 1000) {
+    menus = true;
+    lines = [""];
+    linked.clear();
+    out.text = got();
+  }
   return out;
 }
 
@@ -105,7 +125,7 @@ const why = (e) => {
 /**
  * @param {{ win: Electron.BrowserWindow, session: Electron.Session, View: typeof Electron.WebContentsView, tell: (m: object) => void, call: () => void }} options
  */
-export function web({ win, session, View, tell, call }) {
+export function web({ win, session, View, tell, call, leave }) {
   const tabs = new Map();
 
   const hosts = new Map(); // whether a name leads to this computer or its network, for a minute
@@ -129,6 +149,12 @@ export function web({ win, session, View, tell, call }) {
     if (!isPublic(d.url)) return done({ cancel: true });
     leadsNear(d.url).then((is) => done({ cancel: is }));
   });
+  // The browser's own reader of PDFs does not work here. As a file, weft knows what it is.
+  session.webRequest.onHeadersReceived((d, done) => {
+    const h = d.responseHeaders ?? {};
+    const is = (name) => Object.entries(h).find(([k]) => k.toLowerCase() === name)?.[1]?.[0] ?? "";
+    done(d.resourceType === "mainFrame" && /^application\/pdf/i.test(is("content-type")) ? { responseHeaders: { ...Object.fromEntries(Object.entries(h).filter(([k]) => k.toLowerCase() !== "content-disposition")), "content-disposition": ["attachment"] } } : {});
+  });
   session.setPermissionRequestHandler((_, __, done) => done(false));
   session.setPermissionCheckHandler(() => false);
   session.on("will-download", (e, _, contents) => {
@@ -137,7 +163,7 @@ export function web({ win, session, View, tell, call }) {
   });
 
   function make(id) {
-    const view = new View({ webPreferences: { session, preload: undefined, nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, disableDialogs: true, navigateOnDragDrop: false, backgroundThrottling: false } });
+    const view = new View({ webPreferences: { session, preload: undefined, nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, disableDialogs: true, navigateOnDragDrop: false, backgroundThrottling: false, focusOnNavigation: false } });
     const wc = view.webContents;
     const t = { id, view, wc, file: false, pressed: 0, shown: false, came: false, no: "", now: () => {} };
     tabs.set(id, t);
@@ -168,8 +194,9 @@ export function web({ win, session, View, tell, call }) {
       return { action: "deny" };
     });
     wc.on("will-prevent-unload", (e) => e.preventDefault()); // a page can't hold on to its tab
-    // The keys for weft's list of commands work here, too.
+    // The keys for weft's list of commands work here, too. F6 leaves the page.
     wc.on("before-input-event", (e, k) => {
+      if (k.type === "keyDown" && k.key === "F6" && !k.control && !k.meta && !k.alt) { e.preventDefault(); return leave(k.shift); }
       if (k.type !== "keyDown" || k.isAutoRepeat || k.key.toLowerCase() !== "k" || k.alt || k.shift || !(process.platform === "darwin" ? k.meta && !k.control : k.control && !k.meta)) return;
       e.preventDefault();
       call();
@@ -233,7 +260,7 @@ export function web({ win, session, View, tell, call }) {
 
   /** What the page says, once it does not grow any more. null: the tab is closed. */
   async function readPage(id, search) {
-    let before = -1;
+    let [before, since] = [-1, 0]; // how much it said, and since when it says that
     let r = null;
     for (const start = Date.now(); Date.now() - start < 8000; await sleep(250)) {
       const t = tabs.get(id);
@@ -244,8 +271,10 @@ export function web({ win, session, View, tell, call }) {
       }
       r = (await look(t, search)) ?? r;
       if (r?.check || (search && r?.found.length)) return r;
-      if (r && r.length === before && r.length > 200) return r;
-      before = r?.length ?? -1;
+      if (r?.file) { t.no = "That is a file. weft shows only pages of the web."; t.now(); }
+      if (r?.file || (r?.plain && r.length)) return r;
+      if (r?.length !== before) [before, since] = [r?.length ?? -1, Date.now()];
+      else if (r && (r.length > 200 || (r.length && Date.now() - since > 1900))) return r; // a page that says little may still be loading
     }
     return r ?? { no: "The page does not answer." };
   }

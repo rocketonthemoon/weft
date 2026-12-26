@@ -51,7 +51,7 @@ export interface WeftShell {
   onCalled(fn: (thread: string) => void): void;
   notify(m: { title: string; body: string; thread: string }): Promise<void>;
   onSearch(fn: () => void): void;
-  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto" | "commands") => void): void;
+  onMenu(fn: (what: "woke" | "save" | "save-all" | "close-file" | "settings" | "ending" | "left" | "right" | "bottom" | "open" | "home" | "keys" | "terminal" | "zoom" | "page" | "pages" | "goto" | "part-next" | "part-before" | "larger" | "smaller" | "usual" | "write" | "commands") => void): void;
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
@@ -60,6 +60,7 @@ export interface WeftShell {
   openPage(address: string): Promise<void>;
   front(): Promise<void>; // brings the window to the front
   openWeb(address: string): Promise<void>;
+  textSize(percent: number): Promise<void>;
   /** The tabs with pages of the web, one for each thread of an agent. */
   web(what: "open" | "read" | "show" | "picture" | "sound" | "close" | "back" | "forward" | "again" | "go" | "end" | "forget", id?: string, m?: unknown): Promise<unknown>;
   /** A picture of an artboard, drawn where nobody sees it. */

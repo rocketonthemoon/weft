@@ -132,7 +132,7 @@ test("a question shows wherever the person is", async () => {
   await win.locator("footer").getByText("Skipper asks you").waitFor();
   assert.equal(await win.getByRole("tab", { name: "Agent" }).locator(".dot").count(), 1);
   await shoot("elsewhere");
-  await button("Hide this column").click();
+  await button("Close the right pane").click();
   await win.locator("footer").getByRole("button", { name: "Skipper asks you" }).click();
   await until(() => asks().isVisible(), "the question is there");
   // From another thread, and with two that ask.
