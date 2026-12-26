@@ -24,8 +24,8 @@ const start = async (env = {}) => {
   win = await windowOf(weft);
   win.setDefaultTimeout(8000);
 };
-const until = async (is, what) => {
-  for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await is()) return;
+const until = async (is, what, ms = 8000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await is()) return;
   assert.fail(`waited in vain: ${what}`);
 };
 /** Shows the page, and gives the frame it is in. */
@@ -131,14 +131,22 @@ test("the person sees that a page fills the screen, and gets out", async () => {
   };
   for (let i = 0; i < 2; i++) {
     // macOS does not answer a page that asks for the full screen in a window that is behind another. A person's click brings it to the front, a made one does not.
-    await until(() => weft.evaluate(({ app: a, BrowserWindow }) => {
-      const w = BrowserWindow.fromId(1);
-      if (process.platform !== "darwin" || w.isFocused()) return true;
-      a.focus({ steal: true });
-      w.focus();
-      return false;
-    }), "weft is in front");
-    await click(frame, "#b");
+    // Something else on that Mac can come in front at any moment, also between this and the click, which the page then never hears of.
+    await frame.evaluate(() => { said.length = 0; });
+    await settled(win); // the page stays where it is, so that the click meets the button
+    const heard = () => frame.evaluate(() => said.includes("click"));
+    await until(async () => {
+      const front = await weft.evaluate(({ app: a, BrowserWindow }) => {
+        const w = BrowserWindow.fromId(1);
+        if (process.platform !== "darwin" || w.isFocused()) return true;
+        a.focus({ steal: true });
+        w.focus();
+        return false;
+      });
+      if (!front) return false;
+      await click(frame, "#b");
+      return until(heard, "the click", 1000).then(() => true, () => false);
+    }, "the page hears a click while weft is in front").catch((e) => why(e, i));
     await says.waitFor().catch((e) => why(e, i));
     if (process.platform === "darwin") assert.equal(await fills(), false, "on a Mac the window stays as it is");
     assert.ok(await says.evaluate((e) => { const b = e.getBoundingClientRect(); return e.textContent.startsWith("localhost:") && b.width > 100 && b.y >= 0; }));
