@@ -280,12 +280,13 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
   writeFileSync(full("second.html"), page);
   // What was undone before is a change that weft sees at its next look at git, and then it loads the pages once more.
   await (await win.waitForRequest(/\/live\/git\?/, { timeout: 60_000 })).response();
-  const renewed = () => until(() => weft.evaluate(({ BrowserWindow }) => Promise.race([
+  const isNew = () => weft.evaluate(({ BrowserWindow }) => Promise.race([
     BrowserWindow.fromId(1).webContents.mainFrame.frames[0].executeJavaScript("location.protocol === 'http:' && !window.before && document.readyState === 'complete'").catch(() => false),
     new Promise((ok) => setTimeout(ok, 1000, false)),
-  ])), "the page is new");
-  // First the person waits. Then they load the page again before weft has noticed: that is enough for the only page of an app.
-  // With a second page it is not, as both share the process that hangs.
+  ]));
+  const renewed = () => until(isNew, "the page is new");
+  // First the person waits. Then they load the page again before weft has noticed. For the only page of an app that is enough if
+  // the process that hangs is gone by then; if not, weft notices as before. With a second page both share that process.
   for (const how of ["wait", "again", "again with two"]) {
     if (how === "again with two") {
       await win.getByRole("tab", { name: "Canvas" }).click();
@@ -310,8 +311,9 @@ test("a page of the app that never ends does not stop weft, and is loaded again"
       await win.getByRole("button", { name: /^Load .* again$/ }).first().evaluate((b) => b.click());
     }
     if (how === "again") {
-      await renewed();
-      continue;
+      let fine = false;
+      for (const end = Date.now() + 40_000; Date.now() < end && !(fine = await isNew()) && !(await banner.isVisible());) await new Promise((r) => setTimeout(r, 200));
+      if (fine) continue;
     }
     await banner.waitFor({ timeout: 40000 }).catch(async (e) => {
       const now = await weft.evaluate(({ app, BrowserWindow }) => JSON.stringify([BrowserWindow.fromId(1).webContents.mainFrame.frames.map((f) => [f.url, f.osProcessId]), app.getAppMetrics().map((m) => [m.pid, m.type, m.cpu.percentCPUUsage])]));
