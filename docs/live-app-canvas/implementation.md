@@ -611,6 +611,8 @@ Measured on 4 processors without a graphics card, before and after:
 | Opening a folder of 5,000 files, the window is busy | 363 ms | 22 ms |
 | Showing 2,000 search results, the window is busy | about 130 ms | 20 ms |
 | Finding the code of 200 elements in 5,000 files, the first time and after | 4.1 s and 3.6 s | 0.4 s and 5 ms |
+| Finding code in 50,000 files, the first time | 19 s | 3 s |
+| Moving a canvas with 30 pages that move, all shown | 37 pictures a second | 59 |
 | Search in 5,000 files | 265 to 305 ms | 14 to 25 ms |
 | Go to a file among 5,000, each key | 33 ms | 2 ms |
 | A look at git in a new clone of 5,000 files | 55 ms | 18 ms |
@@ -629,6 +631,11 @@ Measured on 4 processors without a graphics card, before and after:
 - **Long lists** (`rows.svelte.ts`): from 300 rows on, only those in sight are in the page, and the one with the focus.
 - **Many pages** (`preload.cjs`, `Live.svelte`): the page in front loads first, the others two at a time. All pages share a process, where the
   browser calls the animation functions of each page once for every page in sight; weft calls each once. Pins and boxes rest while nothing moves.
+- **Small pages** (`stills.svelte.ts`): with more than 12 pages, one that is shown less than 400 pixels wide rests. A picture is in its place,
+  and the page lies far outside of the window, where the browser does not draw it; it stays loaded. It is there again when the pointer comes,
+  when an agent works on it, when it has comments, when something is chosen or marked, and when it changes. No picture is older than about a
+  minute. Pages only partly in sight, or with something of weft over them, do not rest.
+- **Very large projects**: what is known of the code of 50,000 files takes 1.4 GB. After five minutes without a question it is given back.
 - **Much output** (`flow.go`): what a terminal prints goes together and as it is. A program that prints faster than the window draws waits, at
   most 5 seconds, so nothing is lost.
 - **Exports** (`export.mjs`): three hidden windows work side by side.
@@ -637,7 +644,9 @@ Measured on 4 processors without a graphics card, before and after:
 - **The code behind an element** (`source/set.go`): tags are sorted by the element that they become and by their rarest class.
 - **Search** (`needle.go`): the longest text that every hit must hold is looked for first.
 - **git** (`gitcli/own.go`): weft never takes git's lock, so git could not note which files it had read. weft looks with a copy of git's list in
-  its own folder, where git may write. The copy keeps the time of the list, or git would miss changes.
+  its own folder, where git may write. The copy keeps the time of the list, or git would miss changes. On Windows git must not remember which
+  folders have nothing new: their time can be late there. weft looks every two seconds, and more seldom where a look takes long, so that it
+  never takes more than a tenth of the time. That is why weft needs nothing that watches the files.
 - **Pictures in the list** (`thumbs.worker.ts`): small ones are made outside of the window's own work.
 - **Several web pages** (`webs.svelte.ts`): the first is read in the tab, the others beside it in pages that nobody sees.
 

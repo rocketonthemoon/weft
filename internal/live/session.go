@@ -339,6 +339,7 @@ func (s *Server) closeSession() {
 		both.Go(func() { s.stopAll(ss, true) })
 		both.Go(ss.threads.Close)
 		both.Wait()
+		go ss.code.forget()
 	}
 	s.setApp("")
 }

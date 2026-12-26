@@ -8,12 +8,12 @@ import (
 	"html"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // Attr is an attribute as it stands in the code.
@@ -103,6 +103,17 @@ type file struct {
 	size int64
 	time time.Time
 	tags []*Tag
+}
+
+// Rest gives the memory back, and reports whether that was worth it. Everything is read again when it is needed.
+func (x *Index) Rest(least int) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.set == nil || len(x.set.tags) < least {
+		return false
+	}
+	x.files, x.set = nil, nil
+	return true
 }
 
 // Tags gives every tag of the project.
@@ -224,4 +235,6 @@ func count(tags []*Tag) {
 
 func clean(s string) string { return strings.Join(strings.Fields(html.UnescapeString(s)), " ") }
 
-var letters = regexp.MustCompile(`[\p{L}\p{N}]`)
+func hasLetter(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) >= 0
+}

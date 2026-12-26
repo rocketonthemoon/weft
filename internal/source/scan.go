@@ -66,7 +66,7 @@ func (s *scanner) space() {
 
 func (s *scanner) say(from, to int, quote byte) {
 	if t := s.up(); t != nil {
-		if c := clean(s.text[from:to]); letters.MatchString(c) {
+		if c := clean(s.text[from:to]); hasLetter(c) {
 			t.Texts, t.Runs = append(t.Texts, c), append(t.Runs, Run{from, to, quote})
 		}
 	}
@@ -81,7 +81,20 @@ func (s *scanner) works() {
 // ---- Code with tags in it: JSX and TSX.
 
 // Before a tag stands something that a value can follow. After a name or a bracket "<" is "less than" or a type.
-var before = regexp.MustCompile(`(?:^|[(\[{},;=?:&|!>]|\b(?:return|default|yield|await|case|do|else|typeof|in|of))$`)
+func before(text string) bool {
+	if text == "" || strings.IndexByte("([{},;=?:&|!>", text[len(text)-1]) >= 0 {
+		return true
+	}
+	i := len(text)
+	for i > 0 && text[i-1] != '$' && wordy(text[i-1]) {
+		i--
+	}
+	switch text[i:] {
+	case "return", "default", "yield", "await", "case", "do", "else", "typeof", "in", "of":
+		return true
+	}
+	return false
+}
 
 var functions = regexp.MustCompile(`^(?:function\s*\*?\s*([A-Z][\w$]*)|(?:const|let|var|class)\s+([A-Z][\w$]*))`)
 
@@ -113,11 +126,11 @@ func (s *scanner) code(inside bool) {
 			if deep--; deep < 0 && inside {
 				return
 			}
-		case c == '<' && s.at+1 < len(s.text) && (letter(s.text[s.at+1]) || s.text[s.at+1] == '>') && before.MatchString(strings.TrimRight(s.text[max(start, s.at-200):s.at], " \t\r\n")):
+		case c == '<' && s.at+1 < len(s.text) && (letter(s.text[s.at+1]) || s.text[s.at+1] == '>') && before(strings.TrimRight(s.text[max(start, s.at-200):s.at], " \t\r\n")):
 			s.tree()
 		case wordy(c):
-			if !inside && s.depth == 1 {
-				if m := functions.FindStringSubmatch(s.text[s.at:min(len(s.text), s.at+200)]); m != nil && deep == 0 {
+			if !inside && s.depth == 1 && deep == 0 && strings.IndexByte("fclv", c) >= 0 {
+				if m := functions.FindStringSubmatch(s.text[s.at:min(len(s.text), s.at+200)]); m != nil {
 					s.owner = m[1] + m[2]
 				}
 			}
@@ -201,9 +214,18 @@ func (s *scanner) tree() {
 
 var onlyText = regexp.MustCompile("^\\s*(?:\"([^\"\\\\{}]*)\"|'([^'\\\\{}]*)'|`([^`\\\\${}]*)`)\\s*\\}")
 
+// words looks for a text in quotes and nothing else before the next }, within so many bytes.
+func (s *scanner) words(most int) []int {
+	text := s.text[s.at:min(len(s.text), s.at+most)]
+	if t := strings.TrimLeft(text, " \t\r\n\f"); t == "" || strings.IndexByte("\"'`", t[0]) < 0 {
+		return nil // most often, and quicker to see than with the pattern
+	}
+	return onlyText.FindStringSubmatchIndex(text)
+}
+
 // braced reads what stands between { and } among the children of a tag.
 func (s *scanner) braced() {
-	if m := onlyText.FindStringSubmatchIndex(s.text[s.at:min(len(s.text), s.at+500)]); m != nil {
+	if m := s.words(500); m != nil {
 		for i := 2; i < 8; i += 2 {
 			if m[i] >= 0 {
 				s.say(s.at+m[i], s.at+m[i+1], s.text[s.at+m[i]-1])
@@ -271,7 +293,7 @@ func (s *scanner) jsxTag() bool {
 				case '{':
 					s.at++
 					a.From, a.Fixed = s.at, false
-					if m := onlyText.FindStringSubmatchIndex(s.text[s.at:min(len(s.text), s.at+2000)]); m != nil {
+					if m := s.words(2000); m != nil {
 						for i := 2; i < 8; i += 2 {
 							if m[i] >= 0 {
 								a.From, a.To, a.Fixed = s.at+m[i], s.at+m[i+1], true

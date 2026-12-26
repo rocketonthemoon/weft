@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,28 @@ type code struct {
 	index *source.Index
 	files []string
 	read  time.Time
+	rest  *time.Timer
+}
+
+// What is known of the code of a very large project takes hundreds of megabytes. After a while without a question they are given back.
+var codeRests = 5 * time.Minute
+
+const codeWorth = 200_000 // tags; reading fewer again gives nothing worth it
+
+func (c *code) used() {
+	if c.rest != nil {
+		c.rest.Reset(codeRests)
+		return
+	}
+	c.rest = time.AfterFunc(codeRests, c.forget)
+}
+
+func (c *code) forget() {
+	c.look.Lock()
+	defer c.look.Unlock()
+	if c.index != nil && c.index.Rest(codeWorth) {
+		debug.FreeOSMemory()
+	}
 }
 
 const maxAsked = 600
@@ -81,6 +104,7 @@ func lookInProject[T any](s *Server, path string, fn func(context.Context, *sess
 // source gives the index of the project's code. The list of files is read again after a few seconds. c.look is held.
 func (s *Server) source(ctx context.Context, ss *session) *source.Index {
 	c := &ss.code
+	c.used()
 	if c.index == nil {
 		c.index = &source.Index{Dir: ss.project.Folder, Files: func() ([]string, error) { return c.files, nil }}
 	}

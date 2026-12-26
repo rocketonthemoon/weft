@@ -37,7 +37,7 @@ type note struct {
 // Remember keeps what is found out about this element, for as long as neither it nor the code changes. Copies share it.
 func (e *Element) Remember() {
 	text := clean(e.Text)
-	e.note = &note{tally(e.Kids), map[*Tag]fit{}, text, letters.MatchString(text)}
+	e.note = &note{tally(e.Kids), map[*Tag]fit{}, text, hasLetter(text)}
 }
 
 func tally(names []string) map[string]int {
@@ -299,7 +299,7 @@ func alike(t *Tag, e Element, most int) (points, wrong int, ok bool) {
 		text, says = e.note.text, e.note.says
 	} else {
 		text = clean(e.Text)
-		says = letters.MatchString(text)
+		says = hasLetter(text)
 	}
 	for _, w := range t.Texts {
 		if !strings.Contains(text, w) {
