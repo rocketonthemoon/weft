@@ -500,8 +500,8 @@
   let homeLeft = $state(false); // Home has the whole window, until the person opens a view there
   const leftShown = $derived(project || canvas.artboards.length ? !sizes.leftShut : homeLeft);
   $effect(() => { if (!home) homeLeft = false; });
-  // In a narrow window the pages come first, until the person wants the agent there.
-  const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide >= 1100) && !home);
+  // In a narrow window the pages come first, until the person wants the agent there. Larger text makes no window narrow: it would take the pane away from who types in it.
+  const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide * chosenSettings.now["look.textSize"] >= 109_500) && !home);
   const terminalShown = $derived(panel && processes.length > 0);
   const most = $derived.by(() => {
     const across = wide - 53 - 300;

@@ -174,6 +174,7 @@ test("larger text: weft remembers it, and clicks and pictures still land where t
   assert.ok(Math.abs((await factor()) - 1.5) < 0.01);
   assert.equal(await win.evaluate(async () => /"look\.textSize":\s*150/.test(JSON.stringify(await (await fetch("/live/settings")).json()).replaceAll("\\", ""))), true, "it is remembered");
   await shoot("large");
+  assert.equal(await message().count(), 1, "the agent stays where it was");
   await ask("tool weft_state");
   await access(win, "Full access");
   const looked = await ask('tool page_read {"page":"/"}');
