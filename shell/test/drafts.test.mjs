@@ -60,8 +60,9 @@ test("a file that another program holds for a moment", { skip: process.platform 
   const d = new Drafts(dir);
   await d.keep("/p", '{"a":1}');
   const file = path.join(dir, readdirSync(dir)[0]);
+  // Not Start-Sleep: PowerShell first looks for the module it is in, and on a busy computer holds the file for longer than weft waits.
   const held = async (what) => {
-    const other = spawn("powershell.exe", ["-NoProfile", "-Command", `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); 'held'; Start-Sleep -Milliseconds 1200; $f.Close()`]);
+    const other = spawn("powershell.exe", ["-NoProfile", "-Command", `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); 'held'; [Threading.Thread]::Sleep(1200); $f.Close()`]);
     const over = once(other, "exit"); // it can end before what() does
     await once(other.stdout, "data");
     await what();
