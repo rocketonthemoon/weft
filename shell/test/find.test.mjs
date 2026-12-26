@@ -155,8 +155,13 @@ test("the pictures of the project, where they are used, and another one in their
   await says("It has another picture now.");
   const shown = (w) => until(async () => (await page()).evaluate(() => document.querySelector("img")?.naturalWidth).then((x) => x === w), `the page shows the one that is ${w} wide`);
   await shown(200);
+  // The page loads again, and the list stays where it is meanwhile: else a click hits another row.
+  await win.evaluate(() => { window.short = 0; const look = () => { if (!document.querySelector("aside .use .codicon-browser")) window.short++; if (window.short >= 0) requestAnimationFrame(look); }; look(); });
   await button("Undo").click();
   await shown(320);
+  await win.getByText("It has another picture now.").waitFor({ state: "detached" });
+  await win.waitForTimeout(500);
+  assert.equal(await win.evaluate(() => { const n = window.short; window.short = NaN; return n; }), 0);
   assert.deepEqual(readFileSync(full("img/hvar.png")), before);
 
   await button("old.png 64 × 64").click();

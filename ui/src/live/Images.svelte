@@ -38,14 +38,27 @@
   const read = async () => { list = await readPictures(project); };
   const again = () => act(read());
   $effect(() => { void fresh; untrack(again); });
+  let turn = 0;
   // Where the chosen picture is used: in the code by its name, and on the pages as they are now.
   $effect(() => {
     void fresh;
     const path = chosen;
-    if (!path) return void (used = null);
+    if (!path) return void (turn++, used = null);
     const name = base(path);
-    Promise.all([call<{ files: Found[] }>("POST", `/live/search?project=${project}`, { text: name, case: true, word: true }), pages(name)])
-      .then(([a, p]) => { if (chosen === path) used = { name, files: a.files, pages: p }; }).catch(onerror);
+    const me = ++turn;
+    const ask = async () => {
+      const [a, p] = await Promise.all([call<{ files: Found[] }>("POST", `/live/search?project=${project}`, { text: name, case: true, word: true }), pages(name)]);
+      return { name, files: a.files, pages: p };
+    };
+    // A page that loads again shows nothing for a moment. Without a second look its row would go and come back, and the list would jump under the mouse.
+    const fewer = (is: { pages: Shows[] }) => untrack(() => used?.name === name && used.pages.some((q) => !is.pages.some((x) => x.frame === q.frame)));
+    ask().then(async (is) => {
+      if (me === turn && fewer(is)) {
+        await new Promise((ok) => setTimeout(ok, 700));
+        if (me === turn) is = await ask();
+      }
+      if (me === turn) used = is;
+    }).catch(onerror);
   });
 
   const put = (path: string, file: File, instead = false) => putPicture(project, path, file, instead);
