@@ -2,6 +2,7 @@ package live
 
 import (
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -94,15 +95,27 @@ func TestSavingIsQuick(t *testing.T) {
 	text := strings.Repeat("a line of a normal file\n", 1000)
 	file(t, filepath.Join(dir, "a.txt"), text)
 	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
-	best := time.Hour
+	// Saving makes the disk really write seven or eight times. How long one takes differs a lot between disks, so it is measured too.
+	best, plain := time.Hour, time.Hour
 	for range 10 {
 		next := text + rand.Text()
 		began := time.Now()
 		ask(t, s, "POST", "/live/file/save"+q, map[string]string{"path": "a.txt", "text": next, "rev": revOf([]byte(text))}, nil, 200)
 		best, text = min(best, time.Since(began)), next
+
+		began = time.Now()
+		f, err := os.Create(filepath.Join(dir, "plain-"+rand.Text()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString(next)
+		if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		plain = min(plain, time.Since(began))
 	}
-	t.Logf("%v", best)
-	if best > 250*time.Millisecond { // 50 on a normal computer; those of CI are slower
-		t.Fatalf("saving took %v", best)
+	t.Logf("%v, and %v without weft", best, plain)
+	if most := 100*time.Millisecond + 10*plain; best > most {
+		t.Fatalf("saving took %v, and at most %v is fine on this disk", best, most)
 	}
 }
