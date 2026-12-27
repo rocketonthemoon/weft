@@ -85,6 +85,14 @@ export class Design {
   #post = <T>(path: string, body: object) => call<T>("POST", `${path}?project=${this.#project()}`, body);
 
   #misses = 0; // how often a page did not answer, one after the other
+  /** Where an element is in the code, such as "src/app/pages.tsx:51". What a framework calls it may not be its name there. */
+  async codeAt(frame: string, at: number[]) {
+    const t = this.#project() ? await shell?.trace(frame, [at]) : null;
+    if (!t) return "";
+    const [p] = await this.#post<Place[]>("/live/source", { page: this.#page(frame), nodes: t.nodes, ask: t.ask, codes: t.codes });
+    return p?.file && p.sure !== "unknown" ? `${p.file}:${p.line}` : "";
+  }
+
   /** Reads what is on a page, and where in the code each part comes from. */
   async survey(frame: string, again = true, want = this.id) {
     const turn = ++this.#turn;

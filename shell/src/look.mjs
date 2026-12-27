@@ -44,5 +44,7 @@ export function look(area) {
   } catch {
     // a framework that keeps this elsewhere
   }
-  return { element, component: String(component), file: String(file) };
+  const place = []; // the way to it from <html>, as in pick.mjs
+  for (let el = best; el.parentElement; el = el.parentElement) place.unshift([...el.parentElement.children].indexOf(el));
+  return { element, component: String(component), file: String(file), place };
 }

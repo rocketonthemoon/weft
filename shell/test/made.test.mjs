@@ -138,3 +138,21 @@ test("the page that an agent was asked about stays in front, whatever other page
     await win.waitForTimeout(500);
   }
 });
+
+test("a marked area says where it is in the code, not what the bundler calls it", async () => {
+  await win.locator("aside button.row", { has: win.getByText("/", { exact: true }) }).first().click();
+  await win.waitForFunction(() => !document.querySelector(".world.gliding"));
+  await win.locator(".tools").getByRole("button", { name: "Comment" }).click();
+  await settled(win);
+  const on = win.locator("iframe.on");
+  const b = await on.boundingBox();
+  const n = await (await (await on.elementHandle()).contentFrame()).evaluate(() => { const r = document.querySelectorAll(".note")[1].getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, zoom: innerWidth }; });
+  const zoom = b.width / n.zoom;
+  await win.mouse.move(b.x + (n.x + 2) * zoom, b.y + n.y * zoom);
+  await win.mouse.down();
+  await win.mouse.move(b.x + (n.x + 90) * zoom, b.y + (n.y + 9) * zoom, { steps: 3 });
+  await win.mouse.move(b.x + (n.right - 2) * zoom, b.y + n.bottom * zoom, { steps: 3 });
+  await win.mouse.up();
+  await win.locator(".composer .chip", { hasText: "view.jsx:2" }).waitFor();
+  assert.equal(await win.locator(".composer .chip").last().getAttribute("title"), "src/view.jsx:2");
+});

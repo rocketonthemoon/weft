@@ -1692,7 +1692,7 @@
     const has = await core.shell?.describe(m.frame, area);
     const data = await picture(area, a);
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
-    let source = has?.file ?? "";
+    let source = (has?.place.length && await design.codeAt(m.frame, has.place).catch(() => "")) || has?.file || "";
     if (!source && has?.component) {
       const files = await agents.files(has.component).catch(() => []);
       source = files.find((f) => f.split("/").at(-1)!.replace(/\.\w+$/, "") === has.component) ?? has.component;
