@@ -135,6 +135,8 @@ type thread struct {
 	was       *outcome          // how the checks were before that; nil if nobody knows
 	repairs   int               // how often it tried to repair what the checks found, since the person asked
 	repaired  string            // what they found the last time
+	freely    string            // the mode of the agent before the person wanted to be asked always
+	holds     int               // how often weft put it back into the one that asks, in this turn
 	key       string            // the running agent uses weft's tools with it
 	doing     context.Context   // ends with the turn, or when it is stopped
 	endDoing  context.CancelFunc
@@ -171,6 +173,7 @@ type body struct {
 	Work    *work                             `json:"work,omitempty"`
 	Access  string                            `json:"access,omitempty"`
 	Goal    *Goal                             `json:"goal,omitempty"` // Open reads it
+	Freely  string                            `json:"freely,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -344,6 +347,7 @@ func (m *Manager) load(t *thread) error {
 		b.Entries = append(b.Entries, &e)
 	}
 	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
+	t.freely = b.Freely
 	for _, r := range b.Queue {
 		r.Kept = true
 		t.queue = append(t.queue, r)
@@ -369,7 +373,7 @@ func (m *Manager) save(t *thread) {
 	m.printOut(t)
 	var changed []*Entry
 	var list []store.ThreadEntry
-	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal})
+	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal, t.freely})
 	for _, e := range t.entries {
 		if e.saved == e.V+1 || err != nil {
 			continue
@@ -503,6 +507,9 @@ func (m *Manager) connect(t *thread) error {
 	err := m.connectOnce(t)
 	if errors.As(err, new(missed)) {
 		err = m.connectOnce(t)
+	}
+	if err == nil {
+		err = m.hold(t)
 	}
 	return err
 }
@@ -850,7 +857,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Stopping = false
 	t.agreed = nil
 	t.lost, t.back = nil, nil
-	t.uses, t.head.Uses = 0, 0
+	t.uses, t.head.Uses, t.holds = 0, 0, 0
 	t.doing, t.endDoing = context.WithCancel(context.Background())
 	clear(t.touched)
 	m.entryChanged(t, e)
@@ -1267,11 +1274,37 @@ func (m *Manager) SetOption(ctx context.Context, id, option, value string) error
 		m.mu.Unlock()
 		return Refused("The agent does not offer that now.")
 	}
-	o, p, session := t.head.Options[i], t.proc, acp.SessionId(t.session)
+	o, access := t.head.Options[i], t.head.Access
+	eased := o.Category == "mode" && o.Asks != "" && access == AskAlways && value != o.Asks && value != planning
+	if eased { // the person decides that it needs not always ask, so weft does not say so any more
+		t.head.Access, t.freely = AskRisky, ""
+		m.headChanged(t)
+	}
 	m.mu.Unlock()
+	if err = m.set(ctx, t, o, value); eased {
+		m.mu.Lock()
+		if err != nil && t.head.Access == AskRisky {
+			t.head.Access = access
+			m.headChanged(t)
+		}
+		m.save(t)
+		m.mu.Unlock()
+	}
+	return err
+}
+
+// set tells the agent about a setting.
+func (m *Manager) set(ctx context.Context, t *thread, o Option, value string) error {
+	m.mu.Lock()
+	p, session := t.proc, acp.SessionId(t.session)
+	m.mu.Unlock()
+	if p == nil {
+		return Refused("The agent does not run now.")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var list []acp.SessionConfigOption
+	var err error
 	if o.mode {
 		_, err = p.conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: session, ModeId: acp.SessionModeId(value)})
 	} else {
@@ -1290,7 +1323,7 @@ func (m *Manager) SetOption(ctx context.Context, id, option, value string) error
 	defer m.mu.Unlock()
 	if list != nil {
 		t.setOptions(options(nil, list))
-	} else if i := slices.IndexFunc(t.head.Options, func(o Option) bool { return o.ID == option }); i >= 0 {
+	} else if i := slices.IndexFunc(t.head.Options, func(x Option) bool { return x.ID == o.ID }); i >= 0 {
 		t.head.Options[i].Value = value
 	}
 	m.headChanged(t)

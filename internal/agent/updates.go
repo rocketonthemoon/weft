@@ -39,9 +39,11 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 				o.Value = string(u.CurrentModeUpdate.CurrentModeId)
 			}
 		}
+		m.heldBack(t)
 		m.headChanged(t)
 	case u.ConfigOptionUpdate != nil:
 		t.setOptions(options(nil, u.ConfigOptionUpdate.ConfigOptions))
+		m.heldBack(t)
 		m.headChanged(t)
 	case u.SessionInfoUpdate != nil:
 		if s, ok := u.SessionInfoUpdate.Title.Value(); ok && s != "" {

@@ -98,6 +98,14 @@ test("model, effort and permission are chosen under the message, before the firs
   await button(/^What the agent may do/).click();
   await win.getByRole("menuitemradio", { name: "Ask first" }).click();
   await button(/Ask first$/).waitFor();
+  // "Ask always" also holds the agent, and a freer choice for the agent ends it.
+  const way = () => button(/^What the agent may do in weft/), pick = async (name) => { await way().click(); await win.getByRole("menuitemradio", { name }).click(); };
+  await pick("Just go");
+  await pick(/^Ask always/);
+  await button("What the agent may do in weft: Ask always. Skipper itself: Ask first").waitFor();
+  await pick("Just go");
+  await button("What the agent may do in weft: Ask for risky. Skipper itself: Just go").waitFor();
+  await pick("Ask first");
 });
 
 test("a marked area goes to the agent with its picture, page and element", async () => {

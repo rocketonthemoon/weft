@@ -13,6 +13,26 @@ export async function windowOf(weft) {
   return win;
 }
 
+/** Remembers what the window asks its core, so that a test that fails can say what had no answer yet. */
+export function asked(win, state) {
+  const open = new Map();
+  const slow = [];
+  const name = (r) => `${r.method()} ${new URL(r.url()).pathname}`;
+  win.on("request", (r) => { if (r.url().includes("/live/")) open.set(r, Date.now()); });
+  const done = (r) => {
+    const took = Date.now() - open.get(r);
+    if (open.delete(r) && took > 2000) slow.push(`${name(r)} ${took} ms`);
+  };
+  win.on("requestfinished", done);
+  win.on("requestfailed", done);
+  win.on("framenavigated", (f) => { if (f === win.mainFrame()) open.clear(); });
+  return () => {
+    let log = "";
+    try { log = readFileSync(path.join(state, "logs", "weft.log"), "utf8").slice(-2000); } catch (e) { log = e.message; }
+    return `no answer yet: ${[...open].map(([r, t]) => `${name(r)} for ${Date.now() - t} ms`).join(", ")}; slow before: ${slow.join(", ")}\n${log}`;
+  };
+}
+
 /** How far weft came: what its main program says now, and what it wrote down. */
 async function since(weft) {
   let timer;

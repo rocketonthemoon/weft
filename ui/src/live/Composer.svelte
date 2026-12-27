@@ -225,16 +225,16 @@
   }
 
   const starts = $derived(t?.status === "starting" && !!t.queue.length);
-  // When weft asks before the agent uses it. The agent's own choices are its own.
-  const ways = $derived([
-    { id: "ask", name: "Ask always", about: "Before everything except looking, also files and commands" },
-    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal, and commands and risky files that go through weft" },
-    { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
-  ]);
-  const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
   // The agent's own settings: how it asks goes with when weft asks, the rest is for the model.
   const offered = $derived((t?.options ?? []).filter((o) => o.values?.length > 1));
   const mode = $derived(offered.find((o) => o.category === "mode"));
+  // Weft can only promise for the agent's own tools what a mode of the agent does.
+  const ways = $derived([
+    { id: "ask", name: "Ask always", about: mode && !mode.asks ? `Before everything except looking that goes through weft. ${name} has no way to always ask for the rest` : "Before everything except looking, also files and commands" },
+    { id: "risky", name: "Ask for risky", about: `Before weft pushes, uses a terminal or does something else that is risky.${mode ? ` For its own commands, ${name} goes by its choice below` : ""}` },
+    { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
+  ]);
+  const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
   const order = (o: Option) => ["model", "thought_level"].indexOf(o.category || o.id) + 1 || 3;
   const models = $derived(offered.filter((o) => o !== mode).sort((a, b) => order(a) - order(b)));
   const said = (o: Option) => o.values.find((v) => v.value === o.value)?.name ?? o.value;

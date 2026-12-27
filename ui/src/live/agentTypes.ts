@@ -29,7 +29,7 @@ export interface Entry {
 }
 /** What the agent works towards by itself. checks: it waits until the person lets them run. */
 export interface Goal { text: string; turns: number; spent: number; since?: number; paused?: boolean; checks?: boolean; why?: string }
-export interface Option { id: string; name: string; category?: string; value: string; values: { value: string; name: string; about?: string }[] }
+export interface Option { id: string; name: string; category?: string; asks?: string; value: string; values: { value: string; name: string; about?: string }[] }
 export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Thread {
