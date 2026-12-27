@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+import { asked, ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-git-"));
@@ -21,7 +21,7 @@ const read = (f) => readFileSync(full(f), "utf8").replaceAll("\r", "");
 const git = (...args) => execFileSync("git", args, { cwd: project, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const page = (title, more = "") => `<!doctype html>\n<title>Harbor</title>\n<h1>${title}</h1>\n<p>Friday 14 June</p>\n${more}`;
 const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
-let weft, win;
+let weft, win, waits;
 
 const until = async (fn, what) => {
   let last;
@@ -30,7 +30,7 @@ const until = async (fn, what) => {
     await new Promise((r) => setTimeout(r, 100));
   }
   const says = await win.locator(".problem").allTextContents().catch(() => []);
-  assert.fail(`${what} (last: ${last}; weft says: ${says.join(" / ")})`);
+  assert.fail(`${what} (last: ${last}; weft says: ${says.join(" / ")}; ${waits()})`);
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
 const heading = (text) => until(async () => (await win.frameLocator("iframe").locator("h1").textContent()) === text, `the page says ${text}`);
@@ -50,6 +50,7 @@ before(async () => {
   execFileSync("git", ["init", "-q", "--bare", far], { env });
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...env, WEFT_STATE_DIR: path.join(tmp, "state") } });
   win = await windowOf(weft);
+  waits = asked(win, path.join(tmp, "state"));
   win.setDefaultTimeout(6000);
   await withRightPane(win);
   await weft.evaluate(({ dialog, shell }, dir) => {
