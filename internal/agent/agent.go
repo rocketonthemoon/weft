@@ -131,6 +131,7 @@ type Option struct {
 	Category string        `json:"category,omitempty"`
 	Value    string        `json:"value"`
 	Values   []OptionValue `json:"values"`
+	Asks     string        `json:"asks,omitempty"` // of the mode: the value with which the agent asks before every change and command
 	mode     bool
 	yesNo    bool
 }
@@ -249,6 +250,15 @@ func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Opti
 			x.Values = append(x.Values, OptionValue{Value: string(m.Id), Name: m.Name, About: deref(m.Description)})
 		}
 		out = append([]Option{x}, out...)
+	}
+	for i := range out {
+		if o := &out[i]; o.Category == "mode" {
+			for _, id := range careful {
+				if o.Asks == "" && slices.ContainsFunc(o.Values, func(v OptionValue) bool { return v.Value == id }) {
+					o.Asks = id
+				}
+			}
+		}
 	}
 	return out
 }

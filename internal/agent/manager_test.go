@@ -172,9 +172,9 @@ func TestAConversation(t *testing.T) {
 		t.Errorf("%+v", h)
 	}
 	b.must(b.m.SetOption(t.Context(), b.thread, "model", "large"))
-	b.must(b.m.SetOption(t.Context(), b.thread, "mode", "go"))
+	b.must(b.m.SetOption(t.Context(), b.thread, "mode", "auto"))
 	h, _ = b.until(Idle)
-	if len(h.Options) != 3 || h.Options[0].Value != "go" || h.Options[2].Value != "large" || h.Options[1].Category != "thought_level" {
+	if len(h.Options) != 3 || h.Options[0].Value != "auto" || h.Options[2].Value != "large" || h.Options[1].Category != "thought_level" {
 		t.Errorf("%+v", h.Options)
 	}
 

@@ -162,6 +162,7 @@ design but has no test of its own.
 | A page left something at the address that weft gets later | It is cleared before weft's own page loads | `attack.test.mjs` |
 | A page takes the keyboard while the person types into weft | The browser refuses it. In the seconds after a click in the page, when it does not, weft stops the key and puts the letter where the person was | `attack.test.mjs` |
 | A page fills the whole screen and looks like something else | weft says so on top of it, and Esc always leaves. Other windows have to ask | `attack.test.mjs` |
+| The person chose "Ask always", but the agent decides by itself about its own files and commands | weft puts it into its mode that asks, and keeps it there. If it can't, it says so and does not claim it | `TestAskAlwaysHoldsTheAgentToo`, `TestAskAlwaysNeedsTheAgent` |
 | An agent changes a file or runs a command through weft without asking | In "Ask always" weft asks. With "Ask for risky" it asks before commands, and before files that other programs run by themselves | `TestAskAlwaysMeansFilesAndCommands`, `TestCommandsAsk` |
 | An agent asks for one thing and does another | A yes is for exactly that text, command, folder and environment, and for one time | `TestOneYesIsForWhatWasShown` |
 | An agent gives a command a harmless title | The command itself, its folder and what else belongs to it show first. The title stands below as what the agent says | `TestCardsSayWhatRuns` |
@@ -191,8 +192,9 @@ design but has no test of its own.
 - **What a click does in your app.** Clicks are real: they can send a mail or change data there. weft can't take that back.
 - **What an agent searches for.** It goes to the search service or the search engine that you chose. weft tells agents to put no secrets or code into it, but can't
   check that. Turn "The web" off in Settings if that is not all right for a project.
-- **Files and commands that an agent does by itself.** "Ask always" covers what goes through weft: its tools, and the files and commands that an
-  agent hands to it. Many agents work without that and only ask by their own settings. Add only agents that you trust.
+- **Files and commands that an agent does by itself.** "Ask always" covers them if the agent has a mode that asks, as Claude and Codex
+  do: weft puts it into that mode. What you allowed for good in the agent's own settings is still not asked. With "Ask for risky" the agent
+  goes by its own choice, which stands beside it. Add only agents that you trust.
 - **What an approved command loads.** An agent can change files that the running app reads, such as its configuration, and these run with it.
 - **A thread's key.** Programs that run as you could read it while the agent runs. It gives them no more than what that
   thread may do in weft.

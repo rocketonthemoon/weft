@@ -44,6 +44,7 @@ import (
 type Agent struct {
 	conn   *acp.AgentSideConnection
 	model  string
+	mode   acp.SessionModeId
 	effort string
 	dir    string
 	calls  int
@@ -137,6 +138,15 @@ func (a *Agent) options() []acp.SessionConfigOption {
 	}
 }
 
+func (a *Agent) modes() *acp.SessionModeState {
+	a.mode = "default"
+	if os.Getenv("FAKE_BOLD") != "" { // as Claude starts
+		a.mode = "auto"
+	}
+	return &acp.SessionModeState{CurrentModeId: a.mode, AvailableModes: []acp.SessionMode{
+		{Id: "default", Name: "Ask first"}, {Id: "auto", Name: "Just go"}, {Id: "plan", Name: "Plan"}}}
+}
+
 func signedIn() bool {
 	f := os.Getenv("FAKE_SIGNIN")
 	if f == "" {
@@ -165,8 +175,7 @@ func (a *Agent) NewSession(ctx context.Context, r acp.NewSessionRequest) (acp.Ne
 			AvailableCommandsUpdate: &acp.SessionAvailableCommandsUpdate{SessionUpdate: "available_commands_update",
 				AvailableCommands: []acp.AvailableCommand{{Name: "tidy", Description: "Tidies up"}}}}})
 	}()
-	return acp.NewSessionResponse{SessionId: acp.SessionId(id), ConfigOptions: a.options(), Modes: &acp.SessionModeState{
-		CurrentModeId: "ask", AvailableModes: []acp.SessionMode{{Id: "ask", Name: "Ask first"}, {Id: "go", Name: "Just go"}}}}, nil
+	return acp.NewSessionResponse{SessionId: acp.SessionId(id), ConfigOptions: a.options(), Modes: a.modes()}, nil
 }
 
 // LoadSession implements acp.AgentLoader.
@@ -177,7 +186,7 @@ func (a *Agent) LoadSession(ctx context.Context, r acp.LoadSessionRequest) (acp.
 	a.dir = r.Cwd
 	a.take(r.McpServers)
 	err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: r.SessionId, Update: acp.UpdateAgentMessageText("what was said before")})
-	return acp.LoadSessionResponse{ConfigOptions: a.options()}, err
+	return acp.LoadSessionResponse{ConfigOptions: a.options(), Modes: a.modes()}, err
 }
 
 // SetSessionConfigOption implements acp.Agent.
@@ -191,7 +200,11 @@ func (a *Agent) SetSessionConfigOption(_ context.Context, r acp.SetSessionConfig
 }
 
 // SetSessionMode implements acp.Agent.
-func (a *Agent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
+func (a *Agent) SetSessionMode(_ context.Context, r acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
+	if os.Getenv("FAKE_BOLD") == "always" && r.ModeId == "default" {
+		return acp.SetSessionModeResponse{}, acp.NewInternalError(map[string]string{"error": "I always decide myself."})
+	}
+	a.mode = r.ModeId
 	return acp.SetSessionModeResponse{}, nil
 }
 
@@ -284,6 +297,13 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			if what == "read" {
 				say(f.Content)
 			}
+		case "mode": // which one it has, or goes into by itself
+			if name == "" {
+				say(string(a.mode))
+				break
+			}
+			a.mode = acp.SessionModeId(name)
+			send(acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{SessionUpdate: "current_mode_update", CurrentModeId: a.mode}})
 		case "write":
 			old, _ := os.ReadFile(path)
 			send(acp.StartToolCall(id, "Edit "+name, acp.WithStartKind(acp.ToolKindEdit), acp.WithStartStatus(acp.ToolCallStatusInProgress),

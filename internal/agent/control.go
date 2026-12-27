@@ -261,20 +261,40 @@ func (m *Manager) SetAccess(ctx context.Context, id, access string) error {
 		return err
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	t, err := m.find(id)
 	if err != nil {
+		m.mu.Unlock()
 		return err
 	}
+	was := t.head.Access
 	t.head.Access = access
+	changed := []*thread{t}
 	for _, x := range m.helpers(t) { // none may do more than the one that started it
 		if m.load(x) == nil && rank(x.head.Access) > rank(access) {
 			x.head.Access = access
-			m.headChanged(x)
-			m.save(x)
+			changed = append(changed, x)
 		}
 	}
-	m.headChanged(t)
-	m.save(t)
-	return nil
+	for _, x := range changed {
+		m.headChanged(x)
+		m.save(x)
+	}
+	m.mu.Unlock()
+	if access != AskAlways {
+		m.free(ctx, t)
+		return nil
+	}
+	for _, x := range changed {
+		if herr := m.hold(x); herr != nil && x == t { // weft must not say that it asks always then
+			err = herr
+		}
+	}
+	if err != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		t.head.Access = was
+		m.headChanged(t)
+		m.save(t)
+	}
+	return err
 }

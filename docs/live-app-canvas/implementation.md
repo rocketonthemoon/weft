@@ -639,6 +639,12 @@ What this needed in weft, for every such agent (`internal/agent/bare.go`):
 
 - weft decides this in its core (`Hand.May`), whatever the agent does. `TestEveryToolAsks` goes through every tool with
   every choice, and fails for a tool that is not in its table.
+- **"Ask always" holds for the agent's own tools too** (`internal/agent/careful.go`). Agents have a mode of their own for that, and
+  some start in one where they decide by themselves: Claude starts in "Auto" and then pushes without a question if it was asked to
+  push. So weft puts the agent into the mode that asks (`default`, `manual` or `read-only`), again after each start and when the agent
+  leaves it by itself. If the agent does not agree, weft does not claim it. Once the person asks for less, the agent gets
+  its mode back. If the person gives the agent a freer mode by hand, the choice becomes "Ask for risky". With "Ask for risky" the agent's own
+  mode counts for its own files and commands, as it does in the agent's own program.
 - **No tool exists for:** changing this choice, answering a question, Keep and Undo, deleting history, adding or changing agents,
   secrets, signing in, opening or closing a project.
 - Settings has six switches for each project: pages, running and terminals, showing and comments, git, the web, other agents. What is off is not
