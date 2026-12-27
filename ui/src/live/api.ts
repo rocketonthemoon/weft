@@ -123,7 +123,7 @@ export const run = (project: number, processes: Process[]) => call<State>("POST"
 export const findChecks = (project: number) => call<Checks>("GET", `/live/checks?project=${project}`);
 export const setChecks = (project: number, c: { list: Check[]; gone: Check[]; repair: boolean }) => call<Checks>("POST", `/live/checks?project=${project}`, c);
 /** What an agent proposes, as the person can choose it: without what is there already, and with what each command stands for. */
-export const lookAtChecks = (project: number, list: Omit<Check, "id">[]) => call<Check[]>("POST", `/live/checks/look?project=${project}`, { list });
+export const lookAtChecks = (project: number, list: Omit<Check, "id">[]) => call<{ list: Check[]; left: number }>("POST", `/live/checks/look?project=${project}`, { list });
 /** The person writes to an agent: weft looks how the project does before that changes it. */
 export const readyChecks = (project: number) => call("POST", `/live/checks/ready?project=${project}`, {});
 export const runChecks = (project: number, on: boolean) => call("POST", `/live/checks/${on ? "run" : "stop"}?project=${project}`, {});

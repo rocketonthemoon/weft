@@ -35,7 +35,7 @@ func (s *Server) runTools() {
 			}
 			return tools.Result{}, noProgram
 		})
-	add(s, "app_run", "Start or stop the app", usual, "Starts, stops or restarts the programs of the project, with the commands that the person approved.",
+	add(s, "app_run", "Start or stop the app", usual, "Starts, stops or restarts the programs of the project, with the commands that the person approved. Restart after a change that a program does not notice by itself.",
 		func(_ context.Context, u use, in program) (words, error) {
 			list, err := s.programs(u.ss, in.ID)
 			if err != nil {

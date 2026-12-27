@@ -72,7 +72,8 @@ type Server struct {
 	jobs     jobs
 	now      func() time.Time
 
-	opening sync.Mutex // one project opens, runs or stops at a time
+	opening  sync.Mutex // one project opens, runs or stops at a time
+	choosing sync.Mutex // one choice of the checks at a time
 }
 
 // New makes a Server.

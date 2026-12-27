@@ -153,6 +153,8 @@ test("a marked area says where it is in the code, not what the bundler calls it"
   await win.mouse.move(b.x + (n.x + 90) * zoom, b.y + (n.y + 9) * zoom, { steps: 3 });
   await win.mouse.move(b.x + (n.right - 2) * zoom, b.y + n.bottom * zoom, { steps: 3 });
   await win.mouse.up();
+  await win.keyboard.type("Make it calm"); // at once: no letter goes to the tools or is lost
+  assert.equal(await win.getByRole("combobox", { name: /^Message/ }).inputValue(), "Make it calm");
   await win.locator(".composer .chip", { hasText: "view.jsx:2" }).waitFor();
   assert.equal(await win.locator(".composer .chip").last().getAttribute("title"), "src/view.jsx:2");
 });

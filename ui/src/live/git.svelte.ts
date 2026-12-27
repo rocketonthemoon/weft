@@ -77,7 +77,9 @@ export class Git {
     this.#next = 0;
   }
 
-  look = () => (this.#looking ??= this.#look().finally(() => (this.#looking = null)));
+  look = () => (this.#looking ??= this.#look().then(() => { this.lost = false; }, (e) => { this.lost = true; throw e; }).finally(() => (this.#looking = null)));
+  /** The last look failed. */
+  lost = $state(false);
   async #look() {
     const project = this.#on.project();
     const from = Date.now();

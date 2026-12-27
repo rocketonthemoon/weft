@@ -331,3 +331,41 @@ func TestAnAgentCanNotSetAGoal(t *testing.T) {
 	d := aim(t)
 	d.has(d.ask(reached), "set no goal")
 }
+
+func TestTheAgentHearsWhatAGoalWaitedFor(t *testing.T) {
+	d := aim(t, blocked)
+	d.goal("write app.txt x")
+	h, _ := d.rests()
+	d.paused(h, "I need a key.")
+	// Something else is asked: the agent can say at once that it still waits, and is not sent on.
+	d.send("tell\n" + blocked)
+	h, list := d.rests()
+	d.paused(h, "I need a key.")
+	if n := rounds(list); n != 1 {
+		t.Errorf("weft sent it on: %d rounds", n)
+	}
+	said := ""
+	for _, e := range list {
+		said += e.Text
+	}
+	d.has(said, "waited, and the person read: The agent needs you: I need a key.")
+}
+
+func TestAPauseWhileTheChecksRunIsAPause(t *testing.T) {
+	d := aim(t, "say on")
+	slow := "sleep 1 && exit 1"
+	if runtime.GOOS == "windows" {
+		slow = "ping -n 2 127.0.0.1 >nul & exit /b 1"
+	}
+	d.choose(slow, 200)
+	d.checked(agent.CheckFailed)
+	d.goal("write app.txt y")
+	d.until(d.thread, agent.Checking)
+	d.do("pause")
+	h, list := d.rests()
+	d.paused(h, "You paused it")
+	time.Sleep(200 * time.Millisecond)
+	if _, now := d.read(d.thread); len(now) != len(list) || rounds(now) != 0 {
+		t.Fatalf("it went on: %+v", now[len(now)-1])
+	}
+}

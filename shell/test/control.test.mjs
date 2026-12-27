@@ -71,7 +71,7 @@ after(async () => {
 });
 
 test("the agent sees what runs, and the person chooses when weft asks", async () => {
-  assert.match(await ask("tool weft_state"), /"mayRun":true[\s\S]*"access":"risky"/);
+  assert.match(await ask("tool weft_state"), /"mayRun":true[\s\S]*"personIsAsked":"for risky/);
   await access(win, "Ask always");
   await say('tool app_run {"do":"restart"}');
   const asks = win.getByRole("group", { name: "The agent asks" });

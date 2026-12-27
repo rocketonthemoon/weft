@@ -155,6 +155,76 @@ test("the agent finds checks in any language, and the person decides", async () 
   await run().getByText("node -e 1").waitFor({ state: "detached" });
 });
 
+/** Asks the agent for checks; it answers with these words. */
+const seek = async (answer) => {
+  writeFileSync(finds, answer);
+  await run().getByRole("button", { name: "Find checks with your agent" }).click();
+  await win.getByText("Skipper looks for checks").waitFor();
+};
+const block = (v) => `say Look.\\n\\n\`\`\`weft-checks\\n${typeof v === "string" ? v : JSON.stringify(v)}\\n\`\`\``;
+
+test("what the person chose stays when an agent proposes more, and when they look elsewhere", async () => {
+  await seek(`rest 700; ${block([{ name: "One", command: "node -e 11" }, { name: "Two", command: "node -e 22" }])}`);
+  await run().getByRole("checkbox", { name: /^Two/ }).uncheck();
+  await run().getByRole("button", { name: "Add a check" }).click();
+  await run().getByLabel("Command of the check").fill("node -e \"33\"");
+  await win.keyboard.press("Enter");
+  await run().getByRole("checkbox", { name: /^node/ }).waitFor();
+  await win.getByRole("button", { name: "Files", exact: true }).first().click(); // another view, and back
+  await run().waitFor({ state: "detached" });
+  await win.getByRole("button", { name: "Run", exact: true }).first().click();
+  assert.equal(await run().getByRole("checkbox", { name: /^Two/ }).isChecked(), false);
+  assert.equal(await run().getByRole("checkbox", { name: /^node/ }).isChecked(), true);
+  await win.getByRole("button", { name: "Look at these checks" }).last().click();
+  assert.equal(await run().getByRole("checkbox", { name: /^Two/ }).isChecked(), false, "the choice is lost");
+  await run().getByRole("button", { name: "Remove One" }).click();
+  await run().getByRole("button", { name: "Use these checks" }).click();
+  await run().getByRole("button", { name: "Use these checks" }).waitFor({ state: "detached" });
+  assert.equal(await run().getByText("node -e 11").count(), 0);
+  assert.equal(await run().getByText("node -e 22").count(), 1);
+  for (const name of ["Two", "node"]) await run().getByRole("button", { name: `Remove ${name}` }).click();
+  await run().getByText("node -e 22").waitFor({ state: "detached" });
+  assert.notEqual(await win.evaluate(() => document.activeElement?.tagName), "BODY", "keys have no place to go on");
+});
+
+test("weft says what became of a search, and nothing after Stop", async () => {
+  await seek(block("not a list"));
+  await win.getByText("weft could not read what Skipper proposes. Its thread shows it.").waitFor();
+  await seek("wait");
+  assert.equal(await win.getByText(/could not read what/).count(), 0, "what was said before is over");
+  await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click();
+  await win.getByText("Skipper looks for checks").waitFor({ state: "detached" });
+  await win.waitForTimeout(300);
+  assert.equal(await win.getByText(/proposes no checks/).count(), 0);
+  await seek("say There is nothing.");
+  await win.getByText("Skipper proposes no checks. Its thread says why.").waitFor();
+  await seek(block({ command: "node -e 44" }));
+  await run().getByText("node -e 44").waitFor();
+  assert.equal(await win.getByText(/proposes no checks/).count(), 0);
+  const lint = run().getByRole("checkbox", { name: /^Lint/ });
+  await lint.uncheck();
+  await run().getByRole("button", { name: "Don't use what the agent proposes" }).click();
+  await run().getByText("node -e 44").waitFor({ state: "detached" });
+  await win.waitForTimeout(500);
+  assert.equal(await run().getByText("node -e 44").count(), 0, "it was taken, not dropped");
+  assert.equal(await lint.isChecked(), false, "what the person chose besides is lost");
+  await lint.check();
+});
+
+test("the list of all commands has the checks", async () => {
+  await win.keyboard.press("ControlOrMeta+k");
+  await win.keyboard.type("checks");
+  const stop = win.getByRole("option", { name: /Stop the checks/ });
+  if (await stop.count()) { // the slow one still runs
+    await stop.click();
+    await win.keyboard.press("ControlOrMeta+k");
+    await win.keyboard.type("checks");
+  }
+  await win.getByRole("option", { name: /Run the checks/ }).waitFor();
+  await win.getByRole("option", { name: /Find checks with your agent/ }).waitFor();
+  await win.keyboard.press("Escape");
+});
+
 test("each check can be removed, and what weft found can be brought back", async () => {
   await run().getByRole("button", { name: "Remove Verify" }).click();
   await run().getByText("make verify").waitFor({ state: "detached" });

@@ -191,10 +191,10 @@
     focus();
   }
 
-  /** The agent for what the person wrote. It goes there at once. */
+  /** The agent for what the person wrote. It goes there at once. Of a marked area alone it would not know what to do. */
   async function choose(agent: string) {
     await agents.start(agent).catch(onerror);
-    if (agents.thread?.agent === agent) composer?.send();
+    if (agents.thread?.agent === agent && draft.text.trim()) composer?.send();
     focus();
   }
   let pressed = $state(false); // Send, without an agent
@@ -391,7 +391,7 @@
         <div class="tools">
           <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
           <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} aria-label="Reject all" onclick={() => rejectAll().catch(onerror)}>{low ? "Reject" : "Reject all"}</button>
-          <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} aria-label="Keep all" onclick={() => act("keep", { path: "" })}>{low ? "Keep" : "Keep all"}</button>
+          <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} aria-label="Keep all" onclick={() => { onnote("", true); act("keep", { path: "" }).then(focus); }}>{low ? "Keep" : "Keep all"}</button>
         </div>
       </div>
     {/if}

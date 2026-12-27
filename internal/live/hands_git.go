@@ -67,13 +67,14 @@ func (s *Server) gitTools() {
 			for _, c := range log {
 				fmt.Fprintf(&b, "  %.8s %s (%s)\n", c.ID, oneLine(c.Title), oneLine(c.Who))
 			}
-			b.WriteString("Other branches:")
 			n := 0
 			for _, x := range branches {
 				if x.Here {
 					continue
 				}
-				if n++; n > 20 {
+				if n++; n == 1 {
+					b.WriteString("Other branches:")
+				} else if n > 20 {
 					fmt.Fprintf(&b, " and %d more", len(branches)-21)
 					break
 				}

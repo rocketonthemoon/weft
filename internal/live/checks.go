@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
@@ -69,7 +70,7 @@ func (c *checks) state() *ChecksState {
 	last := map[string]CheckResult{}
 	for id, r := range c.last {
 		r.Output = "" // it is long, and stands in the thread
-		if r.Status == agent.CheckFailed {
+		if r.Status == agent.CheckFailed || r.Status == agent.CheckStopped {
 			r.Output = endOf(c.last[id].Output, 2000)
 		}
 		last[id] = r
@@ -86,6 +87,13 @@ func endOf(s string, most int) string {
 
 // readChecks finds what the project offers and what the person chose of it.
 func (s *Server) readChecks(ctx context.Context, ss *session) error {
+	s.choosing.Lock()
+	defer s.choosing.Unlock()
+	return s.readChosen(ctx, ss)
+}
+
+// readChosen does it. s.choosing is held, so that nothing older comes last.
+func (s *Server) readChosen(ctx context.Context, ss *session) error {
 	saved, _, err := s.cfg.Store.Setting(ctx, checksKey(ss.project.ID))
 	if err != nil {
 		return err
@@ -97,7 +105,7 @@ func (s *Server) readChecks(ctx context.Context, ss *session) error {
 		c = checks{set: true, repair: kept.Repair, list: kept.List, gone: kept.Gone, last: map[string]CheckResult{}}
 		c.asks = explained(ss.project.Folder, c.list)
 		for _, f := range found { // new ones are shown, and stay off until the person switches them on
-			if !holds(c.list, f) && !holds(c.gone, f) {
+			if !holds(c.list, f) && !holds(c.gone, f) && len(c.list) < mostChecks {
 				f.On = false
 				c.list = append(c.list, f)
 			}
@@ -134,24 +142,34 @@ func holds(list []runplan.Check, c runplan.Check) bool {
 
 var unseen = regexp.MustCompile(`\p{C}`) // signs that don't show, or that turn the text around
 
+// lookedAt is what the person can choose of what an agent proposes. Left is how many weft can't take.
+type lookedAt struct {
+	List []runplan.Check `json:"list"`
+	Left int             `json:"left"`
+}
+
 // lookAt makes of what an agent proposes what the person can read and choose. Nothing of it is kept or runs.
-func (s *Server) lookAt(ss *session, in []runplan.Check) []runplan.Check {
+func (s *Server) lookAt(ss *session, in []runplan.Check) lookedAt {
 	s.mu.Lock()
 	known := slices.Clone(ss.checks.list)
 	s.mu.Unlock()
-	list := []runplan.Check{}
+	out := lookedAt{List: []runplan.Check{}}
 	for _, c := range in {
 		c = runplan.Check{Name: strings.TrimSpace(c.Name), Command: strings.TrimSpace(c.Command), Dir: cleanDir(c.Dir), On: c.On, Agent: true}
-		if c.Command == "" || unseen.MatchString(c.Name+c.Command+c.Dir) || holds(known, c) || holds(list, c) || len(known)+len(list) >= mostChecks {
+		if holds(known, c) || holds(out.List, c) {
+			continue
+		}
+		if c.Command == "" || unseen.MatchString(c.Name+c.Command+c.Dir) || len(known)+len(out.List) >= mostChecks {
+			out.Left++
 			continue
 		}
 		if c.Name == "" {
 			c.Name = "Check"
 		}
 		runplan.ExplainCheck(ss.project.Folder, &c)
-		list = append(list, c)
+		out.List = append(out.List, c)
 	}
-	return list
+	return out
 }
 
 func cleanDir(dir string) string {
@@ -219,6 +237,11 @@ func (s *Server) checkRoutes() {
 
 // chooseChecks keeps what the person chose. What they saw is what runs.
 func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) error {
+	s.choosing.Lock()
+	defer s.choosing.Unlock()
+	if in.List == nil {
+		in.List = []runplan.Check{}
+	}
 	if len(in.List) > mostChecks || len(in.Gone) > 10*mostChecks {
 		return httpError{http.StatusBadRequest, "These are too many checks."}
 	}
@@ -238,7 +261,8 @@ func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) e
 		seen := c.Means
 		runplan.ExplainCheck(ss.project.Folder, c)
 		if c.On && c.Means != seen && !(seen == "" && c.ID == "" && !c.Agent) { // one that the person just typed has shown nothing yet
-			_ = s.readChecks(ctx, ss)
+			_ = s.readChosen(ctx, ss)
+			s.changed()
 			return httpError{http.StatusConflict, "The project's scripts changed while you were looking. Look at them again."}
 		}
 	}
@@ -257,7 +281,7 @@ func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) e
 	if err := s.cfg.Store.SetSetting(ctx, checksKey(ss.project.ID), string(text)); err != nil {
 		return err
 	}
-	return s.readChecks(ctx, ss)
+	return s.readChosen(ctx, ss)
 }
 
 func (s *Server) checker(ss *session) *agent.Checker {
@@ -274,6 +298,8 @@ func (s *Server) checker(ss *session) *agent.Checker {
 	}
 }
 
+const errOther = agent.Refused("A script behind the checks is another one now, so weft did not run them. Look at it in the Run view.")
+
 var repairsItself = regexp.MustCompile(`--fix\b|--write\b|(^|\s)-w(\s|$)`)
 
 func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun, tell func(agent.Check)) error {
@@ -281,16 +307,22 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	list := slices.DeleteFunc(slices.Clone(ss.checks.list), func(c runplan.Check) bool { return !c.On })
 	asks := ss.checks.asks
 	s.mu.Unlock()
-	if asks || explained(ss.project.Folder, slices.Clone(list)) {
+	other := func(list ...runplan.Check) bool { // what one stands for is not what the person saw
+		if !explained(ss.project.Folder, slices.Clone(list)) {
+			return false
+		}
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		if !ss.checks.asks {
 			ss.checks.asks = true
 			ss.checks.last = map[string]CheckResult{}        // they were for the script of before
 			_ = explained(ss.project.Folder, ss.checks.list) // so that the person sees what it is now
 			s.changed()
 		}
-		s.mu.Unlock()
-		return agent.Refused("A script behind the checks is another one now, so weft did not run them. Look at it in the Run view.")
+		return true
+	}
+	if asks || other(list...) {
+		return errOther
 	}
 	fixes := func(c runplan.Check) bool { return repairsItself.MatchString(c.Command + " " + c.Means) }
 	if how.Before {
@@ -300,12 +332,17 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	if slices.ContainsFunc(list, fixes) {
 		atOnce = 1 // the others would look at files that are being written
 	}
+	var changed atomic.Bool
 	one := func(c runplan.Check) {
-		if how.Calm != nil && how.Calm.Err() != nil {
+		if how.Calm != nil && how.Calm.Err() != nil || changed.Load() {
+			return
+		}
+		if other(c) { // another agent, or an earlier check, wrote it while the others ran
+			changed.Store(true)
 			return
 		}
 		a := agent.Check{Name: c.Name, Command: c.Command, Dir: c.Dir, Status: agent.CheckRuns}
-		s.noteCheck(ss, c.ID, a)
+		s.noteCheck(ss, a)
 		tell(a)
 		began := time.Now()
 		out, err := runCheck(ctx, filepath.Join(ss.project.Folder, filepath.FromSlash(c.Dir)), c.Command)
@@ -325,7 +362,7 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 			a.Status, a.Output = agent.CheckStopped, "It could not start: "+err.Error()
 		}
 		tell(a)
-		s.noteCheck(ss, c.ID, a)
+		s.noteCheck(ss, a)
 	}
 	var all sync.WaitGroup
 	next := make(chan runplan.Check)
@@ -343,6 +380,9 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	}
 	close(next)
 	all.Wait()
+	if changed.Load() {
+		return errOther
+	}
 	if !how.Before && !how.Since.IsZero() && ctx.Err() == nil {
 		s.checkPages(ctx, ss, how, tell)
 	}
@@ -359,14 +399,20 @@ func (s *Server) oldChecks(m *agent.Manager) {
 	}
 }
 
-func (s *Server) noteCheck(ss *session, id string, a agent.Check) {
+// noteCheck keeps how a check went, if the person still has it.
+func (s *Server) noteCheck(ss *session, a agent.Check) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.session != ss {
 		return
 	}
-	ss.checks.last[id] = CheckResult{Status: a.Status, Output: a.Output, Ms: a.Ms}
-	s.changed()
+	for _, c := range ss.checks.list {
+		if c.Command == a.Command && c.Dir == a.Dir {
+			ss.checks.last[c.ID] = CheckResult{Status: a.Status, Output: a.Output, Ms: a.Ms}
+			s.changed()
+			return
+		}
+	}
 }
 
 // checkPages looks for errors that the pages of the app have only since the agent's last change.
@@ -423,6 +469,9 @@ func runCheck(ctx context.Context, dir, command string) (string, error) {
 	}
 	out := &ends{most: keptOfCheck / 2}
 	cmd := exec.Command(bin, args...)
+	if runtime.GOOS == "windows" {
+		term.Quote(cmd, bin, command)
+	}
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, env, out, out, time.Second
 	group, err := term.StartGroup(cmd)
 	if err != nil {

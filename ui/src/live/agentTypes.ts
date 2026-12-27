@@ -1,7 +1,7 @@
 // What the core tells about agents and their threads.
 export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
 export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
-export interface Picture { data: string; mime: string }
+export interface Picture { data: string; mime: string; mark?: boolean /* of the area that is marked: it goes when another one is */ }
 export interface About { page: string; address?: string; element?: string; source?: string }
 export interface Request { text: string; images: Picture[]; about: About | null; files: string[]; more?: string /* goes below the text and is only for the agent */ }
 export interface Line { op: " " | "+" | "-"; text: string }

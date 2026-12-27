@@ -152,10 +152,12 @@ export class Agents {
   }
 
   /** Sends to the open thread, or starts one with the agent that the person chose for new threads. */
+  /** A picture that is still being taken for the next message. */
+  marking: Promise<void> | null = null;
   async send(r: Request, fresh = false) {
     const coming = fresh ? null : this.#started;
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
-    await this.ask("POST", "/live/threads/ask", { thread: id, ...r });
+    await this.ask("POST", "/live/threads/ask", { thread: id, ...r, images: r.images.map(({ data, mime }) => ({ data, mime })) });
     this.sent(id, r);
   }
   sent: (thread: string, r: Request) => void = () => {};

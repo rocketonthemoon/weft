@@ -223,3 +223,21 @@ func TestAnAgentSchedules(t *testing.T) {
 		t.Error("made without a day")
 	}
 }
+
+func TestAClockThatWasAheadSilencesNothing(t *testing.T) {
+	d, now := clocked(t, nil)
+	right := *now
+	*now = right.AddDate(1, 0, 0)
+	var x Schedule
+	d.call("POST", "/live/schedules", Schedule{Text: "say hello", Agent: d.agent, Every: "day", At: "09:00"}, &x, 200)
+	*now = right
+	if y := d.due(); len(y.Runs) != 0 {
+		t.Fatalf("%+v", y)
+	}
+	*now = right.Add(61 * time.Minute)
+	if y := d.due(); len(y.Runs) != 1 || y.Runs[0].Thread == "" {
+		t.Fatalf("it stays silent: %+v", y)
+	} else {
+		d.until(y.Runs[0].Thread, agent.Idle)
+	}
+}

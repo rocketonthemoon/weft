@@ -23,11 +23,11 @@ the agent that you already have: it sees your app live on one canvas, you point 
   work to another agent. You see each step, and a click of yours takes over.
 - **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
 - **"Done" is checked.** After a change weft runs your project's own checks, and what broke goes back to the agent. weft finds them for JavaScript, Go
-  and Django; in any other language your agent looks for them. None runs before you say so.
+  and Django; for any other project your agent looks for them. None runs before you say so.
 - **Goals and set times.** `/goal` lets it go on until something is reached and the checks pass. `/schedule` starts a task at a set time while weft
-  is open.
+  is open with your project.
 - **You keep the last word.** Keep or reject every change, or undo a whole turn. weft asks before what is risky, or before every step if you want
-  that. The trace shows what the agent did, and how long each step took.
+  that. The details show what the agent did, and how long each step took.
 
 **For you**
 

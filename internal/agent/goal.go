@@ -244,7 +244,7 @@ func (m *Manager) setGoal(t *thread, do string) error {
 			m.headChanged(t)
 			return nil
 		}
-		m.begin(t, Request{Text: goalWords(g, "You let it go on.", "", nil), From: Weft, Auto: "goal"}, nil)
+		m.begin(t, Request{Text: goalWords(g, "You let it go on.", "The person let you go on.", nil), From: Weft, Auto: "goal"}, nil)
 	default:
 		return Refused("weft can't do that with a goal.")
 	}
@@ -263,5 +263,5 @@ func (h *Hand) Goal(is, why string) (string, error) {
 	if is == "blocked" {
 		return "The person sees this. End your answer now, and say in it what you need from them.", nil
 	}
-	return "End your answer now. weft runs the project's checks, if there are any. If one fails, you hear of it.", nil
+	return "End your answer now. weft runs the project's checks, if there are any. If one fails, you hear of it. If none does, the goal is over.", nil
 }

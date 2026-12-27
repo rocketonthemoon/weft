@@ -205,7 +205,7 @@ func TestToolsReachTheAgent(t *testing.T) {
 	for name, env := range map[string]map[string]string{"http": nil, "stdio": {"FAKE_STDIO": "1"}, "memory": {"FAKE_MEMORY": filepath.Join(t.TempDir(), "m")}} {
 		t.Run(name, func(t *testing.T) {
 			d := newDeck(t, env)
-			d.has(d.ask("tool weft_state"), `"mayRun":false`, `"access":"risky"`)
+			d.has(d.ask("tool weft_state"), `"mayRun":false`, `"personIsAsked":"for risky steps, such as commands"`)
 			d.has(d.ask("tool weft_state {\"more\":1}"), "no: The input does not fit this tool", "more")
 			d.has(d.ask("tool nonsense"), "There is no tool nonsense")
 			d.has(d.ask("tool app_output {}"), "The input needs id.")
@@ -334,7 +334,7 @@ func TestToolKeys(t *testing.T) {
 func TestEveryToolIsComplete(t *testing.T) {
 	s, _ := server(t)
 	for _, h := range s.hands {
-		if h.risk == 0 || h.label == "" || h.About == "" || h.Looks != (h.risk == looks) {
+		if h.risk == 0 || h.label == "" || h.About == "" || h.Looks != (h.risk == looks && h.Name != "goal") { // a goal asks nobody, but changes how the thread goes on
 			t.Errorf("%s: %+v", h.Name, h)
 		}
 		for name, p := range h.Input["properties"].(map[string]any) {

@@ -1,10 +1,11 @@
 # Live app canvas: implementation plan
 
-How we build what [plan.md](plan.md) describes. Branch: `experiment/live-app-canvas`. Nothing here is built yet.
+How we build what [plan.md](plan.md) describes. All six steps are built and in `main`; the parts at the end
+say how weft works now.
 
-Rules for the whole experiment:
+Rules while it was an experiment:
 
-- `main` is not touched.
+- `main` was not touched.
 - Each task is one commit or a few, with its tests. `go vet`, `go test -race`, lint, typecheck, build and the
   browser tests stay green after every task.
 - Each step ends with a demo and a decision to go on, change or stop.
@@ -570,6 +571,10 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 
 - **Nothing runs before the person chose.** weft offers them once an agent has changed files. Types and lint are proposed as on, build and tests as off,
   as they can take minutes. The page's own log counts, too. If the script behind a check changes, weft asks again.
+- **What a check stands for is shown whole.** `internal/runplan/behind.go` follows a command through the scripts of npm, pnpm, yarn, bun and composer and the
+  recipes of make and just, with those that they call in turn. Where it can't tell what runs, such as a Makefile with `include` or `ifeq`, it shows the
+  file itself. The text is compared with what the person read right before *each* check, as an agent can write while others run.
+- An agent sees the chosen checks and how they went last in `weft_state`, so it can keep to them from the start.
 - **After a turn that changed files** they run, one line in the thread each time. What failed goes to the agent, which repairs it: three times at most, and
   not twice for the same error. Then it is the person's turn, with a button to send it anyway.
 - **Only what the agent broke is its business.** What failed before is shown and not sent. If weft can't tell, or another agent works too, it says so.

@@ -123,13 +123,18 @@ design but has no test of its own.
 | An agent says "done", and the project is broken | The checks find it and the agent repairs it | `TestAnAgentRepairsWhatItBroke` |
 | It can't repair it, or changes nothing | After three times, or the same error twice, it is your turn | `TestRepairsEnd`, `TestARepairThatFails` |
 | Something was broken before | It is shown, and not sent to the agent | `TestWhatWasBrokenBefore` |
-| An agent changes what a check runs | weft shows the new script and asks again before it runs | `TestAScriptThatChangesAsksAgain` |
+| An agent changes what a check runs, also in a script behind the script | weft shows the new one and asks again before it runs | `TestAScriptThatChangesAsksAgain`, `TestNothingRunsThatIsNotShown` |
+| It does so while other checks run | Each one is compared right before it starts | `TestAScriptThatChangesBetweenTwoChecks` |
+| A Makefile does something that weft does not understand | You see all of it, not a part that looks harmless | `TestNothingRunsThatIsNotShown` |
 | A check never ends | It is stopped after 5 minutes, or when you press Stop | `TestACheckThatHangs`, `TestACheckThatDoesNotEnd` |
 | An agent says that a goal is reached, and it is not | It is not believed while a check fails | `TestReachedIsOnlyBelievedWhenTheChecksPass` |
 | An agent only talks and gets nowhere | The goal stands still after three such turns and says so | `TestAGoalThatStandsStill` |
+| You pause a goal while its checks run | What failed is shown, and nothing goes to the agent | `TestAPauseWhileTheChecksRunIsAPause` |
+| A goal waits for you, and you ask something else | The agent hears what it waited for, and can say at once that it still does | `TestTheAgentHearsWhatAGoalWaitedFor` |
 | Your plan with the provider is used up in the middle of a goal | The goal is paused | `TestAGoalAtTheLimit` |
 | weft is closed during a goal | It is paused, and only you let it go on | `TestNothingStartsAfterARestart`, after weft was closed a goal waits for the person |
 | A scheduled task was due while weft was closed | It runs once when weft is back, and says so. One for a single day that is more than a week ago does not run | `TestWhenItIsDue`, what was missed runs once when weft is back, and says so |
+| The computer's clock was ahead for a while | Tasks go on by the right time | `TestAClockThatWasAheadSilencesNothing` |
 | A task is due while its last run still goes on | That time is skipped, and the list says why | `TestSchedule` |
 | An agent wants to schedule something | You are asked each time | `TestAnAgentSchedules` |
 | The key of an agent is missing or wrong | Its own words, with a button to its settings. The new key counts from the next message on | `TestChangedSettingsCountAtOnce` |
@@ -155,6 +160,8 @@ design but has no test of its own.
 
 ## What weft can't promise
 
+- **What is inside a file that a check starts.** weft shows and compares commands, scripts and recipes. `python3 check.py` stays the same command when
+  an agent changes `check.py`, as the tests themselves change too.
 - **The last moments of typing** before a power cut: up to 2 seconds.
 - **A broken or lost disk.** The history is on the same computer. Push, or make a backup elsewhere.
 - **What a command does outside of the project.** Agents and commands run with your rights.

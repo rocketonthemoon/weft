@@ -121,6 +121,7 @@ type thread struct {
 	repairing []Check           // what the agent repairs in this turn
 	halted    []Check           // what did not finish
 	passed    bool              // at least one did
+	forGoal   bool              // it is work on the goal
 	auto      bool              // weft began it by itself
 	unchecked bool              // it changed files since the last checks
 	base      string            // the snapshot before that
@@ -794,7 +795,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	if t.head.Title == "" {
 		title, is := r.goalIn()
 		if !is {
-			title = r.Text
+			title, _, _ = strings.Cut(r.Text, "\n\n---\n") // the rest is only for the agent
 		}
 		if t.head.Title = short(title); t.head.Title == "" {
 			t.head.Title = "Picture"
@@ -812,6 +813,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 			g.is, g.why = "", ""
 		}
 		if g.Paused && !g.Own && r.Auto == "" && r.From == "" { // the person answered, or said how else to do it
+			t.tell = append(t.tell, "The goal \""+g.Text+"\" waited, and the person read: "+g.Why+" What they say now may settle that. If it does, go on with the goal. If not, do what they say, and say blocked again with weft's tool goal.")
 			g.wake()
 		}
 		if !g.Paused {
@@ -822,6 +824,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		}
 	}
 	t.failed, t.old, t.halted, t.passed, t.repairing = nil, nil, nil, false, nil
+	t.forGoal = t.aims()
 	t.used, t.waited = nil, 0
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()

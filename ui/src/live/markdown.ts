@@ -90,14 +90,23 @@ export function markdown(s: string): Block[] {
   return out;
 }
 
+/** A short name for a command that has none: "python3 -c '…'" is not cut inside its words. */
+export function checkName(command: string): string {
+  const words = command.trim().split(/\s+/);
+  while (words.length > 1 && /^\w+=/.test(words[0])) words.shift(); // CI=1
+  const odd = words.findIndex((w, i) => i > 0 && /["'`$|&;<>(){}]|^-|^\.+[\\/]/.test(w));
+  return words.slice(0, Math.min(3, odd < 0 ? 3 : odd)).map((w) => w.split(/[\\/]/).at(-1)).join(" ").slice(0, 60);
+}
+
 /** The checks that an agent proposes, in a block that weft asked for. What takes long is not switched on. */
 export function checkBlock(text: string): { name: string; command: string; dir: string; on: boolean }[] | null {
   try {
-    const v = JSON.parse(text) as unknown;
-    if (!Array.isArray(v) || !v.length || v.length > 20) return null;
+    const one = JSON.parse(text) as unknown;
+    const v = Array.isArray(one) ? one : [one];
+    if (!v.length || v.length > 20) return null;
     return v.map((c) => {
       if (typeof c?.command !== "string" || !c.command.trim()) throw new Error("no command");
-      return { name: String(c.name ?? "Check").slice(0, 60), command: c.command.trim(), dir: String(c.dir ?? ""), on: c.slow !== true };
+      return { name: String(c.name || checkName(c.command)).slice(0, 60), command: c.command.trim(), dir: String(c.dir ?? ""), on: c.slow !== true };
     });
   } catch {
     return null;
