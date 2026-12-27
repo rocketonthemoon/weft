@@ -221,7 +221,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.Title = x.Command
 	}
 	if v, ok := u.Status.Value(); ok && v != "pending" && v != "in_progress" && slices.Contains([]string{"pending", "in_progress", "rejected"}, x.Status) {
-		t.stepped()
+		t.stepped(x)
 	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && (x.stopped || t.stopping) {

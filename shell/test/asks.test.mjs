@@ -205,29 +205,34 @@ test("each thread keeps its own unsent text, also over a restart", async () => {
   assert.equal(await box().inputValue(), "for Bosun only");
 });
 
-test("a message during the work is read after the current step", async () => {
+test("a message during the work is read between two steps", async () => {
   await fresh("Mate");
   const waits = win.locator(".queued");
-  await say("step 9000\nsay first");
-  await win.locator(".thread .words", { hasText: "step 9000" }).waitFor();
+  await say("step 5000\nstep 2500\nsay first");
+  await win.locator(".thread .words", { hasText: "step 5000" }).waitFor();
   await box().fill("say between");
   await box().press("Enter");
-  await waits.getByText("Read after the current step").waitFor();
-  // For a moment it can be taken back, then the agent has it.
-  await waits.getByRole("button", { name: "Edit", exact: true }).click();
-  await until(async () => (await box().inputValue()) === "say between", "it is in the message box again");
+  await waits.getByText("Waiting").waitFor();
+  await say("say wrong");
+  await say("say last");
+  // Each can be edited. The others go on waiting, and what was edited comes last.
+  await win.getByRole("button", { name: "3 messages wait" }).click();
+  await waits.filter({ hasText: "say wrong" }).getByRole("button", { name: "Edit", exact: true }).click();
+  await until(async () => (await box().inputValue()) === "say wrong", "it is in the message box again");
+  assert.equal(await waits.count(), 3); // two, and the head of the list
+  await box().fill("say right");
   await box().press("Enter");
-  await waits.getByText("Read after the current step").waitFor();
+  await waits.getByText("Read at the next step").first().waitFor();
   await until(async () => !(await waits.getByRole("button", { name: "Edit", exact: true }).count()), "the agent has it");
   await idle();
   assert.equal(await waits.count(), 0);
   const all = await win.locator(".thread").innerText();
-  assert.ok(all.indexOf("say between") > all.indexOf("Step 9000") && all.indexOf("say between") < all.lastIndexOf("first"), all);
+  assert.ok(["Step 2500", "say between", "say last", "say right", "betweenlastrightfirst"].every((s, i, l) => all.indexOf(s) > (i ? all.indexOf(l[i - 1]) : 0)) && !all.includes("say wrong"), all);
   // Stop: it was not read, so it is not lost.
   await say("step 60000");
   await win.getByRole("button", { name: "Step 60000 Running" }).waitFor();
   await say("say kept");
-  await waits.getByText("Read after the current step").waitFor();
+  await waits.getByText("Waiting").waitFor();
   await box().press("Escape");
   await win.getByText("Not sent, as the agent stopped").waitFor();
   await waits.getByRole("button", { name: "Edit", exact: true }).click();

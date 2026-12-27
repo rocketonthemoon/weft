@@ -37,7 +37,6 @@ type Options struct {
 	Checks   *Checker // the project's checks; nil for none
 	// Behind says which scripts a command in a folder of the project stands for, "" if it is what it says.
 	Behind func(dir, command string) string
-	Hold   time.Duration // how long the person can take a message back before an agent gets it that works
 }
 
 // Entries are the entries of a thread that changed.
@@ -164,7 +163,7 @@ type Request struct {
 	ID     int      `json:"-"`              // while it waits
 	next   bool     // the person wrote it after they pressed Stop, or wants it now
 
-	since   time.Time
+	due     bool   // a step ended since it waits, so the agent gets it
 	given   bool   // the agent has it, but may not have read it yet
 	taken   bool   // it said so
 	stepped bool   // a step ended since
@@ -802,7 +801,7 @@ func (m *Manager) SendNow(id string, waiting int) error {
 	}
 	r := t.queue[at]
 	if t.inTurn && r.Kept {
-		t.queue[at].Kept, t.queue[at].next, t.queue[at].since = false, t.stopping, time.Time{}
+		t.queue[at].Kept, t.queue[at].next, t.queue[at].due = false, t.stopping, false
 		m.hand(t)
 		m.headChanged(t)
 		m.save(t)
@@ -837,7 +836,7 @@ func (m *Manager) sendAll(id string) error {
 	fresh := slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
 	for i := range t.queue {
 		r := &t.queue[i]
-		r.Kept, r.since = false, time.Time{}
+		r.Kept, r.due = false, false
 		if t.inTurn && (fresh || t.stopping) {
 			r.next, r.given = true, false
 		}
@@ -868,7 +867,7 @@ func (m *Manager) Take(id string, waiting int) (*Request, error) {
 	}
 	r := t.queue[at]
 	if r.given {
-		return nil, Refused("The agent has this message already. It reads it after its current step.")
+		return nil, Refused("The agent has this message already. It reads it at its next step.")
 	}
 	t.queue = slices.Delete(t.queue, at, at+1)
 	m.headChanged(t)
@@ -950,6 +949,9 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
 	t.heard, t.deaf, t.message, t.hurry = false, false, "", false
+	for i := range t.queue {
+		t.queue[i].due = false
+	}
 	if m.busy != nil {
 		m.busy()
 	}

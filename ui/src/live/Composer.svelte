@@ -305,7 +305,7 @@
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
-      <button class="icon round" aria-label="Send" title={!agents.agent ? "Choose an agent first" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway ? "after its current step" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={empty && !draft.marks.length} onclick={() => send()}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
+      <button class="icon round" aria-label="Send" title={!agents.agent ? "Choose an agent first" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={empty && !draft.marks.length} onclick={() => send()}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
     {/if}
   </div>
   </div>

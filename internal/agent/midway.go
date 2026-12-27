@@ -10,15 +10,16 @@ import (
 )
 
 // An agent can take a message while it works: it reads it after its current step. Agents tell in their first answer whether
-// they can. Nobody tells weft when the message was read, and Stop makes the agent forget one that was not. So the message
-// goes on waiting here until what the agent does shows that it has it.
+// they can. None gives a message back that it has, but the person wants to change what waits. So weft keeps a message until a step
+// ends: only then the agent gets it, and reads it at its next one. Nobody tells weft when that was, and Stop makes the agent
+// forget what it had not read. So the message goes on waiting here until what the agent does shows that it was read.
 const steering = "_session/steering"
 
 // Waiting is a message that waits, as the interface shows it.
 type Waiting struct {
 	ID    int    `json:"id"`
 	Text  string `json:"text"`
-	Given bool   `json:"given,omitempty"` // the agent has it, and reads it after its current step
+	Given bool   `json:"given,omitempty"` // the agent has it, and reads it at its next step
 	Kept  bool   `json:"kept,omitempty"`  // only the person sends it
 	From  string `json:"from,omitempty"`  // the agent that sent it
 }
@@ -31,7 +32,7 @@ func (p *process) steers() bool {
 // wait puts a request in the queue. m.mu is held.
 func (t *thread) wait(r Request, first bool) {
 	t.ticket++
-	r.ID, r.since = t.ticket, time.Now()
+	r.ID, r.due = t.ticket, false
 	at := len(t.queue)
 	if first {
 		at = 0
@@ -39,24 +40,16 @@ func (t *thread) wait(r Request, first bool) {
 	t.queue = slices.Insert(t.queue, at, r)
 }
 
-// hand gives the agent the first message that waits, if it can take one in the middle of its work. m.mu is held.
+// hand gives the agent the first message that waits, if a step ended since it came. m.mu is held.
 func (m *Manager) hand(t *thread) {
 	if !t.heard || t.deaf || !t.inTurn || t.stopping || t.handing != nil || len(t.asked) > 0 || t.proc == nil || !t.proc.steers() {
 		return
 	}
 	i := slices.IndexFunc(t.queue, func(r Request) bool { return !r.given && !r.Kept })
-	if i < 0 {
+	if i < 0 || !t.queue[i].due {
 		return
 	}
 	r := &t.queue[i]
-	if left := time.Until(r.since.Add(m.Hold)); left > 0 {
-		time.AfterFunc(left, func() {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			m.hand(t)
-		})
-		return
-	}
 	if _, goal := r.goalIn(); goal || r.From != "" || r.command(t.head.Commands) {
 		return // these start a turn of their own, and what waits behind them keeps its place
 	}
@@ -95,7 +88,7 @@ func (m *Manager) hand(t *thread) {
 func (t *thread) takeBack(id int) {
 	for i := range t.queue {
 		if id == 0 || t.queue[i].ID == id {
-			t.queue[i].given = false
+			t.queue[i].given, t.queue[i].due = false, false
 		}
 	}
 }
@@ -116,9 +109,7 @@ func (m *Manager) hears(t *thread, message string, tool bool) {
 	if !slices.ContainsFunc(t.queue, func(r Request) bool { return r.given }) {
 		return
 	}
-	runs := slices.ContainsFunc(t.entries, func(e *Entry) bool {
-		return e.ID > t.turn && e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress")
-	})
+	runs := t.runs(nil)
 	for i := 0; i < len(t.queue); i++ {
 		r := &t.queue[i]
 		if !r.given {
@@ -135,10 +126,21 @@ func (m *Manager) hears(t *thread, message string, tool bool) {
 	}
 }
 
-// stepped notes that a tool call ended: what the agent sends after that, it knows the message. m.mu is held.
-func (t *thread) stepped() {
+// runs says whether a tool call of this turn runs, other than one. m.mu is held.
+func (t *thread) runs(other *Tool) bool {
+	return slices.ContainsFunc(t.entries, func(e *Entry) bool {
+		return e.ID > t.turn && e.Tool != nil && e.Tool != other && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress")
+	})
+}
+
+// stepped notes that a tool call ends. The agent knows by then what it was given before. What waits it gets when nothing else
+// runs, as it could not read it sooner. m.mu is held.
+func (t *thread) stepped(x *Tool) {
+	over := !t.runs(x)
 	for i := range t.queue {
-		t.queue[i].stepped = t.queue[i].stepped || t.queue[i].given
+		r := &t.queue[i]
+		r.stepped = r.stepped || r.given
+		r.due = r.due || over && !r.Kept
 	}
 }
 

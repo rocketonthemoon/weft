@@ -169,6 +169,7 @@ export class Agents {
   async edit(waiting: number) {
     const thread = this.open;
     const r = await this.ask<Request>("POST", "/live/threads/queue", { thread, waiting });
+    this.threads = this.threads.map((t) => (t.id === thread ? { ...t, queue: t.queue.filter((q) => q.id !== waiting) } : t)); // never in both places
     const [text, more] = parts(r.text);
     this.back(thread, { text, images: r.images ?? [], about: r.about ?? null, marks: r.marks ?? [], files: r.files ?? [], more: more || undefined });
   }

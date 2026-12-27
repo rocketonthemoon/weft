@@ -55,7 +55,7 @@ func TestMessageInTheMiddle(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, map[string]string{"FAKE_STEER": "1"})
 	b.start()
-	b.must(b.m.Ask(b.thread, Request{Text: "step 700\nsay one\nstep 1\nsay two"}))
+	b.must(b.m.Ask(b.thread, Request{Text: "step 700\nsay one\nstep 700\nsay two"}))
 	b.waitFor("it works", func(_ Head, l []Entry) bool { return len(l) > 1 })
 	b.must(b.m.Ask(b.thread, Request{Text: "say now"}))
 	h, list := b.waitFor("the agent has it", given)
@@ -66,7 +66,7 @@ func TestMessageInTheMiddle(t *testing.T) {
 		t.Error("what the agent has can't be taken back")
 	}
 	h, list = b.until(Idle)
-	if got, want := inOrder(list), "> step 700 | Step 700 | > say now | nowone | Step 1 | two"; got != want {
+	if got, want := inOrder(list), "> step 700 | Step 700 | one | Step 700 | > say now | nowtwo"; got != want {
 		t.Errorf("%s", got)
 	}
 	if h.Turns != 1 || len(h.Queue) != 0 {
@@ -74,28 +74,29 @@ func TestMessageInTheMiddle(t *testing.T) {
 	}
 }
 
-// For a moment the person can take it back.
-func TestUndoSend(t *testing.T) {
+// As long as the step runs, the person can take any of them back. The others go as planned, and what was changed comes last.
+func TestEditOneOfSeveral(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, map[string]string{"FAKE_STEER": "1"})
-	b.m.Hold = 400 * time.Millisecond
 	b.start()
-	b.must(b.m.Ask(b.thread, Request{Text: "step 1200\nsay zero"}))
+	b.must(b.m.Ask(b.thread, Request{Text: "step 1200\nstep 500\nsay zero"}))
 	b.waitFor("it works", func(_ Head, l []Entry) bool { return len(l) > 1 })
-	b.must(b.m.Ask(b.thread, Request{Text: "say wrong"}))
+	for _, s := range []string{"one", "wrong", "three"} {
+		b.must(b.m.Ask(b.thread, Request{Text: "say " + s}))
+	}
+	time.Sleep(300 * time.Millisecond)
 	h, _ := b.look()
-	if _, err := b.m.Take(b.thread, h.Queue[0].ID); err != nil {
+	if _, err := b.m.Take(b.thread, h.Queue[1].ID); err != nil {
 		t.Fatal(err)
 	}
 	b.must(b.m.Ask(b.thread, Request{Text: "say right"}))
-	b.waitFor("the agent has it", given)
 	h, list := b.until(Idle)
-	if got := inOrder(list); got != "> step 1200 | Step 1200 | > say right | rightzero" || h.Turns != 1 {
+	if got := inOrder(list); got != "> step 1200 | Step 1200 | Step 500 | > say one | > say three | > say right | onethreerightzero" || h.Turns != 1 {
 		t.Errorf("%d turns: %s", h.Turns, got)
 	}
 }
 
-// Without a step it is read at the end, and answered in the same turn.
+// Without a step it can be changed until the agent is done, and is the next message.
 func TestMessageWhileItAnswers(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, map[string]string{"FAKE_STEER": "1"})
@@ -103,9 +104,8 @@ func TestMessageWhileItAnswers(t *testing.T) {
 	b.must(b.m.Ask(b.thread, Request{Text: "say one\nrest 500\nsay two"}))
 	b.waitFor("it answers", func(_ Head, l []Entry) bool { return len(l) > 1 })
 	b.must(b.m.Ask(b.thread, Request{Text: "say three"}))
-	b.waitFor("the agent has it", given)
-	h, list := b.until(Idle)
-	if got := inOrder(list); got != "> say one | onetwo | > say three | three" || h.Turns != 1 {
+	h, list := b.waitFor("all is said", func(h Head, _ []Entry) bool { return h.Status == Idle && len(h.Queue) == 0 })
+	if got := inOrder(list); got != "> say one | onetwo | > say three | three" || h.Turns != 2 {
 		t.Errorf("%d turns: %s", h.Turns, got)
 	}
 }
@@ -115,7 +115,7 @@ func TestStopKeepsWhatWasNotRead(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, map[string]string{"FAKE_STEER": "1"})
 	b.start()
-	b.must(b.m.Ask(b.thread, Request{Text: "step 60000"}))
+	b.must(b.m.Ask(b.thread, Request{Text: "step 700\nstep 60000"}))
 	b.waitFor("it works", func(_ Head, l []Entry) bool { return len(l) > 1 })
 	b.must(b.m.Ask(b.thread, Request{Text: "say later"}))
 	b.waitFor("the agent has it", given)
@@ -198,7 +198,7 @@ func TestSeveralMessages(t *testing.T) {
 			t.Parallel()
 			b := newBench(t, env)
 			b.start()
-			b.must(b.m.Ask(b.thread, Request{Text: "step 700\nsay zero"}))
+			b.must(b.m.Ask(b.thread, Request{Text: "step 700\nstep 700\nsay zero"}))
 			for _, s := range []string{"one", "two", "three", "four"} { // the first ones even before it began
 				b.must(b.m.Ask(b.thread, Request{Text: "say " + s}))
 			}
