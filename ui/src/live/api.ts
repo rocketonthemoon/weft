@@ -70,7 +70,7 @@ export interface WeftShell {
   draw(html: string, name: string): Promise<string | null>;
   still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that
   capture(rect: Rect): Promise<string | null>;
-  describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string } | null>;
+  describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string; place: number[] } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
   hands(what: "act" | "run" | "log" | "errors" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
   trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;

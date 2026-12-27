@@ -1,31 +1,44 @@
 # <img src="assets/logo.svg" width="28" alt=""> weft
 
-Design on your running app. Open your project, and every page of it stands live on one canvas. Use it, change it, or
-mark a part of it and ask your agent. What changes is your code.
+The agent design harness. Your agents design right on your running app: weft shows them its pages, checks their work and
+leaves the last word to you. What changes is your code.
 
-![weft with a music app open: its pages live on the canvas, a part of a page marked for the agent, the agent makes the title smaller, and the change is reviewed and kept](assets/images/weft.webp)
+It is not a design tool. A design tool draws a picture of an app that somebody has to build again. weft is what stands around
+the agent that you already have: it sees your app live on one canvas, you point at what you mean, and "done" is checked.
+
+![weft with a music app open: its pages live on the canvas, a part of a page marked for the agent, the agent adds a shuffle button there, a check fails, the agent repairs it, and the change is reviewed and kept](assets/images/weft.webp)
 
 [Website](https://weftdesign.vercel.app/index.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
 
 > weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux, and
-> [isn't released yet](#get-it). The film shows the look that comes in the version after 0.5.0. It is already in this code.
+> [isn't released yet](#get-it). In the film, the agent follows a script.
 
 ## What it does
 
+**For your agents**
+
+- **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Claude or Codex, and
+  sign in with the plan you have. Several can work side by side, each in a thread of its own.
+- **It sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
+  work to another agent. You see each step, and a click of yours takes over.
+- **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
+- **"Done" is checked.** After a change weft runs your project's own checks, and what broke goes back to the agent. weft finds them for JavaScript, Go
+  and Django; in any other language your agent looks for them. None runs before you say so.
+- **Goals and set times.** `/goal` lets it go on until something is reached and the checks pass. `/schedule` starts a task at a set time while weft
+  is open.
+- **You keep the last word.** Keep or reject every change, or undo a whole turn. weft asks before what is risky, or before every step if you want
+  that. The trace shows what the agent did, and how long each step took.
+
+**For you**
+
 - **Your app is the design file.** The pages are the real ones, with their scripts, sign-in and data. Click a link and you move to the page
   it leads to.
+- **Change a style, get a change in code.** Choose an element, move a slider, and weft writes it where the style is written. When one line of
+  code makes several elements, you decide: all, or only this one. Where weft isn't sure of the place, it leaves the change to the agent.
 - **Draw what does not exist yet.** A design is a canvas of artboards to draw on freely: frames, shapes, text and pictures. It is saved as one file
   in your project, `name.weft`, plain HTML and CSS that git and your agent can read. The agent can change it, or build it in the app.
 - **Any project.** weft reads the project and proposes how to run it; you approve or change the commands. If your app is already running, type
   its address. A folder with only files needs no command.
-- **Change a style, get a change in code.** Choose an element, move a slider, and weft writes it where the style is written. When one line of
-  code makes several elements, you decide: all, or only this one. Where weft isn't sure of the place, it leaves the change to the agent.
-- **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com). Drag over a part of a
-  page and it gets the picture, the page and the element. You see every change, keep it or reject it, and can undo a whole turn.
-- **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
-  work to another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
-- **"Done" that is checked.** After a change weft runs your project's own checks, the ones you chose, and the agent repairs what it broke. `/goal` lets it
-  work on until something is reached, and `/schedule` starts a task at a set time while weft is open.
 - **An editor underneath.** Files that open in tabs beside the canvas, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: `` Ctrl+Shift+` ``), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.

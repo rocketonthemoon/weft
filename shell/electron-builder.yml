@@ -35,7 +35,7 @@ linux:
   executableName: weft
   target: [deb]
   category: Development
-  synopsis: Design on your running app
+  synopsis: The agent design harness
   maintainer: weft <noreply@weft.invalid>
   syncDesktopName: true
 deb:

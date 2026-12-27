@@ -553,7 +553,7 @@ ipcMain.handle("describe", async (e, name, rect) => {
   const late = new Promise((ok) => setTimeout(ok, 2000, null));
   const got = await Promise.race([frame.executeJavaScript(`(${look})(${JSON.stringify(r)})`).catch(() => null), late]);
   const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
-  return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500) } : null;
+  return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500), place: Array.isArray(got.place) && got.place.length < 500 && got.place.every(Number.isInteger) ? got.place : [] } : null;
 });
 
 // Files made of the app's pages. One at a time; the person says where each goes.
