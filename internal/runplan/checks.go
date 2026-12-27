@@ -17,7 +17,8 @@ type Check struct {
 	FoundIn string `json:"foundIn,omitempty"`
 	Means   string `json:"means,omitempty"` // what the command stands for, such as the script in package.json
 	On      bool   `json:"on"`
-	Own     bool   `json:"own,omitempty"` // the person added it
+	Own     bool   `json:"own,omitempty"`   // the person added it
+	Agent   bool   `json:"agent,omitempty"` // an agent proposed it
 }
 
 // Same says whether two checks run the same, wherever that was found.
@@ -30,6 +31,104 @@ func ExplainCheck(folder string, c *Check) {
 	p := Process{Command: c.Command, Dir: c.Dir}
 	Explain(folder, &p)
 	c.Means = p.Means
+	if c.Means == "" {
+		fsys, done := inside(folder)
+		defer done()
+		d := detector{fsys: fsys}
+		c.Means = d.recipe(c.Dir, c.Command)
+	}
+}
+
+var (
+	runsRecipe  = regexp.MustCompile(`^(make|gmake|just)(?:\s+([\w./:-]+))?\s*$`)
+	runsPHP     = regexp.MustCompile(`^composer\s+(?:run(?:-script)?\s+)?([\w:.-]+)`)
+	recipeStart = regexp.MustCompile(`^@?([\w./:-]+)((?:\s+[^:]*)?):(?:[^=]|$)`)
+)
+
+// recipe finds what stands behind a target of make or just, or a script of composer, so that weft asks again when it changes.
+func (d *detector) recipe(dir, command string) string {
+	if m := runsPHP.FindStringSubmatch(command); m != nil {
+		var p struct{ Scripts map[string]any }
+		if json.Unmarshal([]byte(d.read(dir, "composer.json")), &p) != nil {
+			return ""
+		}
+		switch s := p.Scripts[m[1]].(type) {
+		case string:
+			return s
+		case []any:
+			var parts []string
+			for _, x := range s {
+				if t, ok := x.(string); ok {
+					parts = append(parts, t)
+				}
+			}
+			return strings.Join(parts, " && ")
+		}
+		return ""
+	}
+	m := runsRecipe.FindStringSubmatch(command)
+	if m == nil {
+		return ""
+	}
+	var text string
+	files := []string{"GNUmakefile", "makefile", "Makefile"}
+	if m[1] == "just" {
+		files = []string{"justfile", "Justfile", ".justfile"}
+	}
+	for _, f := range files {
+		if text = d.read(dir, f); text != "" {
+			break
+		}
+	}
+	type rule struct{ needs, does []string }
+	rules, first, now := map[string]*rule{}, "", (*rule)(nil)
+	for line := range strings.Lines(strings.ReplaceAll(text, "\\\n", " ")) {
+		line = strings.TrimRight(line, "\r\n")
+		if line != "" && (line[0] == '\t' || line[0] == ' ') {
+			if s := strings.TrimSpace(line); now != nil && s != "" {
+				now.does = append(now.does, strings.Join(strings.Fields(strings.TrimLeft(s, "@-")), " "))
+			}
+			continue
+		}
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		s := recipeStart.FindStringSubmatch(line)
+		if now = nil; s == nil || m[1] != "just" && strings.Contains(s[2], "=") {
+			continue
+		}
+		if now = rules[s[1]]; now == nil {
+			now = &rule{}
+			rules[s[1]] = now
+		}
+		if first == "" && s[1][0] != '.' {
+			first = s[1]
+		}
+		needs, does, _ := strings.Cut(line[strings.Index(line, ":")+1:], ";")
+		now.needs = append(now.needs, strings.Fields(needs)...)
+		if does = strings.TrimSpace(does); does != "" {
+			now.does = append(now.does, does)
+		}
+	}
+	var parts []string
+	seen := map[string]bool{}
+	var walk func(name string)
+	walk = func(name string) { // what it needs runs first
+		r := rules[name]
+		if r == nil || seen[name] {
+			return
+		}
+		seen[name] = true
+		for _, n := range r.needs {
+			walk(n)
+		}
+		parts = append(parts, r.does...)
+	}
+	if m[2] == "" {
+		m[2] = first
+	}
+	walk(m[2])
+	return strings.Join(parts, " && ")
 }
 
 // The scripts that say whether a project is right, by what they do. The first that is there counts. What can take

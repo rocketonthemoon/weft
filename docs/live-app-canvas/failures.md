@@ -118,6 +118,8 @@ design but has no test of its own.
 
 | What happens | What weft does | Test |
 | --- | --- | --- |
+| An agent proposes a check that does something else than it says | The person reads the whole command and what is behind it first. Hidden signs and more than one line are left out, and what changed meanwhile is asked about again | `TestChecksThatAnAgentProposes` |
+| You press Stop while an earlier check still runs | It ends at once | `TestAnEarlierCheckHoldsUpNothing` |
 | An agent says "done", and the project is broken | The checks find it and the agent repairs it | `TestAnAgentRepairsWhatItBroke` |
 | It can't repair it, or changes nothing | After three times, or the same error twice, it is your turn | `TestRepairsEnd`, `TestARepairThatFails` |
 | Something was broken before | It is shown, and not sent to the agent | `TestWhatWasBrokenBefore` |

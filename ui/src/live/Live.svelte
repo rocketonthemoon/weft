@@ -3,7 +3,8 @@
   import * as core from "./api.ts";
   import { pull } from "./pull.ts";
   import * as model from "./canvas.ts";
-  import { Agents, type Request } from "./agents.svelte.ts";
+  import { Agents, type Entry, type Request } from "./agents.svelte.ts";
+  import { checkBlock, markdown } from "./markdown.ts";
   import AgentPanel from "./AgentPanel.svelte";
   import { Code } from "./code.svelte.ts";
   import CodePanel from "./CodePanel.svelte";
@@ -993,6 +994,8 @@
       kept = s.canvas ?? null;
       keptText = "";
       fixing = null;
+      seeking = null;
+      proposedChecks = [];
       wish = null;
       untouched = true;
       chosen = "";
@@ -1721,6 +1724,7 @@
   }
   const startAgain = (id?: string) => { fixing = null; return act(core.restart(id)); };
   agents.sent = (thread, r) => { given = { ...given, [thread]: r.about?.page ?? "" }; if (notice.endsWith("waits for it.")) notice = ""; if (wants && r.text.includes(wants)) { fixing = { thread }; wants = ""; }
+    if (r.text.startsWith(seekWords) && project) seeking = { thread, project: project.id };
     for (const [id, says] of [...askedOf]) {
       if (!r.text.includes(says)) continue;
       askedOf.delete(id);
@@ -1768,6 +1772,50 @@
     await tick();
     await agentPanel?.show(t.id);
   }
+
+  /** The agent looks for the project's checks. What it proposes waits in the Run view until the person takes it. */
+  let proposedChecks = $state.raw<core.Check[]>([]);
+  let seeking = $state.raw<{ thread: string; project: number } | null>(null);
+  const seekWords = "Find out how this project is checked";
+  const seekThread = $derived(agents.threads.find((t) => t.id === seeking?.thread));
+  const seeker = $derived(seekThread && ["starting", "working", "asking", "signin"].includes(seekThread.status) ? agents.nameOf(seekThread) : "");
+  function askForChecks() {
+    if (seeker) { openSide("agent"); agents.read(seeking!.thread).catch(fail); return; }
+    const has = (checks?.list ?? []).map((c) => `- \`${c.command}\`${c.dir ? ` in ${c.dir}` : ""}`).join("\n");
+    ask(`${seekWords}\n\n---\nI want the commands that say whether the code is still right: types, lint, build and tests, in whatever language it is. Read what the project says about it, such as AGENTS.md, CLAUDE.md, the readme, the Makefile and the setup of its CI. Only take commands that end by themselves, change no files, and use tools that the project has. Change nothing, install nothing, and don't run them.${has ? `\n\nThese are known already, leave them out:\n${has}` : ""}\n\nAnswer with a code block in the language "weft-checks" that holds a JSON list with one entry for each: {"name": "Tests", "command": "cargo test", "dir": "folder inside the project, or empty", "slow": true if it takes more than about 20 seconds}. If there is nothing, say so. I look at the commands before weft runs them.`, "The question about the checks");
+  }
+  async function propose(list: NonNullable<ReturnType<typeof checkBlock>>, show = true) {
+    if (!project) return;
+    const id = project.id;
+    try {
+      const fresh = await core.lookAtChecks(id, list);
+      if (project?.id !== id) return;
+      if (!fresh.length) return say("These checks are in the Run view already.", true);
+      proposedChecks = fresh;
+      if (show) openLeft("run");
+      else if (!leftShown || left !== "run") say(`Your agent proposes ${fresh.length === 1 ? "a check" : `${fresh.length} checks`}. Look at ${fresh.length === 1 ? "it" : "them"} in the Run view.`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  $effect(() => { // it is done
+    if (!seeking || !seekThread || seeker) return;
+    const { thread } = seeking, by = agents.nameOf(seekThread), here = seeking.project;
+    untrack(async () => {
+      try {
+        const { entries } = await agents.ask<{ entries: Entry[] }>("GET", `/live/thread?id=${thread}`);
+        const asked = entries.findLastIndex((e) => e.type === "user" && !!e.text?.startsWith(seekWords));
+        if (project?.id !== here || seeking?.thread !== thread || !entries[asked]?.ended) return; // it has not begun yet
+        seeking = null;
+        const list = entries.slice(asked + 1).filter((e) => e.type === "text")
+          .flatMap((e) => markdown(e.text ?? "")).flatMap((b) => (b.kind === "code" && b.lang === "weft-checks" && checkBlock(b.text)) || []);
+        if (list.length) await propose(list, false);
+        else say(`${by} proposes no checks. Its thread says why.`);
+      } catch (e) {
+        fail(e);
+      }
+    });
+  });
 
   /** Lets the agent find out how the project starts, or why it does not. What follows the line is for the agent; the thread shows it on demand. */
   async function askToRun(p?: core.Running) {
@@ -2130,7 +2178,7 @@
       <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "run" && project}
       <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)}
-        {checks} onchecks={(list, repair) => core.setChecks(project!.id, { list, repair })} oncheck={(on) => core.runChecks(project!.id, on).catch(fail)} onerror={fail} />
+        {checks} bind:proposed={proposedChecks} {seeker} onseek={askForChecks} onchecks={(list, gone, repair) => core.setChecks(project!.id, { list, gone, repair })} oncheck={(on) => core.runChecks(project!.id, on).catch(fail)} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { diffTab = d; bring("changes"); }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => openSettings("agents")} onerror={fail} onnote={say} />{/key}
@@ -2338,8 +2386,8 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
-            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} design={!!draw.path} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
+            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} design={!!draw.path} onpage={pageToo} onclearmark={() => (mark = null)}
+            onplan={(list) => { toCanvas(); proposed = list; }} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { growing, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
+import { checkBlock, growing, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
@@ -23,6 +23,13 @@ test("a proposed way to run is taken only when it is whole", () => {
     { name: "App", command: "npm run dev", dir: "", pages: true }, { name: "API", command: "go run .", dir: "api", pages: false },
   ]);
   for (const bad of ["", "{}", "[]", "[{}]", '[{"command":1}]', "null", "[null]"]) assert.equal(runBlock(bad), null);
+});
+
+test("proposed checks are taken only when they are whole, and slow ones are off", () => {
+  assert.deepEqual(checkBlock('[{"name":"Types","command":" cargo check "},{"command":"cargo test","dir":"api","slow":true}]'), [
+    { name: "Types", command: "cargo check", dir: "", on: true }, { name: "Check", command: "cargo test", dir: "api", on: false },
+  ]);
+  for (const bad of ["", "{}", "[]", "[{}]", '[{"command":" "}]', "null", "[null]"]) assert.equal(checkBlock(bad), null);
 });
 
 test("an answer that comes in pieces is read as if it came at once", () => {

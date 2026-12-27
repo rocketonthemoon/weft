@@ -90,6 +90,20 @@ export function markdown(s: string): Block[] {
   return out;
 }
 
+/** The checks that an agent proposes, in a block that weft asked for. What takes long is not switched on. */
+export function checkBlock(text: string): { name: string; command: string; dir: string; on: boolean }[] | null {
+  try {
+    const v = JSON.parse(text) as unknown;
+    if (!Array.isArray(v) || !v.length || v.length > 20) return null;
+    return v.map((c) => {
+      if (typeof c?.command !== "string" || !c.command.trim()) throw new Error("no command");
+      return { name: String(c.name ?? "Check").slice(0, 60), command: c.command.trim(), dir: String(c.dir ?? ""), on: c.slow !== true };
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** The commands that an agent proposes for running the project, in a block that weft asked for. */
 export function runBlock(text: string): { name: string; command: string; dir: string; pages: boolean }[] | null {
   try {

@@ -7,9 +7,9 @@ export interface Process {
   id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
 }
 export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
-export interface Check { id: string; name: string; command: string; dir: string; foundIn?: string; means?: string; on: boolean; own?: boolean }
+export interface Check { id: string; name: string; command: string; dir: string; foundIn?: string; means?: string; on: boolean; own?: boolean; agent?: boolean }
 /** The project's own checks. Nothing runs until the person chose. asks: a script is another one now. */
-export interface Checks { set: boolean; asks?: boolean; repair: boolean; list: Check[]; last: Record<string, { status: "running" | "passed" | "failed" | "stopped"; output?: string; ms?: number }> }
+export interface Checks { set: boolean; asks?: boolean; repair: boolean; list: Check[]; gone?: Check[]; last: Record<string, { status: "running" | "passed" | "failed" | "stopped"; output?: string; ms?: number }> }
 export interface State {
   launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; checks: Checks | null; schedules: Schedule[] | null; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
 }
@@ -121,7 +121,9 @@ export const lookAt = (address: string) => call<{ app: string }>("POST", "/live/
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });
 export const run = (project: number, processes: Process[]) => call<State>("POST", "/live/run", { project, processes });
 export const findChecks = (project: number) => call<Checks>("GET", `/live/checks?project=${project}`);
-export const setChecks = (project: number, c: { list: Check[]; repair: boolean }) => call<Checks>("POST", `/live/checks?project=${project}`, c);
+export const setChecks = (project: number, c: { list: Check[]; gone: Check[]; repair: boolean }) => call<Checks>("POST", `/live/checks?project=${project}`, c);
+/** What an agent proposes, as the person can choose it: without what is there already, and with what each command stands for. */
+export const lookAtChecks = (project: number, list: Omit<Check, "id">[]) => call<Check[]>("POST", `/live/checks/look?project=${project}`, { list });
 /** The person writes to an agent: weft looks how the project does before that changes it. */
 export const readyChecks = (project: number) => call("POST", `/live/checks/ready?project=${project}`, {});
 export const runChecks = (project: number, on: boolean) => call("POST", `/live/checks/${on ? "run" : "stop"}?project=${project}`, {});
