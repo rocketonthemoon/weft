@@ -5,6 +5,5 @@
   "compilerOptions": {
     "noImplicitAny": false
   },
-  "include": ["./**/*.ts"],
-  "exclude": ["graft/**"]
+  "include": ["./**/*.ts"]
 }

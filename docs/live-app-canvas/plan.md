@@ -1,6 +1,6 @@
 # Live app canvas: plan
 
-Status: built. What is still open is at the end of the implementation plan. How to build it: [implementation.md](implementation.md). How it looks: [design](design). It was built on the
+Status: built. What is still open is at the end of the implementation plan. How to build it: [implementation.md](implementation.md). How it looks: [language.weft](design/language.weft). It was built on the
 branch `experiment/live-app-canvas` and is in `main` since then.
 
 ## The idea

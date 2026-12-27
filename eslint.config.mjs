@@ -12,7 +12,7 @@ const rules = {
 
 export default [
   {
-    ignores: ["**/node_modules/**", "public/**", "shell/dist/**", "shell/bin/**", "docs/**", "test/fixtures/**", "**/graft/**"],
+    ignores: ["**/node_modules/**", "public/**", "shell/dist/**", "shell/bin/**", "test/fixtures/**"],
   },
   {
     files: ["test/**/*.ts", "ui/src/**/*.ts", "ui/vite.config.ts"],
