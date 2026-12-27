@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
+import { growing, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
@@ -23,4 +23,18 @@ test("a proposed way to run is taken only when it is whole", () => {
     { name: "App", command: "npm run dev", dir: "", pages: true }, { name: "API", command: "go run .", dir: "api", pages: false },
   ]);
   for (const bad of ["", "{}", "[]", "[{}]", '[{"command":1}]', "null", "[null]"]) assert.equal(runBlock(bad), null);
+});
+
+test("an answer that comes in pieces is read as if it came at once", () => {
+  let seed = 7;
+  const any = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const parts = ["# One", "text **bold** `x`", "- a", "  - b", "1. c", "", "", "```js", "let a = 1;", "```", "~~~", "| x | y |", "| --- | --- |", "| 1 | 2 |", "> said", "---", "[a](https://b.c)", "   more"];
+  for (let i = 0; i < 1500; i++) {
+    const text = Array.from({ length: 2 + any(14) }, () => parts[any(parts.length)]).join("\n");
+    const read = growing();
+    for (let at = 0; at < text.length;) {
+      at = Math.min(text.length, at + 1 + any(12));
+      assert.deepEqual(read(text.slice(0, at)), markdown(text.slice(0, at)), JSON.stringify(text.slice(0, at)));
+    }
+  }
 });

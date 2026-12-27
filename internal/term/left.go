@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -68,6 +69,11 @@ var portIn = regexp.MustCompile(`(?i)(?:port |localhost:|127\.0\.0\.1:|0\.0\.0\.
 // PortTaken tells whether a program ended because another one has its port, and which.
 func PortTaken(output []byte) (port string, ok bool) {
 	text := Plain(output)
+	// This is asked again and again of a program that prints much. Looking for the words first is far quicker than the expression.
+	low := strings.ToLower(text)
+	if !slices.ContainsFunc([]string{"eaddrinuse", "address already", "port ", "socket address"}, func(w string) bool { return strings.Contains(low, w) }) {
+		return "", false
+	}
 	at := taken.FindStringIndex(text)
 	if at == nil {
 		return "", false

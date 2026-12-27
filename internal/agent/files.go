@@ -167,6 +167,9 @@ func (m *Manager) count(ctx context.Context, t *thread) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !maps.Equal(counted, before) {
+		t.head.Look++
+	}
 	t.counted, t.head.Files = counted, files
 	m.headChanged(t)
 }

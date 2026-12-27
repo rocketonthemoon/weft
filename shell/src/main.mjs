@@ -38,6 +38,9 @@ process.on("unhandledRejection", (e) => say(`not handled: ${e?.stack ?? e}`));
 if (!app.commandLine.hasSwitch("no-sandbox")) app.enableSandbox();
 // A page on the canvas can't take the keyboard while the person types something into weft. See the iframe in Live.svelte.
 app.commandLine.appendSwitch("enable-blink-features", "BlockingFocusWithoutUserActivation");
+// Many pages of the app are there at once. One that waits for news from its server (live reload by EventSource) holds a connection for itself, and
+// the browser gives a server six: with more pages than that, nothing gets through any more.
+app.commandLine.appendSwitch("ignore-connections-limit", "localhost");
 // An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
 // and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
 app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
@@ -603,8 +606,8 @@ ipcMain.handle("export", async (e, job) => {
       },
       save: async (as, data) => {
         const file = path.join(temp, String(files.length));
-        await writeFile(file, data);
         files.push({ file, as });
+        await writeFile(file, data);
       },
     });
     signal.throwIfAborted();

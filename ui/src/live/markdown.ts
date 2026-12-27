@@ -25,6 +25,32 @@ export function inline(s: string): Inline[] {
 
 const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 
+/** Reads a text that grows: what was read and can't change any more is kept, with the same objects, so nothing is drawn again. */
+export function growing() {
+  let done = ""; // up to an empty line outside of code, with something after it that begins a new part
+  let kept: Block[] = [];
+  return (s: string): Block[] => {
+    if (!s.startsWith(done)) [done, kept] = ["", []];
+    const rest = s.slice(done.length);
+    let [at, cut, fence] = [0, 0, ""];
+    for (;;) {
+      const end = rest.indexOf("\n", at);
+      if (end < 0) break;
+      const line = rest.slice(at, end);
+      const f = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+      if (fence) { if (line.trimStart().startsWith(fence)) fence = ""; }
+      else if (f) fence = f;
+      else if (!line.trim() && /^[^\s\-*+\d]/.test(rest.slice(end + 1, end + 2))) cut = end + 1; // a list goes on over empty lines
+      at = end + 1;
+    }
+    if (cut) {
+      kept = [...kept, ...markdown(rest.slice(0, cut))];
+      done = s.slice(0, done.length + cut);
+    }
+    return [...kept, ...markdown(s.slice(done.length))];
+  };
+}
+
 export function markdown(s: string): Block[] {
   const out: Block[] = [];
   const lines = s.split("\n");

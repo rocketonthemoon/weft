@@ -17,6 +17,7 @@ export class Search {
   count = $state(0);
   more = $state(false);
   asked = $state(""); // what the results are for
+  paged = $state(""); // the same for those on the pages, which can come later
   busy = $state(false); // looks
   writing = $state(false);
   problem = $state("");
@@ -37,25 +38,31 @@ export class Search {
       this.pages = [];
       this.count = 0;
       this.more = this.busy = false;
-      this.asked = this.problem = "";
+      this.asked = this.paged = this.problem = "";
       return;
     }
     this.busy = true;
     try {
-      const [a, pages] = await Promise.all([this.#post<Answer>("search", q), q.regex ? [] : this.#on.pages(q)]);
+      // A page that loads or is busy takes seconds to answer, or never does. The files don't wait for it.
+      const pages = q.regex ? Promise.resolve([]) : this.#on.pages(q).catch(() => []);
+      const a = await this.#post<Answer>("search", q);
       if (turn !== this.#turn) return;
       this.files = a.files;
       this.count = a.count;
       this.more = a.more;
-      this.pages = pages;
       this.asked = now;
       this.problem = "";
+      if (this.paged !== now) this.pages = [];
+      const found = await pages;
+      if (turn !== this.#turn) return;
+      this.pages = found;
+      this.paged = now;
     } catch (e) {
       if (turn !== this.#turn) return;
       this.problem = (e as Error).message;
       this.files = [];
       this.pages = [];
-      this.asked = "";
+      this.asked = this.paged = "";
     } finally {
       if (turn === this.#turn) this.busy = false;
     }

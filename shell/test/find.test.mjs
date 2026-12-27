@@ -51,6 +51,8 @@ before(async () => {
   writeFileSync(full("img/hvar.png"), png(320, 180, [20, 110, 130]));
   writeFileSync(full("img/logo.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="24"><rect width="96" height="24" rx="6" fill="#0b655e"/><script>document.title = "ran"</script></svg>`);
   writeFileSync(full("img/old.png"), png(64, 64, [200, 120, 40]));
+  writeFileSync(full("img/turned.jpg"), Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCABkAMgDASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAAAAIDBAX/xAAXEAEAAwAAAAAAAAAAAAAAAAAAAQMy/8QAGAEBAQEBAQAAAAAAAAAAAAAAAAUDAgb/xAAaEQEAAgMBAAAAAAAAAAAAAAAAAQMCMnEz/9oADAMBAAIRAxEAPwDyAFhmAAAA3qxCk1YhSHb6ZdlZq0jgAzdgAAAAAAAAAAAAAAAOYB6BDAAAAb1YhSasQpDt9Muys1aRwAZuwAAAAAAAAAAAAAAAHMA9AhgAAAN6sQpNWIUh2+mXZWatI4AM3YAAAAAAAAAAAAAAADmAegQwAAAG9WIUmrEKQ7fTLsrNWkcAGbsAAAAAAAAAAAAAAABzAPQIYAAADerEKTViFIdvpl2VmrSOADN2AAAAAAAAAAAAAAAA5gHoEMAAABvViFJqxCkO30y7KzVpHABm7AAAAAAAAAAAAAAAAcwD0CGAAAA3qxCgQ7fTLsrNWkcAGbsAAAAAAAAAAAAAAAB//9k=", "base64")); // 200 × 100, and says that it lies on its side
+  writeFileSync(full("img/broken.png"), "not a picture");
   writeFileSync(path.join(tmp, "new.png"), png(200, 100, [180, 40, 60]));
   writeFileSync(path.join(tmp, "wrong.png"), "not a picture");
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
@@ -173,6 +175,31 @@ test("the pictures of the project, where they are used, and another one in their
   await win.getByText("logo.svg").last().waitFor();
 });
 
+test("the list shows small pictures: upright, new ones when a file changes, and what can't be shown", async () => {
+  const small = (name) => win.locator(".folder .row", { hasText: name }).locator("img").evaluate(async (i) => {
+    if (!i.naturalWidth) return null;
+    const c = new OffscreenCanvas(i.naturalWidth, i.naturalHeight).getContext("2d");
+    c.drawImage(i, 0, 0);
+    return { size: [i.naturalWidth, i.naturalHeight], small: i.src.startsWith("blob:"), top: [...c.getImageData(i.naturalWidth / 2, 3, 1, 1).data], middle: [...c.getImageData(i.naturalWidth / 2, i.naturalHeight / 2, 1, 1).data] };
+  });
+  const near = (a, b) => b.every((x, i) => Math.abs(a[i] - x) < 25);
+  await button("turned.jpg 100 × 200").waitFor();
+  const turned = await small("turned.jpg");
+  assert.deepEqual([turned.size, turned.small], [[42, 84], true]);
+  assert.ok(near(turned.top, [30, 30, 200]) && near(turned.middle, [200, 30, 30]), JSON.stringify(turned));
+  assert.equal((await small("old.png")).small, false, "one that is small already is shown itself");
+  assert.equal(await small("broken.png"), null);
+  assert.ok(near((await small("hvar.png")).middle, [20, 110, 130]));
+  const before = readFileSync(full("img/hvar.png"));
+  writeFileSync(full("img/hvar.png"), png(300, 150, [180, 40, 60]));
+  await button("Run").first().waitFor();
+  await button("Search").click();
+  await button("Images").click();
+  await button("hvar.png 300 × 150").waitFor();
+  assert.ok(near((await small("hvar.png")).middle, [180, 40, 60]), "the new one");
+  writeFileSync(full("img/hvar.png"), before);
+});
+
 test("new pictures never replace one that is there", async () => {
   const chooser = win.waitForEvent("filechooser");
   await button("Add images").click();
@@ -236,6 +263,23 @@ test("a folder with thousands of files: the keys, a new name and deleting work a
   await row("lots").click();
   await row(name(3)).waitFor({ state: "detached" });
   assert.ok((await height()) < 3000);
+});
+
+test("the files don't wait for a page that is busy, and one that is new is found at once", async () => {
+  await button("Search").first().click();
+  await field().fill("ferry");
+  await says("and 1 page");
+  await (await page()).evaluate(() => { setTimeout(() => { for (const from = Date.now(); Date.now() - from < 5000;); }, 0); });
+  writeFileSync(full("new.txt"), "a grey seal\n");
+  const from = Date.now();
+  await field().fill("grey seal");
+  await says("1 result in 1 file");
+  assert.ok(Date.now() - from < 2500, `it took ${Date.now() - from} ms`);
+  rmSync(full("new.txt"));
+  await until(() => page().then((p) => p.evaluate(() => true)), "the page answers again");
+  await field().fill("ferry");
+  await says("and 1 page");
+  await button("Files").click();
 });
 
 test("hundreds of results: all can be reached, and each one replaced", async (t) => {

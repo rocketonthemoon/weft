@@ -67,7 +67,7 @@
     void code.typed;
     if (!t?.dirty || t.state || t.no || gone || busy || draw.typing) return;
     const path = t.path;
-    const timer = setTimeout(() => { code.save(path).catch(onerror); }, 1000);
+    const timer = setTimeout(() => { draw.prove(); code.save(path).catch(onerror); }, 1000);
     return () => clearTimeout(timer);
   });
 

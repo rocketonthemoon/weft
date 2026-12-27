@@ -18,14 +18,22 @@
     }
     return "";
   }
-  async function add(jpeg, timestamp, keyFrame) {
-    if (problem) throw problem;
-    const picture = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${jpeg}`)).blob());
-    const frame = new VideoFrame(picture, { timestamp, visibleRect: { x: 0, y: 0, ...size } });
-    encoder.encode(frame, { keyFrame });
-    frame.close();
-    picture.close();
-    while (encoder.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 5));
+  let last = Promise.resolve();
+  /** Pictures are unpacked side by side, and go into the film in their order. */
+  function add(jpeg, timestamp, keyFrame) {
+    const before = last;
+    const ready = fetch(`data:image/jpeg;base64,${jpeg}`).then((r) => r.blob()).then(createImageBitmap);
+    ready.catch(() => {});
+    return (last = (async () => {
+      await before;
+      if (problem) throw problem;
+      const picture = await ready;
+      const frame = new VideoFrame(picture, { timestamp, visibleRect: { x: 0, y: 0, ...size } });
+      encoder.encode(frame, { keyFrame });
+      frame.close();
+      picture.close();
+      while (encoder.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 5));
+    })());
   }
   async function finish() {
     await encoder.flush();

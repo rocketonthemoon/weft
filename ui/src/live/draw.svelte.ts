@@ -6,6 +6,7 @@
 // What nobody touched is written as it stood. If weft can't be sure of that, the canvas is locked and says why.
 import type { Code } from "./code.svelte.ts";
 import { MIN_ZOOM, type Camera } from "./canvas.ts";
+import type { Model } from "./editor.ts";
 import type { Colour } from "./design.svelte.ts";
 import { parts, tail, VOID, type Part, type Parts } from "./designText.ts";
 import { meaning, styleText } from "./styleText.ts";
@@ -60,6 +61,7 @@ function fileOf(url: string, path: string) {
 /** What the file says for an element or a text of the canvas. was: how it was on the canvas then. */
 interface Source { part: Part; was: string; has: Map<string, string>; whole?: string } // whole: the inside too, if its parts can't be told
 const HELD = "data-weft-held"; // on what is carried; it is gone before anything is written
+const END = '<section data-board="end">.</section>';
 const PLACE = "weft-left-out"; // a comment on the canvas, where the file has something that weft does not show
 const said = (name: string, value: string) => ` ${name}="${value.replace(/[&"\u00a0]/g, (c) => (c === "&" ? "&amp;" : c === '"' ? "&quot;" : "&nbsp;"))}"`;
 const tagOf = (e: Element) => (e.namespaceURI === "http://www.w3.org/1999/xhtml" ? e.localName : e.tagName);
@@ -101,11 +103,19 @@ export class Draw {
   #from = new WeakMap<Node, Source>();
   #styles = new WeakMap<Element, string>(); // as they stand in the text, not as the browser would write them
   #writing = false;
+  // What was written for each node, until it changes. The browser tells what changed, so a key does not cost a look at all of the design.
+  #cache = new WeakMap<Node, string>();
+  #watch = new MutationObserver((l) => this.#note(l));
+  #tops: { n: Node; s: string }[] = []; // what is right in the body, as it stands in the text
+  #version = -1; // of the text that #tops is about
+  #proven = -1; // the last text that was read whole and says what the canvas shows
+  #layers = true; // layers came, went or got another name
   #open = false; // a step goes on, such as a drag or words being typed
   onchanged: ((boards: number[]) => void) | null = null; // the file changed elsewhere, and with it these artboards
   stop: (() => void) | null = null; // ends a drag when the text changes elsewhere
   #off: (() => void) | null = null;
   #replace: typeof import("./editor.ts").replace | null = null;
+  #splice: typeof import("./editor.ts").splice | null = null;
   #pictures = new Map<string, string>(); // as the design names it -> address in this window
   #files = new Map<string, string>(); // the other way round
   #asked = new Set<string>();
@@ -130,7 +140,7 @@ export class Draw {
     if (!this.#code.tabs.some((t) => t.path === path)) return;
     this.#code.shown = shown; // the canvas shows it, so its text stays where it was
     if (shown && before) this.#code.path = before;
-    this.#replace = (await import("./editor.ts")).replace;
+    ({ replace: this.#replace, splice: this.#splice } = await import("./editor.ts"));
     if (this.path === path) return;
     this.close();
     this.path = path;
@@ -174,10 +184,12 @@ export class Draw {
     d.adoptedStyleSheets = [sheet];
     this.#rule = (sheet.cssRules[0] as CSSStyleRule).style;
     this.#carry = (sheet.cssRules[1] as CSSStyleRule).style;
+    this.#watch.disconnect();
+    this.#watch.observe(d, { subtree: true, childList: true, characterData: true, attributes: true });
     this.look(this.cam);
     this.read();
   }
-  detach() { this.land(); this.#frame = this.#rule = this.#carry = null; this.#size = { w: 0, h: 0 }; }
+  detach() { this.land(); this.#watch.disconnect(); this.#version = -1; this.#frame = this.#rule = this.#carry = null; this.#size = { w: 0, h: 0 }; }
   /** The canvas has another size, such as beside the code. All of the design still shows, or what was in the middle stays there. */
   resized(w: number, h: number) {
     const was = this.#size;
@@ -217,13 +229,20 @@ export class Draw {
 
   // Between the text and the canvas.
 
+  #note(list = this.#watch.takeRecords()) {
+    for (const m of list) {
+      if (m.attributeName === HELD) continue;
+      if (m.type !== "attributes" || /^data-(name|board|frame)$/.test(m.attributeName!)) this.#layers = true;
+      for (let n: Node | null = m.target; n; n = n.parentNode) this.#cache.delete(n);
+    }
+  }
   /** Shows the text as it is now. What was chosen stays chosen. */
   read(other = false) {
     const d = this.doc;
     const model = this.#model;
     if (!d || !model || !this.#rule) return;
     if (!this.#off) {
-      const s = model.onDidChangeContent((e) => { if (!this.#writing) this.read(!e.isUndoing && !e.isRedoing); });
+      const s = model.onDidChangeContent((e) => { if (!this.#writing && !this.#patch(e.changes, !e.isUndoing && !e.isRedoing)) this.read(!e.isUndoing && !e.isRedoing); });
       this.#off = () => s.dispose();
     }
     this.stop?.();
@@ -247,9 +266,14 @@ export class Draw {
     this.typing = this.over = null;
     const now = d.importNode(page.documentElement, true);
     this.#from = new WeakMap();
-    const [a, b] = [nodes(page.documentElement), nodes(now)];
-    a.forEach((n, i) => { const s = from.get(n); if (s) this.#from.set(b[i], s); });
+    this.#cache = new WeakMap();
+    this.#adopt(page.documentElement, now, from);
     d.documentElement.replaceWith(now);
+    this.#watch.takeRecords();
+    this.#tops = this.why ? [] : [...d.body.childNodes].map((n) => ({ n, s: this.#write(n) }));
+    this.#version = this.why || p.before + this.#tops.map((t) => t.s).join("") + p.after !== text ? -1 : model.getVersionId();
+    this.#proven = model.getAlternativeVersionId();
+    this.#layers = true;
     this.#survey();
     this.#play();
     if (before?.size) { const touched = looks(d.head, this.boards).flatMap((h, i) => (before.has(h) ? [] : [i])); if (touched.length) this.onchanged?.(touched); }
@@ -274,11 +298,19 @@ export class Draw {
       this.fit();
     }
   }
+  /** now is a copy of page: it knows where all of it stands in the text. */
+  #adopt(page: Node, now: Node, from: Map<Node, Source>) {
+    const [a, b] = [nodes(page), nodes(now)];
+    a.forEach((n, i) => { const s = from.get(n); if (s) { this.#from.set(b[i], s); this.#cache.set(b[i], s.part.raw); } });
+  }
   #survey() {
-    this.boards = [...(this.doc?.body?.children ?? [])].filter((e) => e.hasAttribute("data-board")) as El[];
+    this.#note();
+    const boards = [...(this.doc?.body?.children ?? [])].filter((e) => e.hasAttribute("data-board")) as El[];
+    if (boards.length !== this.boards.length || boards.some((b, i) => b !== this.boards[i])) this.boards = boards;
     this.at++;
     this.edits++;
-    this.made++;
+    if (this.#layers) this.made++;
+    this.#layers = false;
   }
   #way(e: Element) { return this.#ways([e])[0]; }
   #ways(list: Element[]) {
@@ -345,10 +377,16 @@ export class Draw {
   text(): string {
     const model = this.#model;
     if (this.why || !this.doc) return model?.getValue() ?? "";
+    this.#note();
     return this.#parts.before + this.#kids(this.doc.body) + this.#parts.after;
   }
   #kids(e: Node): string { return [...e.childNodes].map((n) => this.#write(n)).join(""); }
   #write(n: Node): string {
+    let t = this.#cache.get(n);
+    if (t === undefined) this.#cache.set(n, (t = this.#say(n)));
+    return t;
+  }
+  #say(n: Node): string {
     const s = this.#from.get(n);
     if (n.nodeType === 8) return s ? s.part.raw : n.nodeValue === PLACE ? "" : `<!--${n.nodeValue}-->`;
     if (n.nodeType === 3) {
@@ -403,8 +441,8 @@ export class Draw {
     return !p.no && this.#same(page.body, this.doc!.body);
   }
   /** Whether two elements hold the same, however it is written. It compares in place: a copy of a large design takes too long for each key. */
-  #same(a: Node, b: Node): boolean {
-    const [one, two] = [this.#inside(a), this.#inside(b)];
+  #same(a: Node, b: Node): boolean { return this.#alike(this.#inside(a), this.#inside(b)); }
+  #alike(one: (Node | string)[], two: (Node | string)[]): boolean {
     return one.length === two.length && one.every((x, i) => {
       const y = two[i];
       if (typeof x === "string" || typeof y === "string") return x === y;
@@ -417,9 +455,10 @@ export class Draw {
   }
   #means(name: string, value: string) { const v = this.#names(value); return name === "style" ? meaning(v) : v; }
   /** What is in an element. Text in several pieces is one, and the places of what weft does not show do not count. */
-  #inside(e: Node): (Node | string)[] {
+  #inside(e: Node): (Node | string)[] { return this.#pieces((e as HTMLTemplateElement).content?.childNodes ?? e.childNodes); }
+  #pieces(list: Iterable<Node>): (Node | string)[] {
     const out: (Node | string)[] = [];
-    for (const n of (e as HTMLTemplateElement).content?.childNodes ?? e.childNodes) {
+    for (const n of list) {
       if (n.nodeType === 8 && n.nodeValue === PLACE) continue;
       if (n.nodeType !== 3) { out.push(n); continue; }
       const t = this.#names(n.nodeValue!);
@@ -440,12 +479,77 @@ export class Draw {
     }
     return copy;
   }
+  /** The artboards that changed, read alone: all others stand in the text letter for letter as before. An artboard behind them shows whether something of them would reach further. */
+  #alone(texts: string) {
+    const { page, from, parts: p } = this.#parse(this.#parts.before + texts + END + this.#parts.after);
+    const kids = [...page.body.childNodes];
+    const end = kids.pop();
+    return p.no || (end as Element)?.outerHTML !== END ? null : { kids, from };
+  }
+  /** Writes only the artboards that changed. "" if all of it has to be looked at. */
+  #quick(model: Model): "" | "done" | "refused" {
+    if (this.#version !== model.getVersionId() || model.getEOL() !== "\n") return "";
+    this.#note();
+    const [was, now] = [this.#tops, [...this.doc!.body.childNodes].map((n) => ({ n, s: this.#write(n) }))];
+    let [a, b] = [0, 0];
+    while (a < was.length && a < now.length && was[a].s === now[a].s) a++;
+    while (b < was.length - a && b < now.length - a && was[was.length - 1 - b].s === now[now.length - 1 - b].s) b++;
+    const [old, fresh] = [was.slice(a, was.length - b), now.slice(a, now.length - b)];
+    const [from, to] = [old.map((x) => x.s).join(""), fresh.map((x) => x.s).join("")];
+    if (from !== to) {
+      if (to.includes("\r")) return "";
+      const read = this.#alone(to);
+      if (!read || !this.#alike(this.#pieces(read.kids), this.#pieces(fresh.map((x) => x.n)))) return "refused";
+      let i = this.#parts.before.length;
+      for (let k = 0; k < a; k++) i += was[k].s.length;
+      this.#writing = true;
+      try { this.#splice!(model, i, from, to, this.#open); } finally { this.#writing = false; }
+      this.#version = model.getVersionId();
+    }
+    this.#tops = now;
+    return "done";
+  }
+  /** The text changed elsewhere, such as by undo, in one artboard: only that one is read again. */
+  #patch(changes: readonly { rangeOffset: number; rangeLength: number; text: string }[], other: boolean): boolean {
+    const [d, model] = [this.doc, this.#model];
+    if (!d || !model || !changes.length || this.#version + 1 !== model.getVersionId() || model.getEOL() !== "\n" || this.typing || this.why || this.stop || this.#held.length) return false;
+    let i = this.#parts.before.length;
+    const k = this.#tops.findIndex((t) => { if (changes.every((c) => c.rangeOffset > i && c.rangeOffset + c.rangeLength < i + t.s.length)) return true; i += t.s.length; return false; });
+    const top = this.#tops[k];
+    if (!top || top.n.nodeType !== 1 || top.n.parentNode !== d.body) return false;
+    let s = top.s;
+    for (const c of [...changes].sort((a, b) => b.rangeOffset - a.rangeOffset)) s = s.slice(0, c.rangeOffset - i) + c.text + s.slice(c.rangeOffset - i + c.rangeLength);
+    if (/^(<{7}|>{7}) /m.test(s) || s.includes("\r")) return false;
+    const read = this.#alone(s);
+    if (!read || read.kids.length !== 1 || read.from.get(read.kids[0])?.part.raw !== s) return false;
+    const ways = this.#ways(this.chosen);
+    this.#open = false;
+    this.refused = false;
+    this.over = null;
+    this.#fill(read.kids[0].ownerDocument!);
+    const e = d.importNode(read.kids[0], true);
+    this.#adopt(read.kids[0], e, read.from);
+    const touched = other && !this.#same(top.n, e);
+    d.body.replaceChild(e, top.n);
+    this.#watch.takeRecords();
+    this.#tops = this.#tops.with(k, { n: e, s });
+    this.#version = model.getVersionId();
+    this.#layers = true;
+    this.#survey();
+    this.#play();
+    if (touched) this.onchanged?.([this.boards.indexOf(e as El)]);
+    this.chosen = ways.map((w) => this.#there(w)).filter((x): x is El => !!x);
+    return true;
+  }
   /** What the person did becomes text, as one step that can be undone. */
   commit() {
     const model = this.#model;
     if (!model || !this.doc || !this.#replace || this.locked) return;
     this.refused = false;
     this.land();
+    const quick = this.#quick(model);
+    if (quick === "done") return this.#survey();
+    if (quick === "refused") { this.read(); this.refused = true; return; }
     const text = this.text();
     const was = model.getValue();
     if (text.replace(/\r\n/g, "\n") !== was.replace(/\r\n/g, "\n")) {
@@ -457,7 +561,20 @@ export class Draw {
       this.#writing = true;
       try { this.#replace(model, text, this.#open); } finally { this.#writing = false; }
     }
+    this.#tops = [...this.doc.body.childNodes].map((n) => ({ n, s: this.#write(n) }));
+    this.#version = model.getVersionId();
+    this.#proven = model.getAlternativeVersionId();
     this.#survey();
+  }
+  /** Before the file is written: reads all of the text once more, as only the artboards that changed were read with each step. If it does not say what the canvas shows, those steps are taken back. */
+  prove() {
+    const model = this.#model;
+    if (!model || !this.doc || this.locked || this.typing || this.#open || model.getAlternativeVersionId() === this.#proven) return;
+    if (this.#says(model.getValue())) { this.#proven = model.getAlternativeVersionId(); return; }
+    this.#writing = true;
+    try { for (let n = 0; n < 1000 && model.canUndo() && model.getAlternativeVersionId() !== this.#proven; n++) model.undo(); } finally { this.#writing = false; }
+    this.read();
+    this.refused = true;
   }
   /** From here on all changes are one step, until end(). So they are in the text at once, and nothing that changes the file elsewhere can take them. */
   begin() {

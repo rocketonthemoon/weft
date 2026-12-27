@@ -142,3 +142,33 @@ func TestWebAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomForPages(t *testing.T) {
+	long, short := webPage{Text: strings.Repeat("ü", 40_000)}, webPage{Text: "short"}
+	if r := roomFor([]webPage{short, long, {No: "it did not load"}, long}, 0); r[3]-r[1] > 1 || r[1] < mostPageText/2-5 || r[1]+r[3]+5 > mostPageText {
+		t.Errorf("room = %v", r)
+	}
+	if r := roomFor([]webPage{long}, 0); r[0] != mostPageText {
+		t.Errorf("alone = %v", r)
+	}
+	if r := roomFor([]webPage{{Exa: true}, {Exa: true}}, 0); r[0] != mostPageText/2 || r[1] != mostPageText/2 {
+		t.Errorf("Exa = %v", r)
+	}
+}
+
+func TestPagesReadBefore(t *testing.T) {
+	var s Server
+	read := func(a string) { s.keepRead("t", []string{a}, []webPage{{Address: a + "/", Text: a}}) }
+	for _, a := range []string{"one", "two", "one"} {
+		read(a)
+	}
+	if got := s.readBefore("t", []string{"two", "one/"}); len(got) != 2 || got[0].Text != "two" || got[1].Text != "one" {
+		t.Errorf("%+v", got)
+	}
+	for i := range mostRead {
+		read(string(rune('a' + i)))
+	}
+	if s.readBefore("t", []string{"one"}) != nil || s.readBefore("t", []string{"a"}) == nil {
+		t.Error("not the last ten are kept")
+	}
+}

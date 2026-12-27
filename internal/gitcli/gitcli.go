@@ -36,12 +36,14 @@ type Repo struct {
 	Dir    string // its top folder
 	Prefix string // the project inside of it: "", or "web/"
 	env    []string
+	own    string // folder for weft's copy of git's list of files
+	locks  bool
 	marks  map[string]string // where git keeps the files that say what goes on, by their names
 }
 
 // These files say what git has not finished, the last ones whether anything is set aside, and whether git keeps such
 // things in another way, where a missing file says nothing.
-var markFiles = []string{"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "index.lock", "logs/refs/stash", "reftable"}
+var markFiles = []string{"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "index.lock", "logs/refs/stash", "reftable", "index", "config"}
 
 // Clean takes out of an environment what would point git at another repository.
 func Clean(env []string) []string {
@@ -111,6 +113,9 @@ func (r *Repo) program(ctx context.Context, name string, in io.Reader, args ...s
 	cmd.Dir, cmd.Stdin = r.Dir, in
 	cmd.WaitDelay = 2 * time.Second // a hook can leave something running
 	cmd.Env = append(slices.Clone(r.env), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_EDITOR=true", "GIT_PAGER=cat", "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
+	if r.locks {
+		cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=1")
+	}
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	out, err := cmd.Output()
@@ -177,7 +182,7 @@ const maxFiles = 2000
 var kinds = map[byte]string{'M': "changed", 'T': "changed", 'A': "added", 'D': "deleted", 'R': "renamed", 'C': "added"}
 
 func (r *Repo) Status(ctx context.Context) (Status, error) {
-	out, err := r.run(ctx, nil, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
+	out, err := r.runStatus(ctx)
 	if err != nil {
 		return Status{}, err
 	}

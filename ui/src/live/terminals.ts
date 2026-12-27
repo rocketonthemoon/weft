@@ -93,8 +93,8 @@ export class Terminals {
     this.#all.get(id)?.term.focus();
   }
 
-  write(id: string, data: Uint8Array) {
-    this.#get(id).term.write(data);
+  write(id: string, data: Uint8Array, read?: () => void) {
+    this.#get(id).term.write(data, read);
   }
 
   clear(id: string) {

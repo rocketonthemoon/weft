@@ -367,7 +367,8 @@ test("many layers at once are moved, copied and given a size, each as it should"
   const N = 600;
   const many = Array.from({ length: N }, (_, i) => `    <div data-name="L${i}" style="position: absolute; left: ${(i % 30) * 20}px; top: ${Math.floor(i / 30) * 20}px; width: 10px; height: 10px; background: #cccccc;">${i ? "" : "<b style=\"position: absolute;\"></b>"}</div>`).join("\n");
   writeFileSync(file, good.replace(/<body>[^]*<\/body>/, `<body>\n  <section data-board="Many" style="position: absolute; left: 0px; top: 0px; width: 800px; height: 600px; background: #ffffff;">\n${many}\n  </section>\n</body>`));
-  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "L1", exact: true }).waitFor();
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: `L${N - 1}`, exact: true }).waitFor();
+  assert.ok((await win.getByRole("treeitem").count()) < 100, "only the layers in sight are in the list");
   await click(25, 5);
   const all = () => design().evaluate(() => [...document.querySelectorAll("[data-board] > div")].map((e) => [parseFloat(e.style.left), parseFloat(e.style.top), parseFloat(e.style.width)].join(" ")));
   const want = (dx, dy, w = 10) => Array.from({ length: N }, (_, i) => `${(i % 30) * 20 + dx} ${Math.floor(i / 30) * 20 + dy} ${w}`);
@@ -394,6 +395,30 @@ test("many layers at once are moved, copied and given a size, each as it should"
   await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
   writeFileSync(file, good);
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).waitFor();
+});
+
+test("a change that the file can't say is not made, and all else stays", async () => {
+  const good = text();
+  // A form can't stand in a form: a browser that reads that leaves the inner one out.
+  const form = (name, at, more = "") => `    <form ${more}data-name="${name}" style="position: absolute; ${at}"></form>\n`;
+  const forms = `<body>\n  <section data-board="One" style="position: absolute; left: 0px; top: 0px; width: 400px; height: 300px; background: #ffffff;">\n${form("Big", "left: 150px; top: 20px; width: 200px; height: 150px; background: #eeeeee;", "data-frame ")}${form("Small", "left: 20px; top: 40px; width: 40px; height: 40px; background: #cc3333;")}  </section>\n  <section data-board="Two" style="position: absolute; left: 500px; top: 0px; width: 400px; height: 300px;"><b>As  it &amp; was</b></section>\n</body>`;
+  const full = good.replace(/<body>[^]*<\/body>/, forms);
+  writeFileSync(file, full);
+  await win.getByRole("treeitem", { name: "Small" }).waitFor();
+  await click(40, 60);
+  await win.keyboard.press("ControlOrMeta+c");
+  await click(250, 90);
+  await win.keyboard.press("ControlOrMeta+v");
+  await win.getByText("would have changed other parts of the file too").waitFor();
+  assert.equal(await design().locator("[data-name=Big] > form").count(), 0, "it is not on the canvas either");
+  assert.equal(text(), full);
+  await draw("r", 300, 220, 40, 30);
+  await until(() => text() !== full, "what the file can say is made");
+  assert.equal(text().replace(/ *<div [^>]*><\/div>\n?/, "").replace(/\s+/g, " "), full.replace(/\s+/g, " "), "and nothing else is");
+  await win.keyboard.press("Control+z");
+  await until(() => text() === full, "one step takes it back");
+  writeFileSync(file, good);
+  await win.getByRole("treeitem", { name: "Headline" }).waitFor();
 });
 
 test("a drag of many layers is written once, when it ends, and just as one by one", async () => {

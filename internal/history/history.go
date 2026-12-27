@@ -562,7 +562,11 @@ func (b *Book) undo(ctx context.Context, id int64) (int64, []string, error) {
 	}
 	var edits []Edit
 	for _, f := range op.Files {
-		if now, err := b.Sum(f.Path); err != nil || now != f.After {
+		now, err := b.Sum(f.Path)
+		if err != nil && len(op.Files) == 1 && !errors.Is(err, safe.ErrNotFile) {
+			return 0, left, Failed{f.Path, err} // it can't be read now, which does not mean that it is another one
+		}
+		if err != nil || now != f.After {
 			left = append(left, f.Path)
 			continue
 		}

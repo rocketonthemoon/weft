@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 )
@@ -57,4 +58,25 @@ func TestTerminalTool(t *testing.T) {
 	}
 	d.access(agent.Full)
 	d.has(d.ask(`tool terminal {"id":"`+id+`","text":"exit"}`), "It ended.")
+}
+
+// A command that is silent at first has not ended, and one that is over is not waited for.
+func TestTerminalWaitsForTheCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the words of the shell there are others")
+	}
+	d := newDeck(t, nil)
+	d.access(agent.Full)
+	d.ask(`tool terminal {"text":"true"}`)
+	d.has(d.ask(`tool terminal {"text":"sleep 1.5; echo la''te"}`), "late")
+	// Without a look at who has the terminal, it is never less than 800 ms. What else runs here only makes it longer, so the quickest counts.
+	quickest := time.Hour
+	for range 5 {
+		from := time.Now()
+		d.has(d.ask(`tool terminal {"text":"echo so''on"}`), "soon")
+		if quickest = min(quickest, time.Since(from)); quickest < 700*time.Millisecond {
+			return
+		}
+	}
+	t.Errorf("a quick command took %v", quickest)
 }

@@ -8,10 +8,12 @@ import (
 	"html"
 	"os"
 	"path/filepath"
-	"regexp"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // Attr is an attribute as it stands in the code.
@@ -48,6 +50,10 @@ type Tag struct {
 	Says  bool   // it also shows text that is worked out
 	Vary  bool   // conditions or loops decide which tags are in it
 	Owner string // the function that it is in, if that can be a component
+
+	ready atomic.Bool
+	once  sync.Once
+	seen  look
 }
 
 // Attr gives an attribute by its name.
@@ -90,6 +96,7 @@ type Index struct {
 
 	mu    sync.Mutex
 	files map[string]*file
+	set   *Set // of all of them, as long as none changes
 }
 
 type file struct {
@@ -98,38 +105,87 @@ type file struct {
 	tags []*Tag
 }
 
+// Rest gives the memory back, and reports whether that was worth it. Everything is read again when it is needed.
+func (x *Index) Rest(least int) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.set == nil || len(x.set.tags) < least {
+		return false
+	}
+	x.files, x.set = nil, nil
+	return true
+}
+
 // Tags gives every tag of the project.
 func (x *Index) Tags() ([]*Tag, error) {
+	s, err := x.Set()
+	if err != nil {
+		return nil, err
+	}
+	return s.tags, nil
+}
+
+// Set gives every tag of the project, sorted.
+func (x *Index) Set() (*Set, error) {
 	names, err := x.Files()
 	if err != nil {
 		return nil, err
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	now := map[string]*file{}
-	var all []*Tag
-	for _, name := range names {
-		if kinds[strings.ToLower(filepath.Ext(name))] == "" || strings.HasSuffix(name, ".min.js") {
-			continue
-		}
-		full := filepath.Join(x.Dir, filepath.FromSlash(name))
-		info, err := os.Lstat(full)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > tooLarge {
-			continue
-		}
-		f := x.files[name]
-		if f == nil || f.size != info.Size() || !f.time.Equal(info.ModTime()) {
-			text, err := os.ReadFile(full)
-			if err != nil {
-				continue
+	list := make([]*file, len(names))
+	var next atomic.Int64
+	var changed atomic.Bool
+	var all sync.WaitGroup
+	for range max(1, min(8, runtime.NumCPU(), len(names)/50)) {
+		all.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(names) {
+					return
+				}
+				name := names[i]
+				if kindOf(name) == "" || strings.HasSuffix(name, ".min.js") {
+					continue
+				}
+				full := filepath.Join(x.Dir, filepath.FromSlash(name))
+				info, err := os.Lstat(full)
+				if err != nil || !info.Mode().IsRegular() || info.Size() > tooLarge {
+					continue
+				}
+				f := x.files[name]
+				if f == nil || f.size != info.Size() || !f.time.Equal(info.ModTime()) {
+					text, err := os.ReadFile(full)
+					if err != nil {
+						continue
+					}
+					f = &file{size: info.Size(), time: info.ModTime(), tags: Scan(name, string(text))}
+					changed.Store(true)
+				}
+				list[i] = f
 			}
-			f = &file{size: info.Size(), time: info.ModTime(), tags: Scan(name, string(text))}
-		}
-		now[name] = f
-		all = append(all, f.tags...)
+		})
 	}
-	x.files = now
-	return all, nil
+	all.Wait()
+	now := make(map[string]*file, len(list))
+	n := 0
+	for i, f := range list {
+		if f != nil {
+			now[names[i]] = f
+			n += len(f.tags)
+		}
+	}
+	if x.set != nil && !changed.Load() && len(now) == len(x.files) { // none is new, and none went
+		return x.set, nil
+	}
+	tags := make([]*Tag, 0, n)
+	for _, f := range list {
+		if f != nil {
+			tags = append(tags, f.tags...)
+		}
+	}
+	x.files, x.set = now, Sorted(tags)
+	return x.set, nil
 }
 
 // Scan reads the tags of one file. The name tells the language.
@@ -179,4 +235,6 @@ func count(tags []*Tag) {
 
 func clean(s string) string { return strings.Join(strings.Fields(html.UnescapeString(s)), " ") }
 
-var letters = regexp.MustCompile(`[\p{L}\p{N}]`)
+func hasLetter(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) >= 0
+}

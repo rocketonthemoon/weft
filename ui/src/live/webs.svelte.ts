@@ -58,14 +58,29 @@ export class Webs {
       if (r.no) throw new No(r.no);
       return { found: r.found, text: r.text };
     }
-    const pages = [];
-    this.#shell!.web("soon", m.thread, m.in.pages?.slice(1)).catch(() => {}); // the way to the next ones, while the first is read
-    for (const address of m.in.pages ?? []) {
-      const r = await this.#visit(m, address, "", left);
+    // The first is read in the tab that the person sees, the others beside it at the same time. Where a site asks for a person, or
+    // the page does not come, it is read in the tab after that, as only there somebody can answer.
+    const [first, ...others] = m.in.pages ?? [];
+    const beside = others.map((address, i) => this.#beside(`${m.thread}-r${i + 1}`, address, left).catch(() => null));
+    const pages: object[] = [];
+    for (const [i, address] of [first, ...others].entries()) {
+      const r = (i ? await beside[i - 1] : null) ?? (await this.#visit(m, address, "", left));
       if (r === "exa") pages.push({ address, exa: true });
       else pages.push(r.no ? { address, no: r.no } : { address: r.address, title: r.title, text: r.text });
     }
     return { pages };
+  }
+
+  /** Reads a page that nobody sees. null: it has to be read in the tab. */
+  async #beside(id: string, address: string, left: () => boolean): Promise<Read | null> {
+    try {
+      const went = (await this.#shell!.web("open", id, address)) as { no?: string; file?: boolean } | null;
+      if (!went || went.no || went.file || left()) return null;
+      const r = (await this.#shell!.web("read", id, false)) as Read | null;
+      return !r || r.no || r.check || r.file ? null : r;
+    } finally {
+      this.#shell!.web("close", id).catch(() => {});
+    }
   }
 
   async #visit(m: Errand, address: string, search: string, left: () => boolean): Promise<Read | "exa"> {

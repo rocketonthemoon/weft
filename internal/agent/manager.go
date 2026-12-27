@@ -201,6 +201,11 @@ func (m *Manager) headChanged(t *thread) {
 }
 
 func (m *Manager) entryChanged(t *thread, e *Entry) {
+	e.shown = 0 // all of it is sent
+	m.changed(t, e)
+}
+
+func (m *Manager) changed(t *thread, e *Entry) {
 	e.V++
 	if m.dirty[t] == nil {
 		m.dirty[t] = map[*Entry]bool{}
@@ -232,7 +237,7 @@ func (m *Manager) flush() {
 		x := Entries{Thread: t.head.ID}
 		for _, e := range t.entries {
 			if set[e] {
-				if b, err := json.Marshal(e); err == nil {
+				if b, err := e.news(); err == nil {
 					x.Entries = append(x.Entries, b)
 					m.sent += len(b)
 				}

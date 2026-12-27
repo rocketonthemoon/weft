@@ -6,8 +6,68 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const own = process.argv.find((a) => a.startsWith("--weft-origin="))?.slice("--weft-origin=".length);
 
+// Looks at places in every frame while something moves. When nothing moved for a while it looks seldom, until something wakes it.
+const looks = [];
+let restAt = 0;
+let nap = 0;
+const wake = () => {
+  restAt = performance.now() + 500;
+  if (!nap) return;
+  clearTimeout(nap);
+  nap = 0;
+  requestAnimationFrame(each);
+};
+const each = () => {
+  nap = 0;
+  let moved = false;
+  for (const look of [...looks]) {
+    const r = look();
+    if (r === undefined) looks.splice(looks.indexOf(look), 1);
+    moved ||= r === true;
+  }
+  if (moved) restAt = performance.now() + 500;
+  if (!looks.length) return void (going = false);
+  if (performance.now() < restAt) requestAnimationFrame(each);
+  else nap = setTimeout(() => { nap = 0; requestAnimationFrame(each); }, 250);
+};
+let going = false;
+const keepLooking = (look) => {
+  if (!looks.includes(look)) looks.push(look);
+  restAt = performance.now() + 500;
+  if (going) return wake();
+  going = true;
+  requestAnimationFrame(each);
+};
+if (window !== window.top) {
+  for (const what of ["scroll", "wheel", "pointerdown", "pointermove", "keydown", "input", "transitionrun", "animationstart", "load"]) addEventListener(what, wake, { capture: true, passive: true });
+  addEventListener("resize", wake, { passive: true });
+}
+
 // The browser forgets the sizes of scripts after the first 250. weft compares them before it trusts a script's map (made.mjs).
 if (window !== window.top) performance.setResourceTimingBufferSize(5000);
+
+// All pages on the canvas share a process, and there the browser runs the animation functions of every page once for each page
+// in sight: with ten pages, ten times in one picture. So each function runs once for each picture, as in a browser.
+if (window !== window.top) contextBridge.executeInMainWorld({ func: () => {
+  const raf = window.requestAnimationFrame.bind(window);
+  let last = -1, id = 0, asked = false, next = new Map(), now = new Map();
+  const ask = () => { if (!asked) { asked = true; raf(run); } };
+  const run = (t) => {
+    asked = false;
+    if (t === last) return void (next.size && ask());
+    last = t;
+    now = next;
+    next = new Map();
+    for (const [i, f] of now) if (now.delete(i)) try { f(t); } catch (e) { reportError(e); }
+  };
+  window.requestAnimationFrame = function requestAnimationFrame(f) {
+    if (typeof f !== "function") return raf(f); // the browser says what is wrong
+    next.set(++id, f);
+    ask();
+    return id;
+  };
+  window.cancelAnimationFrame = function cancelAnimationFrame(i) { if (!next.delete(i)) now.delete(i); };
+} });
 
 if (window === window.top) {
   if (location.origin === own) {
@@ -179,6 +239,7 @@ function reader() {
   const seconds = new Set();
   const now = () => {
     changed = performance.now();
+    wake(); // a change can move what is looked at
     seconds.add(Math.floor(changed / 1000));
     if (seconds.size > 20) seconds.delete(seconds.values().next().value);
   };
@@ -505,22 +566,21 @@ function editor(say) {
   // Where the chosen elements are, for as long as some are chosen.
   let chosen = [];
   let told = "";
-  let running = false;
   const follow = () => {
-    if (!chosen.length) return void (running = false);
+    if (!chosen.length) return undefined;
     const boxes = chosen.map((n) => {
       const el = element(n);
       return el?.isConnected ? { id: n, ...box(el), round: getComputedStyle(el).borderRadius } : null;
     }).filter(Boolean);
     const now = JSON.stringify(boxes);
-    if (now !== told) say("boxes", { boxes });
+    if (now === told) return false;
+    say("boxes", { boxes });
     told = now;
-    requestAnimationFrame(follow);
+    return true;
   };
 
   let pinned = [];
   let pinsTold = "";
-  let pinning = false;
   const pinAt = new Map(); // id -> element, and when it was looked for
   const find = ({ place: way, tag, text }) => {
     let el = document.documentElement;
@@ -530,7 +590,7 @@ function editor(say) {
     return (text && [...document.getElementsByTagName(tag)].find((x) => own(x).slice(0, 60) === text)) || el;
   };
   const pin = () => {
-    if (!pinned.length) return void (pinning = false);
+    if (!pinned.length) return undefined;
     const now = performance.now();
     const pins = pinned.map((p) => {
       let was = pinAt.get(p.id);
@@ -540,9 +600,10 @@ function editor(say) {
       return r?.width ? { id: p.id, x: r.x + p.fx * r.width, y: r.y + p.fy * r.height } : { id: p.id, x: p.x - scrollX, y: p.y - scrollY };
     }).map((p) => ({ id: p.id, x: Math.round(p.x), y: Math.round(p.y) }));
     const text = JSON.stringify(pins);
-    if (text !== pinsTold) say("pins", { pins });
+    if (text === pinsTold) return false;
+    say("pins", { pins });
     pinsTold = text;
-    requestAnimationFrame(pin);
+    return true;
   };
 
   // Styles that are tried. The page's own inline style comes back afterwards.
@@ -562,10 +623,7 @@ function editor(say) {
     choose(list) {
       chosen = list.slice(0, 500);
       told = "";
-      if (!running) {
-        running = true;
-        requestAnimationFrame(follow);
-      }
+      keepLooking(follow);
       return true;
     },
     show(n) {
@@ -574,14 +632,16 @@ function editor(say) {
       if (r && (r.bottom < 0 || r.top > innerHeight)) el.scrollIntoView({ block: "center" });
       return true;
     },
-    // Everything that can be seen on the page, in order.
-    layers() {
+    // Everything that can be seen on the page, in order: the first ones, and in any case the chosen one with what it is in.
+    layers(want) {
       const out = [];
+      const keep = new Set();
+      for (let e = want && element(want); e; e = e.parentElement) keep.add(e);
       const walk = (el, up, way) => {
         let i = -1;
         for (const c of el.children) {
           i++;
-          if (out.length >= 500 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(c.localName)) continue;
+          if (out.length >= 500 && !keep.has(c) || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(c.localName)) continue;
           const s = getComputedStyle(c);
           if (s.display === "none") continue;
           const n = number(c);
@@ -605,10 +665,13 @@ function editor(say) {
       const parts = texts(el);
       out.words = { parts: parts.length, now: parts.map((t) => t.data.trim()).join(" "), was: own(el) };
       const same = new Set(alike.map(element));
+      const all = ruling(el);
+      const others = new Map();
+      const count = (s) => { if (!others.has(s)) others.set(s, [...document.querySelectorAll(s)].filter((x) => !same.has(x)).length); return others.get(s); };
       for (const p of properties) {
         out.values[p] = /colou?r$/.test(p) ? hex(value(s, p)) : value(s, p);
-        const rule = tried.get(n)?.has(p) ? null : decides(el, p);
-        out.rules[p] = rule && { inline: rule.inline, selector: rule.selector, media: rule.media, declared: rule.declared, others: rule.inline ? 0 : [...document.querySelectorAll(rule.selector)].filter((x) => !same.has(x)).length };
+        const rule = tried.get(n)?.has(p) ? null : decides(el, p, all);
+        out.rules[p] = rule && { inline: rule.inline, selector: rule.selector, media: rule.media, declared: rule.declared, others: rule.inline ? 0 : count(rule.selector) };
       }
       return out;
     },
@@ -705,10 +768,7 @@ function editor(say) {
     pins(list) {
       pinned = list.slice(0, 200);
       pinsTold = "";
-      if (!pinning && pinned.length) {
-        pinning = true;
-        requestAnimationFrame(pin);
-      }
+      if (pinned.length) keepLooking(pin);
       return true;
     },
     // Text that can be seen on the page.
@@ -781,19 +841,10 @@ function editor(say) {
     return out;
   }
 
-  /** The rule that decides a property of an element now. */
-  function decides(el, property) {
-    const spelled = { "border-radius": ["border-top-left-radius"], "border-width": ["border-top-width", "border"], "border-color": ["border-top-color", "border"], "border-style": ["border-top-style", "border"], padding: ["padding-top", "padding-left"], "padding-inline": ["padding-left", "padding-right", "padding-inline-start", "padding"], "padding-block": ["padding-top", "padding-bottom", "padding-block-start", "padding"], gap: ["row-gap", "column-gap", "grid-gap"], "background-color": ["background"], "font-size": ["font"], "font-weight": ["font"] }[property] ?? [];
-    const of = (style) => {
-      for (const p of [property, ...spelled]) {
-        const v = style.getPropertyValue(p);
-        if (v) return [v, style.getPropertyPriority(p) === "important" ? 1 : 0];
-      }
-      return null;
-    };
-    let best = null;
+  /** All rules that style an element now, with what they count. They are looked for once, and not for each property. */
+  function ruling(el) {
+    const found = [];
     const layers = [];
-    const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; };
     let order = 0;
     const layer = (name) => { if (!layers.includes(name)) layers.push(name); return layers.indexOf(name); };
     const read = (list, up, media, inLayer) => {
@@ -801,20 +852,15 @@ function editor(say) {
         if (r instanceof CSSStyleRule || (up && r.constructor.name === "CSSNestedDeclarations")) {
           const selector = r instanceof CSSStyleRule ? nest(up, r.selectorText) : up;
           let mine = -1;
-          for (const s of split(selector)) {
+          for (const s of selector.includes(",") ? split(selector) : [selector]) {
             try {
               if (el.matches(s)) mine = Math.max(mine, weight(s));
             } catch {
               // ::before and the like
             }
           }
-          const got = mine >= 0 && of(r.style);
-          if (got) {
-            // Layers count from the first to the last, and everything outside of them wins. With !important it is the other way round.
-            const l = inLayer === null ? 1e6 : layer(inLayer);
-            const rank = [got[1], got[1] ? -l : l, mine, order++];
-            if (!best || better(rank, best.rank)) best = { rank, inline: false, selector, media, declared: got[0] };
-          }
+          // Layers count from the first to the last, and everything outside of them wins. With !important it is the other way round.
+          if (mine >= 0) found.push({ style: r.style, l: inLayer === null ? 1e6 : layer(inLayer), mine, order: order++, selector, media });
           if (r.cssRules?.length) read(r.cssRules, selector, media, inLayer);
         } else if (r instanceof CSSLayerStatementRule) r.nameList.forEach((n) => layer(inLayer ? `${inLayer}.${n}` : n));
         else if (r instanceof CSSLayerBlockRule) {
@@ -835,6 +881,27 @@ function editor(say) {
       }
     };
     for (const s of sheets()) read(s, "", [], null);
+    return found;
+  }
+
+  /** The rule that decides a property of an element now. */
+  function decides(el, property, all) {
+    const spelled = { "border-radius": ["border-top-left-radius"], "border-width": ["border-top-width", "border"], "border-color": ["border-top-color", "border"], "border-style": ["border-top-style", "border"], padding: ["padding-top", "padding-left"], "padding-inline": ["padding-left", "padding-right", "padding-inline-start", "padding"], "padding-block": ["padding-top", "padding-bottom", "padding-block-start", "padding"], gap: ["row-gap", "column-gap", "grid-gap"], "background-color": ["background"], "font-size": ["font"], "font-weight": ["font"] }[property] ?? [];
+    const of = (style) => {
+      for (const p of [property, ...spelled]) {
+        const v = style.getPropertyValue(p);
+        if (v) return [v, style.getPropertyPriority(p) === "important" ? 1 : 0];
+      }
+      return null;
+    };
+    let best = null;
+    const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; };
+    for (const r of all) {
+      const got = of(r.style);
+      if (!got) continue;
+      const rank = [got[1], got[1] ? -r.l : r.l, r.mine, r.order];
+      if (!best || better(rank, best.rank)) best = { rank, inline: false, selector: r.selector, media: r.media, declared: got[0] };
+    }
     const inline = el.style && of(el.style);
     if (inline && (inline[1] || !best?.rank[0])) return { inline: true, selector: "", media: [], declared: inline[0] };
     return best;

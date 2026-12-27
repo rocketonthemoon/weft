@@ -35,8 +35,10 @@ const (
 
 // Entry is one thing in a thread. Type decides which fields are set.
 type Entry struct {
-	ID   int    `json:"id"`
-	Type string `json:"type"` // user, text, thought, tool, plan, note, problem
+	shown   int    // how much of Text the interface has, in bytes; 0: it gets all
+	shownAt int    // the same in UTF-16
+	ID      int    `json:"id"`
+	Type    string `json:"type"` // user, text, thought, tool, plan, note, problem
 
 	Text   string  `json:"text,omitempty"`
 	From   string  `json:"from,omitempty"` // of a request: the agent that sent it; "" is the person
@@ -171,6 +173,7 @@ type Head struct {
 	Images   bool      `json:"images"`             // the agent can see pictures
 	Met      bool      `json:"met,omitempty"`      // it has run, so it said what it can do
 	Files    []File    `json:"files"`
+	Look     int       `json:"look"` // grows when the changes that wait are others
 	Queue    []string  `json:"queue"`
 	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one
 	Access   string    `json:"access"`           // what it may do with weft without a question

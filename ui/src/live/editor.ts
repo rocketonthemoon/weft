@@ -159,3 +159,14 @@ export function settingsEditor(el: HTMLElement, text: string, v: Values, typed: 
     close() { e.dispose(); m.dispose(); },
   };
 }
+
+/** Puts now in the place of was, which stands at a place of the text. Only what differs changes. */
+export function splice(m: Model, at: number, was: string, now: string, more = false) {
+  let from = 0;
+  while (from < was.length && from < now.length && was[from] === now[from]) from++;
+  let end = 0;
+  while (end < was.length - from && end < now.length - from && was[was.length - 1 - end] === now[now.length - 1 - end]) end++;
+  if (!more) m.pushStackElement();
+  m.pushEditOperations([], [{ range: monaco.Range.fromPositions(m.getPositionAt(at + from), m.getPositionAt(at + was.length - end)), text: now.slice(from, now.length - end) }], () => null);
+  if (!more) m.pushStackElement();
+}

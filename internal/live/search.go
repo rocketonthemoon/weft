@@ -3,12 +3,18 @@ package live
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -28,7 +34,8 @@ type query struct {
 	Word  bool   `json:"word"`
 	Regex bool   `json:"regex"`
 
-	re *regexp.Regexp
+	re  *regexp.Regexp
+	has needle // what every hit holds; no text if that is not known
 }
 
 type hit struct {
@@ -58,6 +65,12 @@ func (q *query) ready() error {
 	if q.re, err = regexp.Compile(text); err != nil {
 		return httpError{http.StatusBadRequest, "That is not a complete regular expression yet."}
 	}
+	if tree, err := syntax.Parse(text, syntax.Perl); err == nil {
+		q.has = needleOf(tree.Simplify())
+	}
+	if strings.ContainsAny(q.has.text, "\n\r") {
+		q.has = needle{}
+	}
 	return nil
 }
 
@@ -65,23 +78,49 @@ func inWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsD
 
 // each finds the hits in a text, line by line.
 func (q *query) each(text []byte, fn func(line int, row []byte, at []int)) {
-	for i := 1; len(text) > 0; i++ {
-		row, rest, _ := bytes.Cut(text, []byte("\n"))
-		text = rest
-		row = bytes.TrimSuffix(row, []byte("\r"))
-		for _, at := range q.re.FindAllSubmatchIndex(row, -1) {
-			if at[0] == at[1] {
+	line, at := 1, 0 // at begins this line
+	next := [2]int{}
+	if q.has.text == "" {
+		for ; at < len(text); line++ {
+			end := len(text)
+			if n := bytes.IndexByte(text[at:], '\n'); n >= 0 {
+				end = at + n
+			}
+			q.row(line, bytes.TrimSuffix(text[at:end], []byte("\r")), fn)
+			at = end + 1
+		}
+		return
+	}
+	for at < len(text) {
+		i := q.has.in(text, at, &next)
+		if i < 0 {
+			return
+		}
+		line += bytes.Count(text[at:i], []byte("\n"))
+		at += bytes.LastIndexByte(text[at:i], '\n') + 1
+		end := len(text)
+		if n := bytes.IndexByte(text[i:], '\n'); n >= 0 {
+			end = i + n
+		}
+		q.row(line, bytes.TrimSuffix(text[at:end], []byte("\r")), fn)
+		at = end + 1
+		line++
+	}
+}
+
+func (q *query) row(line int, row []byte, fn func(line int, row []byte, at []int)) {
+	for _, at := range q.re.FindAllSubmatchIndex(row, -1) {
+		if at[0] == at[1] {
+			continue
+		}
+		if q.Word {
+			before, _ := utf8.DecodeLastRune(row[:at[0]])
+			after, _ := utf8.DecodeRune(row[at[1]:])
+			if inWord(before) || inWord(after) {
 				continue
 			}
-			if q.Word {
-				before, _ := utf8.DecodeLastRune(row[:at[0]])
-				after, _ := utf8.DecodeRune(row[at[1]:])
-				if inWord(before) || inWord(after) {
-					continue
-				}
-			}
-			fn(i, row, at)
 		}
+		fn(line, row, at)
 	}
 }
 
@@ -113,6 +152,64 @@ func readPlain(root *os.Root, name string) ([]byte, bool) {
 	return b, err == nil && utf8.Valid(b) && !bytes.Contains(b[:min(len(b), 8000)], []byte{0})
 }
 
+// reader reads many files of a project, one after the other. The folder of the last one stays open: files come folder by
+// folder, and a root walks through all folders above a file each time.
+type reader struct {
+	root *os.Root
+	dir  string
+	in   *os.Root
+	buf  []byte
+}
+
+func (r *reader) close() {
+	if r.in != nil {
+		_ = r.in.Close()
+	}
+	r.in = nil
+}
+
+// read gives what is in a file until the next one is read. Links are left out, as in readPlain.
+func (r *reader) read(name string) ([]byte, bool) {
+	dir, base := path.Split(name)
+	in := r.root
+	if dir != "" {
+		if r.in == nil || r.dir != dir {
+			r.close()
+			var err error
+			if r.in, err = r.root.OpenRoot(filepath.FromSlash(dir)); err != nil {
+				r.in = nil
+				return nil, false
+			}
+			r.dir = dir
+		}
+		in = r.in
+	}
+	info, err := in.Lstat(base)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxText {
+		return nil, false
+	}
+	f, err := in.Open(base)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	r.buf = slices.Grow(r.buf[:0], int(info.Size())+512)
+	for {
+		if len(r.buf) == cap(r.buf) {
+			r.buf = slices.Grow(r.buf, 64<<10)
+		}
+		n, err := f.Read(r.buf[len(r.buf):cap(r.buf)])
+		r.buf = r.buf[:len(r.buf)+n]
+		if err == io.EOF {
+			return r.buf, true
+		} else if err != nil {
+			return nil, false
+		}
+	}
+}
+
+func isText(b []byte) bool { return bytes.IndexByte(b[:min(len(b), 8000)], 0) < 0 && utf8.Valid(b) }
+
 // search looks through the project's own files.
 func (s *Server) search(ctx context.Context, ss *session, root *os.Root, q query) (any, error) {
 	if err := q.ready(); err != nil {
@@ -120,15 +217,43 @@ func (s *Server) search(ctx context.Context, ss *session, root *os.Root, q query
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchTime)
 	defer cancel()
-	names := s.projectFiles(ctx, ss)
+	names, all := listFiles(ctx, ss.project.Folder, s.trusts(ss)) // each time: a file that is new is found too
 	found := make([]foundFile, len(names))
-	next := make(chan int)
+	var next atomic.Int64
+	var enough atomic.Bool
 	var work sync.WaitGroup
-	for range 4 {
+	// The first hits are listed. Once all files up to one are read and have more than those, the others change nothing.
+	var order sync.Mutex
+	done, upTo, sum := make([]bool, len(names)), 0, 0
+	read := func(from, to int) {
+		order.Lock()
+		defer order.Unlock()
+		for i := from; i < to; i++ {
+			done[i] = true
+		}
+		for ; upTo < len(names) && done[upTo]; upTo++ {
+			sum += found[upTo].Count
+		}
+		if sum > maxHits {
+			enough.Store(true)
+		}
+	}
+	const some = 32 // files that one worker takes at a time: neighbours, mostly of one folder
+	for range max(4, min(8, runtime.NumCPU())) {
 		work.Go(func() {
-			for i := range next {
-				b, ok := readPlain(root, names[i])
-				if !ok {
+			r := reader{root: root}
+			defer r.close()
+			for i, from, end := 0, 0, 0; ; i++ {
+				if i == end {
+					read(from, end)
+					from = int(next.Add(some)) - some
+					i, end = from, min(from+some, len(names))
+				}
+				if i >= len(names) || enough.Load() || ctx.Err() != nil {
+					return
+				}
+				b, ok := r.read(names[i])
+				if !ok || q.has.text != "" && q.has.in(b, 0, &[2]int{}) < 0 || !isText(b) {
 					continue
 				}
 				f := foundFile{Path: names[i]}
@@ -146,19 +271,12 @@ func (s *Server) search(ctx context.Context, ss *session, root *os.Root, q query
 			}
 		})
 	}
-	for i := range names {
-		if ctx.Err() != nil {
-			break
-		}
-		next <- i
-	}
-	close(next)
 	work.Wait()
 	out := struct {
 		Files []foundFile `json:"files"`
 		Count int         `json:"count"`
 		More  bool        `json:"more"` // than are listed
-	}{Files: []foundFile{}, More: ctx.Err() != nil}
+	}{Files: []foundFile{}, More: ctx.Err() != nil || !all}
 	for _, f := range found {
 		if f.Count == 0 {
 			continue

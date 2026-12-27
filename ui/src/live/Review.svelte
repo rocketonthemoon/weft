@@ -37,7 +37,7 @@
     }
   }
   $effect(() => {
-    void agents.thread?.files;
+    void agents.look;
     void agents.open;
     load();
   });

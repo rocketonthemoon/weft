@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/term"
 	"github.com/rocketonthemoon/weft/internal/tools"
 )
 
@@ -62,7 +63,7 @@ func (s *Server) terminalTools() {
 				id = p.ID
 				s.changed()
 				s.mu.Unlock()
-				s.quiet(ctx, p, 0, 5*time.Second) // its first line
+				s.quiet(ctx, p, 0, "", 5*time.Second) // its first line
 			}
 			p, err := s.agentTerm(u, id)
 			if err != nil {
@@ -84,7 +85,7 @@ func (s *Server) terminalTools() {
 			if in.Seconds <= 0 {
 				in.Seconds = 10
 			}
-			still := s.quiet(ctx, p, from, time.Duration(min(in.Seconds, 600))*time.Second)
+			still := s.quiet(ctx, p, from, in.Text, time.Duration(min(in.Seconds, 600))*time.Second)
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			new := min(p.printed-from, len(p.past))
@@ -213,19 +214,27 @@ func (s *Server) agentTerm(u use, id string) (*proc, error) {
 }
 
 // quiet waits until a terminal printed something after from and then nothing for a moment. It says whether it still prints.
-func (s *Server) quiet(ctx context.Context, p *proc, from int, most time.Duration) bool {
+// typed is what was typed right before, which the terminal shows again: a command that has said nothing else yet still works.
+func (s *Server) quiet(ctx context.Context, p *proc, from int, typed string, most time.Duration) bool {
 	end := time.Now().Add(most)
 	was, since := -1, time.Now()
+	said := typed == ""
 	for time.Now().Before(end) {
 		s.mu.Lock()
-		now, open := p.printed, p.term != nil
+		now, open, t := p.printed, p.term != nil, p.term
 		s.mu.Unlock()
 		if !open {
 			return false
 		}
 		if now != was {
 			was, since = now, time.Now()
-		} else if now > from && time.Since(since) > 800*time.Millisecond {
+			if !said {
+				s.mu.Lock()
+				text := term.Plain(p.past[len(p.past)-min(now-from, len(p.past)):])
+				s.mu.Unlock()
+				said = !strings.HasPrefix(bare(typed), bare(text)) // it can come in pieces, and in several lines
+			}
+		} else if q := time.Since(since); said && now > from && (q > 800*time.Millisecond || q > 120*time.Millisecond && t.AtPrompt()) {
 			return false
 		}
 		select {
@@ -236,3 +245,5 @@ func (s *Server) quiet(ctx context.Context, p *proc, from int, most time.Duratio
 	}
 	return time.Since(since) < 800*time.Millisecond
 }
+
+func bare(text string) string { return strings.Join(strings.Fields(text), "") }
