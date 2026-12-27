@@ -130,7 +130,7 @@ func (m *Manager) goOn(t *thread) {
 		m.pause(t, "The agent needs you: "+why)
 		return
 	case is == "reached" && len(t.failed) == 0 && len(t.halted) > 0:
-		m.pause(t, "The agent says it is reached, but "+names(t.halted)+" did not finish, so nothing confirms that.")
+		m.pause(t, "The agent says that it is reached, but "+names(t.halted)+" did not finish, so nothing confirms that.")
 		return
 	case is == "reached" && len(t.failed) == 0 && (len(t.old) == 0 || g.doubt || g.Paused):
 		e := &Entry{Type: "goal", Text: "Goal reached. " + why}
@@ -138,10 +138,7 @@ func (m *Manager) goOn(t *thread) {
 			e.Unsure, e.Text = true, "The agent says that the goal is reached. "+why
 		}
 		if len(t.old) > 0 {
-			e.Text += "\n" + names(t.old) + " still fails, as before."
-			if len(t.old) > 1 {
-				e.Text = strings.TrimSuffix(e.Text, "still fails, as before.") + "still fail, as before."
-			}
+			e.Text += "\n" + names(t.old) + " already failed before this."
 		} else if !t.passed {
 			e.Text += "\nweft had no checks to run, so nothing else confirms that."
 		}
@@ -159,7 +156,7 @@ func (m *Manager) goOn(t *thread) {
 		}
 	case is == "reached":
 		g.doubt = true
-		yet = "Not reached yet: " + names(t.old) + " failed, as before."
+		yet = "Not reached yet: " + names(t.old) + " fails, as it did before."
 		more = "If that is part of the goal, repair it. If it is not, say again that the goal is reached, and why this does not matter."
 	}
 	if limit := t.head.Quota.reached(time.Now()); g.idle > 0 && limit != "" {
@@ -167,7 +164,7 @@ func (m *Manager) goOn(t *thread) {
 		return
 	}
 	if g.idle >= idleTurns {
-		m.pause(t, "The agent only talked the last times, and did nothing.")
+		m.pause(t, fmt.Sprintf("The agent answered %d times without doing anything.", idleTurns))
 		return
 	}
 	m.begin(t, Request{Text: goalWords(g, yet, more, append(append([]Check{}, t.failed...), t.old...)), From: Weft, Auto: "goal"}, nil)

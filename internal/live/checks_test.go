@@ -98,6 +98,32 @@ func TestChecksOfAProject(t *testing.T) {
 	}
 }
 
+func TestARepairThatFails(t *testing.T) {
+	repairs := filepath.Join(t.TempDir(), "repairs")
+	file(t, repairs, "say I can't")
+	d := newDeck(t, map[string]string{"FAKE_REPAIR": repairs})
+	file(t, filepath.Join(d.dir, "app.txt"), "ok")
+	d.choose(grep("ok"), 200)
+	d.checked(agent.CheckPassed)
+	last := func(says string) {
+		t.Helper()
+		list := d.until(d.thread, agent.Idle)
+		e := list[len(list)-1]
+		if e.Type != "checks" || e.Checks[0].Status != agent.CheckFailed || !e.Repair || !strings.Contains(e.Text, says) {
+			t.Fatalf("%+v", e)
+		}
+	}
+	d.send("write app.txt wrong")
+	last("changed nothing")
+	d.send("write other.txt one")
+	last("since an earlier change in this thread")
+	// What was said of changes that are gone is gone too.
+	d.call("POST", "/live/threads/reject", map[string]any{"thread": d.thread}, nil, 200)
+	if h, list := d.read(d.thread); len(h.Failing) > 0 || list[len(list)-1].Repair || len(d.checks().Last) > 0 {
+		t.Errorf("%+v", list[len(list)-1])
+	}
+}
+
 func TestAScriptThatChangesAsksAgain(t *testing.T) {
 	d := newDeck(t, nil)
 	script := func(s string) { file(t, filepath.Join(d.dir, "package.json"), `{"scripts":{"lint":"`+s+`"}}`) }

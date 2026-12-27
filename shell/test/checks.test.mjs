@@ -54,17 +54,18 @@ after(async () => {
 
 test("weft offers the project's checks, and runs none before the person chose", async () => {
   await say("write trips.js const trips = 4;");
-  await win.getByText(/weft can run npm run lint after each change/).waitFor();
+  await win.getByRole("button", { name: "Keep all" }).click(); // one decision at a time
+  await win.getByText(/Run npm run lint after each change/).waitFor();
   assert.equal(await win.locator(".thread .checks").count(), 0);
   await shoot("checks-offer");
-  await win.getByRole("button", { name: "Look at it" }).click();
+  await win.getByRole("button", { name: "Choose checks" }).click();
   assert.equal(await run().getByLabel("Lint").isChecked(), true);
   assert.equal(await run().getByLabel("Tests").isChecked(), false, "what can take long is only proposed");
   await run().getByText("node check.cjs").waitFor();
   await shoot("checks-choose");
   await run().getByRole("button", { name: "Use these checks" }).click();
   await run().getByText("Passed").waitFor();
-  assert.equal(await win.getByText(/weft can run/).count(), 0);
+  assert.equal(await win.getByText(/after each change/).count(), 0);
   await shoot("checks-passed");
 });
 
@@ -74,7 +75,7 @@ test("the agent repairs what it broke", async () => {
   await line("Checks passed").waitFor();
   await line("Lint failed").getByRole("button", { name: /Lint failed/ }).click();
   await line("Lint failed").getByText("Unexpected var, use let or const instead").waitFor();
-  await win.getByRole("button", { name: /^weft: / }).first().waitFor();
+  await win.getByRole("button", { name: "weft asked Skipper to repair: Lint" }).first().waitFor();
   assert.equal(readFileSync(path.join(project, "trips.js"), "utf8"), "const trips = 5;");
   await shoot("checks-repaired");
 });
@@ -98,7 +99,7 @@ test("after it could not repair it, it is the person's turn", async () => {
   writeFileSync(repairs, "write trips.js var trips = 7; // tried");
   await say("write trips.js var trips = 8;");
   const now = win.locator(".thread .checks").last();
-  await now.getByText(/failed, as before|Now it is your turn/).waitFor();
+  await now.getByText(/since an earlier change in this thread/).waitFor();
   await shoot("checks-yours");
 });
 

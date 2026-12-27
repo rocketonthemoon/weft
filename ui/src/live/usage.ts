@@ -29,12 +29,15 @@ export function left(m: Meter): string {
 
 export const stands = (p: Pool) => (p.state === "exhausted" ? "Used up" : p.state === "unavailable" ? "Not available" : "");
 
+/** The time as the person's system writes it. */
+export const clock = (d: Date, as?: string) => d.toLocaleTimeString(as, { hour: "numeric", minute: "2-digit" });
+
 /** "Resets 18:00", with the day if it is not today. */
-export function resets(at: string | undefined, now = new Date()): string {
+export function resets(at: string | undefined, now = new Date(), as?: string): string {
   const d = new Date(at ?? "");
   if (Number.isNaN(d.getTime()) || d <= now) return "";
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const time = clock(d, as);
   if (d.toDateString() === now.toDateString()) return `Resets at ${time}`;
   const far = d.getTime() - now.getTime() > 6 * 86_400_000;
-  return `Resets ${d.toLocaleDateString("en-GB", far ? { day: "numeric", month: "long" } : { weekday: "long" })}, ${time}`;
+  return `Resets ${d.toLocaleDateString(as ?? "en", far ? { day: "numeric", month: "long" } : { weekday: "long" })}, ${time}`;
 }

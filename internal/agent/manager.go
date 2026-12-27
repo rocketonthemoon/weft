@@ -116,16 +116,18 @@ type thread struct {
 	waited    int64   // for the person, in this turn
 	failed    []Check // what the last checks found that is new, and what was so before
 	old       []Check
-	halted    []Check         // what did not finish
-	passed    bool            // at least one did
-	auto      bool            // weft began it by itself
-	unchecked bool            // it changed files since the last checks
-	base      string          // the snapshot before that
-	was       *outcome        // how the checks were before that; nil if nobody knows
-	repairs   int             // how often it tried to repair what the checks found, since the person asked
-	repaired  string          // what they found the last time
-	key       string          // the running agent uses weft's tools with it
-	doing     context.Context // ends with the turn, or when it is stopped
+	ours      map[string]string // checks that this thread broke, and what they said
+	repairing []Check           // what the agent repairs in this turn
+	halted    []Check           // what did not finish
+	passed    bool              // at least one did
+	auto      bool              // weft began it by itself
+	unchecked bool              // it changed files since the last checks
+	base      string            // the snapshot before that
+	was       *outcome          // how the checks were before that; nil if nobody knows
+	repairs   int               // how often it tried to repair what the checks found, since the person asked
+	repaired  string            // what they found the last time
+	key       string            // the running agent uses weft's tools with it
+	doing     context.Context   // ends with the turn, or when it is stopped
 	endDoing  context.CancelFunc
 }
 
@@ -816,7 +818,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 			g.idle = 0
 		}
 	}
-	t.failed, t.old, t.halted, t.passed = nil, nil, nil, false
+	t.failed, t.old, t.halted, t.passed, t.repairing = nil, nil, nil, false, nil
 	t.used, t.waited = nil, 0
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()

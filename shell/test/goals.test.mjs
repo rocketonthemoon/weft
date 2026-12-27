@@ -50,7 +50,8 @@ before(async () => {
   await win.getByRole("button", { name: "Close the settings" }).click();
   await box().fill("write trips.js const trips = 4;");
   await win.keyboard.press("Enter");
-  await win.getByRole("button", { name: "Look at it" }).click();
+  await win.getByRole("button", { name: "Keep all" }).click(); // one decision at a time
+  await win.getByRole("button", { name: "Choose checks" }).click();
   await win.getByRole("button", { name: "Use these checks" }).click();
   await win.getByRole("region", { name: "Checks" }).getByText("Passed").waitFor();
 });
@@ -63,7 +64,7 @@ test("reached is only believed when the checks pass", async () => {
   await aim("write trips.js var trips = 5;\ntool goal {\"is\":\"reached\",\"why\":\"All trips are there.\"}", ["rest 1500; write trips.js const trips = 5; tool goal {\"is\":\"reached\",\"why\":\"All trips are there, and the lint passes.\"}"]);
   await shoot("goal-write");
   await win.keyboard.press("Enter");
-  await win.getByRole("button", { name: "weft: Not reached yet: Lint failed." }).waitFor();
+  await win.getByRole("button", { name: "Goal not reached yet: Lint failed. Skipper goes on" }).waitFor();
   await shoot("goal-works");
   await win.getByText("Goal reached. All trips are there, and the lint passes.").waitFor();
   assert.equal(await strip().count(), 0);
@@ -90,7 +91,7 @@ test("Pause and Clear work at once", async () => {
   await aim("rest 60000", ["say on"]);
   await win.keyboard.press("Enter");
   await strip().getByRole("button", { name: "Pause" }).click();
-  await strip().getByText("You paused it. Skipper still ends what it does now.").waitFor();
+  await strip().getByText("You paused it. Skipper finishes its current turn first.").waitFor();
   await strip().getByRole("button", { name: "Go on" }).click();
   await strip().getByRole("button", { name: "Pause" }).waitFor();
   await strip().getByRole("button", { name: "Clear" }).click();
@@ -123,6 +124,28 @@ test("what is typed after /goal is never taken for something else", async () => 
   await strip().waitFor({ state: "detached" });
   await win.getByRole("button", { name: "Send", exact: true }).waitFor();
   assert.equal(await win.getByText("Not reached yet.").count(), before);
+});
+
+test("in a small window the question and the message keep their room", async () => {
+  await weft.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(900, 500); w.setSize(960, 540); });
+  await aim("write other.js const a = 1;\nrest 1500\nrun node -p 1+1", ["say on"]);
+  await win.keyboard.press("Enter");
+  await strip().waitFor();
+  for (const s of ["say one", "say two", "say three"]) { await box().fill(s); await win.keyboard.press("Enter"); }
+  await win.getByText("3 messages are sent next").waitFor();
+  const high = await win.evaluate(() => document.querySelector(".thread").clientHeight);
+  await shoot("goal-small");
+  assert.ok(high > 80, `${high}`);
+  await win.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  const r = await win.evaluate(() => { const at = (s) => document.querySelector(s).getBoundingClientRect(); return { pane: at("aside.agent").bottom, box: at(".composer").bottom, ask: at(".asks .ask").bottom, title: at(".asks .may").top, from: at(".thread").top, to: at(".thread").bottom }; });
+  await shoot("goal-small-asks");
+  assert.ok(r.box <= r.pane + 1 && r.title >= r.from && r.ask <= r.to + 1, JSON.stringify(r));
+  await box().fill("/goal clear");
+  await win.keyboard.press("Escape");
+  await win.keyboard.press("Enter");
+  await strip().waitFor({ state: "detached" });
+  await weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+  await win.getByRole("button", { name: "Send", exact: true }).waitFor();
 });
 
 test("after weft was closed a goal waits for the person", async () => {

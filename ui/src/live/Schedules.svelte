@@ -79,7 +79,7 @@
       <article aria-label={first(x.text)} class:off={!x.on}>
         <div class="line"><State is={sign(r)} /><h2 title={x.text}>{first(x.text)}</h2></div>
         <p>{often(x)}{agents.list.length > 1 || !agents.list.some((a) => a.id === x.agent) ? `, with ${by(x.agent)}` : ""}. {x.on && x.next ? `Next ${moment(x.next)}.` : x.why ? `Off: ${x.why}` : x.every === "once" && r ? "It is over." : "Paused."}</p>
-        {#if r}<p>Last {moment(r.due)}: {#if r.thread && status(r)}<button class="link" onclick={() => onthread(r.thread!)}>{ran(r)}</button>{:else}{ran(r)}{/if}{#if x.runs.length > 1}{" "}<button class="link" aria-expanded={past === x.id} onclick={() => (past = past === x.id ? 0 : x.id)}>{past === x.id ? "Hide the runs before" : "Show the runs before"}</button>{/if}</p>{/if}
+        {#if r}<p>Last run {moment(r.due)}: {#if r.thread && status(r)}<button class="link" onclick={() => onthread(r.thread!)}>{ran(r)}</button>{:else}{ran(r)}{/if}{#if x.runs.length > 1}{" "}<button class="link" aria-expanded={past === x.id} onclick={() => (past = past === x.id ? 0 : x.id)}>{past === x.id ? "Hide the runs before" : "Show the runs before"}</button>{/if}</p>{/if}
         {#if past === x.id}<ul>{#each x.runs.slice(1) as o, i (i)}<li>{moment(o.due)}: {#if o.thread && status(o)}<button class="link" onclick={() => onthread(o.thread!)}>{ran(o)}</button>{:else}{ran(o)}{/if}</li>{/each}</ul>{/if}
         {#if sure === x.id}
           <!-- svelte-ignore a11y_autofocus -->
@@ -97,8 +97,8 @@
 <style>
   section { position: absolute; inset: 0; overflow: auto; background: var(--bg); }
   .page { max-width: 760px; padding: 20px 32px 48px; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 8px; }
-  h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 8px; }
+  h1 { margin: 0; white-space: nowrap; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); }
   h2 { margin: 0; overflow: hidden; font-size: inherit; font-weight: 600; color: var(--ink-hi); text-overflow: ellipsis; white-space: nowrap; }
   p { max-width: 70ch; margin: 0; color: var(--ink-3); overflow-wrap: anywhere; }
   .head + p { margin-bottom: 16px; }

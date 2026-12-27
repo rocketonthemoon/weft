@@ -146,7 +146,19 @@ func (m *Manager) checkAfter(t *thread) bool {
 	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || g != nil && g.is == "reached") { // reached is only believed when it is checked
 		t.unchecked = true
 	}
-	if !run || !t.unchecked || slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept }) {
+	waits := slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
+	if broken := t.repairing; broken != nil && !t.unchecked && !waits { // it changed nothing, so nothing is checked again
+		t.repairing = nil
+		m.entryChanged(t, t.add(&Entry{Type: "checks", Checks: broken, Text: "The agent changed nothing, so this still fails.", Repair: true}))
+		for _, c := range broken {
+			t.head.Failing = append(t.head.Failing, c.Name)
+		}
+		m.headChanged(t)
+		m.save(t)
+		return false
+	}
+	t.repairing = nil
+	if !run || !t.unchecked || waits {
 		return false
 	}
 	if t.head.Access == AskAlways {
@@ -253,22 +265,31 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 	}
 	var broken []Check
 	was := t.was
-	unsure := false
+	unsure, since := false, true // since: all of it failed since an earlier change of this thread, and says the same
 	for i := range e.Checks {
 		c := &e.Checks[i]
 		switch {
 		case c.Status == CheckRuns:
 			c.Status = CheckStopped
+		case c.Status == CheckPassed:
+			delete(t.ours, c.Name)
 		case c.Status != CheckFailed:
 		case c.Fresh:
-			broken = append(broken, *c)
+			broken, since = append(broken, *c), false
+		case t.ours[c.Name] != "":
+			broken, since = append(broken, *c), since && t.ours[c.Name] == saidOf(*c)
+			t.ours[c.Name] = saidOf(*c)
 		case was == nil || !was.known[c.Name]:
-			unsure = true
+			unsure, since = true, false
 			broken = append(broken, *c)
 		case was.fails(c.Name):
 			c.Status = CheckBefore
 		default:
-			broken = append(broken, *c)
+			broken, since = append(broken, *c), false
+			if t.ours == nil {
+				t.ours = map[string]string{}
+			}
+			t.ours[c.Name] = saidOf(*c)
 		}
 	}
 	if t.checking != mine || m.closed {
@@ -303,6 +324,8 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 	case t.aims(): // it is part of the next round
 	case !repair:
 		e.Repair = true
+	case since && t.repairs == 0:
+		e.Text, e.Repair = "This has failed since an earlier change in this thread.", true
 	case unsure:
 		e.Text, e.Repair = "weft can't tell whether this was so before the agent began.", true
 	case m.othersWork(t):
@@ -310,7 +333,7 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 	case t.repairs >= mostRepairs:
 		e.Text, e.Repair = fmt.Sprintf("The agent tried %d times to repair this. Now it is your turn.", mostRepairs), true
 	case again == t.repaired:
-		e.Text, e.Repair = "The agent tried to repair this, and it is as before. Now it is your turn.", true
+		e.Text, e.Repair = "The agent tried to repair this, and it still fails in the same way. Now it is your turn.", true
 	}
 	t.head.Failing = nil
 	for _, c := range broken {
@@ -325,6 +348,7 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 		t.repaired = again
 		t.repairs++
 		m.begin(t, Request{Text: repairWords(broken), From: Weft, Auto: "repair"}, nil)
+		t.repairing = broken
 		return
 	}
 	m.save(t)
@@ -332,6 +356,16 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 }
 
 func (o *outcome) fails(name string) bool { _, ok := o.failed[name]; return ok }
+
+func saidOf(c Check) string { return "failed: " + gist(c.Output) }
+
+// taken forgets what the checks said of changes that are taken back. m.mu is held.
+func (t *thread) taken() {
+	t.ours, t.head.Failing = nil, nil
+	if n := len(t.entries); n > 0 && t.entries[n-1].Type == "checks" {
+		t.entries[n-1].Repair = false
+	}
+}
 
 func gistOf(list []Check) string {
 	var out []string
@@ -501,6 +535,7 @@ func (m *Manager) Repair(id string, entry int) error {
 		// The person looked at it, so the agent gets all of its tries again.
 		t.repairs, t.repaired = 1, gistOf(broken)
 		m.begin(t, Request{Text: repairWords(broken), From: Weft, Auto: "repair"}, nil)
+		t.repairing = broken
 		return nil
 	}
 	return Refused("There is nothing to repair any more.")

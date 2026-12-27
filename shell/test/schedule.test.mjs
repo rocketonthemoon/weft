@@ -65,10 +65,10 @@ test("a task is planned from the message, and runs in a thread of its own", asyn
   await page().getByLabel("Time").fill("17:30");
   await page().getByRole("button", { name: "Schedule", exact: true }).click();
   const x = task("say The timetable is fine.");
-  await x.getByText(/^Every Friday at 17:30\. Next (on Friday|today|tomorrow) at 17:30\.$/).waitFor();
+  await x.getByText(/^Every Friday at \d?\d:30( PM)?\. Next (on Friday|today|tomorrow) at \d?\d:30( PM)?\.$/).waitFor();
   await x.getByRole("button", { name: "Run now" }).click();
   await says("The timetable is fine.");
-  await win.getByRole("button", { name: "Scheduled. Every Friday at 17:30" }).waitFor();
+  await win.getByRole("button", { name: /^Scheduled\. Every Friday at/ }).waitFor();
   await x.getByRole("button", { name: "Done" }).waitFor();
   await shoot("schedule-ran");
 });
@@ -87,11 +87,11 @@ test("a wrong time is said in the form", async () => {
 test("one is paused, changed and deleted", async () => {
   const x = task("say The timetable is fine.");
   await x.getByRole("button", { name: "Pause" }).click();
-  await x.getByText("Every Friday at 17:30. Paused.").waitFor();
+  await x.getByText(/^Every Friday at .*30( PM)?\. Paused\.$/).waitFor();
   await x.getByRole("button", { name: "Edit" }).click();
   await page().getByLabel("How often").selectOption("Every day");
   await page().getByRole("button", { name: "Save" }).click();
-  await x.getByText("Every day at 17:30. Paused.").waitFor();
+  await x.getByText(/^Every day at .*30( PM)?\. Paused\.$/).waitFor();
   await x.getByRole("button", { name: "Resume" }).click();
   await x.getByRole("button", { name: "Pause" }).waitFor();
 });
@@ -109,11 +109,11 @@ test("what was missed runs once when weft is back, and says so", async () => {
   await start();
   await win.getByRole("button", { name: /ferry/ }).first().click();
   await withRightPane(win);
-  await win.getByText(/“say The timetable is fine\.” was due (today|yesterday) at 17:30, when weft was not open with this project\. It runs now\./).waitFor();
+  await win.getByText(/“say The timetable is fine\.” was due (today|yesterday) at \d?\d:30( PM)?, when weft was not open with this project\. It runs now\./).waitFor();
   await shoot("schedule-late");
   await win.getByRole("button", { name: "Open its thread" }).click();
   await says("The timetable is fine.");
-  await win.getByRole("button", { name: "Scheduled. Every day at 17:30" }).click();
+  await win.getByRole("button", { name: /^Scheduled\. Every day at/ }).click();
   const x = task("say The timetable is fine.");
   await x.getByRole("button", { name: "Done, started late" }).waitFor();
   await x.getByRole("button", { name: "Show the runs before" }).click();

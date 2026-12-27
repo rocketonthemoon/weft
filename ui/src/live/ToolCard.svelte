@@ -49,7 +49,7 @@
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
-    <span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
+    {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono">{short(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
@@ -123,9 +123,19 @@
   .line .more { flex: 0 0 100%; }
   pre.more { padding: 6px 8px; font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .may { margin: 9px 0; }
+  /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
+  .asks { max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
+  :global(.low) .asks .may { margin: 0 0 6px; }
+  :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(10px); }
+  :global(.low) .asks .may:not(:empty) { margin-left: 35px; }
+  :global(.low) .asks > .card { min-height: 40px; margin-bottom: 4px; }
+  .asks > * { flex: none; }
+  .asks > .card { flex: 0 1 auto; min-height: 46px; overflow: auto; }
   .who { display: flex; align-items: center; gap: 10px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
-  .may { margin: 9px 0; }
   .asks .card { margin-bottom: 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); }
   .asks .head { padding: 4px 12px; gap: 10px; }
   .asks .head.big { min-height: 38px; padding: 9px 12px; }
@@ -138,6 +148,9 @@
   .ask button:hover { background: var(--blue); color: var(--on); }
   kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: var(--ink-2); pointer-events: none; }
   .ask:not(:has(kbd)) { margin-bottom: 6px; }
+  :global(.low) .ask { margin-block: 4px 0; }
+  :global(.low) .ask kbd { display: none; }
+  :global(.low) .ask + p { margin-top: 5px; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }

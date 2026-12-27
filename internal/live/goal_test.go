@@ -102,7 +102,7 @@ func TestAFaultFromBeforeIsAskedAboutOnce(t *testing.T) {
 		t.Fatalf("%d rounds, %+v", rounds(list), h.Goal)
 	}
 	end := list[len(list)-1]
-	d.has(end.Text, "The agent says that the goal is reached", "Mine still fails, as before")
+	d.has(end.Text, "The agent says that the goal is reached", "Mine already failed before this")
 	if !end.Unsure {
 		t.Error("it shows as done")
 	}
@@ -133,7 +133,7 @@ func TestAGoalThatStandsStill(t *testing.T) {
 	d := aim(t, "say hm")
 	d.goal("say hm")
 	h, list := d.rests()
-	d.paused(h, "only talked")
+	d.paused(h, "without doing anything")
 	if rounds(list) != 2 || h.Goal.Turns != 3 {
 		t.Errorf("%d rounds, %+v", rounds(list), h.Goal)
 	}

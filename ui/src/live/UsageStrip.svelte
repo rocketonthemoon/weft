@@ -22,7 +22,10 @@
     .sort((a, b) => Number(b.m.status === "exceeded") - Number(a.m.status === "exceeded"))[0]);
   const key = $derived(near ? `${near.p.poolId} ${near.m.meterId} ${near.m.status} ${near.m.resetsAt ?? ""}` : "");
   let seen = $state("");
+  function esc(e: KeyboardEvent) { if (open && e.key === "Escape") { e.stopPropagation(); onclose(); } }
 </script>
+
+<svelte:window onkeydowncapture={esc} />
 
 {#if open}
   <section class="usage" aria-label="Usage">
@@ -56,18 +59,19 @@
         <div class="meter">
           <div class="row"><span class="name">Context</span><span class="space"></span><span class="left">{full}% full</span></div>
           <div class="bar" role="meter" aria-label="Context" aria-valuemin="0" aria-valuemax="100" aria-valuenow={full} aria-valuetext="{full}% full"><i style:width="{full}%"></i></div>
-          <div class="when">{many(context.used)} of the {many(context.size)} tokens that {by} can keep in mind</div>
+          <div class="when">{many(context.used)} of the {many(context.size)} tokens that fit</div>
         </div>
       </div>
     {/if}
   </section>
-{:else if near && seen !== key}
+{/if}
+{#if near && seen !== key}
   <div class="near" role="status"><button class="say" title="Show the usage" onclick={onopen}>{near.m.label || near.p.label || "Limit"}: {near.m.status === "exceeded" ? "reached" : left(near.m) || "nearly reached"}{resets(near.m.resetsAt) ? `. ${resets(near.m.resetsAt)}` : ""}</button>
     <button class="icon" aria-label="Hide" title="Hide" onclick={() => (seen = key)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
 {/if}
 
 <style>
-  .usage { display: flex; flex-direction: column; gap: 10px; flex: 0 1 auto; min-height: 60px; max-height: 45vh; overflow: auto; margin: 6px 8px 0; padding: 6px 6px 12px 10px; background: var(--raised); }
+  .usage { display: flex; flex-direction: column; gap: 10px; position: absolute; left: 8px; right: 8px; bottom: 0; z-index: 7; max-height: 100%; overflow: auto; padding: 6px 6px 12px 10px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .line, .head, .row { display: flex; align-items: center; gap: 8px; }
   strong, h3, .name, .left { color: var(--ink-hi); }
   strong { font-weight: 600; }

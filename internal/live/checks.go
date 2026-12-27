@@ -307,6 +307,16 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	return ctx.Err()
 }
 
+// oldChecks forgets how the checks went, as they looked at files that are now taken back.
+func (s *Server) oldChecks(m *agent.Manager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session != nil && s.session.threads == m && len(s.session.checks.last) > 0 {
+		s.session.checks.last = map[string]CheckResult{}
+		s.changed()
+	}
+}
+
 func (s *Server) noteCheck(ss *session, id string, a agent.Check) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

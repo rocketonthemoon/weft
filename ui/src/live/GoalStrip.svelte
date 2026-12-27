@@ -6,31 +6,35 @@
 
   let { goal, by, busy, checking, ondo, oncheck }: { goal: Goal; by: string; busy: boolean; checking: boolean; ondo: (what: "pause" | "resume" | "clear") => void; oncheck: () => void } = $props();
   let now = $state(Date.now());
+  let whole = $state(false); // all of its text shows
   $effect(() => { const t = setInterval(() => (now = Date.now()), 1000); return () => clearInterval(t); });
   const spent = $derived(took(Math.max(0, Math.round((goal.spent + (goal.since ? now - goal.since : 0)) / 1000)) * 1000));
 </script>
 
 <section class="goal" aria-label="Goal">
-  <div class="line"><State is={goal.checks ? "asks" : goal.paused ? "loose" : "working"} /><strong>{goal.paused ? "Goal paused" : "Goal"}</strong><span class="took">{spent}</span><span class="space"></span>
+  <div class="line"><State is={goal.checks ? "asks" : goal.paused ? "loose" : "working"} /><button class="what" aria-expanded={whole} title={goal.text} onclick={() => (whole = !whole)}><strong>{goal.paused ? "Goal paused" : "Goal"}</strong><span>{goal.text}</span></button><span class="took">{spent}</span>
     {#if goal.paused}<button class="go" onclick={() => ondo("resume")}>Go on</button>
     {:else if goal.checks && !checking}<button class="go" onclick={oncheck}>Check now</button>
-    {:else}<button title="It ends what it does now, and then waits for you" onclick={() => ondo("pause")}>Pause</button>{/if}
-    <button title={goal.paused ? "Works no more towards this" : "The agent stops, and works no more towards this"} onclick={() => ondo("clear")}>Clear</button>
+    {:else}<button class="icon" aria-label="Pause" title="Pause: it finishes what it does now, and then waits for you" onclick={() => ondo("pause")}><i aria-hidden="true" class="codicon codicon-debug-pause"></i></button>{/if}
+    <button class="icon" aria-label="Clear" title={goal.paused ? "Clear: works no more towards this" : "Clear: the agent stops, and works no more towards this"} onclick={() => ondo("clear")}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
-  <p class="text" title={goal.text}>{goal.text}</p>
-  {#if goal.paused}<p class="why">{goal.why}{busy ? ` ${by} still ends what it does now.` : ""}</p>
+  {#if whole}<p>{goal.text}</p>{/if}
+  {#if goal.paused}<p class="why">{goal.why}{busy ? ` ${by} finishes its current turn first.` : ""}</p>
   {:else if goal.checks}<p class="why">The checks run code that {by} may have changed.</p>{/if}
 </section>
 
 <style>
-  .goal { display: flex; flex-direction: column; gap: 4px; flex: none; margin: 6px 8px 0; padding: 6px 6px 8px 10px; background: var(--raised); }
+  .goal { display: flex; flex-direction: column; gap: 4px; flex: none; margin: 6px 8px 0; padding: 4px 6px 4px 10px; background: var(--raised); }
   .line { display: flex; align-items: center; gap: 4px; }
-  strong { margin-left: 6px; color: var(--ink-hi); font-weight: 600; white-space: nowrap; }
-  .space { flex: 1; }
+  strong { flex: none; margin-left: 6px; color: var(--ink-hi); font-weight: 600; white-space: nowrap; }
+  .what { display: flex; flex: 1; align-items: center; min-width: 0; padding: 0; text-align: left; }
+  .what:hover { background: none; }
+  .what span { margin-left: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icon { display: grid; place-items: center; flex: none; width: 28px; padding: 0; }
+  p { padding: 0 6px 4px 0; }
   .took { margin-left: 4px; white-space: nowrap; }
   .took, .why { color: var(--ink-3); }
   p { margin: 0; overflow-wrap: anywhere; user-select: text; }
-  .text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; line-clamp: 2; -webkit-line-clamp: 2; }
   button { min-height: 28px; padding: 0 10px; border-radius: 2px; white-space: nowrap; }
   button:hover { background: var(--hover-2); color: var(--ink-hi); }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }

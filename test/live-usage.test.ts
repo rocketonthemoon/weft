@@ -15,7 +15,7 @@ test("only what the provider told is said", () => {
 
 test("when a limit starts anew", () => {
   const now = new Date(2026, 11, 27, 14, 0);
-  const at = (...d: [number, number, number, number, number]) => resets(new Date(...d).toISOString(), now);
+  const at = (...d: [number, number, number, number, number]) => resets(new Date(...d).toISOString(), now, "en-GB");
   assert.deepEqual([at(2026, 11, 27, 18, 0), at(2026, 11, 29, 9, 30), at(2027, 0, 20, 0, 0), at(2026, 11, 27, 13, 0), resets(undefined, now), resets("soon", now)],
-    ["Resets at 18:00", "Resets Tuesday, 09:30", "Resets 20 January, 00:00", "", "", ""]);
+    ["Resets at 18:00", "Resets Tuesday, 9:30", "Resets 20 January, 0:00", "", "", ""]);
 });

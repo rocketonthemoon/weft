@@ -371,7 +371,7 @@ test("the person turns off what agents can do in this project", async () => {
   await win.keyboard.press("Escape");
   await win.getByRole("menu").waitFor({ state: "detached" });
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
-  await win.getByRole("menuitem", { name: "Turn powers off for this project" }).click();
+  await win.getByRole("menuitem", { name: "Choose what agents can do" }).click();
   const box = win.getByRole("checkbox", { name: /^Your app's pages/ });
   await box.scrollIntoViewIfNeeded();
   assert.equal(await box.isChecked(), true);

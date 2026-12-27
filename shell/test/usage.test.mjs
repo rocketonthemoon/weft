@@ -100,7 +100,7 @@ test("/usage shows what the provider says is left, and counts nothing itself", a
   await strip().getByRole("meter", { name: "5-hour limit" }).waitFor();
   const text = await strip().innerText();
   for (const s of ["Skipper", "Plan usage", "42% used", "Weekly limit", "64% used", "Extra usage", "$12.40 of $50.00", "3% full", "6.2K of the 200K tokens"]) assert.ok(text.includes(s), `${s} in ${text}`);
-  assert.match(text, /Resets (at \d\d:\d\d|\w+day, \d\d:\d\d)/);
+  assert.match(text, /Resets (at \d?\d:\d\d|\w+day, \d?\d:\d\d)/);
   assert.equal(await box().inputValue(), "");
   assert.equal(await win.getByText("/usage", { exact: true }).count(), 0, "no message was sent");
   await shoot("usage");

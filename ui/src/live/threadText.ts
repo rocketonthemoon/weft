@@ -36,7 +36,7 @@ function entry(e: Entry): string {
   }
   if (e.type === "thought") return e.text ? `### Thought\n\n${e.text.split("\n").map((l) => `> ${l}`.trimEnd()).join("\n")}` : "";
   if (e.type === "plan") return `### Plan\n\n${(e.plan ?? []).map((p) => `- [${p.status === "completed" ? "x" : " "}] ${clean(p.text)}`).join("\n")}`;
-  if (e.type === "checks") return `### Checks\n\n${(e.checks ?? []).map((c) => `- ${c.name}: ${c.status === "before" ? "failed, as before" : c.status}${c.output && c.status === "failed" ? `\n\n${block(c.output)}` : ""}`).join("\n")}`;
+  if (e.type === "checks") return `### Checks\n\n${(e.checks ?? []).map((c) => `- ${c.name}: ${c.status === "before" ? "already failed before this change" : c.status}${c.output && c.status === "failed" ? `\n\n${block(c.output)}` : ""}`).join("\n")}`;
   if (e.type === "goal") return `### Goal reached\n\n${e.text ?? ""}`;
   if (e.tool) return tool(e.tool);
   if (e.type === "note") return e.text ? `*${clean(e.text)}*` : "";
