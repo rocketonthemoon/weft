@@ -36,6 +36,7 @@ type checks struct { // guarded by Server.mu
 	asks   bool // a script is another one now, so nothing runs until the person has seen it
 	repair bool
 	list   []runplan.Check
+	gone   []runplan.Check        // the person removed them, so weft does not find them again
 	last   map[string]CheckResult // by id
 }
 
@@ -52,11 +53,13 @@ type ChecksState struct {
 	Asks   bool                   `json:"asks,omitempty"`
 	Repair bool                   `json:"repair"`
 	List   []runplan.Check        `json:"list"`
+	Gone   []runplan.Check        `json:"gone,omitempty"`
 	Last   map[string]CheckResult `json:"last"`
 }
 
 type keptChecks struct {
 	List   []runplan.Check `json:"list"`
+	Gone   []runplan.Check `json:"gone,omitempty"`
 	Repair bool            `json:"repair"`
 }
 
@@ -71,7 +74,7 @@ func (c *checks) state() *ChecksState {
 		}
 		last[id] = r
 	}
-	return &ChecksState{Set: c.set, Asks: c.asks, Repair: c.repair, List: slices.Clone(c.list), Last: last}
+	return &ChecksState{Set: c.set, Asks: c.asks, Repair: c.repair, List: slices.Clone(c.list), Gone: slices.Clone(c.gone), Last: last}
 }
 
 func endOf(s string, most int) string {
@@ -91,10 +94,10 @@ func (s *Server) readChecks(ctx context.Context, ss *session) error {
 	c := checks{repair: true, list: found, last: map[string]CheckResult{}}
 	var kept keptChecks
 	if saved != "" && json.Unmarshal([]byte(saved), &kept) == nil {
-		c = checks{set: true, repair: kept.Repair, list: kept.List, last: map[string]CheckResult{}}
+		c = checks{set: true, repair: kept.Repair, list: kept.List, gone: kept.Gone, last: map[string]CheckResult{}}
 		c.asks = explained(ss.project.Folder, c.list)
 		for _, f := range found { // new ones are shown, and stay off until the person switches them on
-			if !slices.ContainsFunc(c.list, func(o runplan.Check) bool { return o.Command == f.Command && o.Dir == f.Dir }) {
+			if !holds(c.list, f) && !holds(c.gone, f) {
 				f.On = false
 				c.list = append(c.list, f)
 			}
@@ -124,7 +127,45 @@ func explained(folder string, list []runplan.Check) (other bool) {
 	return other
 }
 
+// holds says whether a list has a command already.
+func holds(list []runplan.Check, c runplan.Check) bool {
+	return slices.ContainsFunc(list, func(o runplan.Check) bool { return o.Command == c.Command && o.Dir == c.Dir })
+}
+
+var unseen = regexp.MustCompile(`\p{C}`) // signs that don't show, or that turn the text around
+
+// lookAt makes of what an agent proposes what the person can read and choose. Nothing of it is kept or runs.
+func (s *Server) lookAt(ss *session, in []runplan.Check) []runplan.Check {
+	s.mu.Lock()
+	known := slices.Clone(ss.checks.list)
+	s.mu.Unlock()
+	list := []runplan.Check{}
+	for _, c := range in {
+		c = runplan.Check{Name: strings.TrimSpace(c.Name), Command: strings.TrimSpace(c.Command), Dir: cleanDir(c.Dir), On: c.On, Agent: true}
+		if c.Command == "" || unseen.MatchString(c.Name+c.Command+c.Dir) || holds(known, c) || holds(list, c) || len(known)+len(list) >= mostChecks {
+			continue
+		}
+		if c.Name == "" {
+			c.Name = "Check"
+		}
+		runplan.ExplainCheck(ss.project.Folder, &c)
+		list = append(list, c)
+	}
+	return list
+}
+
+func cleanDir(dir string) string {
+	return strings.Trim(path.Clean("/"+filepath.ToSlash(dir)), "/")
+}
+
 func (s *Server) checkRoutes() {
+	s.handle("POST /live/checks/look", s.withSession(func(r *http.Request, ss *session) (any, error) {
+		var in keptChecks
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		return s.lookAt(ss, in.List), nil
+	}))
 	s.handle("GET /live/checks", s.withSession(func(r *http.Request, ss *session) (any, error) {
 		if err := s.readChecks(r.Context(), ss); err != nil {
 			return nil, err
@@ -178,13 +219,13 @@ func (s *Server) checkRoutes() {
 
 // chooseChecks keeps what the person chose. What they saw is what runs.
 func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) error {
-	if len(in.List) > mostChecks {
+	if len(in.List) > mostChecks || len(in.Gone) > 10*mostChecks {
 		return httpError{http.StatusBadRequest, "These are too many checks."}
 	}
 	for i := range in.List {
 		c := &in.List[i]
 		c.Name, c.Command = strings.TrimSpace(c.Name), strings.TrimSpace(c.Command)
-		c.Dir = strings.Trim(path.Clean("/"+filepath.ToSlash(c.Dir)), "/")
+		c.Dir = cleanDir(c.Dir)
 		if c.Command == "" {
 			return httpError{http.StatusBadRequest, "One of the commands is empty."}
 		}
@@ -196,11 +237,12 @@ func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) e
 		}
 		seen := c.Means
 		runplan.ExplainCheck(ss.project.Folder, c)
-		if c.On && c.Means != seen && !(seen == "" && c.ID == "") { // one that was just typed has shown nothing yet
+		if c.On && c.Means != seen && !(seen == "" && c.ID == "" && !c.Agent) { // one that the person just typed has shown nothing yet
 			_ = s.readChecks(ctx, ss)
 			return httpError{http.StatusConflict, "The project's scripts changed while you were looking. Look at them again."}
 		}
 	}
+	in.Gone = slices.DeleteFunc(in.Gone, func(c runplan.Check) bool { return c.Own || c.Agent || holds(in.List, c) })
 	names := map[string]bool{}
 	for i := range in.List { // a result is found by its name
 		for n, name := 2, in.List[i].Name; names[in.List[i].Name]; n++ {

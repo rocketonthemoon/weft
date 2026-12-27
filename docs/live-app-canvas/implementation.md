@@ -563,6 +563,11 @@ What was tried first, and what came of it:
 `internal/runplan/checks.go` finds what a project offers to check itself: the scripts for types, lint, check, build and tests in `package.json`, and
 those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/checks.go` decides when.
 
+- **Any other language:** "Find checks with your agent" in the Run view. The agent reads what the project says (AGENTS.md, CLAUDE.md, the readme, the
+  Makefile, its CI) and answers with a `weft-checks` block, as it does for the way a project starts. The proposals wait in the list, with what a target of
+  make or just or a script of npm or composer stands for, and nothing runs before "Use these checks". An agent has no tool that adds a check by itself.
+- **Every check can be removed.** What weft found stays away, and can be brought back; it is off then.
+
 - **Nothing runs before the person chose.** weft offers them once an agent has changed files. Types and lint are proposed as on, build and tests as off,
   as they can take minutes. The page's own log counts, too. If the script behind a check changes, weft asks again.
 - **After a turn that changed files** they run, one line in the thread each time. What failed goes to the agent, which repairs it: three times at most, and

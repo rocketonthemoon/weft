@@ -231,6 +231,9 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 	if f := os.Getenv("FAKE_GOAL"); f != "" && (strings.HasPrefix(text, "Not reached yet") || strings.HasPrefix(text, "You let it go on")) {
 		text = repair(f)
 	}
+	if f := os.Getenv("FAKE_CHECKS"); f != "" && strings.HasPrefix(text, "Find out how this project is checked") {
+		text = repair(f)
+	}
 	var used *acp.Usage
 	for line := range strings.SplitSeq(text, "\n") {
 		if ctx.Err() != nil {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, tick, untrack } from "svelte";
+  import { getContext, tick, untrack, type ComponentProps } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
@@ -18,11 +18,11 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; design: boolean;
-    onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
+    onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
 
@@ -261,7 +261,7 @@
             {/if}
           </div>
         {:else if e.type === "text"}
-          <Says text={e.text ?? ""} {onplan} />
+          <Says text={e.text ?? ""} {onplan} {onpropose} />
           {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
         {:else if e.type === "thought"}
           <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>

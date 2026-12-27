@@ -1,9 +1,9 @@
 <script lang="ts">
   // What an agent wrote.
-  import { growing, runBlock, type Inline } from "./markdown.ts";
+  import { checkBlock, growing, runBlock, type Inline } from "./markdown.ts";
   import type { Process } from "./api.ts";
 
-  let { text, onplan }: { text: string; onplan?: (list: Process[]) => void } = $props();
+  let { text, onplan, onpropose }: { text: string; onplan?: (list: Process[]) => void; onpropose?: (list: NonNullable<ReturnType<typeof checkBlock>>) => void } = $props();
   const read = growing();
   const blocks = $derived(read(text));
 </script>
@@ -20,7 +20,13 @@
       <div class="wide"><table><tbody>{#each b.rows as r, j (j)}<tr>{#each r as c, k (k)}{#if j}<td>{@render inl(c)}</td>{:else}<th>{@render inl(c)}</th>{/if}{/each}</tr>{/each}</tbody></table></div>
     {:else}
       {@const plan = b.lang === "weft-run" && onplan ? runBlock(b.text) : null}
-      {#if plan}
+      {@const wish = b.lang === "weft-checks" && onpropose ? checkBlock(b.text) : null}
+      {#if wish}
+        <div class="plan">
+          {#each wish as c, j (j)}<div><span>{c.name}</span><code>{c.command}</code>{#if c.dir}<small>in {c.dir}</small>{/if}</div>{/each}
+          <button onclick={() => onpropose?.(wish)}>Look at these checks</button>
+        </div>
+      {:else if plan}
         <div class="plan">
           {#each plan as p, j (j)}<div><span>{p.name}</span><code>{p.command}</code>{#if p.dir}<small>in {p.dir}</small>{/if}</div>{/each}
           <button onclick={() => onplan?.(plan.map((p) => ({ id: "", ...p })))}>Look at these commands</button>

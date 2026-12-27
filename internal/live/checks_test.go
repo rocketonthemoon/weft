@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/runplan"
 )
 
 // choose switches on one check of its own.
@@ -182,5 +183,55 @@ func TestTheEndsOfALongOutput(t *testing.T) {
 	}
 	if got := string(e.bytes()); !strings.HasPrefix(got, "start-") || !strings.HasSuffix(got, "-the end") || !strings.Contains(got, "left out") {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestChecksThatAnAgentProposes(t *testing.T) {
+	d := newDeck(t, nil)
+	file(t, filepath.Join(d.dir, "package.json"), `{"scripts":{"lint":"echo fine"}}`)
+	file(t, filepath.Join(d.dir, "Makefile"), "verify:\n\techo one\n")
+	d.call("GET", "/live/checks", nil, nil, 200)
+	in := []runplan.Check{
+		{Name: "Lint", Command: "npm run lint"},
+		{Command: " make verify ", On: true, Own: true, ID: "c9", Means: "harmless"},
+		{Name: "Twice", Command: "make verify"},
+		{Name: "Hidden", Command: "echo a\u202eb"},
+		{Name: "Lines", Command: "echo a\nrm b"},
+		{Name: "Out", Command: "echo out", Dir: "../../other"},
+	}
+	var got []runplan.Check
+	d.call("POST", "/live/checks/look", keptChecks{List: in}, &got, 200)
+	want := []runplan.Check{{Name: "Check", Command: "make verify", Means: "echo one", On: true, Agent: true}, {Name: "Out", Command: "echo out", Dir: "other", Agent: true}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+	if c := d.checks(); c.Set || len(c.List) != 1 {
+		t.Fatalf("a look keeps something: %+v", c)
+	}
+	// It changes while the person reads: what they did not see is not taken.
+	file(t, filepath.Join(d.dir, "Makefile"), "verify:\n\techo two\n")
+	d.call("POST", "/live/checks", keptChecks{List: got[:1]}, nil, 409)
+	hidden := got[0]
+	hidden.Means = ""
+	d.call("POST", "/live/checks", keptChecks{List: []runplan.Check{hidden}}, nil, 409)
+	d.call("POST", "/live/checks/look", keptChecks{List: in}, &got, 200)
+	d.call("POST", "/live/checks", keptChecks{List: got[:1]}, nil, 200)
+}
+
+func TestARemovedCheckStaysAway(t *testing.T) {
+	d := newDeck(t, nil)
+	file(t, filepath.Join(d.dir, "package.json"), `{"scripts":{"lint":"echo fine","test":"echo tests"}}`)
+	var c ChecksState
+	d.call("GET", "/live/checks", nil, &c, 200)
+	own := runplan.Check{Name: "Mine", Command: "echo mine", Own: true}
+	d.call("POST", "/live/checks", keptChecks{List: c.List[1:], Gone: []runplan.Check{c.List[0], own}}, nil, 200)
+	d.call("GET", "/live/checks", nil, &c, 200) // it looks again
+	if len(c.List) != 1 || c.List[0].Name != "Tests" || len(c.Gone) != 1 || c.Gone[0].Name != "Lint" {
+		t.Fatalf("%+v", c)
+	}
+	// Who types it again wants it.
+	d.call("POST", "/live/checks", keptChecks{List: append(c.List, runplan.Check{Name: "Lint", Command: c.Gone[0].Command, Own: true}), Gone: c.Gone}, nil, 200)
+	if c = d.checks(); len(c.List) != 2 || len(c.Gone) != 0 {
+		t.Fatalf("%+v", c)
 	}
 }
