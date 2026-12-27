@@ -159,7 +159,7 @@ test("what can't be clicked is said, and nothing else is clicked", async () => {
   const { of } = await names("/book.html");
   assert.match(await steps("/book.html", { do: "click", element: of("“Under”") }), /covered by/);
   assert.match(await steps("/book.html", { do: "click", element: of("“Ticket”") }), /Only the person can do that/);
-  assert.match(await steps("/book.html", { do: "click", element: "zz1" }), /no such element/);
+  assert.match(await steps("/book.html", { do: "click", element: "none" }), /no such element/);
   assert.match(await steps("/book.html", { do: "keys", text: "Hyper+q" }), /does not know these keys/);
   assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /Done/);
   await page("Book").getByText("far was clicked").waitFor();
