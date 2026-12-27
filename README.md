@@ -26,8 +26,9 @@ the agent that you already have: it sees your app live on one canvas, you point 
   and Django; for any other project your agent looks for them. None runs before you say so.
 - **Goals and set times.** `/goal` lets it go on until something is reached and the checks pass. `/schedule` starts a task at a set time while weft
   is open with your project.
-- **You keep the last word.** Keep or reject every change, or undo a whole turn. weft asks before what is risky, or before every step if you want
-  that. The details show what the agent did, and how long each step took.
+- **You keep the last word.** Keep or reject every change, or undo a whole turn. With "Ask always" your agent asks before it changes a file or
+  pushes. With "Ask for risky" weft asks before risky steps, and your agent decides about its own commands. The details show what it did, and
+  how long each step took.
 
 **For you**
 
@@ -77,9 +78,9 @@ first; otherwise both stay installed.
   [What can go wrong](docs/live-app-canvas/failures.md).
 - weft asks before it runs commands it hasn't run before, and again when they change.
 - The app on the canvas has no access to weft or to your files. How: [`shell/src/guard.mjs`](shell/src/guard.mjs).
-- An agent is a program that runs with your rights, like any other. weft shows what it asks for, but can't hold it back from
-  everything. Add only agents you trust. What it may do in weft without a question is your choice in each thread; what a page says could
-  mislead it, so give full access only where you trust the app, too.
+- An agent is a program that runs with your rights, like any other. "Ask always" puts it into its own mode that asks, if it has one, as
+  Claude and Codex do. weft can't hold it back from everything, so add only agents you trust. What it may do in weft without a question is
+  your choice in each thread; what a page says could mislead it, so give full access only where you trust the app, too.
 
 ## How it is built
 

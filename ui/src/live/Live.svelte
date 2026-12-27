@@ -1279,7 +1279,7 @@
     if (m.kind === "export") return void (progress = { done: m.done, total: m.total });
     if (m.kind === "health") return void (health = m.now);
     if (m.kind === "web" || m.kind === "web-press" || m.kind === "web-gone") return webs.heard(m);
-    if (m.kind === "back") return void hands.back().catch(fail);
+    if (m.kind === "back") return void hands.back(m.name).catch(fail);
     if (m.kind === "took") return hands.took(m.key);
     const frame = canvas.frames.find((f) => f.name === m.name);
     if (!frame) return;
