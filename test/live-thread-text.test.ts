@@ -9,6 +9,7 @@ test("a thread as Markdown", () => {
     { id: 2, v: 1, type: "thought", text: "One\n\ntwo" },
     { id: 3, v: 1, type: "tool", tool: { id: "a", kind: "execute", title: "cat x.md", status: "failed", output: "```\ncode\n```" } },
     { id: 4, v: 1, type: "tool", tool: { id: "b", kind: "edit", title: "Edit a.css", status: "completed", diffs: [{ path: "a.css", plus: 1, minus: 1, hunks: [{ oldLine: 3, newLine: 3, lines: [{ op: "-", text: "red" }, { op: "+", text: "blue" }] }] }] } },
+    { id: 7, v: 1, type: "tool", tool: { id: "c", kind: "other", title: "mcp__weft__goal", words: "Say how the goal stands", status: "completed" } },
     { id: 5, v: 1, type: "text", text: "Done." },
     { id: 6, v: 1, type: "user", auto: "checks", text: "It failed" },
   ];
@@ -47,6 +48,8 @@ a.css (+1 -1)
 -red
 +blue
 \`\`\`
+
+### Say how the goal stands
 
 Done.
 

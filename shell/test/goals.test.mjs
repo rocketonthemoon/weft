@@ -64,7 +64,9 @@ test("reached is only believed when the checks pass", async () => {
   await aim("write trips.js var trips = 5;\ntool goal {\"is\":\"reached\",\"why\":\"All trips are there.\"}", ["rest 1500; write trips.js const trips = 5; tool goal {\"is\":\"reached\",\"why\":\"All trips are there, and the lint passes.\"}"]);
   await shoot("goal-write");
   await win.keyboard.press("Enter");
-  await win.getByRole("button", { name: "Goal not reached yet: Lint failed. Skipper goes on" }).waitFor();
+  const yet = win.getByRole("button", { name: "Goal not reached yet: Lint failed. Skipper goes on" });
+  await yet.waitFor();
+  assert.ok(await yet.evaluate((b) => b.getBoundingClientRect().right <= b.closest("aside").getBoundingClientRect().right && b.scrollWidth <= b.clientWidth), "the line is cut off");
   await shoot("goal-works");
   await win.getByText("Goal reached. All trips are there, and the lint passes.").waitFor();
   assert.equal(await strip().count(), 0);

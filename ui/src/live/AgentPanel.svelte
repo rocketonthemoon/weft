@@ -497,8 +497,8 @@
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px; background: var(--well); border-radius: 2px; font: 12px/22px var(--mono); }
   .chip i { font-size: 14px; }
-  .thought { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-3); }
-  .thought i { font-size: 14px; }
+  .thought { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; color: var(--ink-3); text-align: left; white-space: normal; }
+  .thought i { flex: none; font-size: 14px; }
   .thought:hover { color: var(--ink); }
   .fold .thinking { display: flex; flex-direction: column; gap: 6px; }
   .thinking { margin: 6px 0 0; color: var(--ink-3); }

@@ -17,8 +17,7 @@ function lines(h: Hunk): string {
 
 function tool(t: Tool): string {
   const how = states[t.status];
-  const out = [`### ${clean(t.title || t.words || "Step")}${how ? ` (${how})` : ""}`];
-  if (t.words && clean(t.words) !== clean(t.title)) out.push(t.words);
+  const out = [`### ${clean(t.words || t.title || "Step")}${how ? ` (${how})` : ""}`];
   const names = (t.files ?? []).map((f) => `- ${f.path}${f.line ? `, line ${f.line}` : ""}`);
   if (names.length && !t.diffs?.length) out.push(names.join("\n"));
   for (const d of t.diffs ?? []) out.push(`${d.path} (+${d.plus} -${d.minus})`, ...(d.hunks?.length ? [block(d.hunks.map(lines).join("\n"), "diff")] : []));
