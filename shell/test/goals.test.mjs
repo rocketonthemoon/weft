@@ -98,6 +98,33 @@ test("Pause and Clear work at once", async () => {
   await win.getByText("Stopped. Changes that were already made are still there.").last().waitFor();
 });
 
+test("what is typed after /goal is never taken for something else", async () => {
+  await box().fill("/goal clear"); // there is none
+  await win.keyboard.press("Enter");
+  await win.getByText("There is no goal in this thread.").waitFor();
+  await box().fill("/goal");
+  await win.keyboard.press("Escape"); // the list
+  await win.keyboard.press("Enter");
+  await win.getByText("Write what should be true when it is done, such as: /goal all tests pass").waitFor();
+  await shoot("goal-hint");
+  const before = await win.getByText("Not reached yet.").count();
+  // While the agent asks, a message is a no to that. This one is not.
+  await aim("run node -p 1+1", ["say on"]);
+  await win.keyboard.press("Enter");
+  await win.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  await box().fill("/usage ");
+  await win.keyboard.press("Enter");
+  await win.getByRole("region", { name: "Usage" }).waitFor();
+  await win.getByRole("region", { name: "Usage" }).getByRole("button", { name: "Close" }).click();
+  await win.getByRole("button", { name: "Allow", exact: true }).waitFor(); // the question is still there
+  await box().fill("/goal clear");
+  await win.keyboard.press("Escape");
+  await win.keyboard.press("Enter");
+  await strip().waitFor({ state: "detached" });
+  await win.getByRole("button", { name: "Send", exact: true }).waitFor();
+  assert.equal(await win.getByText("Not reached yet.").count(), before);
+});
+
 test("after weft was closed a goal waits for the person", async () => {
   await aim("rest 60000", ["tool goal {\"is\":\"reached\",\"why\":\"Done.\"}"]);
   await win.keyboard.press("Enter");

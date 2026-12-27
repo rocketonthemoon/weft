@@ -116,6 +116,8 @@ type thread struct {
 	waited    int64   // for the person, in this turn
 	failed    []Check // what the last checks found that is new, and what was so before
 	old       []Check
+	halted    []Check         // what did not finish
+	passed    bool            // at least one did
 	auto      bool            // weft began it by itself
 	unchecked bool            // it changed files since the last checks
 	base      string          // the snapshot before that
@@ -135,7 +137,8 @@ type Request struct {
 	Files  []string `json:"files"`          // inside the project
 	From   string   `json:"from,omitempty"` // the agent that sends it; "" is the person
 	Auto   string   `json:"-"`              // why weft sends it, if From is Weft
-	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed: only the person sends it
+	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed or the person pressed Stop: only they send it
+	next   bool     // the person wrote it after they pressed Stop
 }
 
 // said is what the person answers to a question. instead is what they want in place of what they rejected.
@@ -721,13 +724,11 @@ func (m *Manager) Ask(id string, r Request) error {
 	if m.closed {
 		return Refused("Another project is open now.")
 	}
-	if text, is := r.goalIn(); is && text == "" {
-		return Refused("Write what should be true when it is done, such as: /goal all tests pass")
-	} else if do := goalWord[strings.ToLower(text)]; is && do != "" {
-		return m.setGoal(t, do)
+	if done, err := m.goalCommand(t, &r); done || err != nil {
+		return err
 	}
 	if t.inTurn || t.head.Status == Starting || t.head.Status == SignIn {
-		r.Kept = false
+		r.Kept, r.next = false, t.stopping
 		t.queue = append(t.queue, r)
 		m.headChanged(t)
 		m.save(t)
@@ -801,7 +802,13 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		t.head.Goal = &Goal{Text: text, Since: time.Now().UnixMilli()}
 	}
 	if g := t.head.Goal; g != nil {
-		g.is, g.why, g.Checks = "", "", false
+		g.Checks = false
+		if g.is != "reached" || r.Auto != "" { // else that is still looked at, after what the person said
+			g.is, g.why = "", ""
+		}
+		if g.Paused && !g.Own && r.Auto == "" && r.From == "" { // the person answered, or said how else to do it
+			g.wake()
+		}
 		if !g.Paused {
 			g.Turns++
 		}
@@ -809,7 +816,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 			g.idle = 0
 		}
 	}
-	t.failed, t.old = nil, nil
+	t.failed, t.old, t.halted, t.passed = nil, nil, nil, false
 	t.used, t.waited = nil, 0
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
@@ -889,8 +896,19 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	case stopped:
 		if m.closed {
 			m.pause(t, "weft was closed meanwhile.")
-		} else {
-			m.pause(t, "You stopped the agent.")
+			return
+		}
+		m.pause(t, "You stopped the agent.")
+		if t.head.Goal != nil {
+			t.head.Goal.is = ""
+		}
+		// What the person wrote after they pressed Stop is what they want instead. What waited before that waits for them.
+		at := slices.IndexFunc(t.queue, func(r Request) bool { return r.next })
+		for i := range t.queue {
+			t.queue[i].Kept = !t.queue[i].next
+		}
+		if at >= 0 && t.head.Status == Idle {
+			m.nextInQueue(t)
 		}
 	case t.head.Status == Idle && (t.head.Problem != "" || reason == acp.StopReasonRefusal || reason == acp.StopReasonCancelled):
 		m.pause(t, "The agent did not finish its round.")
@@ -941,7 +959,7 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	}
 	if text, is := r.goalIn(); is {
 		r.Text = text
-		blocks = append(blocks, acp.TextBlock(aboutGoal))
+		blocks = append(blocks, acp.TextBlock(m.aboutGoal()))
 	}
 	if r.From == Weft && r.Auto != "" {
 		blocks = append(blocks, acp.TextBlock("[This message is from weft, the app that you work in. The person did not write it, but they turned this on.]"))
@@ -1074,6 +1092,11 @@ func (m *Manager) Answer(id string, entry int, choice string, instead *Request) 
 		return c.ID == choice && (instead == nil || c.Kind == "reject_once")
 	}) {
 		return Refused("The agent does not wait for that any more.")
+	}
+	if instead != nil {
+		if done, err := m.goalCommand(t, instead); done || err != nil { // the question stays
+			return err
+		}
 	}
 	delete(t.asked, entry)
 	if instead != nil {

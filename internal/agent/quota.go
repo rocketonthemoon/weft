@@ -186,6 +186,47 @@ func (p *process) quota(ctx context.Context) (Quota, error) {
 	}
 }
 
+func signFirst(t *thread, err error, m *Manager) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t.head.Status == SignIn {
+		return Refused("Sign in first. Then weft can ask what is left.")
+	}
+	return Refused("The agent could not start: " + plain(err))
+}
+
+// reached says which limit is reached now, or "".
+func (q *Quota) reached(now time.Time) string {
+	if q == nil {
+		return ""
+	}
+	for _, p := range q.Pools {
+		for _, x := range p.Meters {
+			if x.Status != "exceeded" {
+				continue
+			}
+			name := x.Label
+			if name == "" {
+				name = "limit"
+			}
+			text := "Your " + name + " is reached."
+			if at, err := time.Parse(time.RFC3339, x.Resets); err == nil {
+				if !at.After(now) {
+					continue
+				}
+				at = at.In(now.Location())
+				if at.Format(time.DateOnly) == now.Format(time.DateOnly) {
+					text += " It starts anew at " + at.Format("15:04") + "."
+				} else {
+					text += " It starts anew on " + at.Format("Monday, 2 January, 15:04") + "."
+				}
+			}
+			return text
+		}
+	}
+	return ""
+}
+
 // Quota asks the provider, through the agent of a thread, what is left. told is false if this agent can't say it.
 func (m *Manager) Quota(ctx context.Context, id string) (told bool, err error) {
 	if err := m.ready(ctx, id); err != nil {
@@ -198,7 +239,7 @@ func (m *Manager) Quota(ctx context.Context, id string) (told bool, err error) {
 		return false, err
 	}
 	if err := m.connect(t); err != nil {
-		return false, Refused("The agent could not start: " + err.Error())
+		return false, signFirst(t, err, m)
 	}
 	m.mu.Lock()
 	p := t.proc
@@ -211,7 +252,7 @@ func (m *Manager) Quota(ctx context.Context, id string) (told bool, err error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, Refused("The agent could not say what is left: " + err.Error())
+		return false, Refused("The agent could not say what is left: " + plain(err))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

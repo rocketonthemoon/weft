@@ -22,7 +22,7 @@ export interface Pool { poolId: string; label?: string; description?: string; ur
 export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
   id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; undo?: boolean;
-  tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean;
+  tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }
 /** What the agent works towards by itself. checks: it waits until the person lets them run. */
@@ -37,3 +37,6 @@ export interface Thread {
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }
+/** What an agent does by itself at set times. Times are of the clock on the wall. */
+export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week"; at: string; day: number; date?: string; on: boolean; why?: string; last: number; next?: number; runs: Run[] }
+export interface Run { due: number; late?: boolean; thread?: string; skipped?: string; times?: number }

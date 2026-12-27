@@ -101,7 +101,11 @@ func TestAFaultFromBeforeIsAskedAboutOnce(t *testing.T) {
 	if h.Goal != nil || rounds(list) != 1 {
 		t.Fatalf("%d rounds, %+v", rounds(list), h.Goal)
 	}
-	d.has(list[len(list)-1].Text, "Mine still failed, as before")
+	end := list[len(list)-1]
+	d.has(end.Text, "The agent says that the goal is reached", "Mine still fails, as before")
+	if !end.Unsure {
+		t.Error("it shows as done")
+	}
 }
 
 func TestTheAgentCanNotGoOn(t *testing.T) {
@@ -109,6 +113,14 @@ func TestTheAgentCanNotGoOn(t *testing.T) {
 	d.goal("write app.txt x")
 	h, _ := d.rests()
 	d.paused(h, "The agent needs you: I need a key.")
+	// The answer of the person wakes it, and what the agent then says counts.
+	d.send(reached)
+	if h, _ = d.rests(); h.Goal != nil {
+		t.Errorf("%+v", h.Goal)
+	}
+	d.goal("write app.txt y")
+	h, _ = d.rests()
+	d.paused(h, "I need a key.")
 	d.send("/goal clear")
 	if h, _ = d.rests(); h.Goal != nil {
 		t.Error("it is still there")
@@ -152,15 +164,109 @@ func TestStopPausesAGoal(t *testing.T) {
 	if _, list = d.read(d.thread); rounds(list) != 0 {
 		t.Fatal("it went on by itself")
 	}
-	// What the person writes meanwhile does not start it again.
+	// How to do it instead is what it goes on with.
 	d.send("say hello")
-	if h, list = d.rests(); rounds(list) != 0 {
-		t.Fatal("it went on after a message")
+	if h, list = d.rests(); rounds(list) != 2 || h.Goal != nil {
+		t.Fatalf("%d rounds, %+v", rounds(list), h.Goal)
 	}
-	d.paused(h, "You stopped")
-	d.do("resume")
-	if h, _ = d.rests(); h.Goal != nil {
-		t.Errorf("%+v", h.Goal)
+}
+
+func TestOnlyThePersonEndsTheirPause(t *testing.T) {
+	d := aim(t, reached)
+	d.goal("rest 300")
+	d.until(d.thread, agent.Working)
+	d.do("pause")
+	d.rests()
+	d.send("say something else")
+	h, list := d.rests()
+	d.paused(h, "You paused it.")
+	if rounds(list) != 0 {
+		t.Error("it went on")
+	}
+	// To clear it does not stop what the person asked for meanwhile.
+	d.send("rest 400\nsay all done")
+	d.until(d.thread, agent.Working)
+	d.do("clear")
+	h, list = d.rests()
+	if h.Goal != nil || !strings.Contains(list[len(list)-1].Text, "all done") {
+		t.Errorf("%+v, %+v", h.Goal, list[len(list)-1])
+	}
+}
+
+func TestWhatIsWrittenWhileItStops(t *testing.T) {
+	d := aim(t)
+	d.send("rest 700")
+	d.until(d.thread, agent.Working)
+	d.send("say before")
+	d.call("POST", "/live/threads/stop", map[string]any{"thread": d.thread}, nil, 200)
+	if h, _ := d.read(d.thread); !h.Stopping {
+		t.Skip("it stopped at once")
+	}
+	d.send("say instead")
+	h, list := d.rests()
+	if len(h.Queue) != 1 || h.Queue[0] != "say before" || list[len(list)-1].Text != "instead" {
+		t.Errorf("%q waits, the last is %+v", h.Queue, list[len(list)-1])
+	}
+}
+
+func TestReachedIsNotLostToAMessage(t *testing.T) {
+	d := aim(t, "say on")
+	d.goal("rest 400\n" + reached)
+	d.until(d.thread, agent.Working)
+	d.send("say thanks")
+	h, list := d.rests()
+	if h.Goal != nil || rounds(list) != 0 || !list[len(list)-1].Unsure {
+		t.Errorf("%d rounds, %+v", rounds(list), h.Goal)
+	}
+	d.has(list[len(list)-1].Text, "no checks to run")
+}
+
+func TestACheckThatDoesNotEnd(t *testing.T) {
+	was := checkTakes
+	checkTakes = 300 * time.Millisecond
+	t.Cleanup(func() { checkTakes = was })
+	d := aim(t, "say on")
+	d.choose(sleeps(), 200)
+	d.checked(agent.CheckStopped)
+	d.goal("write app.txt y\n" + reached)
+	h, _ := d.rests()
+	d.paused(h, "Mine did not finish")
+}
+
+func sleeps() string {
+	if runtime.GOOS == "windows" {
+		return "ping -n 20 127.0.0.1"
+	}
+	return "sleep 20"
+}
+
+func TestClearWhileItAsks(t *testing.T) {
+	d := aim(t, "say on")
+	d.access(agent.AskAlways)
+	d.goal("write app.txt z")
+	e := d.card()
+	no := ""
+	for _, c := range e.Tool.Choices {
+		if c.Kind == "reject_once" {
+			no = c.ID
+		}
+	}
+	d.call("POST", "/live/threads/answer", map[string]any{"thread": d.thread, "entry": e.ID, "choice": no, "instead": map[string]any{"text": "/goal clear"}}, nil, 200)
+	h, list := d.rests()
+	if h.Goal != nil || rounds(list) != 0 || len(h.Queue) != 0 {
+		t.Errorf("%d rounds, %+v, %q", rounds(list), h.Goal, h.Queue)
+	}
+}
+
+func TestAGoalAtTheLimit(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "rounds")
+	file(t, f, "say on")
+	d := newDeck(t, map[string]string{"FAKE_GOAL": f, "FAKE_QUOTA": "100"})
+	d.goal("quota 100\nsay You have hit your limit.")
+	h, list := d.rests()
+	d.paused(h, "Your 5-hour limit is reached. It starts anew")
+	if rounds(list) != 0 {
+		t.Errorf("%d rounds", rounds(list))
 	}
 }
 

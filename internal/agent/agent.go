@@ -56,6 +56,7 @@ type Entry struct {
 	Tool *Tool `json:"tool,omitempty"`
 	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.
 	Checks []Check    `json:"checks,omitempty"`
+	Unsure bool       `json:"unsure,omitempty"` // of a goal: only the agent says that it is reached
 	Repair bool       `json:"repair,omitempty"`
 	Plan   []PlanItem `json:"plan,omitempty"`
 

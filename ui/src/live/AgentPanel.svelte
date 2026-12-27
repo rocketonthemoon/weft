@@ -11,17 +11,19 @@
   import { menuKeys } from "./menu.ts";
   import State from "./State.svelte";
   import { kinds, many, took } from "./usage.ts";
+  import { often } from "./schedule.ts";
+  import type { Schedule } from "./agentTypes.ts";
   import UsageStrip from "./UsageStrip.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; design: boolean;
     onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
-    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
+    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
 
   // What is left of the plan. Only the provider knows it, so the agent is asked each time.
@@ -38,10 +40,7 @@
       const say = (more: object) => { if (plan?.thread === thread) plan = { ...plan, asking: false, ...more }; };
       try {
         const { told } = await agents.act("usage") as { told?: boolean };
-        // An agent that has only its own command for it is asked with that.
-        const own = told ? undefined : t?.commands.find((c) => ["usage", "status"].includes(c.name));
-        if (own && plan?.thread === thread) { plan = null; await agents.send({ text: `/${own.name}`, images: [], about: null, files: [] }); }
-        else say({ untold: !told });
+        say({ untold: !told });
       } catch (e) { say({ wrong: e instanceof Error ? e.message : String(e) }); }
     } catch (e) { plan = null; onerror(e); }
   }
@@ -114,6 +113,7 @@
   const moves = $derived(["pending", "in_progress"].includes(agents.entries.at(-1)?.tool?.status ?? "") && !agents.entries.at(-1)?.tool?.choices);
   // The agent of a thread can give work to others: each thread leads to the other.
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
+  const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
   const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
   // Offered once there is something to check, until the person has chosen.
@@ -257,7 +257,7 @@
           <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span>{p.text}</li>{/each}</ul>
         {:else if e.type === "checks"}
           <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
-        {:else if e.type === "goal"}<div class="reached"><State is="done" /><span>{e.text}</span></div>
+        {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
           <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
@@ -297,7 +297,7 @@
           {#if menu === "new"}
             {#each agents.list as a (a.id)}<button class="item" onclick={() => fresh(a.id)}><span>{a.name}</span>{#if a.id === agents.first}<small>Default</small>{/if}</button>{/each}
           {:else if menu === "list"}
-            {#each agents.threads as x (x.id)}
+            {#each agents.threads.filter((x) => x.title || x.id === agents.open || unsent.has(x.id)) as x (x.id)}
               {#if sure === x.id}
               <!-- svelte-ignore a11y_autofocus -->
               <div class="item sure" role="group" aria-label="Delete this thread?"><span>Delete this thread?{#if x.files.length}<small>{open(x)} {x.files.length === 1 ? "is" : "are"} not reviewed. {x.files.length === 1 ? "It stays as it is." : "They stay as they are."}</small>{/if}</span><button class="choose" onclick={() => remove(x.id)}>Delete</button><button class="choose" autofocus onclick={() => (sure = "")}>Cancel</button></div>
@@ -312,6 +312,7 @@
             {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
             {#if agents.entries.length}<button class="item" onclick={() => { menu = ""; ondetails(); }}><span>{agents.details ? "Hide the details" : "Show the details"}</span><small>{detailKeys}</small></button>{/if}
             <button class="item" onclick={() => { menu = ""; usage(); }}><span>Usage</span><small>/usage</small></button>
+            <button class="item" onclick={() => { menu = ""; onschedule(); }}><span>Scheduled tasks</span><small>/schedule</small></button>
             <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
           {/if}
         </div>
@@ -319,6 +320,7 @@
     </div>
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
+    {#if planned}<button class="from" onclick={() => onschedule()}><i aria-hidden="true" class="codicon codicon-calendar"></i><span>Scheduled. {often(planned)}</span></button>{/if}
     {#if agents.details}
       <div class="look"><input type="search" aria-label="Find a step" placeholder="Find a step" spellcheck="false" bind:value={words} /><button class="choose" aria-pressed={wrong} onclick={() => (wrong = !wrong)}>Failed</button><button class="icon" aria-label="Hide the details" title="Hide the details" onclick={ondetails}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/if}
@@ -363,11 +365,11 @@
         {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
     {/each}
     {#each t?.queue ?? [] as q, i (i)}
-      <div class="queued"><i aria-hidden="true" class="codicon codicon-clock"></i><span title={q}>{q}</span>
+      <div class="queued"><i aria-hidden="true" class="codicon codicon-clock"></i><span title={q}>{q}</span>{#if !agents.busy}<small>Not sent</small>{/if}
         {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i aria-hidden="true" class="codicon codicon-send"></i></button>{/if}
         <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/each}
-    {#if t || plan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!plan && plan.thread === agents.open} asking={!!plan?.asking} untold={!!plan?.untold} wrong={plan?.wrong ?? ""} onopen={usage} onclose={() => { plan = null; void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
+    {#if t || plan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!plan && plan.thread === agents.open} asking={!!plan?.asking} untold={!!plan?.untold} wrong={plan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, files: [] }).catch(onerror); } : undefined} onopen={usage} onclose={() => { plan = null; void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
     {#if t?.goal}<GoalStrip goal={t.goal} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
     {#if offer}
       <div class="offer"><span>weft can run {offer} after each change, and {agentName(t!.agent)} repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Look at it</button><button onclick={() => onchecks(false)}>No</button></div></div>
@@ -384,8 +386,8 @@
       </div>
     {/if}
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onclearmark} {onpowers} onusage={usage} onnone={none} {onerror}
-      onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
+    <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onclearmark} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
+      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 

@@ -143,7 +143,7 @@ func (m *Manager) checkAfter(t *thread) bool {
 		return false
 	}
 	run, _ := m.Checks.Now()
-	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || t.aims() && g.is == "reached") { // reached is only believed when it is checked
+	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || g != nil && g.is == "reached") { // reached is only believed when it is checked
 		t.unchecked = true
 	}
 	if !run || !t.unchecked || slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept }) {
@@ -286,6 +286,16 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 		m.outcome = got
 	}
 	t.failed, t.old = broken, slices.DeleteFunc(slices.Clone(e.Checks), func(c Check) bool { return c.Status != CheckBefore })
+	if err == nil {
+		for _, c := range e.Checks {
+			if c.Status == CheckStopped {
+				t.halted = append(t.halted, c)
+			}
+			t.passed = t.passed || c.Status == CheckPassed
+		}
+	} else if t.head.Goal != nil {
+		t.head.Goal.is = ""
+	}
 	_, repair := m.Checks.Now()
 	again := gistOf(broken)
 	switch {

@@ -1,16 +1,24 @@
 <script lang="ts">
   // What is left of the person's plan, as the provider tells it through the agent. weft counts nothing itself.
-  import type { Quota } from "./agentTypes.ts";
+  import type { Meter, Quota } from "./agentTypes.ts";
   import { left, many, resets, stands } from "./usage.ts";
 
-  let { quota, context, by, open, asking, untold, wrong, onopen, onclose, onweb }: {
-    quota?: Quota; context?: { used: number; size: number; compact?: () => void }; by: string; open: boolean; asking: boolean; untold: boolean; wrong: string;
+  let { quota, context, by, open, asking, untold, wrong, own, onopen, onclose, onweb }: {
+    quota?: Quota; context?: { used: number; size: number; compact?: () => void }; by: string; open: boolean; asking: boolean; untold: boolean; wrong: string; own?: () => void; // the agent has a command of its own for it
     onopen: () => void; onclose: () => void; onweb: (address: string) => void;
   } = $props();
 
   const pools = $derived((quota?.pools ?? []).filter((p) => p.meters?.length || p.description || p.state));
+  let now = $state(Date.now());
+  const over = (m: Meter) => new Date(m.resetsAt ?? "").getTime() <= now; // it has started anew since
+  $effect(() => {
+    const next = Math.min(...(quota?.pools ?? []).flatMap((p) => (p.meters ?? []).map((m) => new Date(m.resetsAt ?? "").getTime())).filter((x) => x > now));
+    if (!Number.isFinite(next)) return;
+    const wait = setTimeout(() => (now = Date.now()), Math.min(next - Date.now() + 500, 3_600_000)); // the computer can sleep
+    return () => clearTimeout(wait);
+  });
   // A limit that is near or reached says so by itself, once, until the person puts it away.
-  const near = $derived((quota?.pools ?? []).flatMap((p) => (p.meters ?? []).filter((m) => m.status === "warning" || m.status === "exceeded").map((m) => ({ p, m })))
+  const near = $derived((quota?.pools ?? []).flatMap((p) => (p.meters ?? []).filter((m) => (m.status === "warning" || m.status === "exceeded") && !over(m)).map((m) => ({ p, m })))
     .sort((a, b) => Number(b.m.status === "exceeded") - Number(a.m.status === "exceeded"))[0]);
   const key = $derived(near ? `${near.p.poolId} ${near.m.meterId} ${near.m.status} ${near.m.resetsAt ?? ""}` : "");
   let seen = $state("");
@@ -21,7 +29,7 @@
     <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     <div class="told" role="status">
     {#if wrong}<p>{wrong}</p>
-    {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>
+    {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>{#if own}<button class="link" onclick={own}>Ask it with its own command, /usage</button>{/if}
     {:else if asking && !pools.length}<p>Asking {by}</p>
     {:else if !pools.length}<p>{by} has no limits to show for this account. That is usual with an API key.</p>{/if}
     </div>

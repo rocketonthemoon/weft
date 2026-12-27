@@ -130,6 +130,10 @@ func TestSchedule(t *testing.T) {
 	if y = d.due(); len(y.Runs) != 3 || y.On || y.Next != 0 {
 		t.Errorf("it is paused, and ran: %+v", y)
 	}
+	in.ID = x.ID
+	if make(in, 200); d.scheduled()[0].On {
+		t.Error("to change it started it")
+	}
 	do("resume", 200) // what was due while it was paused is not made up for
 	if y = d.due(); len(y.Runs) != 3 || !y.On {
 		t.Errorf("%+v", y)

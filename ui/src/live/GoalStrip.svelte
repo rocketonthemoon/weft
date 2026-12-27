@@ -15,7 +15,7 @@
     {#if goal.paused}<button class="go" onclick={() => ondo("resume")}>Go on</button>
     {:else if goal.checks && !checking}<button class="go" onclick={oncheck}>Check now</button>
     {:else}<button title="It ends what it does now, and then waits for you" onclick={() => ondo("pause")}>Pause</button>{/if}
-    <button title="The agent stops, and works no more towards this" onclick={() => ondo("clear")}>Clear</button>
+    <button title={goal.paused ? "Works no more towards this" : "The agent stops, and works no more towards this"} onclick={() => ondo("clear")}>Clear</button>
   </div>
   <p class="text" title={goal.text}>{goal.text}</p>
   {#if goal.paused}<p class="why">{goal.why}{busy ? ` ${by} still ends what it does now.` : ""}</p>

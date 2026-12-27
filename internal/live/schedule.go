@@ -346,8 +346,10 @@ func (s *Server) plan(ctx context.Context, ss *session, in Schedule) (Schedule, 
 	} else if len(list) >= mostPlanned {
 		return in, agent.Refused("There are " + strconv.Itoa(mostPlanned) + " scheduled tasks already. Delete one first.")
 	}
+	_, more := x.after(now)
+	paused := in.ID != 0 && !x.On && x.Why == "" && more // by the person: a change does not start it
 	x.Text, x.Agent, x.Every, x.At, x.Day, x.Date = in.Text, in.Agent, in.Every, in.At, in.Day, in.Date
-	x.On, x.Why, x.Last = true, "", now.UnixMilli()
+	x.On, x.Why, x.Last = !paused, "", now.UnixMilli()
 	err := s.keep(ctx, ss, &x)
 	return x, err
 }

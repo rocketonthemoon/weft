@@ -1,4 +1,5 @@
 // Talks to weft's core, and to the desktop shell around this page.
+import type { Schedule } from "./agentTypes.ts";
 import type { Kept } from "./canvas.ts";
 
 export interface Project { id: number; folder: string; name: string; openedAt: number }
@@ -10,7 +11,7 @@ export interface Check { id: string; name: string; command: string; dir: string;
 /** The project's own checks. Nothing runs until the person chose. asks: a script is another one now. */
 export interface Checks { set: boolean; asks?: boolean; repair: boolean; list: Check[]; last: Record<string, { status: "running" | "passed" | "failed" | "stopped"; output?: string; ms?: number }> }
 export interface State {
-  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; checks: Checks | null; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
+  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; checks: Checks | null; schedules: Schedule[] | null; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
 }
 
 export type PageMessage =

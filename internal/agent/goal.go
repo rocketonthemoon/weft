@@ -25,6 +25,7 @@ type Goal struct {
 	Paused bool   `json:"paused,omitempty"` // only the person lets it go on
 	Checks bool   `json:"checks,omitempty"` // it waits for the person to let the checks run
 	Why    string `json:"why,omitempty"`    // it stands still
+	Own    bool   `json:"own,omitempty"`    // paused by the person, or as weft was closed: a message to the agent does not wake it
 
 	idle  int
 	is    string // what the agent said of it in this turn: "reached" or "blocked"
@@ -41,7 +42,7 @@ func asleep(text string) *Goal {
 	if !g.Paused {
 		g.Why = "weft was closed meanwhile."
 	}
-	g.Paused, g.Checks, g.Since = true, false, 0
+	g.Paused, g.Own, g.Checks, g.Since = true, true, false, 0
 	return &g
 }
 
@@ -62,9 +63,33 @@ func (r *Request) goalIn() (text string, is bool) {
 // goalWord is what can stand after /goal instead of a goal.
 var goalWord = map[string]string{"clear": "clear", "stop": "clear", "off": "clear", "reset": "clear", "cancel": "clear", "none": "clear", "pause": "pause", "resume": "resume"}
 
+// goalCommand does what a message of the person says of the goal, if it is not a goal itself. m.mu is held.
+func (m *Manager) goalCommand(t *thread, r *Request) (done bool, err error) {
+	text, is := r.goalIn()
+	if !is {
+		return false, nil
+	}
+	if text == "" {
+		return true, Refused("Write what should be true when it is done, such as: /goal all tests pass")
+	}
+	if do := goalWord[strings.ToLower(text)]; do != "" {
+		return true, m.setGoal(t, do)
+	}
+	return false, nil
+}
+
 // aboutGoal stands before the first message.
-const aboutGoal = "[This is a goal: the person wants you to work until it is true, without asking them in between. After each of your turns weft checks the work and asks you to go on. " +
-	"Once it is really true, or if you can't go on without the person, say so with weft's tool goal. If the goal names a limit, keep to it: say blocked when it is hit.]"
+func (m *Manager) aboutGoal() string {
+	after := "After each of your turns weft asks you to go on. "
+	if m.Checks != nil {
+		if run, _ := m.Checks.Now(); run {
+			after = "After each of your turns weft runs the project's checks and asks you to go on. "
+		}
+	}
+	return "[This is a goal: the person wants you to work until it is true, without asking them in between. " + after + toldOfGoal
+}
+
+const toldOfGoal = "Once it is really true, or if you can't go on without the person, say so with weft's tool goal. If the goal names a limit, keep to it: say blocked when it is hit.]"
 
 // pause keeps a goal, but nothing goes on by itself. m.mu is held.
 func (m *Manager) pause(t *thread, why string) {
@@ -72,7 +97,7 @@ func (m *Manager) pause(t *thread, why string) {
 	if g == nil || g.Paused {
 		return
 	}
-	g.Paused, g.Checks, g.Why = true, false, why
+	g.Paused, g.Own, g.Checks, g.Why = true, false, false, why
 	g.Spent, g.Since = g.Spent+time.Now().UnixMilli()-g.Since, 0
 	m.headChanged(t)
 	m.save(t)
@@ -80,10 +105,13 @@ func (m *Manager) pause(t *thread, why string) {
 
 // goOn is what follows once a turn is over and looked at. m.mu is held.
 func (m *Manager) goOn(t *thread) {
-	if m.nextInQueue(t) || !t.aims() || m.closed {
+	if m.nextInQueue(t) || m.closed { // what the agent said of the goal is looked at after that
 		return
 	}
 	g := t.head.Goal
+	if g == nil || g.Paused && g.is != "reached" {
+		return
+	}
 	is, why := g.is, g.why
 	g.Checks, g.is, g.why = false, "", ""
 	g.idle++
@@ -101,22 +129,42 @@ func (m *Manager) goOn(t *thread) {
 	case is == "blocked":
 		m.pause(t, "The agent needs you: "+why)
 		return
-	case is == "reached" && len(t.failed) == 0 && (len(t.old) == 0 || g.doubt):
-		text := "Goal reached. " + why
+	case is == "reached" && len(t.failed) == 0 && len(t.halted) > 0:
+		m.pause(t, "The agent says it is reached, but "+names(t.halted)+" did not finish, so nothing confirms that.")
+		return
+	case is == "reached" && len(t.failed) == 0 && (len(t.old) == 0 || g.doubt || g.Paused):
+		e := &Entry{Type: "goal", Text: "Goal reached. " + why}
+		if len(t.old) > 0 || !t.passed {
+			e.Unsure, e.Text = true, "The agent says that the goal is reached. "+why
+		}
 		if len(t.old) > 0 {
-			text += "\n" + names(t.old) + " still failed, as before."
+			e.Text += "\n" + names(t.old) + " still fails, as before."
+			if len(t.old) > 1 {
+				e.Text = strings.TrimSuffix(e.Text, "still fails, as before.") + "still fail, as before."
+			}
+		} else if !t.passed {
+			e.Text += "\nweft had no checks to run, so nothing else confirms that."
 		}
 		t.head.Goal = nil
-		m.entryChanged(t, t.add(&Entry{Type: "goal", Text: text}))
+		m.entryChanged(t, t.add(e))
 		m.headChanged(t)
 		m.save(t)
 		return
+	case g.Paused: // it says why there, and the person decides
+		return
 	case len(t.failed) > 0:
 		yet = "Not reached yet: " + names(t.failed) + " failed."
+		if m.othersWork(t) {
+			more = "Another agent works in this project too, so this can come from its changes. If so, leave it to that one."
+		}
 	case is == "reached":
 		g.doubt = true
 		yet = "Not reached yet: " + names(t.old) + " failed, as before."
 		more = "If that is part of the goal, repair it. If it is not, say again that the goal is reached, and why this does not matter."
+	}
+	if limit := t.head.Quota.reached(time.Now()); g.idle > 0 && limit != "" {
+		m.pause(t, limit)
+		return
 	}
 	if g.idle >= idleTurns {
 		m.pause(t, "The agent only talked the last times, and did nothing.")
@@ -150,6 +198,11 @@ func goalWords(g *Goal, yet, more string, failed []Check) string {
 	return b.String()
 }
 
+// wake lets a paused goal go on.
+func (g *Goal) wake() {
+	g.Paused, g.Own, g.Why, g.idle, g.doubt, g.Since = false, false, "", 0, false, time.Now().UnixMilli()
+}
+
 // SetGoal does with the goal of a thread what the person wants: "pause", "resume" or "clear".
 func (m *Manager) SetGoal(id, do string) error {
 	if err := m.ready(context.Background(), id); err != nil {
@@ -172,11 +225,15 @@ func (m *Manager) setGoal(t *thread, do string) error {
 	switch do {
 	case "pause":
 		m.pause(t, "You paused it.")
+		g.Own = true
+		m.save(t)
 	case "clear":
 		t.head.Goal = nil
 		m.headChanged(t)
 		m.save(t)
-		m.stop(t)
+		if !g.Paused || t.auto { // what the person asked for meanwhile goes on
+			m.stop(t)
+		}
 	case "resume":
 		if !g.Paused {
 			return nil
@@ -184,7 +241,8 @@ func (m *Manager) setGoal(t *thread, do string) error {
 		if t.head.Status == Starting || t.head.Status == SignIn {
 			return Refused("The agent is not ready yet.")
 		}
-		g.Paused, g.Why, g.idle, g.is, g.why, g.doubt, g.Since = false, "", 0, "", "", false, time.Now().UnixMilli()
+		g.wake()
+		g.is, g.why = "", ""
 		if t.inTurn || t.head.Status == Checking { // it goes on after that
 			m.headChanged(t)
 			return nil
