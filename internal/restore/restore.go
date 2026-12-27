@@ -25,11 +25,12 @@ import (
 
 // Repo holds the snapshots of one project.
 type Repo struct {
-	dir  string // the project
-	git  string // weft's git folder for it
-	max  int64  // the largest file that is kept
-	lock sync.Mutex
-	last struct{ tree, text, id string } // the snapshot before; lock guards it
+	dir   string // the project
+	git   string // weft's git folder for it
+	max   int64  // the largest file that is kept
+	lock  sync.Mutex
+	last  struct{ tree, text, id string } // the snapshot before; lock guards it
+	inner map[string]bool                 // other git repositories inside the project, with a / at the end; lock guards it
 }
 
 // Entry is a file as it was at some time: its mode and the name of its contents. "" means that it was not there.

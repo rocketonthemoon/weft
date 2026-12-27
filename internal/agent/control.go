@@ -26,6 +26,7 @@ type Control struct {
 	Program []string // passes standard input on to that address, for the others
 	// Known says what weft calls a tool, and whether it can change files of the project. "" for no tool of weft.
 	Known func(tool string) (label string, changes bool)
+	Takes func(tool, name string) bool // whether it has an input of that name
 }
 
 // servers is what a new session is given. m.mu is not held.
@@ -142,6 +143,8 @@ type Wish struct {
 	Rule   string // what "always" would remember; "" if it is asked each time
 	Always string // the same in words
 	Diffs  []Diff // what a file would be like
+	// A command, its folder in the project, and what else belongs to it.
+	Command, Dir, More string
 }
 
 // May shows what the agent does in its thread, and asks the person if that is needed.
@@ -178,6 +181,10 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 	if !ask {
 		m.entryChanged(t, e)
 		return nil
+	}
+	e.Tool.Command, e.Tool.Dir, e.Tool.More = Plain(w.Command), Plain(w.Dir), Plain(w.More)
+	if own && w.Command != "" {
+		e.Tool.Kind = "execute"
 	}
 	e.Tool.Diffs = w.Diffs // else the words say it, and nothing stands in front of them
 	e.Tool.Choices = []Choice{{ID: "yes", Name: "Allow", Kind: "allow_once"}}

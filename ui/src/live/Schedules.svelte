@@ -47,10 +47,16 @@
     } catch (e) { onerror(e); }
   }
 
-  const status = (r: Run) => agents.threads.find((t) => t.id === r.thread)?.status;
-  const how = (r: Run) => ({ starting: "Working", working: "Working", checking: "Working", asking: "Asks you", signin: "Wants you to sign in", broken: "Stopped with a problem", idle: "Done" })[status(r) ?? "idle"];
+  const thread = (r: Run) => agents.threads.find((t) => t.id === r.thread);
+  const status = (r: Run) => thread(r)?.status;
+  // An agent that rests is not always one that is done.
+  const ended = (r: Run) => {
+    const t = thread(r);
+    return !t ? "Its thread was deleted" : t.goal ? "Stopped before the goal was reached" : t.failing?.length ? `Done, but ${t.failing.join(" and ")} failed` : t.halted ? "You stopped it" : "Done";
+  };
+  const how = (r: Run) => ({ starting: "Working", working: "Working", checking: "Working", asking: "Asks you", signin: "Wants you to sign in", broken: "Stopped with a problem", idle: ended(r) })[status(r) ?? "idle"];
   const ran = (r: Run) => (r.skipped ? `Skipped${r.times ? ` ${r.times} ${r.times === 1 ? "time" : "times"}` : ""}: ${r.skipped}` : `${how(r)}${r.late ? ", started late" : ""}`);
-  const sign = (r?: Run) => (!r || r.skipped ? "loose" : ["asking", "signin"].includes(status(r) ?? "") ? "asks" : ["starting", "working", "checking"].includes(status(r) ?? "") ? "working" : status(r) === "broken" ? "failed" : "done");
+  const sign = (r?: Run) => (!r || r.skipped ? "loose" : ["asking", "signin"].includes(status(r) ?? "") ? "asks" : ["starting", "working", "checking"].includes(status(r) ?? "") ? "working" : status(r) === "broken" || thread(r)?.failing?.length ? "failed" : ended(r) === "Done" ? "done" : "loose");
 </script>
 
 <section aria-label="Scheduled tasks">
@@ -61,7 +67,7 @@
     {#if !agents.list.length}<button class="go" onclick={onsettings}>Add an agent</button>
     {:else if draft}
       <form bind:this={form} aria-label={draft.id ? "Change the task" : "New task"} onsubmit={save}>
-        <label class="wide"><span>What should it do?</span><textarea rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
+        <label class="wide"><span>What should it do?</span><textarea spellcheck="false" rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
         <div class="fields">
           <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option></select></label>
           {#if draft.every === "week"}<label><span>Day</span><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select></label>{/if}
@@ -78,7 +84,7 @@
     {#each list as x (x.id)}{@const r = x.runs[0]}
       <article aria-label={first(x.text)} class:off={!x.on}>
         <div class="line"><State is={sign(r)} /><h2 title={x.text}>{first(x.text)}</h2></div>
-        <p>{often(x)}{agents.list.length > 1 || !agents.list.some((a) => a.id === x.agent) ? `, with ${by(x.agent)}` : ""}. {x.on && x.next ? `Next ${moment(x.next)}.` : x.why ? `Off: ${x.why}` : x.every === "once" && r ? "It is over." : "Paused."}</p>
+        <p>{often(x)}{agents.list.length > 1 || !agents.list.some((a) => a.id === x.agent) ? `, with ${by(x.agent)}` : ""}. {x.waits ? `Waits until this is done: ${first(x.waits)}.` : x.on && x.next ? `Next ${moment(x.next)}.` : x.why ? `Off: ${x.why}` : x.every === "once" && r ? "It is over." : "Paused."}</p>
         {#if r}<p>Last run {moment(r.due)}: {#if r.thread && status(r)}<button class="link" onclick={() => onthread(r.thread!)}>{ran(r)}</button>{:else}{ran(r)}{/if}{#if x.runs.length > 1}{" "}<button class="link" aria-expanded={past === x.id} onclick={() => (past = past === x.id ? 0 : x.id)}>{past === x.id ? "Hide the runs before" : "Show the runs before"}</button>{/if}</p>{/if}
         {#if past === x.id}<ul>{#each x.runs.slice(1) as o, i (i)}<li>{moment(o.due)}: {#if o.thread && status(o)}<button class="link" onclick={() => onthread(o.thread!)}>{ran(o)}</button>{:else}{ran(o)}{/if}</li>{/each}</ul>{/if}
         {#if sure === x.id}

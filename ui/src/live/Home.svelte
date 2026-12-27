@@ -57,7 +57,7 @@
     <div class="across">
       <form class="ask" onsubmit={(e) => { e.preventDefault(); start(); }}>
         <div class="wish"><label class="sr" for="wish">What should happen with the project</label>
-          <textarea id="wish" rows="1" bind:value={text} placeholder="Run it and show me every page" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(); } }}></textarea>
+          <textarea spellcheck="false" id="wish" rows="1" bind:value={text} placeholder="Run it and show me every page" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(); } }}></textarea>
           <button class="send" title="Start (Enter)" disabled={busy || now?.gone}>Start</button></div>
         <div class="line">
           {#if at}
@@ -184,7 +184,6 @@
   .open { height: 28px; max-width: 100%; padding: 0 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge-3); border-radius: 2px; color: var(--ink-hi); }
   .open:hover:enabled { background: var(--panel); }
   .more { grid-area: 3 / 2; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 8px 16px; padding: 0 16px 24px 29px; }
-  .more > button:first-child { margin-left: -8px; }
-  .more > button { height: 28px; padding: 0 8px; border-radius: 2px; }
-  .more > button:hover { background: var(--hover-2); }
+  .more > button { height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .more > button:hover { text-decoration: underline; }
 </style>

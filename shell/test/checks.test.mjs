@@ -91,6 +91,22 @@ test("an error that only the page shows is found too", async () => {
   await shoot("checks-page");
 });
 
+test("an error of half a change is none", async () => {
+  // As a dev server does it: the page loads in the middle of the change, and again after it.
+  writeFileSync(repairs, "say nothing to repair");
+  const load = () => win.evaluate(() => { const f = document.querySelector("iframe"); f.src = f.src; });
+  const n = await win.locator(".thread .checks").count();
+  await say('write trips.js const trips = 6; throw new Error("half a change");\nrest 1200\nwrite trips.js const trips = 6; if (!sessionStorage.once) { sessionStorage.once = 1; throw new Error("once"); }');
+  await win.waitForTimeout(500);
+  await load();
+  await win.waitForTimeout(1500);
+  await load();
+  await win.waitForFunction((n) => { const l = document.querySelectorAll(".thread .checks"); return l.length > n && /passed|failed/.test([...l].at(-1).textContent); }, n);
+  await win.waitForTimeout(500);
+  assert.match(await win.locator(".thread .checks").last().textContent(), /Checks passed/);
+  assert.equal(await win.getByText("nothing to repair").count(), 0, "it was not asked to repair it");
+});
+
 test("after it could not repair it, it is the person's turn", async () => {
   writeFileSync(repairs, "say I can't");
   await say("write trips.js var trips = 7;");
@@ -157,7 +173,7 @@ test("the agent finds checks in any language, and the person decides", async () 
 
 /** Asks the agent for checks; it answers with these words. */
 const seek = async (answer) => {
-  writeFileSync(finds, answer);
+  writeFileSync(finds, answer.startsWith("rest ") ? answer : `rest 700; ${answer}`); // or it is over before anyone sees it
   await run().getByRole("button", { name: "Find checks with your agent" }).click();
   await win.getByText("Skipper looks for checks").waitFor();
 };
@@ -231,6 +247,7 @@ test("each check can be removed, and what weft found can be brought back", async
   assert.equal(await run().getByText(/removed\./).count(), 0, "weft does not find it again");
   await run().getByRole("button", { name: "Remove Lint" }).click();
   await run().getByText("1 removed.").waitFor();
+  await win.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Bring it back" && !b.disabled)); // it is saved
   await shoot("checks-removed");
   await win.reload(); // it is not found again
   await win.waitForSelector("footer");

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
+  import { fitting, mention, mentions } from "./mention.ts";
   import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
 
@@ -26,6 +27,9 @@
 
   // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
   const asks = $derived(agents.question?.tool?.choices ?? []);
+  let came = 0; // the question that shows now
+  const which = $derived(agents.question && `${t?.id} ${agents.question.id}`);
+  $effect(() => { if (which !== undefined) came = Date.now(); });
   const only = (kind: string) => { const l = asks.filter((c) => c.kind === kind); return l.length === 1 ? l[0] : undefined; };
   const no = $derived(only("reject_once"));
   let older = $state(false);
@@ -107,20 +111,34 @@
     }
   }
 
+  /** The page that goes along, if nothing on it was marked. */
+  const pageOnly = $derived(draft.about && !draft.about.element && !draft.about.source && !draft.images.some((p) => p.mark) ? draft.about.page : "");
+  const chip = $derived(draft.about && !(pageOnly && mentions(draft.text, pageOnly)) ? draft.about : null);
+  const loose = $derived(draft.files.filter((f) => !mentions(draft.text, f)));
+  let was = ""; // the text before what is typed now
+
+  let seeking = false; // files for the word after @
+
   /** What is typed right now after @ or /. */
   async function look() {
     hint = "";
     bad = false;
+    // What the words name goes with them, and no more once its name is taken out.
+    draft.files = draft.files.filter((f) => !mentions(was, f) || mentions(draft.text, f));
+    if (pageOnly && mentions(was, pageOnly) && !mentions(draft.text, pageOnly)) { draft.about = null; onclearmark(); }
+    was = draft.text;
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
     const turn = ++asked;
+    seeking = false;
     at = 0;
     if (!m) return void (found = []);
     const q = m[1].toLowerCase();
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
       const own = [{ name: "goal", about: "Keep working until what you write is true" }, ...(t?.goal ? [t.goal.paused ? { name: "goal resume", about: "Go on with the goal" } : { name: "goal pause", about: "Wait after this turn" }, { name: "goal clear", about: "Work no more towards the goal" }] : [])];
-      found = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Do something later, or again and again" }].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => {
+      const all = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Do something later, or again and again" }];
+      found = fitting(all, q).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => {
         if (c.name === "usage") return usage();
         const what = c.name.match(/^goal (\w+)$/)?.[1];
         if (!what) return void put(`/${c.name} `);
@@ -130,12 +148,14 @@
       } }));
       return;
     }
-    const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));
+    const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(`${mention(p)} `); onpage(p); } }));
     const picture = "picture".startsWith(q) ? [{ icon: "file-media", name: "Picture", note: "From this computer", take: () => { put(""); picker.click(); } }] : [];
     found = [...picture, ...places];
+    seeking = true;
     const files = await agents.files(q).catch(() => []);
     if (turn !== asked) return;
-    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(""); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+    seeking = false;
+    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(`${mention(f)} `); if (!draft.files.includes(f)) draft.files.push(f); } }))];
   }
 
   async function put(s: string) {
@@ -157,24 +177,29 @@
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
+        // A command that is written out needs no choosing.
+        if (e.key === "Enter" && draft.text.trim() === found[at].name && /^\/\S+$/.test(found[at].name) && !asks.length) return void send();
         return found[at].take();
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        asked++;
-        return void (found = []);
-      }
+    }
+    // Also while the files are still being looked for: a list that opens after Esc would take the next Enter.
+    if (e.key === "Escape" && (found.length || seeking)) {
+      e.preventDefault();
+      asked++;
+      seeking = false;
+      return void (found = []);
     }
     const yes = e.key === "Enter" ? only("allow_once") : e.key === "Backspace" ? no : undefined;
     if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
       if (!yes) return;
       e.preventDefault();
+      if (e.repeat || Date.now() - came < 500) return; // it was meant for the question before, or for none
       onanswer(yes.id).catch(onerror);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (instead) reject();
       else send();
-    } else if (e.key === "Escape" && (agents.busy || agents.checking) && !t?.stopping) agents.act("stop").catch(onerror);
+    } else if (e.key === "Escape" && (agents.busy || agents.checking || starts) && !t?.stopping) agents.act("stop").catch(onerror);
   }
 
   async function add(files: Iterable<File>) {
@@ -199,10 +224,11 @@
     tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
   }
 
+  const starts = $derived(t?.status === "starting" && !!t.queue.length);
   // When weft asks before the agent uses it. The agent's own choices are its own.
   const ways = $derived([
     { id: "ask", name: "Ask always", about: "Before everything except looking, also files and commands" },
-    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal command" },
+    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal, and commands and risky files that go through weft" },
     { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
   ]);
   const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
@@ -239,17 +265,18 @@
     <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !p.mark}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
   {/each}</div>{/if}
   {#if draft.images.length && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
-  {#if draft.about || draft.files.length || draft.more}
+  {#if chip || loose.length || draft.more}
     <div class="chips">
       {#if draft.more}<span class="chip" title={draft.more}><i aria-hidden="true" class="codicon codicon-note"></i><span>Details for the agent</span><button aria-label="Remove the details for the agent" onclick={() => (draft.more = undefined)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/if}
-      {#if draft.about}
-        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{draft.about.page}</span><button aria-label="Remove {draft.about.page}" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
-        {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(draft.about.source)}</span></span>{/if}
+      {#if chip}
+        <span class="chip page" title={chip.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{chip.page}</span><button aria-label="Remove {chip.page}" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        {#if chip.source}<span class="chip" title={chip.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(chip.source)}</span></span>{/if}
       {/if}
-      {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
+      {#each loose as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => (draft.files = draft.files.filter((x) => x !== f))}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
     </div>
   {/if}
-  <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
+  <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
+  <textarea spellcheck="false" bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if asks.length && !empty}
@@ -263,7 +290,7 @@
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
-    {:else if (agents.busy || agents.checking) && empty}
+    {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
       <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
@@ -284,8 +311,8 @@
       {#if t}
         <Pick end label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
           groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, ...w })), take: (access) => agents.act("access", { access }).catch(onerror) },
-            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
-          last={{ name: "Choose what agents can do", take: onpowers }}><span>{way}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself, for its own files and commands`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
+          last={{ name: "Choose what agents can do", take: onpowers }}><i aria-hidden="true" class="codicon codicon-shield"></i><span>{way}{#if mode && t.access !== "full"}{" "}<span class="d">{name}: {said(mode)}</span>{/if}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/if}
     </div>
   {/if}
@@ -306,10 +333,10 @@
   .words .first:hover { background: var(--blue-hover); }
   .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 32px; min-width: 0; padding: 0 2px; }
-  .models { display: flex; flex: 1; gap: 14px; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 3px; height: 24px; color: var(--ink); }
-  .option:hover:enabled { color: var(--ink-hi); }
+  .set { position: relative; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
+  .models { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option:hover:enabled { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; }
   .option i { font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }

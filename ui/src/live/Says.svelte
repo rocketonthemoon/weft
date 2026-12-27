@@ -8,7 +8,7 @@
   const blocks = $derived(read(text));
 </script>
 
-{#snippet inl(parts: Inline[])}{#each parts as p, i (i)}{#if p.kind === "code"}<code>{p.text}</code>{:else if p.kind === "bold"}<strong>{p.text}</strong>{:else if p.kind === "italic"}<em>{p.text}</em>{:else if p.kind === "link" && /^https?:/.test(p.to)}<a href={p.to} title={p.to} target="_blank" rel="noreferrer">{p.text}</a>{:else}{p.text}{/if}{/each}{/snippet}
+{#snippet inl(parts: Inline[])}{#each parts as p, i (i)}{#if p.kind === "code"}<code>{p.text}</code>{:else if p.kind === "bold"}<strong>{@render inl(p.parts)}</strong>{:else if p.kind === "italic"}<em>{p.text}</em>{:else if p.kind === "link" && /^https?:/.test(p.to)}<a href={p.to} title={p.to} target="_blank" rel="noreferrer">{p.text}</a>{:else}{p.text}{/if}{/each}{/snippet}
 
 <div class="says">
   {#each blocks as b, i (i)}

@@ -142,6 +142,11 @@ func (h *Hand) End(id string) error {
 // until the agent is done.
 func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, string, error) {
 	m := h.m
+	defer func() {
+		m.mu.Lock()
+		h.t.waitsFor = nil
+		m.mu.Unlock()
+	}()
 	for {
 		m.mu.Lock()
 		t, err := m.find(id)
@@ -154,9 +159,18 @@ func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, strin
 			return Head{}, "", Refused("That is your own thread.")
 		}
 		if !wait || !t.works() {
-			defer m.mu.Unlock()
-			return t.copyHead(), t.told(all), nil
+			head, said := t.copyHead(), t.told(all)
+			m.mu.Unlock()
+			return head, said, nil
 		}
+		for x := t; x != nil; x = x.waitsFor {
+			if x == h.t {
+				h.t.waitsFor = nil
+				m.mu.Unlock()
+				return Head{}, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
+			}
+		}
+		h.t.waitsFor = t
 		m.mu.Unlock()
 		select {
 		case <-ctx.Done():

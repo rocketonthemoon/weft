@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mentions } from "./mention.ts";
   import { getContext, tick, untrack, type ComponentProps } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
@@ -25,6 +26,9 @@
     onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
+
+  /** The files that went with a request and are not named in it. */
+  const loose = (e: Entry) => (e.files ?? []).filter((f) => !mentions(e.text ?? "", f));
 
   // What is left of the plan. Only the provider knows it, so the agent is asked each time.
   let plan = $state<{ thread: string; asking: boolean; untold: boolean; wrong: string } | null>(null);
@@ -216,7 +220,7 @@
     again = null;
     atEnd = true;
     onerror("");
-    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: [] }).catch(onerror);
+    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: e.files ?? [] }).catch(onerror);
   }
 
   /** What the person asked last, for an agent that broke off. */
@@ -246,9 +250,10 @@
           <div class="request" class:changing={again?.id === e.id}>
             {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
             {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
+            {#if loose(e).length}<div class="chips">{#each loose(e) as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-file"></i><span>{short(f)}</span></span>{/each}</div>{/if}
             {#if again?.id === e.id}
               <!-- svelte-ignore a11y_autofocus -->
-              <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
+              <textarea spellcheck="false" aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
               <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
             {:else}
               {#if e.from}<small class="sender"><i aria-hidden="true" class="codicon codicon-hubot"></i>From {e.from}, not from you</small>{/if}
@@ -531,8 +536,8 @@
   .low .edits { flex-flow: row wrap; align-items: center; padding: 4px 4px 4px 10px; }
   .low .edits .sum { flex: 1; width: 0; padding-right: 0; }
   .low .edits .sum strong, .low .edits .tools .space { display: none; }
-  .low .edits .tools { gap: 0; }
-  .low .edits .tools .keep { padding: 0 8px; }
+  .low .edits .tools button:not(.see) { padding: 0 8px; }
+  .low .edits .tools .see { margin-right: 4px; }
   .low .edits ul { order: 3; flex: 1 0 100%; max-height: 72px; }
   .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }
   .sum strong { color: var(--ink-hi); font-weight: 600; }
@@ -545,13 +550,15 @@
   .edits li { display: flex; align-items: center; gap: 6px; height: 24px; }
   .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tools { display: flex; align-items: center; gap: 4px; }
+  .tools { display: flex; align-items: center; gap: 6px; }
   .request .tools { justify-content: flex-end; }
-  .tools .see[aria-pressed="true"] { padding: 0 14px; background: var(--over); }
-  .tools button { height: 28px; padding: 0 8px; border-radius: 2px; }
-  .tools .keep, .tools .go { padding: 0 13px; border: 1px solid var(--edge); }
+  .tools .see[aria-pressed="true"] { text-decoration-color: var(--ink-hi); text-decoration-thickness: 2px; }
+  /* What goes somewhere is underlined, what does something has a frame. */
+  .tools button { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .tools .see { padding: 0; border: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .tools .go { border-color: var(--blue); }
-  .tools button:hover:enabled:not(.go) { background: var(--hover); }
+  .tools button:hover:enabled:not(.go, .see) { background: var(--hover-2); border-color: var(--ink-hi); }
+  .tools .see:hover { text-decoration-color: currentcolor; }
   .tools button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .none { padding: 24px 12px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-hi); }

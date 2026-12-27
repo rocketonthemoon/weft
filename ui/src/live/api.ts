@@ -4,7 +4,7 @@ import type { Kept } from "./canvas.ts";
 
 export interface Project { id: number; folder: string; name: string; openedAt: number }
 export interface Process {
-  id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; pages: boolean; static?: boolean;
+  id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; typed?: boolean; pages: boolean; static?: boolean;
 }
 export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
 export interface Check { id: string; name: string; command: string; dir: string; foundIn?: string; means?: string; on: boolean; own?: boolean; agent?: boolean }
@@ -72,7 +72,7 @@ export interface WeftShell {
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string; place: number[] } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
-  hands(what: "act" | "run" | "log" | "errors" | "returned" | "rest", name: string, m?: object): Promise<unknown>;
+  hands(what: "act" | "run" | "log" | "errors" | "returned" | "took" | "rest", name: string, m?: object): Promise<unknown>;
   trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;
   platform: string;
   version: string;
@@ -123,6 +123,7 @@ export const run = (project: number, processes: Process[]) => call<State>("POST"
 export const findChecks = (project: number) => call<Checks>("GET", `/live/checks?project=${project}`);
 export const setChecks = (project: number, c: { list: Check[]; gone: Check[]; repair: boolean }) => call<Checks>("POST", `/live/checks?project=${project}`, c);
 /** What an agent proposes, as the person can choose it: without what is there already, and with what each command stands for. */
+export const lookAtRun = (project: number, processes: Process[]) => call<{ processes: Process[] }>("POST", `/live/run/look?project=${project}`, { processes });
 export const lookAtChecks = (project: number, list: Omit<Check, "id">[]) => call<{ list: Check[]; left: number }>("POST", `/live/checks/look?project=${project}`, { list });
 /** The person writes to an agent: weft looks how the project does before that changes it. */
 export const readyChecks = (project: number) => call("POST", `/live/checks/ready?project=${project}`, {});

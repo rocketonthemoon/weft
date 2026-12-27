@@ -147,7 +147,7 @@ func (m *Manager) checkAfter(t *thread) bool {
 		return false
 	}
 	run, _ := m.Checks.Now()
-	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || g != nil && g.is == "reached") { // reached is only believed when it is checked
+	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || len(t.lost) > 0 || g != nil && g.is == "reached") { // reached is only believed when it is checked
 		t.unchecked = true
 	}
 	waits := slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })

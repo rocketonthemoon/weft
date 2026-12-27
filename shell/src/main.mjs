@@ -395,6 +395,7 @@ function askPage(frame, what, args) {
 ipcMain.handle("hands", async (e, what, name, m) => {
   if (!fromWeft(e)) return null;
   if (what === "returned") return agentHands.returned(String(name));
+  if (what === "took") return agentHands.took();
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name));
   if (what === "errors") return agentHands.errors(String(name), { began: Number(m?.began), since: Number(m?.since) });
@@ -528,8 +529,10 @@ ipcMain.handle("still", async (e, on) => {
     await i.decode();
     i.style.cssText = "display:block;width:100vw;height:100vh";
     document.body.append(i);
-    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
   })()`);
+  // It answers when the cover is drawn. The window takes up to four frames more to show it.
+  if (still === mine) await mine.webContents.capturePage();
+  if (still === mine) await mine.webContents.executeJavaScript("new Promise((ok) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : ok()); f(); })");
 });
 
 /** Where a place of weft's page is in the window, when its text is larger or smaller than usual. */

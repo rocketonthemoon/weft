@@ -59,6 +59,29 @@ func groups() map[int][]int {
 	return m
 }
 
+// withMark lists the processes that started with it in their environment.
+func withMark(mark string) []int {
+	var out []int
+	if runtime.GOOS == "linux" {
+		list, _ := os.ReadDir("/proc")
+		for _, d := range list {
+			if pid, err := strconv.Atoi(d.Name()); err == nil && hasMark(pid, mark) {
+				out = append(out, pid)
+			}
+		}
+		return out
+	}
+	list, _ := exec.Command("ps", "-A", "-E", "-ww", "-o", "pid=,command=").Output()
+	for line := range strings.Lines(string(list)) {
+		if f := strings.Fields(line); slices.Contains(f, mark) {
+			if pid, err := strconv.Atoi(f[0]); err == nil {
+				out = append(out, pid)
+			}
+		}
+	}
+	return out
+}
+
 // hasMark looks into the environment that a process started with.
 func hasMark(pid int, mark string) bool {
 	if runtime.GOOS == "linux" {

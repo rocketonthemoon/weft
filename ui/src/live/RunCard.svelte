@@ -22,6 +22,7 @@
 
   function edited(p: Process) {
     p.means = ""; // the core looks it up again
+    p.typed = true;
   }
 
   function submit(e: SubmitEvent) {

@@ -88,7 +88,7 @@ test("model, effort and permission are chosen under the message, before the firs
   await win.waitForTimeout(100);
   assert.equal(await at(), there);
   await win.keyboard.press("Escape");
-  const x = async (name) => (await button(name).boundingBox()).x;
+  const x = async (name) => { const b = await button(name).boundingBox(); return b.y * 10000 + b.x; }; // as one reads: in a narrow column they stand in lines
   assert.equal((await x(/^Model/)) < (await x(/^Effort/)) && (await x(/^Effort/)) < (await x(/^What the agent may do/)), true);
   // How the agent itself asks stands with when weft asks, and is not mixed up with it.
   await button(/^What the agent may do/).click();
@@ -254,9 +254,31 @@ test("keyboard only: files, commands, queue, stop", async () => {
   await win.keyboard.type("tell @not");
   await win.getByRole("option", { name: "notes.txt" }).waitFor();
   await win.keyboard.press("Enter");
-  await win.locator(".composer .chip", { hasText: "notes.txt" }).waitFor();
+  assert.equal(await box.inputValue(), "tell @notes.txt "); // it stays in the sentence
+  assert.equal(await win.locator(".composer .chip").count(), 0);
   await win.keyboard.press("Enter");
   await until(async () => /file:.*notes\.txt/.test(await win.locator(".thread > .says").last().textContent()), "the file goes along");
+  await idle();
+  await win.keyboard.type("tell @not");
+  await win.getByRole("option", { name: "notes.txt" }).waitFor();
+  await win.keyboard.press("Tab");
+  for (let i = 0; i < "@notes.txt ".length; i++) await win.keyboard.press("Backspace");
+  assert.equal(await win.locator(".composer .chip").count(), 0, "a file whose name was taken out goes no more");
+  await win.keyboard.press("Enter");
+  await until(async () => !/file:/.test(await win.locator(".thread > .says").last().textContent()), "no file goes along");
+  await idle();
+  // Esc before the files are there: no list opens after it, and Enter sends.
+  let looked = 0;
+  const late = async (route) => { await new Promise((ok) => setTimeout(ok, 600)); await route.continue(); looked++; };
+  await win.route("**/live/files?q=*", late);
+  await win.keyboard.type("say early @not");
+  await win.keyboard.press("Escape");
+  await until(() => looked > 0, "the files came");
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.equal(await win.getByRole("option", { name: "notes.txt" }).count(), 0, "a list that was closed stays closed");
+  await win.keyboard.press("Enter");
+  await win.locator(".thread > .says", { hasText: "early @not" }).waitFor();
+  await win.unroute("**/live/files?q=*", late);
   await idle();
   await say("wait");
   await win.locator(".note.busy").waitFor();

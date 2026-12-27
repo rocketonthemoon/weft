@@ -25,22 +25,26 @@ const (
 	catchUp      = 7 * 24 * time.Hour // what was missed longer ago is not made up for
 	late         = 2 * time.Minute
 	scheduleTick = 5 * time.Second
+	rest         = 10 * time.Minute // after which an agent that nobody writes to is ended
 )
 
 // Schedule is a request that weft sends by itself.
 type Schedule struct {
-	ID    int64  `json:"id"`
-	Text  string `json:"text"`
-	Agent string `json:"agent"`
-	Every string `json:"every"`          // once, hour, day, weekdays or week
-	At    string `json:"at"`             // "09:00"; of an hour only the minutes count
-	Day   int    `json:"day"`            // of the week, 0 is Sunday
-	Date  string `json:"date,omitempty"` // of once: "2026-12-31"
-	On    bool   `json:"on"`
-	Why   string `json:"why,omitempty"`  // it is off, and not because the person wanted that
-	Last  int64  `json:"last"`           // up to when it is done, in ms
-	Next  int64  `json:"next,omitempty"` // 0: never
-	Runs  []Run  `json:"runs"`           // the latest first
+	ID     int64  `json:"id"`
+	Text   string `json:"text"`
+	Agent  string `json:"agent"`
+	By     string `json:"by,omitempty"`     // the agent that proposed it; "" for the person
+	Access string `json:"access,omitempty"` // how much it may do, if that is less than usual
+	Every  string `json:"every"`            // once, hour, day, weekdays or week
+	At     string `json:"at"`               // "09:00"; of an hour only the minutes count
+	Day    int    `json:"day"`              // of the week, 0 is Sunday
+	Date   string `json:"date,omitempty"`   // of once: "2026-12-31"
+	On     bool   `json:"on"`
+	Why    string `json:"why,omitempty"`   // it is off, and not because the person wanted that
+	Last   int64  `json:"last"`            // up to when it is done, in ms
+	Next   int64  `json:"next,omitempty"`  // 0: never
+	Waits  string `json:"waits,omitempty"` // it is due, and this other task is still going
+	Runs   []Run  `json:"runs"`            // the latest first
 }
 
 // Run is one time that it was due.
@@ -169,7 +173,7 @@ func (s *Server) readSchedules(ctx context.Context, ss *session) error {
 	for _, r := range saved {
 		var x Schedule
 		if json.Unmarshal([]byte(r.Body), &x) == nil {
-			x.ID = r.ID
+			x.ID, x.Waits = r.ID, ""
 			ss.planned.list = append(ss.planned.list, x)
 		}
 	}
@@ -191,6 +195,13 @@ func (s *Server) watch(ss *session) {
 			case <-wait.C:
 			}
 			s.runDue(ctx, ss)
+			mine := map[string]bool{}
+			for _, x := range s.planned(ss) {
+				for _, r := range x.Runs {
+					mine[r.Thread] = true
+				}
+			}
+			ss.threads.Rest(mine, rest)
 			wait.Reset(scheduleTick)
 		}
 	}()
@@ -258,12 +269,23 @@ func (s *Server) runDue(ctx context.Context, ss *session) {
 			continue
 		}
 		own, other := s.working(ss, x.ID)
-		if !own && other {
-			continue // one after the other: it is its turn a moment later
+		if !own && other != "" { // one after the other: it is its turn after that
+			if x.Waits != other {
+				x.Waits = other
+				if err := s.keep(ctx, ss, &x); err != nil {
+					log.Printf("[weft] a schedule: %v", err)
+				}
+			}
+			continue
 		}
 		if before > 0 {
-			x.note(Run{Due: at.UnixMilli(), Skipped: "weft was not open with this project.", Times: before})
+			why := "weft was not open with this project."
+			if x.Waits != "" {
+				why = "Another task was still going."
+			}
+			x.note(Run{Due: at.UnixMilli(), Skipped: why, Times: before})
 		}
+		x.Waits = ""
 		r := Run{Due: at.UnixMilli(), Late: now.Sub(at) > late}
 		if own {
 			r.Skipped = "The run before was still going."
@@ -274,7 +296,7 @@ func (s *Server) runDue(ctx context.Context, ss *session) {
 
 // working says whether a run of this schedule still goes on, or one of another. One that waits for the person holds up
 // only its own.
-func (s *Server) working(ss *session, id int64) (own, other bool) {
+func (s *Server) working(ss *session, id int64) (own bool, other string) {
 	heads := map[string]string{}
 	for _, h := range ss.threads.List() {
 		heads[h.ID] = h.Status
@@ -286,7 +308,7 @@ func (s *Server) working(ss *session, id int64) (own, other bool) {
 				if x.ID == id {
 					own = true
 				} else {
-					other = true
+					other = x.Text
 				}
 			case agent.Asking, agent.SignIn:
 				own = own || x.ID == id
@@ -299,7 +321,7 @@ func (s *Server) working(ss *session, id int64) (own, other bool) {
 // runSchedule sends the request in a new thread, unless r says that it is skipped. It is noted first: if weft ends now, it does
 // not run twice.
 func (s *Server) runSchedule(ctx context.Context, ss *session, x Schedule, r Run, now time.Time) string {
-	x.Last = now.UnixMilli()
+	x.Last, x.Waits = now.UnixMilli(), ""
 	if x.Every == "once" {
 		x.On = false
 	}
@@ -317,9 +339,12 @@ func (s *Server) runSchedule(ctx context.Context, ss *session, x Schedule, r Run
 		return ""
 	}
 	h, err := ss.threads.New(x.Agent)
+	if err == nil && x.Access != "" {
+		err = ss.threads.SetAccess(ctx, h.ID, x.Access)
+	}
 	if err == nil {
 		x.Runs[0].Thread = h.ID
-		err = ss.threads.Ask(h.ID, agent.Request{Text: x.Text})
+		err = ss.threads.Ask(h.ID, agent.Request{Text: x.Text, Plan: x.By})
 	}
 	if err != nil {
 		text, _ := said(err)
@@ -357,6 +382,7 @@ func (s *Server) plan(ctx context.Context, ss *session, in Schedule) (Schedule, 
 	paused := in.ID != 0 && !x.On && x.Why == "" && more // by the person: a change does not start it
 	x.Text, x.Agent, x.Every, x.At, x.Day, x.Date = in.Text, in.Agent, in.Every, in.At, in.Day, in.Date
 	x.On, x.Why, x.Last = !paused, "", now.UnixMilli()
+	x.By, x.Access = in.By, in.Access
 	err := s.keep(ctx, ss, &x)
 	return x, err
 }
@@ -413,6 +439,7 @@ func (s *Server) scheduleRoutes() {
 		if err := readJSON(r, &in); err != nil {
 			return nil, err
 		}
+		in.By, in.Access = "", "" // now it is the person's
 		return s.plan(r.Context(), ss, in)
 	}))
 	s.handle("POST /live/schedules/do", s.withSession(func(r *http.Request, ss *session) (any, error) {
@@ -460,6 +487,9 @@ func (s *Server) scheduleTool() {
 		func(ctx context.Context, u use, in planning) (tools.Result, error) {
 			x, err := read(u, in)
 			if err == nil {
+				if _, x.By = u.Thread(); u.Access() == agent.AskAlways {
+					x.Access = agent.AskAlways
+				}
 				x, err = s.plan(ctx, u.ss, x)
 			}
 			return tools.Result{Text: "The person agreed. Scheduled " + x.says() + ". The person can change it with /schedule."}, err

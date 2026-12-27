@@ -587,7 +587,7 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 
 - After each turn the checks run and the agent is asked to go on. It says *reached* or *blocked* with the tool `goal`; *reached* is only believed when the
   checks pass.
-- It stands still when the agent is blocked, only talks three times in a row, is at the limit of its provider, or has a problem, and says which. Pause,
+- It stands still when the agent is blocked, only talks three times in a row, changes nothing in five turns in a row, is at the limit of its provider, or has a problem, and says which. Pause,
   resume and clear are beside the goal, and as `/goal pause`, `/goal resume`, `/goal clear`.
 - After weft was closed a goal is paused until the person goes on.
 
@@ -604,7 +604,7 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 `internal/live/schedule.go`. `/schedule` or the "More" menu: once, each hour, each day, Monday to Friday or each week. An agent can propose one with the
 tool `schedule`; the person is asked each time, whatever else they allowed.
 
-- Each run is a thread of its own that asks for what is risky. It runs only while weft is open with the project.
+- Each run is a thread of its own that asks for what is risky. A task that an agent wrote gets no more than that agent had, until the person edits it. It runs only while weft is open with the project.
 - What was missed within a week runs **once** when weft is back, marked as late. Several missed times are one run. This is the only thing that starts by
   itself after a restart, and the form says so.
 - One runs after the other. A run that still goes on, or waits for an answer, lets the next one be skipped. All of it is in the list.
@@ -635,7 +635,7 @@ What this needed in weft, for every such agent (`internal/agent/bare.go`):
 | --- | --- | --- | --- |
 | Look: state, pages, pictures, logs, git status, comments, threads, waiting | no question | no question | no question |
 | Usual: use pages, start and stop the app, show, canvas, comment, export, commit, stop an own thread, Ctrl+C, search the web, read a page that a search gave | asks | no question | no question |
-| Risky: code in a page, terminals, switch, create, pull, push, discard, pull request, give work to an agent, read any other address on the web | asks | asks | no question |
+| Risky: code in a page, terminals, commands that an agent hands to weft, files that other programs run by themselves (such as git hooks and `.vscode/tasks.json`), a commit with changed hooks, switch, create, pull, push, discard, pull request, give work to an agent, read any other address on the web | asks | asks | no question |
 
 - weft decides this in its core (`Hand.May`), whatever the agent does. `TestEveryToolAsks` goes through every tool with
   every choice, and fails for a tool that is not in its table.

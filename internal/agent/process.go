@@ -176,6 +176,9 @@ func (p *process) explain(err error) error {
 	default:
 		return err
 	}
+	if p.aside != nil && p.aside.huge.Load() {
+		return errors.New("it sent a message of more than 10 MB, which weft can't take. Ask it for less at once")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if s := strings.TrimSpace(string(p.said)); s != "" {
@@ -186,6 +189,7 @@ func (p *process) explain(err error) error {
 }
 
 func (p *process) stop() {
+	p.group.Look() // once it is gone, what it started can't be found any more
 	_ = p.stdin.Close()
 	select {
 	case <-p.gone:

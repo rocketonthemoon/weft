@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -50,6 +51,36 @@ func InGit(name string) bool {
 			return unicode.ToLower(r)
 		}, part)
 		if part = strings.TrimRight(part, ". "); part == ".git" || shortGit.MatchString(part) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	runDirs  = []string{".husky", ".githooks", ".vscode", ".idea", ".cargo", ".devcontainer", ".yarn", ".mvn", ".claude", ".codex", ".gemini", ".cursor", ".weft"}
+	runFiles = []string{".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".bash_login", ".bash_aliases", ".bash_logout", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout", ".profile", ".envrc",
+		".npmrc", ".yarnrc", ".yarnrc.yml", ".pnp.cjs", ".pnp.loader.mjs", ".pnpmfile.cjs", "bunfig.toml", ".bunfig.toml", ".bazelrc", ".bazelversion", ".bazeliskrc",
+		".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
+		"gradle-wrapper.properties", "maven-wrapper.properties", ".devcontainer.json", ".mcp.json", ".claude.json"}
+)
+
+// Hook reports whether git's hooks are usually kept in a file, or set up by it.
+func Hook(name string) bool {
+	name = strings.ToLower(filepath.ToSlash(name))
+	base := name[strings.LastIndex(name, "/")+1:]
+	return strings.HasPrefix(name, ".husky/") || strings.Contains(name, "/.husky/") || strings.HasPrefix(name, ".githooks/") ||
+		strings.HasPrefix(strings.TrimPrefix(base, "."), "pre-commit-config.") || strings.HasPrefix(strings.TrimPrefix(base, "."), "lefthook.")
+}
+
+// RunsLater reports whether other programs run what is in a file without a question, such as git its hooks and shells their
+// settings. Claude Code asks before it writes the same files.
+func RunsLater(name string) bool {
+	parts := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return r == '/' || r == '\\' })
+	for i, part := range parts {
+		part, _, _ = strings.Cut(part, ":")
+		part = strings.TrimRight(part, ". ")
+		if last := i == len(parts)-1; last && slices.Contains(runFiles, part) || !last && slices.Contains(runDirs, part) {
 			return true
 		}
 	}

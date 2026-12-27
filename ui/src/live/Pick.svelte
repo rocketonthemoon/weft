@@ -63,14 +63,14 @@
 
 <style>
   .pick { display: flex; flex: 0 1 auto; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 3px; min-width: 0; height: 24px; color: var(--ink); white-space: nowrap; }
-  .option:hover:enabled, .option[aria-expanded="true"] { color: var(--ink-hi); }
+  .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option:hover:enabled, .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; opacity: 0.6; }
-  .option.warn { color: var(--weld); }
+  .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
   .option :global(span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .option :global(i) { flex: none; font-size: 14px; }
   .ways { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 7; width: 310px; max-width: 100%; max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
-  .end { flex: none; max-width: 65%; }
+  .end { flex: 0 1 auto; max-width: 100%; }
   .end .ways { left: auto; right: 0; }
   .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 4px 8px 4px 6px; border-radius: 2px; text-align: left; white-space: normal; }
   .ways button:hover, .ways button:focus-visible { background: var(--hover-2); }

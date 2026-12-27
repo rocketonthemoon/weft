@@ -109,10 +109,12 @@ export class Hands {
   /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
   took(key: string) {
     const el = this.#wrote;
-    if (!el?.isConnected) return void (document.activeElement as HTMLElement | null)?.blur();
-    el.focus({ preventScroll: true });
-    if ([...key].length === 1) document.execCommand("insertText", false, key);
-    else if (key === "Backspace") document.execCommand("delete");
+    if (el?.isConnected) {
+      el.focus({ preventScroll: true });
+      if ([...key].length === 1) document.execCommand("insertText", false, key);
+      else if (key === "Backspace") document.execCommand("delete");
+    } else (document.activeElement as HTMLElement | null)?.blur();
+    this.#shell?.hands("took", ""); // the next one can come
   }
   /** The person's next key goes back to where they were writing. */
   async back() {

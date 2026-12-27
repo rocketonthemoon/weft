@@ -2,9 +2,11 @@ package restore
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +21,18 @@ const maxFile = 50 << 20 // larger files are not kept
 // that a change to them is still noticed.
 func (r *Repo) add(ctx context.Context) (left map[string]string, err error) {
 	left = map[string]string{}
+	if r.inner == nil {
+		r.inner = map[string]bool{}
+		out, err := r.run(ctx, nil, nil, "ls-files", "-z", "--stage")
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.SplitSeq(out, "\x00") {
+			if what, name, _ := strings.Cut(line, "\t"); strings.HasPrefix(what, "160000 ") {
+				r.inner[name+"/"] = true
+			}
+		}
+	}
 	if err := r.attributes(nil); err != nil {
 		return nil, err
 	}
@@ -27,7 +41,9 @@ func (r *Repo) add(ctx context.Context) (left map[string]string, err error) {
 		return nil, err
 	}
 	for name := range strings.SplitSeq(out, "\x00") {
-		if name != "" {
+		if strings.HasSuffix(name, "/") {
+			r.inner[name] = true
+		} else if name != "" {
 			r.leave(left, name, r.max)
 		}
 	}
@@ -82,8 +98,44 @@ func (r *Repo) add(ctx context.Context) (left map[string]string, err error) {
 	for name, stamp := range unreadable {
 		left[name] = stamp
 	}
+	for name := range r.inner {
+		if stamp := r.stampOf(name); stamp != "" {
+			left[name] = stamp
+		}
+	}
 	return left, nil
 }
+
+// stampOf is another one whenever something changes in another git repository inside the project. git does not look into
+// those, so weft can't undo it, but the person has to hear of it.
+func (r *Repo) stampOf(name string) string {
+	sum, n := sha256.New(), 0
+	root := filepath.Join(r.dir, filepath.FromSlash(name))
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
+		return ""
+	}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // what can't be read is left out
+		}
+		if d.IsDir() {
+			if slices.Contains(filledByTools, d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if n++; n > 20_000 {
+			return filepath.SkipAll
+		}
+		if i, err := d.Info(); err == nil && d.Name() != ".git" {
+			_, _ = fmt.Fprintf(sum, "%s %d %d\n", p, i.Size(), i.ModTime().UnixNano())
+		}
+		return nil
+	})
+	return fmt.Sprintf("%x", sum.Sum(nil))
+}
+
+var filledByTools = []string{".git", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", "dist", "build", "out", "target", "coverage"}
 
 // leave notes a file if it is larger than max.
 func (r *Repo) leave(left map[string]string, name string, max int64) bool {

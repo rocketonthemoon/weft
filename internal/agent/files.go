@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -52,7 +54,9 @@ func (m *Manager) look(t *thread) error {
 		m.mu.Unlock()
 		return nil
 	}
-	t.lost = slices.DeleteFunc(lost, func(p string) bool { return !t.touched[p] && !t.ran })
+	t.lost = slices.DeleteFunc(lost, func(p string) bool {
+		return !t.ran && !t.touched[p] && !(strings.HasSuffix(p, "/") && slices.ContainsFunc(slices.Collect(maps.Keys(t.touched)), func(f string) bool { return strings.HasPrefix(f, p) }))
+	})
 	m.own(t, id, list)
 	m.mu.Unlock()
 	m.count(ctx, t)
@@ -68,7 +72,7 @@ func (m *Manager) own(t *thread, id int, list []restore.Change) {
 	seen := map[string]bool{}
 	for _, c := range list {
 		if !t.touched[c.Path] {
-			other := slices.ContainsFunc(m.threads, func(o *thread) bool { return o != t && o.touched[c.Path] })
+			other := slices.ContainsFunc(m.threads, func(o *thread) bool { return o != t && o.touched[c.Path] && (o.inTurn || o.endedAt.After(t.began)) })
 			if !t.ran || other {
 				continue
 			}
@@ -597,8 +601,39 @@ func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string
 			}
 		}
 		t.taken()
-		m.note(t, "Undid the changes to "+files(len(put))+".")
+		text := "Undid the changes to " + files(len(put)) + "."
+		for _, turn := range slices.Sorted(maps.Keys(t.gitAt)) {
+			if turn >= entry {
+				if t.gitAt[turn] != m.gitNow() {
+					text += " Commits and branches made since then are still there."
+				}
+				break
+			}
+		}
+		m.note(t, text)
 	})
+}
+
+// gitNow says which branch and commit the project is at, "" if it has no git folder of its own.
+func (m *Manager) gitNow() string {
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(m.dir, ".git", filepath.FromSlash(name)))
+		return strings.TrimSpace(string(b))
+	}
+	head := read("HEAD")
+	name, is := strings.CutPrefix(head, "ref: ")
+	if !is || !filepath.IsLocal(filepath.FromSlash(name)) {
+		return head
+	}
+	at := read(name)
+	if at == "" {
+		for l := range strings.Lines(read("packed-refs")) {
+			if id, ref, _ := strings.Cut(strings.TrimSpace(l), " "); ref == name {
+				at = id
+			}
+		}
+	}
+	return name + " " + at
 }
 
 func files(n int) string {

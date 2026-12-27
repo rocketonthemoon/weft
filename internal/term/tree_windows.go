@@ -11,7 +11,10 @@ import (
 )
 
 // tree is a job object: Windows ends everything in it when the job is ended or weft goes away.
-type tree struct{ job windows.Handle }
+type tree struct {
+	job  windows.Handle
+	mark string // the job knows without it
+}
 
 func newTree(pid int) *tree {
 	job, err := windows.CreateJobObject(nil, nil)
@@ -31,13 +34,17 @@ func newTree(pid int) *tree {
 		_ = windows.AssignProcessToJobObject(job, p)
 		_ = windows.CloseHandle(p)
 	}
-	return &tree{job}
+	return &tree{job: job}
 }
 
 // ask ends the job: Windows has no way to ask a program in another console.
 func (t *tree) ask() { t.kill() }
 
 func (t *tree) hang() { t.kill() }
+
+func (t *tree) look() {} // the job holds all of it
+
+func (t *tree) alive() map[int]string { return nil }
 
 func (t *tree) kill() {
 	if t.job != 0 {

@@ -17,6 +17,7 @@ import (
 // starts normally stays in it. Programs that made another group are found through their parents.
 type tree struct {
 	pid  int
+	mark string // in the environment of all that it started, or ""
 	mu   sync.Mutex
 	seen map[int]bool // found outside of the group: once their parents are gone they can't be found again
 }
@@ -63,35 +64,73 @@ func (t *tree) signal(s syscall.Signal) int {
 	return n
 }
 
+func (t *tree) look() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, pid := range t.others() {
+		t.seen[pid] = true
+	}
+}
+
 // others lists running descendants that are outside of the group.
 func (t *tree) others() []int {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,stat=").Output()
+	var found []int
+	for pid, p := range t.all() {
+		if p.group != t.pid {
+			found = append(found, pid)
+		}
+	}
+	return found
+}
+
+func (t *tree) alive() map[int]string {
+	out := map[int]string{}
+	for pid, p := range t.all() {
+		out[pid] = p.command
+	}
+	return out
+}
+
+type running struct {
+	group   int
+	command string
+}
+
+// all lists what runs of the group and what descends from the command, without the command itself.
+func (t *tree) all() map[int]running {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,args=").Output()
 	if err != nil {
 		return nil
 	}
-	children := map[int][]int{}
-	outside := map[int]bool{}
+	children, every, found := map[int][]int{}, map[int]running{}, map[int]running{}
 	for line := range strings.Lines(string(out)) {
 		f := strings.Fields(line)
-		if len(f) < 4 || strings.HasPrefix(f[3], "Z") {
+		if len(f) < 5 || strings.HasPrefix(f[3], "Z") {
 			continue
 		}
 		pid, _ := strconv.Atoi(f[0])
 		parent, _ := strconv.Atoi(f[1])
 		group, _ := strconv.Atoi(f[2])
 		children[parent] = append(children[parent], pid)
-		if group != t.pid {
-			outside[pid] = true
+		every[pid] = running{group, strings.Join(f[4:], " ")}
+		if group == t.pid && pid != t.pid {
+			found[pid] = every[pid]
 		}
 	}
-	var found []int
+	if t.mark != "" {
+		for _, pid := range withMark(t.mark) {
+			if p, ok := every[pid]; ok && pid != t.pid {
+				found[pid] = p
+			}
+		}
+	}
 	todo := []int{t.pid}
 	for len(todo) > 0 {
 		next := children[todo[0]]
 		todo = append(todo[1:], next...)
 		for _, pid := range next {
-			if outside[pid] {
-				found = append(found, pid)
+			if p, ok := every[pid]; ok {
+				found[pid] = p
 			}
 		}
 	}

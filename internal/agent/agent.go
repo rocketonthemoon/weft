@@ -41,17 +41,18 @@ type Entry struct {
 	ID      int    `json:"id"`
 	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal
 
-	Text   string  `json:"text,omitempty"`
-	From   string  `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
-	Auto   string  `json:"auto,omitempty"` // of a request of weft: why
-	Images []Image `json:"images,omitempty"`
-	About  *About  `json:"about,omitempty"`
-	Undo   bool    `json:"undo,omitempty"`  // this request changed files, and that can be undone
-	V      int     `json:"v"`               // grows with every change
-	Began  int64   `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
-	Ended  int64   `json:"ended,omitempty"`
-	Waited int64   `json:"waited,omitempty"` // milliseconds of that for the person
-	Used   *Used   `json:"used,omitempty"`   // of a request: what its turn used
+	Text   string   `json:"text,omitempty"`
+	From   string   `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
+	Auto   string   `json:"auto,omitempty"` // of a request of weft: why
+	Images []Image  `json:"images,omitempty"`
+	About  *About   `json:"about,omitempty"`
+	Files  []string `json:"files,omitempty"` // that went with a request
+	Undo   bool     `json:"undo,omitempty"`  // this request changed files, and that can be undone
+	V      int      `json:"v"`               // grows with every change
+	Began  int64    `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
+	Ended  int64    `json:"ended,omitempty"`
+	Waited int64    `json:"waited,omitempty"` // milliseconds of that for the person
+	Used   *Used    `json:"used,omitempty"`   // of a request: what its turn used
 
 	Tool *Tool `json:"tool,omitempty"`
 	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.
@@ -102,6 +103,9 @@ type Tool struct {
 	Weft     string   `json:"weft,omitempty"`    // the name of that tool
 	Why      string   `json:"why,omitempty"`     // the reason that the agent gives
 	Outside  bool     `json:"outside,omitempty"` // it wants to leave its sandbox for this
+	Command  string   `json:"command,omitempty"` // what really runs, whatever the title says
+	Dir      string   `json:"dir,omitempty"`     // where, if that is not the project's own folder
+	More     string   `json:"more,omitempty"`    // what else belongs to it, such as an environment
 	weft     string   // which one it is
 	guess    string   // the bare name of the tool, if weft made the title and the kind from its input
 	stopped  bool     // the person stopped it, so it is no fault when it fails
@@ -185,6 +189,7 @@ type Head struct {
 	Ways     []Way     `json:"ways,omitempty"`
 	Signing  string    `json:"signing,omitempty"`  // where the person signs in now: browser or terminal
 	Stopping bool      `json:"stopping,omitempty"` // the person stopped it, and it is not over yet
+	Halted   bool      `json:"halted,omitempty"`   // the person stopped the last turn
 	Turns    int       `json:"turns"`              // how many ended since the project was opened
 	Images   bool      `json:"images"`             // the agent can see pictures
 	Met      bool      `json:"met,omitempty"`      // it has run, so it said what it can do

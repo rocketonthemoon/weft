@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -60,6 +61,8 @@ type aside struct {
 
 	mu    sync.Mutex
 	can   bool
+	size  int         // of the message that is read now, as far as it is there
+	huge  atomic.Bool // one was larger than the connection takes
 	asked int
 	waits map[string]chan quotaAnswer
 }
@@ -72,6 +75,8 @@ type quotaAnswer struct {
 	}
 }
 
+const mostInMessage = 10<<20 - 256<<10 // the connection ends at 10 MB
+
 func newAside(from io.Reader, told func(Quota)) *aside {
 	return &aside{from: bufio.NewReaderSize(from, 256<<10), told: told, waits: map[string]chan quotaAnswer{}}
 }
@@ -80,7 +85,11 @@ func (a *aside) Read(b []byte) (int, error) {
 	for len(a.rest) == 0 {
 		line, err := a.from.ReadSlice('\n')
 		whole := err == nil && !a.inside
-		a.inside = errors.Is(err, bufio.ErrBufferFull)
+		if a.inside = errors.Is(err, bufio.ErrBufferFull); !a.inside {
+			a.size = 0
+		} else if a.size += len(line); a.size > mostInMessage {
+			a.huge.Store(true)
+		}
 		if len(line) == 0 {
 			return 0, err
 		}

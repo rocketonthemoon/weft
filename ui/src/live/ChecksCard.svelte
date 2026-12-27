@@ -16,11 +16,12 @@
     if (runs) return `Checking${of("running").length ? ` ${names(of("running"))}` : ""}`;
     if (of("failed").length) return `${names(of("failed"))} failed`;
     if (!list.length) return "Not checked";
+    if (entry.text && of("passed").length === list.length) return "Not all checks ran";
     if (of("stopped").length) return "The checks were stopped";
     if (of("before").length) return `${names(of("before"))} already failed before this change`;
     return "Checks passed";
   });
-  const how = $derived(offered ? "loose" : runs ? "working" : of("failed").length ? "failed" : of("passed").length === list.length && list.length ? "done" : "loose");
+  const how = $derived(offered ? "loose" : runs ? "working" : of("failed").length ? "failed" : of("passed").length === list.length && list.length && !entry.text ? "done" : "loose");
   const says: Record<string, string> = { running: "Running", passed: "Passed", failed: "Failed", stopped: "Stopped", before: "Already failed before" };
   const time = (ms = 0) => (ms >= 950 ? took(ms) : "");
   const opens = $derived(!offered && list.some((c) => c.name));

@@ -5,6 +5,7 @@
 import { originOf } from "./guard.mjs";
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const SETTLES = 3000; // ms, until a page has loaded what changed
 const MOST = 200;
 
 const named = { Enter: [13, "\r"], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], Space: [32, " "], ArrowLeft: [37], ArrowUp: [38], ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], PageUp: [33], PageDown: [34] };
@@ -65,10 +66,18 @@ export function hands({ win, app, tell, ask }) {
     if (list.length > MOST) list.shift();
     if (logs.size > 200) logs.delete(logs.keys().next().value);
   };
+  const came = new Map(); // name of a frame -> when what it shows began to load
+  wc.on("did-start-navigation", (e) => {
+    try {
+      if (!e.isMainFrame && !e.isSameDocument && e.frame?.parent === wc.mainFrame && /^weft-\d+$/.test(e.frame.name)) came.set(e.frame.name, Date.now());
+    } catch { /* the frame is gone */ }
+    if (came.size > 200) came.delete(came.keys().next().value);
+  });
   wc.on("console-message", (e) => log(e.frame, `${e.level}: ${String(e.message).slice(0, 1000)}${e.level === "error" && e.sourceId ? ` (${plainAddress(e.sourceId)}:${e.lineNumber})` : ""}`));
   const { webRequest } = wc.session;
   webRequest.onCompleted((d) => { if (d.webContentsId === wc.id && d.statusCode >= 400) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`); });
-  webRequest.onErrorOccurred((d) => { if (d.webContentsId === wc.id && d.error !== "net::ERR_ABORTED") log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
+  // The browser itself stops loading a song or a film, when it is paused for example, and calls that a failure too.
+  webRequest.onErrorOccurred((d) => { if (d.webContentsId === wc.id && d.error !== "net::ERR_ABORTED" && d.resourceType !== "media") log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
 
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
@@ -134,19 +143,41 @@ export function hands({ win, app, tell, ask }) {
   };
   // For a few seconds after a click in a page the browser lets that page take the focus. If the person writes in weft by
   // then, the page gets no key. weft puts the letter where the person was, as the page could take the focus back at once.
+  // Keys after such a one wait in line until it is there, or they would overtake it.
   let writing = false;
+  const line = [];
+  let arrived; // weft's page has put the last one in its place
+  let lining = false;
+  const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
+  // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
+  const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
+  async function inLine(k) {
+    line.push(k);
+    if (lining) return;
+    lining = true;
+    while (line.length) {
+      const next = line.shift();
+      const at = place();
+      if (at) {
+        await new Promise((ok) => {
+          arrived = ok;
+          setTimeout(ok, 2000); // a page that hangs must not hold the keys for ever
+          tell({ kind: "took", name: at, key: next.control || next.meta || next.alt ? "" : next.key });
+        });
+      } else await strike(next);
+    }
+    lining = false;
+  }
   const pressed = () => { if (!acting) writing = false; };
   wc.on("before-input-event", (e, input) => {
     if (replaying || (own > 0 && acting)) return;
     if (input.type === "keyDown") typed = Date.now();
+    if (lining || (!borrowed && !acting && writing && place())) {
+      e.preventDefault();
+      if (input.type === "keyDown" && !modifier.test(input.key)) inLine(keyOf(input));
+      return;
+    }
     if (!borrowed && !acting && writing) {
-      const at = place();
-      if (at) {
-        e.preventDefault();
-        const with_ = (input.control || input.meta || input.alt) && !input.modifiers?.includes("altgr");
-        if (input.type === "keyDown" && !/^(Shift|Control|Alt|Meta|AltGraph)$/.test(input.key)) tell({ kind: "took", name: at, key: with_ ? "" : input.key });
-        return;
-      }
       if (input.type === "keyDown" && input.key === "Tab") writing = false; // it may lead into a page. If not, weft says so at once
     }
     if (!borrowed) return;
@@ -155,10 +186,21 @@ export function hands({ win, app, tell, ask }) {
       return;
     }
     e.preventDefault();
-    if (input.type !== "keyDown" || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(input.key)) return;
-    queue.push({ key: input.key, control: input.control, meta: input.meta, alt: input.alt, shift: input.shift });
+    if (input.type !== "keyDown" || modifier.test(input.key)) return;
+    queue.push(keyOf(input));
     if (!acting) giveBack();
   });
+  /** Presses a key of the person that was held back. */
+  async function strike(k) {
+    const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
+    if (types && (focused() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
+    const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
+    replaying = true;
+    wc.sendInputEvent({ type: "keyDown", ...event });
+    if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
+    wc.sendInputEvent({ type: "keyUp", ...event });
+    replaying = false;
+  }
   function giveBack() {
     if (returning || !borrowed) return;
     returning = true;
@@ -169,6 +211,8 @@ export function hands({ win, app, tell, ask }) {
     mine,
     pressed,
     writes(on) { writing = on; },
+    /** A key that a page had taken is where the person writes now. */
+    took() { arrived?.(); },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */
@@ -183,19 +227,7 @@ export function hands({ win, app, tell, ask }) {
       // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
       for (let i = 0; i < 50 && focused() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
-      while (queue.length) {
-        const k = queue.shift();
-        const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
-        if (types && (focused() || !/^[ -~]$/.test(k.key))) await wc.insertText(k.key).catch(() => {}); // into another page, or a letter that a made key can't carry
-        else {
-          const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
-          replaying = true;
-          wc.sendInputEvent({ type: "keyDown", ...event });
-          if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
-          wc.sendInputEvent({ type: "keyUp", ...event });
-          replaying = false;
-        }
-      }
+      while (queue.length) await strike(queue.shift());
       borrowed = "";
       returning = false;
     },
@@ -266,11 +298,24 @@ export function hands({ win, app, tell, ask }) {
       }
     },
     log: (name) => (logs.get(name) ?? []).map((l) => l.line + (l.times > 1 ? ` (${l.times} times)` : "")),
-    /** The errors that a page has had only since `began`, and still had after `since`. */
-    errors(name, { began, since }) {
-      const found = new Set();
-      for (const l of logs.get(name) ?? []) if (l.first >= began && l.last >= since && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`)))) found.add(l.line);
-      return [...found].slice(0, 10);
+    /**
+     * The errors that a page has had only since `began`, and still has after `since`, the last change. A page that loads while
+     * files change can fail with half of them: what comes right after a change counts only if it comes again.
+     */
+    async errors(name, { began, since }) {
+      const has = (from) => (logs.get(name) ?? []).filter((l) => l.first >= began && l.last >= from && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`))));
+      let found = has(Math.max(since, came.get(name) ?? 0));
+      const frame = found.some((l) => l.last < since + SETTLES) && !acting && wc.mainFrame.frames.find((f) => f.name === name);
+      if (frame) {
+        const at = Date.now();
+        const later = found.filter((l) => l.last >= since + SETTLES);
+        if (frame.reload()) {
+          for (let i = 0; i < 80 && !(came.get(name) >= at); i++) await sleep(50);
+          await sleep(SETTLES / 2);
+          found = [...later, ...has(at)];
+        }
+      }
+      return [...new Set(found.map((l) => l.line))].slice(0, 10);
     },
     /** No agent uses a page any more. */
     rest() {

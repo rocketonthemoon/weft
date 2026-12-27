@@ -2,12 +2,15 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -56,7 +59,10 @@ func outside(path string) error {
 	return acp.NewInvalidParams(map[string]string{"error": path + " is outside of the project"})
 }
 
-const maxFile = 16 << 20
+const (
+	maxFile       = 16 << 20
+	mostTerminals = 30 // commands of one thread at the same time
+)
 
 func (c *client) ReadTextFile(_ context.Context, r acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
 	var none acp.ReadTextFileResponse
@@ -105,8 +111,8 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 		return none, outside(r.Path)
 	}
 	rel = filepath.ToSlash(rel)
-	if err := c.may(ctx, []string{"edit " + rel}, func() Wish {
-		old, _ := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: r.Path})
+	old, _ := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: r.Path})
+	if err := c.may(ctx, safe.RunsLater(rel), func(a agreed) bool { return a.file == rel && a.makes(old.Content, r.Content) }, func() Wish {
 		rule, _ := json.Marshal(Rule{Kind: "edit", Files: []string{rel}})
 		return Wish{Words: "Write " + rel, Rule: string(rule), Always: "changes to " + rel, Diffs: []Diff{Compare(rel, old.Content, r.Content)}}
 	}); err != nil {
@@ -127,48 +133,75 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	return none, err
 }
 
-// may asks the person about what an agent does through weft, if they want to be asked about everything. Many agents ask by
-// themselves first; what the person just said yes to there is not asked twice.
-func (c *client) may(ctx context.Context, names []string, wish func() Wish) error {
+// agreed is something that the person just said yes to when the agent asked by itself.
+type agreed struct {
+	file    string
+	was, is string // the part of the file that they saw, or all of it
+	command string // as words or as a line, with its folder
+}
+
+// makes reports whether an edit that the person saw makes this of a file.
+func (a agreed) makes(old, content string) bool {
+	return a.is == content || a.was != "" && (strings.Replace(old, a.was, a.is, 1) == content || strings.ReplaceAll(old, a.was, a.is) == content)
+}
+
+// may asks the person about what an agent does through weft: at "Ask for risky" about what is risky, at "Ask always" about
+// everything. Many agents ask by themselves first; what the person just said yes to there is not asked twice.
+func (c *client) may(ctx context.Context, risky bool, same func(agreed) bool, wish func() Wish) error {
 	m, t := c.m, c.t
 	m.mu.Lock()
 	if !t.inTurn || t.stopping {
 		m.mu.Unlock()
 		return notNow
 	}
-	ask := t.head.Access == AskAlways
-	for _, n := range names {
-		if ask && t.agreed[n] > 0 {
-			t.agreed[n]--
-			ask = false
-		}
+	ask := t.head.Access == AskAlways || risky && t.head.Access != Full
+	if i := slices.IndexFunc(t.agreed, same); i >= 0 {
+		t.agreed = slices.Delete(t.agreed, i, i+1)
+		ask = false
 	}
 	m.mu.Unlock()
 	if !ask {
 		return nil
 	}
-	if err := (&Hand{m, t}).May(ctx, wish()); err != nil {
+	w := wish()
+	w.Risky = risky
+	if err := (&Hand{m, t}).May(ctx, w); err != nil {
 		return acp.NewInvalidRequest(map[string]string{"error": err.Error()})
 	}
 	return nil
 }
 
 // agree remembers what the person said yes to when the agent asked by itself. m.mu is held.
-func (t *thread) agree(x *Tool, u acp.ToolCallUpdate) {
-	if t.agreed == nil {
-		t.agreed = map[string]int{}
+func (m *Manager) agree(t *thread, u acp.ToolCallUpdate) {
+	content, _ := u.Content.Value()
+	for _, c := range content {
+		if c.Diff != nil {
+			t.agreed = append(t.agreed, agreed{file: m.name(c.Diff.Path), was: deref(c.Diff.OldText), is: c.Diff.NewText})
+		}
 	}
-	rule, _ := ruleFor(x, u)
-	var r Rule
-	if json.Unmarshal([]byte(rule), &r) != nil {
-		return
+	if d, ok := asksFor(u); ok {
+		t.agreed = append(t.agreed, agreed{command: d.line + "\x00" + m.folder(d.dir)})
 	}
-	for _, f := range r.Files {
-		t.agreed["edit "+f] = 1
+	t.agreed = t.agreed[max(0, len(t.agreed)-20):]
+}
+
+// folder is where a command runs, inside the project with /, "" for the project itself.
+func (m *Manager) folder(dir string) string {
+	if dir == "" {
+		return ""
 	}
-	if r.Command != "" {
-		t.agreed["run "+r.Command] = 1
+	if !filepath.IsAbs(dir) {
+		// On Windows "/home/me" and "C:x" name no whole path, but are not in the project either: they stay as the agent wrote them.
+		if os.IsPathSeparator(dir[0]) || filepath.VolumeName(dir) != "" {
+			return dir
+		}
+		dir = filepath.Join(m.dir, dir)
 	}
+	dir = filepath.Clean(dir)
+	if name := m.name(dir); name != "." {
+		return name
+	}
+	return ""
 }
 
 func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
@@ -176,6 +209,10 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	m, t := c.m, c.t
 	content, _ := r.ToolCall.Content.Value()
 	diffs := m.diffs(content)
+	behind := ""
+	if d, ok := asksFor(r.ToolCall); ok {
+		behind = m.behind(d.dir, d.line)
+	}
 	m.mu.Lock()
 	if t.stopping || !t.inTurn {
 		m.mu.Unlock()
@@ -187,11 +224,11 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		return no, nil
 	}
 	m.patch(t, e, r.ToolCall, diffs)
-	rule, words := ruleFor(e.Tool, r.ToolCall)
+	rule, words := ruleFor(e.Tool, r.ToolCall, behind)
 	once, never, plainOnes := standard(r.Options)
 	// A tool of weft asks by itself, if it has to.
-	if plainOnes && (t.head.Access == Full || e.Tool.weft != "" && !runs(r.ToolCall) || rule != "" && m.allowed(rule)) {
-		t.agree(e.Tool, r.ToolCall)
+	if plainOnes && (t.head.Access == Full || e.Tool.weft != "" && !m.odd(e.Tool.weft, r.ToolCall) || rule != "" && m.allowed(rule)) {
+		m.agree(t, r.ToolCall)
 		m.entryChanged(t, e)
 		m.mu.Unlock()
 		return selected(once), nil
@@ -224,8 +261,10 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		}
 		id = once
 	}
-	if plainOnes && id == once {
-		t.agree(e.Tool, r.ToolCall)
+	if slices.ContainsFunc(r.Options, func(o acp.PermissionOption) bool {
+		return string(o.OptionId) == id && strings.HasPrefix(string(o.Kind), "allow")
+	}) {
+		m.agree(t, r.ToolCall)
 	}
 	return selected(id), nil
 }
@@ -282,17 +321,90 @@ func standard(list []acp.PermissionOption) (once, never string, ok bool) {
 	return once, never, once != "" && never != ""
 }
 
-// runs reports whether a tool call holds a command. None of weft's own tools takes one by such a name.
-func runs(u acp.ToolCallUpdate) bool {
+// odd reports whether a tool call holds something that weft's tool of that name does not take, so that it is another one.
+func (m *Manager) odd(tool string, u acp.ToolCallUpdate) bool {
 	raw, _ := u.RawInput.Value()
 	var in map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &in)
-	for _, k := range []string{"command", "cmd", "script"} {
-		if in[k] != nil {
+	for k, v := range in {
+		if s := strings.TrimSpace(string(v)); strings.HasPrefix(s, "{") || slices.Contains(idle[4:], k) || slices.Contains([]string{"server", "server_name", "tool", "tool_name", "name"}, k) {
+			continue // some agents put what the tool gets into an object, next to its name
+		}
+		if m.Control.Takes == nil || !m.Control.Takes(tool, k) {
 			return true
 		}
 	}
 	return false
+}
+
+// doing is a command that an agent asks for.
+type doing struct {
+	line  string // or a JSON list of words: where one ends matters
+	words string // for people
+	dir   string // as the agent wrote it
+	more  string // what else it asks for, such as an environment, as JSON
+}
+
+func asksFor(u acp.ToolCallUpdate) (d doing, ok bool) {
+	raw, _ := u.RawInput.Value()
+	var in struct {
+		Command json.RawMessage `json:"command"`
+		Cmd     json.RawMessage `json:"cmd"`
+		Script  json.RawMessage `json:"script"`
+		Args    []string        `json:"args"`
+		Cwd     string          `json:"cwd"`
+		Workdir string          `json:"workdir"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return d, false
+	}
+	for _, c := range []json.RawMessage{in.Cmd, in.Script} {
+		if len(in.Command) == 0 {
+			in.Command = c
+		}
+	}
+	var line string
+	var list []string
+	if len(in.Command) == 0 || json.Unmarshal(in.Command, &line) != nil && json.Unmarshal(in.Command, &list) != nil {
+		return d, false
+	}
+	if line != "" && len(in.Args) > 0 {
+		list = append([]string{line}, in.Args...)
+	}
+	d.line, d.words, d.dir = line, line, in.Cwd
+	if d.dir == "" {
+		d.dir = in.Workdir
+	}
+	if list != nil {
+		b, _ := json.Marshal(list)
+		d.line, d.words = string(b), strings.Join(list, " ")
+	}
+	var all map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &all)
+	for _, k := range idle {
+		delete(all, k)
+	}
+	if len(all) > 0 {
+		b, _ := json.Marshal(all)
+		d.more = string(b)
+	}
+	return d, strings.TrimSpace(d.words) != ""
+}
+
+// behind is a fingerprint of the scripts that a command stands for, "" for none. "Always" must not go on to cover others.
+func (m *Manager) behind(dir, line string) string {
+	if m.Behind == nil {
+		return ""
+	}
+	dir = m.folder(dir)
+	if dir != "" && !filepath.IsLocal(dir) {
+		return ""
+	}
+	s := m.Behind(dir, line)
+	if s == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(s)))[:32]
 }
 
 // Rule is something that agents may always do in this project.
@@ -301,7 +413,8 @@ type Rule struct {
 	Command string   `json:"command,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
 	Files   []string `json:"files,omitempty"`
-	More    string   `json:"more,omitempty"` // what else was asked for, such as an environment
+	More    string   `json:"more,omitempty"`   // what else was asked for, such as an environment
+	Behind  string   `json:"behind,omitempty"` // a fingerprint of the scripts that the command stands for
 }
 
 // These say nothing about what a command does, and differ each time.
@@ -309,50 +422,20 @@ var idle = []string{"command", "args", "cwd", "workdir", "description", "reason"
 
 // ruleFor is what "always" covers: this very command, or changes to these files. "" if the agent does not say exactly
 // what it wants to do. Its title is not enough: it can be shortened, so that two commands look the same.
-func ruleFor(x *Tool, u acp.ToolCallUpdate) (rule, words string) {
+func ruleFor(x *Tool, u acp.ToolCallUpdate, behind string) (rule, words string) {
 	if x.guess != "" { // weft only takes it for that
 		return "", ""
 	}
 	r := Rule{Kind: x.Kind}
 	switch x.Kind {
 	case "execute":
-		raw, _ := u.RawInput.Value()
-		var in struct {
-			Command json.RawMessage `json:"command"`
-			Args    []string        `json:"args"`
-			Cwd     string          `json:"cwd"`
-			Workdir string          `json:"workdir"`
-		}
-		if json.Unmarshal(raw, &in) != nil || len(in.Command) == 0 {
+		d, ok := asksFor(u)
+		if !ok {
 			return "", ""
 		}
-		var line string
-		var list []string
-		if json.Unmarshal(in.Command, &line) != nil {
-			if json.Unmarshal(in.Command, &list) != nil {
-				return "", ""
-			}
-		} else if len(in.Args) > 0 {
-			list = append([]string{line}, in.Args...)
-		}
-		words = line
-		if list != nil {
-			b, _ := json.Marshal(list) // where one word ends matters
-			line, words = string(b), strings.Join(list, " ")
-		}
-		if strings.TrimSpace(line) == "" {
-			return "", ""
-		}
-		r.Command, r.Dir = line, in.Cwd+in.Workdir
-		var all map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &all)
-		for _, k := range idle {
-			delete(all, k)
-		}
-		if len(all) > 0 {
-			b, _ := json.Marshal(all)
-			r.More = string(b)
-			words += " with " + r.More
+		r.Command, r.Dir, r.More, r.Behind = d.line, d.dir, d.more, behind
+		if words = d.words; d.more != "" {
+			words += " with " + d.more
 		}
 	case "edit":
 		for _, f := range x.Files {
@@ -477,29 +560,30 @@ func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest
 		return none, acp.NewInvalidParams(map[string]string{"error": err.Error()})
 	}
 	// Agents write the same command in different ways: as a line, as words, or as a line for a shell.
-	line, names := r.Command, []string{"run " + r.Command}
+	line, names := r.Command, []string{r.Command}
 	if len(r.Args) > 0 {
 		list := append([]string{r.Command}, r.Args...)
 		b, _ := json.Marshal(list)
 		line = strings.Join(list, " ")
-		names = []string{"run " + string(b), "run " + line}
-		if n := len(r.Args); n > 1 && slices.Contains([]string{"-c", "-lc", "/c"}, r.Args[n-2]) {
-			names = append(names, "run "+r.Args[n-1])
+		names = []string{string(b), line}
+		if inner, ok := forShell(list); ok {
+			names = append(names, inner)
 		}
 	}
-	if err := c.may(ctx, names, func() Wish {
-		rule := Rule{Kind: "execute", Command: strings.TrimPrefix(names[0], "run ")}
-		if r.Cwd != nil {
-			rule.Dir = *r.Cwd
-		}
-		words := line
-		if len(r.Env) > 0 {
-			b, _ := json.Marshal(r.Env)
-			rule.More = string(b)
-			words += " with " + rule.More
+	rel := c.m.folder(dir)
+	strange := slices.DeleteFunc(slices.Clone(r.Env), harmless)
+	if err := c.may(ctx, true, func(a agreed) bool {
+		return len(strange) == 0 && slices.ContainsFunc(names, func(n string) bool { return a.command == n+"\x00"+rel })
+	}, func() Wish {
+		rule := Rule{Kind: "execute", Command: names[0], Dir: rel, Behind: c.m.behind(rel, names[len(names)-1])}
+		words, more := line, ""
+		if len(strange) > 0 {
+			b, _ := json.Marshal(strange)
+			more, rule.More = string(b), string(b)
+			words += " with " + more
 		}
 		b, _ := json.Marshal(rule)
-		return Wish{Words: "Run: " + words, Rule: string(b), Always: words}
+		return Wish{Words: "Run: " + words, Command: line, Dir: rel, More: more, Rule: string(b), Always: words}
 	}); err != nil {
 		return none, err
 	}
@@ -511,6 +595,16 @@ func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest
 	if !c.t.inTurn || c.t.stopping {
 		c.m.mu.Unlock()
 		return none, notNow
+	}
+	running := 0
+	for _, o := range c.t.terminals {
+		if !closed(o.done) {
+			running++
+		}
+	}
+	if running >= mostTerminals {
+		c.m.mu.Unlock()
+		return none, acp.NewInvalidRequest(map[string]string{"error": "too many commands run already: wait for some of them, or end them"})
 	}
 	c.m.next++
 	id := "t" + strconv.Itoa(c.m.next)
@@ -533,6 +627,34 @@ func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest
 		x.told()
 	}()
 	return acp.CreateTerminalResponse{TerminalId: acp.TerminalId(id)}, nil
+}
+
+var (
+	shells     = regexp.MustCompile(`^(/(usr/)?(local/)?bin/|/opt/homebrew/bin/|(?i:C:\\Windows\\System32\\(WindowsPowerShell\\v1\.0\\)?))?(sh|bash|zsh|dash|ksh|fish|cmd|pwsh|powershell)(\.exe)?$`)
+	quietNames = regexp.MustCompile(`^(CI|TERM|NO_COLOR|FORCE_COLOR|COLORTERM|COLUMNS|LINES|LANG|LANGUAGE|LC_[A-Z]+|TZ|PAGER|GIT_PAGER|GH_PAGER|GIT_TERMINAL_PROMPT|CLAUDECODE|GEMINI_CLI)$`)
+	quietWords = regexp.MustCompile(`^([\w.:-]{0,40})$`)
+)
+
+// forShell takes the line out of a call of a shell such as sh -c "npm test".
+func forShell(list []string) (string, bool) {
+	n := len(list)
+	if n < 3 || !shells.MatchString(list[0]) || !slices.Contains([]string{"-c", "-lc", "/c", "-Command"}, list[n-2]) {
+		return "", false
+	}
+	for _, a := range list[1 : n-2] {
+		if !slices.Contains([]string{"-l", "--login", "/d", "/s", "-NoProfile", "-NonInteractive"}, a) {
+			return "", false
+		}
+	}
+	return list[n-1], true
+}
+
+// harmless variables say how to print, and not what runs. Agents set them for every command.
+func harmless(v acp.EnvVariable) bool {
+	if strings.HasSuffix(v.Name, "PAGER") {
+		return quietNames.MatchString(v.Name) && (v.Value == "" || v.Value == "cat")
+	}
+	return quietNames.MatchString(v.Name) && quietWords.MatchString(v.Value)
 }
 
 func (c *client) terminal(id acp.TerminalId) (*terminal, error) {

@@ -86,6 +86,9 @@ test("the agent sees what runs, and the person chooses when weft asks", async ()
 });
 
 const press = (k) => realKey(weft, win, k);
+const until = async (fn, what) => {
+  for (const end = Date.now() + 10000; !(await fn()); await new Promise((ok) => setTimeout(ok, 50))) assert.ok(Date.now() < end, what);
+};
 /** A click of the person into a field of a page, wherever the canvas shows it. */
 const clickIn = async (title, name) => {
   const frame = await win.locator(`iframe[aria-label="${title}"]`).boundingBox();
@@ -119,6 +122,37 @@ test("the agent reads a page, fills in its form in one go and sees what came of 
   assert.match(log, /sent/);
   assert.match(log, /GET http\S+nothing\.json\?token=… answered 404/);
   assert.match(await ask("tool page_picture"), /as it is now/);
+});
+
+test("a page that is out of view has a picture too, and no label at the edge", async () => {
+  // As sharp as it gets, so the page would not be shown larger for its picture, and far away.
+  await win.evaluate(() => {
+    const at = document.querySelector(".view").getBoundingClientRect();
+    const wheel = (o) => document.querySelector(".view").dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: at.x + 5, clientY: at.y + 5, ...o }));
+    for (let i = 0; i < 20; i++) wheel({ ctrlKey: true, deltaY: -100 });
+    for (let i = 0; i < 20; i++) wheel({ deltaY: -900 });
+  });
+  await win.waitForFunction(() => { const v = document.querySelector(".view").getBoundingClientRect(); return [...document.querySelectorAll(".view iframe")].every((f) => { const r = f.getBoundingClientRect(); return r.bottom < v.top || r.top > v.bottom || r.right < v.left || r.left > v.right; }); });
+  // The page is shown large for it. The person never sees that, also with several pictures in a row.
+  await win.evaluate(() => {
+    const v = document.querySelector(".view");
+    globalThis.large = [];
+    globalThis.largeSeen = new MutationObserver(() => { const on = v.classList.contains("closeUp"); if (on !== (globalThis.large.at(-1)?.on ?? false)) globalThis.large.push({ on, at: Date.now() }); });
+    globalThis.largeSeen.observe(v, { attributes: true, attributeFilter: ["class"] });
+  });
+  await weft.evaluate(({ BrowserWindow }) => {
+    const c = BrowserWindow.fromId(1).contentView, add = c.addChildView, remove = c.removeChildView;
+    globalThis.covers = [];
+    c.addChildView = (...a) => { globalThis.covers.push({ on: true, at: Date.now() }); return add.apply(c, a); };
+    c.removeChildView = (...a) => { globalThis.covers.push({ on: false, at: Date.now() }); return remove.apply(c, a); };
+  });
+  assert.match(await ask(["tool page_picture", "tool page_picture", "tool page_picture"].join("\n")), /as it is now/);
+  const large = await win.evaluate(() => { globalThis.largeSeen.disconnect(); return globalThis.large; });
+  const covers = await weft.evaluate(({ BrowserWindow }) => { const c = BrowserWindow.fromId(1).contentView; delete c.addChildView; delete c.removeChildView; return globalThis.covers; });
+  const what = JSON.stringify({ large, covers });
+  assert.equal(large.length, 6, `it was shown large for each picture: ${what}`);
+  for (let i = 0; i < 6; i += 2) assert.ok(covers.some((c, k) => c.on && c.at <= large[i].at && covers[k + 1]?.on === false && covers[k + 1].at >= large[i + 1].at), `it was never seen without the cover: ${what}`);
+  await win.getByRole("button", { name: "Show all pages" }).click();
 });
 
 test("what can't be clicked is said, and nothing else is clicked", async () => {
@@ -171,6 +205,45 @@ test("the person can write while the agent types, and each text stays where it b
   assert.ok(written.length > 5, "the agent was too fast for this test");
   assert.equal(await page("Book").getByLabel("Note").inputValue(), list.map((s) => s.text).join(""));
   assert.equal(await box.inputValue().catch(() => box.textContent()), written, `not all that was written is there. ${await lastKeys(weft)}; the focus is on ${await win.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`);
+  await box.fill("");
+});
+
+test("keys stay in order when a page takes the focus and the window is slow", async () => {
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.fill("");
+  await box.focus();
+  let all = "";
+  for (let n = 0; n < 6; n++) {
+    await win.evaluate(() => document.querySelector(".view iframe").focus());
+    await until(() => weft.evaluate(({ BrowserWindow }) => /^weft-/.test(BrowserWindow.fromId(1).webContents.focusedFrame?.name ?? "")), "the page has the focus");
+    // Weft's page is busy. In the middle of that the focus comes back, after two keys and before two more.
+    await weft.evaluate(async ({ BrowserWindow }) => {
+      const wc = BrowserWindow.fromId(1).webContents;
+      const press = (k) => {
+        let kept = false;
+        const look = (e) => (kept = e.defaultPrevented);
+        wc.on("before-input-event", look);
+        wc.sendInputEvent({ type: "keyDown", keyCode: k });
+        wc.off("before-input-event", look);
+        if (!kept) for (const type of ["char", "keyUp"]) wc.sendInputEvent({ type, keyCode: k });
+      };
+      const busy = wc.executeJavaScript(`(() => {
+        const from = performance.now(), past = (ms) => { while (performance.now() - from < ms); };
+        past(200);
+        document.querySelector(".composer textarea").focus();
+        past(600);
+      })()`);
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      await wait(60);
+      press("1"); press("2");
+      for (let i = 0; i < 40 && wc.focusedFrame !== wc.mainFrame; i++) await wait(10);
+      press("3"); press("4");
+      await busy;
+    });
+    all += "1234";
+    await until(async () => (await box.inputValue()).length >= all.length, "all keys are there");
+    assert.equal(await box.inputValue(), all);
+  }
   await box.fill("");
 });
 
