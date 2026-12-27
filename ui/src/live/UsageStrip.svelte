@@ -1,10 +1,10 @@
 <script lang="ts">
   // What is left of the person's plan, as the provider tells it through the agent. weft counts nothing itself.
   import type { Quota } from "./agentTypes.ts";
-  import { left, resets, stands } from "./usage.ts";
+  import { left, many, resets, stands } from "./usage.ts";
 
-  let { quota, by, open, asking, untold, wrong, onopen, onclose, onweb }: {
-    quota?: Quota; by: string; open: boolean; asking: boolean; untold: boolean; wrong: string;
+  let { quota, context, by, open, asking, untold, wrong, onopen, onclose, onweb }: {
+    quota?: Quota; context?: { used: number; size: number; compact?: () => void }; by: string; open: boolean; asking: boolean; untold: boolean; wrong: string;
     onopen: () => void; onclose: () => void; onweb: (address: string) => void;
   } = $props();
 
@@ -40,6 +40,17 @@
           {/each}
         </div>
       {/each}
+    {/if}
+    {#if context}
+      {@const full = Math.min(100, Math.round((context.used / context.size) * 100))}
+      <div class="pool">
+        <div class="head"><h3>This thread</h3><span class="space"></span>{#if context.compact}<button class="link" title="The agent sums up what was said so far, and has room again" onclick={context.compact}>Make room</button>{/if}</div>
+        <div class="meter">
+          <div class="row"><span class="name">Context</span><span class="space"></span><span class="left">{full}% full</span></div>
+          <div class="bar" role="meter" aria-label="Context" aria-valuemin="0" aria-valuemax="100" aria-valuenow={full} aria-valuetext="{full}% full"><i style:width="{full}%"></i></div>
+          <div class="when">{many(context.used)} of the {many(context.size)} tokens that {by} can keep in mind</div>
+        </div>
+      </div>
     {/if}
   </section>
 {:else if near && seen !== key}

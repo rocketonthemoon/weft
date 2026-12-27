@@ -78,13 +78,20 @@ test("/usage shows what the provider says is left, and counts nothing itself", a
   await win.getByRole("option", { name: /usage/ }).click();
   await strip().getByRole("meter", { name: "5-hour limit" }).waitFor();
   const text = await strip().innerText();
-  for (const s of ["Skipper", "Plan usage", "42% used", "Weekly limit", "64% used", "Extra usage", "$12.40 of $50.00"]) assert.ok(text.includes(s), `${s} in ${text}`);
+  for (const s of ["Skipper", "Plan usage", "42% used", "Weekly limit", "64% used", "Extra usage", "$12.40 of $50.00", "3% full", "6.2K of the 200K tokens"]) assert.ok(text.includes(s), `${s} in ${text}`);
   assert.match(text, /Resets (at \d\d:\d\d|\w+day, \d\d:\d\d)/);
   assert.equal(await box().inputValue(), "");
   assert.equal(await win.getByText("/usage", { exact: true }).count(), 0, "no message was sent");
   await shoot("usage");
   await strip().getByRole("button", { name: "Close" }).click();
   await strip().waitFor({ state: "detached" });
+  // What the agent can keep in mind says so by the message only when it is more than half full.
+  const context = win.getByRole("button", { name: /^Context/ });
+  assert.equal(await context.count(), 0);
+  await ask("used 120000 4000 0");
+  await context.waitFor();
+  assert.equal(await context.innerText(), "Context 62%");
+  await shoot("usage-context");
 });
 
 test("a limit that is near says so, and leaves when it is put away", async () => {

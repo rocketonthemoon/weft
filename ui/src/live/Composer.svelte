@@ -217,7 +217,7 @@
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
     {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>
     {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Ask about an area" title={pages.length ? `Ask about an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Ask about an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>{/if}
-    {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
+    {#if full > 50}<button class="full" title="How much of its memory {name} has filled in this thread. It shortens the oldest part when it is full" onclick={onusage}>Context {full}%</button>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
     {:else if (agents.busy || agents.checking) && empty}
@@ -280,6 +280,7 @@
   .icon.round[aria-label="Stop"]:hover:enabled { background: var(--hover-2); }
   .icon.round:disabled { background: var(--over); color: var(--off); }
   .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
+  .full:hover { color: var(--ink-hi); }
   .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
   .picture { position: relative; max-width: 100%; min-width: 32px; }
   .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
