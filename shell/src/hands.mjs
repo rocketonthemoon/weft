@@ -5,6 +5,7 @@
 import { originOf } from "./guard.mjs";
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const SETTLES = 3000; // ms, until a page has loaded what changed
 const MOST = 200;
 
 const named = { Enter: [13, "\r"], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], Space: [32, " "], ArrowLeft: [37], ArrowUp: [38], ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], PageUp: [33], PageDown: [34] };
@@ -65,10 +66,18 @@ export function hands({ win, app, tell, ask }) {
     if (list.length > MOST) list.shift();
     if (logs.size > 200) logs.delete(logs.keys().next().value);
   };
+  const came = new Map(); // name of a frame -> when what it shows began to load
+  wc.on("did-start-navigation", (e) => {
+    try {
+      if (!e.isMainFrame && !e.isSameDocument && e.frame?.parent === wc.mainFrame && /^weft-\d+$/.test(e.frame.name)) came.set(e.frame.name, Date.now());
+    } catch { /* the frame is gone */ }
+    if (came.size > 200) came.delete(came.keys().next().value);
+  });
   wc.on("console-message", (e) => log(e.frame, `${e.level}: ${String(e.message).slice(0, 1000)}${e.level === "error" && e.sourceId ? ` (${plainAddress(e.sourceId)}:${e.lineNumber})` : ""}`));
   const { webRequest } = wc.session;
   webRequest.onCompleted((d) => { if (d.webContentsId === wc.id && d.statusCode >= 400) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`); });
-  webRequest.onErrorOccurred((d) => { if (d.webContentsId === wc.id && d.error !== "net::ERR_ABORTED") log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
+  // The browser itself stops loading a song or a film, when it is paused for example, and calls that a failure too.
+  webRequest.onErrorOccurred((d) => { if (d.webContentsId === wc.id && d.error !== "net::ERR_ABORTED" && d.resourceType !== "media") log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
 
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
@@ -266,11 +275,24 @@ export function hands({ win, app, tell, ask }) {
       }
     },
     log: (name) => (logs.get(name) ?? []).map((l) => l.line + (l.times > 1 ? ` (${l.times} times)` : "")),
-    /** The errors that a page has had only since `began`, and still had after `since`. */
-    errors(name, { began, since }) {
-      const found = new Set();
-      for (const l of logs.get(name) ?? []) if (l.first >= began && l.last >= since && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`)))) found.add(l.line);
-      return [...found].slice(0, 10);
+    /**
+     * The errors that a page has had only since `began`, and still has after `since`, the last change. A page that loads while
+     * files change can fail with half of them: what comes right after a change counts only if it comes again.
+     */
+    async errors(name, { began, since }) {
+      const has = (from) => (logs.get(name) ?? []).filter((l) => l.first >= began && l.last >= from && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`))));
+      let found = has(Math.max(since, came.get(name) ?? 0));
+      const frame = found.some((l) => l.last < since + SETTLES) && !acting && wc.mainFrame.frames.find((f) => f.name === name);
+      if (frame) {
+        const at = Date.now();
+        const later = found.filter((l) => l.last >= since + SETTLES);
+        if (frame.reload()) {
+          for (let i = 0; i < 80 && !(came.get(name) >= at); i++) await sleep(50);
+          await sleep(SETTLES / 2);
+          found = [...later, ...has(at)];
+        }
+      }
+      return [...new Set(found.map((l) => l.line))].slice(0, 10);
     },
     /** No agent uses a page any more. */
     rest() {
