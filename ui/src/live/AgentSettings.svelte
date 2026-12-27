@@ -11,6 +11,8 @@
   let chosen = $state("");
   let busy = $state("");
   let problem = $state("");
+  /** What went wrong is never below the edge of a long form. */
+  const seen = (p: HTMLElement) => p.scrollIntoView({ block: "nearest" });
   let wrong = $state(""); // what went wrong: the message stands next to it
   let removing = $state("");
   let said = $state<Record<string, string>>({});
@@ -107,7 +109,7 @@
 
 <svelte:window onkeydown={escape} />
 
-{#snippet oops(at: string)}{#if problem && wrong === at}<p class="problem" role="alert">{problem}</p>{/if}{/snippet}
+{#snippet oops(at: string)}{#if problem && wrong === at}<p class="problem" role="alert" use:seen>{problem}</p>{/if}{/snippet}
 
 <section aria-label="Agent settings">
   <div class="page" bind:this={page}>

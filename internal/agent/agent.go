@@ -100,7 +100,10 @@ type Tool struct {
 	Always   string   `json:"always,omitempty"`  // what "always" would cover, in words
 	Words    string   `json:"words,omitempty"`   // what a tool of weft does, in weft's words
 	Weft     string   `json:"weft,omitempty"`    // the name of that tool
+	Why      string   `json:"why,omitempty"`     // the reason that the agent gives
+	Outside  bool     `json:"outside,omitempty"` // it wants to leave its sandbox for this
 	weft     string   // which one it is
+	guess    string   // the bare name of the tool, if weft made the title and the kind from its input
 	stopped  bool     // the person stopped it, so it is no fault when it fails
 }
 

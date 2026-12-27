@@ -6,16 +6,30 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rocketonthemoon/weft/internal/store"
 	"github.com/zalando/go-keyring"
 )
 
 // Agents are the agents that the person added. weft brings none, and a project can't add one.
-type Agents struct{ Store *store.Store }
+type Agents struct {
+	Store *store.Store
+
+	mu   sync.Mutex
+	revs map[string]int
+}
+
+// Rev counts the changes to how an agent is started. One that runs since before the last one is started again.
+func (a *Agents) Rev(id string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.revs[id]
+}
 
 const (
 	keyService   = "weft agents"
@@ -103,7 +117,19 @@ func (a *Agents) Save(ctx context.Context, c Config, values map[string]string) (
 	if err != nil {
 		return c, err
 	}
-	return c, a.Store.SaveAgent(ctx, c.ID, string(b))
+	if err := a.Store.SaveAgent(ctx, c.ID, string(b)); err != nil {
+		return c, err
+	}
+	given := slices.ContainsFunc(c.Secrets, func(name string) bool { return values[name] != "" })
+	if given || old.Command != c.Command || !slices.Equal(old.Args, c.Args) || !maps.Equal(old.Env, c.Env) || !slices.Equal(old.Secrets, c.Secrets) {
+		a.mu.Lock()
+		if a.revs == nil {
+			a.revs = map[string]int{}
+		}
+		a.revs[c.ID]++
+		a.mu.Unlock()
+	}
+	return c, nil
 }
 
 // Remove forgets an agent and its secrets.

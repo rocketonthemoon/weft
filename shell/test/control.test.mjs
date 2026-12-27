@@ -21,17 +21,18 @@ const say = async (text) => {
 };
 const stop = () => win.locator(".composer").getByRole("button", { name: "Stop", exact: true });
 const idle = () => stop().waitFor({ state: "detached" });
-const said = () => win.locator(".thread > .says").count();
+/** Marks the answers so far. A long thread draws only its end, so their number says nothing. */
+const said = () => win.evaluate(() => document.querySelectorAll(".thread > .says").forEach((e) => { e.dataset.old = "1"; }));
 /** The agent has answered and is done. Only that nothing works is not enough: it may not have begun yet. */
-const answered = async (n) => {
-  await win.waitForFunction((n) => document.querySelectorAll(".thread > .says").length > n, n);
+const answered = async () => {
+  await win.locator(".thread > .says:not([data-old])").first().waitFor({ timeout: 10000 });
   await idle();
 };
 /** Asks the agent and gives what it said to that. */
 const ask = async (text) => {
-  const n = await said();
+  await said();
   await say(text);
-  await answered(n);
+  await answered();
   return win.locator(".thread > .says").last().textContent();
 };
 const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
@@ -176,14 +177,14 @@ test("the person can write while the agent types, and each text stays where it b
 test("what is typed while a message is being sent stays", async () => {
   const box = win.getByRole("combobox", { name: /^Message/ });
   await win.route("**/live/threads/ask*", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
-  const n = await said();
+  await said();
   await say("one");
   await box.pressSequentially("two");
   await win.waitForTimeout(900);
   assert.equal(await box.inputValue(), "two");
   await win.unroute("**/live/threads/ask*");
   await box.fill("");
-  await answered(n);
+  await answered();
   // If it can't be sent, it comes back.
   await win.route("**/live/threads/ask*", (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":"it did not work"}' }));
   await say("three");

@@ -11,6 +11,8 @@ export interface Choice { id: string; name: string; kind: string }
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
   files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string; words?: string; weft?: string;
+  /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
+  why?: string; outside?: boolean;
 }
 /** How one of the project's checks went. before: it failed, as it did before the agent began. */
 export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number }

@@ -320,6 +320,8 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
 			}
 			say(text + "\n")
+		case "env":
+			say(name + " is " + os.Getenv(name))
 		case "key":
 			if a.weft != nil && a.weft.Http != nil {
 				say(strings.TrimPrefix(a.weft.Http.Headers[0].Value, "Bearer "))

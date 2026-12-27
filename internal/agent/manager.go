@@ -519,6 +519,7 @@ func (m *Manager) connectOnce(t *thread) error {
 			}
 		}
 	}
+	rev := m.Agents.Rev(t.head.Agent)
 	c, err := m.Agents.Get(t.head.Agent)
 	if err != nil {
 		return err
@@ -531,6 +532,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		if p, err = launch(ctx, c, m.dir, env, &client{m, t}); err != nil {
 			return err
 		}
+		p.rev = rev
 		m.mu.Lock()
 		t.proc = p
 		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
@@ -928,7 +930,24 @@ func (m *Manager) note(t *thread, text string) {
 	m.entryChanged(t, t.add(&Entry{Type: "note", Text: text}))
 }
 
+// renew ends the agent of a thread if the person changed its settings since it was started. This is between two turns.
+func (m *Manager) renew(t *thread) {
+	t.link.Lock()
+	defer t.link.Unlock()
+	m.mu.Lock()
+	p := t.proc
+	old := p != nil && p.rev != m.Agents.Rev(t.head.Agent)
+	if old {
+		t.proc = nil
+	}
+	m.mu.Unlock()
+	if old {
+		p.stop()
+	}
+}
+
 func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
+	m.renew(t)
 	if err := m.connect(t); err != nil {
 		return "", err
 	}

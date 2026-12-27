@@ -20,6 +20,7 @@ var version = "dev"
 
 // process is a running agent with the connection to it.
 type process struct {
+	rev   int // of the settings that it was started with
 	conn  *acp.ClientSideConnection
 	init  acp.InitializeResponse
 	group *term.Group

@@ -76,12 +76,15 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		if x.Locations != nil {
 			set.Locations = acp.PatchSet(x.Locations)
 		}
+		if x.RawInput != nil {
+			set.RawInput = acp.PatchSet(x.RawInput)
+		}
 		m.patch(t, e, set, diffs)
 		m.entryChanged(t, e)
 	case u.ToolCallUpdate != nil:
 		x := u.ToolCallUpdate
 		e := t.tool(string(x.ToolCallId))
-		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations}, diffs)
+		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations, RawInput: x.RawInput}, diffs)
 		m.entryChanged(t, e)
 	case u.Plan != nil:
 		e := t.last("plan")
@@ -170,22 +173,28 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		was := *x
 		defer func() {
 			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
+			x.Why, x.Outside, x.guess = was.Why, was.Outside, was.guess
 		}()
 	}
-	if v, ok := u.Title.Value(); ok {
-		x.Title = Plain(v)
+	if v, ok := u.Title.Value(); ok && (x.guess == "" || Plain(v) != x.guess) {
+		x.Title, x.guess = Plain(v), ""
 	}
-	if v, ok := u.Kind.Value(); ok {
+	if v, ok := u.Kind.Value(); ok && (x.guess == "" || v != "other") {
 		x.Kind = string(v)
 	}
 	changes := true
-	if name, label, writes := m.weftTool(x.Title, x.Kind); name != "" {
+	if x.guess != "" { // an update of a step that is described from its input
+	} else if name, label, writes := m.weftTool(x.Title, x.Kind); name != "" {
 		changes = writes
 		if x.weft = name; x.Words == "" {
 			x.Words = label
 		}
 	} else {
 		x.weft, x.Words = "", ""
+	}
+	if v, ok := u.RawInput.Value(); ok {
+		x.Why, x.Outside = reason(v)
+		m.bare(x, v)
 	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && x.stopped {
@@ -226,7 +235,11 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if !changes {
 		return
 	}
-	switch x.Kind {
+	kind := x.Kind
+	if x.guess != "" { // weft only takes it for that, so it counts as something that can change every file
+		kind = "other"
+	}
+	switch kind {
 	case "edit", "delete", "move":
 		for _, f := range x.Files {
 			m.touch(t, false, f.Path)
@@ -235,7 +248,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	case "execute", "other":
 		m.touch(t, true)
 	}
-	if x.Status == "completed" && x.Kind != "read" && x.Kind != "search" && x.Kind != "think" && x.Kind != "fetch" {
+	if x.Status == "completed" && kind != "read" && kind != "search" && kind != "think" && kind != "fetch" {
 		m.lookSoon(t)
 	}
 }

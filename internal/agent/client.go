@@ -310,6 +310,9 @@ var idle = []string{"command", "args", "cwd", "workdir", "description", "reason"
 // ruleFor is what "always" covers: this very command, or changes to these files. "" if the agent does not say exactly
 // what it wants to do. Its title is not enough: it can be shortened, so that two commands look the same.
 func ruleFor(x *Tool, u acp.ToolCallUpdate) (rule, words string) {
+	if x.guess != "" { // weft only takes it for that
+		return "", ""
+	}
 	r := Rule{Kind: x.Kind}
 	switch x.Kind {
 	case "execute":

@@ -169,7 +169,12 @@ func TestRepairsEnd(t *testing.T) {
 	})
 	t.Run("the agent changed nothing", func(t *testing.T) {
 		p := newProof(t, "ok", "say no")
-		p.want(p.ask("write app.txt broken"), 1, CheckFailed)
+		n := p.runs.Load()
+		list := p.ask("write app.txt broken")
+		p.want(list, 1, CheckFailed, CheckFailed) // the second one only says so
+		if last := list[len(list)-1]; p.runs.Load() != n+1 || !strings.Contains(last.Text, "changed nothing") || !last.Repair {
+			t.Errorf("%d runs, and the person is told %+v", p.runs.Load()-n, last)
+		}
 	})
 	t.Run("switched off", func(t *testing.T) {
 		p := newProof(t, "ok", "write app.txt ok")

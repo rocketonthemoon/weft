@@ -57,6 +57,7 @@
     {:else}
       <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute"}>{title}</span></div></div>
     {/each}
+    {#if tool.outside || tool.why}<p class="why">{#if tool.outside}<strong>This leaves the agent's own sandbox.</strong>{" "}{/if}{#if tool.why}It says: “{tool.why}”{/if}</p>{/if}
     <div class="ask" role="group" aria-label="The agent asks">
       {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
         <button title={c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
@@ -131,6 +132,8 @@
   :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(10px); }
   :global(.low) .asks .may:not(:empty) { margin-left: 35px; }
+  .why { margin: 0 0 8px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .why strong { color: var(--ink-hi); font-weight: 600; }
   :global(.low) .asks > .card { min-height: 40px; margin-bottom: 4px; }
   .asks > * { flex: none; }
   .asks > .card { flex: 0 1 auto; min-height: 46px; overflow: auto; }
