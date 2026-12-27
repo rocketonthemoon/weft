@@ -125,7 +125,7 @@ test("the page that an agent was asked about stays in front, whatever other page
   await win.mouse.move(b.x + 80, b.y + 50);
   await win.mouse.move(b.x + 160, b.y + 90);
   await win.mouse.up();
-  await win.locator(".composer .chip").first().waitFor();
+  await win.locator(".composer .marks li").first().waitFor();
   await win.waitForTimeout(4500); // the person is not busy any more: only then weft shows another page
   await win.locator(".composer textarea").fill("write site.css body { margin: 41px; }");
   await win.keyboard.press("Enter");
@@ -155,6 +155,6 @@ test("a marked area says where it is in the code, not what the bundler calls it"
   await win.mouse.up();
   await win.keyboard.type("Make it calm"); // at once: no letter goes to the tools or is lost
   assert.equal(await win.getByRole("combobox", { name: /^Message/ }).inputValue(), "Make it calm");
-  await win.locator(".composer .chip", { hasText: "view.jsx:2" }).waitFor();
-  assert.equal(await win.locator(".composer .chip").last().getAttribute("title"), "src/view.jsx:2");
+  await win.locator(".composer .marks li", { hasText: "view.jsx:2" }).waitFor();
+  assert.match(await win.locator(".composer .marks li").last().getAttribute("title"), /\nsrc\/view.jsx:2$/);
 });

@@ -86,7 +86,7 @@ test("the first start says what to do, without tools that have nothing to work o
   assert.equal(await button("Export").count(), 0);
   assert.equal(await win.locator(".weft > .right").count(), 0);
   assert.equal(await button("Right pane").isDisabled(), true);
-  for (const name of ["Files", "Search", "Images", "Run", "Comments", "Source Control", "Pages and layers"]) {
+  for (const name of ["Files", "Search", "Images", "Run", "Source Control", "Pages and layers"]) {
     await win.locator("nav").getByRole("button", { name, exact: true }).click();
     assert.match(await win.locator(".weft > aside").textContent(), /Open a project folder/, name);
   }

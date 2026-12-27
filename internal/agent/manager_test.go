@@ -191,6 +191,25 @@ func TestAConversation(t *testing.T) {
 	if strings.Contains(got, "../x") {
 		t.Error("a file outside went along")
 	}
+
+	// Several marked places, each with its own picture right behind it.
+	b.must(b.m.Ask(b.thread, Request{Text: "tell", Marks: []Mark{
+		{About: About{Page: "/trips", Element: "row 1043", Source: "TripRow.tsx"}, Label: "Row", Image: &Image{"b25l", "image/png"}},
+		{About: About{Page: "/prices", Element: "the total"}, Label: "Text", Image: &Image{"dHdv", "image/png"}},
+	}}))
+	_, list = b.until(Idle)
+	got = list[len(list)-1].Text
+	at := -1
+	for _, want := range []string{"Place 1 of 2", "/trips", "row 1043", "TripRow.tsx", "b25l", "Place 2 of 2", "/prices", "the total", "dHdv"} {
+		if next := strings.Index(got, want); next <= at {
+			t.Errorf("%q is not in its place in %s", want, got)
+		} else {
+			at = next
+		}
+	}
+	if e := list[len(list)-2]; len(e.Marks) != 2 || e.Marks[1].Label != "Text" || e.Marks[1].Image == nil {
+		t.Errorf("the thread does not have the marks: %+v", e)
+	}
 }
 
 func TestFilesStayInside(t *testing.T) {

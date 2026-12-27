@@ -120,7 +120,6 @@ func New(cfg Config) (*Server, error) {
 	s.searchRoutes()
 	s.imageRoutes()
 	s.historyRoutes()
-	s.commentRoutes()
 	s.checkRoutes()
 	s.scheduleRoutes()
 	s.canvasRoutes()

@@ -147,6 +147,7 @@ type Request struct {
 	Text   string   `json:"text"`
 	Images []Image  `json:"images"`
 	About  *About   `json:"about"`
+	Marks  []Mark   `json:"marks,omitempty"`
 	Files  []string `json:"files"`          // inside the project
 	From   string   `json:"from,omitempty"` // the agent that sends it; "" is the person
 	Plan   string   `json:"plan,omitempty"` // the agent that proposed this task, which the person agreed to
@@ -806,7 +807,7 @@ func (m *Manager) nextInQueue(t *thread) bool {
 // begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
 func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	if e == nil {
-		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Images: r.Images, About: r.About, Files: r.Files})
+		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Images: r.Images, About: r.About, Marks: r.Marks, Files: r.Files})
 	}
 	if t.head.Title == "" {
 		title, is := r.goalIn()
@@ -1110,21 +1111,34 @@ func (r Request) inWords() Request {
 		}
 	}
 	if r.About != nil {
-		r.Text += "\n\n" + r.marked(false)
+		r.Text += "\n\n" + r.About.says("", len(r.Images) > 0, false)
 	}
-	r.Files, r.About = nil, nil
+	for i, k := range r.Marks {
+		r.Text += "\n\n" + k.says(r.placed(i), true, false)
+		if k.Image != nil {
+			r.Images = append(r.Images[:len(r.Images):len(r.Images)], *k.Image)
+		}
+	}
+	r.Files, r.About, r.Marks = nil, nil, nil
 	return r
 }
 
-// marked tells the agent what the person marked in the app. pictures: the agent gets them.
-func (r *Request) marked(pictures bool) string {
-	a := r.About
+// placed is what the person calls a mark in their words: the number that they see at it.
+func (r *Request) placed(i int) string {
+	if len(r.Marks) < 2 {
+		return ""
+	}
+	return fmt.Sprintf("Place %d of %d: ", i+1, len(r.Marks))
+}
+
+// says tells the agent what the person marked in the app. marked: an area and not only the page. pictured: its picture comes next.
+func (a *About) says(place string, marked, pictured bool) string {
 	app := "the running app"
 	if a.Address != "" {
 		app += " at " + a.Address
 	}
-	s := "The person marked an area of " + app + ", on the page " + a.Page + "."
-	if a.Element == "" && a.Source == "" && len(r.Images) == 0 {
+	s := place + "The person marked an area of " + app + ", on the page " + a.Page + "."
+	if a.Element == "" && a.Source == "" && !marked {
 		s = "The person means the page " + a.Page + " of " + app + "."
 	}
 	if a.Element != "" {
@@ -1134,7 +1148,7 @@ func (r *Request) marked(pictures bool) string {
 	if a.Source != "" {
 		s += "\nIts source is probably: " + a.Source
 	}
-	if pictures && len(r.Images) > 0 {
+	if pictured {
 		s += "\nThe picture shows that area."
 	}
 	return s
@@ -1146,11 +1160,18 @@ func (m *Manager) blocks(r Request, images bool) []acp.ContentBlock {
 		out = append(out, acp.TextBlock(r.Text))
 	}
 	if r.About != nil {
-		out = append(out, acp.TextBlock(r.marked(images)))
+		out = append(out, acp.TextBlock(r.About.says("", len(r.Images) > 0, images && len(r.Images) > 0)))
 	}
 	if images {
 		for _, i := range r.Images {
 			out = append(out, acp.ImageBlock(i.Data, i.Mime))
+		}
+	}
+	for i, k := range r.Marks {
+		pictured := images && k.Image != nil
+		out = append(out, acp.TextBlock(k.says(r.placed(i), true, pictured)))
+		if pictured {
+			out = append(out, acp.ImageBlock(k.Image.Data, k.Image.Mime))
 		}
 	}
 	for _, f := range r.Files {

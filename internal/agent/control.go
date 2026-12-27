@@ -210,7 +210,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		}
 		return nil
 	case "no":
-		if r := instead; r != nil && len(r.Images) == 0 && len(r.Files) == 0 && r.About == nil {
+		if r := instead; r != nil && len(r.Images) == 0 && len(r.Files) == 0 && len(r.Marks) == 0 && r.About == nil {
 			m.note(t, "You said: "+r.Text)
 			return Refused("The person said no to this. They said: " + r.Text)
 		} else if r != nil {

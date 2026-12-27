@@ -391,13 +391,13 @@ test("with several agents, none is first until the person says so", async () => 
   await win.mouse.down();
   await win.mouse.move(page.x + 180, page.y + 90, { steps: 4 });
   await win.mouse.up();
-  await win.locator(".composer .picture img").waitFor();
+  await win.locator(".composer .marks img").waitFor();
   await win.getByRole("button", { name: "Bosun" }).click();
   await idle();
   await win.getByLabel("Message Bosun").waitFor();
   assert.equal(await win.locator(".thread .request").count(), 0, "the picture went without a word");
-  await win.locator(".composer .chip.page").getByRole("button", { name: /^Remove/ }).click();
-  await win.locator(".composer .picture").waitFor({ state: "detached" });
+  await win.locator(".composer .marks").getByRole("button", { name: /^Remove/ }).click();
+  await win.locator(".composer .marks").waitFor({ state: "detached" });
   await win.getByLabel("Message Bosun").fill("say aye");
   await win.keyboard.press("Enter");
   await win.locator(".thread > .says", { hasText: "aye" }).waitFor();

@@ -34,7 +34,7 @@ interface Weft {
   show(a: Artboard): void; // unless the person is busy
   /** Pages of the web, in tabs of their own. */
   web(m: Errand, left: () => boolean): Promise<object>;
-  /** All that is not on a page: panes, comments, export. left: nobody waits for it any more. */
+  /** All that is not on a page: panes, export. left: nobody waits for it any more. */
   other(m: Errand, spot: (element: string) => Promise<{ frame: string; x: number; y: number }>, left: () => boolean): Promise<Seen>;
 }
 
@@ -65,7 +65,7 @@ export class Hands {
       };
       if (!this.#shell) throw new No("There are no pages here.");
       if (m.what === "web") return { is: await this.#weft.web(m, () => this.#left.has(id)) };
-      if (/^(show|canvas|comments|comment|design|export|unsaved)$/.test(m.what)) {
+      if (/^(show|canvas|design|export|unsaved)$/.test(m.what)) {
         return { is: await this.#weft.other(m, async (element) => {
           const frame = this.#find(m);
           const { x, y } = await this.#ask<{ x: number; y: number }>(frame, "point", element, "mark");

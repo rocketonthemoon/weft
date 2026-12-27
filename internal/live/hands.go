@@ -370,7 +370,7 @@ var groups = []struct {
 }{
 	{"pages", "Your app's pages", "Open pages, click, type and take pictures", (*Server).pageTools},
 	{"run", "Running and terminals", "Start and stop your app, use terminals", func(s *Server) { s.runTools(); s.terminalTools() }},
-	{"weft", "Showing and comments", "Show files, comment, export", (*Server).windowTools},
+	{"weft", "Showing", "Show files, arrange the canvas, export", (*Server).windowTools},
 	{"git", "Git", "Commit, push, switch branches", (*Server).gitTools},
 	{"web", "The web", "Search, and read pages", (*Server).webTools},
 	{"agents", "Other agents", "Give them work and read their threads", (*Server).agentTools},

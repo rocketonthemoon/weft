@@ -378,7 +378,7 @@ test("a click of the person takes the page over, until they let the agent go on"
   await win.getByText("Skipper uses this page").waitFor({ state: "detached" });
 });
 
-test("the agent shows files, arranges the canvas and comments", async () => {
+test("the agent shows files and arranges the canvas", async () => {
   writeFileSync(path.join(project, "plan.md"), "one\ntwo\nthree\n");
   assert.match(await ask('tool show {"file":"plan.md","line":2}'), /The person sees plan.md now/);
   await win.locator(".monaco-editor").getByText("three").waitFor();
@@ -389,13 +389,6 @@ test("the agent shows files, arranges the canvas and comments", async () => {
   assert.match(await ask('tool canvas {"remove":["/"]}'), /On the canvas: \/book.html\./);
   assert.match(await ask('tool canvas {"add":["/"]}'), /On the canvas: \/book.html, \/\./);
   assert.match(await ask('tool canvas {"remove":["/none"]}'), /can be used here: \/none/);
-  const { of } = await names("/book.html");
-  assert.match(await ask(`tool comment {"page":"/book.html","element":"${of("button “Send")}","text":"Make this blue"}`), /The comment is on \/book.html/);
-  assert.match(await ask("tool comments"), /#1 \/book.html, Button “Send”, from Skipper: Make this blue/);
-  await win.locator(".pin").click();
-  await win.getByRole("dialog", { name: "Comment 1" }).getByText("Skipper, ").waitFor();
-  assert.match(await ask('tool comment {"resolve":1}'), /Resolved/);
-  assert.match(await ask("tool comments"), /no open comments/);
 });
 
 test("who is writing is not taken somewhere else", async () => {
@@ -527,7 +520,7 @@ test("the person turns off what agents can do in this project", async () => {
   // Git is a choice of its own.
   await win.getByRole("checkbox", { name: /^Git/ }).uncheck();
   assert.match(await ask("tool git_status"), /The person turned this off in this project/);
-  assert.doesNotMatch(await ask("tool comments"), /turned this off/);
+  assert.doesNotMatch(await ask("tool weft_state"), /turned this off/);
   await win.getByRole("checkbox", { name: /^Git/ }).check();
   // Where searches go is said, and a key is not needed.
   await win.getByRole("checkbox", { name: /^The web/ }).waitFor();

@@ -46,6 +46,7 @@ type Entry struct {
 	Auto   string   `json:"auto,omitempty"` // of a request of weft: why
 	Images []Image  `json:"images,omitempty"`
 	About  *About   `json:"about,omitempty"`
+	Marks  []Mark   `json:"marks,omitempty"`
 	Files  []string `json:"files,omitempty"` // that went with a request
 	Undo   bool     `json:"undo,omitempty"`  // this request changed files, and that can be undone
 	V      int      `json:"v"`               // grows with every change
@@ -79,6 +80,13 @@ type About struct {
 	Address string `json:"address,omitempty"` // the address it showed
 	Element string `json:"element,omitempty"` // what is there, in words for the agent
 	Source  string `json:"source,omitempty"`  // component or file, if known
+}
+
+// Mark is a place on a page that the person marked, with its picture.
+type Mark struct {
+	About
+	Label string `json:"label,omitempty"` // for the person
+	Image *Image `json:"image,omitempty"`
 }
 
 // PlanItem is a step that the agent plans.

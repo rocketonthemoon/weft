@@ -39,7 +39,7 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
 - **The real codebase.** weft works directly in the opened folder, on the branch that is checked out. It makes no
   copy and never creates or switches a branch by itself. The person picks the branch.
 - The canvas is an editor tab. Code files and diffs open as editor tabs next to it.
-- The left side has seven views: Pages, Files, Search, Images, Run, Source Control, Comments. The gear below them opens Settings as a tab beside the canvas.
+- The left side has six views: Pages, Files, Search, Images, Run, Source Control. The gear below them opens Settings as a tab beside the canvas.
 
 ## Two rules that shape everything
 
@@ -150,7 +150,7 @@ Each step ends with something to try. We stop and look before starting the next 
 **4. Ship.** Branch, changes in plain words, commit, pull request, history.
 - Done when: a change goes from drag to open pull request without leaving weft.
 
-**5. The rest of the left side.** Search, Images, Comments, Settings.
+**5. The rest of the left side.** Search, Images, Settings.
 
 **6. Clean up.** Remove what is no longer used, rewrite the README, decide on merging to `main`.
 

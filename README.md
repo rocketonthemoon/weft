@@ -43,7 +43,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
 - **An editor underneath.** Files that open in tabs beside the canvas, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: `` Ctrl+Shift+` ``), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
-- **Comments** stay at their element when the page changes.
+- **Comment** on a page: click elements or drag over areas, and ask your agent about all of them in one message.
 - **Export.** Pages, artboards or one element as PNG or PDF, and pages as video.
 
 ## Get it
