@@ -70,7 +70,8 @@ type Manager struct {
 	untidy  context.CancelFunc // stops tidying the snapshots
 	turns   sync.WaitGroup
 
-	oneCheck sync.Mutex         // the checks of one thread run at a time; taken before files
+	halted   bool               // checks were stopped, so they do not start again just because the person writes
+	oneCheck turnstile          // the checks of one thread run at a time; taken before files
 	outcome  *outcome           // of the last checks
 	learning context.CancelFunc // ends the checks that run without a thread
 	busy     context.CancelFunc // no more of them start: an agent works
@@ -165,7 +166,7 @@ type body struct {
 
 // Open prepares the threads of a project. No agent starts yet.
 func Open(ctx context.Context, o Options) (*Manager, error) {
-	m := &Manager{Options: o, dir: o.Dir, roots: []string{filepath.Clean(o.Dir)}, dirty: map[*thread]map[*Entry]bool{}, heads: map[*thread]bool{}, printed: map[*thread]map[string]bool{}}
+	m := &Manager{Options: o, oneCheck: make(turnstile, 1), dir: o.Dir, roots: []string{filepath.Clean(o.Dir)}, dirty: map[*thread]map[*Entry]bool{}, heads: map[*thread]bool{}, printed: map[*thread]map[string]bool{}}
 	if real, err := filepath.EvalSymlinks(o.Dir); err == nil {
 		m.dir = real
 		if real != m.roots[0] {

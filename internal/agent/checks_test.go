@@ -340,3 +340,29 @@ func TestACheckThatChangesFiles(t *testing.T) {
 		t.Error("what changed meanwhile went with it")
 	}
 }
+
+// What weft looks at while the person writes must not hold up what they wait for, or make Stop do nothing.
+func TestAnEarlierCheckHoldsUpNothing(t *testing.T) {
+	p := newProof(t, "ok", "")
+	p.hold = make(chan struct{})
+	n := p.runs.Load()
+	p.must(p.m.Learn())
+	for p.runs.Load() == n {
+		time.Sleep(time.Millisecond)
+	}
+	p.must(p.m.Ask(p.thread, Request{Text: "write app.txt broken"}))
+	p.until(Checking)
+	p.running() // it does not wait for the other one
+	p.must(p.m.Stop(p.thread))
+	p.until(Idle)
+	for end := time.Now().Add(10 * time.Second); results(p.entries())[0] == CheckRuns && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	p.want(p.entries(), 0, CheckStopped)
+	n = p.runs.Load()
+	p.m.Ready()
+	p.learned()
+	if p.runs.Load() != n {
+		t.Error("what the person stopped runs again, only because they write")
+	}
+}

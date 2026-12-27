@@ -158,15 +158,15 @@ func TestStopPausesAGoal(t *testing.T) {
 	d.goal("wait")
 	d.until(d.thread, agent.Working)
 	d.call("POST", "/live/threads/stop", map[string]any{"thread": d.thread}, nil, 200)
-	h, list := d.rests()
+	h, _ := d.rests()
 	d.paused(h, "You stopped")
 	time.Sleep(200 * time.Millisecond)
-	if _, list = d.read(d.thread); rounds(list) != 0 {
+	if _, list := d.read(d.thread); rounds(list) != 0 {
 		t.Fatal("it went on by itself")
 	}
 	// How to do it instead is what it goes on with.
 	d.send("say hello")
-	if h, list = d.rests(); rounds(list) != 2 || h.Goal != nil {
+	if h, list := d.rests(); rounds(list) != 2 || h.Goal != nil {
 		t.Fatalf("%d rounds, %+v", rounds(list), h.Goal)
 	}
 }

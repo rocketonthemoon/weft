@@ -85,6 +85,7 @@ func (m *Manager) uncheck(t *thread) {
 	if t.checking != nil {
 		t.checking.cancel()
 		t.checking = nil
+		m.halted = true
 	}
 	if t.head.Status == Checking {
 		t.head.Status = Idle
@@ -216,10 +217,18 @@ func (m *Manager) check(t *thread) {
 	t.head.Status = Checking
 	m.entryChanged(t, e)
 	m.headChanged(t)
+	if m.learning != nil { // it looks at files of before, and can take minutes
+		m.learning()
+	}
 	m.turns.Go(func() {
 		defer cancel()
-		m.oneCheck.Lock()
-		defer m.oneCheck.Unlock()
+		if !m.oneCheck.lock(ctx) { // stopped before it began
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.checked(t, mine, e, newOutcome(""), ctx.Err())
+			return
+		}
+		defer m.oneCheck.unlock()
 		tree, since := m.stateNow(ctx, t)
 		m.mu.Lock()
 		began := t.began
@@ -257,12 +266,27 @@ func (m *Manager) check(t *thread) {
 	})
 }
 
+// turnstile lets one after the other through. Who waits can give up.
+type turnstile chan struct{}
+
+func (s turnstile) lock(ctx context.Context) bool {
+	select {
+	case s <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (s turnstile) unlock() { <-s }
+
 // checked is what follows from the checks. m.mu is held.
 func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err error) {
 	e.Checks = slices.Clone(e.Checks)
 	if len(e.Checks) == 0 && (err == nil || errors.Is(err, context.Canceled)) {
 		e.Checks = []Check{{Status: CheckStopped}}
 	}
+	m.halted = err != nil || slices.ContainsFunc(e.Checks, func(c Check) bool { return c.Status == CheckRuns || c.Status == CheckStopped })
 	var broken []Check
 	was := t.was
 	unsure, since := false, true // since: all of it failed since an earlier change of this thread, and says the same
@@ -437,6 +461,9 @@ func (m *Manager) Ready() {
 	if !run || !repair || m.closed || m.othersWork(nil) {
 		return
 	}
+	if m.halted { // the person stopped them, or they took too long
+		return
+	}
 	if m.outcome != nil {
 		for _, d := range m.outcome.took {
 			if d > quickCheck {
@@ -457,8 +484,13 @@ func (m *Manager) learn(stale bool) {
 	m.learning, m.busy = cancel, busy
 	m.turns.Go(func() {
 		defer cancel()
-		m.oneCheck.Lock()
-		defer m.oneCheck.Unlock()
+		if !m.oneCheck.lock(ctx) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.learning = nil
+			return
+		}
+		defer m.oneCheck.unlock()
 		tree := m.treeNow(ctx)
 		m.mu.Lock()
 		known := m.outcome != nil && m.outcome.tree == tree
@@ -466,6 +498,9 @@ func (m *Manager) learn(stale bool) {
 		got := newOutcome(tree)
 		if tree != "" && ctx.Err() == nil && !(stale && known) {
 			_ = m.Checks.Run(ctx, CheckRun{Before: stale, Calm: calm}, func(c Check) {
+				m.mu.Lock()
+				m.halted = c.Status == CheckStopped || m.halted && c.Status != CheckRuns
+				m.mu.Unlock()
 				if c.Status != CheckRuns && m.treeNow(ctx) == tree { // else nobody knows which files it saw
 					m.mu.Lock()
 					got.note(c)

@@ -128,6 +128,7 @@ test("what is typed after /goal is never taken for something else", async () => 
 
 test("in a small window the question and the message keep their room", async () => {
   await weft.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(900, 500); w.setSize(960, 540); });
+  await withRightPane(win); // a window that becomes narrow shuts it
   await aim("write other.js const a = 1;\nrest 1500\nrun node -p 1+1", ["say on"]);
   await win.keyboard.press("Enter");
   await strip().waitFor();
