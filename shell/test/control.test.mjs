@@ -130,7 +130,22 @@ test("a page that is out of view has a picture too, and no label at the edge", a
     for (let i = 0; i < 20; i++) wheel({ deltaY: -900 });
   });
   await win.waitForFunction(() => { const v = document.querySelector(".view").getBoundingClientRect(); return [...document.querySelectorAll(".view iframe")].every((f) => { const r = f.getBoundingClientRect(); return r.bottom < v.top || r.top > v.bottom || r.right < v.left || r.left > v.right; }); });
-  assert.match(await ask("tool page_picture"), /as it is now/);
+  // The page is shown large for it. The person never sees that, also with several pictures in a row.
+  const watched = weft.evaluate(async ({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    const seen = { large: 0, bare: 0 };
+    for (const end = Date.now() + 6000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 5))) {
+      const before = w.contentView.children.length;
+      const large = await w.webContents.executeJavaScript('!!document.querySelector(".view.closeUp")');
+      if (large) seen.large++;
+      if (large && !before && !w.contentView.children.length) seen.bare++;
+    }
+    return seen;
+  });
+  assert.match(await ask(["tool page_picture", "tool page_picture", "tool page_picture"].join("\n")), /as it is now/);
+  const seen = await watched;
+  assert.ok(seen.large > 0, "it was shown large");
+  assert.equal(seen.bare, 0, "it was never seen without the cover");
   await win.getByRole("button", { name: "Show all pages" }).click();
 });
 

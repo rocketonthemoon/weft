@@ -1684,7 +1684,9 @@
       [cam, closeUp, taking] = [was, false, false];
       if (!larger) return;
       await tick();
-      void frames(3).then(() => core.shell?.still(false));
+      await frames(3);
+      await new Promise((ok) => setTimeout(ok, 120)); // the page is drawn in its place again
+      await core.shell?.still(false); // before the next picture, or that would lose its cover
     })) ?? null;
   }
 
