@@ -23,7 +23,7 @@ export interface Quota { pools: Pool[] | null }
 export interface Pool { poolId: string; label?: string; description?: string; url?: string; state?: string; meters: Meter[] | null }
 export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; undo?: boolean;
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; files?: string[]; undo?: boolean;
   tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }

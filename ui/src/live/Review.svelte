@@ -86,7 +86,7 @@
     {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title="{f.path}: {f.kind}" onclick={() => (path = f.path)}><span class={f.kind}>{short(f.path)}</span>{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</button>{/each}
   </div>
   {#if shown}
-    <div class="bar"><State is="review" /><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}{short(shown.path)}</button><span class="g"></span>
+    <div class="bar"><State is="review" /><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}{short(shown.path)}</button><span class="g"></span>
       <button class="plain" disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep file</button></div>
     <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
+  import { fitting, mention, mentions } from "./mention.ts";
   import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
 
@@ -110,10 +111,20 @@
     }
   }
 
+  /** The page that goes along, if nothing on it was marked. */
+  const pageOnly = $derived(draft.about && !draft.about.element && !draft.about.source && !draft.images.some((p) => p.mark) ? draft.about.page : "");
+  const chip = $derived(draft.about && !(pageOnly && mentions(draft.text, pageOnly)) ? draft.about : null);
+  const loose = $derived(draft.files.filter((f) => !mentions(draft.text, f)));
+  let was = ""; // the text before what is typed now
+
   /** What is typed right now after @ or /. */
   async function look() {
     hint = "";
     bad = false;
+    // What the words name goes with them, and no more once its name is taken out.
+    draft.files = draft.files.filter((f) => !mentions(was, f) || mentions(draft.text, f));
+    if (pageOnly && mentions(was, pageOnly) && !mentions(draft.text, pageOnly)) { draft.about = null; onclearmark(); }
+    was = draft.text;
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
     const turn = ++asked;
@@ -123,7 +134,8 @@
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
       const own = [{ name: "goal", about: "Keep working until what you write is true" }, ...(t?.goal ? [t.goal.paused ? { name: "goal resume", about: "Go on with the goal" } : { name: "goal pause", about: "Wait after this turn" }, { name: "goal clear", about: "Work no more towards the goal" }] : [])];
-      found = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Do something later, or again and again" }].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => {
+      const all = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Do something later, or again and again" }];
+      found = fitting(all, q).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => {
         if (c.name === "usage") return usage();
         const what = c.name.match(/^goal (\w+)$/)?.[1];
         if (!what) return void put(`/${c.name} `);
@@ -133,12 +145,12 @@
       } }));
       return;
     }
-    const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));
+    const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(`${mention(p)} `); onpage(p); } }));
     const picture = "picture".startsWith(q) ? [{ icon: "file-media", name: "Picture", note: "From this computer", take: () => { put(""); picker.click(); } }] : [];
     found = [...picture, ...places];
     const files = await agents.files(q).catch(() => []);
     if (turn !== asked) return;
-    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(""); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(`${mention(f)} `); if (!draft.files.includes(f)) draft.files.push(f); } }))];
   }
 
   async function put(s: string) {
@@ -160,6 +172,8 @@
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
+        // A command that is written out needs no choosing.
+        if (e.key === "Enter" && draft.text.trim() === found[at].name && /^\/\S+$/.test(found[at].name) && !asks.length) return void send();
         return found[at].take();
       }
       if (e.key === "Escape") {
@@ -244,17 +258,17 @@
     <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !p.mark}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
   {/each}</div>{/if}
   {#if draft.images.length && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
-  {#if draft.about || draft.files.length || draft.more}
+  {#if chip || loose.length || draft.more}
     <div class="chips">
       {#if draft.more}<span class="chip" title={draft.more}><i aria-hidden="true" class="codicon codicon-note"></i><span>Details for the agent</span><button aria-label="Remove the details for the agent" onclick={() => (draft.more = undefined)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/if}
-      {#if draft.about}
-        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{draft.about.page}</span><button aria-label="Remove {draft.about.page}" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
-        {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(draft.about.source)}</span></span>{/if}
+      {#if chip}
+        <span class="chip page" title={chip.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{chip.page}</span><button aria-label="Remove {chip.page}" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        {#if chip.source}<span class="chip" title={chip.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(chip.source)}</span></span>{/if}
       {/if}
-      {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
+      {#each loose as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => (draft.files = draft.files.filter((x) => x !== f))}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
     </div>
   {/if}
-  <textarea bind:this={box} bind:value={draft.text} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
+  <textarea bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if asks.length && !empty}

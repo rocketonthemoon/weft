@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mentions } from "./mention.ts";
   import { getContext, tick, untrack, type ComponentProps } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
@@ -25,6 +26,9 @@
     onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
+
+  /** The files that went with a request and are not named in it. */
+  const loose = (e: Entry) => (e.files ?? []).filter((f) => !mentions(e.text ?? "", f));
 
   // What is left of the plan. Only the provider knows it, so the agent is asked each time.
   let plan = $state<{ thread: string; asking: boolean; untold: boolean; wrong: string } | null>(null);
@@ -216,7 +220,7 @@
     again = null;
     atEnd = true;
     onerror("");
-    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: [] }).catch(onerror);
+    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: e.files ?? [] }).catch(onerror);
   }
 
   /** What the person asked last, for an agent that broke off. */
@@ -246,6 +250,7 @@
           <div class="request" class:changing={again?.id === e.id}>
             {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
             {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
+            {#if loose(e).length}<div class="chips">{#each loose(e) as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-file"></i><span>{short(f)}</span></span>{/each}</div>{/if}
             {#if again?.id === e.id}
               <!-- svelte-ignore a11y_autofocus -->
               <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>

@@ -4,9 +4,10 @@ import { checkBlock, checkName, growing, inline, markdown, runBlock } from "../u
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
-    { kind: "text", text: "a " }, { kind: "bold", text: "b" }, { kind: "text", text: " " }, { kind: "code", text: "c*d*" }, { kind: "text", text: " " },
+    { kind: "text", text: "a " }, { kind: "bold", text: "b", parts: [{ kind: "text", text: "b" }] }, { kind: "text", text: " " }, { kind: "code", text: "c*d*" }, { kind: "text", text: " " },
     { kind: "italic", text: "e" }, { kind: "text", text: " 2*3*4 " }, { kind: "link", text: "f", to: "https://x.y" },
   ]);
+  assert.deepEqual(inline("**`a.ts:4`**: b"), [{ kind: "bold", text: "`a.ts:4`", parts: [{ kind: "code", text: "a.ts:4" }] }, { kind: "text", text: ": b" }]);
   assert.deepEqual(inline("<img onerror=x>"), [{ kind: "text", text: "<img onerror=x>" }]);
 });
 

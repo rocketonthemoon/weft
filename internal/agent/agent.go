@@ -41,17 +41,18 @@ type Entry struct {
 	ID      int    `json:"id"`
 	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal
 
-	Text   string  `json:"text,omitempty"`
-	From   string  `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
-	Auto   string  `json:"auto,omitempty"` // of a request of weft: why
-	Images []Image `json:"images,omitempty"`
-	About  *About  `json:"about,omitempty"`
-	Undo   bool    `json:"undo,omitempty"`  // this request changed files, and that can be undone
-	V      int     `json:"v"`               // grows with every change
-	Began  int64   `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
-	Ended  int64   `json:"ended,omitempty"`
-	Waited int64   `json:"waited,omitempty"` // milliseconds of that for the person
-	Used   *Used   `json:"used,omitempty"`   // of a request: what its turn used
+	Text   string   `json:"text,omitempty"`
+	From   string   `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
+	Auto   string   `json:"auto,omitempty"` // of a request of weft: why
+	Images []Image  `json:"images,omitempty"`
+	About  *About   `json:"about,omitempty"`
+	Files  []string `json:"files,omitempty"` // that went with a request
+	Undo   bool     `json:"undo,omitempty"`  // this request changed files, and that can be undone
+	V      int      `json:"v"`               // grows with every change
+	Began  int64    `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
+	Ended  int64    `json:"ended,omitempty"`
+	Waited int64    `json:"waited,omitempty"` // milliseconds of that for the person
+	Used   *Used    `json:"used,omitempty"`   // of a request: what its turn used
 
 	Tool *Tool `json:"tool,omitempty"`
 	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.

@@ -1,5 +1,5 @@
 // Reads the little Markdown that agents write. It gives parts, never HTML: what an agent says can't become markup.
-export type Inline = { kind: "text" | "code" | "bold" | "italic"; text: string } | { kind: "link"; text: string; to: string };
+export type Inline = { kind: "text" | "code" | "italic"; text: string } | { kind: "bold"; text: string; parts: Inline[] } | { kind: "link"; text: string; to: string };
 export type Block =
   | { kind: "text"; parts: Inline[] }
   | { kind: "heading"; parts: Inline[] }
@@ -14,7 +14,7 @@ export function inline(s: string): Inline[] {
   for (const m of s.matchAll(re)) {
     if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
     if (m[1] !== undefined) out.push({ kind: "code", text: m[1] });
-    else if (m[2] !== undefined) out.push({ kind: "bold", text: m[2] });
+    else if (m[2] !== undefined) out.push({ kind: "bold", text: m[2], parts: inline(m[2]) });
     else if (m[3] !== undefined) out.push({ kind: "italic", text: m[3] });
     else out.push({ kind: "link", text: m[4], to: m[5] });
     at = m.index + m[0].length;

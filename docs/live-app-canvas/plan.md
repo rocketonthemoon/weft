@@ -26,6 +26,8 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
   changes. The icons of the layers stayed as they were, in white. What can be used shows it before the pointer is there: a list to choose from and a
   button that does something have a frame, what goes somewhere is underlined. The model, the effort and the permission
   at the message box have the frame too, though the drawing shows them as plain text.
+- What you choose after `@` stays in the sentence, as `@path`, and goes along as long as it stands there. A command
+  (`/review @app.ts`) reaches the agent as one text: Codex knows it only by the first part of a message, Claude by the last.
 - The agent panel works like Zed's: threads, editable requests, approval in place, keep or reject per change.
 - **weft is a desktop app** and nothing else.
 - **State in SQLite.** weft's own state is one database file on the person's computer. Nothing is added to the project.

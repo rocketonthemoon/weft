@@ -32,7 +32,7 @@
     <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     <div class="told" role="status">
     {#if wrong}<p>{wrong}</p>
-    {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>{#if own}<button class="link" onclick={own}>Ask it with its own command, /usage</button>{/if}
+    {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>{#if own}<button class="do" onclick={own}>Ask it with its own command, /usage</button>{/if}
     {:else if asking && !pools.length}<p>Asking {by}</p>
     {:else if !pools.length}<p>{by} has no limits to show for this account. That is usual with an API key.</p>{/if}
     </div>
@@ -55,7 +55,7 @@
     {#if context}
       {@const full = Math.min(100, Math.round((context.used / context.size) * 100))}
       <div class="pool">
-        <div class="head"><h3>This thread</h3><span class="space"></span>{#if context.compact}<button class="link" title="The agent sums up what was said so far, and has room again" onclick={context.compact}>Make room</button>{/if}</div>
+        <div class="head"><h3>This thread</h3><span class="space"></span>{#if context.compact}<button class="do" title="The agent sums up what was said so far, and has room again" onclick={context.compact}>Make room</button>{/if}</div>
         <div class="meter">
           <div class="row"><span class="name">Context</span><span class="space"></span><span class="left">{full}% full</span></div>
           <div class="bar" role="meter" aria-label="Context" aria-valuemin="0" aria-valuemax="100" aria-valuenow={full} aria-valuetext="{full}% full"><i style:width="{full}%"></i></div>
@@ -88,6 +88,8 @@
   .warn .bar i { background: var(--weld); }
   .over .bar i { background: var(--red); }
   button { min-height: 28px; border-radius: 2px; }
+  .do { padding: 0 10px; border: 1px solid var(--edge); }
+  .do:hover { background: var(--hover); border-color: var(--ink-hi); }
   .link { padding: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .near { display: flex; align-items: center; flex: none; margin: 6px 8px 0; padding-left: 10px; background: var(--raised); }
