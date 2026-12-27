@@ -208,6 +208,38 @@ test("the person can write while the agent types, and each text stays where it b
   await box.fill("");
 });
 
+test("a key in the moment before the agent's click takes the focus is not lost", async () => {
+  const { of } = await names("/book.html");
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.fill("");
+  await weft.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.fromId(1).webContents;
+    const send = (globalThis.send = wc.debugger.sendCommand);
+    globalThis.passed = 0;
+    let n = 0;
+    wc.debugger.sendCommand = function (what, m, ...rest) {
+      if (what === "Input.dispatchMouseEvent" && m.type === "mousePressed") for (const k of [String(n % 10), String.fromCharCode(97 + n++)]) {
+        let kept = false;
+        const look = (e) => (kept = e.defaultPrevented);
+        wc.on("before-input-event", look);
+        wc.sendInputEvent({ type: "keyDown", keyCode: k });
+        wc.off("before-input-event", look);
+        if (!kept) { globalThis.passed++; for (const type of ["char", "keyUp"]) wc.sendInputEvent({ type, keyCode: k }); }
+      }
+      return send.call(this, what, m, ...rest);
+    };
+  });
+  await say(`tool page_do ${JSON.stringify({ page: "/book.html", steps: Array.from({ length: 5 }, () => ({ do: "type", element: of("field “Note"), text: "agent" })) })}`);
+  await box.focus();
+  await until(async () => (await box.inputValue()).length >= 10, "all keys are there");
+  await idle();
+  const passed = await weft.evaluate(({ BrowserWindow }) => { BrowserWindow.fromId(1).webContents.debugger.sendCommand = globalThis.send; return globalThis.passed; });
+  assert.equal(await box.inputValue(), "0a1b2c3d4e");
+  assert.equal(passed, 0, "keys went along with the focus");
+  assert.equal(await page("Book").getByLabel("Note").inputValue(), "agent");
+  await box.fill("");
+});
+
 test("keys stay in order when a page takes the focus and the window is slow", async () => {
   const box = win.getByRole("combobox", { name: /^Message/ });
   await box.fill("");

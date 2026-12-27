@@ -117,8 +117,10 @@ export class Hands {
     this.#shell?.hands("took", ""); // the next one can come
   }
   /** The person's next key goes back to where they were writing. */
-  async back() {
-    const el = this.#home; // it stays: the next step can start before this is through
+  async back(from: string) {
+    const now = document.activeElement as HTMLElement | null;
+    const theirs = now && now !== document.body && (now as HTMLIFrameElement).name !== from; // the page has not taken it yet, or they went somewhere else
+    const el = theirs ? now : this.#home; // it stays: the next step can start before this is through
     if (el?.isConnected) el.focus({ preventScroll: true });
     else (document.activeElement as HTMLElement | null)?.blur();
     await this.#shell?.hands("returned", el?.isConnected && el instanceof HTMLIFrameElement ? el.name : "");

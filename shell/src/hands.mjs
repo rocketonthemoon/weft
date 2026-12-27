@@ -117,7 +117,7 @@ export function hands({ win, app, tell, ask }) {
     const i = expected.findIndex((x) => x.name === name && x.key === (m.key === true) && (x.key || (Math.abs(x.x - m.x) < 2 && Math.abs(x.y - m.y) < 2)));
     if (i < 0) {
       if (m.key !== true) pressed();
-      if (name === borrowed && !returning) borrowed = ""; // they clicked there, so the focus is theirs
+      if (name === borrowed && !returning && !queue.length) borrowed = ""; // they clicked there, so the focus is theirs
       return false;
     }
     expected.splice(i, 1);
@@ -181,10 +181,11 @@ export function hands({ win, app, tell, ask }) {
       if (input.type === "keyDown" && input.key === "Tab") writing = false; // it may lead into a page. If not, weft says so at once
     }
     if (!borrowed) return;
-    if (!returning && !queue.length && place() !== borrowed) {
-      if (!acting) borrowed = ""; // they clicked somewhere else; while the agent acts, the focus may not be there yet
+    if (!acting && !returning && !queue.length && place() !== borrowed) {
+      borrowed = ""; // they clicked somewhere else
       return;
     }
+    // While the agent acts, the focus can be on its way to the page. A key would go with it, so it waits from the start.
     e.preventDefault();
     if (input.type !== "keyDown" || modifier.test(input.key)) return;
     queue.push(keyOf(input));
