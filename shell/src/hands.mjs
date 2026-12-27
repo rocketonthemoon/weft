@@ -143,19 +143,41 @@ export function hands({ win, app, tell, ask }) {
   };
   // For a few seconds after a click in a page the browser lets that page take the focus. If the person writes in weft by
   // then, the page gets no key. weft puts the letter where the person was, as the page could take the focus back at once.
+  // Keys after such a one wait in line until it is there, or they would overtake it.
   let writing = false;
+  const line = [];
+  let arrived; // weft's page has put the last one in its place
+  let lining = false;
+  const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
+  // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
+  const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
+  async function inLine(k) {
+    line.push(k);
+    if (lining) return;
+    lining = true;
+    while (line.length) {
+      const next = line.shift();
+      const at = place();
+      if (at) {
+        await new Promise((ok) => {
+          arrived = ok;
+          setTimeout(ok, 2000); // a page that hangs must not hold the keys for ever
+          tell({ kind: "took", name: at, key: next.control || next.meta || next.alt ? "" : next.key });
+        });
+      } else await strike(next);
+    }
+    lining = false;
+  }
   const pressed = () => { if (!acting) writing = false; };
   wc.on("before-input-event", (e, input) => {
     if (replaying || (own > 0 && acting)) return;
     if (input.type === "keyDown") typed = Date.now();
+    if (lining || (!borrowed && !acting && writing && place())) {
+      e.preventDefault();
+      if (input.type === "keyDown" && !modifier.test(input.key)) inLine(keyOf(input));
+      return;
+    }
     if (!borrowed && !acting && writing) {
-      const at = place();
-      if (at) {
-        e.preventDefault();
-        const with_ = (input.control || input.meta || input.alt) && !input.modifiers?.includes("altgr");
-        if (input.type === "keyDown" && !/^(Shift|Control|Alt|Meta|AltGraph)$/.test(input.key)) tell({ kind: "took", name: at, key: with_ ? "" : input.key });
-        return;
-      }
       if (input.type === "keyDown" && input.key === "Tab") writing = false; // it may lead into a page. If not, weft says so at once
     }
     if (!borrowed) return;
@@ -164,10 +186,21 @@ export function hands({ win, app, tell, ask }) {
       return;
     }
     e.preventDefault();
-    if (input.type !== "keyDown" || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(input.key)) return;
-    queue.push({ key: input.key, control: input.control, meta: input.meta, alt: input.alt, shift: input.shift });
+    if (input.type !== "keyDown" || modifier.test(input.key)) return;
+    queue.push(keyOf(input));
     if (!acting) giveBack();
   });
+  /** Presses a key of the person that was held back. */
+  async function strike(k) {
+    const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
+    if (types && (focused() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
+    const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
+    replaying = true;
+    wc.sendInputEvent({ type: "keyDown", ...event });
+    if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
+    wc.sendInputEvent({ type: "keyUp", ...event });
+    replaying = false;
+  }
   function giveBack() {
     if (returning || !borrowed) return;
     returning = true;
@@ -178,6 +211,8 @@ export function hands({ win, app, tell, ask }) {
     mine,
     pressed,
     writes(on) { writing = on; },
+    /** A key that a page had taken is where the person writes now. */
+    took() { arrived?.(); },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */
@@ -192,19 +227,7 @@ export function hands({ win, app, tell, ask }) {
       // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
       for (let i = 0; i < 50 && focused() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
-      while (queue.length) {
-        const k = queue.shift();
-        const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
-        if (types && (focused() || !/^[ -~]$/.test(k.key))) await wc.insertText(k.key).catch(() => {}); // into another page, or a letter that a made key can't carry
-        else {
-          const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
-          replaying = true;
-          wc.sendInputEvent({ type: "keyDown", ...event });
-          if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
-          wc.sendInputEvent({ type: "keyUp", ...event });
-          replaying = false;
-        }
-      }
+      while (queue.length) await strike(queue.shift());
       borrowed = "";
       returning = false;
     },
