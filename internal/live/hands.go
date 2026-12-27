@@ -49,6 +49,7 @@ type words struct {
 	text, rule, always string
 	mild               bool
 	exact              bool
+	risky              bool // this time, though it usually is not
 	each               bool // the person is asked each time, with full access too
 }
 
@@ -81,7 +82,7 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 		if w.always != "" {
 			w.rule = agent.ToolRule(name, w.rule)
 		}
-		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild, Rule: w.rule, Always: w.always, Each: w.each}); err != nil {
+		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild || w.risky, Rule: w.rule, Always: w.always, Each: w.each}); err != nil {
 			return tools.Result{}, err
 		}
 		if ctx.Err() != nil {
@@ -103,6 +104,18 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 	}
 	s.hands = append(s.hands, h)
 	return h
+}
+
+// toolTakes is agent.Control.Takes.
+func (s *Server) toolTakes(tool, name string) bool {
+	for _, h := range s.hands {
+		if h.Name == tool {
+			props, _ := h.Input["properties"].(map[string]any)
+			_, ok := props[name]
+			return ok
+		}
+	}
+	return false
 }
 
 // knownTool is agent.Control.Known.

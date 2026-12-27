@@ -26,6 +26,9 @@
 
   // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
   const asks = $derived(agents.question?.tool?.choices ?? []);
+  let came = 0; // the question that shows now
+  const which = $derived(agents.question && `${t?.id} ${agents.question.id}`);
+  $effect(() => { if (which !== undefined) came = Date.now(); });
   const only = (kind: string) => { const l = asks.filter((c) => c.kind === kind); return l.length === 1 ? l[0] : undefined; };
   const no = $derived(only("reject_once"));
   let older = $state(false);
@@ -169,12 +172,13 @@
     if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
       if (!yes) return;
       e.preventDefault();
+      if (e.repeat || Date.now() - came < 500) return; // it was meant for the question before, or for none
       onanswer(yes.id).catch(onerror);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (instead) reject();
       else send();
-    } else if (e.key === "Escape" && (agents.busy || agents.checking) && !t?.stopping) agents.act("stop").catch(onerror);
+    } else if (e.key === "Escape" && (agents.busy || agents.checking || starts) && !t?.stopping) agents.act("stop").catch(onerror);
   }
 
   async function add(files: Iterable<File>) {
@@ -199,10 +203,11 @@
     tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
   }
 
+  const starts = $derived(t?.status === "starting" && !!t.queue.length);
   // When weft asks before the agent uses it. The agent's own choices are its own.
   const ways = $derived([
     { id: "ask", name: "Ask always", about: "Before everything except looking, also files and commands" },
-    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal command" },
+    { id: "risky", name: "Ask for risky", about: "Before a command, a push, another branch, files that run by themselves" },
     { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
   ]);
   const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
@@ -263,7 +268,7 @@
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
-    {:else if (agents.busy || agents.checking) && empty}
+    {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
       <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>

@@ -1821,6 +1821,15 @@
     const has = lines(checks?.list ?? []), gone = lines(checks?.gone ?? []);
     ask(`${seekWords}\n\n---\nI want the commands that say whether the code is still right: types, lint, build and tests, in whatever language it is. Read what the project says about it, such as AGENTS.md, CLAUDE.md, the readme, the Makefile and the setup of its CI. Only take commands that end by themselves, change no files, and use tools that the project has. Change nothing, install nothing, and don't run them.${has ? `\n\nThese are known already, leave them out:\n${has}` : ""}${gone ? `\n\nI removed these, so don't propose them:\n${gone}` : ""}\n\nAnswer with a code block in the language "weft-checks" that holds a JSON list with one entry for each: {"name": "Tests", "command": "cargo test", "dir": "folder inside the project, or empty", "slow": true if it takes more than about 20 seconds}. If there is nothing, say so. I look at the commands before weft runs them.`, "The question about the checks");
   }
+  async function proposeRun(list: core.Process[]) {
+    const id = project!.id;
+    try {
+      const { processes } = await core.lookAtRun(id, list); // the scripts behind the commands show too
+      if (project?.id !== id) return;
+      toCanvas();
+      proposed = processes;
+    } catch (e) { fail(e); }
+  }
   async function propose(list: NonNullable<ReturnType<typeof checkBlock>>, show = true) {
     if (!project) return;
     const id = project.id;
@@ -2296,7 +2305,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
-        <div class="empty" inert={covered}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } }} />{/key}</div>
+        <div class="empty" inert={covered}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty" inert={covered}>
           {#if own.some(failed)}{@const bad = own.find(failed)!}
@@ -2435,7 +2444,7 @@
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} design={!!draw.path} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => { toCanvas(); proposed = list; }} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
+            onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>

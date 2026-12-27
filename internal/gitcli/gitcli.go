@@ -96,6 +96,23 @@ func Start(ctx context.Context, folder string, env []string) error {
 	return err
 }
 
+// Hooks is the folder in the repository that git takes its hooks from, with a / at the end, or "" if it is git's own.
+func (r *Repo) Hooks(ctx context.Context) string {
+	out, err := r.run(ctx, nil, "rev-parse", "--git-path", "hooks")
+	if err != nil {
+		return ""
+	}
+	dir := filepath.FromSlash(strings.TrimSpace(string(out)))
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(r.Dir, dir)
+	}
+	rel, err := filepath.Rel(r.Dir, dir)
+	if rel = filepath.ToSlash(rel); err != nil || rel == "." || !filepath.IsLocal(rel) || strings.HasPrefix(rel, ".git/") {
+		return ""
+	}
+	return rel + "/"
+}
+
 // Env is the environment for commands that run in a terminal: messages in English, so that they can be understood here.
 func (r *Repo) Env() []string { return append(slices.Clone(r.env), "LANGUAGE=en") }
 

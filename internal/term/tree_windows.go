@@ -39,6 +39,10 @@ func (t *tree) ask() { t.kill() }
 
 func (t *tree) hang() { t.kill() }
 
+func (t *tree) look() {} // the job holds all of it
+
+func (t *tree) alive() map[int]string { return nil }
+
 func (t *tree) kill() {
 	if t.job != 0 {
 		_ = windows.TerminateJobObject(t.job, 1)

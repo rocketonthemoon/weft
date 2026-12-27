@@ -197,6 +197,12 @@ func StartGroup(cmd *exec.Cmd) (*Group, error) {
 	return &Group{newTree(pid), pid}, nil
 }
 
+// Look remembers what the program has started so far, so that it can still be ended once the program is gone.
+func (g *Group) Look() { g.t.look() }
+
+// Alive names what the program has started and that still runs, by process id. On Windows weft does not know.
+func (g *Group) Alive() map[int]string { return g.t.alive() }
+
 // Ask asks all of it to end.
 func (g *Group) Ask() { g.t.ask() }
 

@@ -120,7 +120,7 @@ func TestQuestionsStayAsTheyAre(t *testing.T) {
 
 func TestAlwaysMeansAllOfIt(t *testing.T) {
 	rule := func(in map[string]any) string {
-		r, words := ruleFor(&Tool{Kind: "execute"}, wants("1", "t", "execute", in).ToolCall)
+		r, words := ruleFor(&Tool{Kind: "execute"}, wants("1", "t", "execute", in).ToolCall, "")
 		if in["env"] != nil && !strings.Contains(words, "PATH") {
 			t.Errorf("the person does not see it: %q", words)
 		}

@@ -12,7 +12,7 @@
 </script>
 
 <section class="goal" aria-label="Goal">
-  <div class="line"><State is={goal.checks ? "asks" : goal.paused ? "loose" : "working"} /><button class="what" aria-expanded={whole} title={goal.text} onclick={() => (whole = !whole)}><strong>{goal.paused ? "Goal paused" : "Goal"}</strong><span>{goal.text}</span></button><span class="took">{spent}</span>
+  <div class="line"><State is={goal.checks ? "asks" : goal.paused ? "loose" : "working"} /><button class="what" aria-expanded={whole} title={goal.text} onclick={() => (whole = !whole)}><strong>{goal.paused ? "Goal paused" : "Goal"}</strong><span>{goal.text}</span></button><span class="took">{goal.turns > 1 ? `Turn ${goal.turns}, ` : ""}{spent}</span>
     {#if goal.paused}<button class="go" onclick={() => ondo("resume")}>Go on</button>
     {:else if goal.checks && !checking}<button class="go" onclick={oncheck}>Check now</button>
     {:else}<button class="icon" aria-label="Pause" title="Pause: it finishes what it does now, and then waits for you" onclick={() => ondo("pause")}><i aria-hidden="true" class="codicon codicon-debug-pause"></i></button>{/if}

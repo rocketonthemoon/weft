@@ -102,6 +102,9 @@ type Tool struct {
 	Weft     string   `json:"weft,omitempty"`    // the name of that tool
 	Why      string   `json:"why,omitempty"`     // the reason that the agent gives
 	Outside  bool     `json:"outside,omitempty"` // it wants to leave its sandbox for this
+	Command  string   `json:"command,omitempty"` // what really runs, whatever the title says
+	Dir      string   `json:"dir,omitempty"`     // where, if that is not the project's own folder
+	More     string   `json:"more,omitempty"`    // what else belongs to it, such as an environment
 	weft     string   // which one it is
 	guess    string   // the bare name of the tool, if weft made the title and the kind from its input
 	stopped  bool     // the person stopped it, so it is no fault when it fails
@@ -185,6 +188,7 @@ type Head struct {
 	Ways     []Way     `json:"ways,omitempty"`
 	Signing  string    `json:"signing,omitempty"`  // where the person signs in now: browser or terminal
 	Stopping bool      `json:"stopping,omitempty"` // the person stopped it, and it is not over yet
+	Halted   bool      `json:"halted,omitempty"`   // the person stopped the last turn
 	Turns    int       `json:"turns"`              // how many ended since the project was opened
 	Images   bool      `json:"images"`             // the agent can see pictures
 	Met      bool      `json:"met,omitempty"`      // it has run, so it said what it can do

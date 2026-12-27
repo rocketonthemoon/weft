@@ -2,12 +2,14 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/term"
 	"github.com/rocketonthemoon/weft/internal/tools"
 )
@@ -25,8 +27,8 @@ func (s *Server) terminalTools() {
 			if in.Stop == (strings.TrimSpace(in.Text) != "") {
 				return words{}, tools.Mistake("Give a text, or stop.")
 			}
-			if strings.ContainsFunc(in.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
-				return words{}, tools.Mistake("A text can't hold control characters. For Ctrl+C there is stop.")
+			if strings.ContainsFunc(in.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) {
+				return words{}, tools.Mistake("A text can't hold tabs or other control characters: a shell would complete a word at a tab. For Ctrl+C there is stop.")
 			}
 			if in.Stop && in.ID == "" {
 				return words{}, tools.Mistake("Which terminal should stop? Give its id.")
@@ -46,6 +48,10 @@ func (s *Server) terminalTools() {
 			if in.ID == "" { // in one that is open the same text can be an answer to anything
 				w.text = "Run in a terminal:\n" + in.Text
 				w.rule, w.always = in.Text, begins(in.Text)
+				p := runplan.Process{Command: in.Text}
+				if runplan.Explain(u.ss.project.Folder, &p); p.Means != "" { // another script is another question
+					w.rule += fmt.Sprintf("\x00%x", sha256.Sum256([]byte(p.Means)))
+				}
 			}
 			return w, nil
 		},

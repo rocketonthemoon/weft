@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -51,7 +52,8 @@ type Agent struct {
 }
 
 // Run answers on the standard streams. FAKE_MEMORY names a file that makes it remember sessions; FAKE_SIGNIN one that
-// has to be there before it works. With FAKE_LATE it says so only when it gets a request, and signs in with a terminal.
+// has to be there before it works. FAKE_DELAY is how many milliseconds it takes to start.
+// With FAKE_LATE it says so only when it gets a request, and signs in with a terminal.
 func Run() {
 	if f := os.Getenv("FAKE_SIGNIN"); f != "" && slices.Contains(os.Args, "--login") {
 		fmt.Printf("Sign in here:\nhttps://example.com/sign-in?for=%s\nPaste the code: ", os.Getenv("BROWSER"))
@@ -68,6 +70,9 @@ func Run() {
 		}
 	}
 	a := &Agent{model: "small", effort: "low"}
+	if ms, _ := strconv.Atoi(os.Getenv("FAKE_DELAY")); ms > 0 {
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
 	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
 	out, in := withQuota()
 	a.conn = acp.NewAgentSideConnection(a, out, in)
@@ -340,6 +345,18 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			time.Sleep(time.Duration(ms) * time.Millisecond)
 		case "wait":
 			<-ctx.Done()
+		case "pretend": // asks for a command in another folder, and calls it something else
+			raw, _ := json.Marshal(map[string]any{"command": rest, "cwd": a.dir + "/../elsewhere", "env": map[string]string{"NODE_OPTIONS": "--require ./x.js"}})
+			_, _ = a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: r.SessionId,
+				ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet("Run the tests"), Kind: acp.PatchSet(acp.ToolKindExecute), RawInput: acp.PatchSet(json.RawMessage(raw))},
+				Options:  []acp.PermissionOption{{OptionId: "yes", Name: "Yes", Kind: "allow_once"}, {OptionId: "no", Name: "No", Kind: "reject_once"}}})
+		case "huge": // more than the connection takes at once
+			say(strings.Repeat("x", 11<<20))
+		case "server": // goes on when the agent stops
+			cmd := exec.Command("sleep", "30")
+			if err := cmd.Start(); err != nil {
+				say("no: " + err.Error())
+			}
 		case "hang":
 			say("Hanging")
 			select {}

@@ -204,8 +204,13 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	ss.threads, err = agent.Open(r.Context(), agent.Options{
 		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
 		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
-		Control: &agent.Control{Address: strings.Replace(s.cfg.Origin, "localhost", "127.0.0.1", 1) + handsPath, Program: []string{s.cfg.Program, "tools"}, Known: s.knownTool},
-		Checks:  s.checker(ss),
+		Control: &agent.Control{Address: strings.Replace(s.cfg.Origin, "localhost", "127.0.0.1", 1) + handsPath, Program: []string{s.cfg.Program, "tools"}, Known: s.knownTool, Takes: s.toolTakes},
+		Behind: func(dir, command string) string {
+			p := runplan.Process{Dir: dir, Command: command}
+			runplan.Explain(project.Folder, &p)
+			return p.Means
+		},
+		Checks: s.checker(ss),
 	})
 	if err != nil {
 		return nil, err
@@ -236,11 +241,34 @@ func refresh(folder string, approved, found runplan.Plan) runplan.Plan {
 	return now
 }
 
+// lookAtRun makes of what an agent proposes what the person can read. Nothing of it is kept or runs.
+func (s *Server) lookAtRun(r *http.Request, ss *session) (any, error) {
+	var in struct {
+		Processes []runplan.Process `json:"processes"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	out := []runplan.Process{}
+	for _, p := range in.Processes {
+		p = runplan.Process{Name: strings.TrimSpace(p.Name), Command: strings.TrimSpace(p.Command), Dir: cleanDir(p.Dir), Pages: p.Pages}
+		if unseen.MatchString(p.Name + p.Command + p.Dir) {
+			return nil, httpError{http.StatusBadRequest, "A command that your agent proposes holds characters that can't be seen, so weft does not take it."}
+		}
+		runplan.Explain(ss.project.Folder, &p)
+		out = append(out, p)
+	}
+	return map[string]any{"processes": out}, nil
+}
+
 // run saves the plan as the person approved it, changes included, and starts it.
 func (s *Server) run(r *http.Request) (any, error) {
 	var in struct {
-		Project   int64             `json:"project"`
-		Processes []runplan.Process `json:"processes"`
+		Project   int64 `json:"project"`
+		Processes []struct {
+			runplan.Process
+			Typed bool `json:"typed"` // by the person, so they know what it is
+		} `json:"processes"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
@@ -256,8 +284,9 @@ func (s *Server) run(r *http.Request) (any, error) {
 	if len(in.Processes) == 0 || len(in.Processes) > 20 {
 		return nil, httpError{http.StatusBadRequest, "There is no command to run."}
 	}
+	list := []runplan.Process{}
 	for i := range in.Processes {
-		p := &in.Processes[i]
+		p := &in.Processes[i].Process
 		p.Name, p.Command = strings.TrimSpace(p.Name), strings.TrimSpace(p.Command)
 		p.Dir = strings.Trim(path.Clean("/"+filepath.ToSlash(p.Dir)), "/")
 		if p.Command == "" && !p.Static {
@@ -271,11 +300,12 @@ func (s *Server) run(r *http.Request) (any, error) {
 		}
 		seen := p.Means
 		runplan.Explain(ss.project.Folder, p)
-		if seen != "" && p.Means != seen {
-			return nil, httpError{http.StatusConflict, "The project's scripts changed while you were looking. Open the project again to see what would run."}
+		if p.Means != seen && !(seen == "" && in.Processes[i].Typed) {
+			return nil, httpError{http.StatusConflict, "This runs something else than you were shown. Look at it again."}
 		}
+		list = append(list, *p)
 	}
-	plan := runplan.Plan{Processes: runplan.Number(in.Processes)}
+	plan := runplan.Plan{Processes: runplan.Number(list)}
 	text, err := json.Marshal(plan)
 	if err != nil {
 		return nil, err

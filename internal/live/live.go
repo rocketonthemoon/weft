@@ -102,6 +102,7 @@ func New(cfg Config) (*Server, error) {
 	s.handle("POST /live/shells/close", s.closeShell)
 	s.handle("POST /live/app", s.openApp)
 	s.handle("POST /live/run", s.run)
+	s.handle("POST /live/run/look", s.withSession(s.lookAtRun))
 	s.handle("POST /live/restart", s.restart)
 	s.handle("POST /live/stop", s.stop)
 	s.agents = &agent.Agents{Store: cfg.Store}

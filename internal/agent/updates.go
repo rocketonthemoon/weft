@@ -100,6 +100,11 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	return nil
 }
 
+const (
+	mostSaid = 2 << 20 // of one answer
+	tooLong  = "\n\n(This answer is longer than weft can show. The rest is left out.)"
+)
+
 func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 	text := ""
 	var img *Image
@@ -121,6 +126,12 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 			return
 		}
 		e = t.add(&Entry{Type: kind})
+	}
+	if text != "" && len(e.Text)+len(text) > mostSaid {
+		if strings.HasSuffix(e.Text, tooLong) {
+			return
+		}
+		text = tooLong
 	}
 	e.Text += text
 	e.Ended = now()
@@ -174,6 +185,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		defer func() {
 			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
 			x.Why, x.Outside, x.guess = was.Why, was.Outside, was.guess
+			x.Command, x.Dir, x.More = was.Command, was.Dir, was.More
 		}()
 	}
 	if v, ok := u.Title.Value(); ok && (x.guess == "" || Plain(v) != x.guess) {
@@ -195,6 +207,12 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if v, ok := u.RawInput.Value(); ok {
 		x.Why, x.Outside = reason(v)
 		m.bare(x, v)
+		if d, ok := asksFor(u); ok && x.weft == "" {
+			x.Command, x.Dir, x.More = Plain(d.words), Plain(m.folder(d.dir)), Plain(d.more)
+		}
+	}
+	if x.Kind == "execute" && x.Command != "" && bareKinds[strings.ToLower(x.Title)] == "execute" {
+		x.Title = x.Command
 	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && x.stopped {

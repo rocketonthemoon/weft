@@ -129,14 +129,22 @@ design but has no test of its own.
 | A check never ends | It is stopped after 5 minutes, or when you press Stop | `TestACheckThatHangs`, `TestACheckThatDoesNotEnd` |
 | An agent says that a goal is reached, and it is not | It is not believed while a check fails | `TestReachedIsOnlyBelievedWhenTheChecksPass` |
 | An agent only talks and gets nowhere | The goal stands still after three such turns and says so | `TestAGoalThatStandsStill` |
+| An agent uses tools each turn, but nothing changes any more | The goal pauses after five such turns and says so. The turns are counted beside it | `TestAGoalThatTurnsInCircles` |
+| Two agents wait for each other | The second one hears it at once, and does its own part | `TestWaitingForEachOther` |
 | You pause a goal while its checks run | What failed is shown, and nothing goes to the agent | `TestAPauseWhileTheChecksRunIsAPause` |
 | A goal waits for you, and you ask something else | The agent hears what it waited for, and can say at once that it still does | `TestTheAgentHearsWhatAGoalWaitedFor` |
-| Your plan with the provider is used up in the middle of a goal | The goal is paused | `TestAGoalAtTheLimit` |
+| Your plan with the provider is used up in the middle of a goal | The goal is paused, also when the agent still worked in that turn | `TestAGoalAtTheLimit`, `TestAGoalStopsAtTheLimitOfThePlan` |
 | weft is closed during a goal | It is paused, and only you let it go on | `TestNothingStartsAfterARestart`, after weft was closed a goal waits for the person |
 | A scheduled task was due while weft was closed | It runs once when weft is back, and says so. One for a single day that is more than a week ago does not run | `TestWhenItIsDue`, what was missed runs once when weft is back, and says so |
 | The computer's clock was ahead for a while | Tasks go on by the right time | `TestAClockThatWasAheadSilencesNothing` |
 | A task is due while its last run still goes on | That time is skipped, and the list says why | `TestSchedule` |
-| An agent wants to schedule something | You are asked each time | `TestAnAgentSchedules` |
+| A task is due while another task still goes on | It shows what it waits for, and runs after that | `TestScheduleSaysWhatItWaitsFor` |
+| An agent wants to schedule something | You are asked each time. The run may do no more than that agent, and hears that an agent wrote it | `TestAnAgentSchedules`, `TestScheduleOfAnAgent` |
+| You press Stop, and a server that the agent started by itself goes on | The thread names it. It ends when you close the project. Not on Windows, where weft can't see it | `TestStopSaysWhatGoesOn` |
+| You press Stop while the agent still starts | What you wrote waits for you | `TestStopWhileItStarts` |
+| A command changes a file that another, finished thread had changed | It belongs to the thread that ran the command, so it is in its review, its checks and its undo | `TestFinishedThreadOwnsNoLaterChange` |
+| An agent sends one message of more than 10 MB, or an answer without an end | The first ends the agent, with the true reason. The second is cut at 2 MB, and says so | `TestMessageThatIsTooLarge`, `TestLongAnswerIsCut` |
+| Many finished threads of tasks and helpers | Their agents end after 10 minutes without work, and start again with a message | `TestAgentsRest` |
 | The key of an agent is missing or wrong | Its own words, with a button to its settings. The new key counts from the next message on | `TestChangedSettingsCountAtOnce` |
 
 ## Someone means harm
@@ -154,7 +162,13 @@ design but has no test of its own.
 | A page left something at the address that weft gets later | It is cleared before weft's own page loads | `attack.test.mjs` |
 | A page takes the keyboard while the person types into weft | The browser refuses it. In the seconds after a click in the page, when it does not, weft stops the key and puts the letter where the person was | `attack.test.mjs` |
 | A page fills the whole screen and looks like something else | weft says so on top of it, and Esc always leaves. Other windows have to ask | `attack.test.mjs` |
-| An agent changes a file or runs a command through weft without asking | In "Ask always" weft asks | `TestAskAlwaysMeansFilesAndCommands` |
+| An agent changes a file or runs a command through weft without asking | In "Ask always" weft asks. With "Ask for risky" it asks before commands, and before files that other programs run by themselves | `TestAskAlwaysMeansFilesAndCommands`, `TestCommandsAsk` |
+| An agent asks for one thing and does another | A yes is for exactly that text, command, folder and environment, and for one time | `TestOneYesIsForWhatWasShown` |
+| An agent gives a command a harmless title | The command itself, its folder and what else belongs to it show first. The title stands below as what the agent says | `TestCardsSayWhatRuns` |
+| Something calls itself a tool of weft | That name is not enough: its input has to fit too | `TestNameOfWeftsToolIsNotEnough` |
+| An agent changes a git hook and commits | weft names the hook and asks before it runs | `TestCommitAsksAboutNewHooks` |
+| An agent proposes how to run the app | The script behind each command shows before anything starts | `TestRunShowsTheScript` |
+| An agent changes a script that you always allow | You are asked again | `TestAlwaysIsForThisScript` |
 | A page sets so many cookies that nothing on this computer answers | weft gets no cookies | `attack.test.mjs` |
 | A page opens a window that looks like a dialog of weft | It always has a normal frame, and is never always on top | `attack.test.mjs` |
 
@@ -165,6 +179,9 @@ design but has no test of its own.
 - **The last moments of typing** before a power cut: up to 2 seconds.
 - **A broken or lost disk.** The history is on the same computer. Push, or make a backup elsewhere.
 - **What a command does outside of the project.** Agents and commands run with your rights.
+- **What a git hook starts.** weft asks when the hook itself is new or changed. A hook that runs the project's own scripts runs them as they are now.
+- **Commits and branches of an agent.** Undo puts files back, and not git's history. If that moved meanwhile, weft says so.
+- **Another git repository inside the project.** weft notices changes there and names the folder, but can't undo them.
 - **Files that git ignores, when a command deletes them.** Only `.env` files are copied before an agent's turn, and not those inside a folder that is
   ignored as a whole.
 - **Secret files.** Copies of `.env` files are in weft's own folder. Only your user can read them there, but so can every program that you run.

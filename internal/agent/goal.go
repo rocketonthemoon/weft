@@ -14,6 +14,8 @@ import (
 // work and asks the agent to go on, until it is reached or the agent can't go on. Only the person starts it, also after a
 // break.
 
+const stillTurns = 5 // in a row that changed no file, while the checks say the same
+
 const idleTurns = 3 // in a row in which the agent only talked, after which it makes no sense to go on
 
 // Goal is one that is not reached yet.
@@ -28,6 +30,9 @@ type Goal struct {
 	Own    bool   `json:"own,omitempty"`    // paused by the person, or as weft was closed: a message to the agent does not wake it
 
 	idle  int
+	still int
+	same  string // what failed after the last turn
+	over  bool   // the person let it go on although the limit of their plan is reached
 	is    string // what the agent said of it in this turn: "reached" or "blocked"
 	why   string
 	doubt bool // the agent was told that a check fails that did so before
@@ -123,6 +128,11 @@ func (m *Manager) goOn(t *thread) {
 			g.idle = 0
 		}
 	}
+	if same := gistOf(append(slices.Clone(t.failed), t.old...)); len(t.changes[t.turn]) == 0 && len(t.lost) == 0 && same == g.same {
+		g.still++
+	} else {
+		g.still, g.same = 0, same
+	}
 	yet := "Not reached yet."
 	more := ""
 	switch {
@@ -159,8 +169,14 @@ func (m *Manager) goOn(t *thread) {
 		yet = "Not reached yet: " + names(t.old) + " fails, as it did before."
 		more = "If that is part of the goal, repair it. If it is not, say again that the goal is reached, and why this does not matter."
 	}
-	if limit := t.head.Quota.reached(time.Now()); g.idle > 0 && limit != "" {
+	if limit := t.head.Quota.reached(time.Now()); limit == "" {
+		g.over = false
+	} else if !g.over || g.idle > 0 {
 		m.pause(t, limit)
+		return
+	}
+	if g.still >= stillTurns {
+		m.pause(t, fmt.Sprintf("Nothing changed in the last %d turns.", stillTurns))
 		return
 	}
 	if g.idle >= idleTurns {
@@ -197,7 +213,7 @@ func goalWords(g *Goal, yet, more string, failed []Check) string {
 
 // wake lets a paused goal go on.
 func (g *Goal) wake() {
-	g.Paused, g.Own, g.Why, g.idle, g.doubt, g.Since = false, false, "", 0, false, time.Now().UnixMilli()
+	g.Paused, g.Own, g.Why, g.idle, g.still, g.doubt, g.Since = false, false, "", 0, 0, false, time.Now().UnixMilli()
 }
 
 // SetGoal does with the goal of a thread what the person wants: "pause", "resume" or "clear".
@@ -239,6 +255,7 @@ func (m *Manager) setGoal(t *thread, do string) error {
 			return Refused("The agent is not ready yet.")
 		}
 		g.wake()
+		g.over = t.head.Quota.reached(time.Now()) != "" // the person read that
 		g.is, g.why = "", ""
 		if t.inTurn || t.head.Status == Checking { // it goes on after that
 			m.headChanged(t)

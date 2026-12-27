@@ -23,6 +23,9 @@
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
   const title = $derived(tool.words || tool.title);
+  // The title is what the agent says. What really runs stands above it.
+  const bare = (s: string) => s.replace(/[`\s]+/g, " ").trim();
+  const claims = $derived(tool.command && !tool.words && bare(tool.title) !== bare(tool.command) ? tool.title : "");
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
   const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
@@ -49,21 +52,24 @@
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
-    {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
+    {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", ...(tool.command ? { other: "May it run this command?" } : {}), edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
-      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono">{short(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
+      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono whole">{d.path}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
         <div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div></div>
     {:else}
-      <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute"}>{title}</span></div></div>
+      <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute" || !!tool.command}>{tool.command || title}</span></div></div>
     {/each}
+    {#if tool.command && tool.diffs?.length}<p class="why">It also runs <code>{tool.command}</code></p>{/if}
+    {#if tool.dir || tool.more}<p class="why">{#if tool.dir}In the folder <code>{tool.dir}</code>{/if}{#if tool.more}{tool.dir ? ", with " : "With "}<code>{tool.more}</code>{/if}</p>{/if}
+    {#if claims}<p class="why">It says: “{claims}”</p>{/if}
     {#if tool.outside || tool.why}<p class="why">{#if tool.outside}<strong>This leaves the agent's own sandbox.</strong>{" "}{/if}{#if tool.why}It says: “{tool.why}”{/if}</p>{/if}
     <div class="ask" role="group" aria-label="The agent asks">
       {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
         <button title={c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
       {/each}
     </div>
-    {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}

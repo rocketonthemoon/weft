@@ -10,6 +10,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/gitcli"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/tools"
 )
 
@@ -113,7 +114,17 @@ func (s *Server) gitTools() {
 			if late := s.unsaved(ctx, u, r, files); len(late) > 0 {
 				text += "\n\nNot in it, as it is only in the editor: new text in " + strings.Join(late, ", ")
 			}
-			return words{text: text, exact: true}, nil
+			changed := []string{}
+			hooks := r.Hooks(ctx)
+			for _, f := range slices.Concat(st.Staged, st.Changes, st.Conflicts) {
+				if name := history.From(r.Prefix, f.Path); (safe.Hook(f.Path) || hooks != "" && strings.HasPrefix(f.Path, hooks)) && f.Kind != "deleted" && !slices.Contains(changed, name) {
+					changed = append(changed, name)
+				}
+			}
+			if len(changed) > 0 {
+				text += "\n\nA commit can run what is in " + strings.Join(changed, ", ") + ", which changed since the last commit."
+			}
+			return words{text: text, exact: true, risky: len(changed) > 0}, nil
 		},
 		func(ctx context.Context, u use, in saving) (tools.Result, error) {
 			r, done, err := s.openGit(ctx, u.ss, true)

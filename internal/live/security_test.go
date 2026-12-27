@@ -70,7 +70,7 @@ func TestAgentCantChangeWhatRuns(t *testing.T) {
 	d := newDeck(t, nil)
 	name := filepath.Join(d.dir, "package.json")
 	file(t, name, `{"name":"x","scripts":{"dev":"echo fine"}}`)
-	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{{Name: "Web", Command: "npm run dev"}}}, nil, 200)
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{{Name: "Web", Command: "npm run dev", Means: "echo fine"}}}, nil, 200)
 	until(t, d.s, "the end", func(s State) bool { return len(s.Processes) > 0 && s.Processes[0].Status == ended })
 	d.ask(`write package.json {"name":"x","scripts":{"dev":"echo proof>ran"}}`)
 	for _, do := range []string{"start", "restart"} {
@@ -110,7 +110,7 @@ func TestQuestionsHideNothing(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"text": text})
 		return "tool terminal " + strings.ReplaceAll(string(b), `\n`, `\u000a`)
 	}
-	d.has(d.ask(tool("echo one\x15touch two")), "can't hold control characters")
+	d.has(d.ask(tool("echo one\x15touch two")), "can't hold tabs or other control characters")
 	d.send(tool("npm test \u202e# hs.live" + strings.Repeat("\n", 200) + strings.Repeat("rm -rf x; ", 20)))
 	e := d.card()
 	d.answer("no")
