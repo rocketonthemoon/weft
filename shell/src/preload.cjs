@@ -213,7 +213,7 @@ function canScroll(e) {
 
 /** Reading a page and finding its elements for an agent. Each load of a page gives its elements new names. */
 function reader() {
-  const letters = Array.from({ length: 2 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+  const letters = Array.from({ length: 3 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
   const byName = new Map();
   const names = new WeakMap();
   let next = 1;
@@ -746,19 +746,13 @@ function editor(say) {
     forget() { over = 0; },
     under(x, y) {
       const el = outer(document.elementFromPoint(x, y));
-      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), box: box(el), place: place(el) } : null;
+      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), text: own(el).slice(0, 60), box: box(el), place: place(el) } : null;
     },
-    // What is at a point, said so that it can be found again after the page changed.
-    spot(x, y) {
+    // What is at a point, said so that it can be found again after the page changed. px, py: the point to keep, seen from there.
+    spot(x, y, px = x, py = y) {
       const el = outer(document.elementFromPoint(x, y)) ?? document.body;
       const r = el.getBoundingClientRect();
-      return { place: place(el), tag: el.localName, label: label(el), text: own(el).slice(0, 60), fx: r.width ? (x - r.x) / r.width : 0, fy: r.height ? (y - r.y) / r.height : 0, x: x + scrollX, y: y + scrollY };
-    },
-    // The element that a pin is on now.
-    spotted(id) {
-      const p = pinned.find((x) => x.id === id);
-      const el = p && document.readyState !== "loading" && (find(p) ?? document.body);
-      return el ? number(el) : 0;
+      return { place: place(el), tag: el.localName, label: label(el), text: own(el).slice(0, 60), fx: r.width ? (px - r.x) / r.width : 0, fy: r.height ? (py - r.y) / r.height : 0, x: px + scrollX, y: py + scrollY };
     },
     box: (n) => box(element(n)),
     // Says where these spots are, for as long as there are some.

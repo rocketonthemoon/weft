@@ -690,7 +690,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
-    { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
+    { label: "Comment on a Page", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
     { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },

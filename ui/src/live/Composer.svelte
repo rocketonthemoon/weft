@@ -4,12 +4,13 @@
   import { fitting, mention, mentions } from "./mention.ts";
   import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
+  import Marks from "./Marks.svelte";
 
   import { many } from "./usage.ts";
 
-  let { agents, draft = $bindable(), pages, onpage, onclearmark, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
+  let { agents, draft = $bindable(), pages, onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
     agents: Agents; draft: Request; pages: string[];
-    onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onusage: (again?: boolean) => void; onschedule: (text?: string) => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
+    onpage: (page: string) => void; onpowers: () => void; onusage: (again?: boolean) => void; onschedule: (text?: string) => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -46,14 +47,14 @@
       await agents.act("stop").catch(fail); // it asks no more, and gets these words next
       return send();
     }
+    if (!(await pictured())) return;
     const r = $state.snapshot(draft) as Request;
-    draft = { text: "", images: [], about: null, files: [] };
-    onclearmark();
+    draft = { text: "", images: [], about: null, marks: [], files: [] };
     found = [];
     await onanswer(no.id, r).catch((e) => { back(r); fail(e); });
   }
   function back(r: Request) {
-    draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, files: [...new Set([...r.files, ...draft.files])], more: draft.more };
+    draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, marks: [...r.marks, ...draft.marks], files: [...new Set([...r.files, ...draft.files])], more: draft.more };
   }
 
   export async function focus() {
@@ -86,9 +87,19 @@
     onusage();
   }
 
+  /** The picture of what was marked a moment ago goes with it. False if the person went to another thread meanwhile. */
+  async function pictured() {
+    const at = agents.open;
+    while (agents.marking) await agents.marking;
+    return agents.open === at;
+  }
+
   export async function send() {
-    await agents.marking; // the picture of what was marked a moment ago goes with it
-    if (empty) return;
+    if (!(await pictured())) return;
+    if (empty) {
+      if (draft.marks.length) [hint, bad] = [draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.", false];
+      return;
+    }
     if (/^\s*\/(usage|cost)\s*$/.test(draft.text)) return usage();
     if (goalAlone()) return;
     const plan = draft.text.match(/^\s*\/schedule(?:\s+([^]*))?$/);
@@ -97,8 +108,7 @@
     const { more, ...r } = $state.snapshot(draft) as Request;
     if (more) r.text = `${r.text}\n\n---\n${more}`;
     // At once: what is typed while it is being sent is the next message.
-    draft = { text: "", images: [], about: null, files: [] };
-    onclearmark();
+    draft = { text: "", images: [], about: null, marks: [], files: [] };
     found = [];
     hint = "";
     onerror(""); // what went wrong before is over
@@ -112,7 +122,7 @@
   }
 
   /** The page that goes along, if nothing on it was marked. */
-  const pageOnly = $derived(draft.about && !draft.about.element && !draft.about.source && !draft.images.some((p) => p.mark) ? draft.about.page : "");
+  const pageOnly = $derived(draft.about && !draft.about.element && !draft.about.source ? draft.about.page : "");
   const chip = $derived(draft.about && !(pageOnly && mentions(draft.text, pageOnly)) ? draft.about : null);
   const loose = $derived(draft.files.filter((f) => !mentions(draft.text, f)));
   let was = ""; // the text before what is typed now
@@ -125,7 +135,7 @@
     bad = false;
     // What the words name goes with them, and no more once its name is taken out.
     draft.files = draft.files.filter((f) => !mentions(was, f) || mentions(draft.text, f));
-    if (pageOnly && mentions(was, pageOnly) && !mentions(draft.text, pageOnly)) { draft.about = null; onclearmark(); }
+    if (pageOnly && mentions(was, pageOnly) && !mentions(draft.text, pageOnly)) draft.about = null;
     was = draft.text;
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
@@ -261,15 +271,16 @@
       {/each}
     </div>
   {/if}
+  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); hint = ""; box.focus(); }} />{/if}
   {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
-    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !p.mark}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
+    <div class="picture"><img src={src(p)} alt="Goes with your message" /><button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
   {/each}</div>{/if}
-  {#if draft.images.length && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
+  {#if (draft.images.length || draft.marks.length) && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if chip || loose.length || draft.more}
     <div class="chips">
       {#if draft.more}<span class="chip" title={draft.more}><i aria-hidden="true" class="codicon codicon-note"></i><span>Details for the agent</span><button aria-label="Remove the details for the agent" onclick={() => (draft.more = undefined)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/if}
       {#if chip}
-        <span class="chip page" title={chip.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{chip.page}</span><button aria-label="Remove {chip.page}" title="Remove" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        <span class="chip page" title={chip.element}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{chip.page}</span><button aria-label="Remove {chip.page}" title="Remove" onclick={() => (draft.about = null)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
         {#if chip.source}<span class="chip" title={chip.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(chip.source)}</span></span>{/if}
       {/if}
       {#each loose as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" title="Remove" onclick={() => (draft.files = draft.files.filter((x) => x !== f))}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
@@ -293,7 +304,7 @@
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
-      <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
+      <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty && !draft.marks.length} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
     {/if}
   </div>
   </div>

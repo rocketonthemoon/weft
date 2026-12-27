@@ -62,25 +62,20 @@ after(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-test("a comment without the mouse: the canvas holds still, and the keys are on the new pin", async () => {
+test("a place is marked without the mouse: the canvas holds still, and the person can write", async () => {
   await win.locator(".row.page").first().click();
   await button("Pages and layers").focus();
   await press("Shift+Digit2");
   const was = await still();
-  await press("c", "Enter");
-  const field = win.locator("textarea[aria-label=Comment]");
-  await field.waitFor();
-  await press("Escape");
-  await field.waitFor({ state: "detached" });
+  await press("c", "Escape");
   await win.waitForTimeout(700);
   assert.equal(await still(), was, "Esc moves nothing");
-  await press("Escape", "c", "Enter");
-  await field.fill("Say the day.");
-  await press("Enter");
-  await until(async () => (await on()).startsWith("Comment 1:"), "the pin has the keyboard");
+  await press("c", "Enter");
+  await win.locator(".composer .marks img").waitFor();
+  await until(() => win.evaluate(() => document.activeElement.matches(".composer textarea")), "the message has the keyboard");
   await win.waitForTimeout(1300);
-  assert.equal(await on().then((s) => s.slice(0, 10)), "Comment 1:");
   assert.equal(await still(), was, "the canvas moved");
+  await win.locator(".composer .marks").getByRole("button", { name: /^Remove/ }).click();
 });
 
 test("the canvas stays where it was when a file was open, and can't be reached behind it", async () => {

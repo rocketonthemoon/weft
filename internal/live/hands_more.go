@@ -105,7 +105,7 @@ func (s *Server) terminalTools() {
 		})
 }
 
-// windowTools uses the canvas, the panes, comments and export.
+// windowTools uses the canvas, the panes and export.
 func (s *Server) windowTools() {
 	window := func(what string) func(context.Context, use, any) (tools.Result, error) {
 		return func(ctx context.Context, u use, in any) (tools.Result, error) {
@@ -113,18 +113,14 @@ func (s *Server) windowTools() {
 			if err := s.inWindow(ctx, u, what, in, &got); err != nil {
 				return tools.Result{}, err
 			}
-			out := tools.Result{Text: got.Text}
-			if got.Says != "" {
-				out.Text += "\n" + quoted("comments in weft", got.Says)
-			}
-			return out, nil
+			return tools.Result{Text: got.Text}, nil
 		}
 	}
 	type showing struct {
 		File string `json:"file,omitempty" about:"path in the project"`
 		Line int    `json:"line,omitempty"`
 		Page string `json:"page,omitempty" about:"or a page on the canvas"`
-		View string `json:"view,omitempty" one:"pages|files|search|images|comments|run|git|terminal|changes" about:"or a part of weft; changes: what you changed, to review"`
+		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"or a part of weft; changes: what you changed, to review"`
 	}
 	add(s, "show", "Show something", usual, "Shows the person a file, a page or a part of weft.",
 		func(_ context.Context, _ use, in showing) (words, error) {
@@ -159,34 +155,6 @@ func (s *Server) windowTools() {
 			return words{text: strings.Join(say, "\n")}, nil
 		},
 		func(ctx context.Context, u use, in pages) (tools.Result, error) { return window("canvas")(ctx, u, in) })
-	type nothing struct{}
-	add(s, "comments", "Read the comments", looks, "Gives the comments on the pages that are not resolved.", nil,
-		func(ctx context.Context, u use, in nothing) (tools.Result, error) {
-			return window("comments")(ctx, u, in)
-		})
-	type remark struct {
-		Resolve int    `json:"resolve,omitempty" about:"number of a comment that is dealt with"`
-		Page    string `json:"page,omitempty" about:"or, for a new comment: path of the page"`
-		Element string `json:"element,omitempty" about:"its name from page_read"`
-		Text    string `json:"text,omitempty"`
-	}
-	add(s, "comment", "Comment on a page", usual, "Leaves a comment at an element of a page, or resolves one.",
-		func(ctx context.Context, u use, in remark) (words, error) {
-			if in.Resolve > 0 {
-				text := fmt.Sprintf("Resolve comment %d", in.Resolve)
-				if list, err := s.cfg.Store.Comments(ctx, u.ss.project.ID); err == nil && in.Resolve <= len(list) {
-					text += ": " + oneLine(list[in.Resolve-1].Text)
-				}
-				return words{text: text}, nil
-			}
-			if in.Element == "" || strings.TrimSpace(in.Text) == "" {
-				return words{}, tools.Mistake("A new comment needs an element and a text.")
-			}
-			return words{text: "Comment: " + begins(in.Text)}, nil
-		},
-		func(ctx context.Context, u use, in remark) (tools.Result, error) {
-			return window("comment")(ctx, u, in)
-		})
 	type export struct {
 		As      string   `json:"as" one:"png|pdf|video"`
 		Pages   []string `json:"pages" about:"paths of pages on the canvas; one for a video"`

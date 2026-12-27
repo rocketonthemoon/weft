@@ -29,6 +29,7 @@ function entry(e: Entry): string {
   if (e.type === "user") {
     const out = [`## ${e.auto ? "weft" : e.from ? `${e.from}, another agent` : "You"}`];
     if (e.about) out.push([`About the page ${e.about.page}`, e.about.element && `Element: ${clean(e.about.element)}`, e.about.source && `In the code: ${e.about.source}`].filter(Boolean).map((s) => `- ${s}`).join("\n"));
+    for (const m of e.marks ?? []) out.push([`Marked on the page ${m.page}: ${clean(m.label || "an area")}`, m.element && `Element: ${clean(m.element)}`, m.source && `In the code: ${m.source}`].filter(Boolean).map((s) => `- ${s}`).join("\n"));
     if (e.images?.length) out.push(e.images.length === 1 ? "*1 picture*" : `*${e.images.length} pictures*`);
     if (e.text) out.push(e.text);
     return out.join("\n\n");

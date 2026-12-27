@@ -137,7 +137,7 @@ weft keeps its own state in one SQLite file, `weft.db`, in its settings folder. 
 | `pages` | pages found, sizes, order on the canvas |
 | `agents` | installed agents and their settings, without secrets |
 | `threads`, `messages` | conversations with agents |
-| `comments`, `settings`, `layout` | comments, choices, and how the window was left |
+| `settings`, `layout` | choices, and how the window was left. `comments` holds notes from before weft 0.5: nothing reads them, and nothing deletes them |
 
 Rules: only the Go core opens the file. Each change of the tables is a numbered step that runs once. Secrets stay in the
 system's key store. The code and git history stay where they are, in the project. Undo snapshots stay in their private
@@ -414,9 +414,11 @@ waits; updates and signing for the installers.
 - Images lists the pictures of the project, where the code names them and which pages show them. Another picture takes the place of one only if it is of the
   same kind. New ones never replace a file. Pictures are served without the right to run scripts.
 
-**State of Comments** (done, `internal/live/comments.go`, table `comments`): a comment belongs to an element of a page and is found again by its place, its kind
-and its text, so its pin moves along when the page scrolls or changes. "Ask agent" puts it into the message, with its place and a picture. Comments are on this
-computer only; there are no accounts, so they have no names.
+**State of Comment** (done, `markArea` in `ui/src/live/Live.svelte`, `Mark` in `internal/agent/agent.go`): with the tool Comment a click marks an element
+and a drag marks an area. Each goes into the message box with its picture, its page and its place in the code, and can be taken out there. With Shift held,
+several are marked, up to ten, and all go in one message. They are outlined on their pages, with a number if there is more than one, and found again by their
+place, kind and text, so an outline moves along when the page scrolls or changes. The agent gets the words and the picture of each place after each other.
+There are no notes that stay on a page: what the person says about a place goes to the agent, and the thread keeps it.
 
 **State of the Settings tab** (done): Settings is a tab beside the canvas, with parts, a search and `settings.json`. The controls and the file
 are the same: a control changes only its own line, and comments stay. The file is in weft's settings folder and holds only what differs from
@@ -507,8 +509,7 @@ What was tried first, and what came of it:
 - A terminal belongs to the thread that opened it. The person's own terminals are not listed and can't be read or typed in.
 - **`show`** opens a file, a page or a view. Whoever typed in the last four seconds is not taken somewhere else: they get
   "… wants to show you …" with a button. The same holds for `canvas` and for a terminal that an agent opens.
-- **`comments`, `comment`, `export`** do what the buttons do. A comment names the agent that wrote it. The person chooses
-  where an export goes.
+- **`export`** does what the button does. The person chooses where it goes.
 
 ## Agents use git
 
@@ -633,8 +634,8 @@ What this needed in weft, for every such agent (`internal/agent/bare.go`):
 
 | | Ask always | Ask for risky (new threads) | Full access |
 | --- | --- | --- | --- |
-| Look: state, pages, pictures, logs, git status, comments, threads, waiting | no question | no question | no question |
-| Usual: use pages, start and stop the app, show, canvas, comment, export, commit, stop an own thread, Ctrl+C, search the web, read a page that a search gave | asks | no question | no question |
+| Look: state, pages, pictures, logs, git status, threads, waiting | no question | no question | no question |
+| Usual: use pages, start and stop the app, show, canvas, export, commit, stop an own thread, Ctrl+C, search the web, read a page that a search gave | asks | no question | no question |
 | Risky: code in a page, terminals, commands that an agent hands to weft, files that other programs run by themselves (such as git hooks and `.vscode/tasks.json`), a commit with changed hooks, switch, create, pull, push, discard, pull request, give work to an agent, read any other address on the web | asks | asks | no question |
 
 - weft decides this in its core (`Hand.May`), whatever the agent does. `TestEveryToolAsks` goes through every tool with
@@ -647,7 +648,7 @@ What this needed in weft, for every such agent (`internal/agent/bare.go`):
   mode counts for its own files and commands, as it does in the agent's own program.
 - **No tool exists for:** changing this choice, answering a question, Keep and Undo, deleting history, adding or changing agents,
   secrets, signing in, opening or closing a project.
-- Settings has six switches for each project: pages, running and terminals, showing and comments, git, the web, other agents. What is off is not
+- Settings has six switches for each project: pages, running and terminals, showing, git, the web, other agents. What is off is not
   offered, and refused if an agent still knows it. Full access does not change that. An agent's own ways to work with files
   and commands are not weft's tools, so they stay.
 - Programs outside of weft can't connect to these tools, and the tools don't reach the rest of the computer.
@@ -749,14 +750,13 @@ As in VS Code, checked against its source in December 2026:
 agents change, as this is also what Undo is made of.
 
 **Tabs** (`OpenTabs.svelte`): files, changes, the review and the settings open in tabs beside the canvas and have its whole height. Only the terminal
-is at the bottom. The canvas goes on below them, so no page loads again. What is chosen for the canvas (a page, a layer, a comment, a result on a
+is at the bottom. The canvas goes on below them, so no page loads again. What is chosen for the canvas (a page, a layer, a result on a
 page) brings it to the front; what an agent does there does not. The text of a design has a tab only while its code is shown.
 
 ## The tools on the canvas
 
 Use the app (V), Choose an element (S), Move the canvas (H) and Comment (C). The first three stay until another one is chosen;
-Comment is over once it is used. With it, a click leaves a comment, and a drag puts the picture
-of that area into the message to the agent.
+Comment is over once it is used, unless Shift is held.
 
 ## Designs
 

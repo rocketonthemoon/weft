@@ -1,9 +1,13 @@
 // What the core tells about agents and their threads.
 export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
 export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
-export interface Picture { data: string; mime: string; mark?: boolean /* of the area that is marked: it goes when another one is */ }
+export interface Picture { data: string; mime: string }
 export interface About { page: string; address?: string; element?: string; source?: string }
-export interface Request { text: string; images: Picture[]; about: About | null; files: string[]; more?: string /* goes below the text and is only for the agent */ }
+/** A place on a page that the person marked. label: for the person. key and at (where it is): only for as long as it is in the message. */
+export interface Mark extends About { label: string; image?: Picture; key?: number; at?: { path: string; width: number; height: number; spot: Spot } }
+/** An element, said so that it can be found again after its page changed. fx, fy: a point, in parts of its size. */
+export interface Spot { place: number[]; tag: string; label: string; text: string; fx: number; fy: number; x: number; y: number }
+export interface Request { text: string; images: Picture[]; about: About | null; marks: Mark[]; files: string[]; more?: string /* goes below the text and is only for the agent */ }
 export interface Line { op: " " | "+" | "-"; text: string }
 export interface Hunk { oldLine: number; newLine: number; lines: Line[]; yours?: boolean }
 export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
@@ -23,7 +27,7 @@ export interface Quota { pools: Pool[] | null }
 export interface Pool { poolId: string; label?: string; description?: string; url?: string; state?: string; meters: Meter[] | null }
 export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; files?: string[]; undo?: boolean;
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; marks?: Mark[]; files?: string[]; undo?: boolean;
   tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }

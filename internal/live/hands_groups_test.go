@@ -54,8 +54,6 @@ func TestEveryToolAsks(t *testing.T) {
 		{"terminal", `{"text":"echo hi"}`, danger},
 		{"show", `{"view":"git"}`, usual},
 		{"canvas", `{}`, usual},
-		{"comments", `{}`, looks},
-		{"comment", `{"resolve":1}`, usual},
 		{"export", `{"as":"png","pages":["/"]}`, usual},
 		{"git_status", `{}`, looks},
 		{"git_commit", `{"message":"Change"}`, usual},
@@ -126,7 +124,7 @@ func TestToolsTurnedOff(t *testing.T) {
 	turn("git", true)
 	d.has(offered(), "git_status")
 	turn("weft", false)
-	if got := offered(); !strings.Contains(got, `"git_status"`) || strings.Contains(got, `"comment"`) {
+	if got := offered(); !strings.Contains(got, `"git_status"`) || strings.Contains(got, `"canvas"`) {
 		t.Errorf("offered: %s", got)
 	}
 	turn("nothing", false)

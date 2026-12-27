@@ -14,16 +14,17 @@
   import { kinds, many, took } from "./usage.ts";
   import { often } from "./schedule.ts";
   import type { Schedule } from "./agentTypes.ts";
+  import Marks from "./Marks.svelte";
   import UsageStrip from "./UsageStrip.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; design: boolean;
-    onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
+    onpage: (page: string) => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
 
@@ -220,7 +221,7 @@
     again = null;
     atEnd = true;
     onerror("");
-    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, files: e.files ?? [] }).catch(onerror);
+    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, marks: e.marks ?? [], files: e.files ?? [] }).catch(onerror);
   }
 
   /** What the person asked last, for an agent that broke off. */
@@ -248,6 +249,7 @@
             {#if openThought[e.id]}<div class="thinking"><span class="words more">{more}</span></div>{/if}</div>
         {:else if e.type === "user"}
           <div class="request" class:changing={again?.id === e.id}>
+            {#if e.marks?.length}<Marks list={e.marks} />{/if}
             {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
             {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
             {#if loose(e).length}<div class="chips">{#each loose(e) as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-file"></i><span>{short(f)}</span></span>{/each}</div>{/if}
@@ -373,7 +375,7 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         {#if !pressed}{@render which()}{/if}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and drag over it." : "Say what you want changed or made."}</p>{/if}
+      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made."}</p>{/if}
     </div>
     <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={agents.open} /></div>
 
@@ -384,7 +386,7 @@
       <div class="helper"><i aria-hidden="true" class="codicon codicon-hubot"></i><button class="pick" title="Open its thread" onclick={() => agents.read(x.id).catch(onerror)}><span>{agentName(x.agent)}: {x.title}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || "Done"}</small></button>
         {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
     {/each}
-    {#if t || plan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!plan && plan.thread === agents.open} asking={!!plan?.asking} untold={!!plan?.untold} wrong={plan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={() => { plan = null; void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
+    {#if t || plan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!plan && plan.thread === agents.open} asking={!!plan?.asking} untold={!!plan?.untold} wrong={plan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={() => { plan = null; void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
     {#if t?.goal && !aside}<GoalStrip goal={t.goal} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
     {#if offer && !aside}
       <div class="offer"><span>Run {offer} after each change? {agentName(t!.agent)} then repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Choose checks</button><button title="Not in this project. You find them in the Run view." onclick={() => onchecks(false)}>Don't run checks</button></div></div>
@@ -414,7 +416,7 @@
     </div>
     </div>
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onclearmark} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
+    <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
       onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>

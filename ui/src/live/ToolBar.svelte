@@ -17,7 +17,7 @@
 <div class="tools" role="toolbar" aria-label="Canvas">
   {#each project ? ways : ways.filter(([id]) => id === "use" || id === "move") as [id, name, key, icon] (id)}
     {#if id === "comment"}<span class="line"></span>{/if}
-    <button aria-label={name} aria-pressed={way === id} title="{name} ({key}){id === "comment" ? ". Drag over an area to show it to your agent." : ""}" onclick={() => onway(id)}>
+    <button aria-label={name} aria-pressed={way === id} title="{name} ({key}){id === "comment" ? ". Click an element or drag over an area to ask your agent about it." : ""}" onclick={() => onway(id)}>
       {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 2.5 13 6.8 8.8 8.6 7 13z" fill="none" stroke="currentColor" stroke-width="1.25" /></svg>{/if}
     </button>
   {/each}

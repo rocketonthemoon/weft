@@ -36,7 +36,7 @@ export class Drafts {
 
   #text() {
     const k = this.#get();
-    const empty = !k.draft || (!k.draft.text.trim() && !k.draft.images.length && !k.draft.about && !k.draft.files.length);
+    const empty = !k.draft || (!k.draft.text.trim() && !k.draft.images.length && !k.draft.about && !k.draft.marks.length && !k.draft.files.length);
     return k.tabs.length || !empty || Object.keys(k.others ?? {}).length ? JSON.stringify({ ...k, draft: empty ? null : k.draft }) : "";
   }
 
