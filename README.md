@@ -6,7 +6,7 @@ leaves the last word to you. What changes is your code.
 It is not a design tool. A design tool draws a picture of an app that somebody has to build again. weft is what stands around
 the agent that you already have: it sees your app live on one canvas, you point at what you mean, and "done" is checked.
 
-![weft with a music app open: its pages live on the canvas, a part of a page marked for the agent, the agent adds a shuffle button there, a check fails, the agent repairs it, and the change is reviewed and kept](assets/images/weft.webp)
+![weft with a music app open: its pages live on the canvas, a part of a page marked for the agent, Claude adds a shuffle button there and tries it out, the checks pass, and the change is reviewed and kept](assets/images/weft.webp)
 
 [Website](https://weftdesign.vercel.app/index.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
 
