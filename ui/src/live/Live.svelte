@@ -1652,7 +1652,7 @@
   /** A picture of a part of a page, as it is now on the canvas. */
   async function picture(r: core.Rect, a: model.Artboard) {
     // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
-    // picture the area is really shown larger, with the whole window as its room.
+    // picture the area is really shown larger, with the whole window as its room. The same for one that is not all in view.
     // The person does not see that: the window looks as before until it is over.
     const z = Math.min(1, innerWidth / r.width, innerHeight / r.height);
     const page = canvas.frames.find((f) => f.artboard === a.id)?.name ?? "";
@@ -1660,7 +1660,10 @@
       stills.wake(page);
       await new Promise((ok) => setTimeout(ok, 250)); // it is drawn again
     }
-    const larger = cam.z * devicePixelRatio < 1 && z > cam.z * 1.2;
+    const seen = view.getBoundingClientRect();
+    const [left, top] = [cam.x + (a.x + r.x) * cam.z, cam.y + (a.y + r.y) * cam.z];
+    const all = left > -1 && top > -1 && left + r.width * cam.z < seen.width + 1 && top + r.height * cam.z < seen.height + 1;
+    const larger = !all || (cam.z * devicePixelRatio < 1 && z > cam.z * 1.2);
     if (larger) await core.shell?.still(true).catch(() => {});
     const was = cam;
     taking = true;

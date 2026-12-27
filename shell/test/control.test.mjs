@@ -121,6 +121,19 @@ test("the agent reads a page, fills in its form in one go and sees what came of 
   assert.match(await ask("tool page_picture"), /as it is now/);
 });
 
+test("a page that is out of view has a picture too, and no label at the edge", async () => {
+  // As sharp as it gets, so the page would not be shown larger for its picture, and far away.
+  await win.evaluate(() => {
+    const at = document.querySelector(".view").getBoundingClientRect();
+    const wheel = (o) => document.querySelector(".view").dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: at.x + 5, clientY: at.y + 5, ...o }));
+    for (let i = 0; i < 20; i++) wheel({ ctrlKey: true, deltaY: -100 });
+    for (let i = 0; i < 20; i++) wheel({ deltaY: -900 });
+  });
+  await win.waitForFunction(() => { const v = document.querySelector(".view").getBoundingClientRect(); return [...document.querySelectorAll(".view iframe")].every((f) => { const r = f.getBoundingClientRect(); return r.bottom < v.top || r.top > v.bottom || r.right < v.left || r.left > v.right; }); });
+  assert.match(await ask("tool page_picture"), /as it is now/);
+  await win.getByRole("button", { name: "Show all pages" }).click();
+});
+
 test("what can't be clicked is said, and nothing else is clicked", async () => {
   const { of } = await names("/book.html");
   assert.match(await steps("/book.html", { do: "click", element: of("“Under”") }), /covered by/);
