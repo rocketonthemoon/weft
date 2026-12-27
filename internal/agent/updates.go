@@ -76,12 +76,15 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		if x.Locations != nil {
 			set.Locations = acp.PatchSet(x.Locations)
 		}
+		if x.RawInput != nil {
+			set.RawInput = acp.PatchSet(x.RawInput)
+		}
 		m.patch(t, e, set, diffs)
 		m.entryChanged(t, e)
 	case u.ToolCallUpdate != nil:
 		x := u.ToolCallUpdate
 		e := t.tool(string(x.ToolCallId))
-		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations}, diffs)
+		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations, RawInput: x.RawInput}, diffs)
 		m.entryChanged(t, e)
 	case u.Plan != nil:
 		e := t.last("plan")
@@ -120,6 +123,7 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 		e = t.add(&Entry{Type: kind})
 	}
 	e.Text += text
+	e.Ended = now()
 	if img != nil {
 		e.Images = append(e.Images, *img)
 		m.entryChanged(t, e)
@@ -148,7 +152,8 @@ func (e *Entry) news() ([]byte, error) {
 		V    int64  `json:"v"`
 		At   int    `json:"at"`
 		More string `json:"more"`
-	}{e.ID, int64(e.V), at, e.Text[from:]})
+		End  int64  `json:"ended"`
+	}{e.ID, int64(e.V), at, e.Text[from:], e.Ended})
 }
 
 // diffs compares what a tool call changes. Large files take a second, so m.mu is not held.
@@ -168,16 +173,18 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		was := *x
 		defer func() {
 			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
+			x.Why, x.Outside, x.guess = was.Why, was.Outside, was.guess
 		}()
 	}
-	if v, ok := u.Title.Value(); ok {
-		x.Title = Plain(v)
+	if v, ok := u.Title.Value(); ok && (x.guess == "" || Plain(v) != x.guess) {
+		x.Title, x.guess = Plain(v), ""
 	}
-	if v, ok := u.Kind.Value(); ok {
+	if v, ok := u.Kind.Value(); ok && (x.guess == "" || v != "other") {
 		x.Kind = string(v)
 	}
 	changes := true
-	if name, label, writes := m.weftTool(x.Title, x.Kind); name != "" {
+	if x.guess != "" { // an update of a step that is described from its input
+	} else if name, label, writes := m.weftTool(x.Title, x.Kind); name != "" {
 		changes = writes
 		if x.weft = name; x.Words == "" {
 			x.Words = label
@@ -185,9 +192,16 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	} else {
 		x.weft, x.Words = "", ""
 	}
+	if v, ok := u.RawInput.Value(); ok {
+		x.Why, x.Outside = reason(v)
+		m.bare(x, v)
+	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && x.stopped {
 			x.Status = "stopped"
+		}
+		if e.Ended = 0; x.Status != "pending" && x.Status != "in_progress" {
+			e.Ended = now()
 		}
 	}
 	if v, ok := u.Locations.Value(); ok {
@@ -221,7 +235,11 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if !changes {
 		return
 	}
-	switch x.Kind {
+	kind := x.Kind
+	if x.guess != "" { // weft only takes it for that, so it counts as something that can change every file
+		kind = "other"
+	}
+	switch kind {
 	case "edit", "delete", "move":
 		for _, f := range x.Files {
 			m.touch(t, false, f.Path)
@@ -230,7 +248,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	case "execute", "other":
 		m.touch(t, true)
 	}
-	if x.Status == "completed" && x.Kind != "read" && x.Kind != "search" && x.Kind != "think" && x.Kind != "fetch" {
+	if x.Status == "completed" && kind != "read" && kind != "search" && kind != "think" && kind != "fetch" {
 		m.lookSoon(t)
 	}
 }
@@ -280,7 +298,7 @@ func (m *Manager) printOut(t *thread) {
 
 func (t *thread) add(e *Entry) *Entry {
 	t.lastID++
-	e.ID = t.lastID
+	e.ID, e.Began = t.lastID, now()
 	t.entries = append(t.entries, e)
 	return e
 }

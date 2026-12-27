@@ -92,6 +92,16 @@ func (s *Server) agentRoutes() {
 		in.From = "" // the window only sends what the person wrote
 		return done, m.Ask(in.Thread, in.Request)
 	})
+	threads(s, "/live/threads/goal", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		Do string
+	}) (any, error) {
+		return done, m.SetGoal(in.Thread, in.Do)
+	})
+	threads(s, "/live/threads/usage", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
+		told, err := m.Quota(ctx, in.Thread)
+		return map[string]bool{"told": told}, err
+	})
 	threads(s, "/live/threads/stop", func(_ context.Context, m *agent.Manager, in thread) (any, error) { return done, m.Stop(in.Thread) })
 	threads(s, "/live/threads/remove", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
 		return done, m.Remove(ctx, in.Thread)
@@ -139,15 +149,18 @@ func (s *Server) agentRoutes() {
 		thread
 		Path string
 	}) (any, error) {
+		defer s.oldChecks(m)
 		return left(m.Reject(ctx, in.Thread, in.Path))
 	})
 	threads(s, "/live/threads/unreject", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
+		defer s.oldChecks(m)
 		return done, m.Unreject(ctx, in.Thread)
 	})
 	threads(s, "/live/threads/undo", func(ctx context.Context, m *agent.Manager, in struct {
 		thread
 		Entry int
 	}) (any, error) {
+		defer s.oldChecks(m)
 		return left(m.Undo(ctx, in.Thread, in.Entry))
 	})
 	threads(s, "/live/threads/hunk", func(ctx context.Context, m *agent.Manager, in struct {
@@ -158,6 +171,9 @@ func (s *Server) agentRoutes() {
 	}) (any, error) {
 		if err := m.Hunk(ctx, in.Thread, in.Path, in.Rev, in.At, in.Keep); err != nil {
 			return nil, err
+		}
+		if !in.Keep {
+			s.oldChecks(m)
 		}
 		return m.Review(ctx, in.Thread)
 	})

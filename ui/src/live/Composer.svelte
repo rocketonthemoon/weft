@@ -4,9 +4,11 @@
   import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
 
-  let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onnone, onsent, onanswer, onerror }: {
-    agents: Agents; draft: Request; pages: string[]; marking: boolean; design: boolean; // a design is on the canvas, not the app
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
+  import { many } from "./usage.ts";
+
+  let { agents, draft = $bindable(), pages, onpage, onclearmark, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[];
+    onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onusage: (again?: boolean) => void; onschedule: (text?: string) => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -20,7 +22,7 @@
   const empty = $derived(!draft.text.trim() && !draft.images.length);
   const name = $derived(agents.agent?.name ?? "the agent");
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-  const full = $derived(t?.size && t.used ? Math.round((t.used / t.size) * 100) : 0);
+  const full = $derived(t?.size && t.used ? Math.min(100, Math.round((t.used / t.size) * 100)) : 0);
 
   // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
   const asks = $derived(agents.question?.tool?.choices ?? []);
@@ -29,15 +31,22 @@
   let older = $state(false);
   $effect(() => { void [agents.question?.id, agents.open]; older = untrack(() => !empty); });
   $effect(() => { if (empty) older = false; });
-  const instead = $derived(!!no && !older);
+  // A question with nothing to say no to, such as which of two ways: other words are an answer too.
+  const free = $derived(asks.length > 0 && !asks.some((c) => c.kind.startsWith("reject")));
+  const instead = $derived((!!no || free) && !older);
 
   async function reject() {
-    if (!no || empty) return;
+    if (!(no || free) || empty) return;
+    if (command.test(draft.text)) return send(); // the question stays
+    if (!no) {
+      await agents.act("stop").catch(fail); // it asks no more, and gets these words next
+      return send();
+    }
     const r = $state.snapshot(draft) as Request;
     draft = { text: "", images: [], about: null, files: [] };
     onclearmark();
     found = [];
-    await onanswer(no.id, r).catch((e) => { back(r); onerror(e); });
+    await onanswer(no.id, r).catch((e) => { back(r); fail(e); });
   }
   function back(r: Request) {
     draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, files: [...new Set([...r.files, ...draft.files])], more: draft.more };
@@ -48,8 +57,37 @@
     box?.focus();
   }
 
+  /** What weft does itself with a message. */
+  const command = /^\s*\/(usage|cost|goal|schedule)(\s|$)/;
+  let hint = $state(""); // why nothing was sent
+  let bad = $state(false); // it went wrong
+  /** What goes wrong here is said here, where the person looks. */
+  function fail(e: unknown) { hint = e instanceof Error ? e.message : String(e); bad = true; }
+  /** True if there is nothing to send. */
+  function goalAlone(): boolean {
+    const m = draft.text.trim().match(/^\/goal(?:\s+(\w+))?$/);
+    if (!m || m[1] && !["clear", "stop", "off", "reset", "cancel", "none", "pause", "resume"].includes(m[1].toLowerCase())) return false;
+    if (t?.goal) {
+      if (!m[1]) draft.text = ""; // it stands above
+      return !m[1];
+    }
+    bad = false;
+    hint = m[1] ? "There is no goal in this thread." : "Write what should be true when it is done, such as: /goal all tests pass";
+    return true;
+  }
+
+  function usage() {
+    draft.text = "";
+    found = [];
+    onusage();
+  }
+
   export async function send() {
     if (empty) return;
+    if (/^\s*\/(usage|cost)\s*$/.test(draft.text)) return usage();
+    if (goalAlone()) return;
+    const plan = draft.text.match(/^\s*\/schedule(?:\s+([^]*))?$/);
+    if (plan) { draft.text = ""; found = []; return onschedule(plan[1]?.trim()); }
     if (!agents.agent) return onnone();
     const { more, ...r } = $state.snapshot(draft) as Request;
     if (more) r.text = `${r.text}\n\n---\n${more}`;
@@ -57,18 +95,21 @@
     draft = { text: "", images: [], about: null, files: [] };
     onclearmark();
     found = [];
+    hint = "";
     onerror(""); // what went wrong before is over
     onsent();
     try {
       await agents.send(r);
     } catch (e) {
       back(r);
-      onerror(e);
+      fail(e);
     }
   }
 
   /** What is typed right now after @ or /. */
   async function look() {
+    hint = "";
+    bad = false;
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
     const turn = ++asked;
@@ -77,7 +118,15 @@
     const q = m[1].toLowerCase();
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
-      found = (t?.commands ?? []).filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => put(`/${c.name} `) }));
+      const own = [{ name: "goal", about: "Keep working until what you write is true" }, ...(t?.goal ? [t.goal.paused ? { name: "goal resume", about: "Go on with the goal" } : { name: "goal pause", about: "Wait after this turn" }, { name: "goal clear", about: "Work no more towards the goal" }] : [])];
+      found = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Do something later, or again and again" }].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => {
+        if (c.name === "usage") return usage();
+        const what = c.name.match(/^goal (\w+)$/)?.[1];
+        if (!what) return void put(`/${c.name} `);
+        draft.text = "";
+        found = [];
+        agents.act("goal", { do: what }).catch(fail);
+      } }));
       return;
     }
     const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));
@@ -124,13 +173,13 @@
       e.preventDefault();
       if (instead) reject();
       else send();
-    } else if (e.key === "Escape" && agents.busy && !t?.stopping) agents.act("stop").catch(onerror);
+    } else if (e.key === "Escape" && (agents.busy || agents.checking) && !t?.stopping) agents.act("stop").catch(onerror);
   }
 
   async function add(files: Iterable<File>) {
     for (const f of files) {
       if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
-      if (f.size > 8 << 20) return onerror(new Error("That picture is larger than 8 MB."));
+      if (f.size > 8 << 20) return fail(new Error("That picture is larger than 8 MB."));
       const url = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(f); });
       draft.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type });
     }
@@ -203,17 +252,18 @@
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if asks.length && !empty}
-    <div class="words"><button class:first={!instead} title={instead ? "" : "Enter"} onclick={send}>Send later</button>{#if no}<button class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>Reject and say this</button>{/if}</div>
+    <div class="words"><button class:first={!instead} title={instead ? "" : "Enter"} onclick={send}>Send later</button>{#if no || free}<button class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>{/if}</div>
   {/if}
+  {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
+  {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
   <div class="foot">
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-    {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>
-    {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Ask about an area" title={pages.length ? `Ask about an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Ask about an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>{/if}
-    {#if full}<span class="full" title="{t!.used!.toLocaleString()} of {t!.size!.toLocaleString()} tokens">{full}%</span>{/if}
+    {#if t?.size}<button class="icon full" class:near={full >= 90} aria-label="Context {full}% full" title="Context: {full}% full. {many(t.used ?? 0)} of {many(t.size)} tokens" onclick={() => onusage(true)}>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
-    {:else if agents.busy && empty}
-      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+    {:else if (agents.busy || agents.checking) && empty}
+      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
       <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
     {/if}
@@ -234,7 +284,7 @@
         <Pick end label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
           groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, ...w })), take: (access) => agents.act("access", { access }).catch(onerror) },
             ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
-          last={{ name: "Turn powers off for this project", take: onpowers }}><span>{way}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+          last={{ name: "Choose what agents can do", take: onpowers }}><span>{way}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/if}
     </div>
   {/if}
@@ -246,7 +296,7 @@
   .field { display: flex; flex-direction: column; gap: 6px; min-height: 92px; padding: 9px 8px 7px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--well); }
   .field:focus-within { border-color: var(--ink-hi); }
   .d { color: var(--ink-3); }
-  textarea { flex: 1; width: 100%; min-height: 40px; max-height: 40vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  textarea { flex: 1; width: 100%; min-height: 40px; max-height: 30vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
   .words { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .words button { min-height: 28px; padding: 2px 13px; border: 1px solid var(--edge); border-radius: 2px; }
@@ -264,13 +314,19 @@
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.on { background: var(--blue); color: var(--on); }
+  .icon.on:hover:enabled { background: var(--blue-hover); }
   .icon:disabled { color: var(--off); cursor: default; }
   .icon.round { width: 28px; height: 28px; background: var(--blue); color: var(--on); }
   .icon.round[aria-label="Stop"] { border: 1px solid var(--edge); background: none; color: var(--ink); }
   .icon.round:hover:enabled { background: var(--blue-hover); }
   .icon.round[aria-label="Stop"]:hover:enabled { background: var(--hover-2); }
   .icon.round:disabled { background: var(--over); color: var(--off); }
-  .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
+  .hint { margin: 0; padding: 0 10px 6px; color: var(--ink-3); }
+  .hint.bad { color: var(--madder); }
+  .full circle { fill: none; stroke: var(--edge); stroke-width: 2; }
+  .full .in { stroke: var(--ink-hi); transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray 300ms; }
+  .full.near .in { stroke: var(--weld); }
+  @media (prefers-reduced-motion: reduce) { .full .in { transition: none; } }
   .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
   .picture { position: relative; max-width: 100%; min-width: 32px; }
   .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }

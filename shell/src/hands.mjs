@@ -59,8 +59,9 @@ export function hands({ win, app, tell, ask }) {
     if (!/^weft-\d+$/.test(name)) return;
     if (!logs.has(name)) logs.set(name, []);
     const list = logs.get(name);
-    if (list.at(-1)?.line === line) list.at(-1).times++;
-    else list.push({ line, times: 1 });
+    const now = Date.now();
+    if (list.at(-1)?.line === line) { list.at(-1).times++; list.at(-1).last = now; }
+    else list.push({ line, times: 1, first: list.find((l) => l.line === line)?.first ?? now, last: now });
     if (list.length > MOST) list.shift();
     if (logs.size > 200) logs.delete(logs.keys().next().value);
   };
@@ -265,6 +266,12 @@ export function hands({ win, app, tell, ask }) {
       }
     },
     log: (name) => (logs.get(name) ?? []).map((l) => l.line + (l.times > 1 ? ` (${l.times} times)` : "")),
+    /** The errors that a page has had only since `began`, and still had after `since`. */
+    errors(name, { began, since }) {
+      const found = new Set();
+      for (const l of logs.get(name) ?? []) if (l.first >= began && l.last >= since && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`)))) found.add(l.line);
+      return [...found].slice(0, 10);
+    },
     /** No agent uses a page any more. */
     rest() {
       if (!acting && control.isAttached()) control.detach();

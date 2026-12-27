@@ -24,6 +24,8 @@ mark a part of it and ask your agent. What changes is your code.
   page and it gets the picture, the page and the element. You see every change, keep it or reject it, and can undo a whole turn.
 - **An agent that sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
   work to another agent. You see each step, a click of yours takes over, and weft asks before what is risky.
+- **"Done" that is checked.** After a change weft runs your project's own checks, the ones you chose, and the agent repairs what it broke. `/goal` lets it
+  work on until something is reached, and `/schedule` starts a task at a set time while weft is open.
 - **An editor underneath.** Files that open in tabs beside the canvas, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: `` Ctrl+Shift+` ``), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.

@@ -1,27 +1,55 @@
 <script lang="ts">
   import { getContext, tick, untrack } from "svelte";
   import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
-  import type { Process } from "./api.ts";
+  import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
+  import ChecksCard from "./ChecksCard.svelte";
   import Composer from "./Composer.svelte";
-  import { lastOf, part, rows, together } from "./steps.ts";
+  import GoalStrip from "./GoalStrip.svelte";
+  import { has, lastOf, part, rows, together, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { menuKeys } from "./menu.ts";
   import State from "./State.svelte";
+  import { kinds, many, took } from "./usage.ts";
+  import { often } from "./schedule.ts";
+  import type { Schedule } from "./agentTypes.ts";
+  import UsageStrip from "./UsageStrip.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, onerror, onnote, web, onweb, onsee }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+    checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
-    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
-    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
+    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; design: boolean;
+    onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
+    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
+
+  // What is left of the plan. Only the provider knows it, so the agent is asked each time.
+  let plan = $state<{ thread: string; asking: boolean; untold: boolean; wrong: string } | null>(null);
+  async function usage(again = false) {
+    if (again && plan?.thread === agents.open) return void (plan = null);
+    if (!agents.agent) return none();
+    try {
+      if (!agents.thread) {
+        plan = { thread: "", asking: true, untold: false, wrong: "" };
+        await agents.start(agents.agent.id);
+      }
+      const thread = agents.open;
+      plan = { thread, asking: true, untold: false, wrong: "" };
+      const say = (more: object) => { if (plan?.thread === thread) plan = { ...plan, asking: false, ...more }; };
+      try {
+        const { told } = await agents.act("usage") as { told?: boolean };
+        say({ untold: !told });
+      } catch (e) { say({ wrong: e instanceof Error ? e.message : String(e) }); }
+    } catch (e) { plan = null; onerror(e); }
+  }
 
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let menu = $state<"" | "new" | "list" | "more">("");
   let openThought = $state<Record<number, boolean>>({});
+  const thoughtOpen = (id: number) => openThought[id] ?? agents.details;
   let edits = $state(false);
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
@@ -33,8 +61,31 @@
   // Threads that ask while the person looks at another one. Those that this thread started have their own line.
   const others = $derived(agents.calls.filter((x) => x.id !== agents.open && !(t && x.parent === t.id)));
   const call = $derived(agents.calls.find((x) => x.id === agents.open && hidden) ?? others[0]);
+  const detailKeys = /Mac/.test(navigator.platform) ? "⇧⌘O" : "Ctrl+Shift+O";
+  // Each step, with its time. One can look for some of them.
+  let words = $state("");
+  let wrong = $state(false);
+  const sought = $derived(agents.details && (wrong || !!words.trim()));
+  $effect(() => { if (!agents.details) { words = ""; wrong = false; } });
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  let room = $state(0);
+  const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
+  let line = $state(false); // all that waits to be sent shows
+  $effect(() => { void agents.question?.id; untrack(() => { if (agents.question) plan = null; }); }); // what it asks is not covered
+  /** What weft asked of the agent by itself, in words for the person. */
+  function told(e: Entry): string {
+    const says = parts(e.text ?? "")[0];
+    const by = t ? agentName(t.agent) : "the agent";
+    if (e.auto === "repair") return says.replace(/^Repair what failed: (.*)$/s, (_, what) => `weft asked ${by} to repair: ${what}`);
+    return says === "You let it go on." ? "You resumed the goal" : says.replace(/^Not reached yet(.*?)\.?$/s, (_, why) => `Goal not reached yet${why}. ${by} goes on`);
+  }
+  const lasted = (e: Entry) => (e.ended && e.type !== "user" ? e.ended - e.began! : 0);
   // A long thread shows its end. What was before comes as the person scrolls up to it, and goes again when they are back at the end.
-  const all = $derived(rows(agents.entries, agents.busy));
+  const all = $derived.by(() => {
+    if (!agents.details) return rows(agents.entries, agents.busy);
+    const list = agents.entries.filter((e) => e.id === agents.question?.id || (!wrong || wentWrong(e)) && (!words.trim() || has(e, words.trim())));
+    return sought ? list : rows(list, agents.busy, true);
+  });
   let since = $state<number | null>(null); // the first entry that shows, while the person reads further up
   let older = $state(false); // what comes is not new, so it is not read aloud
   const shown = $derived(part(all, since, agents.question?.id));
@@ -74,14 +125,22 @@
   const moves = $derived(["pending", "in_progress"].includes(agents.entries.at(-1)?.tool?.status ?? "") && !agents.entries.at(-1)?.tool?.choices);
   // The agent of a thread can give work to others: each thread leads to the other.
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
+  const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
+  const aside = $derived(low && !!agents.question); // what it asks needs the room
   const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
+  // Offered once there is something to check, until the person has chosen.
+  const offer = $derived.by(() => {
+    if (!checks || checks.set || t?.files.length || agents.busy || !agents.entries.some((e) => e.tool?.kind === "edit" || e.tool?.diffs?.length)) return "";
+    const on = [...new Set(checks.list.filter((c) => c.on).map((c) => c.command))];
+    return on.length > 2 ? `${on.length} checks` : on.join(" and ");
+  });
   const plus = $derived(t?.files.reduce((n, f) => n + f.plus, 0) ?? 0);
   const minus = $derived(t?.files.reduce((n, f) => n + f.minus, 0) ?? 0);
   const src = (p: { data: string; mime: string }) => `data:${p.mime};base64,${p.data}`;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const agentName = (id: string) => agents.list.find((a) => a.id === id)?.name ?? "Removed agent";
-  const waits: Record<Thread["status"], string> = { starting: "Starting", idle: "", working: "Working", asking: "Asks you", signin: "Sign in", broken: "Problem" };
+  const waits: Record<Thread["status"], string> = { starting: "Starting", idle: "", working: "Working", checking: "Checking", asking: "Asks you", signin: "Sign in", broken: "Problem" };
 
   /** A new thread with this agent. */
   export const begin = (agent: string) => fresh(agent);
@@ -128,7 +187,7 @@
 
   async function fresh(agent: string) {
     menu = "";
-    await agents.start(agent).catch(onerror);
+    if (!(t && !agents.entries.length && t.agent === agent && !unsent.has(t.id))) await agents.start(agent).catch(onerror); // an empty one is new already
     focus();
   }
 
@@ -178,7 +237,12 @@
 <svelte:window onpointerdown={away} onkeydown={(e) => e.key === "Escape" && (menu = "")} />
 
 {#snippet entry(e: Entry)}
-        {#if e.type === "user"}
+        {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
+        {#if e.type === "user" && e.auto}
+          {@const more = parts(e.text ?? "")[1]}
+          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>{told(e)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
+            {#if openThought[e.id]}<div class="thinking"><span class="words more">{more}</span></div>{/if}</div>
+        {:else if e.type === "user"}
           <div class="request" class:changing={again?.id === e.id}>
             {#if e.images?.length}<div class="chips" class:many={e.images.length > 1}>{#each e.images as p, i (i)}<img src={src(p)} alt="Went with this message" />{/each}</div>{/if}
             {#if e.about}<div class="chips"><span class="chip" title={e.about.element}><i aria-hidden="true" class="codicon codicon-{e.images?.length ? 'device-camera' : 'browser'}"></i><span>{e.about.page}</span></span>{#if e.about.source}<span class="chip" title={e.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(e.about.source)}</span></span>{/if}</div>{/if}
@@ -200,13 +264,23 @@
           <Says text={e.text ?? ""} {onplan} />
           {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
         {:else if e.type === "thought"}
-          <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
-            {#if openThought[e.id]}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
+          <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>
+            {#if thoughtOpen(e.id)}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
           <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span>{p.text}</li>{/each}</ul>
+        {:else if e.type === "checks"}
+          <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
+        {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
+        {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice) => { act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
+{/snippet}
+
+{#snippet ended(e: Entry)}
+  {@const ms = e.ended! - e.began! - (e.waited ?? 0)}
+  {#if agents.details}<p class="note end">Worked for {took(ms)}{e.waited ? `, waited ${took(e.waited)} for you` : ""}.{#if e.used?.total}{" "}{many(e.used.total)} tokens: {kinds(e.used)}.{/if}</p>
+  {:else if ms >= 10_000}<p class="note end">Worked for {took(ms)}</p>{/if}
 {/snippet}
 
 {#snippet which()}
@@ -215,18 +289,19 @@
     <span>To always start with the same one, choose it in the <button class="link" onclick={onsettings}>agent settings</button>.</span></div>
 {/snippet}
 
-<aside class="agent" aria-label="Agent">
+<aside class="agent" class:low aria-label="Agent" bind:clientHeight={room}>
   {#if !agents.list.length && !agents.threads.length}
     <div class="none">
       <h3>Add your agent</h3>
-      <p>weft works with any agent that speaks the Agent Client Protocol. Choose one from the public list, or give the command of your own. It works right in your project's files.</p>
+      <p>Use the coding agent that you already have. Choose it from the list, or give its command. It works right in your project's files.</p>
       <button class="go" onclick={onsettings}>Add an agent</button>
     </div>
   {:else}
     <div class="top">
       <span class="title" title={t?.title}>{t?.title || "New thread"}</span>
       <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
-      <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-eye"></i></button>
+      <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-target"></i></button>
+      {#if agents.entries.length}<button class="icon" aria-label="Open the thread as Markdown" title="Open the thread as Markdown" aria-pressed={reading} onclick={onread}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
       <button class="icon dotted" aria-label="Threads" title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
@@ -235,19 +310,22 @@
           {#if menu === "new"}
             {#each agents.list as a (a.id)}<button class="item" onclick={() => fresh(a.id)}><span>{a.name}</span>{#if a.id === agents.first}<small>Default</small>{/if}</button>{/each}
           {:else if menu === "list"}
-            {#each agents.threads as x (x.id)}
+            {#each agents.threads.filter((x) => x.title || x.id === agents.open || unsent.has(x.id)) as x (x.id)}
               {#if sure === x.id}
               <!-- svelte-ignore a11y_autofocus -->
               <div class="item sure" role="group" aria-label="Delete this thread?"><span>Delete this thread?{#if x.files.length}<small>{open(x)} {x.files.length === 1 ? "is" : "are"} not reviewed. {x.files.length === 1 ? "It stays as it is." : "They stay as they are."}</small>{/if}</span><button class="choose" onclick={() => remove(x.id)}>Delete</button><button class="choose" autofocus onclick={() => (sure = "")}>Cancel</button></div>
               {:else}
               <div class="item two" class:on={x.id === agents.open}>
-                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || (unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
+                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || (x.goal?.paused ? "Goal paused" : unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
                 <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => (sure = x.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
               </div>
               {/if}
             {:else}<p>No threads in this project yet.</p>{/each}
           {:else}
             {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
+            {#if agents.entries.length}<button class="item" onclick={() => { menu = ""; ondetails(); }}><span>{agents.details ? "Hide the details" : "Show the details"}</span><small>{detailKeys}</small></button>{/if}
+            <button class="item" onclick={() => { menu = ""; usage(); }}><span>Usage</span><small>/usage</small></button>
+            <button class="item" onclick={() => { menu = ""; onschedule(); }}><span>Scheduled tasks</span><small>/schedule</small></button>
             <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
           {/if}
         </div>
@@ -255,12 +333,19 @@
     </div>
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
-    <div class="thread" class:woven={agents.busy} class:waits={!agents.busy && !!t?.files.length} bind:this={scroller} bind:clientHeight={high} onscroll={see} aria-live={older ? "off" : "polite"}>
+    {#if planned}<button class="from" onclick={() => onschedule()}><i aria-hidden="true" class="codicon codicon-calendar"></i><span>Scheduled. {often(planned)}</span></button>{/if}
+    {#if agents.details}
+      <div class="look"><input type="search" aria-label="Find a step" placeholder="Find a step" spellcheck="false" bind:value={words} /><button class="choose" aria-pressed={wrong} onclick={() => (wrong = !wrong)}>Failed</button><button class="icon" aria-label="Hide the details" title="Hide the details" onclick={ondetails}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+    {/if}
+    <div class="body">
+    <div class="thread" style:--high="{high}px" class:woven={agents.busy} class:waits={!agents.busy && !!t?.files.length} bind:this={scroller} bind:clientHeight={high} onscroll={see} aria-live={older ? "off" : "polite"}>
       {#each shown as e (e.id)}
         {#if "fold" in e}
           <div class="fold"><button class="thought" aria-expanded={!!openThought[-e.id]} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !openThought[-e.id]; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{together(e.fold)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[-e.id] ? 'down' : 'right'}"></i></button>
             {#if openThought[-e.id]}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>{/if}</div>
+        {:else if "end" in e}{@render ended(e.end)}
         {:else}{@render entry(e)}{/if}
+      {:else}{#if sought}<p class="note">{wrong && !words.trim() ? "No step failed." : "No step has that in it."}</p>{/if}
       {/each}
       {#if t?.signing}
         <div class="trouble"><strong>Sign in to {agentName(t.agent)}</strong>
@@ -283,35 +368,49 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         {#if !pressed}{@render which()}{/if}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask about it." : pages.length ? "Say what you want changed. To show it, mark an area of a page." : "Say what you want changed or made."}</p>{/if}
+      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and drag over it." : "Say what you want changed or made."}</p>{/if}
     </div>
     <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={agents.open} /></div>
 
+    <div class="dock">
     {#if call}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>
     {:else if !atEnd}<button class="jump" onclick={() => scroller?.scrollTo(0, scroller.scrollHeight)}><i aria-hidden="true" class="codicon codicon-arrow-down"></i><span>Go to the end</span></button>{/if}
     {#each helpers as x (x.id)}
       <div class="helper"><i aria-hidden="true" class="codicon codicon-hubot"></i><button class="pick" title="Open its thread" onclick={() => agents.read(x.id).catch(onerror)}><span>{agentName(x.agent)}: {x.title}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || "Done"}</small></button>
         {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
     {/each}
-    {#each t?.queue ?? [] as q, i (i)}
-      <div class="queued"><i aria-hidden="true" class="codicon codicon-clock"></i><span title={q}>{q}</span>
-        {#if !agents.busy}<button class="icon" aria-label="Send now" title="Send now" onclick={() => act("queue", { at: i, send: true })}><i aria-hidden="true" class="codicon codicon-send"></i></button>{/if}
-        <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
-    {/each}
-    {#if t?.files.length}
+    {#if t || plan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!plan && plan.thread === agents.open} asking={!!plan?.asking} untold={!!plan?.untold} wrong={plan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={() => { plan = null; void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
+    {#if t?.goal && !aside}<GoalStrip goal={t.goal} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
+    {#if offer && !aside}
+      <div class="offer"><span>Run {offer} after each change? {agentName(t!.agent)} then repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Choose checks</button><button title="Not in this project. You find them in the Run view." onclick={() => onchecks(false)}>Don't run checks</button></div></div>
+    {/if}
+    {#if t?.files.length && !aside}
       <div class="edits">
         <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span class="which">{t.files.length === 1 ? short(t.files[0].path) : `${t.files.length} files`}</span><span class="space"></span>{#if plus}<span class="plus">+{plus}</span>{/if}{#if minus}<span class="minus">−{minus}</span>{/if}</button>
         {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</li>{/each}</ul>{/if}
         <div class="tools">
           <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
-          <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} onclick={() => rejectAll().catch(onerror)}>Reject all</button>
-          <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} onclick={() => act("keep", { path: "" })}>Keep all</button>
+          <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} aria-label="Reject all" onclick={() => rejectAll().catch(onerror)}>{low ? "Reject" : "Reject all"}</button>
+          <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} aria-label="Keep all" onclick={() => act("keep", { path: "" })}>{low ? "Keep" : "Keep all"}</button>
         </div>
       </div>
     {/if}
+    {#if t?.queue?.length}
+      {@const n = t.queue.length}
+      <div class="queue" role="group" aria-label={agents.busy ? "Sent next" : "Not sent"}>
+        {#if n > 2 || !agents.busy}<div class="of"><span>{agents.busy ? `${n} messages are sent next` : `Not sent, as the agent stopped${n > 2 ? `: ${n} messages` : ""}`}</span>{#if n > 2}<button class="link" aria-expanded={line} onclick={() => (line = !line)}>{line ? "Hide" : "Show"}</button>{/if}</div>{/if}
+        {#if n <= 2 || line}{#each t.queue as q, i (i)}
+          <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={!agents.busy}></i><span title={q}>{q}</span>
+            {#if !agents.busy}<button class="choose" aria-label="Send now" onclick={() => act("queue", { at: i, send: true })}>Send</button>{/if}
+            <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+        {/each}{/if}
+      </div>
+    {/if}
+    </div>
+    </div>
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {design} {onmark} {onpage} {onclearmark} {onpowers} onnone={none} {onerror}
-      onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
+    <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onclearmark} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
+      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -353,11 +452,14 @@
   .sender i { font-size: 14px; }
   .helper { display: flex; align-items: center; gap: 4px; flex: none; margin: 6px 8px 0; padding: 0 4px 0 10px; background: var(--raised); }
   .helper > i { color: var(--ink-3); }
-  .thread { display: flex; flex: 1; flex-direction: column; gap: 7px; min-height: 0; margin-left: -13px; padding: 6px 16px 12px 44px; overflow: hidden auto; scrollbar-width: none; }
+  .body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  /* The thread always keeps room: what lies below it scrolls if it is too much. */
+  .dock { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: hidden auto; }
+  .thread { display: flex; flex: 1 0 45%; flex-direction: column; gap: 7px; min-height: 0; margin-left: -13px; padding: 6px 16px 12px 44px; overflow: hidden auto; scrollbar-width: none; }
   /* What it did ends in what waits for a review. */
   .thread.waits { padding-bottom: 0; }
   .thread.waits::after { flex: 1 0 12px; width: 2px; margin: -8px 0 0 -18px; background: var(--orchil); content: ""; }
-  .waits ~ .edits { margin-top: 0; }
+  .waits + .bar-of + .dock > :global(:first-child) { margin-top: 0; }
   .bar-of { position: relative; flex: none; height: 0; z-index: 2; }
   .bar-of > :global(*) { position: absolute; right: 0; top: calc(-1 * var(--high)); }
   /* The answer hangs on the agent's own thread. */
@@ -370,6 +472,13 @@
   .thread img { max-width: 100%; max-height: 160px; border-radius: 2px; background: #fff; align-self: flex-start; }
   .request { position: relative; display: flex; flex-direction: column; gap: 7px; margin: 0 -8px 4px -23px; padding: 10px 12px; background: var(--over); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); }
   .request:not(:first-child) { margin-top: 14px; }
+  .look { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 8px 6px 12px; }
+  .look input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  .look .choose[aria-pressed="true"] { background: var(--sel); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .time { display: flex; gap: 10px; margin-bottom: -5px; color: var(--ink-3); font: 11px/16px var(--mono); }
+  .time + :global(.request) { margin-top: 0; }
+  .waited { color: var(--weld); }
+  .end { font-variant-numeric: tabular-nums; }
   .dotted { position: relative; }
   .dot { position: absolute; top: 4px; right: 1px; width: 2px; height: 10px; background: var(--weld); }
   .dot.works { background: var(--orchil); }
@@ -388,8 +497,8 @@
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px; background: var(--well); border-radius: 2px; font: 12px/22px var(--mono); }
   .chip i { font-size: 14px; }
-  .thought { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-3); }
-  .thought i { font-size: 14px; }
+  .thought { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; color: var(--ink-3); text-align: left; white-space: normal; }
+  .thought i { flex: none; font-size: 14px; }
   .thought:hover { color: var(--ink); }
   .fold .thinking { display: flex; flex-direction: column; gap: 6px; }
   .thinking { margin: 6px 0 0; color: var(--ink-3); }
@@ -408,9 +517,23 @@
   .link:hover { text-decoration: underline; }
   .go { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover { background: var(--blue-hover); }
-  .queued { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
+  .queue { display: flex; flex-direction: column; gap: 4px; flex: none; margin: 6px 8px 0; color: var(--ink-3); }
+  .of { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; }
+  .of span { flex: 1; min-width: 0; }
+  .queued .off { visibility: hidden; width: 0; margin-right: -6px; }
+  .queued { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
   .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reached { display: flex; gap: 10px; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .reached > :global(svg) { margin-top: 3.5px; }
+  .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
+  /* In a low window it is one line. */
+  .low .edits { flex-flow: row wrap; align-items: center; padding: 4px 4px 4px 10px; }
+  .low .edits .sum { flex: 1; width: 0; padding-right: 0; }
+  .low .edits .sum strong, .low .edits .tools .space { display: none; }
+  .low .edits .tools { gap: 0; }
+  .low .edits .tools .keep { padding: 0 8px; }
+  .low .edits ul { order: 3; flex: 1 0 100%; max-height: 72px; }
   .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }
   .sum strong { color: var(--ink-hi); font-weight: 600; }
   .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

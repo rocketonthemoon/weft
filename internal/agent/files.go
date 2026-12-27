@@ -334,6 +334,7 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 	if err := m.ready(ctx, id); err != nil {
 		return nil, err
 	}
+	m.stopChecks(id) // what they look at is about to change
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -370,6 +371,11 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 	}
 	m.mu.Lock()
 	t.back = back
+	t.taken()
+	if n := len(t.entries); n > 0 {
+		m.entryChanged(t, t.entries[n-1])
+	}
+	m.headChanged(t)
 	m.mu.Unlock()
 	return left, nil
 }
@@ -388,6 +394,7 @@ func (m *Manager) Unreject(ctx context.Context, id string) error {
 	if err := m.ready(ctx, id); err != nil {
 		return err
 	}
+	m.stopChecks(id) // what they look at is about to change
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -537,6 +544,7 @@ func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string
 	if err := m.ready(ctx, id); err != nil {
 		return nil, err
 	}
+	m.stopChecks(id) // what they look at is about to change
 	m.files.Lock()
 	defer m.files.Unlock()
 	t, now, err := m.atRest(ctx, id)
@@ -588,6 +596,7 @@ func (m *Manager) Undo(ctx context.Context, id string, entry int) (left []string
 				}
 			}
 		}
+		t.taken()
 		m.note(t, "Undid the changes to "+files(len(put))+".")
 	})
 }

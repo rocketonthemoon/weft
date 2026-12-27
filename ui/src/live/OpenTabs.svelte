@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Front = "canvas" | "code" | "changes" | "review" | "settings" | `web ${string}`; // the last with the thread that opened it
+  export type Front = "canvas" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `web ${string}`; // the last with the thread that opened it
 </script>
 
 <script lang="ts">
@@ -14,7 +14,7 @@
   const webOf = (o: Front) => webs.find((x) => `web ${x.id}` === o);
   const how = (t: WebTab) => (t.check ? "asks" : t.taken ? "loose" : t.busy ? "working" : null);
   const web = (o: Front): [string, string, string] => { const t = webOf(o); const name = nameOf(t); return [name, "globe", `Close ${name}`]; };
-  const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review changes", "check", "Close the review"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
+  const about = { changes: ["Changes", "diff", "Close the changes"], review: ["Review changes", "check", "Close the review"], schedules: ["Scheduled tasks", "calendar", "Close the scheduled tasks"], thread: ["Thread", "file-text", "Close the thread's text"], settings: ["Settings", "settings-gear", "Close the settings"] } as Record<Front, [string, string, string]>;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   // Two files of the same name are told apart by their folder.
   const where = (p: string) => (code.tabs.filter((x) => short(x.path) === short(p)).length > 1 ? p.split("/").at(-2) ?? "" : "");

@@ -1,0 +1,125 @@
+<script lang="ts">
+  // What the agents do by themselves at set times, in a tab beside the canvas.
+  import { tick } from "svelte";
+  import type { Agents } from "./agents.svelte.ts";
+  import type { Run, Schedule } from "./agentTypes.ts";
+  import { begun, dateOf, days, moment, often } from "./schedule.ts";
+  import State from "./State.svelte";
+
+  let { agents, list, draft = $bindable(), onthread, onsettings, onerror, onnote }: {
+    agents: Agents; list: Schedule[]; draft: Schedule | null; // what is being written; it stays while another tab is in front
+    onthread: (id: string) => void; onsettings: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void;
+  } = $props();
+
+  let wrong = $state("");
+  let busy = $state(false);
+  let sure = $state(0); // the one whose bin was pressed
+  let past = $state(0); // the one whose runs show
+  let form: HTMLFormElement | undefined = $state();
+  const by = (id: string) => agents.list.find((a) => a.id === id)?.name ?? "Removed agent";
+  const first = (text: string) => text.trim().split("\n")[0];
+
+  async function write(x: Schedule) {
+    wrong = "";
+    draft = $state.snapshot(x) as Schedule;
+    await tick();
+    form?.querySelector("textarea")?.focus();
+  }
+  async function save(e: Event) {
+    e.preventDefault();
+    if (!draft || busy) return;
+    busy = true;
+    wrong = "";
+    try {
+      const { id, text, agent, every, at, day, date } = $state.snapshot(draft) as Schedule;
+      await agents.ask("POST", "/live/schedules", { id, text, agent: agents.list.some((a) => a.id === agent) ? agent : agents.first, every, at, day: Number(day), date });
+      draft = null;
+    } catch (err) { wrong = err instanceof Error ? err.message : String(err); }
+    busy = false;
+  }
+  async function act(x: Schedule, what: "run" | "pause" | "resume" | "delete") {
+    sure = 0;
+    try {
+      const { thread } = await agents.ask<{ thread: string }>("POST", "/live/schedules/do", { id: x.id, do: what });
+      if (what === "delete" && draft?.id === x.id) draft = null;
+      if (thread) onthread(thread);
+      else if (what === "run") onnote("It could not start. Its runs say why.");
+    } catch (e) { onerror(e); }
+  }
+
+  const status = (r: Run) => agents.threads.find((t) => t.id === r.thread)?.status;
+  const how = (r: Run) => ({ starting: "Working", working: "Working", checking: "Working", asking: "Asks you", signin: "Wants you to sign in", broken: "Stopped with a problem", idle: "Done" })[status(r) ?? "idle"];
+  const ran = (r: Run) => (r.skipped ? `Skipped${r.times ? ` ${r.times} ${r.times === 1 ? "time" : "times"}` : ""}: ${r.skipped}` : `${how(r)}${r.late ? ", started late" : ""}`);
+  const sign = (r?: Run) => (!r || r.skipped ? "loose" : ["asking", "signin"].includes(status(r) ?? "") ? "asks" : ["starting", "working", "checking"].includes(status(r) ?? "") ? "working" : status(r) === "broken" ? "failed" : "done");
+</script>
+
+<section aria-label="Scheduled tasks">
+  <div class="page">
+    <div class="head"><h1>Scheduled tasks</h1>{#if agents.list.length && !draft && list.length}<button class="go" onclick={() => write(begun("", agents.first))}>New task</button>{/if}</div>
+    <p>Your agent does these by itself, each time in a new thread, while weft is open with this project. It asks before anything risky. If weft was closed at the time, the task runs once when you are back.</p>
+
+    {#if !agents.list.length}<button class="go" onclick={onsettings}>Add an agent</button>
+    {:else if draft}
+      <form bind:this={form} aria-label={draft.id ? "Change the task" : "New task"} onsubmit={save}>
+        <label class="wide"><span>What should it do?</span><textarea rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
+        <div class="fields">
+          <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option></select></label>
+          {#if draft.every === "week"}<label><span>Day</span><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select></label>{/if}
+          {#if draft.every === "once"}<label><span>Date</span><input type="date" min={dateOf(new Date())} bind:value={draft.date} /></label>{/if}
+          {#if draft.every === "hour"}<label><span>Minutes past</span><select aria-label="Minutes past" value={draft.at.slice(3)} onchange={(e) => (draft!.at = `00:${e.currentTarget.value}`)}>{#each [...new Set([...Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")), draft.at.slice(3)])].sort() as m (m)}<option>{m}</option>{/each}</select></label>
+          {:else}<label><span>Time</span><input type="time" bind:value={draft.at} /></label>{/if}
+          {#if agents.list.length > 1}<label><span>Agent</span><select aria-label="Agent" bind:value={draft.agent}>{#each agents.list as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
+        </div>
+        {#if wrong}<p class="no" role="alert">{wrong}</p>{/if}
+        <div class="acts"><button class="go" disabled={busy || !draft.text.trim()}>{draft.id ? "Save" : "Schedule"}</button><button type="button" class="plain" onclick={() => (draft = null)}>Cancel</button></div>
+      </form>
+    {:else if !list.length}<button class="go" onclick={() => write(begun("", agents.first))}>New task</button>{/if}
+
+    {#each list as x (x.id)}{@const r = x.runs[0]}
+      <article aria-label={first(x.text)} class:off={!x.on}>
+        <div class="line"><State is={sign(r)} /><h2 title={x.text}>{first(x.text)}</h2></div>
+        <p>{often(x)}{agents.list.length > 1 || !agents.list.some((a) => a.id === x.agent) ? `, with ${by(x.agent)}` : ""}. {x.on && x.next ? `Next ${moment(x.next)}.` : x.why ? `Off: ${x.why}` : x.every === "once" && r ? "It is over." : "Paused."}</p>
+        {#if r}<p>Last run {moment(r.due)}: {#if r.thread && status(r)}<button class="link" onclick={() => onthread(r.thread!)}>{ran(r)}</button>{:else}{ran(r)}{/if}{#if x.runs.length > 1}{" "}<button class="link" aria-expanded={past === x.id} onclick={() => (past = past === x.id ? 0 : x.id)}>{past === x.id ? "Hide the runs before" : "Show the runs before"}</button>{/if}</p>{/if}
+        {#if past === x.id}<ul>{#each x.runs.slice(1) as o, i (i)}<li>{moment(o.due)}: {#if o.thread && status(o)}<button class="link" onclick={() => onthread(o.thread!)}>{ran(o)}</button>{:else}{ran(o)}{/if}</li>{/each}</ul>{/if}
+        {#if sure === x.id}
+          <!-- svelte-ignore a11y_autofocus -->
+          <div class="acts" role="group" aria-label="Delete this task?"><span>Delete this task? Its threads stay.</span><button class="plain" onclick={() => act(x, "delete")}>Delete</button><button class="plain" autofocus onclick={() => (sure = 0)}>Cancel</button></div>
+        {:else}
+          <div class="acts"><button class="plain" onclick={() => act(x, "run")}>Run now</button>
+            {#if x.on}<button class="plain" onclick={() => act(x, "pause")}>Pause</button>{:else if x.next || x.every !== "once"}<button class="plain" onclick={() => act(x, "resume")}>Resume</button>{/if}
+            <button class="plain" onclick={() => write(x)}>Edit</button><button class="plain" onclick={() => (sure = x.id)}>Delete</button></div>
+        {/if}
+      </article>
+    {/each}
+  </div>
+</section>
+
+<style>
+  section { position: absolute; inset: 0; overflow: auto; background: var(--bg); }
+  .page { max-width: 760px; padding: 20px 32px 48px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 8px; }
+  h1 { margin: 0; white-space: nowrap; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); }
+  h2 { margin: 0; overflow: hidden; font-size: inherit; font-weight: 600; color: var(--ink-hi); text-overflow: ellipsis; white-space: nowrap; }
+  p { max-width: 70ch; margin: 0; color: var(--ink-3); overflow-wrap: anywhere; }
+  .head + p { margin-bottom: 16px; }
+  form, article { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 14px 16px; background: var(--raised); }
+  form { gap: 12px; }
+  .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .off h2 { color: var(--ink-3); }
+  label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  label span { color: var(--ink-3); }
+  .fields { display: flex; flex-wrap: wrap; gap: 12px; }
+  textarea, input, select { min-height: 28px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; color-scheme: dark; user-select: text; }
+  textarea { padding: 6px 8px; resize: vertical; }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+  .acts span { flex: 1 0 100%; color: var(--ink-hi); }
+  .plain, .go { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
+  .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
+  .go:disabled { opacity: 0.5; cursor: default; }
+  .link { color: var(--ink); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .link:hover { color: var(--ink-hi); }
+  ul { margin: 0; padding: 0; color: var(--ink-3); list-style: none; }
+  li { padding: 2px 0; }
+  .no { color: var(--madder); }
+</style>

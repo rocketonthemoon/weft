@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { orBack } from "./icons.ts";
   import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
   import AgentSettings from "./AgentSettings.svelte";
@@ -23,6 +24,8 @@
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
     ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", names.web, "globe"],
     ["files", names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
+  let parted: HTMLElement | undefined = $state(); // in a narrow window its parts are in a row, which scrolls
+  $effect(() => { void at; tick().then(() => parted?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" })); });
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
 
   // Finding one
@@ -133,7 +136,7 @@
     <div class="file" {@attach code}></div>
   {:else}
     <div class="two">
-      <nav aria-label="Parts of the settings">
+      <nav aria-label="Parts of the settings" bind:this={parted}>
         {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i>{name}{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{/if}</button>{/each}
       </nav>
       <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>

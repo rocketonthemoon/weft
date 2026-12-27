@@ -41,6 +41,10 @@
   import Images from "./Images.svelte";
   import RunView from "./RunView.svelte";
   import SettingsTab, { type Part } from "./SettingsTab.svelte";
+  import Schedules from "./Schedules.svelte";
+  import { begun as newSchedule, moment } from "./schedule.ts";
+  import type { Schedule } from "./agentTypes.ts";
+  import ThreadText from "./ThreadText.svelte";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
   import { twoKeys } from "./shortcuts.ts";
@@ -67,6 +71,7 @@
   let projects = $state<core.Project[]>([]);
   let project = $state.raw<core.Project | null>(null);
   let plan = $state.raw<core.Process[]>([]);
+  let checks = $state.raw<core.Checks | null>(null);
   let approved = $state(false);
   let processes = $state.raw<core.Running[]>([]);
   let hintHeight = $state(0);
@@ -109,7 +114,7 @@
     },
     async picture(name) {
       // The canvas moves for a picture, so it waits until the person's hands are off it.
-      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || marking || altHeld || comments.placing || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
+      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || altHeld || comments.placing || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
@@ -198,7 +203,7 @@
   });
   /** The page that an agent works on is in front, unless the person is busy with something else. */
   function turnTo(a: model.Artboard) {
-    const busy = Date.now() - touched < 3000 || writes() || panning || marking || choosing || moving || taking || comments.placing || !!comments.fresh || (side === "design" && !!design.id);
+    const busy = Date.now() - touched < 3000 || writes() || panning || choosing || moving || taking || comments.placing || !!comments.fresh || (side === "design" && !!design.id);
     if (active !== a.id && !busy) show(a);
   }
   const shine = new Shine({
@@ -252,6 +257,28 @@
   // So are the review of what an agent changed, and the changes that git sees.
   let reviewing = $state(false);
   let reviewTab = $state(false);
+  // And the thread as Markdown.
+  let reading = $state(false);
+  let readingTab = $state(false);
+  // And what agents do at set times.
+  let schedules = $state.raw<Schedule[]>([]);
+  let scheduling = $state(false);
+  let scheduleTab = $state(false);
+  let scheduleDraft = $state<Schedule | null>(null);
+  function openSchedules(text = "") {
+    if (text) scheduleDraft = newSchedule(text, agents.agent?.id ?? agents.first);
+    bring("schedules");
+  }
+  /** One that was due while weft was closed runs now. The person hears of that, as they did not expect it any more. */
+  function tellLate(now: Schedule[]) {
+    for (const x of now) {
+      const [r, was] = [x.runs[0], schedules.find((y) => y.id === x.id)];
+      if (!r?.late || !r.thread || !was || was.runs[0]?.due === r.due && was.runs[0].thread) continue;
+      const what = x.text.trim().split("\n")[0];
+      say(`“${what}” was due ${moment(r.due)}, when weft was not open with this project. It runs now.`, false, [{ name: "Open its thread", go: () => showThread(r.thread!) }]);
+      tell("A scheduled task runs now", `${what} was due ${moment(r.due)}`, r.thread);
+    }
+  }
   let draft = $state<Request>({ text: "", images: [], about: null, files: [] });
   // Each thread has its own. "" is for a thread that is still to come.
   const blank = (): Request => ({ text: "", images: [], about: null, files: [] });
@@ -281,7 +308,6 @@
   /** Says something. What only confirms goes by itself; the rest waits for the person. */
   const say = (text: string, brief = false, acts?: Bar["acts"]) => { if (brief) { toast = { text }; if (told) notice = ""; told = null; } else { notice = text; told = acts ? { text, acts: acts.map((a) => ({ ...a, go: () => { notice = ""; told = null; return a.go(); } })) } : null; } };
   let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
-  let marking = $state(false); // the next drag marks an area
   let altHeld = $state(false);
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
 
@@ -382,14 +408,6 @@
     agentPanel?.focus();
   }
   const askOfPart = () => askOfDesign(`In ${partOf()}: `).catch(fail);
-  /** Shows the agent something: what is chosen in the design, or an area of a page. */
-  function point() {
-    openSide("agent");
-    toCanvas();
-    if (!draw.path) setWay("area");
-    else if (draw.chosen.length) askOfPart();
-    else say("Choose something in the design first. Then it goes into your message, with a picture.", true);
-  }
   /** A picture of a part of the design, as it is on the canvas. */
   async function designPicture(list: HTMLElement[]) {
     const cam = draw.cam;
@@ -452,18 +470,22 @@
   const webTab = $derived(webs.of(webShown));
   const inWeb = $derived(!!webTab && !settings); // the page lies over a toast, so its bottom line says it
   $effect(() => { if (inWeb && toast.text) { const t = setTimeout(() => (toast = { text: "" }), 6000); return () => clearTimeout(t); } });
-  $effect(() => { if (shownDiff || reviewing || code.shown) webShown = ""; });
-  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : shownDiff ? "changes" : code.shown && code.tabs.length ? "code" : "canvas");
+  $effect(() => { if (shownDiff || reviewing || reading || scheduling || code.shown) webShown = ""; });
+  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : code.shown && code.tabs.length ? "code" : "canvas");
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
-  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
+  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
   function bring(to: Front) {
     if (to === "settings") return openSettings();
     settings = false;
     webShown = to.startsWith("web ") ? to.slice(4) : "";
     reviewing = to === "review";
-    if (reviewing) return void (reviewTab = true);
+    if (reviewing) return void (reviewTab = true, reading = scheduling = false);
+    reading = to === "thread";
+    if (reading) return void (readingTab = true, scheduling = false);
+    scheduling = to === "schedules";
+    if (scheduling) return void (scheduleTab = true);
     shownDiff = to === "changes" ? diffTab : null;
     if (to !== "changes") code.shown = to === "code";
   }
@@ -471,6 +493,8 @@
   function shut(what: Front) {
     if (what === "settings") shutSettings();
     else if (what === "review") reviewing = reviewTab = false;
+    else if (what === "thread") reading = readingTab = false;
+    else if (what === "schedules") scheduling = scheduleTab = false;
     else if (what === "changes") shownDiff = diffTab = null;
     else if (what.startsWith("web ")) webs.close(what.slice(4));
   }
@@ -582,6 +606,10 @@
     git: "Open a project folder to see its branch and what changed.",
   };
   /** Like in other editors: the view that is open already shuts. */
+  const writing = $derived(!!draft.text.trim());
+  $effect(() => { if (writing && checks?.set && project?.id) core.readyChecks(project.id).catch(() => {}); });
+  // The project's scripts can be others since it was opened.
+  $effect(() => { if (leftShown && left === "run" && project?.id) { const id = project.id; core.findChecks(id).then((c) => { if (project?.id === id) checks = c; }, () => {}); } });
   const rail = (what: Left) => (leftShown && left === what ? showPane("left", false) : openLeft(what));
 
   /** Asks every page on the canvas the same thing. */
@@ -744,11 +772,15 @@
   // While weft is not in front, the person hears when something needs them.
   let before: Record<string, string> = {};
   let turns: Record<string, number> = {};
+  const heard: Record<string, number> = {}; // of each thread, the turns that the person knows are done
   $effect(() => {
     const ended = agents.threads.filter((t) => t.turns > (turns[t.id] ?? Infinity));
+    // It is done once weft has looked at it too, and the agent has repaired what it could.
+    const done = agents.threads.filter((t) => t.status === "idle" && t.turns > (heard[t.id] ?? Infinity));
+    for (const t of agents.threads) if (t.status === "idle" || !(t.id in heard)) heard[t.id] = t.turns;
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
     if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
-    for (const t of ended) if (t.status === "idle") tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} is done`, t.title || "New thread", t.id);
+    for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
       const uses = `uses ${t.id}`;
@@ -809,12 +841,12 @@
     });
     core.shell?.onSearch(openSearch);
     core.shell?.onExport(() => { openExport().catch(fail); });
-    core.shell?.onMark(point);
     core.shell?.onMenu((what) => {
       if (what === "commands") calling = !calling;
       else if (what === "part-next" || what === "part-before") toPart(what === "part-next" ? 1 : -1);
       else if (what === "larger" || what === "smaller" || what === "usual") textSize({ larger: 1, smaller: -1, usual: 0 }[what]);
       else if (what === "write") writeToAgent();
+      else if (what === "details") details();
       else if (what === "open") chooseFolder().catch(fail);
       else if (what === "goto") goTo();
       else if (what === "settings") settingsByKeys();
@@ -996,6 +1028,9 @@
     }
     if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;
+    checks = s.checks;
+    if (s.project?.id === project?.id) tellLate(s.schedules ?? []);
+    schedules = s.schedules ?? [];
     approved = s.approved;
     sources = s.sources ?? {};
     // The terminal in front was closed: the one next to it comes, and not the first of the list.
@@ -1042,7 +1077,7 @@
   });
 
   // Who aims at a place needs a canvas that holds still, also when a page arrives late.
-  $effect(() => { if (marking || comments.placing || choosing || altHeld) byHand = true; });
+  $effect(() => { if (comments.placing || choosing || altHeld) byHand = true; });
 
   async function overview() {
     await tick();
@@ -1488,8 +1523,7 @@
     }, () => {
       altHeld = false;
       if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) {
-        marking = false; // a click marks nothing, so the next drag still can
-        comments.placing = false;
+        comments.placing = false; // a click marks nothing, so the next drag still can
         describe(mark, a).catch(fail);
       } else {
         mark = null;
@@ -1499,13 +1533,12 @@
   }
 
   const comments = new Comments(() => project?.id ?? 0);
-  const way = $derived<Way>(marking ? "area" : comments.placing ? "comment" : choosing ? "choose" : moving ? "move" : "use");
+  const way = $derived<Way>(comments.placing ? "comment" : choosing ? "choose" : moving ? "move" : "use");
   function setWay(to: Way) {
     if (home || !canvas.artboards.length || !project && to !== "use" && to !== "move") return;
     if (to === way) to = "use";
     draw.close();
     if (to === "comment") return startComment();
-    marking = to === "area";
     choosing = to === "choose";
     moving = to === "move";
     comments.placing = false;
@@ -1513,7 +1546,7 @@
   }
   const hint = $derived({
     use: "", move: "Drag to move the canvas. Esc to stop.", choose: "Click what you want to change. Esc to stop.",
-    comment: "Click or press Enter to leave a comment, or drag over an area to ask your agent about it. Esc to stop.", area: "Drag over what you want to ask about. Esc to stop.",
+    comment: "Click or press Enter to leave a comment, or drag over an area to ask your agent about it. Esc to stop.",
   }[way]);
   const opened = $derived(project?.id); // each news of the core brings a new object for the same project
   $effect(() => { void opened; untrack(() => comments.read().catch(fail)); });
@@ -1535,7 +1568,6 @@
   });
   function startComment() {
     draw.close();
-    marking = false;
     choosing = false;
     moving = false;
     comments.open = 0;
@@ -1799,6 +1831,13 @@
     }
   }
   const goTo = () => { if (project && !home) { picking = calling = false; going = true; } };
+  /** Each step of the agent, or the short way again. */
+  function details() {
+    if (!project || home) return;
+    const shown = agentShown && side === "agent" && !settings;
+    if (!shown) openSide("agent");
+    agents.details = !shown || !agents.details;
+  }
   let calling = $state(false); // the list of all commands
   /** What can be done now. The names are those of the list of keys, so each shows its keys. */
   function commands(): Command[] {
@@ -1814,10 +1853,10 @@
     can(inFiles && agents.list.length, "New thread", "sparkle", () => { openSide("agent"); if (agents.agent) tick().then(() => agentPanel?.begin(agents.agent!.id)); });
     can(true, "Add an agent", "hubot", () => openSettings("agents"), agents.list.length > 0);
     can(inFiles, "Write to the agent", "comment", writeToAgent);
+    can(inFiles && agents.entries.length, "Details of the agent's work", "list-tree", details);
     can(covered && !home, "Back to the canvas", "browser", toCanvas);
     can(pages, "Choose an element", "inspect", () => { toCanvas(); if (!choosing) setWay("choose"); });
     can(pages && project, "Add a comment", "comment-discussion", () => { toCanvas(); if (!comments.placing) setWay("comment"); });
-    can(pages && project, "Ask about an area", "screen-cut", () => { toCanvas(); if (!marking) setWay("area"); });
     can(pages, "Show this page", "screen-normal", () => { toCanvas(); zooms[1][2](); });
     can(pages, "Show all pages", "screen-full", () => { toCanvas(); zooms[2][2](); });
     can(draw.path, "Show all artboards", "screen-full", () => { toCanvas(); zooms[2][2](); });
@@ -1827,6 +1866,8 @@
     can(pages || draw.path && draw.boards.length, "Export", "export", () => { toCanvas(); openExport().catch(fail); });
     can(project, "New terminal", "terminal", () => { newTerminal().catch(fail); });
     can(agents.thread?.files.length, "Review what the agent changed", "check", openReview);
+    can(project, "Scheduled tasks", "calendar", () => openSchedules());
+    can(agents.entries.length, "Open the thread as Markdown", "file-text", () => bring("thread"));
     can(git.now?.has === "yes", "Change the branch", "git-branch", () => (picking = true));
     can(git.now?.canAsk && git.now.upstream, "Create a pull request", "git-pull-request-create", () => (asking = true));
     can(true, "Left pane", "layout-sidebar-left", () => showPane("left", !leftShown));
@@ -1887,8 +1928,7 @@
     if (draw.path) return drawKey(e);
     if (e.key === "Enter" && comments.placing) { e.preventDefault(); return commentHere(); }
     if (e.key === "Escape") {
-      if (marking) marking = false;
-      else if (comments.placing) comments.placing = false;
+      if (comments.placing) comments.placing = false;
       else if (choosing || moving) setWay("use");
       else if (comments.open || comments.fresh) { comments.open = 0; comments.leave(); }
       else design.none();
@@ -1905,7 +1945,7 @@
       return;
     }
     // What the person types into a page is never a tool. weft can see such keys when it hands them on.
-    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment", a: "area" } as Record<string, Way>)[e.key];
+    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment" } as Record<string, Way>)[e.key];
     if (letter) {
       if (letter !== way) setWay(letter);
       return;
@@ -1990,7 +2030,7 @@
   const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path) || (doing && sources[place(f.name)?.path ?? ""] === doing)).map((f) => f.artboard));
   // With many pages, the small ones rest: a picture is in their place.
   let pointed = $state(""); // the page that the pointer went to
-  const everyone = $derived(taking || closeUp || marking || choosing || altHeld || comments.placing || !!comments.fresh); // any page may be needed
+  const everyone = $derived(taking || closeUp || choosing || altHeld || comments.placing || !!comments.fresh); // any page may be needed
   const seen = () => {
     const v = view?.getBoundingClientRect();
     return { view: v, calm: !!v && !gliding && !panning && !home && Date.now() - touched > 700, pages: canvas.frames.flatMap((f) => {
@@ -2089,7 +2129,8 @@
     {:else if left === "comments" && project}
       <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "run" && project}
-      <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)} />
+      <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)}
+        {checks} onchecks={(list, repair) => core.setChecks(project!.id, { list, repair })} oncheck={(on) => core.runChecks(project!.id, on).catch(fail)} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { diffTab = d; bring("changes"); }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => openSettings("agents")} onerror={fail} onnote={say} />{/key}
@@ -2219,7 +2260,7 @@
             {/if}
           {/if}
         {/each}
-        {#if design.id && design.boxes.length && !marking && !altHeld && !taking}
+        {#if design.id && design.boxes.length && !altHeld && !taking}
           {@const a = place(design.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
@@ -2229,7 +2270,7 @@
             {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !marking && !altHeld && !taking}
+        {#if design.over && design.over.id !== design.id && !altHeld && !taking}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
@@ -2262,13 +2303,15 @@
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
       </div>
-      {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
+      {#if altHeld && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
       {#if cardAt && !taking && !gliding}<div class="with" inert={covered}><CommentCard {comments} x={cardAt.x} y={cardAt.y} onsolved={() => say("Resolved. You can open it again in Comments.", true)} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} /></div>{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
-      {#if facing === "code" || facing === "changes" || facing === "review"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+      {#if facing === "code" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review."); focusFront(); }} />
+        {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
+        {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
       {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
@@ -2294,8 +2337,9 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onerror={fail} onnote={say} />
+          <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} design={!!draw.path} onpage={pageToo} onclearmark={() => (mark = null)}
+            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>

@@ -1,0 +1,128 @@
+// The project's own checks run after an agent changed something, and the agent repairs what it broke.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright-core";
+import { ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+
+const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-checks-"));
+const project = path.join(tmp, "ferry");
+const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
+const repairs = path.join(tmp, "repairs");
+const scripts = (lint) => writeFileSync(path.join(project, "tools", "package.json"), JSON.stringify({ scripts: { lint, test: "node slow.cjs" } }));
+let weft, win;
+
+const say = async (text) => {
+  await win.getByRole("combobox", { name: /^Message/ }).fill(text);
+  await win.keyboard.press("Enter");
+};
+const line = (text) => win.locator(".thread .checks").filter({ hasText: text }).last();
+const run = () => win.getByRole("region", { name: "Checks" });
+const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
+
+before(async () => {
+  execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
+  mkdirSync(path.join(project, "tools"), { recursive: true });
+  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><script src=trips.js></script>");
+  writeFileSync(path.join(project, "trips.js"), "const trips = 3;\n");
+  writeFileSync(path.join(project, "tools", "check.cjs"), `const text = require("fs").readFileSync("../trips.js", "utf8"); if (/var /.test(text)) { console.log("trips.js:1  Unexpected var, use let or const instead"); process.exit(1); }`);
+  scripts("node check.cjs");
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state"), FAKE_REPAIR: repairs } });
+  win = await windowOf(weft);
+  win.setDefaultTimeout(15000);
+  await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
+  await win.getByRole("button", { name: "Open a folder" }).first().click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator("iframe").first().waitFor();
+  await withRightPane(win);
+  await win.getByRole("button", { name: "Add an agent" }).click();
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Skipper");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByRole("button", { name: "Save" }).click();
+  await win.getByRole("button", { name: "Close the settings" }).click();
+});
+after(async () => {
+  await shut(weft, path.join(tmp, "state"));
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("weft offers the project's checks, and runs none before the person chose", async () => {
+  await say("write trips.js const trips = 4;");
+  await win.getByRole("button", { name: "Keep all" }).click(); // one decision at a time
+  await win.getByText(/Run npm run lint after each change/).waitFor();
+  assert.equal(await win.locator(".thread .checks").count(), 0);
+  await shoot("checks-offer");
+  await win.getByRole("button", { name: "Choose checks" }).click();
+  assert.equal(await run().getByLabel("Lint").isChecked(), true);
+  assert.equal(await run().getByLabel("Tests").isChecked(), false, "what can take long is only proposed");
+  await run().getByText("node check.cjs").waitFor();
+  await shoot("checks-choose");
+  await run().getByRole("button", { name: "Use these checks" }).click();
+  await run().getByText("Passed").waitFor();
+  assert.equal(await win.getByText(/after each change/).count(), 0);
+  await shoot("checks-passed");
+});
+
+test("the agent repairs what it broke", async () => {
+  writeFileSync(repairs, "write trips.js const trips = 5;");
+  await say("write trips.js var trips = 5;");
+  await line("Checks passed").waitFor();
+  await line("Lint failed").getByRole("button", { name: /Lint failed/ }).click();
+  await line("Lint failed").getByText("Unexpected var, use let or const instead").waitFor();
+  await win.getByRole("button", { name: "weft asked Skipper to repair: Lint" }).first().waitFor();
+  assert.equal(readFileSync(path.join(project, "trips.js"), "utf8"), "const trips = 5;");
+  await shoot("checks-repaired");
+});
+
+test("an error that only the page shows is found too", async () => {
+  writeFileSync(repairs, "write trips.js const trips = 6;");
+  await say('write trips.js const trips = 6; throw new Error("no ferry today");');
+  await line("Pages failed").waitFor();
+  await line("Checks passed").waitFor();
+  await win.waitForFunction(() => /Checks passed/.test([...document.querySelectorAll(".thread .checks")].at(-1).textContent));
+  await line("Pages failed").getByRole("button", { name: /Pages failed/ }).click();
+  await line("Pages failed").getByText(/no ferry today/).waitFor();
+  await shoot("checks-page");
+});
+
+test("after it could not repair it, it is the person's turn", async () => {
+  writeFileSync(repairs, "say I can't");
+  await say("write trips.js var trips = 7;");
+  await win.getByText("I can't").waitFor();
+  await line("Lint failed").waitFor();
+  writeFileSync(repairs, "write trips.js var trips = 7; // tried");
+  await say("write trips.js var trips = 8;");
+  const now = win.locator(".thread .checks").last();
+  await now.getByText(/since an earlier change in this thread/).waitFor();
+  await shoot("checks-yours");
+});
+
+test("a script that changed is shown before it runs", async () => {
+  scripts("node check.cjs --other");
+  await say("write trips.js const trips = 9;");
+  await line("Not checked").getByText(/another one now/).waitFor();
+  await line("Not checked").getByRole("button", { name: "Open the Run view" }).click();
+  await run().getByText("node check.cjs --other").waitFor();
+  await run().getByText(/Read them again/).waitFor();
+  await shoot("checks-changed");
+  await run().getByRole("button", { name: "Use these checks" }).click();
+  await run().getByText("Passed").waitFor();
+});
+
+test("Stop ends a check, and a switch works at once", async () => {
+  writeFileSync(path.join(project, "tools", "slow.cjs"), "setTimeout(() => {}, 60000)");
+  await run().getByLabel("Tests").check();
+  await run().getByRole("button", { name: "Stop the checks" }).click();
+  await run().getByText("Stopped").first().waitFor();
+  await say("write trips.js const trips = 10;");
+  await line(/Checking/).waitFor();
+  await shoot("checks-running");
+  await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click();
+  await line("The checks were stopped").waitFor();
+});

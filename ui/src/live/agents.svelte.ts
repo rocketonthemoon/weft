@@ -21,6 +21,8 @@ export class Agents {
   /** What the agent just did in the open thread. Entries that are only read again are not news. */
   news = $state.raw<{ thread: string; entry: Entry } | null>(null);
   #project = 0;
+  /** Every step of the thread shows, with its time. */
+  details = $state(false);
   #coming = $state(""); // the agent of a thread that is being made
   #started: Promise<Thread> | null = null;
 
@@ -32,6 +34,8 @@ export class Agents {
   readonly question = $derived(this.entries.find((e) => e.tool?.choices?.length));
   /** The threads that stand still until the person answers. */
   readonly calls = $derived(this.threads.filter((t) => t.status === "asking" || (t.status === "signin" && !t.signing)));
+  /** weft looks at what the agent did. A message does not have to wait for that. */
+  readonly checking = $derived(this.thread?.status === "checking");
   readonly busy = $derived(this.thread ? ["working", "asking"].includes(this.thread.status) : false);
 
   #take = (l: AgentList) => {
@@ -112,7 +116,7 @@ export class Agents {
       if (e.more !== undefined) {
         const text = had?.text ?? "";
         if (!had || text.length < e.at!) return void this.read(this.open).catch(() => {}); // a piece is missing
-        all[i - 1] = { ...had, v: e.v, text: text.slice(0, e.at) + e.more };
+        all[i - 1] = { ...had, v: e.v, ended: e.ended, text: text.slice(0, e.at) + e.more };
       } else if (had) all[i - 1] = e;
       else all.splice(i, 0, e);
     }

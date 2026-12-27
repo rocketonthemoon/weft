@@ -20,11 +20,13 @@ var version = "dev"
 
 // process is a running agent with the connection to it.
 type process struct {
+	rev   int // of the settings that it was started with
 	conn  *acp.ClientSideConnection
 	init  acp.InitializeResponse
 	group *term.Group
 	gone  chan struct{}
 	stdin *lane
+	aside *aside
 
 	mu   sync.Mutex
 	said []byte // the end of what it wrote to its error output
@@ -99,7 +101,12 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 	if p.group, err = term.StartGroup(cmd); err != nil {
 		return nil, err
 	}
-	paced := newPace(client, out)
+	told := func(Quota) {}
+	if q, ok := client.(interface{ quotaTold(Quota) }); ok {
+		told = q.quotaTold
+	}
+	p.aside = newAside(out, told)
+	paced := newPace(client, p.aside)
 	p.conn = acp.NewClientSideConnection(paced, p.stdin, paced)
 	go func() {
 		<-p.conn.Done() // it closed its output: read everything before Wait closes the pipe

@@ -98,6 +98,9 @@ func (h *Hand) Thread() (id, name string) {
 	return h.t.head.ID, name
 }
 
+// Agent is the id of the agent.
+func (h *Hand) Agent() string { return h.t.head.Agent }
+
 // Access says how much the thread may do.
 func (h *Hand) Access() string {
 	h.m.mu.Lock()
@@ -135,6 +138,7 @@ type Wish struct {
 	Words  string // exactly what will happen
 	Looks  bool   // it changes nothing
 	Risky  bool
+	Each   bool   // the person is asked each time, with full access too
 	Rule   string // what "always" would remember; "" if it is asked each time
 	Always string // the same in words
 	Diffs  []Diff // what a file would be like
@@ -144,7 +148,7 @@ type Wish struct {
 func (h *Hand) May(ctx context.Context, w Wish) error {
 	m, t := h.m, h.t
 	m.mu.Lock()
-	ask := !w.Looks && (t.head.Access == AskAlways || w.Risky && t.head.Access != Full)
+	ask := !w.Looks && (w.Each || t.head.Access == AskAlways || w.Risky && t.head.Access != Full)
 	if ask && w.Rule != "" && m.allowed(w.Rule) {
 		ask = false
 	}

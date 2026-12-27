@@ -8,9 +8,13 @@
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { tool, by, may, note, onanswer }: { tool: Tool; by: string; may?: string; note?: Snippet; onanswer: (choice: string) => void } = $props();
+  let { tool, by, may, note, full = false, onanswer }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
+
+  // Open is what the person opened, or everything while they look at each step.
+  const isOpen = (k: string) => open[k] ?? full;
+  const turn = (k: string) => (open[k] = !isOpen(k));
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
@@ -28,7 +32,7 @@
   let name: HTMLElement | undefined = $state();
   let wide = $state(0);
   const cut = $derived(!!name && wide > 0 && (title.includes("\n") || name.scrollWidth > wide + 1));
-  const opens = $derived(!tool.choices && (!!tool.output || cut || open.out));
+  const opens = $derived(!tool.choices && (!!tool.output || cut || isOpen("out")));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
 </script>
@@ -39,12 +43,13 @@
     {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
     {:else}<span class="file" title={title}>{title}</span>{/if}
     {#if status === "failed"}<span class="verb">did not work</span>{:else if status === "stopped"}<span class="verb">stopped</span>{/if}
+    {#if full && tool.output}<pre class="more">{tool.output}</pre>{/if}
   </div>
 {:else if tool.choices?.length}
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
-    <span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>
+    {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono">{short(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
@@ -52,6 +57,7 @@
     {:else}
       <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute"}>{title}</span></div></div>
     {/each}
+    {#if tool.outside || tool.why}<p class="why">{#if tool.outside}<strong>This leaves the agent's own sandbox.</strong>{" "}{/if}{#if tool.why}It says: “{tool.why}”{/if}</p>{/if}
     <div class="ask" role="group" aria-label="The agent asks">
       {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
         <button title={c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
@@ -64,23 +70,23 @@
   <div class="cards">
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card plain">
-        <button class="head" aria-expanded={!!open[`d${i}`]} title={d.path} onclick={() => (open[`d${i}`] = !open[`d${i}`])}>
+        <button class="head" aria-expanded={isOpen(`d${i}`)} title={d.path} onclick={() => turn(`d${i}`)}>
           <span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{short(d.path)}</span>
           {#if says && tool.status !== "completed" && !busy}<span class="says bad">{says}</span>{/if}
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}{#if busy}<State is="working" />{/if}
-          <i aria-hidden="true" class="codicon codicon-chevron-{open[`d${i}`] ? 'down' : 'right'} twist"></i>
+          <i aria-hidden="true" class="codicon codicon-chevron-{isOpen(`d${i}`) ? 'down' : 'right'} twist"></i>
         </button>
-        {#if open[`d${i}`]}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div>{/if}
+        {#if isOpen(`d${i}`)}<div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div>{/if}
       </div>
     {:else}
       <div class="card plain">
-        <button class="head" aria-expanded={!!open.out} disabled={!opens} title={title} onclick={() => (open.out = !open.out)}>
+        <button class="head" aria-expanded={isOpen("out")} disabled={!opens} title={title} onclick={() => turn("out")}>
           {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
-          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={open.out} bind:this={name} bind:clientWidth={wide}>{title}</span>{/if}
+          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={isOpen("out")} bind:this={name} bind:clientWidth={wide}>{title}</span>{/if}
           {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(status)}>{says}</span>{/if}
-          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open.out ? 'down' : 'right'} twist"></i>{/if}
+          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i>{/if}
         </button>
-        {#if open.out && tool.output}<pre class="more">{tool.output}</pre>{/if}
+        {#if isOpen("out") && tool.output}<pre class="more">{tool.output}</pre>{/if}
       </div>
     {/each}
   </div>
@@ -115,11 +121,24 @@
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
   .more { margin: 0; max-height: 280px; overflow: auto; background: var(--well); }
+  .line .more { flex: 0 0 100%; }
   pre.more { padding: 6px 8px; font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .may { margin: 9px 0; }
+  /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
+  .asks { max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
+  :global(.low) .asks .may { margin: 0 0 6px; }
+  :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(10px); }
+  :global(.low) .asks .may:not(:empty) { margin-left: 35px; }
+  .why { margin: 0 0 8px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .why strong { color: var(--ink-hi); font-weight: 600; }
+  :global(.low) .asks > .card { min-height: 40px; margin-bottom: 4px; }
+  .asks > * { flex: none; }
+  .asks > .card { flex: 0 1 auto; min-height: 46px; overflow: auto; }
   .who { display: flex; align-items: center; gap: 10px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
-  .may { margin: 9px 0; }
   .asks .card { margin-bottom: 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); }
   .asks .head { padding: 4px 12px; gap: 10px; }
   .asks .head.big { min-height: 38px; padding: 9px 12px; }
@@ -132,6 +151,9 @@
   .ask button:hover { background: var(--blue); color: var(--on); }
   kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: var(--ink-2); pointer-events: none; }
   .ask:not(:has(kbd)) { margin-bottom: 6px; }
+  :global(.low) .ask { margin-block: 4px 0; }
+  :global(.low) .ask kbd { display: none; }
+  :global(.low) .ask + p { margin-top: 5px; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }

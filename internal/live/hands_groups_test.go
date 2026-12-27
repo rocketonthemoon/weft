@@ -39,6 +39,8 @@ func TestEveryToolAsks(t *testing.T) {
 	all := []row{
 		{"answer_wait", `{"id":"x"}`, looks},
 		{"weft_state", `{}`, looks},
+		{"goal", `{"is":"blocked","why":"x"}`, looks},
+		{"schedule", `{"text":"tell","every":"day","at":"09:00"}`, danger},
 		{"page_read", `{}`, looks},
 		{"page_picture", `{}`, looks},
 		{"design_picture", `{"file":"design.weft"}`, looks},
@@ -74,7 +76,7 @@ func TestEveryToolAsks(t *testing.T) {
 		d.access(mode)
 		for _, x := range all {
 			d.send("tool " + x.tool + " " + x.input)
-			asked := x.risk == danger && mode != agent.Full || x.risk == usual && mode == agent.AskAlways
+			asked := x.tool == "schedule" || x.risk == danger && mode != agent.Full || x.risk == usual && mode == agent.AskAlways
 			if asked {
 				d.answer("no")
 			}

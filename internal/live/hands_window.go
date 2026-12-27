@@ -29,6 +29,11 @@ const (
 // inWindow lets the window do something and reads its answer into into, which may be nil.
 func (s *Server) inWindow(ctx context.Context, u use, what string, in, into any) error {
 	thread, by := u.Thread()
+	return s.askWindow(ctx, u.ss, thread, by, what, in, into)
+}
+
+// askWindow does the same when it is weft that wants something, and not an agent.
+func (s *Server) askWindow(ctx context.Context, ss *session, thread, by, what string, in, into any) error {
 	value, err := json.Marshal(map[string]any{"what": what, "thread": thread, "by": by, "in": in})
 	if err != nil {
 		return err
@@ -40,7 +45,7 @@ func (s *Server) inWindow(ctx context.Context, u use, what string, in, into any)
 		return err
 	}
 	s.mu.Lock()
-	if s.session != u.ss {
+	if s.session != ss {
 		s.mu.Unlock()
 		return agent.Refused("Another project is open now.")
 	}

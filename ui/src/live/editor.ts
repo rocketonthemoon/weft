@@ -170,3 +170,22 @@ export function splice(m: Model, at: number, was: string, now: string, more = fa
   m.pushEditOperations([], [{ range: monaco.Range.fromPositions(m.getPositionAt(at + from), m.getPositionAt(at + was.length - end)), text: now.slice(from, now.length - end) }], () => null);
   if (!more) m.pushStackElement();
 }
+
+/** Shows a text that nobody can change here. */
+export function reader(el: HTMLElement, text: string, v: Values, name: string) {
+  const m = monaco.editor.createModel(text, "markdown");
+  const e = makeEditor(el, v);
+  e.updateOptions({ readOnly: true, readOnlyMessage: { value: "This is only for reading" }, ariaLabel: name, wordWrap: "on" });
+  e.setModel(m);
+  return {
+    /** Who reads the end sees what comes. */
+    text(now: string) {
+      if (now === m.getValue()) return;
+      const atEnd = e.getScrollTop() > 0 && e.getScrollTop() + e.getLayoutInfo().height >= e.getScrollHeight() - 20;
+      replace(m, now);
+      if (atEnd) e.setScrollTop(e.getScrollHeight());
+    },
+    looks: (now: Values) => e.updateOptions({ ...looks(now), wordWrap: "on" }),
+    close() { e.dispose(); m.dispose(); },
+  };
+}

@@ -1,0 +1,460 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/rocketonthemoon/weft/internal/tools"
+)
+
+// What agents do at set times, while weft is open with the project. Times are those of the clock on the wall.
+
+const (
+	mostRuns     = 20                 // kept of each schedule
+	mostPlanned  = 50                 // schedules of a project
+	catchUp      = 7 * 24 * time.Hour // what was missed longer ago is not made up for
+	late         = 2 * time.Minute
+	scheduleTick = 5 * time.Second
+)
+
+// Schedule is a request that weft sends by itself.
+type Schedule struct {
+	ID    int64  `json:"id"`
+	Text  string `json:"text"`
+	Agent string `json:"agent"`
+	Every string `json:"every"`          // once, hour, day, weekdays or week
+	At    string `json:"at"`             // "09:00"; of an hour only the minutes count
+	Day   int    `json:"day"`            // of the week, 0 is Sunday
+	Date  string `json:"date,omitempty"` // of once: "2026-12-31"
+	On    bool   `json:"on"`
+	Why   string `json:"why,omitempty"`  // it is off, and not because the person wanted that
+	Last  int64  `json:"last"`           // up to when it is done, in ms
+	Next  int64  `json:"next,omitempty"` // 0: never
+	Runs  []Run  `json:"runs"`           // the latest first
+}
+
+// Run is one time that it was due.
+type Run struct {
+	Due     int64  `json:"due"`
+	Late    bool   `json:"late,omitempty"`
+	Thread  string `json:"thread,omitempty"`
+	Skipped string `json:"skipped,omitempty"` // why
+	Times   int    `json:"times,omitempty"`   // that were skipped together, if there were more
+}
+
+// schedules are those of the open project.
+type schedules struct {
+	do   sync.Mutex // one change at a time; it is taken before Server.mu and the lock of the threads
+	list []Schedule // guarded by Server.mu
+	stop context.CancelFunc
+}
+
+func clock(at string) (hour, minute int, ok bool) {
+	t, err := time.Parse("15:04", at)
+	return t.Hour(), t.Minute(), err == nil && len(at) == 5
+}
+
+// after is the first time after t that it is due.
+func (x Schedule) after(t time.Time) (time.Time, bool) {
+	h, m, ok := clock(x.At)
+	if !ok {
+		return t, false
+	}
+	switch x.Every {
+	case "once":
+		d, err := time.ParseInLocation(time.DateOnly, x.Date, t.Location())
+		if err != nil {
+			return t, false
+		}
+		at := time.Date(d.Year(), d.Month(), d.Day(), h, m, 0, 0, t.Location())
+		return at, at.After(t)
+	case "hour": // in steps: an hour that the clocks skip or repeat is right, too
+		n := t.Truncate(time.Minute).Add(time.Minute)
+		for range 120 {
+			if n.Minute() == m {
+				return n, true
+			}
+			n = n.Add(time.Minute)
+		}
+		return t, false
+	}
+	for i := range 9 {
+		at := time.Date(t.Year(), t.Month(), t.Day()+i, h, m, 0, 0, t.Location())
+		day := at.Weekday()
+		if at.After(t) && (x.Every == "day" || x.Every == "weekdays" && day != time.Saturday && day != time.Sunday || x.Every == "week" && int(day) == x.Day) {
+			return at, true
+		}
+	}
+	return t, false
+}
+
+// due gives the latest time that has come since the last run, and how many others came before it.
+func (x Schedule) due(now time.Time) (at time.Time, before int, ok bool) {
+	from := time.UnixMilli(x.Last).In(now.Location())
+	if old := now.Add(-catchUp); from.Before(old) {
+		from = old
+	}
+	for {
+		next, more := x.after(from)
+		if !more || next.After(now) {
+			return at, before, ok
+		}
+		if ok {
+			before++
+		}
+		at, from, ok = next, next, true
+	}
+}
+
+func (x *Schedule) note(r Run) {
+	x.Runs = append([]Run{r}, x.Runs...) // not in place: the interface may be reading it
+	x.Runs = x.Runs[:min(len(x.Runs), mostRuns)]
+}
+
+// says tells when, in words.
+func (x Schedule) says() string {
+	switch x.Every {
+	case "once":
+		d, _ := time.Parse(time.DateOnly, x.Date)
+		return "once, on " + d.Format("2 January 2006") + " at " + x.At
+	case "hour":
+		return "each hour, " + strings.TrimPrefix(x.At[3:], "0") + " minutes past"
+	case "day":
+		return "each day at " + x.At
+	case "weekdays":
+		return "each day from Monday to Friday at " + x.At
+	}
+	return "each " + time.Weekday(x.Day).String() + " at " + x.At
+}
+
+// check makes what came from outside one that can be saved.
+func (x *Schedule) check(now time.Time) error {
+	x.Text = strings.TrimSpace(x.Text)
+	if x.Text == "" {
+		return agent.Refused("Write what the agent should do.")
+	}
+	if len(x.Text) > 100_000 {
+		return agent.Refused("That is too long.")
+	}
+	if _, _, ok := clock(x.At); !ok {
+		return agent.Refused("Choose a time, such as 09:00.")
+	}
+	if !slices.Contains([]string{"once", "hour", "day", "weekdays", "week"}, x.Every) || x.Day < 0 || x.Day > 6 {
+		return agent.Refused("Choose how often it should run.")
+	}
+	if x.Every != "once" {
+		x.Date = ""
+	}
+	if _, ok := x.after(now); !ok {
+		return agent.Refused("That time is over. Choose a later one.")
+	}
+	return nil
+}
+
+func (s *Server) readSchedules(ctx context.Context, ss *session) error {
+	saved, err := s.cfg.Store.Schedules(ctx, ss.project.ID)
+	if err != nil {
+		return err
+	}
+	for _, r := range saved {
+		var x Schedule
+		if json.Unmarshal([]byte(r.Body), &x) == nil {
+			x.ID = r.ID
+			ss.planned.list = append(ss.planned.list, x)
+		}
+	}
+	return nil
+}
+
+// watch looks again and again whether something is due. It compares with the clock on the wall, so that it is right
+// after the computer slept, too.
+func (s *Server) watch(ss *session) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ss.planned.stop = cancel
+	go func() {
+		wait := time.NewTimer(time.Second)
+		defer wait.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-wait.C:
+			}
+			s.runDue(ctx, ss)
+			wait.Reset(scheduleTick)
+		}
+	}()
+}
+
+func (s *Server) planned(ss *session) []Schedule {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(ss.planned.list)
+}
+
+// keep saves a schedule and shows it. planned.do is held.
+func (s *Server) keep(ctx context.Context, ss *session, x *Schedule) error {
+	x.Next = 0
+	b, err := json.Marshal(x)
+	if err != nil {
+		return err
+	}
+	if x.ID, err = s.cfg.Store.SaveSchedule(ctx, ss.project.ID, store.Schedule{ID: x.ID, Body: string(b)}); err != nil {
+		return err
+	}
+	saved := *x
+	saved.Runs = slices.Clone(x.Runs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := slices.IndexFunc(ss.planned.list, func(y Schedule) bool { return y.ID == x.ID }); i >= 0 {
+		ss.planned.list[i] = saved
+	} else {
+		ss.planned.list = append(ss.planned.list, saved)
+	}
+	if s.session == ss {
+		s.changed()
+	}
+	return nil
+}
+
+func (s *Server) runDue(ctx context.Context, ss *session) {
+	ss.planned.do.Lock()
+	defer ss.planned.do.Unlock()
+	now := s.now()
+	for _, x := range s.planned(ss) {
+		if ctx.Err() != nil {
+			return
+		}
+		if !x.On {
+			continue
+		}
+		at, before, ok := x.due(now)
+		if !ok {
+			if _, more := x.after(now); more {
+				continue
+			}
+			x.On, x.Why, x.Last = false, "Its time was more than a week ago.", now.UnixMilli()
+			x.note(Run{Due: now.UnixMilli(), Skipped: "weft was not open with this project."})
+			if err := s.keep(ctx, ss, &x); err != nil {
+				log.Printf("[weft] a schedule: %v", err)
+			}
+			continue
+		}
+		own, other := s.working(ss, x.ID)
+		if !own && other {
+			continue // one after the other: it is its turn a moment later
+		}
+		if before > 0 {
+			x.note(Run{Due: at.UnixMilli(), Skipped: "weft was not open with this project.", Times: before})
+		}
+		r := Run{Due: at.UnixMilli(), Late: now.Sub(at) > late}
+		if own {
+			r.Skipped = "The run before was still going."
+		}
+		s.runSchedule(ctx, ss, x, r, now)
+	}
+}
+
+// working says whether a run of this schedule still goes on, or one of another. One that waits for the person holds up
+// only its own.
+func (s *Server) working(ss *session, id int64) (own, other bool) {
+	heads := map[string]string{}
+	for _, h := range ss.threads.List() {
+		heads[h.ID] = h.Status
+	}
+	for _, x := range s.planned(ss) {
+		for _, r := range x.Runs {
+			switch heads[r.Thread] {
+			case agent.Working, agent.Checking, agent.Starting:
+				if x.ID == id {
+					own = true
+				} else {
+					other = true
+				}
+			case agent.Asking, agent.SignIn:
+				own = own || x.ID == id
+			}
+		}
+	}
+	return own, other
+}
+
+// runSchedule sends the request in a new thread, unless r says that it is skipped. It is noted first: if weft ends now, it does
+// not run twice.
+func (s *Server) runSchedule(ctx context.Context, ss *session, x Schedule, r Run, now time.Time) string {
+	x.Last = now.UnixMilli()
+	if x.Every == "once" {
+		x.On = false
+	}
+	if r.Skipped == "" {
+		if _, err := s.agents.Get(x.Agent); err != nil {
+			x.On, x.Why, r.Skipped = false, "Its agent is not there any more.", "Its agent is not there any more."
+		}
+	}
+	x.note(r)
+	if err := s.keep(ctx, ss, &x); err != nil {
+		log.Printf("[weft] a schedule: %v", err)
+		return ""
+	}
+	if r.Skipped != "" {
+		return ""
+	}
+	h, err := ss.threads.New(x.Agent)
+	if err == nil {
+		x.Runs[0].Thread = h.ID
+		err = ss.threads.Ask(h.ID, agent.Request{Text: x.Text})
+	}
+	if err != nil {
+		text, _ := said(err)
+		x.Runs[0].Skipped = text
+	}
+	if err := s.keep(ctx, ss, &x); err != nil {
+		log.Printf("[weft] a schedule: %v", err)
+	}
+	return h.ID
+}
+
+// plan saves a new schedule, or what the person changed of one.
+func (s *Server) plan(ctx context.Context, ss *session, in Schedule) (Schedule, error) {
+	now := s.now()
+	if err := in.check(now); err != nil {
+		return in, err
+	}
+	if _, err := s.agents.Get(in.Agent); err != nil {
+		return in, err
+	}
+	ss.planned.do.Lock()
+	defer ss.planned.do.Unlock()
+	list := s.planned(ss)
+	x := Schedule{Runs: []Run{}}
+	if in.ID != 0 {
+		i := slices.IndexFunc(list, func(y Schedule) bool { return y.ID == in.ID })
+		if i < 0 {
+			return in, agent.Refused("That task was deleted.")
+		}
+		x = list[i]
+	} else if len(list) >= mostPlanned {
+		return in, agent.Refused("There are " + strconv.Itoa(mostPlanned) + " scheduled tasks already. Delete one first.")
+	}
+	_, more := x.after(now)
+	paused := in.ID != 0 && !x.On && x.Why == "" && more // by the person: a change does not start it
+	x.Text, x.Agent, x.Every, x.At, x.Day, x.Date = in.Text, in.Agent, in.Every, in.At, in.Day, in.Date
+	x.On, x.Why, x.Last = !paused, "", now.UnixMilli()
+	err := s.keep(ctx, ss, &x)
+	return x, err
+}
+
+func (s *Server) changeSchedule(ctx context.Context, ss *session, id int64, do string) (string, error) {
+	ss.planned.do.Lock()
+	defer ss.planned.do.Unlock()
+	list := s.planned(ss)
+	i := slices.IndexFunc(list, func(y Schedule) bool { return y.ID == id })
+	if i < 0 {
+		return "", agent.Refused("That task was deleted.")
+	}
+	x, now := list[i], s.now()
+	switch do {
+	case "run":
+		if _, err := s.agents.Get(x.Agent); err != nil {
+			return "", err
+		}
+		last, on := x.Last, x.On
+		thread := s.runSchedule(ctx, ss, x, Run{Due: now.UnixMilli()}, now)
+		// Its own times stay as they are.
+		for _, y := range s.planned(ss) {
+			if y.ID == id {
+				y.Last, y.On = last, on
+				return thread, s.keep(ctx, ss, &y)
+			}
+		}
+		return thread, nil
+	case "pause":
+		x.On, x.Why = false, ""
+	case "resume":
+		if _, ok := x.after(now); !ok {
+			return "", agent.Refused("That time is over. Choose a later one.")
+		}
+		x.On, x.Why, x.Last = true, "", now.UnixMilli()
+	case "delete":
+		if err := s.cfg.Store.RemoveSchedule(ctx, ss.project.ID, id); err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ss.planned.list = slices.DeleteFunc(ss.planned.list, func(y Schedule) bool { return y.ID == id })
+		s.changed()
+		return "", nil
+	default:
+		return "", httpError{http.StatusBadRequest, "unknown change"}
+	}
+	return "", s.keep(ctx, ss, &x)
+}
+
+func (s *Server) scheduleRoutes() {
+	s.handle("POST /live/schedules", s.withSession(func(r *http.Request, ss *session) (any, error) {
+		var in Schedule
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		return s.plan(r.Context(), ss, in)
+	}))
+	s.handle("POST /live/schedules/do", s.withSession(func(r *http.Request, ss *session) (any, error) {
+		var in struct {
+			ID int64
+			Do string
+		}
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		thread, err := s.changeSchedule(r.Context(), ss, in.ID, in.Do)
+		return map[string]string{"thread": thread}, err
+	}))
+}
+
+var weekdays = []string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
+
+// scheduleTool lets an agent propose a schedule. The person is asked each time, whatever else they allowed: it goes on
+// without them.
+func (s *Server) scheduleTool() {
+	type planning struct {
+		Text  string `json:"text" about:"the whole request: it is sent in a new thread, which knows nothing of this one"`
+		Every string `json:"every" one:"once|hour|day|weekdays|week"`
+		At    string `json:"at" about:"local time, such as 09:00"`
+		Day   string `json:"day,omitempty" about:"for week: monday, …"`
+		Date  string `json:"date,omitempty" about:"for once: 2026-12-31"`
+	}
+	read := func(u use, in planning) (Schedule, error) {
+		x := Schedule{Text: in.Text, Agent: u.Agent(), Every: in.Every, At: in.At, Date: in.Date}
+		if in.Every == "week" {
+			if x.Day = slices.Index(weekdays, strings.ToLower(in.Day)); x.Day < 0 {
+				return x, tools.Mistake("For week, give the day, such as monday.")
+			}
+		}
+		return x, x.check(s.now())
+	}
+	add(s, "schedule", "Schedule a task", danger, "Makes a task that weft sends to you by itself at set times, while the project is open. The person has to agree. Only if they want something done later or again and again.",
+		func(_ context.Context, u use, in planning) (words, error) {
+			x, err := read(u, in)
+			if err != nil {
+				return words{}, err
+			}
+			return words{text: fmt.Sprintf("Do this by itself, %s:\n%s", x.says(), x.Text), each: true}, nil
+		},
+		func(ctx context.Context, u use, in planning) (tools.Result, error) {
+			x, err := read(u, in)
+			if err == nil {
+				x, err = s.plan(ctx, u.ss, x)
+			}
+			return tools.Result{Text: "Scheduled " + x.says() + ". The person can change it with /schedule."}, err
+		})
+}

@@ -397,6 +397,7 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what === "returned") return agentHands.returned(String(name));
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name));
+  if (what === "errors") return agentHands.errors(String(name), { began: Number(m?.began), since: Number(m?.since) });
   const frame = frameNamed(e, name);
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});
@@ -685,7 +686,6 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
-    { label: "Ask About an Area", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
@@ -701,7 +701,8 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
     { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
     { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") },
-    { label: "Write to the Agent", accelerator: "CommandOrControl+Shift+J", click: () => { win?.webContents.focus(); choose("write"); } }, { type: "separator" },
+    { label: "Write to the Agent", accelerator: "CommandOrControl+Shift+J", click: () => { win?.webContents.focus(); choose("write"); } },
+    { label: "Details of the Agent's Work", accelerator: "CommandOrControl+Shift+O", click: () => choose("details") }, { type: "separator" },
     { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
   { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
   { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },

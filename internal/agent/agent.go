@@ -27,6 +27,7 @@ type Config struct {
 const (
 	Starting = "starting"
 	Idle     = "idle"
+	Checking = "checking" // the agent is done, and weft looks at what it did
 	Working  = "working"
 	Asking   = "asking" // waits for the person
 	SignIn   = "signin" // the agent wants the person to sign in first
@@ -38,20 +39,32 @@ type Entry struct {
 	shown   int    // how much of Text the interface has, in bytes; 0: it gets all
 	shownAt int    // the same in UTF-16
 	ID      int    `json:"id"`
-	Type    string `json:"type"` // user, text, thought, tool, plan, note, problem
+	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal
 
 	Text   string  `json:"text,omitempty"`
-	From   string  `json:"from,omitempty"` // of a request: the agent that sent it; "" is the person
+	From   string  `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
+	Auto   string  `json:"auto,omitempty"` // of a request of weft: why
 	Images []Image `json:"images,omitempty"`
 	About  *About  `json:"about,omitempty"`
-	Undo   bool    `json:"undo,omitempty"` // this request changed files, and that can be undone
-	V      int     `json:"v"`              // grows with every change
+	Undo   bool    `json:"undo,omitempty"`  // this request changed files, and that can be undone
+	V      int     `json:"v"`               // grows with every change
+	Began  int64   `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
+	Ended  int64   `json:"ended,omitempty"`
+	Waited int64   `json:"waited,omitempty"` // milliseconds of that for the person
+	Used   *Used   `json:"used,omitempty"`   // of a request: what its turn used
 
-	Tool *Tool      `json:"tool,omitempty"`
-	Plan []PlanItem `json:"plan,omitempty"`
+	Tool *Tool `json:"tool,omitempty"`
+	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.
+	Checks []Check    `json:"checks,omitempty"`
+	Unsure bool       `json:"unsure,omitempty"` // of a goal: only the agent says that it is reached
+	Repair bool       `json:"repair,omitempty"`
+	Plan   []PlanItem `json:"plan,omitempty"`
 
 	saved int // V as it was saved, and one more; 0 if it never was
 }
+
+// Weft is who a request is from that weft sends by itself.
+const Weft = "weft"
 
 // Image is a picture that goes with a request.
 type Image struct {
@@ -87,7 +100,10 @@ type Tool struct {
 	Always   string   `json:"always,omitempty"`  // what "always" would cover, in words
 	Words    string   `json:"words,omitempty"`   // what a tool of weft does, in weft's words
 	Weft     string   `json:"weft,omitempty"`    // the name of that tool
+	Why      string   `json:"why,omitempty"`     // the reason that the agent gives
+	Outside  bool     `json:"outside,omitempty"` // it wants to leave its sandbox for this
 	weft     string   // which one it is
+	guess    string   // the bare name of the tool, if weft made the title and the kind from its input
 	stopped  bool     // the person stopped it, so it is no fault when it fails
 }
 
@@ -175,10 +191,13 @@ type Head struct {
 	Files    []File    `json:"files"`
 	Look     int       `json:"look"` // grows when the changes that wait are others
 	Queue    []string  `json:"queue"`
-	Parent   string    `json:"parent,omitempty"` // the thread whose agent started this one
-	Access   string    `json:"access"`           // what it may do with weft without a question
-	Uses     int       `json:"uses,omitempty"`   // of weft's tools in this turn, once they are many
-	Used     int64     `json:"used,omitempty"`   // of the agent's memory
+	Parent   string    `json:"parent,omitempty"`  // the thread whose agent started this one
+	Access   string    `json:"access"`            // what it may do with weft without a question
+	Failing  []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
+	Goal     *Goal     `json:"goal,omitempty"`
+	Quota    *Quota    `json:"quota,omitempty"` // as the provider told it last
+	Uses     int       `json:"uses,omitempty"`  // of weft's tools in this turn, once they are many
+	Used     int64     `json:"used,omitempty"`  // of the agent's memory
 	Size     int64     `json:"size,omitempty"`
 }
 
@@ -229,9 +248,9 @@ func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Opti
 	return out
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
 	}
-	return *s
+	return v
 }

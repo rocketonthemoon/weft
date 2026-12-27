@@ -12,6 +12,9 @@
 //	quiet NAME JSON     the same, without telling the thread
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
+//	rest MS             does nothing for a while
+//	used IN OUT CACHE   tells what this turn used
+//	quota X             tells that X percent of the plan are used; none: there is no limit; broken: it can't say it
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -66,7 +69,8 @@ func Run() {
 	}
 	a := &Agent{model: "small", effort: "low"}
 	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
-	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
+	out, in := withQuota()
+	a.conn = acp.NewAgentSideConnection(a, out, in)
 	<-a.conn.Done()
 }
 
@@ -185,6 +189,16 @@ func (a *Agent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.
 	return acp.SetSessionModeResponse{}, nil
 }
 
+// repair takes the next line of a file: what the agent does when weft sends it something. The last one stays.
+func repair(file string) string {
+	b, _ := os.ReadFile(file)
+	line, rest, more := strings.Cut(string(b), "\n")
+	if more && strings.TrimSpace(rest) != "" {
+		_ = os.WriteFile(file, []byte(rest), 0o600)
+	}
+	return strings.ReplaceAll(line, "; ", "\n")
+}
+
 // Cancel implements acp.Agent.
 func (a *Agent) Cancel(context.Context, acp.CancelNotification) error {
 	if a.stop != nil {
@@ -211,6 +225,13 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			break
 		}
 	}
+	if f := os.Getenv("FAKE_REPAIR"); f != "" && strings.HasPrefix(text, "Repair what failed") {
+		text = repair(f)
+	}
+	if f := os.Getenv("FAKE_GOAL"); f != "" && (strings.HasPrefix(text, "Not reached yet") || strings.HasPrefix(text, "You let it go on")) {
+		text = repair(f)
+	}
+	var used *acp.Usage
 	for line := range strings.SplitSeq(text, "\n") {
 		if ctx.Err() != nil {
 			return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
@@ -229,6 +250,13 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			say("Round the ")
 			say("corners")
 			return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+		case "used":
+			var in, out, cache int64
+			_, _ = fmt.Sscan(rest, &in, &out, &cache)
+			used = &acp.Usage{InputTokens: in, OutputTokens: out, CachedReadTokens: &cache, TotalTokens: in + out + cache}
+			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: in + out + cache, Size: 200000}})
+		case "quota":
+			tellQuota(rest)
 		case "say":
 			for word := range strings.SplitAfterSeq(strings.ReplaceAll(rest, `\n`, "\n"), " ") {
 				say(word)
@@ -292,6 +320,8 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
 			}
 			say(text + "\n")
+		case "env":
+			say(name + " is " + os.Getenv(name))
 		case "key":
 			if a.weft != nil && a.weft.Http != nil {
 				say(strings.TrimPrefix(a.weft.Http.Headers[0].Value, "Bearer "))
@@ -302,6 +332,9 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				list = append(list, acp.PlanEntry{Content: s, Priority: "medium", Status: "pending"})
 			}
 			send(acp.UpdatePlan(list...))
+		case "rest":
+			ms, _ := strconv.Atoi(rest)
+			time.Sleep(time.Duration(ms) * time.Millisecond)
 		case "wait":
 			<-ctx.Done()
 		case "hang":
@@ -320,7 +353,7 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 	if ctx.Err() != nil {
 		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: used}, nil
 }
 
 func (a *Agent) run(ctx context.Context, session acp.SessionId, id acp.ToolCallId, command string, send func(acp.SessionUpdate), say func(string)) {

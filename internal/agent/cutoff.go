@@ -2,12 +2,8 @@ package agent
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -152,13 +148,7 @@ func (m *Manager) since(ctx context.Context, w *work) (list []restore.Change, la
 	late = map[string]bool{}
 	end := time.UnixMilli(w.Seen).Add(5 * saveEvery)
 	for _, c := range list {
-		p := c.Path
-		i, err := os.Lstat(filepath.Join(m.dir, filepath.FromSlash(p)))
-		for errors.Is(err, fs.ErrNotExist) && p != "." { // a deleted file: when its folder changed
-			p = path.Dir(p)
-			i, err = os.Lstat(filepath.Join(m.dir, filepath.FromSlash(p)))
-		}
-		late[c.Path] = err == nil && i.ModTime().After(end)
+		late[c.Path] = m.changedAt(c.Path).After(end)
 	}
 	return list, late, nil
 }
