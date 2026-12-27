@@ -16,11 +16,11 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, design, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
-    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
+    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; design: boolean;
+    onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
 
@@ -352,7 +352,7 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         {#if !pressed}{@render which()}{/if}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask about it." : pages.length ? "Say what you want changed. To show it, mark an area of a page." : "Say what you want changed or made."}</p>{/if}
+      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and drag over it." : "Say what you want changed or made."}</p>{/if}
     </div>
     <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={agents.open} /></div>
 
@@ -384,7 +384,7 @@
       </div>
     {/if}
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
-    <Composer bind:this={composer} {agents} bind:draft {pages} {marking} {design} {onmark} {onpage} {onclearmark} {onpowers} onusage={usage} onnone={none} {onerror}
+    <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onclearmark} {onpowers} onusage={usage} onnone={none} {onerror}
       onsent={() => (atEnd = true)} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>

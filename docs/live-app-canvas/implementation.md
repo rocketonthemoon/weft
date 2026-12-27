@@ -677,8 +677,8 @@ page) brings it to the front; what an agent does there does not. The text of a d
 
 ## The tools on the canvas
 
-Use the app (V), Choose an element (S), Move the canvas (H), Comment (C) and Ask about an area (A). The first three stay until another
-one is chosen; the others are over once they are used. With Comment, a click leaves a comment, and a drag puts the picture
+Use the app (V), Choose an element (S), Move the canvas (H) and Comment (C). The first three stay until another one is chosen;
+Comment is over once it is used. With it, a click leaves a comment, and a drag puts the picture
 of that area into the message to the agent.
 
 ## Designs

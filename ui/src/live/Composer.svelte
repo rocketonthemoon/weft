@@ -6,9 +6,9 @@
 
   import { many } from "./usage.ts";
 
-  let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onusage, onnone, onsent, onanswer, onerror }: {
-    agents: Agents; draft: Request; pages: string[]; marking: boolean; design: boolean; // a design is on the canvas, not the app
-    onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onusage: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
+  let { agents, draft = $bindable(), pages, onpage, onclearmark, onpowers, onusage, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[];
+    onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onusage: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
   let box: HTMLTextAreaElement;
@@ -217,8 +217,6 @@
   {/if}
   <div class="foot">
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-    {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>
-    {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Ask about an area" title={pages.length ? `Ask about an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Ask about an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>{/if}
     {#if t?.size}<button class="icon full" class:near={full >= 90} aria-label="Context {full}% full" title="Context: {full}% full. {many(t.used ?? 0)} of {many(t.size)} tokens" onclick={onusage}>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>

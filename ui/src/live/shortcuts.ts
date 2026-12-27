@@ -45,7 +45,7 @@ export const shortcuts: { name: string; list: Shortcut[] }[] = [
     { name: "Choose an element", keys: ["S"] },
     { name: "Move the canvas", keys: ["H"] },
     { name: "Add a comment", keys: ["C", "Mod Shift M"] },
-    { name: "Ask about an area", keys: ["A", "Mod Shift A"] },
+    { name: "Show your agent an area: hold, and drag", keys: ["Alt"] },
     { name: "Change the words of an element", keys: ["F2"] },
     { name: "Show this page", keys: ["Shift 2"] },
     { name: "Show all pages", keys: ["Shift 1"] },

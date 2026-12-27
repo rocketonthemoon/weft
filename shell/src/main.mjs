@@ -686,7 +686,6 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
   { role: "editMenu" },
   { label: "View", submenu: [
-    { label: "Ask About an Area", accelerator: "CommandOrControl+Shift+A", click: () => win?.webContents.mainFrame.send("mark") },
     { label: "Add a Comment", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
     { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
     { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },

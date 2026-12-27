@@ -43,7 +43,6 @@ export interface Exported { saved?: string; count?: number; stopped?: boolean; p
 
 export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
-  onMark(fn: () => void): void;
   endPages(): Promise<void>; // the pages of the app on the canvas, when they hang
   chooseFolder(): Promise<string | null>;
   keepDraft(folder: string, text: string): Promise<void>;

@@ -541,7 +541,8 @@ test("the question to the agent has the design, the part and its picture", async
   await shoot("ask");
   // Another part takes the place of the first one, as nothing was said about that yet.
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Phone" }).click();
-  await button("Ask about what is chosen in the design").click();
+  await win.getByRole("tab", { name: "Design", exact: true }).click();
+  await button("Ask agent").click();
   await until(async () => /^In the artboard “Phone” of the design design\.weft: $/.test(await win.locator(".right textarea").inputValue()), "only the new part is named");
   assert.equal(await win.getByAltText("Goes with your message").count(), 1);
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();

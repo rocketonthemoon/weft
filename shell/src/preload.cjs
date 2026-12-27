@@ -75,9 +75,6 @@ if (window === window.top) {
       onPage(fn) {
         ipcRenderer.on("page", (_, m) => fn(m));
       },
-      onMark(fn) {
-        ipcRenderer.on("mark", () => fn());
-      },
       onSearch(fn) {
         ipcRenderer.on("search", () => fn());
       },

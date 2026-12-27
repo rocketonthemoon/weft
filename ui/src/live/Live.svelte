@@ -111,7 +111,7 @@
     },
     async picture(name) {
       // The canvas moves for a picture, so it waits until the person's hands are off it.
-      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || marking || altHeld || comments.placing || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
+      for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || altHeld || comments.placing || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
@@ -200,7 +200,7 @@
   });
   /** The page that an agent works on is in front, unless the person is busy with something else. */
   function turnTo(a: model.Artboard) {
-    const busy = Date.now() - touched < 3000 || writes() || panning || marking || choosing || moving || taking || comments.placing || !!comments.fresh || (side === "design" && !!design.id);
+    const busy = Date.now() - touched < 3000 || writes() || panning || choosing || moving || taking || comments.placing || !!comments.fresh || (side === "design" && !!design.id);
     if (active !== a.id && !busy) show(a);
   }
   const shine = new Shine({
@@ -286,7 +286,6 @@
   /** Says something. What only confirms goes by itself; the rest waits for the person. */
   const say = (text: string, brief = false, acts?: Bar["acts"]) => { if (brief) { toast = { text }; if (told) notice = ""; told = null; } else { notice = text; told = acts ? { text, acts: acts.map((a) => ({ ...a, go: () => { notice = ""; told = null; return a.go(); } })) } : null; } };
   let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
-  let marking = $state(false); // the next drag marks an area
   let altHeld = $state(false);
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // on its page
 
@@ -387,14 +386,6 @@
     agentPanel?.focus();
   }
   const askOfPart = () => askOfDesign(`In ${partOf()}: `).catch(fail);
-  /** Shows the agent something: what is chosen in the design, or an area of a page. */
-  function point() {
-    openSide("agent");
-    toCanvas();
-    if (!draw.path) setWay("area");
-    else if (draw.chosen.length) askOfPart();
-    else say("Choose something in the design first. Then it goes into your message, with a picture.", true);
-  }
   /** A picture of a part of the design, as it is on the canvas. */
   async function designPicture(list: HTMLElement[]) {
     const cam = draw.cam;
@@ -825,7 +816,6 @@
     });
     core.shell?.onSearch(openSearch);
     core.shell?.onExport(() => { openExport().catch(fail); });
-    core.shell?.onMark(point);
     core.shell?.onMenu((what) => {
       if (what === "commands") calling = !calling;
       else if (what === "part-next" || what === "part-before") toPart(what === "part-next" ? 1 : -1);
@@ -1060,7 +1050,7 @@
   });
 
   // Who aims at a place needs a canvas that holds still, also when a page arrives late.
-  $effect(() => { if (marking || comments.placing || choosing || altHeld) byHand = true; });
+  $effect(() => { if (comments.placing || choosing || altHeld) byHand = true; });
 
   async function overview() {
     await tick();
@@ -1506,8 +1496,7 @@
     }, () => {
       altHeld = false;
       if (mark && mark.width * cam.z > 5 && mark.height * cam.z > 5) {
-        marking = false; // a click marks nothing, so the next drag still can
-        comments.placing = false;
+        comments.placing = false; // a click marks nothing, so the next drag still can
         describe(mark, a).catch(fail);
       } else {
         mark = null;
@@ -1517,13 +1506,12 @@
   }
 
   const comments = new Comments(() => project?.id ?? 0);
-  const way = $derived<Way>(marking ? "area" : comments.placing ? "comment" : choosing ? "choose" : moving ? "move" : "use");
+  const way = $derived<Way>(comments.placing ? "comment" : choosing ? "choose" : moving ? "move" : "use");
   function setWay(to: Way) {
     if (home || !canvas.artboards.length || !project && to !== "use" && to !== "move") return;
     if (to === way) to = "use";
     draw.close();
     if (to === "comment") return startComment();
-    marking = to === "area";
     choosing = to === "choose";
     moving = to === "move";
     comments.placing = false;
@@ -1531,7 +1519,7 @@
   }
   const hint = $derived({
     use: "", move: "Drag to move the canvas. Esc to stop.", choose: "Click what you want to change. Esc to stop.",
-    comment: "Click or press Enter to leave a comment, or drag over an area to ask your agent about it. Esc to stop.", area: "Drag over what you want to ask about. Esc to stop.",
+    comment: "Click or press Enter to leave a comment, or drag over an area to ask your agent about it. Esc to stop.",
   }[way]);
   const opened = $derived(project?.id); // each news of the core brings a new object for the same project
   $effect(() => { void opened; untrack(() => comments.read().catch(fail)); });
@@ -1553,7 +1541,6 @@
   });
   function startComment() {
     draw.close();
-    marking = false;
     choosing = false;
     moving = false;
     comments.open = 0;
@@ -1843,7 +1830,6 @@
     can(covered && !home, "Back to the canvas", "browser", toCanvas);
     can(pages, "Choose an element", "inspect", () => { toCanvas(); if (!choosing) setWay("choose"); });
     can(pages && project, "Add a comment", "comment-discussion", () => { toCanvas(); if (!comments.placing) setWay("comment"); });
-    can(pages && project, "Ask about an area", "screen-cut", () => { toCanvas(); if (!marking) setWay("area"); });
     can(pages, "Show this page", "screen-normal", () => { toCanvas(); zooms[1][2](); });
     can(pages, "Show all pages", "screen-full", () => { toCanvas(); zooms[2][2](); });
     can(draw.path, "Show all artboards", "screen-full", () => { toCanvas(); zooms[2][2](); });
@@ -1914,8 +1900,7 @@
     if (draw.path) return drawKey(e);
     if (e.key === "Enter" && comments.placing) { e.preventDefault(); return commentHere(); }
     if (e.key === "Escape") {
-      if (marking) marking = false;
-      else if (comments.placing) comments.placing = false;
+      if (comments.placing) comments.placing = false;
       else if (choosing || moving) setWay("use");
       else if (comments.open || comments.fresh) { comments.open = 0; comments.leave(); }
       else design.none();
@@ -1932,7 +1917,7 @@
       return;
     }
     // What the person types into a page is never a tool. weft can see such keys when it hands them on.
-    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment", a: "area" } as Record<string, Way>)[e.key];
+    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment" } as Record<string, Way>)[e.key];
     if (letter) {
       if (letter !== way) setWay(letter);
       return;
@@ -2017,7 +2002,7 @@
   const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path) || (doing && sources[place(f.name)?.path ?? ""] === doing)).map((f) => f.artboard));
   // With many pages, the small ones rest: a picture is in their place.
   let pointed = $state(""); // the page that the pointer went to
-  const everyone = $derived(taking || closeUp || marking || choosing || altHeld || comments.placing || !!comments.fresh); // any page may be needed
+  const everyone = $derived(taking || closeUp || choosing || altHeld || comments.placing || !!comments.fresh); // any page may be needed
   const seen = () => {
     const v = view?.getBoundingClientRect();
     return { view: v, calm: !!v && !gliding && !panning && !home && Date.now() - touched > 700, pages: canvas.frames.flatMap((f) => {
@@ -2247,7 +2232,7 @@
             {/if}
           {/if}
         {/each}
-        {#if design.id && design.boxes.length && !marking && !altHeld && !taking}
+        {#if design.id && design.boxes.length && !altHeld && !taking}
           {@const a = place(design.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
@@ -2257,7 +2242,7 @@
             {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !marking && !altHeld && !taking}
+        {#if design.over && design.over.id !== design.id && !altHeld && !taking}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
@@ -2290,7 +2275,7 @@
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
       </div>
-      {#if (marking || altHeld) && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
+      {#if altHeld && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
       {#if cardAt && !taking && !gliding}<div class="with" inert={covered}><CommentCard {comments} x={cardAt.x} y={cardAt.y} onsolved={() => say("Resolved. You can open it again in Comments.", true)} onthread={showThread} onask={(c) => askAbout(c).catch(fail)} onerror={fail} /></div>{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if comments.placing && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e, () => { if (comments.placing) placeComment(e).catch(fail); }); }}></div>{/if}
@@ -2324,7 +2309,7 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
-            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
+            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} design={!!draw.path} onpage={pageToo} onclearmark={() => (mark = null)}
             onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
