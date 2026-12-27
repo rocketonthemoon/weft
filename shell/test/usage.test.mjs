@@ -82,7 +82,7 @@ test("the thread opens as Markdown in a tab", async () => {
   for (const s of ["## You", "## Skipper", "### Thought", "> What do they need?"]) await shows(s);
   await shoot("thread-markdown");
   await page.locator(".view-lines").click();
-  await win.keyboard.press("ControlOrMeta+End");
+  await win.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
   for (const s of ["-const trips = 3;", "+const trips = 4;", "Done, it has four now."]) await shows(s);
   await win.keyboard.type("nothing");
   assert.ok(!(await lines()).includes("nothing"), "it is only for reading");
@@ -134,15 +134,14 @@ test("a limit that is near says so, and leaves when it is put away", async () =>
 });
 
 test("what can't be told is said plainly", async () => {
-  const idle = () => win.getByRole("button", { name: "Send", exact: true }).waitFor();
-  await ask("quota none");
-  await idle();
+  // The answer shows that the agent has done it. That a message can be sent is also true before it starts.
+  const now = async (quota) => { await ask(`quota ${quota}\nsay It is ${quota} now.`); await win.locator(".says", { hasText: `It is ${quota} now.` }).waitFor(); };
+  await now("none");
   await ask("/usage");
   await strip().getByText("Skipper has no limits to show for this account.").waitFor();
   await shoot("usage-none");
   await strip().getByRole("button", { name: "Close" }).click();
-  await ask("quota broken");
-  await idle();
+  await now("broken");
   await ask("/usage");
   await strip().getByText("The agent could not say what is left: The provider did not answer").waitFor();
   await shut(weft, path.join(tmp, "state"));
