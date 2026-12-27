@@ -70,6 +70,7 @@ type Server struct {
 	webFound map[string][]string // by thread: addresses that its searches gave
 	webRead  map[string]lastRead // what each thread read last
 	jobs     jobs
+	now      func() time.Time
 
 	opening sync.Mutex // one project opens, runs or stops at a time
 }
@@ -82,7 +83,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AppChanged == nil {
 		cfg.AppChanged = func(string) {}
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}, errands: map[string]*errand{}}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}, errands: map[string]*errand{}, now: time.Now}
 	s.mux.Handle("GET /", http.FileServerFS(cfg.UI))
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, cfg.UI, "live.html")
@@ -118,6 +119,7 @@ func New(cfg Config) (*Server, error) {
 	s.historyRoutes()
 	s.commentRoutes()
 	s.checkRoutes()
+	s.scheduleRoutes()
 	s.canvasRoutes()
 	s.prefRoutes()
 	if s.cfg.Web == "" {

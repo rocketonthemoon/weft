@@ -46,6 +46,7 @@ type session struct {
 	list     listing
 	book     *history.Book
 	checks   checks
+	planned  schedules
 	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
 	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
 }
@@ -95,6 +96,7 @@ type State struct {
 	Plan      []runplan.Process `json:"plan"`
 	Processes []proc            `json:"processes"`
 	Checks    *ChecksState      `json:"checks"`
+	Schedules []Schedule        `json:"schedules"`
 	Routes    []string          `json:"routes"`
 	Sources   map[string]string `json:"sources"`          // the project's file that each route is written in
 	Canvas    json.RawMessage   `json:"canvas,omitempty"` // how the person left the canvas
@@ -114,12 +116,18 @@ func (s *Server) current(ctx context.Context) (State, error) {
 // running is the state without the list of projects. s.mu is held.
 func (s *Server) running() State {
 	s.rev++
-	st := State{Launch: s.launch, Mended: s.cfg.Mended, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Routes: []string{}, Sources: map[string]string{}}
+	st := State{Launch: s.launch, Mended: s.cfg.Mended, Rev: s.rev, App: s.app, Plan: []runplan.Process{}, Processes: []proc{}, Schedules: []Schedule{}, Routes: []string{}, Sources: map[string]string{}}
 	if ss := s.session; ss != nil {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved
 		st.Canvas = ss.canvas
 		st.Checks = ss.checks.state()
+		for _, x := range ss.planned.list {
+			if next, ok := x.after(s.now()); x.On && ok {
+				x.Next = next.UnixMilli()
+			}
+			st.Schedules = append(st.Schedules, x)
+		}
 		st.Plan = append(st.Plan, ss.plan.Processes...)
 		st.Routes = append(st.Routes, ss.routes...)
 		maps.Copy(st.Sources, ss.sources)
@@ -190,6 +198,9 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	if err := s.readChecks(r.Context(), ss); err != nil {
 		return nil, err
 	}
+	if err := s.readSchedules(r.Context(), ss); err != nil {
+		return nil, err
+	}
 	ss.threads, err = agent.Open(r.Context(), agent.Options{
 		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
 		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
@@ -202,6 +213,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	s.mu.Lock()
 	s.session = ss
 	s.mu.Unlock()
+	s.watch(ss)
 	if ss.approved {
 		s.startAll(ss)
 	}
@@ -341,6 +353,7 @@ func (s *Server) closeSession() {
 	s.session = nil
 	s.mu.Unlock()
 	if ss != nil {
+		ss.planned.stop()
 		// At the same time: when the computer shuts down there is not much of it.
 		var both sync.WaitGroup
 		both.Go(func() { s.stopAll(ss, true) })

@@ -4,6 +4,8 @@
   import { isDesign } from "./draw.svelte.ts";
   import Pick from "./Pick.svelte";
 
+  import { many } from "./usage.ts";
+
   let { agents, draft = $bindable(), pages, marking, design, onmark, onpage, onclearmark, onpowers, onusage, onnone, onsent, onanswer, onerror }: {
     agents: Agents; draft: Request; pages: string[]; marking: boolean; design: boolean; // a design is on the canvas, not the app
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onpowers: () => void; onusage: () => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
@@ -20,7 +22,7 @@
   const empty = $derived(!draft.text.trim() && !draft.images.length);
   const name = $derived(agents.agent?.name ?? "the agent");
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-  const full = $derived(t?.size && t.used ? Math.round((t.used / t.size) * 100) : 0);
+  const full = $derived(t?.size && t.used ? Math.min(100, Math.round((t.used / t.size) * 100)) : 0);
 
   // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
   const asks = $derived(agents.question?.tool?.choices ?? []);
@@ -217,7 +219,8 @@
     <button class="icon" aria-label="Add a file, page or picture" title="Add a file, page or picture" onclick={more}><i aria-hidden="true" class="codicon codicon-add"></i></button>
     {#if design}<button class="icon" aria-label="Ask about what is chosen in the design" title="Ask about what is chosen in the design" onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>
     {:else}<button class="icon" class:on={marking} disabled={!pages.length} aria-pressed={marking} aria-label="Ask about an area" title={pages.length ? `Ask about an area of a page (${/Mac/.test(navigator.platform) ? "⇧⌘A, or hold Option" : "Ctrl+Shift+A, or hold Alt"})` : "Ask about an area of a page. Start the app first, so that its pages are here."} onclick={onmark}><i aria-hidden="true" class="codicon codicon-screen-cut"></i></button>{/if}
-    {#if full > 50}<button class="full" title="How much of its memory {name} has filled in this thread. It shortens the oldest part when it is full" onclick={onusage}>Context {full}%</button>{/if}
+    {#if t?.size}<button class="icon full" class:near={full >= 90} aria-label="Context {full}% full" title="Context: {full}% full. {many(t.used ?? 0)} of {many(t.size)} tokens" onclick={onusage}>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
     {#if asks.length && !empty}<!-- its two buttons are above -->
     {:else if (agents.busy || agents.checking) && empty}
@@ -279,8 +282,10 @@
   .icon.round:hover:enabled { background: var(--blue-hover); }
   .icon.round[aria-label="Stop"]:hover:enabled { background: var(--hover-2); }
   .icon.round:disabled { background: var(--over); color: var(--off); }
-  .full { color: var(--ink-3); font-size: 12px; line-height: 22px; }
-  .full:hover { color: var(--ink-hi); }
+  .full circle { fill: none; stroke: var(--edge); stroke-width: 2; }
+  .full .in { stroke: var(--ink-hi); transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray 300ms; }
+  .full.near .in { stroke: var(--weld); }
+  @media (prefers-reduced-motion: reduce) { .full .in { transition: none; } }
   .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
   .picture { position: relative; max-width: 100%; min-width: 32px; }
   .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }

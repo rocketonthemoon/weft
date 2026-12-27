@@ -49,6 +49,7 @@ type words struct {
 	text, rule, always string
 	mild               bool
 	exact              bool
+	each               bool // the person is asked each time, with full access too
 }
 
 type hand struct {
@@ -80,7 +81,7 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 		if w.always != "" {
 			w.rule = agent.ToolRule(name, w.rule)
 		}
-		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild, Rule: w.rule, Always: w.always}); err != nil {
+		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild, Rule: w.rule, Always: w.always, Each: w.each}); err != nil {
 			return tools.Result{}, err
 		}
 		if ctx.Err() != nil {
@@ -326,6 +327,7 @@ func (s *Server) handTools() {
 			text, err := u.Goal(in.Is, in.Why)
 			return tools.Result{Text: text}, err
 		})
+	s.scheduleTool()
 	for _, g := range groups {
 		s.group = g.ID
 		g.add(s)

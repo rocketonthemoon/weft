@@ -99,6 +99,13 @@ var steps = []string{
 		body TEXT NOT NULL,
 		PRIMARY KEY (thread_id, id)
 	) STRICT;`,
+	// What agents do at set times. body is JSON.
+	`CREATE TABLE schedules (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+		body TEXT NOT NULL
+	) STRICT;
+	CREATE INDEX schedules_of_project ON schedules (project_id, id);`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.

@@ -85,13 +85,16 @@ test("/usage shows what the provider says is left, and counts nothing itself", a
   await shoot("usage");
   await strip().getByRole("button", { name: "Close" }).click();
   await strip().waitFor({ state: "detached" });
-  // What the agent can keep in mind says so by the message only when it is more than half full.
-  const context = win.getByRole("button", { name: /^Context/ });
-  assert.equal(await context.count(), 0);
+  // The ring by the message fills with what the agent keeps in mind.
+  const ring = (n) => win.getByRole("button", { name: `Context ${n}% full` });
+  await ring(3).waitFor();
   await ask("used 120000 4000 0");
-  await context.waitFor();
-  assert.equal(await context.innerText(), "Context 62%");
+  await ring(62).waitFor();
+  assert.equal(await ring(62).getAttribute("title"), "Context: 62% full. 124K of 200K tokens");
   await shoot("usage-context");
+  await ring(62).click();
+  await strip().getByText("62% full").waitFor();
+  await strip().getByRole("button", { name: "Close" }).click();
 });
 
 test("a limit that is near says so, and leaves when it is put away", async () => {
