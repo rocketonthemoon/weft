@@ -162,10 +162,18 @@ test("a page that nobody looks at stands still, and goes on when it is seen", as
   assert.equal(await still(), false);
   await win.locator(".files .first").getByRole("tab").click();
   await rests();
-  // An agent that comes back to it finds a page that lives.
+  // An agent that comes back to it finds a page that lives. weft itself looks when the page comes: a slow computer would look after the reading.
+  const awake = weft.evaluate(({ webContents, session }) => new Promise((ok) => {
+    const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("persist:web"));
+    setTimeout(ok, 8000, "the page never came");
+    w.on("did-navigate", function look(_, url) {
+      if (new URL(url).hostname !== "slow.example.com") return;
+      w.off("did-navigate", look);
+      ok(!w.getBackgroundThrottling());
+    });
+  }));
   await say('tool web {"pages":["https://slow.example.com/"]}');
-  await until(async () => (await inPage("location.hostname").catch(() => "")) === "slow.example.com", "the next page comes");
-  assert.equal(await weft.evaluate(({ webContents, session }) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web")).getBackgroundThrottling()), false, "it is awake while the agent reads");
+  assert.equal(await awake, true, "it is awake while the agent reads");
   await idle();
 });
 
