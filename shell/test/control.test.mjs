@@ -264,7 +264,9 @@ test("a letter that was held back arrives before the next one", async () => {
     };
     wc.sendInputEvent = function (e) {
       sendInputEvent.call(this, e);
-      if (e.type === "keyUp" && e.keyCode === "a") setImmediate(() => (globalThis.waited = press("b")));
+      if (e.type !== "keyUp" || e.keyCode !== "a") return;
+      // Once weft is done with what it does at once, but before any news of the window can come in: there the "a" can't have arrived.
+      (async () => { for (let i = 0; i < 50; i++) await null; globalThis.waited = press("b"); })();
     };
   });
   await box.focus();
