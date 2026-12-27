@@ -57,7 +57,7 @@
     <div class="across">
       <form class="ask" onsubmit={(e) => { e.preventDefault(); start(); }}>
         <div class="wish"><label class="sr" for="wish">What should happen with the project</label>
-          <textarea id="wish" rows="1" bind:value={text} placeholder="Run it and show me every page" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(); } }}></textarea>
+          <textarea spellcheck="false" id="wish" rows="1" bind:value={text} placeholder="Run it and show me every page" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(); } }}></textarea>
           <button class="send" title="Start (Enter)" disabled={busy || now?.gone}>Start</button></div>
         <div class="line">
           {#if at}

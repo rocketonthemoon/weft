@@ -67,7 +67,7 @@
     {#if !agents.list.length}<button class="go" onclick={onsettings}>Add an agent</button>
     {:else if draft}
       <form bind:this={form} aria-label={draft.id ? "Change the task" : "New task"} onsubmit={save}>
-        <label class="wide"><span>What should it do?</span><textarea rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
+        <label class="wide"><span>What should it do?</span><textarea spellcheck="false" rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
         <div class="fields">
           <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option></select></label>
           {#if draft.every === "week"}<label><span>Day</span><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select></label>{/if}

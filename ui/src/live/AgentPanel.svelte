@@ -253,7 +253,7 @@
             {#if loose(e).length}<div class="chips">{#each loose(e) as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-file"></i><span>{short(f)}</span></span>{/each}</div>{/if}
             {#if again?.id === e.id}
               <!-- svelte-ignore a11y_autofocus -->
-              <textarea aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
+              <textarea spellcheck="false" aria-label="Change the request" autofocus bind:value={again.text} onkeydown={(k) => { if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); sendAgain(e); } else if (k.key === "Escape") again = null; }}></textarea>
               <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
             {:else}
               {#if e.from}<small class="sender"><i aria-hidden="true" class="codicon codicon-hubot"></i>From {e.from}, not from you</small>{/if}

@@ -191,6 +191,10 @@ func (m *Manager) folder(dir string) string {
 		return ""
 	}
 	if !filepath.IsAbs(dir) {
+		// On Windows "/home/me" and "C:x" name no whole path, but are not in the project either: they stay as the agent wrote them.
+		if os.IsPathSeparator(dir[0]) || filepath.VolumeName(dir) != "" {
+			return dir
+		}
 		dir = filepath.Join(m.dir, dir)
 	}
 	dir = filepath.Clean(dir)
@@ -393,7 +397,7 @@ func (m *Manager) behind(dir, line string) string {
 		return ""
 	}
 	dir = m.folder(dir)
-	if filepath.IsAbs(dir) {
+	if dir != "" && !filepath.IsLocal(dir) {
 		return ""
 	}
 	s := m.Behind(dir, line)

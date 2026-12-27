@@ -173,7 +173,7 @@ test("the agent finds checks in any language, and the person decides", async () 
 
 /** Asks the agent for checks; it answers with these words. */
 const seek = async (answer) => {
-  writeFileSync(finds, answer);
+  writeFileSync(finds, answer.startsWith("rest ") ? answer : `rest 700; ${answer}`); // or it is over before anyone sees it
   await run().getByRole("button", { name: "Find checks with your agent" }).click();
   await win.getByText("Skipper looks for checks").waitFor();
 };
@@ -247,6 +247,7 @@ test("each check can be removed, and what weft found can be brought back", async
   assert.equal(await run().getByText(/removed\./).count(), 0, "weft does not find it again");
   await run().getByRole("button", { name: "Remove Lint" }).click();
   await run().getByText("1 removed.").waitFor();
+  await win.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Bring it back" && !b.disabled)); // it is saved
   await shoot("checks-removed");
   await win.reload(); // it is not found again
   await win.waitForSelector("footer");

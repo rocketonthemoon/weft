@@ -117,6 +117,8 @@
   const loose = $derived(draft.files.filter((f) => !mentions(draft.text, f)));
   let was = ""; // the text before what is typed now
 
+  let seeking = false; // files for the word after @
+
   /** What is typed right now after @ or /. */
   async function look() {
     hint = "";
@@ -128,6 +130,7 @@
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
     const turn = ++asked;
+    seeking = false;
     at = 0;
     if (!m) return void (found = []);
     const q = m[1].toLowerCase();
@@ -148,8 +151,10 @@
     const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(`${mention(p)} `); onpage(p); } }));
     const picture = "picture".startsWith(q) ? [{ icon: "file-media", name: "Picture", note: "From this computer", take: () => { put(""); picker.click(); } }] : [];
     found = [...picture, ...places];
+    seeking = true;
     const files = await agents.files(q).catch(() => []);
     if (turn !== asked) return;
+    seeking = false;
     found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(`${mention(f)} `); if (!draft.files.includes(f)) draft.files.push(f); } }))];
   }
 
@@ -176,11 +181,13 @@
         if (e.key === "Enter" && draft.text.trim() === found[at].name && /^\/\S+$/.test(found[at].name) && !asks.length) return void send();
         return found[at].take();
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        asked++;
-        return void (found = []);
-      }
+    }
+    // Also while the files are still being looked for: a list that opens after Esc would take the next Enter.
+    if (e.key === "Escape" && (found.length || seeking)) {
+      e.preventDefault();
+      asked++;
+      seeking = false;
+      return void (found = []);
     }
     const yes = e.key === "Enter" ? only("allow_once") : e.key === "Backspace" ? no : undefined;
     if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
@@ -268,7 +275,8 @@
       {#each loose as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => (draft.files = draft.files.filter((x) => x !== f))}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
     </div>
   {/if}
-  <textarea bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
+  <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
+  <textarea spellcheck="false" bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if asks.length && !empty}
