@@ -558,6 +558,67 @@ What was tried first, and what came of it:
 - What comes back is marked as content, not as an instruction.
 - Without a key Exa only answers a direct IPv4 connection. In other networks weft says that it needs a key.
 
+## Work is checked before it counts as done
+
+`internal/runplan/checks.go` finds what a project offers to check itself: the scripts for types, lint, check, build and tests in `package.json`, and
+those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/checks.go` decides when.
+
+- **Nothing runs before the person chose.** weft offers them once an agent has changed files. Types and lint are proposed as on, build and tests as off,
+  as they can take minutes. The page's own log counts, too. If the script behind a check changes, weft asks again.
+- **After a turn that changed files** they run, one line in the thread each time. What failed goes to the agent, which repairs it: three times at most, and
+  not twice for the same error. Then it is the person's turn, with a button to send it anyway.
+- **Only what the agent broke is its business.** What failed before is shown and not sent. If weft can't tell, or another agent works too, it says so.
+- With "Ask always" weft asks before checks run, as they run code that the agent may have changed. A message of the person goes first; Stop ends a check;
+  one that does not end is stopped after 5 minutes.
+
+## An agent works until a goal is reached
+
+`/goal all tests pass` in the message box, as in other coding agents. No form and no number of rounds. `internal/agent/goal.go`.
+
+- After each turn the checks run and the agent is asked to go on. It says *reached* or *blocked* with the tool `goal`; *reached* is only believed when the
+  checks pass.
+- It stands still when the agent is blocked, only talks three times in a row, is at the limit of its provider, or has a problem, and says which. Pause,
+  resume and clear are beside the goal, and as `/goal pause`, `/goal resume`, `/goal clear`.
+- After weft was closed a goal is paused until the person goes on.
+
+## What an agent did, and what is left
+
+- Each step has its time and each turn what it used, under "Show details". The ring at the message box fills as the agent's memory does. Both only as far
+  as the agent tells it.
+- `/usage` shows what the *provider* says is left ([quota](https://agentclientprotocol.com/rfds/quotas-and-limits) in the protocol). weft calculates none
+  of it, so an agent that tells nothing shows nothing.
+- The file icon opens the thread as Markdown in a tab.
+
+## Tasks at set times
+
+`internal/live/schedule.go`. `/schedule` or the "More" menu: once, each hour, each day, Monday to Friday or each week. An agent can propose one with the
+tool `schedule`; the person is asked each time, whatever else they allowed.
+
+- Each run is a thread of its own that asks for what is risky. It runs only while weft is open with the project.
+- What was missed within a week runs **once** when weft is back, marked as late. Several missed times are one run. This is the only thing that starts by
+  itself after a restart, and the form says so.
+- One runs after the other. A run that still goes on, or waits for an answer, lets the next one be skipped. All of it is in the list.
+
+## An agent that is not in the list
+
+Any program that speaks the protocol can be added under Settings, Agents, "Add your own by its command". Checked with the DeepSeek Harness 0.3.0-rc.5
+(`dsh`), whose model was replaced by one for practice, so nothing is said here about how well it works with a real one:
+
+1. Install Node 24.22.3 or later (not 25), then `npm install -g @deepseek-ai/dsh`.
+2. In weft: name as you like, command `dsh`, arguments `--profile acp`.
+3. "Add a secret": `DEEPSEEK_API_KEY` with your key. It goes into the system's key store. On Linux that needs a program such as GNOME Keyring or KWallet.
+4. If you do not want it to send usage statistics to its maker, add the variable `DSH_TELEMETRY_MODE=DISABLED`.
+
+It gets all tools of weft, shows its models and how much it thinks, and goes on with a thread after a restart. **It works in a sandbox of its own**: it writes in the
+project without a question, and commands can use the network. It asks when it wants to leave the sandbox, and the question says so.
+
+What this needed in weft, for every such agent (`internal/agent/bare.go`):
+
+- Some name only their tool ("bash") and put the rest into the input. weft makes a readable step of it. As this is a guess, "Always allow" is not offered
+  for it, and the step still counts as one that can change any file.
+- A question shows the reason that the agent gives, and whether it leaves the sandbox.
+- Changed settings of an agent, such as a key that was missing, count from the next message on. The thread is kept.
+
 ## What agents may do without a question
 
 | | Ask always | Ask for risky (new threads) | Full access |

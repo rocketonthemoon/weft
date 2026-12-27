@@ -4,7 +4,8 @@ weft works on your real files, so every failure is planned for. Four rules hold 
 
 1. A file is always whole: the old version or the new one, never half of one.
 2. Before weft changes or deletes something, the earlier version is stored. If that fails, weft does not write.
-3. After a failure weft deletes, sends and runs nothing by itself. It says what happened, and you choose.
+3. After a failure weft deletes, sends and runs nothing by itself. It says what happened, and you choose. One exception, which you set up yourself:
+   a scheduled task that was missed runs once.
 4. A message says what happened, what is safe and what to do next.
 
 "Test" names the check that proves a row. Tests that begin with `Test` are Go tests; the others are in `shell/test`. A row with "none" works by
@@ -112,6 +113,24 @@ design but has no test of its own.
 | An address on the web is a PDF or another file | It is not shown as an empty page. The search service reads it if you use that; otherwise the agent hears that it is a file | `web.test.mjs`, `TestWebTool` |
 | You type while an agent opens a page | The keyboard stays with you | `web.test.mjs` |
 | A page on the web leads to this computer, opens windows, or wants the camera or your place | All of that is refused | `web.test.mjs` |
+
+## Work that goes on by itself
+
+| What happens | What weft does | Test |
+| --- | --- | --- |
+| An agent says "done", and the project is broken | The checks find it and the agent repairs it | `TestAnAgentRepairsWhatItBroke` |
+| It can't repair it, or changes nothing | After three times, or the same error twice, it is your turn | `TestRepairsEnd`, `TestARepairThatFails` |
+| Something was broken before | It is shown, and not sent to the agent | `TestWhatWasBrokenBefore` |
+| An agent changes what a check runs | weft shows the new script and asks again before it runs | `TestAScriptThatChangesAsksAgain` |
+| A check never ends | It is stopped after 5 minutes, or when you press Stop | `TestACheckThatHangs`, `TestACheckThatDoesNotEnd` |
+| An agent says that a goal is reached, and it is not | It is not believed while a check fails | `TestReachedIsOnlyBelievedWhenTheChecksPass` |
+| An agent only talks and gets nowhere | The goal stands still after three such turns and says so | `TestAGoalThatStandsStill` |
+| Your plan with the provider is used up in the middle of a goal | The goal is paused | `TestAGoalAtTheLimit` |
+| weft is closed during a goal | It is paused, and only you let it go on | `TestNothingStartsAfterARestart`, after weft was closed a goal waits for the person |
+| A scheduled task was due while weft was closed | It runs once when weft is back, and says so. One for a single day that is more than a week ago does not run | `TestWhenItIsDue`, what was missed runs once when weft is back, and says so |
+| A task is due while its last run still goes on | That time is skipped, and the list says why | `TestSchedule` |
+| An agent wants to schedule something | You are asked each time | `TestAnAgentSchedules` |
+| The key of an agent is missing or wrong | Its own words, with a button to its settings. The new key counts from the next message on | `TestChangedSettingsCountAtOnce` |
 
 ## Someone means harm
 
