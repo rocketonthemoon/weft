@@ -13,6 +13,7 @@
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
 //	rest MS             does nothing for a while
+//	step MS             the same, as a tool call
 //	used IN OUT CACHE   tells what this turn used
 //	quota X             tells that X percent of the plan are used; none: there is no limit; broken: it can't say it
 //	wait                until it is stopped
@@ -51,10 +52,13 @@ type Agent struct {
 	weft   *acp.McpServer
 	last   string
 	stop   context.CancelFunc
+	texts  int
+	mid    midway
 }
 
 // Run answers on the standard streams. FAKE_MEMORY names a file that makes it remember sessions; FAKE_SIGNIN one that
 // has to be there before it works. FAKE_DELAY is how many milliseconds it takes to start.
+// With FAKE_STEER it takes messages while it works, and reads them after a step.
 // With FAKE_LATE it says so only when it gets a request, and signs in with a terminal.
 func Run() {
 	if f := os.Getenv("FAKE_SIGNIN"); f != "" && slices.Contains(os.Args, "--login") {
@@ -107,6 +111,9 @@ func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.Initiali
 		AgentCapabilities: acp.AgentCapabilities{PromptCapabilities: acp.PromptCapabilities{Image: true}}, AuthMethods: []acp.AuthMethod{}}
 	r.AgentCapabilities.McpCapabilities.Http = os.Getenv("FAKE_STDIO") == ""
 	r.AgentCapabilities.LoadSession = os.Getenv("FAKE_MEMORY") != ""
+	if os.Getenv("FAKE_STEER") != "" {
+		r.Meta = acp.Meta{"steering": json.RawMessage(`{"supported":true}`)}
+	}
 	if os.Getenv("FAKE_SIGNIN") != "" {
 		if os.Getenv("FAKE_LATE") != "" {
 			r.AuthMethods = append(r.AuthMethods, acp.AuthMethod{Terminal: &acp.AuthMethodTerminalInline{Id: "term", Name: "My subscription", Args: []string{"--login"}}})
@@ -236,7 +243,13 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 	send := func(u acp.SessionUpdate) {
 		_ = a.conn.SessionUpdate(context.WithoutCancel(ctx), acp.SessionNotification{SessionId: r.SessionId, Update: u})
 	}
-	say := func(s string) { send(acp.UpdateAgentMessageText(s)) }
+	a.begin()
+	a.texts++
+	say := func(s string) {
+		u := acp.UpdateAgentMessageText(s)
+		u.AgentMessageChunk.MessageId = acp.Ptr(acp.MessageId(fmt.Sprintf("text%d", a.texts)))
+		send(u)
+	}
 	text := ""
 	for _, b := range r.Prompt {
 		if b.Text != nil && !strings.HasPrefix(b.Text.Text, "[") {
@@ -254,11 +267,25 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 		text = repair(f)
 	}
 	var used *acp.Usage
-	for line := range strings.SplitSeq(text, "\n") {
+	lines := strings.Split(text, "\n")
+	step := false
+	for n := 0; ; n++ {
+		if n >= len(lines) || step { // it reads what came meanwhile after a step, and at the end
+			more := a.read(n >= len(lines))
+			if len(more) > 0 || step {
+				a.texts++
+			}
+			lines = slices.Insert(lines, min(n, len(lines)), more...)
+		}
+		if n >= len(lines) {
+			break
+		}
+		line := lines[n]
 		if ctx.Err() != nil {
 			return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 		}
 		what, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		step = slices.Contains([]string{"step", "read", "look", "write", "sneak", "run", "tool"}, what)
 		name, body, _ := strings.Cut(rest, " ")
 		body = strings.ReplaceAll(body, `\n`, "\n")
 		path := name
@@ -364,6 +391,14 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 		case "rest":
 			ms, _ := strconv.Atoi(rest)
 			time.Sleep(time.Duration(ms) * time.Millisecond)
+		case "step":
+			ms, _ := strconv.Atoi(rest)
+			send(acp.StartToolCall(id, "Step "+rest, acp.WithStartKind(acp.ToolKindOther), acp.WithStartStatus(acp.ToolCallStatusInProgress)))
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(ms) * time.Millisecond):
+			}
+			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
 		case "wait":
 			<-ctx.Done()
 		case "pretend": // asks for a command in another folder, and calls it something else

@@ -32,6 +32,8 @@ design but has no test of its own.
 | --- | --- | --- |
 | It crashes, hangs or never answers | Says so. Its changes stay in the review: keep, reject or undo | `TestAnAgentThatDiesOrHangs` |
 | weft or the computer stops while it works | The thread is there again, with the files it changed. Waiting messages come back, and are not sent by themselves | `TestCutOffTurn`, `TestQueueIsKept` |
+| You press Stop before it read your message | The message waits, and only you send it | `TestStopKeepsWhatWasNotRead` |
+| It ends just when you send a message | It is answered once: in this turn or in the next | `TestMessageAtTheEnd` |
 | It changes or deletes files | A turn, a file or one place in it can be undone. `.env` files too | `TestKeepRejectUndo`, `TestSecretFiles` |
 | You change the same file | Undo leaves your version alone and names the file | `TestLateLook` |
 | It asks for a file outside of the project | Refused | `TestFilesStayInside` |

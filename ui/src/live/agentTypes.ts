@@ -27,7 +27,7 @@ export interface Quota { pools: Pool[] | null }
 export interface Pool { poolId: string; label?: string; description?: string; url?: string; state?: string; meters: Meter[] | null }
 export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; marks?: Mark[]; files?: string[]; undo?: boolean;
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; marks?: Mark[]; files?: string[]; undo?: boolean; midway?: boolean /* read while it worked on the one before */;
   tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }
@@ -36,12 +36,14 @@ export interface Goal { text: string; turns: number; spent: number; since?: numb
 export interface Option { id: string; name: string; category?: string; asks?: string; value: string; values: { value: string; name: string; about?: string }[] }
 export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
+/** A message that waits. given: the agent has it, and reads it after its current step. kept: only the person sends it. */
+export interface Waiting { id: number; text: string; given?: boolean; kept?: boolean; from?: string }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
   halted?: boolean; goal?: Goal; quota?: Quota; failing?: string[]; // checks that failed at the end
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
-  images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
+  images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: Waiting[]; midway?: boolean /* it reads messages while it works */; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }
 /** What an agent does by itself at set times. Times are of the clock on the wall. */
 export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week"; at: string; day: number; date?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }

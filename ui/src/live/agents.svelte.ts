@@ -12,6 +12,9 @@ export interface HandGroup { id: string; name: string; about: string; on: boolea
 export const offers = () => call<Offer[]>("GET", "/live/agents/registry");
 export const tryAgent = (id: string) => call<{ name: string }>("POST", "/live/agents/try", { id });
 
+/** A request that weft wrote for the person: its first lines, and what is only for the agent. */
+export const parts = (text: string) => { const at = text.indexOf("\n\n---\n"); return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + 6)]; };
+
 export class Agents {
   list = $state.raw<Agent[]>([]);
   first = $state("");
@@ -154,13 +157,22 @@ export class Agents {
   /** Sends to the open thread, or starts one with the agent that the person chose for new threads. */
   /** A picture that is still being taken for the next message. */
   marking: Promise<void> | null = null;
-  async send(r: Request, fresh = false) {
+  /** now: the agent stops for it. */
+  async send(r: Request, fresh = false, now = false) {
     const coming = fresh ? null : this.#started;
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
-    await this.ask("POST", "/live/threads/ask", { thread: id, ...r, images: r.images.map(({ data, mime }) => ({ data, mime })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime }) => ({ data, mime })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
     this.sent(id, r);
   }
   sent: (thread: string, r: Request) => void = () => {};
+  /** Takes a message out that waits, to change it. It is in the message box of its thread again. */
+  async edit(waiting: number) {
+    const thread = this.open;
+    const r = await this.ask<Request>("POST", "/live/threads/queue", { thread, waiting });
+    const [text, more] = parts(r.text);
+    this.back(thread, { text, images: r.images ?? [], about: r.about ?? null, marks: r.marks ?? [], files: r.files ?? [], more: more || undefined });
+  }
+  back: (thread: string, r: Request) => void = () => {};
   /** Called when the person took changes of an agent back. */
   restored = () => {};
   async act(what: string, body: object = {}) {

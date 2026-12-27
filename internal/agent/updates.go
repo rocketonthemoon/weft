@@ -57,13 +57,17 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	if t.replay { // the agent tells an old thread again; weft has its own copy
 		return nil
 	}
+	defer m.hand(t)
 	switch {
 	case u.AgentMessageChunk != nil:
+		m.hears(t, chunkOf(u.AgentMessageChunk.MessageId), false)
 		m.say(t, "text", u.AgentMessageChunk.Content)
 	case u.AgentThoughtChunk != nil:
+		m.hears(t, "", false)
 		m.say(t, "thought", u.AgentThoughtChunk.Content)
 	case u.ToolCall != nil:
 		x := u.ToolCall
+		m.hears(t, "", true)
 		e := t.tool(string(x.ToolCallId))
 		set := acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: acp.PatchSet(x.Title)}
 		if x.Kind != "" {
@@ -216,6 +220,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if x.Kind == "execute" && x.Command != "" && bareKinds[strings.ToLower(x.Title)] == "execute" {
 		x.Title = x.Command
 	}
+	if v, ok := u.Status.Value(); ok && v != "pending" && v != "in_progress" && slices.Contains([]string{"pending", "in_progress", "rejected"}, x.Status) {
+		t.stepped()
+	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && (x.stopped || t.stopping) {
 			x.Status = "stopped"
@@ -329,7 +336,7 @@ func (t *thread) last(kind string) *Entry {
 		if e.Type == kind {
 			return e
 		}
-		if e.Type == "user" {
+		if e.Type == "user" && !e.Midway {
 			return nil
 		}
 	}
@@ -341,7 +348,7 @@ func (t *thread) tool(id string) *Entry {
 		if e.Tool != nil && e.Tool.ID == id {
 			return e
 		}
-		if e.Type == "user" {
+		if e.Type == "user" && !e.Midway {
 			break
 		}
 	}

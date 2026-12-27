@@ -37,7 +37,7 @@ export const shortcuts: { name: string; list: Shortcut[] }[] = [
     { name: "New line", keys: ["Shift Enter"] },
     { name: "Stop", keys: ["Esc"] },
     { name: "Details of the agent's work", keys: ["Mod Shift O"] },
-    { name: "Allow", keys: ["Mod Enter"] },
+    { name: "Allow, or stop the agent and send now", keys: ["Mod Enter"] },
     { name: "Reject", keys: ["Mod Backspace"] },
   ] },
   { name: "Pages on the canvas", list: [

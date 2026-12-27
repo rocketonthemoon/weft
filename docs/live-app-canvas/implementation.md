@@ -560,6 +560,21 @@ What was tried first, and what came of it:
 - What comes back is marked as content, not as an instruction.
 - Without a key Exa only answers a direct IPv4 connection. In other networks weft says that it needs a key.
 
+## Messages while an agent works
+
+- **Enter** hands the message to the agent, which reads it after its current step (`internal/agent/midway.go`). The agents say in
+  their first answer that they can (`_session/steering`, an extension of the protocol). For all others, and for `/` commands, it waits
+  until the turn ends.
+- **It stands as waiting until the agent goes on.** No agent tells when it has read a message. weft sees it: a step ended, or another
+  answer begins. Then the message moves into the thread, at that place.
+- **Send now**, or Ctrl+Enter, stops the agent and sends it as the next message.
+- **Several are one pile**, with the newest on top. "Send now" and "Edit" there are for all of them. A click on it shows each.
+- **A waiting message can be edited or taken out**, as long as the agent does not have it. No agent gives one back, so weft hands it over only
+  after 5 seconds (`Options.Hold`), or when the turn ends.
+- **Stop loses none.** An agent forgets what it had not read when it is stopped, so weft keeps it, and only you send it.
+- **When the agent asks something**, you answer it, or type what it should do instead and press "Reject and say this". What you began to
+  type before the question came rejects nothing: with Enter it waits.
+
 ## Work is checked before it counts as done
 
 `internal/runplan/checks.go` finds what a project offers to check itself: the scripts for types, lint, check, build and tests in `package.json`, and

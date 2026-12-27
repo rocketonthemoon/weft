@@ -462,7 +462,7 @@ func TestStopAndQueue(t *testing.T) {
 	b.must(b.m.Ask(b.thread, Request{Text: "write a second\nwait"}))
 	b.must(b.m.Ask(b.thread, Request{Text: "say later"}))
 	h, _ := b.until(Working)
-	if !reflect.DeepEqual(h.Queue, []string{"say later"}) {
+	if len(h.Queue) != 1 || h.Queue[0].Text != "say later" {
 		t.Errorf("queue %v", h.Queue)
 	}
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
@@ -476,7 +476,7 @@ func TestStopAndQueue(t *testing.T) {
 	if list[len(list)-1].Type != "note" || len(h.Queue) != 1 {
 		t.Errorf("%+v %+v", h, list[len(list)-1])
 	}
-	b.must(b.m.Queue(b.thread, 0, true))
+	b.must(b.m.SendNow(b.thread, h.Queue[0].ID))
 	if _, list := b.until(Idle); list[len(list)-1].Text != "later" {
 		t.Errorf("%+v", list[len(list)-1])
 	}
@@ -780,13 +780,13 @@ func TestQueueIsKept(t *testing.T) {
 	b.open()
 	h, _, err := b.m.Read(t.Context(), b.thread)
 	b.must(err)
-	if !reflect.DeepEqual(h.Queue, []string{"write a later"}) {
-		t.Fatalf("%q", h.Queue)
+	if len(h.Queue) != 1 || h.Queue[0].Text != "write a later" {
+		t.Fatalf("%+v", h.Queue)
 	}
 	b.ask("write b now") // another request does not take the old one along
 	b.is("a", "(none)")
 	b.is("b", "now")
-	b.must(b.m.Queue(b.thread, 0, true))
+	b.must(b.m.SendNow(b.thread, h.Queue[0].ID))
 	for range 200 {
 		if _, err := os.Stat(filepath.Join(b.dir, "a")); err == nil {
 			break

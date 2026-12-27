@@ -210,7 +210,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 			runplan.Explain(project.Folder, &p)
 			return p.Means
 		},
-		Checks: s.checker(ss),
+		Checks: s.checker(ss), Hold: 5 * time.Second,
 	})
 	if err != nil {
 		return nil, err

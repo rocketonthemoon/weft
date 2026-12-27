@@ -135,7 +135,7 @@ test("in a small window the question and the message keep their room", async () 
   await win.keyboard.press("Enter");
   await strip().waitFor();
   for (const s of ["say one", "say two", "say three"]) { await box().fill(s); await win.keyboard.press("Enter"); }
-  await win.getByText("3 messages are sent next").waitFor();
+  await win.getByRole("button", { name: "3 messages wait" }).waitFor();
   const high = await win.evaluate(() => document.querySelector(".thread").clientHeight);
   await shoot("goal-small");
   assert.ok(high > 80, `${high}`);

@@ -248,7 +248,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	defer m.mu.Unlock()
 	id, instead := m.askPerson(ctx, t, e)
 	if instead != nil { // the agent only hears yes or no now, and the rest right after its turn
-		t.queue = slices.Insert(t.queue, 0, *instead)
+		t.wait(*instead, true)
 		m.headChanged(t)
 		m.save(t)
 	}
