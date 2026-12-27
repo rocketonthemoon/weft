@@ -277,8 +277,9 @@ test("a file that is opened again while it closes without saving stays open", as
   await win.getByRole("button", { name: "Don't save" }).click();
   await file("again.txt").click();
   await until(() => kept, "what was typed is kept first");
+  await until(async () => (await lines()) === "as it was", "it is open again, without what was typed");
   await new Promise((r) => setTimeout(r, 600));
-  assert.match(await lines(), /^as it was$/);
+  assert.equal(await lines(), "as it was", "and stays open");
   await win.unroute(slow);
   await win.getByRole("button", { name: /^Close again.txt/ }).click();
 });
