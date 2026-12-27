@@ -17,6 +17,7 @@ import (
 // starts normally stays in it. Programs that made another group are found through their parents.
 type tree struct {
 	pid  int
+	mark string // in the environment of all that it started, or ""
 	mu   sync.Mutex
 	seen map[int]bool // found outside of the group: once their parents are gone they can't be found again
 }
@@ -114,6 +115,13 @@ func (t *tree) all() map[int]running {
 		every[pid] = running{group, strings.Join(f[4:], " ")}
 		if group == t.pid && pid != t.pid {
 			found[pid] = every[pid]
+		}
+	}
+	if t.mark != "" {
+		for _, pid := range withMark(t.mark) {
+			if p, ok := every[pid]; ok && pid != t.pid {
+				found[pid] = p
+			}
 		}
 	}
 	todo := []int{t.pid}

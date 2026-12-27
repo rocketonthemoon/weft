@@ -215,7 +215,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.Title = x.Command
 	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
-		if x.Status = string(v); x.Status == "failed" && x.stopped {
+		if x.Status = string(v); x.Status == "failed" && (x.stopped || t.stopping) {
 			x.Status = "stopped"
 		}
 		if e.Ended = 0; x.Status != "pending" && x.Status != "in_progress" {

@@ -140,7 +140,7 @@ design but has no test of its own.
 | A task is due while its last run still goes on | That time is skipped, and the list says why | `TestSchedule` |
 | A task is due while another task still goes on | It shows what it waits for, and runs after that | `TestScheduleSaysWhatItWaitsFor` |
 | An agent wants to schedule something | You are asked each time. The run may do no more than that agent, and hears that an agent wrote it | `TestAnAgentSchedules`, `TestScheduleOfAnAgent` |
-| You press Stop, and a server that the agent started by itself goes on | The thread names it. It ends when you close the project. Not on Windows, where weft can't see it | `TestStopSaysWhatGoesOn` |
+| You press Stop, and a server that the agent started by itself goes on | The thread names it. It ends when you close the project. Not on Windows, and on a Mac not a program of Apple's that hides itself: weft can't see those | `TestStopSaysWhatGoesOn` |
 | You press Stop while the agent still starts | What you wrote waits for you | `TestStopWhileItStarts` |
 | A command changes a file that another, finished thread had changed | It belongs to the thread that ran the command, so it is in its review, its checks and its undo | `TestFinishedThreadOwnsNoLaterChange` |
 | An agent sends one message of more than 10 MB, or an answer without an end | The first ends the agent, with the true reason. The second is cut at 2 MB, and says so | `TestMessageThatIsTooLarge`, `TestLongAnswerIsCut` |

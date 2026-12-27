@@ -31,6 +31,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -353,8 +354,12 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 		case "huge": // more than the connection takes at once
 			say(strings.Repeat("x", 11<<20))
 		case "server": // goes on when the agent stops
-			cmd := exec.Command("sleep", "30")
-			if err := cmd.Start(); err != nil {
+			line := "sleep 30 >/dev/null 2>&1 &"
+			if runtime.GOOS == "linux" { // as agents do it: it has no parent any more, and a session of its own
+				line = "setsid " + line
+			}
+			cmd := exec.Command("sh", "-c", line)
+			if err := cmd.Run(); err != nil {
 				say("no: " + err.Error())
 			}
 		case "hang":

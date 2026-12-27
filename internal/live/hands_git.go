@@ -122,7 +122,8 @@ func (s *Server) gitTools() {
 				}
 			}
 			if len(changed) > 0 {
-				text += "\n\nA commit can run what is in " + strings.Join(changed, ", ") + ", which changed since the last commit."
+				// First: a long message would push it out of sight.
+				text = "This commit can run what is in " + strings.Join(changed, ", ") + ", which changed since the last one.\n\n" + text
 			}
 			return words{text: text, exact: true, risky: len(changed) > 0}, nil
 		},

@@ -3,6 +3,7 @@ package term
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -179,6 +180,8 @@ func (t *Term) Stop() {
 	<-t.done
 }
 
+const groupMark = "WEFT_GROUP"
+
 // Group is a program without a terminal, together with everything it starts.
 type Group struct {
 	t   *tree
@@ -188,13 +191,16 @@ type Group struct {
 // StartGroup starts cmd so that it can be ended with everything it starts.
 func StartGroup(cmd *exec.Cmd) (*Group, error) {
 	detach(cmd)
-	cmd.Env = marked(slices.Clone(cmd.Environ()))
+	mark := groupMark + "=" + rand.Text() // a program that leaves its group and its parents still has it
+	cmd.Env = append(marked(slices.Clone(cmd.Environ())), mark)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	pid := cmd.Process.Pid
 	note(pid, true)
-	return &Group{newTree(pid), pid}, nil
+	t := newTree(pid)
+	t.mark = mark
+	return &Group{t, pid}, nil
 }
 
 // Look remembers what the program has started so far, so that it can still be ended once the program is gone.

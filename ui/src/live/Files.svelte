@@ -314,9 +314,9 @@
   h3 { margin: 12px 0 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 34px; color: var(--ink-hi); }
   .row.was { height: 26px; padding-left: 12px; cursor: default; }
   .was span { flex: 1; color: var(--ink-3); text-decoration: line-through; }
-  .was button, .rest { flex: none; height: 22px; padding: 0 8px; border-radius: 2px; color: var(--ink-hi); }
-  .was button:hover, .rest:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .rest { margin-left: 4px; color: var(--ink-3); }
+  .was button, .rest { flex: none; height: 22px; padding: 0 8px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .was button:hover, .rest:hover { text-decoration: underline; }
+  .rest { margin-left: 4px; }
   p.ask { margin: 0 0 16px; padding: 0; }
   div.ask { display: flex; align-items: center; gap: 8px; }
   .ask label { display: flex; flex: 1; align-items: center; gap: 6px; }

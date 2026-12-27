@@ -207,7 +207,7 @@
   // When weft asks before the agent uses it. The agent's own choices are its own.
   const ways = $derived([
     { id: "ask", name: "Ask always", about: "Before everything except looking, also files and commands" },
-    { id: "risky", name: "Ask for risky", about: "Before a command, a push, another branch, files that run by themselves" },
+    { id: "risky", name: "Ask for risky", about: "Before a push, another branch, a terminal, and commands and risky files that go through weft" },
     { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
   ]);
   const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
@@ -289,8 +289,8 @@
       {#if t}
         <Pick end label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
           groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, ...w })), take: (access) => agents.act("access", { access }).catch(onerror) },
-            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
-          last={{ name: "Choose what agents can do", take: onpowers }}><span>{way}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself, for its own files and commands`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
+          last={{ name: "Choose what agents can do", take: onpowers }}><i aria-hidden="true" class="codicon codicon-shield"></i><span>{way}{#if mode && t.access !== "full"}{" "}<span class="d">{name}: {said(mode)}</span>{/if}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/if}
     </div>
   {/if}
@@ -311,10 +311,10 @@
   .words .first:hover { background: var(--blue-hover); }
   .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 32px; min-width: 0; padding: 0 2px; }
-  .models { display: flex; flex: 1; gap: 14px; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 3px; height: 24px; color: var(--ink); }
-  .option:hover:enabled { color: var(--ink-hi); }
+  .set { position: relative; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
+  .models { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option:hover:enabled { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; }
   .option i { font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }

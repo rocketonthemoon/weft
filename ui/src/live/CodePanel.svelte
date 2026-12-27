@@ -180,7 +180,7 @@
 
 <section aria-label="Code">
   {#if t}
-    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<span class="space"></span>{#if page}<span class="shown">Shown on<button class="chip" title="Look at it on the canvas" onclick={() => onpage(page)}><i aria-hidden="true" class="codicon codicon-browser"></i>{page}</button></span>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
+    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button class="save" disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<span class="space"></span>{#if page}<span class="shown"><span class="on">Shown on</span><button class="chip" title="Look at it on the canvas" onclick={() => onpage(page)}><i aria-hidden="true" class="codicon codicon-browser"></i>{page}</button></span>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div class="ask" role="alert" {@attach (n) => n.querySelector<HTMLElement>(".go")?.focus()} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); goOn(); } }}><span>Save your changes to {short(t.path)}?</span>
@@ -207,11 +207,12 @@
 </section>
 
 <style>
-  section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); container-type: inline-size; }
   .bar { display: flex; align-items: center; gap: 14px; flex: none; height: 40px; padding: 0 18px 0 16px; color: var(--ink-3); }
   .d { color: var(--ink-3); }
   .bar b { font-weight: 400; color: var(--ink-hi); }
-  .shown { display: flex; align-items: center; gap: 7px; }
+  .shown { display: flex; align-items: center; gap: 7px; flex: none; white-space: nowrap; }
+  @container (max-width: 460px) { .bar { gap: 10px; } .bar .on { display: none; } } /* the name of the file needs the room */
   .bar .chip { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
   .chip i { font-size: 14px; }
   .space { flex: 1; }
@@ -220,6 +221,8 @@
   .path .d { flex: 0 1000 auto; } /* the name goes last */
   .says { flex: none; white-space: nowrap; }
   .bar button { height: 28px; border-radius: 2px; color: var(--ink); }
+  .bar .save { flex: none; padding: 0 13px; border: 1px solid var(--edge); }
+  .bar .save:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .bar button:hover:enabled { color: var(--ink-hi); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 6px 18px 6px 16px; background: var(--over); color: var(--ink-hi); }

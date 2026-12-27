@@ -92,7 +92,7 @@
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}
         <div class="hunk" tabindex="-1" role="group" aria-label="Change at line {line(h)}">
-          <div class="which"><b title="F7: next change, Shift+F7: the one before">Line {line(h)}</b>{#if isDesign(shown.path) && layers(h)}<span>{layers(h)}</span>{/if}{#if h.yours}<em title="Reject takes back both.">You changed this place too</em>{/if}<span class="g"></span><button class="quiet" disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button class="plain" disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+          <div class="which"><b title="F7: next change, Shift+F7: the one before">Line {line(h)}</b>{#if isDesign(shown.path) && layers(h)}<span>{layers(h)}</span>{/if}{#if h.yours}<em title="Reject takes back both.">You changed this place too</em>{/if}<span class="g"></span><button class="plain" disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button class="plain" disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
           <DiffLines hunk={h} numbers path={shown.path} wrap={isDesign(shown.path)} />
         </div>
       {/each}
@@ -114,9 +114,8 @@
   .path:hover:enabled { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .d { color: var(--ink-3); }
   .g { flex: 1; }
-  .plain, .go, .quiet { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
-  .plain:hover:enabled, .quiet:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
-  .quiet { padding: 0 8px; border: 0; }
+  .plain, .go { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .plain:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .path:disabled { color: var(--ink-hi); }
   .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }

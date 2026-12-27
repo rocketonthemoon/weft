@@ -531,8 +531,8 @@
   .low .edits { flex-flow: row wrap; align-items: center; padding: 4px 4px 4px 10px; }
   .low .edits .sum { flex: 1; width: 0; padding-right: 0; }
   .low .edits .sum strong, .low .edits .tools .space { display: none; }
-  .low .edits .tools { gap: 0; }
-  .low .edits .tools .keep { padding: 0 8px; }
+  .low .edits .tools button:not(.see) { padding: 0 8px; }
+  .low .edits .tools .see { margin-right: 4px; }
   .low .edits ul { order: 3; flex: 1 0 100%; max-height: 72px; }
   .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }
   .sum strong { color: var(--ink-hi); font-weight: 600; }
@@ -545,13 +545,15 @@
   .edits li { display: flex; align-items: center; gap: 6px; height: 24px; }
   .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tools { display: flex; align-items: center; gap: 4px; }
+  .tools { display: flex; align-items: center; gap: 6px; }
   .request .tools { justify-content: flex-end; }
-  .tools .see[aria-pressed="true"] { padding: 0 14px; background: var(--over); }
-  .tools button { height: 28px; padding: 0 8px; border-radius: 2px; }
-  .tools .keep, .tools .go { padding: 0 13px; border: 1px solid var(--edge); }
+  .tools .see[aria-pressed="true"] { text-decoration-color: var(--ink-hi); text-decoration-thickness: 2px; }
+  /* What goes somewhere is underlined, what does something has a frame. */
+  .tools button { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .tools .see { padding: 0; border: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .tools .go { border-color: var(--blue); }
-  .tools button:hover:enabled:not(.go) { background: var(--hover); }
+  .tools button:hover:enabled:not(.go, .see) { background: var(--hover-2); border-color: var(--ink-hi); }
+  .tools .see:hover { text-decoration-color: currentcolor; }
   .tools button:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .none { padding: 24px 12px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-hi); }

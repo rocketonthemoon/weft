@@ -88,7 +88,7 @@ test("model, effort and permission are chosen under the message, before the firs
   await win.waitForTimeout(100);
   assert.equal(await at(), there);
   await win.keyboard.press("Escape");
-  const x = async (name) => (await button(name).boundingBox()).x;
+  const x = async (name) => { const b = await button(name).boundingBox(); return b.y * 10000 + b.x; }; // as one reads: in a narrow column they stand in lines
   assert.equal((await x(/^Model/)) < (await x(/^Effort/)) && (await x(/^Effort/)) < (await x(/^What the agent may do/)), true);
   // How the agent itself asks stands with when weft asks, and is not mixed up with it.
   await button(/^What the agent may do/).click();
