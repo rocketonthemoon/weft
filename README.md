@@ -90,7 +90,7 @@ first; otherwise both stay installed.
 | [`ui/`](ui/) | the interface (Svelte 5) |
 | [`cmd/weft-core/`](cmd/weft-core/) | the Go program behind the window. It works with files, commands, git and agents |
 | [`internal/`](internal/) | its parts: `live` (what the interface asks for), `agent`, `gitcli`, `source` (finds the code of an element), `runplan` (how to run a project), `term`, `restore` (undo), `history` (earlier versions), `safe` (writes whole files), `disk` (room that is left), `store` (SQLite), `tools` (what an agent can use in weft), `pdfutil`, `videoutil` |
-| [`docs/live-app-canvas/`](docs/live-app-canvas/) | the plan, the first design, and [what can go wrong](docs/live-app-canvas/failures.md) |
+| [`docs/live-app-canvas/`](docs/live-app-canvas/) | the plan, the look, and [what can go wrong](docs/live-app-canvas/failures.md) |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to work on it.
 

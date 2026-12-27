@@ -13,6 +13,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["ui/vite.config.ts"],
-  "exclude": ["**/graft/**"]
+  "include": ["ui/vite.config.ts"]
 }
