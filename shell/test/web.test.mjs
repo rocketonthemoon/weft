@@ -26,8 +26,11 @@ const last = () => win.locator(".thread > .says").last().innerText();
 const ask = async (text) => { await say(text); await win.waitForTimeout(300); await idle(); return last(); };
 const tab = (name) => win.locator(".files").getByRole("tab", { name });
 const front = () => win.locator(".files").getByRole("tab", { selected: true }).innerText();
-/** The page of the web itself, which is not a part of weft's page. */
-const inPage = (code) => weft.evaluate(({ webContents, session }, js) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web"))?.mainFrame.executeJavaScript(js) ?? null, code);
+/** The page of the web itself, which is not a part of weft's page. Chromium never answers what is asked just as another page takes its place. */
+const inPage = (code) => weft.evaluate(({ webContents, session }, js) => Promise.race([
+  webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web"))?.mainFrame.executeJavaScript(js) ?? null,
+  new Promise((_, no) => setTimeout(no, 3000, new Error("the page did not answer"))),
+]), code);
 const views = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.map((v) => ({ shown: v.getVisible(), ...v.getBounds() })));
 /** Clicks where an element of that page is, as the person's mouse does. */
 const clickIn = async (selector) => {
@@ -112,7 +115,7 @@ test("a page opens in the background, in a tab apart from everything else", asyn
   assert.equal(await tab("Ferries").count(), 1);
   assert.equal((await views()).some((v) => v.shown), false, "nobody sees it yet");
   // It gets nothing of this computer.
-  await until(() => inPage("window.refused && window.kept"), "it was refused");
+  await until(() => inPage("window.refused && window.kept").catch(() => false), "it was refused");
   assert.deepEqual(await inPage("[typeof weftShell, typeof require, typeof process]"), ["undefined", "undefined", "undefined"]);
   assert.deepEqual(hits, []);
   assert.equal(await weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
@@ -150,12 +153,12 @@ test("a page is read without its menus, and little is read quickly", async () =>
 test("a page that nobody looks at stands still, and goes on when it is seen", async () => {
   assert.match(await ask('tool web {"pages":["https://docs.example.com/film"]}'), /A film runs here/);
   // Whether it draws can't be seen here: Playwright keeps it awake. rest.test.mjs looks at that.
-  const still = async () => (await inPage("document.querySelector('#v').paused")) && weft.evaluate(({ webContents, session }) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web")).getBackgroundThrottling());
+  const still = async () => (await inPage("document.querySelector('#v').paused").catch(() => false)) && weft.evaluate(({ webContents, session }) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web")).getBackgroundThrottling());
   const rests = () => until(still, "the film stands still");
   await rests();
   await win.locator(".files .tab").nth(1).getByRole("tab").click();
   await until(async () => (await views()).some((v) => v.shown), "the page shows");
-  await until(async () => !(await inPage("document.querySelector('#v').paused")), "the film goes on");
+  await until(async () => (await inPage("document.querySelector('#v').paused").catch(() => null)) === false, "the film goes on");
   assert.equal(await still(), false);
   await win.locator(".files .first").getByRole("tab").click();
   await rests();
@@ -227,7 +230,7 @@ test("the person takes the page, and the agent waits", async () => {
   await page.getByRole("button", { name: "Let Skipper go on" }).click();
   // A click in the page takes it as well.
   await page.getByText("Skipper reads this page.").waitFor();
-  await until(() => inPage("!!document.querySelector('#b')"), "the page is there");
+  await until(() => inPage("!!document.querySelector('#b')").catch(() => false), "the page is there");
   await clickIn("#b");
   if (await page.getByText("You have this page.").waitFor({ timeout: 1500 }).then(() => true, () => false)) await page.getByRole("button", { name: "Let Skipper go on" }).click();
   await win.waitForTimeout(300);
