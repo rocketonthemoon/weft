@@ -83,6 +83,7 @@
   }
 
   export async function send() {
+    await agents.marking; // the picture of what was marked a moment ago goes with it
     if (empty) return;
     if (/^\s*\/(usage|cost)\s*$/.test(draft.text)) return usage();
     if (goalAlone()) return;
@@ -235,14 +236,14 @@
     </div>
   {/if}
   {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
-    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !(draft.about && i === 0)}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
+    <div class="picture"><img src={src(p)} alt="Goes with your message" />{#if !p.mark}<button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
   {/each}</div>{/if}
   {#if draft.images.length && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if draft.about || draft.files.length || draft.more}
     <div class="chips">
       {#if draft.more}<span class="chip" title={draft.more}><i aria-hidden="true" class="codicon codicon-note"></i><span>Details for the agent</span><button aria-label="Remove the details for the agent" onclick={() => (draft.more = undefined)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/if}
       {#if draft.about}
-        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{draft.about.page}</span><button aria-label="Remove {draft.about.page}" onclick={() => { if (draft.about?.element) draft.images.splice(0, 1); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        <span class="chip page" title={draft.about.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{draft.about.page}</span><button aria-label="Remove {draft.about.page}" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
         {#if draft.about.source}<span class="chip" title={draft.about.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(draft.about.source)}</span></span>{/if}
       {/if}
       {#each draft.files as f, i (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => draft.files.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}

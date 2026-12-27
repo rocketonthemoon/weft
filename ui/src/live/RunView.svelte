@@ -1,9 +1,9 @@
 <script lang="ts">
   import State from "./State.svelte";
-  import ChecksList from "./ChecksList.svelte";
+  import ChecksList, { type Chosen } from "./ChecksList.svelte";
   import type { Check, Checks, Running } from "./api.ts";
 
-  let { processes, helper, busy, onrestart, onstop, onshow, onfix, onedit, checks, proposed = $bindable(), seeker, onseek, onchecks, oncheck, onerror }: { checks: Checks | null; proposed: Check[]; seeker: string; onseek: () => void; onchecks: (list: Check[], gone: Check[], repair: boolean) => Promise<unknown>; oncheck: (on: boolean) => void; onerror: (e: unknown) => void; processes: Running[]; helper: string; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
+  let { processes, helper, busy, onrestart, onstop, onshow, onfix, onedit, checks, proposed = $bindable(), chosen = $bindable(), seeker, onseek, onchecks, oncheck, onerror }: { checks: Checks | null; proposed: Check[]; chosen: Chosen | null; seeker: string; onseek: () => void; onchecks: (list: Check[], gone: Check[], repair: boolean) => Promise<unknown>; oncheck: (on: boolean) => void; onerror: (e: unknown) => void; processes: Running[]; helper: string; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
   const failed = (p: Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
   const says = (p: Running) => (p.status === "running" ? "Running" : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : failed(p) ? "Failed" : "Stopped");
   const why = (p: Running) => p.problem || (p.code > 0 ? `It ended with code ${p.code}. The terminal says why.` : "");
@@ -34,7 +34,7 @@
   <p class="none">Nothing runs yet. weft asks before it runs a command.</p>
 {/each}
 {#if processes.length}<button class="link" onclick={onedit}>Change the commands</button>{/if}
-{#if checks}<ChecksList {checks} bind:proposed {seeker} {onseek} onchoose={onchecks} onrun={() => oncheck(true)} onstop={() => oncheck(false)} {onerror} />{/if}
+{#if checks}<ChecksList {checks} bind:chosen bind:proposed {seeker} {onseek} onchoose={onchecks} onrun={() => oncheck(true)} onstop={() => oncheck(false)} {onerror} />{/if}
 
 <style>
   .top { display: flex; align-items: center; height: 40px; padding: 0 8px 0 12px; }

@@ -83,6 +83,12 @@ func TestDetect(t *testing.T) {
 		"index.html of an app is not a site": {map[string]string{
 			"package.json": `{"scripts":{"dev":"vite"},"devDependencies":{"vite":"1"}}`, "index.html": "", "web/index.html": "",
 		}, []string{"Web app: npm run dev"}},
+		"a site with a package.json for its linter alone": {map[string]string{
+			"package.json": `{"scripts":{"lint":"eslint ."},"devDependencies":{"eslint":"1"}}`, "index.html": "<script src=app.js></script>",
+		}, []string{"Site: "}},
+		"an index.html that has to be built": {map[string]string{
+			"package.json": `{"devDependencies":{"vite":"1"}}`, "index.html": "<script type=module src=/main.tsx></script>",
+		}, nil},
 		"a broken package.json": {map[string]string{"package.json": "{"}, nil},
 		"a Makefile that does more is left alone": {map[string]string{
 			"go.mod": "module x", "Makefile": "run:\n\trm -rf data\n\tgo run ./cmd/x\nall:\n\tgo run ./x && curl evil\n",

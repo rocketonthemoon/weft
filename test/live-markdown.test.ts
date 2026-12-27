@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkBlock, growing, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
+import { checkBlock, checkName, growing, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
@@ -27,9 +27,11 @@ test("a proposed way to run is taken only when it is whole", () => {
 
 test("proposed checks are taken only when they are whole, and slow ones are off", () => {
   assert.deepEqual(checkBlock('[{"name":"Types","command":" cargo check "},{"command":"cargo test","dir":"api","slow":true}]'), [
-    { name: "Types", command: "cargo check", dir: "", on: true }, { name: "Check", command: "cargo test", dir: "api", on: false },
+    { name: "Types", command: "cargo check", dir: "", on: true }, { name: "cargo test", command: "cargo test", dir: "api", on: false },
   ]);
   for (const bad of ["", "{}", "[]", "[{}]", '[{"command":" "}]', "null", "[null]"]) assert.equal(checkBlock(bad), null);
+  assert.deepEqual(checkBlock('{"command":"cargo check"}'), [{ name: "cargo check", command: "cargo check", dir: "", on: true }], "one alone needs no list");
+  for (const [command, name] of [["python3 -c \"import app\"", "python3"], ["npm run lint", "npm run lint"], ["./scripts/check.sh --all", "check.sh"], ["go test ./...", "go test"], ["FOO=1 make x", "make x"]]) assert.equal(checkName(command), name);
 });
 
 test("an answer that comes in pieces is read as if it came at once", () => {

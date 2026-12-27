@@ -43,10 +43,7 @@ func (p Plan) Covers(now Plan) bool {
 	})
 }
 
-var runsScript = regexp.MustCompile(`^(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)`)
-
-// Explain fills in what a command stands for now: the script that a package manager would run, with the scripts
-// before and after it.
+// Explain fills in what a command stands for now, such as the script that a package manager would run.
 func Explain(folder string, p *Process) {
 	fsys, done := inside(folder)
 	defer done()
@@ -54,20 +51,8 @@ func Explain(folder string, p *Process) {
 }
 
 func explain(fsys fs.FS, p *Process) {
-	p.Means = ""
-	m := runsScript.FindStringSubmatch(p.Command)
 	d := detector{fsys: fsys}
-	var pkg packageJSON
-	if m == nil || json.Unmarshal([]byte(d.read(p.Dir, "package.json")), &pkg) != nil {
-		return
-	}
-	var parts []string
-	for _, name := range []string{"pre" + m[1], m[1], "post" + m[1]} {
-		if s := pkg.Scripts[name]; s != "" {
-			parts = append(parts, s)
-		}
-	}
-	p.Means = strings.Join(parts, " && ")
+	p.Means = d.behind(p.Dir, p.Command)
 }
 
 const maxDepth = 3
@@ -192,10 +177,34 @@ func (d *detector) folder(dir string) {
 	d.node(dir)
 	d.django(dir)
 	d.golang(dir)
-	if len(d.found) == n && !d.has(dir, "package.json") && d.has(dir, "index.html") && !d.inside(dir) {
+	if len(d.found) == n && d.asItIs(dir) && d.has(dir, "index.html") && !d.inside(dir) {
 		d.add(Process{Name: "Site", Dir: dir, FoundIn: path.Join(dir, "index.html"), Pages: true, Static: true})
 	}
 }
+
+// asItIs: a browser can show the index.html without a tool that builds it. A package.json can be there for a linter alone.
+func (d *detector) asItIs(dir string) bool {
+	if !d.has(dir, "package.json") {
+		return true
+	}
+	var pkg packageJSON
+	if json.Unmarshal([]byte(d.read(dir, "package.json")), &pkg) != nil {
+		return false
+	}
+	for name := range pkg.Scripts {
+		if name = strings.ToLower(name); strings.Contains(name, "build") || strings.Contains(name, "start") || strings.Contains(name, "dev") || strings.Contains(name, "serve") {
+			return false
+		}
+	}
+	for _, name := range []string{"vite", "webpack", "parcel", "parcel-bundler", "rollup", "esbuild", "typescript", "react-scripts", "@angular/core", "snowpack"} {
+		if pkg.Dependencies[name] != "" || pkg.DevDependencies[name] != "" {
+			return false
+		}
+	}
+	return !needsBuild.MatchString(d.read(dir, "index.html"))
+}
+
+var needsBuild = regexp.MustCompile(`(?i)<script[^>]+src=["']?[^"'>]+\.(tsx?|jsx|vue|svelte)\b`)
 
 // inside: a folder above already runs, so this index.html belongs to it.
 func (d *detector) inside(dir string) bool {

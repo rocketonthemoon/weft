@@ -353,8 +353,21 @@ test("with several agents, none is first until the person says so", async () => 
   await win.getByText("Which agent should work on this?").waitFor();
   await win.keyboard.press("Escape");
   await shoot("which");
+  // Of a marked area alone an agent would not know what to do: it waits for the words.
+  await win.getByRole("toolbar", { name: "Canvas" }).getByRole("button", { name: /^Comment/ }).click();
+  await settled(win);
+  const page = await win.locator("iframe").first().boundingBox();
+  await win.mouse.move(page.x + 20, page.y + 20);
+  await win.mouse.down();
+  await win.mouse.move(page.x + 180, page.y + 90, { steps: 4 });
+  await win.mouse.up();
+  await win.locator(".composer .picture img").waitFor();
   await win.getByRole("button", { name: "Bosun" }).click();
   await idle();
+  await win.getByLabel("Message Bosun").waitFor();
+  assert.equal(await win.locator(".thread .request").count(), 0, "the picture went without a word");
+  await win.locator(".composer .chip.page").getByRole("button", { name: /^Remove/ }).click();
+  await win.locator(".composer .picture").waitFor({ state: "detached" });
   await win.getByLabel("Message Bosun").fill("say aye");
   await win.keyboard.press("Enter");
   await win.locator(".thread > .says", { hasText: "aye" }).waitFor();

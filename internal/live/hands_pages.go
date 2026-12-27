@@ -88,7 +88,7 @@ func (s *Server) pageTools() {
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
 		})
-	add(s, "page_picture", "Take a picture of a page", looks, "Gives a picture of a page as the person sees it.", nil,
+	add(s, "page_picture", "Take a picture of a page", looks, "Gives a picture of a page as the person sees it. For an address with ?a=1 behind it, give all of it.", nil,
 		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
 			return s.onPage(ctx, u, "picture", in)
 		})

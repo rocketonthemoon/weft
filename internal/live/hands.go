@@ -286,7 +286,7 @@ func (s *Server) handTools() {
 				return tools.Result{Text: "Still not done. Call answer_wait with the same id again, or tell the person what you are waiting for."}, nil
 			}
 		})
-	add(s, "weft_state", "Look at what is open and runs", looks, "Tells what is open in weft now: the project, the address of its running app, its pages, and the programs that run with their ids.", nil,
+	add(s, "weft_state", "Look at what is open and runs", looks, "Tells what is open in weft now: the project, the address of its running app, the pages found in its code, the programs with their ids, the checks that weft runs after your changes, and for which steps the person is asked.", nil,
 		func(_ context.Context, u use, _ nothing) (tools.Result, error) {
 			me, _ := u.Thread()
 			s.mu.Lock()
@@ -300,14 +300,29 @@ func (s *Server) handTools() {
 				Address string `json:"address,omitempty"`
 				Problem string `json:"problem,omitempty"`
 			}
+			type check struct {
+				Name    string `json:"name"`
+				Command string `json:"command"`
+				Dir     string `json:"dir,omitempty"`
+				Last    string `json:"last,omitempty"`
+			}
 			out := struct {
 				Folder   string    `json:"folder"`
 				App      string    `json:"app,omitempty"`
-				Pages    []string  `json:"pages"`
+				Pages    []string  `json:"pages,omitempty"`
 				Approved bool      `json:"mayRun"`
 				Programs []program `json:"programs"`
-				Access   string    `json:"access"`
-			}{u.ss.project.Folder, s.app, append([]string{}, u.ss.routes...), u.ss.approved, []program{}, u.Access()}
+				Checks   []check   `json:"checksAfterYourChanges,omitempty"`
+				Asks     string    `json:"personIsAsked"`
+			}{u.ss.project.Folder, s.app, append([]string{}, u.ss.routes...), u.ss.approved, []program{}, nil,
+				map[string]string{agent.AskAlways: "for every step", agent.AskRisky: "for risky steps, such as commands", agent.Full: "for nothing"}[u.Access()]}
+			if u.ss.checks.set && !u.ss.checks.asks {
+				for _, c := range u.ss.checks.list {
+					if c.On {
+						out.Checks = append(out.Checks, check{c.Name, c.Command, c.Dir, u.ss.checks.last[c.ID].Status})
+					}
+				}
+			}
 			for _, p := range u.ss.procs {
 				if !p.extra && !p.Own || p.by != "" && p.by == me {
 					out.Programs = append(out.Programs, program{p.ID, p.Name, p.Command, p.Status, p.Code, p.Address, p.Problem})
@@ -316,7 +331,7 @@ func (s *Server) handTools() {
 			b, err := json.Marshal(out)
 			return tools.Result{Text: string(b)}, err
 		})
-	add(s, "goal", "Say how the goal stands", looks, "Says that the goal the person set is reached, or that you can't go on without them.", nil,
+	aim := add(s, "goal", "Say how the goal stands", looks, "Says that the goal the person set is reached, or that you can't go on without them.", nil,
 		func(_ context.Context, u use, in struct {
 			Is  string `json:"is" about:"reached or blocked"`
 			Why string `json:"why" about:"in one or two sentences: how you know that it works, or what you need"`
@@ -327,6 +342,7 @@ func (s *Server) handTools() {
 			text, err := u.Goal(in.Is, in.Why)
 			return tools.Result{Text: text}, err
 		})
+	aim.Looks = false // nobody is asked, but it does change the goal
 	s.scheduleTool()
 	for _, g := range groups {
 		s.group = g.ID

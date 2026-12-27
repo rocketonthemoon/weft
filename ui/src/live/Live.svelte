@@ -41,6 +41,7 @@
   import SourceControl from "./SourceControl.svelte";
   import Images from "./Images.svelte";
   import RunView from "./RunView.svelte";
+  import type { Chosen } from "./ChecksList.svelte";
   import SettingsTab, { type Part } from "./SettingsTab.svelte";
   import Schedules from "./Schedules.svelte";
   import { begun as newSchedule, moment } from "./schedule.ts";
@@ -996,6 +997,7 @@
       fixing = null;
       seeking = null;
       proposedChecks = [];
+      chosenChecks = null;
       wish = null;
       untouched = true;
       chosen = "";
@@ -1466,7 +1468,7 @@
   async function askOfElement(text: string) {
     const l = design.layer;
     const a = place(design.frame);
-    if (draft.about?.element) draft.images.splice(0, 1);
+    unmark();
     mark = null;
     draft.about = { page: a?.path ?? shown(design.frame), source: l?.from.file ? `${l.from.file}:${l.from.line}` : undefined };
     draft.text = draft.text.trim() ? `${draft.text.trimEnd()}\n${text}` : text;
@@ -1686,29 +1688,45 @@
   /** Without an agent, the message can't be seen. So weft says that it is kept. */
   const keptFor = (what: string) => { if (!agents.list.length) notice = `Add an agent. ${what} waits for it.`; };
 
+  /** At once the person can write. What is there, its picture and its place in the code follow. */
   async function describe(m: NonNullable<typeof mark>, a: model.Artboard, too = false) {
     mark = m; // `picture` leaves it out
     const area = { x: m.x, y: m.y, width: m.width, height: m.height };
-    const has = await core.shell?.describe(m.frame, area);
-    const data = await picture(area, a);
     const shows = canvas.frames.find((f) => f.name === m.frame)?.path;
-    let source = (has?.place.length && await design.codeAt(m.frame, has.place).catch(() => "")) || has?.file || "";
-    if (!source && has?.component) {
-      const files = await agents.files(has.component).catch(() => []);
-      source = files.find((f) => f.split("/").at(-1)!.replace(/\.\w+$/, "") === has.component) ?? has.component;
-    }
+    const whole = `an area of ${Math.round(m.width)} by ${Math.round(m.height)} pixels at ${Math.round(m.x)}, ${Math.round(m.y)}`;
     // A mark replaces the one before; other pictures stay. Of several comments, each keeps its own.
-    if (draft.about?.element && !too) draft.images.splice(0, 1);
-    if (data) draft.images[too ? "push" : "unshift"]({ data, mime: "image/png" });
-    draft.about = { page: a.path, address: shows && shows !== a.path ? shows : undefined, element: has?.element || `an area of ${Math.round(m.width)} by ${Math.round(m.height)} pixels at ${Math.round(m.x)}, ${Math.round(m.y)}`, source: source || undefined };
+    if (!too) unmark();
+    draft.about = { page: a.path, address: shows && shows !== a.path ? shows : undefined, element: whole };
     openSide("agent");
     keptFor(too ? "The comment" : "The area you marked");
+    const rest = follows(area, a, m.frame, whole, too, project?.id);
+    const mine: Promise<void> = rest.catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
+    agents.marking = mine;
     await tick();
     agentPanel?.focus();
+    await mine;
+  }
+  async function follows(area: core.Rect, a: model.Artboard, frame: string, whole: string, too: boolean, here?: number) {
+    let is = whole;
+    const still = () => project?.id === here && draft.about?.element === is && draft.about.page === a.path; // not taken out, and no other one marked
+    const has = await core.shell?.describe(frame, area);
+    if (!still()) return;
+    if (has?.element) draft.about!.element = is = has.element;
+    const data = await picture(area, a);
+    if (!still()) return;
+    if (data) draft.images[too ? "push" : "unshift"]({ data, mime: "image/png", mark: !too });
+    const late = new Promise<string>((ok) => setTimeout(() => ok(""), 1500)); // the message waits for this
+    let source = (has?.place.length && await Promise.race([design.codeAt(frame, has.place).catch(() => ""), late])) || has?.file || "";
+    if (!source && has?.component) {
+      const files = await Promise.race([agents.files(has.component).catch(() => []), late.then(() => [])]);
+      source = files.find((f) => f.split("/").at(-1)!.replace(/\.\w+$/, "") === has.component) ?? has.component;
+    }
+    if (source && still()) draft.about!.source = source;
   }
 
+  const unmark = () => (draft.images = draft.images.filter((p) => !p.mark));
   function pageToo(path: string) {
-    if (draft.about?.element) draft.images.splice(0, 1);
+    unmark();
     mark = null;
     draft.about = { page: path };
   }
@@ -1775,25 +1793,48 @@
 
   /** The agent looks for the project's checks. What it proposes waits in the Run view until the person takes it. */
   let proposedChecks = $state.raw<core.Check[]>([]);
+  let chosenChecks = $state.raw<Chosen | null>(null);
+  let seekSays = ""; // what weft said about the last search, until there is something newer
+  const sought = (text = "") => { if (seekSays && notice === seekSays) notice = ""; seekSays = text; if (text) say(text); };
   let seeking = $state.raw<{ thread: string; project: number } | null>(null);
   const seekWords = "Find out how this project is checked";
   const seekThread = $derived(agents.threads.find((t) => t.id === seeking?.thread));
   const seeker = $derived(seekThread && ["starting", "working", "asking", "signin"].includes(seekThread.status) ? agents.nameOf(seekThread) : "");
+  async function setChecks(list: core.Check[], gone: core.Check[], repair: boolean) {
+    const id = project!.id;
+    try {
+      const now = await core.setChecks(id, { list, gone, repair });
+      sought();
+      return now;
+    } catch (e) { // a script behind one is another one now, so the person has to see that before the next try
+      if (proposedChecks.length) {
+        const fresh = await core.lookAtChecks(id, proposedChecks).catch(() => null);
+        if (fresh && project?.id === id) proposedChecks = fresh.list.map((c) => ({ ...c, on: proposedChecks.find((p) => p.command === c.command && p.dir === c.dir)?.on ?? c.on }));
+      }
+      throw e;
+    }
+  }
   function askForChecks() {
     if (seeker) { openSide("agent"); agents.read(seeking!.thread).catch(fail); return; }
-    const has = (checks?.list ?? []).map((c) => `- \`${c.command}\`${c.dir ? ` in ${c.dir}` : ""}`).join("\n");
-    ask(`${seekWords}\n\n---\nI want the commands that say whether the code is still right: types, lint, build and tests, in whatever language it is. Read what the project says about it, such as AGENTS.md, CLAUDE.md, the readme, the Makefile and the setup of its CI. Only take commands that end by themselves, change no files, and use tools that the project has. Change nothing, install nothing, and don't run them.${has ? `\n\nThese are known already, leave them out:\n${has}` : ""}\n\nAnswer with a code block in the language "weft-checks" that holds a JSON list with one entry for each: {"name": "Tests", "command": "cargo test", "dir": "folder inside the project, or empty", "slow": true if it takes more than about 20 seconds}. If there is nothing, say so. I look at the commands before weft runs them.`, "The question about the checks");
+    sought();
+    const lines = (list: core.Check[]) => list.map((c) => `- \`${c.command}\`${c.dir ? ` in ${c.dir}` : ""}`).join("\n");
+    const has = lines(checks?.list ?? []), gone = lines(checks?.gone ?? []);
+    ask(`${seekWords}\n\n---\nI want the commands that say whether the code is still right: types, lint, build and tests, in whatever language it is. Read what the project says about it, such as AGENTS.md, CLAUDE.md, the readme, the Makefile and the setup of its CI. Only take commands that end by themselves, change no files, and use tools that the project has. Change nothing, install nothing, and don't run them.${has ? `\n\nThese are known already, leave them out:\n${has}` : ""}${gone ? `\n\nI removed these, so don't propose them:\n${gone}` : ""}\n\nAnswer with a code block in the language "weft-checks" that holds a JSON list with one entry for each: {"name": "Tests", "command": "cargo test", "dir": "folder inside the project, or empty", "slow": true if it takes more than about 20 seconds}. If there is nothing, say so. I look at the commands before weft runs them.`, "The question about the checks");
   }
   async function propose(list: NonNullable<ReturnType<typeof checkBlock>>, show = true) {
     if (!project) return;
     const id = project.id;
     try {
-      const fresh = await core.lookAtChecks(id, list);
+      const { list: fresh, left: useless } = await core.lookAtChecks(id, list);
       if (project?.id !== id) return;
-      if (!fresh.length) return say("These checks are in the Run view already.", true);
+      if (!fresh.length) {
+        if (useless) return sought("weft can't use the checks that your agent proposes: there are too many, or their commands hold characters that can't be seen.");
+        return say("These checks are in the Run view already.", true);
+      }
       proposedChecks = fresh;
+      sought();
       if (show) openLeft("run");
-      else if (!leftShown || left !== "run") say(`Your agent proposes ${fresh.length === 1 ? "a check" : `${fresh.length} checks`}. Look at ${fresh.length === 1 ? "it" : "them"} in the Run view.`);
+      else if (!leftShown || left !== "run") sought(`Your agent proposes ${fresh.length === 1 ? "a check" : `${fresh.length} checks`}. Look at ${fresh.length === 1 ? "it" : "them"} in the Run view.`);
     } catch (e) {
       fail(e);
     }
@@ -1807,10 +1848,12 @@
         const asked = entries.findLastIndex((e) => e.type === "user" && !!e.text?.startsWith(seekWords));
         if (project?.id !== here || seeking?.thread !== thread || !entries[asked]?.ended) return; // it has not begun yet
         seeking = null;
-        const list = entries.slice(asked + 1).filter((e) => e.type === "text")
-          .flatMap((e) => markdown(e.text ?? "")).flatMap((b) => (b.kind === "code" && b.lang === "weft-checks" && checkBlock(b.text)) || []);
+        const answer = entries.slice(asked + 1);
+        const blocks = answer.filter((e) => e.type === "text").flatMap((e) => markdown(e.text ?? "")).filter((b) => b.kind === "code" && b.lang === "weft-checks");
+        const list = blocks.flatMap((b) => (b.kind === "code" && checkBlock(b.text)) || []);
         if (list.length) await propose(list, false);
-        else say(`${by} proposes no checks. Its thread says why.`);
+        else if (blocks.length) sought(`weft could not read what ${by} proposes. Its thread shows it.`);
+        else if (!answer.some((e) => e.type === "note" && e.text?.startsWith("Stopped."))) sought(`${by} proposes no checks. Its thread says why.`);
       } catch (e) {
         fail(e);
       }
@@ -1914,6 +1957,11 @@
     can(pages || draw.path && draw.boards.length, "Export", "export", () => { toCanvas(); openExport().catch(fail); });
     can(project, "New terminal", "terminal", () => { newTerminal().catch(fail); });
     can(agents.thread?.files.length, "Review what the agent changed", "check", openReview);
+    const chosen = checks?.set && !checks.asks && checks.list.some((c) => c.on);
+    const run = Object.values(checks?.last ?? {}).some((r) => r.status === "running");
+    can(inFiles && run, "Stop the checks", "debug-stop", () => { core.runChecks(project!.id, false).catch(fail); });
+    can(inFiles && chosen && !run, "Run the checks", "checklist", () => { openLeft("run"); core.runChecks(project!.id, true).catch(fail); });
+    can(inFiles && !seeker, "Find checks with your agent", "search", askForChecks);
     can(project, "Scheduled tasks", "calendar", () => openSchedules());
     can(agents.entries.length, "Open the thread as Markdown", "file-text", () => bring("thread"));
     can(git.now?.has === "yes", "Change the branch", "git-branch", () => (picking = true));
@@ -2178,7 +2226,7 @@
       <CommentsView {comments} ready={!!canvas.artboards.length} onthread={showThread} onshow={(c) => showComment(c).catch(fail)} onask={(c) => askAbout(c).catch(fail)} onerror={fail} />
     {:else if left === "run" && project}
       <RunView helper={helping ? fixer : ""} processes={own} {busy} onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onshow={(id) => { chosen = id; useTerminal(true); }} onfix={(p) => askToRun(p)} onedit={() => (editing = true)}
-        {checks} bind:proposed={proposedChecks} {seeker} onseek={askForChecks} onchecks={(list, gone, repair) => core.setChecks(project!.id, { list, gone, repair })} oncheck={(on) => core.runChecks(project!.id, on).catch(fail)} onerror={fail} />
+        {checks} bind:proposed={proposedChecks} bind:chosen={chosenChecks} {seeker} onseek={askForChecks} onchecks={setChecks} oncheck={(on) => core.runChecks(project!.id, on).catch(fail)} onerror={fail} />
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { diffTab = d; bring("changes"); }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => openSettings("agents")} onerror={fail} onnote={say} />{/key}

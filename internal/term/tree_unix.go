@@ -25,6 +25,9 @@ func newTree(pid int) *tree { return &tree{pid: pid, seen: map[int]bool{}} }
 
 func (t *tree) close() {}
 
+// Quote is only needed for the shell of Windows.
+func Quote(*exec.Cmd, string, string) {}
+
 func (t *tree) ask() { t.signal(syscall.SIGTERM) }
 
 // hang tells all of it that the terminal is gone.

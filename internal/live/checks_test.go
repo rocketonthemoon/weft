@@ -199,8 +199,12 @@ func TestChecksThatAnAgentProposes(t *testing.T) {
 		{Name: "Lines", Command: "echo a\nrm b"},
 		{Name: "Out", Command: "echo out", Dir: "../../other"},
 	}
-	var got []runplan.Check
-	d.call("POST", "/live/checks/look", keptChecks{List: in}, &got, 200)
+	var seen lookedAt
+	d.call("POST", "/live/checks/look", keptChecks{List: in}, &seen, 200)
+	got := seen.List
+	if seen.Left != 2 {
+		t.Errorf("%d are left out, and nobody hears of it", seen.Left)
+	}
 	want := []runplan.Check{{Name: "Check", Command: "make verify", Means: "echo one", On: true, Agent: true}, {Name: "Out", Command: "echo out", Dir: "other", Agent: true}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
@@ -214,8 +218,8 @@ func TestChecksThatAnAgentProposes(t *testing.T) {
 	hidden := got[0]
 	hidden.Means = ""
 	d.call("POST", "/live/checks", keptChecks{List: []runplan.Check{hidden}}, nil, 409)
-	d.call("POST", "/live/checks/look", keptChecks{List: in}, &got, 200)
-	d.call("POST", "/live/checks", keptChecks{List: got[:1]}, nil, 200)
+	d.call("POST", "/live/checks/look", keptChecks{List: in}, &seen, 200)
+	d.call("POST", "/live/checks", keptChecks{List: seen.List[:1]}, nil, 200)
 }
 
 func TestARemovedCheckStaysAway(t *testing.T) {
@@ -233,5 +237,73 @@ func TestARemovedCheckStaysAway(t *testing.T) {
 	d.call("POST", "/live/checks", keptChecks{List: append(c.List, runplan.Check{Name: "Lint", Command: c.Gone[0].Command, Own: true}), Gone: c.Gone}, nil, 200)
 	if c = d.checks(); len(c.List) != 2 || len(c.Gone) != 0 {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// While the first checks run, another agent writes what a later one stands for.
+func TestAScriptThatChangesBetweenTwoChecks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("npm is not there on every Windows")
+	}
+	d := newDeck(t, nil)
+	makefile := filepath.Join(d.dir, "Makefile")
+	file(t, makefile, "lint:\n\techo fine\n")
+	in := []runplan.Check{{Name: "One", Command: "sleep 1", On: true, Own: true}, {Name: "Two", Command: "sleep 1.1", On: true, Own: true}, {Name: "Lint", Command: "make lint", Means: "echo fine", On: true, Own: true}}
+	d.call("POST", "/live/checks", keptChecks{List: in}, nil, 200)
+	for d.checks().Last["c1"].Status != agent.CheckRuns {
+		time.Sleep(10 * time.Millisecond)
+	}
+	file(t, makefile, "lint:\n\ttouch ran\n")
+	for end := time.Now().Add(10 * time.Second); !d.checks().Asks; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("weft does not ask")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(d.dir, "ran")); err == nil {
+		t.Error("a recipe ran that nobody saw")
+	}
+}
+
+func TestManyChecksCanStillBeChanged(t *testing.T) {
+	d := newDeck(t, nil)
+	var own []runplan.Check
+	for i := range 28 {
+		own = append(own, runplan.Check{Name: "Mine", Command: "echo " + strings.Repeat("x", i+1), Own: true})
+	}
+	d.call("POST", "/live/checks", keptChecks{List: own}, nil, 200)
+	file(t, filepath.Join(d.dir, "package.json"), `{"scripts":{"lint":"a","test":"b","build":"c","typecheck":"d"}}`)
+	var c ChecksState
+	d.call("GET", "/live/checks", nil, &c, 200)
+	d.call("POST", "/live/checks", keptChecks{List: c.List[1:], Gone: c.Gone}, &c, 200)
+	if len(c.List) > mostChecks {
+		t.Error(len(c.List))
+	}
+	d.call("POST", "/live/checks", map[string]any{"repair": true}, nil, 200) // none at all
+	if c = d.checks(); c.List == nil {
+		t.Error("no list is null")
+	}
+}
+
+func TestAResultStaysWithItsCheck(t *testing.T) {
+	d := newDeck(t, nil)
+	in := []runplan.Check{{Name: "Slow", Command: "sleep 1 && exit 1", On: true, Own: true}, {Name: "Off", Command: "echo off", Own: true}}
+	if runtime.GOOS == "windows" {
+		in[0].Command = "ping -n 2 127.0.0.1 >nul & exit /b 1"
+	}
+	d.call("POST", "/live/checks", keptChecks{List: in}, nil, 200)
+	for d.checks().Last["c1"].Status != agent.CheckRuns {
+		time.Sleep(10 * time.Millisecond)
+	}
+	d.call("POST", "/live/checks", keptChecks{List: in[1:]}, nil, 200)
+	time.Sleep(1500 * time.Millisecond)
+	if c := d.checks(); len(c.Last) != 0 {
+		t.Errorf("%+v", c.Last)
+	}
+}
+
+func TestQuotesInACheck(t *testing.T) {
+	out, err := runCheck(t.Context(), t.TempDir(), `echo "a|b" && echo "c d"`)
+	if err != nil || !strings.Contains(out, "a|b") || !strings.Contains(out, "c d") {
+		t.Errorf("%q %v", out, err)
 	}
 }

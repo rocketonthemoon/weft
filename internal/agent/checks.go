@@ -78,7 +78,10 @@ func gist(output string) string {
 }
 
 // checking is a run of the checks for a thread.
-type checking struct{ cancel context.CancelFunc }
+type checking struct {
+	cancel context.CancelFunc
+	goal   bool // for the work on a goal
+}
 
 // uncheck ends the checks that run for a thread: something newer is happening. m.mu is held.
 func (m *Manager) uncheck(t *thread) {
@@ -202,7 +205,7 @@ func (m *Manager) CheckNow(id string) error {
 // check runs the checks and then does what follows from them. m.mu is held.
 func (m *Manager) check(t *thread) {
 	ctx, cancel := context.WithCancel(context.Background())
-	mine := &checking{cancel}
+	mine := &checking{cancel: cancel, goal: t.aims() || t.forGoal}
 	if t.head.Goal != nil {
 		t.head.Goal.Checks = false
 	}
@@ -346,6 +349,8 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 	switch {
 	case err != nil || len(broken) == 0:
 	case t.aims(): // it is part of the next round
+	case mine.goal: // the person paused it meanwhile, so nothing goes on by itself
+		e.Repair = true
 	case !repair:
 		e.Repair = true
 	case since && t.repairs == 0:

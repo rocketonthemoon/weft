@@ -53,13 +53,20 @@ func (t *tree) close() {
 
 func detach(cmd *exec.Cmd) {}
 
+// Quote gives cmd.exe a command as it is: it has quoting rules of its own, and with /s it takes everything between the
+// outer quotes unchanged.
+func Quote(cmd *exec.Cmd, sh, command string) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: cmdLine(sh, command)}
+}
+
+func cmdLine(sh, command string) string { return `"` + sh + `" /d /s /c "` + command + `"` }
+
 func windowsShell(tty pty.Pty, command string) *pty.Cmd {
 	sh := os.Getenv("ComSpec")
 	if sh == "" {
 		sh = "cmd.exe"
 	}
 	c := tty.Command(sh)
-	// cmd.exe has quoting rules of its own: with /s it takes everything between the outer quotes as it is.
-	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + sh + `" /d /s /c "` + command + `"`}
+	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: cmdLine(sh, command)}
 	return c
 }

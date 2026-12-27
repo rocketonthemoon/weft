@@ -1,7 +1,7 @@
 # Live app canvas: plan
 
-Status: built. What is still open is at the end of the implementation plan. How to build it: [implementation.md](implementation.md). How it looks: [design](design). All work happens on the branch
-`experiment/live-app-canvas`; `main` is not touched until the experiment is approved.
+Status: built. What is still open is at the end of the implementation plan. How to build it: [implementation.md](implementation.md). How it looks: [design](design). It was built on the
+branch `experiment/live-app-canvas` and is in `main` since then.
 
 ## The idea
 

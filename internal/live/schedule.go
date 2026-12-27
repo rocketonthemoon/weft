@@ -238,6 +238,13 @@ func (s *Server) runDue(ctx context.Context, ss *session) {
 		if !x.On {
 			continue
 		}
+		if x.Last > now.UnixMilli() { // the clock was ahead then, and would silence this until it is there again
+			x.Last = now.UnixMilli()
+			if err := s.keep(ctx, ss, &x); err != nil {
+				log.Printf("[weft] a schedule: %v", err)
+			}
+			continue
+		}
 		at, before, ok := x.due(now)
 		if !ok {
 			if _, more := x.after(now); more {
@@ -429,7 +436,7 @@ func (s *Server) scheduleTool() {
 	type planning struct {
 		Text  string `json:"text" about:"the whole request: it is sent in a new thread, which knows nothing of this one"`
 		Every string `json:"every" one:"once|hour|day|weekdays|week"`
-		At    string `json:"at" about:"local time, such as 09:00"`
+		At    string `json:"at" about:"local time, such as 09:00; for hour only its minutes count"`
 		Day   string `json:"day,omitempty" about:"for week: monday, …"`
 		Date  string `json:"date,omitempty" about:"for once: 2026-12-31"`
 	}
@@ -455,6 +462,6 @@ func (s *Server) scheduleTool() {
 			if err == nil {
 				x, err = s.plan(ctx, u.ss, x)
 			}
-			return tools.Result{Text: "Scheduled " + x.says() + ". The person can change it with /schedule."}, err
+			return tools.Result{Text: "The person agreed. Scheduled " + x.says() + ". The person can change it with /schedule."}, err
 		})
 }

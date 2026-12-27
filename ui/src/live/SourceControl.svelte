@@ -133,7 +133,8 @@
 {/snippet}
 
 <h2>Source Control</h2>
-{#if !s}<p>Reading the history…</p>
+{#if !s && git.lost}<p>weft could not read the history. <button class="text" onclick={() => git.look().catch(onerror)}>Look again</button></p>
+{:else if !s}<p>Reading the history…</p>
 {:else if s.has === "nogit"}<p>git is not installed, or weft can't find it. Install it to keep a history of your project.</p>
 {:else if s.has === "untrusted"}
   <div class="pad"><p class="flat">Do you trust this project? Its git settings can start programs on your computer, so weft waits for you before it uses git here.</p>
