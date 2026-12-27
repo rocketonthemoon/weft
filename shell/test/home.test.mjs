@@ -184,6 +184,19 @@ test("the terminal can be pulled, and pulled shut", async () => {
   await panel.waitFor();
 });
 
+test("the thread from the list to the page is there only with the list, and never starts at the agent", async () => {
+  await button("Right pane").click();
+  await win.locator(".weft > .right").waitFor();
+  const line = () => win.locator("svg.threads path:not(.agent, .cut)").count();
+  await until(line, "a thread to the page");
+  await button("Left pane").click();
+  await until(async () => !(await line()), "no thread without the list");
+  await button("Left pane").click();
+  await until(line, "the thread is back");
+  await button("Right pane").click();
+  await until(async () => (await win.locator(".weft > .right").count()) === 0, "the right pane is shut");
+});
+
 test("a pull goes on when the hold on the mouse is lost halfway", async () => {
   await listen();
   const panel = win.getByRole("region", { name: "Terminal" });

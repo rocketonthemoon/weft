@@ -159,7 +159,7 @@ test("what can't be clicked is said, and nothing else is clicked", async () => {
   const { of } = await names("/book.html");
   assert.match(await steps("/book.html", { do: "click", element: of("“Under”") }), /covered by/);
   assert.match(await steps("/book.html", { do: "click", element: of("“Ticket”") }), /Only the person can do that/);
-  assert.match(await steps("/book.html", { do: "click", element: "zz1" }), /no such element/);
+  assert.match(await steps("/book.html", { do: "click", element: "none" }), /no such element/);
   assert.match(await steps("/book.html", { do: "keys", text: "Hyper+q" }), /does not know these keys/);
   assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /Done/);
   await page("Book").getByText("far was clicked").waitFor();
@@ -237,6 +237,45 @@ test("a key in the moment before the agent's click takes the focus is not lost",
   assert.equal(await box.inputValue(), "0a1b2c3d4e");
   assert.equal(passed, 0, "keys went along with the focus");
   assert.equal(await page("Book").getByLabel("Note").inputValue(), "agent");
+  await box.fill("");
+});
+
+test("a letter that was held back arrives before the next one", async () => {
+  const { of } = await names("/book.html");
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.fill("");
+  await weft.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.fromId(1).webContents;
+    const { sendCommand } = wc.debugger, { sendInputEvent } = wc;
+    const press = (k) => {
+      let kept = false;
+      const look = (e) => (kept = e.defaultPrevented);
+      wc.on("before-input-event", look);
+      sendInputEvent.call(wc, { type: "keyDown", keyCode: k });
+      wc.off("before-input-event", look);
+      if (!kept) for (const type of ["char", "keyUp"]) sendInputEvent.call(wc, { type, keyCode: k });
+      return kept;
+    };
+    globalThis.real = { sendCommand, sendInputEvent };
+    // The person presses "a" while the agent has the focus, and "b" just after weft sent the "a" on. The browser may still be busy with that.
+    wc.debugger.sendCommand = function (what, m, ...rest) {
+      if (what === "Input.dispatchMouseEvent" && m.type === "mousePressed") press("a");
+      return sendCommand.call(this, what, m, ...rest);
+    };
+    wc.sendInputEvent = function (e) {
+      sendInputEvent.call(this, e);
+      if (e.type !== "keyUp" || e.keyCode !== "a") return;
+      // Once weft is done with what it does at once, but before any news of the window can come in: there the "a" can't have arrived.
+      (async () => { for (let i = 0; i < 50; i++) await null; globalThis.waited = press("b"); })();
+    };
+  });
+  await box.focus();
+  await say(`tool page_do ${JSON.stringify({ page: "/book.html", steps: [{ do: "click", element: of("field “Note") }] })}`);
+  await until(async () => (await box.inputValue()).length >= 2, "both letters are there");
+  await idle();
+  await weft.evaluate(({ BrowserWindow }) => { const wc = BrowserWindow.fromId(1).webContents; wc.debugger.sendCommand = globalThis.real.sendCommand; delete wc.sendInputEvent; });
+  assert.equal(await box.inputValue(), "ab");
+  assert.equal(await weft.evaluate(() => globalThis.waited), true, "the second letter did not wait for the first");
   await box.fill("");
 });
 

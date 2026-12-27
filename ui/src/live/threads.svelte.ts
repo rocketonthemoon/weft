@@ -2,12 +2,12 @@
 // agent to the page that it changes. They run in the seams between the panes, and behind the names on the canvas.
 
 /** Where a thread ends, from the top left of the window. */
-interface Spots { left: number; row: [number, number] | null; right: number; end: number | null; edits: number | null; view: { x: number; y: number; width: number; height: number } }
+interface Spots { left: number; row: [number, number] | null; right: number; end: number | null; asks: boolean; edits: number | null; view: { x: number; y: number; width: number; height: number } }
 
 const R = 8; // the bend of a thread
 
 export class Threads {
-  at = $state.raw<Spots>({ left: 0, row: null, right: 0, end: null, edits: null, view: { x: 0, y: 0, width: 0, height: 0 } });
+  at = $state.raw<Spots>({ left: 0, row: null, right: 0, end: null, asks: false, edits: null, view: { x: 0, y: 0, width: 0, height: 0 } });
   #root?: HTMLElement;
   #due = 0;
 
@@ -28,16 +28,17 @@ export class Threads {
   #measure() {
     const root = this.#root;
     const box = (s: string) => root?.querySelector(s)?.getBoundingClientRect();
-    const [aside, view, right] = [box("aside:not(.shut)"), box(".view"), box(".right")];
+    const [aside, view, right] = [box(":scope > aside:not(.shut)"), box(".view"), box(".right")];
     if (!view) return;
-    const row = aside && box("aside .knot.on");
+    const row = aside && box(":scope > aside .knot.on");
     const thread = right && box(".part:not(.away) .thread");
-    const last = thread && root!.querySelector(".thread")!.querySelector(":scope > :last-child:not(.request, .sr), :scope > :nth-last-child(2):not(.request):has(+ .sr)")?.getBoundingClientRect();
+    const at = thread && root!.querySelector(".thread")!.querySelector(":scope > :last-child:not(.request, .sr), :scope > :nth-last-child(2):not(.request):has(+ .sr)");
+    const last = at?.getBoundingClientRect();
     const edits = right && box(".part:not(.away) .edits");
     const keep = (y: number, b: DOMRect) => Math.max(b.top, Math.min(b.bottom, y));
     const now: Spots = {
       left: aside ? aside.right - 6.5 : 0, row: row ? [keep(row.top, aside!), keep(row.bottom, aside!)] : null,
-      right: right ? right.left + 6.5 : 0, end: thread ? keep((last ?? thread).bottom - 9.5, thread) : null, edits: edits ? edits.bottom - 22 : null,
+      right: right ? right.left + 6.5 : 0, end: thread ? keep((last ?? thread).bottom - 9.5, thread) : null, asks: !!at && at.matches(".asks"), edits: edits ? edits.bottom - 22 : null,
       view: { x: view.x, y: view.y, width: view.width, height: view.height },
     };
     if (JSON.stringify(now) !== JSON.stringify(this.at)) this.at = now;

@@ -446,6 +446,8 @@ next:
 			if strings.Contains(low[strings.LastIndexByte(low, '/')+1:], words[len(words)-1]) {
 				score -= 1000 // in the name itself
 			}
+		} else if base := f[strings.LastIndexByte(f, '/')+1:]; base[:min(1, len(base))] == "." || strings.Contains(base, "-lock.") || strings.HasSuffix(base, ".lock") {
+			score += 1000 // nobody writes in these
 		}
 		if len(best) == most && best[most-1].score <= score {
 			continue

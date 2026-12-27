@@ -44,19 +44,20 @@ const looks = (v: Values) => ({ fontSize: v["terminal.fontSize"], fontFamily: `$
 export class Terminals {
   #all = new Map<string, Entry>();
   #looks = looks(usual);
+  #last = { cols: 80, rows: 24 }; // a new one starts in the size of the last, or its first line breaks too early
   #input: (id: string, text: string) => void;
   #size: (id: string, cols: number, rows: number) => void;
 
   constructor(input: (id: string, text: string) => void, size: (id: string, cols: number, rows: number) => void) {
     this.#input = input;
-    this.#size = size;
+    this.#size = (id, cols, rows) => { this.#last = { cols, rows }; size(id, cols, rows); };
   }
 
   #get(id: string): Entry {
     let e = this.#all.get(id);
     if (!e) {
       const term = new Terminal({
-        convertEol: false, lineHeight: 1.25, minimumContrastRatio: 4.5, ...this.#looks,
+        ...this.#last, convertEol: false, lineHeight: 1.25, minimumContrastRatio: 4.5, ...this.#looks,
         theme: {
           background: "#131313", foreground: "#dadad8", cursor: "#f1f0ed", cursorAccent: "#131313", selectionBackground: "#505050",
           black: "#2e2e2e", red: "#f68c74", green: "#9dcb8e", yellow: "#e8c95f", blue: "#a5c6d4", magenta: "#e59bcb", cyan: "#a5c6d4", white: "#dadad8",

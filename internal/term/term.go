@@ -21,6 +21,13 @@ import (
 
 const stopWait = 4 * time.Second
 
+// size is what the last terminal was shown in, as columns and rows. The next one most likely gets the same: a shell that
+// starts in another size draws its first line twice.
+var size = struct {
+	sync.Mutex
+	cols, rows int
+}{cols: 120, rows: 30}
+
 // Events is told what a terminal does. Calls for one terminal come one at a time.
 type Events struct {
 	Output func(data []byte)
@@ -52,7 +59,9 @@ func start(command, dir string, env []string, ev Events, hangs bool) (*Term, err
 	if err != nil {
 		return nil, err
 	}
-	_ = tty.Resize(120, 30)
+	size.Lock()
+	_ = tty.Resize(size.cols, size.rows)
+	size.Unlock()
 	t := &Term{tty: tty, done: make(chan struct{}), hangs: hangs}
 	t.cmd = shell(tty, command)
 	t.cmd.Dir = dir
@@ -157,6 +166,9 @@ func (t *Term) Resize(cols, rows int) error {
 	if cols < 2 || rows < 1 || cols > 1000 || rows > 1000 {
 		return errors.New("that is not a size for a terminal")
 	}
+	size.Lock()
+	size.cols, size.rows = cols, rows
+	size.Unlock()
 	return t.tty.Resize(cols, rows)
 }
 

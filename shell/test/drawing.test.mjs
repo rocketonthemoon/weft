@@ -1,7 +1,7 @@
 // Designs: artboards that the person draws freely, saved as a .weft file of the project.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -74,6 +74,9 @@ test("a new design starts from the home screen, and is a file of the project", a
   await saved(/data-board="Artboard 1"/, "the file has an artboard");
   await until(() => design()?.locator("[data-board]").count(), "the artboard is on the canvas");
   await settled(win);
+  await win.keyboard.press("Enter"); // the button that made it does not have the keyboard any more
+  await win.waitForTimeout(400);
+  assert.equal(existsSync(path.join(project, "design-2.weft")), false);
 });
 
 test("shapes and text are drawn, and saved by themselves", async () => {

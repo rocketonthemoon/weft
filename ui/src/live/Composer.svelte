@@ -136,8 +136,8 @@
     const q = m[1].toLowerCase();
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
-      const own = [{ name: "goal", about: "Keep working until what you write is true" }, ...(t?.goal ? [t.goal.paused ? { name: "goal resume", about: "Go on with the goal" } : { name: "goal pause", about: "Wait after this turn" }, { name: "goal clear", about: "Work no more towards the goal" }] : [])];
-      const all = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Do something later, or again and again" }];
+      const own = [{ name: "goal", about: "Work until what you write is true" }, ...(t?.goal ? [t.goal.paused ? { name: "goal resume", about: "Go on with the goal" } : { name: "goal pause", about: "Wait after this turn" }, { name: "goal clear", about: "Work no more towards the goal" }] : [])];
+      const all = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost", "schedule"].includes(c.name)), { name: "usage", about: "What is left of your plan" }, { name: "schedule", about: "Work later, or at set times" }];
       found = fitting(all, q).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => {
         if (c.name === "usage") return usage();
         const what = c.name.match(/^goal (\w+)$/)?.[1];
@@ -257,7 +257,7 @@
     <div class="found" id="found" role="listbox" aria-label="Add">
       {#each found as f, i (i)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="row" class:on={i === at} id="found-{i}" role="option" aria-selected={i === at} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={f.take}><i aria-hidden="true" class="codicon codicon-{f.icon}"></i><span>{f.name}</span><small>{f.note ?? ""}</small></div>
+        <div class="row" class:on={i === at} id="found-{i}" role="option" aria-selected={i === at} title={f.note} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={f.take}><i aria-hidden="true" class="codicon codicon-{f.icon}"></i><span>{f.name}</span><small>{f.note ?? ""}</small></div>
       {/each}
     </div>
   {/if}
@@ -269,10 +269,10 @@
     <div class="chips">
       {#if draft.more}<span class="chip" title={draft.more}><i aria-hidden="true" class="codicon codicon-note"></i><span>Details for the agent</span><button aria-label="Remove the details for the agent" onclick={() => (draft.more = undefined)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/if}
       {#if chip}
-        <span class="chip page" title={chip.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{chip.page}</span><button aria-label="Remove {chip.page}" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
+        <span class="chip page" title={chip.element}><i aria-hidden="true" class="codicon codicon-{draft.images.length ? 'device-camera' : 'browser'}"></i><span>{chip.page}</span><button aria-label="Remove {chip.page}" title="Remove" onclick={() => { draft.images = draft.images.filter((p) => !p.mark); draft.about = null; onclearmark(); }}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>
         {#if chip.source}<span class="chip" title={chip.source}><i aria-hidden="true" class="codicon codicon-file-code"></i><span>{short(chip.source)}</span></span>{/if}
       {/if}
-      {#each loose as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" onclick={() => (draft.files = draft.files.filter((x) => x !== f))}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
+      {#each loose as f (f)}<span class="chip" title={f}><i aria-hidden="true" class="codicon codicon-{isDesign(f) ? 'symbol-color' : 'file'}"></i><span>{short(f)}</span><button aria-label="Remove {f}" title="Remove" onclick={() => (draft.files = draft.files.filter((x) => x !== f))}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/each}
     </div>
   {/if}
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
@@ -305,7 +305,7 @@
       {/if}
       {#each models as o (o.id)}
         <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
-          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}><span>{#if order(o) > 1}<span class="d">{o.name}</span>{" "}{/if}{said(o)}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}><span>{#if order(o) > 1}<span class="d">{o.name}</span>{" "}{/if}{said(o).replace(/ \(recommended\)$/i, "")}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/each}
       </div>
       {#if t}
@@ -333,8 +333,15 @@
   .words .first:hover { background: var(--blue-hover); }
   .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { position: relative; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
+  .set { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 5; } /* its menus lie over the thread */
   .models { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  /* Little room: two rows, not three. */
+  .models + :global(*) { margin-left: auto; }
+  @container (max-width: 420px) {
+    .models { gap: 5px; }
+    .models + :global(*) { margin-left: 0; }
+    .models :global(.option) { gap: 3px; padding: 0 3px 0 6px; }
+  }
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
   .option:hover:enabled { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; }
@@ -374,5 +381,5 @@
   .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }
   .row:hover { background: var(--hover); }
-  .row.on { background: var(--hover-2); color: var(--ink-hi); }
+  .row.on { --ink-3: var(--ink-2); background: var(--hover-2); color: var(--ink-hi); }
 </style>

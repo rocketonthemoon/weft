@@ -148,6 +148,7 @@ export function hands({ win, app, tell, ask }) {
   const line = [];
   let arrived; // weft's page has put the last one in its place
   let lining = false;
+  let coming; // the letter that is on its way to weft's own page
   const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
   // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
   const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
@@ -196,11 +197,15 @@ export function hands({ win, app, tell, ask }) {
     const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
     if (types && (focused() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
     const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
+    // Just after the focus has moved, a letter that comes next can get between the parts of this one. So that one waits until
+    // this is there. Weft's page is silent if it took the key for something else.
+    const there = types && new Promise((ok) => { coming = { key: k.key, ok }; setTimeout(ok, 300); });
     replaying = true;
     wc.sendInputEvent({ type: "keyDown", ...event });
     if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
     wc.sendInputEvent({ type: "keyUp", ...event });
     replaying = false;
+    await there;
   }
   function giveBack() {
     if (returning || !borrowed) return;
@@ -214,6 +219,8 @@ export function hands({ win, app, tell, ask }) {
     writes(on) { writing = on; },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
+    /** A letter has arrived in weft's own page. */
+    came(key) { if (coming?.key === key) coming.ok(); },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */
@@ -229,7 +236,7 @@ export function hands({ win, app, tell, ask }) {
       for (let i = 0; i < 50 && focused() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
       while (queue.length) await strike(queue.shift());
-      borrowed = "";
+      if (!acting) borrowed = ""; // else the next step has it already
       returning = false;
     },
     /** @param {{ kind: "click" | "text" | "keys", x?: number, y?: number, count?: number, element?: string, add?: boolean, text?: string, borrow?: boolean }} m  text: what is typed, or the keys */

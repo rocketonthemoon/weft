@@ -227,10 +227,10 @@
   textarea { display: block; width: 100%; height: 58px; min-height: 58px; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--ink-hi); }
   .message .icon { position: absolute; right: 4px; bottom: 4px; height: 24px; color: var(--ink-3); }
-  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 13px; border-radius: 2px; white-space: normal; }
+  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 8px; border-radius: 2px; white-space: normal; }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go.second, .plain { border: 1px solid var(--edge); color: var(--ink); }
+  .go.second, .plain { border: 1px solid var(--edge); background: none; color: var(--ink); }
   .go.second:hover:enabled, .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   button:disabled { opacity: 0.5; cursor: default; }
   .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--over); border-radius: 2px; }
