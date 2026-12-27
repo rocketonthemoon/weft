@@ -71,6 +71,27 @@ test("each step shows with its time, and the turn with what it used", async () =
   assert.equal(await win.locator(".time").count(), 0);
 });
 
+test("the thread opens as Markdown in a tab", async () => {
+  const open = win.getByRole("button", { name: "Open the thread as Markdown" });
+  await open.click();
+  const page = win.getByRole("region", { name: "Thread as Markdown" });
+  const lines = async () => (await page.locator(".view-line").allTextContents()).join("\n").replaceAll("\u00a0", " ");
+  const shows = async (s) => {
+    for (let i = 0; !(await lines()).includes(s); i++) { assert.ok(i < 50, `${s} in ${await lines()}`); await win.waitForTimeout(100); }
+  };
+  for (const s of ["## You", "## Skipper", "### Thought", "> What do they need?"]) await shows(s);
+  await shoot("thread-markdown");
+  await page.locator(".view-lines").click();
+  await win.keyboard.press("ControlOrMeta+End");
+  for (const s of ["-const trips = 3;", "+const trips = 4;", "Done, it has four now."]) await shows(s);
+  await win.keyboard.type("nothing");
+  assert.ok(!(await lines()).includes("nothing"), "it is only for reading");
+  await ask("say One more."); // it goes on with the thread
+  await shows("say One more.");
+  await win.getByRole("button", { name: "Close the thread's text" }).click();
+  await page.waitFor({ state: "detached" });
+});
+
 const strip = () => win.getByRole("region", { name: "Usage", exact: true });
 
 test("/usage shows what the provider says is left, and counts nothing itself", async () => {
@@ -91,6 +112,7 @@ test("/usage shows what the provider says is left, and counts nothing itself", a
   await ask("used 120000 4000 0");
   await ring(62).waitFor();
   assert.equal(await ring(62).getAttribute("title"), "Context: 62% full. 124K of 200K tokens");
+  await win.waitForTimeout(400); // the ring fills
   await shoot("usage-context");
   await ring(62).click();
   await strip().getByText("62% full").waitFor();

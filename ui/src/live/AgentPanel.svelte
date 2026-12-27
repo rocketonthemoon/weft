@@ -16,12 +16,12 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, marking, design, onmark, onpage, onclearmark, reviewing, onplan, onreview, onsettings, onpowers, ondetails, reading, onread, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
     agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; marking: boolean; design: boolean;
     onmark: () => void; onpage: (page: string) => void; onclearmark: () => void; onplan: (list: Process[]) => void;
-    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
+    reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
 
   // What is left of the plan. Only the provider knows it, so the agent is asked each time.
@@ -288,6 +288,7 @@
       <span class="title" title={t?.title}>{t?.title || "New thread"}</span>
       <span class="who" title={t ? agentName(t.agent) : agents.agent?.name}>{t ? agentName(t.agent) : (agents.agent?.name ?? "")}</span>
       <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-eye"></i></button>
+      {#if agents.entries.length}<button class="icon" aria-label="Open the thread as Markdown" title="Open the thread as Markdown" aria-pressed={reading} onclick={onread}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
       <button class="icon dotted" aria-label="Threads" title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
