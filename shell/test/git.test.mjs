@@ -164,6 +164,15 @@ test("changes in the way are never lost when the branch changes", async () => {
 test("push, and a pull request that is sent in the browser", async () => {
   git("remote", "add", "origin", "https://github.com/ana/harbor.git");
   git("push", "-q", "-u", "origin", "main");
+  // Beside Commit it is the second button: light words on no light ground.
+  writeFileSync(full("note.txt"), "x\n");
+  await back();
+  await button("Commit 1 file").waitFor();
+  const ground = (name) => button(name).evaluate((b) => getComputedStyle(b).backgroundColor);
+  assert.notEqual(await ground("Push this branch to origin"), await ground("Commit 1 file"));
+  rmSync(full("note.txt"));
+  await back();
+  await button("Commit 1 file").waitFor({ state: "detached" });
   await button("Push this branch to origin").click();
   await until(() => execFileSync("git", ["rev-parse", "round-corners"], { cwd: far, env, encoding: "utf8" }).trim() === git("rev-parse", "HEAD"), "the branch at the remote");
   await win.locator("footer").getByRole("button", { name: "Create pull request" }).click();

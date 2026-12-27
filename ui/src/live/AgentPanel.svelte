@@ -131,7 +131,7 @@
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
   const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
-  const aside = $derived(low && !!agents.question); // what it asks needs the room
+  const aside = $derived(room < 720 && !!agents.question); // what it asks needs the room
   const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
   // Offered once there is something to check, until the person has chosen.
   const offer = $derived.by(() => {
@@ -539,7 +539,7 @@
   .low .edits .tools button:not(.see) { padding: 0 8px; }
   .low .edits .tools .see { margin-right: 4px; }
   .low .edits ul { order: 3; flex: 1 0 100%; max-height: 72px; }
-  .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 19px; padding-right: 6px; }
+  .sum { display: flex; align-items: center; gap: 8px; width: 100%; height: 23px; margin: -2px 0; padding-right: 6px; }
   .sum strong { color: var(--ink-hi); font-weight: 600; }
   .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space { flex: 1; }

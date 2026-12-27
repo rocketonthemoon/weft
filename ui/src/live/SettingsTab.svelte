@@ -228,6 +228,7 @@
   .top label { font-weight: 600; color: var(--ink-hi); }
   .row p { margin-bottom: 6px; }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .line:has(> [type="checkbox"]) { flex-wrap: nowrap; align-items: flex-start; }
   .about { color: var(--ink-3); }
   input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
   .number { width: 88px; }

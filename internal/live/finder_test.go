@@ -25,6 +25,16 @@ func findFilesSlow(all []string, q string) []string {
 	return append([]string{}, all[:min(len(all), 30)]...)
 }
 
+func TestFinderStartsWithFilesThatPeopleWrite(t *testing.T) {
+	got := findFiles([]string{".gitignore", "bun.lock", "package-lock.json", "src/clock.ts", "README.md"}, "")
+	if want := []string{"README.md", "src/clock.ts", "bun.lock", ".gitignore", "package-lock.json"}; !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	if got := findFiles([]string{"src/lock.ts", "bun.lock"}, "lock"); got[0] != "bun.lock" {
+		t.Fatal(got)
+	}
+}
+
 func TestFinderFindsTheSame(t *testing.T) {
 	r := rand.New(rand.NewSource(2))
 	bit := func() string { return []string{"a", "B", "ab", "Ba", "/", "x/", "É", "k"}[r.Intn(8)] }

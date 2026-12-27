@@ -87,6 +87,29 @@ test("a page is added by its path, above the canvas and beside the list", async 
   assert.equal(await win.getByLabel("Path of the page").count(), 0);
 });
 
+test("a page that was chosen stays whole when the window changes, until the person moves the canvas", async () => {
+  const size = (w, h) => weft.evaluate(({ BrowserWindow }, [w, h]) => { const b = BrowserWindow.fromId(1); b.unmaximize(); b.setSize(w, h); }, [w, h]);
+  const was = await weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).getSize());
+  const lies = () => win.evaluate(() => {
+    const [v, p] = [document.querySelector(".view"), [...document.querySelectorAll("iframe")].find((f) => f.src.endsWith("/boats"))].map((e) => e.getBoundingClientRect());
+    return { whole: p.left >= v.left && p.right <= v.right && p.top >= v.top && p.bottom <= v.bottom, spot: [p.left - v.left, p.top - v.top, p.width].map(Math.round) };
+  });
+  const still = async () => { await win.waitForTimeout(400); await win.waitForFunction(() => !document.querySelector(".world.gliding")); return lies(); };
+  await size(1400, 860);
+  await still();
+  await win.locator("aside button.row", { has: win.getByText("/boats", { exact: true }) }).click();
+  assert.equal((await still()).whole, true, "it is shown whole");
+  await size(1100, 700);
+  await until(async () => (await lies()).whole, "it is still whole in the small window");
+  const v = await win.locator(".view").boundingBox();
+  await win.mouse.move(v.x + 6, v.y + v.height - 6);
+  await win.mouse.wheel(60, 0);
+  const moved = (await still()).spot;
+  await size(1240, 780);
+  assert.deepEqual((await still()).spot, moved, "what the person moved stays");
+  await size(...was);
+});
+
 test("the address of nothing leaves the canvas alone, and another app is shown only after a question", async () => {
   const before = await tabs();
   const dead = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
@@ -121,8 +144,12 @@ test("a restart on another port keeps the pages as the person left them, and so 
   await win.waitForTimeout(1000); // the links of the pages are found again, and bring back nothing else
   assert.deepEqual(await tabs(), left);
   assert.deepEqual(await spot(), place);
+  await win.locator("nav").getByRole("button", { name: "Settings", exact: true }).click();
+  await win.getByRole("tab", { name: "Settings", exact: true }).waitFor();
   await goHome();
   await win.waitForSelector(".home");
+  assert.equal(await win.getByRole("tab", { name: "Welcome", exact: true }).getAttribute("aria-selected"), "true", "home is in front of the settings");
+  await win.getByRole("button", { name: "Close the settings" }).click();
   await win.locator(".recent .one", { hasText: "harbor" }).click();
   await pages(left);
   await win.waitForTimeout(1000);

@@ -106,7 +106,7 @@
   button.file { color: var(--ink-hi); font: 12px/19px var(--mono); }
   button.file:hover { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .cards { display: flex; flex-direction: column; gap: 7px; }
-  .head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 19px; text-align: left; }
+  .head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 23px; margin: -2px 0; text-align: left; }
   .head:disabled { cursor: default; }
   .head i { flex: none; color: var(--ink-3); font-size: 14px; }
   .plain .name { flex: 0 1 auto; color: var(--ink-3); }
@@ -146,7 +146,7 @@
   .who { display: flex; align-items: center; gap: 10px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
   .asks .card { margin-bottom: 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); }
-  .asks .head { padding: 4px 12px; gap: 10px; }
+  .asks .head { margin: 0; padding: 4px 12px; gap: 10px; }
   .asks .head.big { min-height: 38px; padding: 9px 12px; }
   .asks .head i { font-size: 16px; line-height: 19px; color: var(--ink-hi); }
   .asks .name { color: var(--ink-hi); }

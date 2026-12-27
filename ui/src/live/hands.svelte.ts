@@ -52,6 +52,7 @@ export class Hands {
     this.#shell = shell;
     this.#weft = weft;
     addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
+    addEventListener("keypress", (e) => { this.#shell?.hands("came", e.key); }, true); // a letter that weft held back may be followed by the next
   }
 
   leave(id: string) { this.#left.add(id); }

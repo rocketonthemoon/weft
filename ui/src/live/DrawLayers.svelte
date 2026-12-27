@@ -64,7 +64,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="row" style:margin-top="{above}px" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
         <span style:width="{10 + r.depth * 14}px"></span>
-        <button class="open" class:none={!r.more} tabindex="-1" aria-label="Show what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, !(shut.get(r.key) ?? r.depth > 1))}><i aria-hidden="true" class="codicon codicon-chevron-{(shut.get(r.key) ?? r.depth > 1) ? 'right' : 'down'}"></i></button>
+        <button class="open" class:none={!r.more} tabindex="-1" title="Show what is in it" aria-label="Show what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, !(shut.get(r.key) ?? r.depth > 1))}><i aria-hidden="true" class="codicon codicon-chevron-{(shut.get(r.key) ?? r.depth > 1) ? 'right' : 'down'}"></i></button>
         <button class="what" role="treeitem" data-row={i} title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={chosen.has(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
           onclick={(e) => draw.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (draw.chosen.includes(r.e) ? draw.chosen.filter((x) => x !== r.e) : [...draw.chosen, r.e]) : [r.e])} ondblclick={() => { if (!draw.locked) naming = r.e; }} onkeydown={(e) => key(e, i)}><i aria-hidden="true" class="codicon old codicon-{draw.icon(r.e)}"></i><span>{draw.label(r.e)}</span></button>
       </div>

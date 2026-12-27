@@ -377,6 +377,8 @@
       saves++;
       left = "canvas";
       await openDesign(path);
+      (document.activeElement as HTMLElement | null)?.blur(); // Enter would make one more
+      focusFront();
     } catch (e) {
       fail(e);
     } finally {
@@ -742,7 +744,7 @@
   /** What was typed or said in the other place is not about this one. */
   function moved<T>(ok: T) { if (ok) { address = ""; adding = null; } return ok; }
 
-  const goHome = async () => { if (!home && await mayStop() && mayLeave("Close the project")) { notice = ""; moved(await act(core.closeProject())); } };
+  const goHome = async () => { if (!home && await mayStop() && mayLeave("Close the project")) { notice = ""; if (moved(await act(core.closeProject()))) bring("canvas"); } };
   /** From the home screen: opens the project, and gives the agent what the person wrote. */
   async function startWith(folder: string, text: string) {
     folder ||= (await core.shell?.chooseFolder()) ?? "";
@@ -1078,8 +1080,15 @@
   // Until the person moves the canvas, it fits the room that the panels leave.
   $effect(() => {
     void [viewWide, viewHigh, laid];
-    if (untrack(() => canvas.artboards.length && !taking)) untrack(overview);
+    if (untrack(() => canvas.artboards.length && !taking)) untrack(roomChanged);
   });
+  // A page that weft put in the middle stays there, whole, until the person moves the canvas or aims at something on it.
+  let middle: { id: number; z: number; cam: model.Camera } | null = null;
+  function roomChanged() {
+    const a = middle && canvas.artboards.find((x) => x.id === middle!.id);
+    if (!a || comments.placing || choosing || altHeld || middle!.cam.x !== cam.x || middle!.cam.y !== cam.y || middle!.cam.z !== cam.z) return overview();
+    if (view.clientWidth && view.clientHeight) inMiddle(a, middle!.z);
+  }
 
   // Who aims at a place needs a canvas that holds still, also when a page arrives late.
   $effect(() => { if (comments.placing || choosing || altHeld) byHand = true; });
@@ -1493,15 +1502,21 @@
   }
 
   async function show(a: model.Artboard) {
-    byHand = true; // it stays there, also when the room changes
+    byHand = true;
     active = a.id;
     await tick();
+    inMiddle(a, cam.z);
+  }
+  function inMiddle(a: model.Artboard, z: number) {
     // Keep the zoom if the page fits at that size, so that following a link does not jump back and forth.
-    const w = model.WIDTH * cam.z;
-    const h = model.HEIGHT * cam.z;
-    if (canvas.artboards.length < 2 || w > view.clientWidth || h > view.clientHeight - toolRoom || cam.z < 0.25) return look([a]);
-    glide();
-    cam = { z: cam.z, x: (view.clientWidth - w) / 2 - a.x * cam.z, y: (view.clientHeight - toolRoom - h) / 2 - a.y * cam.z };
+    const w = model.WIDTH * z;
+    const h = model.HEIGHT * z;
+    if (canvas.artboards.length < 2 || w > view.clientWidth || h > view.clientHeight - toolRoom || z < 0.25) look([a]);
+    else {
+      glide();
+      cam = { z, x: (view.clientWidth - w) / 2 - a.x * z, y: (view.clientHeight - toolRoom - h) / 2 - a.y * z };
+    }
+    middle = { id: a.id, z, cam: { ...cam } };
   }
 
   // An area of a page, marked by dragging over it, goes to the agent: its picture, its page and what is there.
@@ -2174,7 +2189,7 @@
     // One thread for a row of pages, from the first of them.
     const rows = new Map<number, number>();
     for (const id of worked) { const n = nameAt(canvas.artboards.find((a) => a.id === id)); if (n) rows.set(n.y, Math.min(n.x, rows.get(n.y) ?? Infinity)); }
-    return [...rows].map(([y, x]) => threads.toAgent(threads.at.end!, y, Math.max(x, threads.at.view.x), 20.5));
+    return [...rows].map(([y, x]) => threads.toAgent(threads.at.end!, y, Math.max(x, threads.at.view.x), threads.at.asks ? undefined : 20.5)); // what it asks has no thread of its own to go on in
   });
 
   const both = (a: model.Artboard) => (a.title ? `${a.path}\n${a.title}` : a.path);

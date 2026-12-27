@@ -82,6 +82,25 @@ func TestOutputInputAndExit(t *testing.T) {
 	term.Stop() // after the end: nothing to do, and no wait
 }
 
+func TestStartsInTheSizeOfTheLast(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stty is not there")
+	}
+	var one, two log
+	first, err := Start("cat", t.TempDir(), os.Environ(), one.events())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Stop()
+	if err := first.Resize(93, 21); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start("stty size", t.TempDir(), os.Environ(), two.events()); err != nil {
+		t.Fatal(err)
+	}
+	two.wait(t, "21 93")
+}
+
 // Every process writes to its own file while it lives. After Stop no file grows any more.
 func TestStopLeavesNothingBehind(t *testing.T) {
 	modes := []string{"parent"}

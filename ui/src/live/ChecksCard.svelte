@@ -52,7 +52,7 @@
 
 <style>
   .checks { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
-  .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 19px; text-align: left; color: var(--ink); }
+  .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 23px; margin: -2px 0; text-align: left; color: var(--ink); }
   .head:disabled { cursor: default; opacity: 1; }
   .head i { flex: none; color: var(--ink-3); font-size: 14px; }
   .name { min-width: 0; overflow-wrap: anywhere; }

@@ -158,7 +158,7 @@
       <ul>
         {#each shown as o (o.id)}
           <li class:open={chosen === o.id}>
-            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span>{o.missing ?? o.about}</span></button>
+            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
               <div class="detail">
                 <span>{o.version}{o.license ? `, ${o.license}` : ""}{#if o.website}, <a href={o.website} target="_blank" rel="noreferrer">{o.website.replace(/^https?:\/\/(www\.)?/, "")}</a>{/if}</span>
