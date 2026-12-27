@@ -240,7 +240,7 @@ func (s *Server) quiet(ctx context.Context, p *proc, from int, typed string, mos
 				s.mu.Unlock()
 				said = !strings.HasPrefix(bare(typed), bare(text)) // it can come in pieces, and in several lines
 			}
-		} else if q := time.Since(since); said && now > from && (q > 800*time.Millisecond || q > 120*time.Millisecond && t.AtPrompt()) {
+		} else if q := time.Since(since); said && now > from && (q > s.silent || q > 120*time.Millisecond && t.AtPrompt()) {
 			return false
 		}
 		select {
@@ -249,7 +249,7 @@ func (s *Server) quiet(ctx context.Context, p *proc, from int, typed string, mos
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	return time.Since(since) < 800*time.Millisecond
+	return time.Since(since) < s.silent
 }
 
 func bare(text string) string { return strings.Join(strings.Fields(text), "") }
