@@ -35,7 +35,7 @@ design but has no test of its own.
 | It changes or deletes files | A turn, a file or one place in it can be undone. `.env` files too | `TestKeepRejectUndo`, `TestSecretFiles` |
 | You change the same file | Undo leaves your version alone and names the file | `TestLateLook` |
 | It asks for a file outside of the project | Refused | `TestFilesStayInside` |
-| Two agents work at once | Each has its own changes | `TestTwoThreadsAtOnce` |
+| Two agents work at once | Each has its own changes, if they say which files they change (see below for commands) | `TestTwoThreadsAtOnce` |
 | Files over 50 MB, or that can't be read | Can't be undone; the review names them | `TestLargeFilesAreLeftOut`, `TestTakeLeavesOutUnreadable` |
 | A download of an agent is cut off | It never gets a place, and is cleared away at the next start | `TestHalfDownloadsGo` |
 
@@ -183,6 +183,8 @@ design but has no test of its own.
 - **What a git hook starts.** weft asks when the hook itself is new or changed. A hook that runs the project's own scripts runs them as they are now.
 - **Commits and branches of an agent.** Undo puts files back, and not git's history. If that moved meanwhile, weft says so.
 - **Another git repository inside the project.** weft notices changes there and names the folder, but can't undo them.
+- **Whose change it was, when two agents run commands at once.** A command does not say which files it changes, so both threads show the file, and
+  Reject in one of them takes it back for both.
 - **Files that git ignores, when a command deletes them.** Only `.env` files are copied before an agent's turn, and not those inside a folder that is
   ignored as a whole.
 - **Secret files.** Copies of `.env` files are in weft's own folder. Only your user can read them there, but so can every program that you run.
