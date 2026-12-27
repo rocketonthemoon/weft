@@ -50,7 +50,6 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		}
 	case u.UsageUpdate != nil:
 		t.head.Used, t.head.Size = u.UsageUpdate.Used, u.UsageUpdate.Size
-		t.paid(u.UsageUpdate.Cost)
 		m.headChanged(t)
 	}
 	if t.replay { // the agent tells an old thread again; weft has its own copy

@@ -1861,7 +1861,7 @@
     can(true, "Larger text", "zoom-in", () => textSize(1));
     can(true, "Smaller text", "zoom-out", () => textSize(-1));
     can(chosenSettings.now["look.textSize"] !== 100, "Usual text size", "text-size", () => textSize(0));
-    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["usage", "Usage"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
+    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
     can(true, "Keyboard shortcuts", "keyboard", () => openSettings("keys"));
     return [...new Map(list.map((c) => [c.name, c])).values()];
   }
@@ -2316,7 +2316,7 @@
         {#if project}
           <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} {marking} design={!!draw.path} onmark={point} onpage={pageToo} onclearmark={() => (mark = null)}
-            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} onusage={() => openSettings("usage")} ondetails={details} onerror={fail} onnote={say} />
+            onplan={(list) => { toCanvas(); proposed = list; }} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} onerror={fail} onnote={say} />
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>

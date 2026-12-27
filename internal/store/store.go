@@ -99,25 +99,6 @@ var steps = []string{
 		body TEXT NOT NULL,
 		PRIMARY KEY (thread_id, id)
 	) STRICT;`,
-	// What agents used. It stays when a thread or a project goes.
-	`CREATE TABLE usage (
-		day TEXT NOT NULL,
-		project_id INTEGER NOT NULL,
-		agent TEXT NOT NULL,
-		model TEXT NOT NULL,
-		currency TEXT NOT NULL,
-		turns INTEGER NOT NULL,
-		ms INTEGER NOT NULL,
-		waited INTEGER NOT NULL,
-		told INTEGER NOT NULL,
-		total INTEGER NOT NULL,
-		input INTEGER NOT NULL,
-		output INTEGER NOT NULL,
-		read INTEGER NOT NULL,
-		written INTEGER NOT NULL,
-		cost REAL NOT NULL,
-		PRIMARY KEY (day, project_id, agent, model, currency)
-	) STRICT, WITHOUT ROWID;`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.

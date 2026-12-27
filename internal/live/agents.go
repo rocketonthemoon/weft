@@ -98,6 +98,10 @@ func (s *Server) agentRoutes() {
 	}) (any, error) {
 		return done, m.SetGoal(in.Thread, in.Do)
 	})
+	threads(s, "/live/threads/usage", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
+		told, err := m.Quota(ctx, in.Thread)
+		return map[string]bool{"told": told}, err
+	})
 	threads(s, "/live/threads/stop", func(_ context.Context, m *agent.Manager, in thread) (any, error) { return done, m.Stop(in.Thread) })
 	threads(s, "/live/threads/remove", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
 		return done, m.Remove(ctx, in.Thread)

@@ -111,10 +111,7 @@ type thread struct {
 	checking  *checking // the checks that run now
 	began     time.Time // the last turn
 	used      *Used     // by this turn
-	turnCost  float64   // of this turn
-	cost      float64   // of the session, as the agent counts it
-	currency  string
-	waiting   int // questions that the person has not answered
+	waiting   int       // questions that the person has not answered
 	waitFrom  int64
 	waited    int64   // for the person, in this turn
 	failed    []Check // what the last checks found that is new, and what was so before
@@ -159,8 +156,6 @@ type body struct {
 	Work    *work                             `json:"work,omitempty"`
 	Access  string                            `json:"access,omitempty"`
 	Goal    *Goal                             `json:"goal,omitempty"` // Open reads it
-	Cost    float64                           `json:"cost,omitempty"` // of the session, as the agent counts it
-	Money   string                            `json:"money,omitempty"`
 }
 
 // Open prepares the threads of a project. No agent starts yet.
@@ -333,7 +328,6 @@ func (m *Manager) load(t *thread) error {
 		}
 		b.Entries = append(b.Entries, &e)
 	}
-	t.cost, t.currency = b.Cost, b.Money
 	t.session, t.entries, t.lastID, t.tell, t.cut, t.loaded = b.Session, b.Entries, b.LastID, b.Tell, b.Work, true
 	for _, r := range b.Queue {
 		r.Kept = true
@@ -360,7 +354,7 @@ func (m *Manager) save(t *thread) {
 	m.printOut(t)
 	var changed []*Entry
 	var list []store.ThreadEntry
-	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal, t.cost, t.currency})
+	b, err := json.Marshal(body{t.session, nil, t.lastID, t.changes, t.pending, t.tell, t.queue, t.work(), t.head.Access, t.head.Goal})
 	for _, e := range t.entries {
 		if e.saved == e.V+1 || err != nil {
 			continue
@@ -537,6 +531,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
 		t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
 		t.head.Met = true
+		t.head.Quota = nil
 		t.head.Ways = ways(p.init.AuthMethods)
 		over := m.closed
 		m.mu.Unlock()
@@ -815,7 +810,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		}
 	}
 	t.failed, t.old = nil, nil
-	t.used, t.turnCost, t.waited = nil, 0, 0
+	t.used, t.waited = nil, 0
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
@@ -863,7 +858,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 			m.entryChanged(t, e)
 		}
 	}
-	m.countTurn(t)
+	m.timed(t)
 	m.printOut(t)
 	for id, x := range t.terminals {
 		go x.end()

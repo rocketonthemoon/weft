@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Part = "look" | "canvas" | "editor" | "terminal" | "keys" | "agents" | "access" | "usage" | "web" | "files" | "notifications" | "updates";
+  export type Part = "look" | "canvas" | "editor" | "terminal" | "keys" | "agents" | "access" | "web" | "files" | "notifications" | "updates";
 </script>
 
 <script lang="ts">
@@ -8,7 +8,6 @@
   import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
   import AgentSettings from "./AgentSettings.svelte";
   import * as core from "./api.ts";
-  import UsagePart from "./Usage.svelte";
   import Shortcuts from "./Shortcuts.svelte";
   import { shortcuts, sought } from "./shortcuts.ts";
   import { size } from "./history.ts";
@@ -23,7 +22,7 @@
   const names: Record<string, string> = Object.fromEntries(sections);
   const parts = $derived<[Part, string, string][]>([
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
-    ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["usage", "Usage", "graph"], ["web", names.web, "globe"],
+    ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", names.web, "globe"],
     ["files", names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
   let parted: HTMLElement | undefined = $state(); // in a narrow window its parts are in a row, which scrolls
   $effect(() => { void at; tick().then(() => parted?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" })); });
@@ -33,7 +32,7 @@
   let query = $state("");
   const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
-  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", usage: "usage tokens cost time turns statistics stats money spent", access: "permission allow rules", web: "web search exa key browser pages sites forget cookies", ...(project ? { files: "files history versions commands run" } : {}) });
+  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key browser pages sites forget cookies", ...(project ? { files: "files history versions commands run" } : {}) });
   // The wait means nothing while weft saves at another moment, or never.
   const useful = $derived(all.filter((s) => s.id !== "files.autoSaveDelay" || settings.now["files.autoSave"] === "afterDelay"));
   const found = $derived(asked.length ? useful.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
@@ -160,7 +159,6 @@
             <h2>Agents may always do this here</h2>
             {#each rules as r (r)}<div class="rule"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="plain" aria-label="Ask again before: {ruleWords(r)}" onclick={() => forget(r).catch(onerror)}>Ask again</button></div>{/each}
           {/if}
-        {:else if at === "usage"}<UsagePart {agents} {id} {onerror} />
         {:else if at === "web"}
           <h1>Web for agents</h1>
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}

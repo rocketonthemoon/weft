@@ -15,7 +15,11 @@ export interface Tool {
 /** How one of the project's checks went. before: it failed, as it did before the agent began. */
 export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number }
 /** What a turn used, as far as the agent tells it. */
-export interface Used { total?: number; input: number; output: number; read?: number; written?: number; cost?: number; currency?: string }
+export interface Used { total?: number; input: number; output: number; read?: number; written?: number }
+/** What the provider tells of the account, through the agent. What is missing was not told. */
+export interface Quota { pools: Pool[] | null }
+export interface Pool { poolId: string; label?: string; description?: string; url?: string; state?: string; meters: Meter[] | null }
+export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
   id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; undo?: boolean;
   tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean;
@@ -29,7 +33,7 @@ export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
-  goal?: Goal; failing?: string[]; // checks that failed at the end
+  goal?: Goal; quota?: Quota; failing?: string[]; // checks that failed at the end
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: string[]; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
 }

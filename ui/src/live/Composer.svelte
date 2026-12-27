@@ -85,7 +85,7 @@
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
     if (upTo[word.from] === "/") {
       const own = [{ name: "goal", about: "Work until this is true" }, ...(t?.goal ? [{ name: "goal clear", about: "Work no more towards the goal" }] : [])];
-      found = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost"].includes(c.name)), { name: "usage", about: "Turns, time, tokens and cost" }].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => (c.name === "usage" ? usage() : put(`/${c.name} `)) }));
+      found = [...own, ...(t?.commands ?? []).filter((c) => !["goal", "usage", "cost"].includes(c.name)), { name: "usage", about: "What is left of your plan" }].filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ icon: "symbol-event", name: `/${c.name}`, note: c.about, take: () => (c.name === "usage" ? usage() : put(`/${c.name} `)) }));
       return;
     }
     const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(""); onpage(p); } }));

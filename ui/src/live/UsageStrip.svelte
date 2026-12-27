@@ -1,0 +1,73 @@
+<script lang="ts">
+  // What is left of the person's plan, as the provider tells it through the agent. weft counts nothing itself.
+  import type { Quota } from "./agentTypes.ts";
+  import { left, resets, stands } from "./usage.ts";
+
+  let { quota, by, open, asking, untold, wrong, onopen, onclose, onweb }: {
+    quota?: Quota; by: string; open: boolean; asking: boolean; untold: boolean; wrong: string;
+    onopen: () => void; onclose: () => void; onweb: (address: string) => void;
+  } = $props();
+
+  const pools = $derived((quota?.pools ?? []).filter((p) => p.meters?.length || p.description || p.state));
+  // A limit that is near or reached says so by itself, once, until the person puts it away.
+  const near = $derived((quota?.pools ?? []).flatMap((p) => (p.meters ?? []).filter((m) => m.status === "warning" || m.status === "exceeded").map((m) => ({ p, m })))
+    .sort((a, b) => Number(b.m.status === "exceeded") - Number(a.m.status === "exceeded"))[0]);
+  const key = $derived(near ? `${near.p.poolId} ${near.m.meterId} ${near.m.status} ${near.m.resetsAt ?? ""}` : "");
+  let seen = $state("");
+</script>
+
+{#if open}
+  <section class="usage" aria-label="Usage">
+    <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+    <div class="told" role="status">
+    {#if wrong}<p>{wrong}</p>
+    {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>
+    {:else if asking && !pools.length}<p>Asking {by}</p>
+    {:else if !pools.length}<p>{by} has no limits to show for this account. That is usual with an API key.</p>{/if}
+    </div>
+    {#if !wrong && !untold}
+      {#each pools as p (p.poolId)}
+        <div class="pool">
+          <div class="head"><h3>{p.label || p.poolId}</h3>{#if stands(p)}<span>{stands(p)}</span>{/if}<span class="space"></span>
+            {#if p.url?.startsWith("https://")}<button class="link" title={p.url} onclick={() => onweb(p.url!)}>Manage</button>{/if}</div>
+          {#if p.description}<p>{p.description}</p>{/if}
+          {#each p.meters ?? [] as m (m.meterId)}
+            <div class="meter" class:warn={m.status === "warning"} class:over={m.status === "exceeded"}>
+              <div class="row"><span class="name">{m.label || p.label || m.meterId}</span><span class="space"></span><span class="left">{left(m)}</span></div>
+              {#if m.usedPercent !== undefined}<div class="bar" role="meter" aria-label={m.label || p.label || m.meterId} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.min(100, Math.max(0, m.usedPercent))} aria-valuetext={left(m)}><i style:width="{Math.min(100, Math.max(0, m.usedPercent))}%"></i></div>{/if}
+              {#if resets(m.resetsAt)}<div class="when">{resets(m.resetsAt)}</div>{/if}
+            </div>
+          {/each}
+        </div>
+      {/each}
+    {/if}
+  </section>
+{:else if near && seen !== key}
+  <div class="near" role="status"><button class="say" title="Show the usage" onclick={onopen}>{near.m.label || near.p.label || "Limit"}: {near.m.status === "exceeded" ? "reached" : left(near.m) || "nearly reached"}{resets(near.m.resetsAt) ? `. ${resets(near.m.resetsAt)}` : ""}</button>
+    <button class="icon" aria-label="Hide" title="Hide" onclick={() => (seen = key)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+{/if}
+
+<style>
+  .usage { display: flex; flex-direction: column; gap: 10px; flex: 0 1 auto; min-height: 60px; max-height: 45vh; overflow: auto; margin: 6px 8px 0; padding: 6px 6px 12px 10px; background: var(--raised); }
+  .line, .head, .row { display: flex; align-items: center; gap: 8px; }
+  strong, h3, .name, .left { color: var(--ink-hi); }
+  strong { font-weight: 600; }
+  h3 { margin: 0; font-size: inherit; font-weight: 600; }
+  .space { flex: 1; }
+  .by, .when, .head span, p { color: var(--ink-3); }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .told:not(:has(p)) { display: none; }
+  .pool { display: flex; flex-direction: column; gap: 8px; padding-right: 6px; }
+  .left { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .meter { display: flex; flex-direction: column; gap: 4px; }
+  .bar { height: 4px; background: var(--hover-2); }
+  .bar i { display: block; height: 100%; background: var(--ink-hi); }
+  .warn .bar i { background: var(--weld); }
+  .over .bar i { background: var(--red); }
+  button { min-height: 28px; border-radius: 2px; }
+  .link { padding: 0 6px; color: var(--ink-hi); }
+  .link:hover { text-decoration: underline; }
+  .near { display: flex; align-items: center; flex: none; margin: 6px 8px 0; padding-left: 10px; background: var(--raised); }
+  .say { flex: 1; min-width: 0; padding: 4px 0; text-align: left; overflow-wrap: anywhere; color: var(--ink-hi); }
+  .say:hover { text-decoration: underline; }
+</style>

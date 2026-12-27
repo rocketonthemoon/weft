@@ -1,4 +1,4 @@
-// What the agent did, step by step with its time, and what it all used.
+// What the agent did, step by step with its time, and what the provider says is left of the plan.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -19,8 +19,8 @@ const box = () => win.getByRole("combobox", { name: /^Message/ });
 const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.join(process.env.WEFT_SHOTS, `${name}.png`) }) : undefined);
 const ask = async (text) => { await box().fill(text); await win.keyboard.press("Enter"); };
 const details = () => weft.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find((i) => i.label === "View").submenu.items.find((i) => i.label.startsWith("Details")).click());
-async function start() {
-  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
+async function start(quota = "42") {
+  weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state"), FAKE_QUOTA: quota } });
   win = await windowOf(weft);
   win.setDefaultTimeout(15000);
 }
@@ -49,7 +49,7 @@ after(async () => {
 });
 
 test("each step shows with its time, and the turn with what it used", async () => {
-  await ask("think What do they need?\nrun node -p 40+2\nwrite trips.js const trips = 4;\nused 1000 200 5000 0.25\nsay Done, it has four now.");
+  await ask("think What do they need?\nrun node -p 40+2\nwrite trips.js const trips = 4;\nused 1000 200 5000\nsay Done, it has four now.");
   const card = win.getByRole("button", { name: "Allow", exact: true });
   const ended = win.locator(".says", { hasText: "Done, it has four now." });
   await card.or(ended).first().waitFor();
@@ -58,7 +58,7 @@ test("each step shows with its time, and the turn with what it used", async () =
   assert.equal(await win.locator(".time").count(), 0, "short until asked");
   await details();
  
-  await win.getByText(/^Worked for .* s.*6\.2K tokens: 1K in, 200 out, 5K from the cache\. \$0\.25\.$/).waitFor();
+  await win.getByText(/^Worked for .* s.*6\.2K tokens: 1K in, 200 out, 5K from the cache\.$/).waitFor();
   assert.ok(await win.locator(".time time").count() >= 4);
   await win.locator(".thinking", { hasText: "What do they need?" }).waitFor(); // the thought is open
   await shoot("details");
@@ -71,20 +71,54 @@ test("each step shows with its time, and the turn with what it used", async () =
   assert.equal(await win.locator(".time").count(), 0);
 });
 
-test("/usage shows what the agents used, and never what they did not tell", async () => {
-  await ask("say Nothing is told here.");
-  await win.getByText("Nothing is told here.").last().waitFor();
+const strip = () => win.getByRole("region", { name: "Usage", exact: true });
+
+test("/usage shows what the provider says is left, and counts nothing itself", async () => {
   await box().fill("/us");
   await win.getByRole("option", { name: /usage/ }).click();
-  const page = win.getByRole("region", { name: "Settings" });
-  await page.getByRole("heading", { name: "Usage" }).waitFor();
-  await page.getByText(/This thread 2 turns, .* of work, 6\.2K tokens, \$0\.25/).waitFor();
-  await page.getByRole("button", { name: "Tokens 6.2K" }).click();
-  await page.getByText("Agents told them for 1 of 2 turns.").waitFor();
-  await page.getByRole("row", { name: /Skipper Small .* 2 6\.2K \$0\.25/ }).waitFor();
+  await strip().getByRole("meter", { name: "5-hour limit" }).waitFor();
+  const text = await strip().innerText();
+  for (const s of ["Skipper", "Plan usage", "42% used", "Weekly limit", "64% used", "Extra usage", "$12.40 of $50.00"]) assert.ok(text.includes(s), `${s} in ${text}`);
+  assert.match(text, /Resets (at \d\d:\d\d|\w+day, \d\d:\d\d)/);
+  assert.equal(await box().inputValue(), "");
+  assert.equal(await win.getByText("/usage", { exact: true }).count(), 0, "no message was sent");
   await shoot("usage");
-  await page.getByRole("button", { name: "12 months" }).click();
-  await page.getByText(/^Most: 6\.2K tokens/).waitFor();
-  await page.getByRole("checkbox", { name: "Only this project" }).check();
-  await page.getByRole("row", { name: /Skipper/ }).waitFor();
+  await strip().getByRole("button", { name: "Close" }).click();
+  await strip().waitFor({ state: "detached" });
+});
+
+test("a limit that is near says so, and leaves when it is put away", async () => {
+  await ask("quota 95");
+  const near = win.getByRole("button", { name: /^5-hour limit: 95% used\. Resets/ });
+  await near.waitFor();
+  await shoot("usage-near");
+  await near.click();
+  await strip().waitFor();
+  await strip().getByRole("button", { name: "Close" }).click();
+  await win.getByRole("button", { name: "Hide", exact: true }).click();
+  await near.waitFor({ state: "detached" });
+  await ask("quota 100");
+  await win.getByRole("button", { name: /^5-hour limit: reached\. Resets/ }).waitFor();
+});
+
+test("what can't be told is said plainly", async () => {
+  const idle = () => win.getByRole("button", { name: "Send", exact: true }).waitFor();
+  await ask("quota none");
+  await idle();
+  await ask("/usage");
+  await strip().getByText("Skipper has no limits to show for this account.").waitFor();
+  await shoot("usage-none");
+  await strip().getByRole("button", { name: "Close" }).click();
+  await ask("quota broken");
+  await idle();
+  await ask("/usage");
+  await strip().getByText("The agent could not say what is left: The provider did not answer").waitFor();
+  await shut(weft, path.join(tmp, "state"));
+  await start("");
+  await win.getByRole("button", { name: /ferry/ }).first().click();
+  await withRightPane(win);
+  await box().waitFor();
+  await ask("/usage");
+  await strip().getByText("Skipper doesn't tell weft what is left of your plan.").waitFor();
+  await shoot("usage-untold");
 });

@@ -96,9 +96,6 @@ func New(cfg Config) (*Server, error) {
 	s.handle("POST /live/projects", s.openProject)
 	s.handle("POST /live/projects/close", s.closeProject)
 	s.handle("GET /live/home", s.home)
-	s.handle("GET /live/usage", func(r *http.Request) (any, error) {
-		return cfg.Store.Usage(r.Context(), r.URL.Query().Get("since"))
-	})
 	s.handle("POST /live/shells", s.openShell)
 	s.handle("POST /live/shells/close", s.closeShell)
 	s.handle("POST /live/app", s.openApp)

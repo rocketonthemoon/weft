@@ -1,19 +1,15 @@
 package live
 
 import (
-	"math"
 	"testing"
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
-	"github.com/rocketonthemoon/weft/internal/store"
 )
 
 func TestWhatATurnUsed(t *testing.T) {
 	d := newDeck(t, nil)
-	d.send("used 1000 200 5000 0.25")
-	d.until(d.thread, agent.Idle)
-	d.send("used 10 20 0 0.30") // the cost is that of the whole session
+	d.send("used 1000 200 5000")
 	d.until(d.thread, agent.Idle)
 	d.send("say nothing is told")
 	d.until(d.thread, agent.Idle)
@@ -27,21 +23,46 @@ func TestWhatATurnUsed(t *testing.T) {
 			used = append(used, e.Used)
 		}
 	}
-	if len(used) != 3 || used[0].Input != 1000 || used[0].Read != 5000 || used[0].Cost != 0.25 || math.Abs(used[1].Cost-0.05) > 1e-9 || used[2] != nil {
+	if len(used) != 2 || used[0].Input != 1000 || used[0].Read != 5000 || used[1] != nil {
 		t.Fatalf("%+v", used)
 	}
-	var all []store.Usage
-	d.call("GET", "/live/usage?since="+time.Now().Add(-24*time.Hour).Format(time.DateOnly), nil, &all, 200)
-	var turns, told, out int64
-	cost := 0.0
-	for _, u := range all {
-		turns, told, out, cost = turns+u.Turns, told+u.Told, out+u.Output, cost+u.Cost
-		if u.Agent == "" || u.Name == "" || u.Model != "Small" {
-			t.Errorf("%+v", u)
-		}
+}
+
+// Only the provider knows what is left of a plan: weft hands on what it says, and counts nothing.
+func TestWhatIsLeftOfThePlan(t *testing.T) {
+	ask := func(d *deck, status int) bool {
+		var r struct{ Told bool }
+		d.call("POST", "/live/threads/usage", map[string]string{"thread": d.thread}, &r, status)
+		return r.Told
 	}
-	if turns != 3 || told != 2 || out != 220 || math.Abs(cost-0.30) > 1e-9 {
-		t.Errorf("%+v", all)
+	d := newDeck(t, nil)
+	if ask(d, 200) {
+		t.Error("an agent that can't tell it told it")
+	}
+	if h, _ := d.read(d.thread); h.Quota != nil {
+		t.Errorf("%+v", h.Quota)
+	}
+
+	d = newDeck(t, map[string]string{"FAKE_QUOTA": "42"})
+	if !ask(d, 200) {
+		t.Fatal("not told")
+	}
+	h, _ := d.read(d.thread)
+	if q := h.Quota; q == nil || len(q.Pools) != 2 || *q.Pools[0].Meters[0].Percent != 42 || q.Pools[0].Meters[0].Resets == "" || q.Pools[0].Meters[0].Used != nil || *q.Pools[1].Meters[0].Limit != 50 {
+		t.Fatalf("%+v", q)
+	}
+	d.send("quota 95") // it tells it by itself
+	d.until(d.thread, agent.Idle)
+	if h, _ = d.read(d.thread); *h.Quota.Pools[0].Meters[0].Percent != 95 || h.Quota.Pools[0].Meters[0].Status != "warning" {
+		t.Errorf("%+v", h.Quota)
+	}
+	d.send("quota broken")
+	d.until(d.thread, agent.Idle)
+	ask(d, 409)
+	d.send("quota none")
+	d.until(d.thread, agent.Idle)
+	if h, _ = d.read(d.thread); !ask(d, 200) || len(h.Quota.Pools) != 0 {
+		t.Errorf("%+v", h.Quota)
 	}
 }
 

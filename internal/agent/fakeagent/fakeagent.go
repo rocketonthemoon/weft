@@ -13,7 +13,8 @@
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
 //	rest MS             does nothing for a while
-//	used IN OUT CACHE $ tells what this turn used, and what the whole session cost until now
+//	used IN OUT CACHE   tells what this turn used
+//	quota X             tells that X percent of the plan are used; none: there is no limit; broken: it can't say it
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -68,7 +69,8 @@ func Run() {
 	}
 	a := &Agent{model: "small", effort: "low"}
 	fmt.Fprintln(os.Stderr, "fake agent, key", os.Getenv("FAKE_KEY"))
-	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
+	out, in := withQuota()
+	a.conn = acp.NewAgentSideConnection(a, out, in)
 	<-a.conn.Done()
 }
 
@@ -250,10 +252,11 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 		case "used":
 			var in, out, cache int64
-			var cost float64
-			_, _ = fmt.Sscan(rest, &in, &out, &cache, &cost)
+			_, _ = fmt.Sscan(rest, &in, &out, &cache)
 			used = &acp.Usage{InputTokens: in, OutputTokens: out, CachedReadTokens: &cache, TotalTokens: in + out + cache}
-			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: in + out + cache, Size: 200000, Cost: &acp.Cost{Amount: cost, Currency: "USD"}}})
+			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: in + out + cache, Size: 200000}})
+		case "quota":
+			tellQuota(rest)
 		case "say":
 			for word := range strings.SplitAfterSeq(strings.ReplaceAll(rest, `\n`, "\n"), " ") {
 				say(word)
