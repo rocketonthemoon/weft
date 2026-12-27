@@ -69,14 +69,11 @@ func TestTerminalWaitsForTheCommand(t *testing.T) {
 	d.access(agent.Full)
 	d.ask(`tool terminal {"text":"true"}`)
 	d.has(d.ask(`tool terminal {"text":"sleep 1.5; echo la''te"}`), "late")
-	// Without a look at who has the terminal, it is never less than 800 ms. What else runs here only makes it longer, so the quickest counts.
-	quickest := time.Hour
-	for range 5 {
-		from := time.Now()
-		d.has(d.ask(`tool terminal {"text":"echo so''on"}`), "soon")
-		if quickest = min(quickest, time.Since(from)); quickest < 700*time.Millisecond {
-			return
-		}
+	// weft sees that the shell is back, so it does not wait for the silence. That would take 8 s here, however slow the computer is.
+	d.s.silent = 8 * time.Second
+	from := time.Now()
+	d.has(d.ask(`tool terminal {"text":"echo so''on"}`), "soon")
+	if took := time.Since(from); took >= d.s.silent {
+		t.Errorf("a quick command took %v", took)
 	}
-	t.Errorf("a quick command took %v", quickest)
 }

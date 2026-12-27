@@ -59,6 +59,7 @@ type Server struct {
 	rev     int
 	windows map[*window]struct{}
 	errands map[string]*errand
+	silent  time.Duration // after that a terminal says nothing more, if nobody can tell whether its command is over
 
 	agents   *agent.Agents
 	registry *agent.Registry
@@ -84,7 +85,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AppChanged == nil {
 		cfg.AppChanged = func(string) {}
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}, errands: map[string]*errand{}, now: time.Now}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}, errands: map[string]*errand{}, now: time.Now, silent: 800 * time.Millisecond}
 	s.mux.Handle("GET /", http.FileServerFS(cfg.UI))
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, cfg.UI, "live.html")
