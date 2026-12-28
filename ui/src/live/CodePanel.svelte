@@ -20,17 +20,17 @@
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
   $effect(() => {
-    let gone = false;
+    let disposed = false;
     let made: Editor | undefined;
     import("./editor.ts").then((m) => {
-      if (gone) return;
+      if (disposed) return;
       made = m.makeEditor(box, untrack(() => settings.now));
       looks = m.looks;
-      made.onDidBlurEditorWidget(() => { if (!gone) code.left("file", shows); });
+      made.onDidBlurEditorWidget(() => { if (!disposed) code.left("file", shows); });
       editor = made;
     }, onerror);
     return () => {
-      gone = true;
+      disposed = true;
       keep(shows);
       code.left("file", shows);
       made?.dispose();
@@ -105,19 +105,19 @@
     const out: [number, string][] = [];
     for (const h of d.hunks) {
       let at = h.newLine;
-      let gone = 0;
+      let removed = 0;
       for (const l of h.lines) {
-        if (l.op === "-") gone++;
+        if (l.op === "-") removed++;
         else {
-          if (l.op === "+") out.push([at, gone-- > 0 ? "changed" : "added"]);
+          if (l.op === "+") out.push([at, removed-- > 0 ? "changed" : "added"]);
           else {
-            if (gone > 0) out.push([at, "gone"]);
-            gone = 0;
+            if (removed > 0) out.push([at, "gone"]);
+            removed = 0;
           }
           at++;
         }
       }
-      if (gone > 0) out.push([at, "gone"]);
+      if (removed > 0) out.push([at, "gone"]);
     }
     return out.map(([n, w]): [number, string] => [Math.max(1, Math.min(n, most)), w]);
   }
@@ -166,11 +166,18 @@
 
   // The other text, before the person decides between the two.
   let compared = $state.raw<{ path: string; is: Compared } | null>(null);
+  let compareTurn = 0;
   const differs = $derived(t?.state === "changed" && compared?.path === t.path ? compared.is : null);
+  $effect(() => {
+    void code.path;
+    if (t?.state !== "changed") { compareTurn++; compared = null; }
+  });
   async function compare() {
+    const n = ++compareTurn;
     if (differs) return void (compared = null);
     const path = code.path;
-    compared = { path, is: await code.compare(path) };
+    const is = await code.compare(path);
+    if (n === compareTurn && code.path === path && code.tab?.state === "changed") compared = { path, is };
   }
 
   const goOn = () => { if (t) t.asks = false; editor?.focus(); };
@@ -180,18 +187,18 @@
 
 <section aria-label="Code">
   {#if t}
-    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button class="save" disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<span class="space"></span>{#if page}<span class="shown"><span class="on">Shown on</span><button class="chip" title="Look at it on the canvas" onclick={() => onpage(page)}><i aria-hidden="true" class="codicon codicon-browser"></i>{page}</button></span>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
+    <div class="bar"><span class="path" title={t.path}>{#if t.path.includes("/")}<span class="d">{t.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}<b>{short(t.path)}</b></span><span class="says">{t.no ? "" : t.dirty ? "Not saved" : "Saved"}</span>{#if t.dirty}<button class="save" disabled={gone} title={gone ? "The folder of this project is gone. What you typed is kept." : "Save (Ctrl+S)"} onclick={() => act(code.save())}>Save</button>{/if}<span class="space"></span>{#if page}<span class="shown"><span class="on">Shown on</span><button class="chip" title="Look at it on the canvas" onclick={() => onpage(page)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{page}</span></button></span>{/if}<button class="past" aria-pressed={!!t.past} title="Earlier versions of this file" onclick={() => (t.past = !t.past)}><i aria-hidden="true" class="codicon codicon-history"></i>History</button></div>
     {#if t.asks}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div class="ask" role="alert" {@attach (n) => n.querySelector<HTMLElement>(".go")?.focus()} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); goOn(); } }}><span>Save your changes to {short(t.path)}?</span>
         <div class="acts"><button class="go" disabled={gone} onclick={() => act(code.save(t.path).then((ok) => { if (ok) code.close(t.path); }))}>Save</button><button onclick={() => act(code.drop(t.path))}>Don't save</button><button onclick={goOn}>Cancel</button></div></div>
     {:else if t.state === "changed"}
       <div class="ask" role="alert"><span>This file changed outside of this tab, and you changed it here too.</span>
-        <div class="acts"><button aria-pressed={!!differs} onclick={() => act(compare())}>{differs ? "Hide the difference" : "Compare"}</button><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="What you typed goes into the history of this file" onclick={() => act(code.take(t.path).then(() => onnote("The other text is here. What you typed is in the history of this file.", true)))}>Take the other one</button></div></div>
+        <div class="acts"><button aria-pressed={!!differs} onclick={() => act(compare())}>{differs ? "Hide the difference" : "Compare"}</button><button disabled={gone} onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="What you typed goes into the history of this file" onclick={() => act(code.take(t.path).then(() => onnote("The other text is here. What you typed is in the history of this file.", true)))}>Take the other one</button></div></div>
       {#if differs}<div class="differs" role="region" aria-label="What is different"><p>Red is only in the file now, green is only in what you typed.</p>{#each differs.hunks as h, i (i)}<DiffLines hunk={h} numbers />{:else}<p>The text is the same.</p>{/each}</div>{/if}
     {:else if t.state === "gone"}
       <div class="ask" role="alert"><span>This file was deleted or moved. Its text is still here.</span>
-        <div class="acts"><button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => (t.dirty ? act(code.drop(t.path)) : code.close(t.path, true))}>Close</button></div></div>
+        <div class="acts"><button disabled={gone} onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => (t.dirty ? act(code.drop(t.path)) : code.close(t.path, true))}>Close</button></div></div>
     {:else if left > 0}
       <div class="ask" role="note"><span>{left === 1 ? "1 conflict" : `${left} conflicts`} left. Choose a side above each one, or write what is right.</span></div>
     {:else if left === 0}
@@ -211,10 +218,11 @@
   .bar { display: flex; align-items: center; gap: 14px; flex: none; height: 40px; padding: 0 18px 0 16px; color: var(--ink-3); }
   .d { color: var(--ink-3); }
   .bar b { font-weight: 400; color: var(--ink-hi); }
-  .shown { display: flex; align-items: center; gap: 7px; flex: none; white-space: nowrap; }
+  .shown { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
   @container (max-width: 460px) { .bar { gap: 10px; } .bar .on { display: none; } } /* the name of the file needs the room */
-  .bar .chip { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
-  .chip i { font-size: 14px; }
+  .bar .chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 180px; height: 22px; padding: 0 8px; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
+  .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip i { flex: none; font-size: 14px; }
   .space { flex: 1; }
   .path { display: flex; min-width: 0; white-space: pre; font: 12px/19px var(--mono); }
   .path > * { overflow: hidden; text-overflow: ellipsis; }
@@ -229,9 +237,10 @@
   .ask span { flex: 1; min-width: 200px; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }
   .ask button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
-  .ask button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .ask button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
+  .ask button:disabled { opacity: 0.5; cursor: default; }
   .ask .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
-  .ask .go:hover { background: var(--blue-hover); }
+  .ask .go:hover:enabled { background: var(--blue-hover); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
   .picture { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; }
   .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }
@@ -246,7 +255,7 @@
   .editor :global(.weft-sides button:focus-visible) { outline: 1px solid var(--focus); }
   .editor :global(.weft-mine) { background: rgb(157 203 142 / 16%); }
   .editor :global(.weft-theirs) { background: rgb(165 198 212 / 16%); }
-  .past { display: flex; align-items: center; gap: 6px; }
+  .past { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; }
   .past[aria-pressed="true"] { color: var(--ink-hi); font-weight: 600; }
   .editor :global(:is(.weft-added, .weft-changed)) { width: 2px !important; margin-left: 16px; background: var(--orchil); }
   .editor :global(.margin-view-overlays .line-numbers) { transform: translateX(4px); }

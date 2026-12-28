@@ -18,7 +18,9 @@
   const canMake = $derived(!!fresh && !!list && !list.some((b) => b.name === fresh));
   const rows = $derived(found.length + (canMake ? 1 : 0));
 
-  git.ask<Branch[]>("/branches").then((l) => (list = l), (e) => { onerror(e); onclose(); });
+  let alive = true;
+  $effect(() => { alive = true; return () => { alive = false; }; });
+  git.ask<Branch[]>("/branches").then((l) => { if (alive) list = l; }, (e) => { if (!alive) return; onerror(e); onclose(); });
   $effect(() => {
     void text;
     at = 0;
@@ -30,20 +32,22 @@
 
   async function to(b: Branch, aside = false) {
     if (busy) return;
-    if (b.here) return onclose();
+    if (b.here) return leave();
     busy = true;
     const had = git.count;
     try {
       const r = await git.act<{ inTheWay: boolean }>("switch", "/switch", { branch: b, aside });
+      if (!alive) return;
       if (r.inTheWay) return void (way = b);
       const waits = git.now?.aside.some((a) => a.branch === b.name);
       if (aside) onnote(`Your changes are set aside. They come back in Source Control when you are on the old branch again.`);
       else if (waits) onnote("You set work aside on this branch. Source Control brings it back.");
       else if (had) onnote(`Your ${had === 1 ? "changed file" : `${had} changed files`} came along to ${b.name}.`, true);
-      onclose();
+      leave();
     } catch (e) {
+      if (!alive) return;
       onerror(e);
-      onclose();
+      leave();
     } finally {
       busy = false;
     }
@@ -53,10 +57,11 @@
     busy = true;
     try {
       await git.act("switch", "/create", { name: fresh });
-      onclose();
+      if (alive) leave();
     } catch (e) {
+      if (!alive) return;
       onerror(e);
-      onclose();
+      leave();
     } finally {
       busy = false;
     }
@@ -65,8 +70,16 @@
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") leave();
     else if (e.key === "Tab" && !way) { /* there is nothing else to go to */ }
-    else if (way) return;
-    else if (e.key === "ArrowDown") at = Math.min(rows - 1, at + 1);
+    else if (way) {
+      if (e.key !== "Tab") return;
+      const buttons = [...box.querySelectorAll<HTMLElement>(".way button:enabled")];
+      if (buttons.length) {
+        const i = buttons.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey ? (i <= 0 ? buttons.length - 1 : i - 1) : (i < 0 || i >= buttons.length - 1 ? 0 : i + 1);
+        buttons[next].focus();
+      }
+    }
+    else if (e.key === "ArrowDown") { if (rows) at = Math.min(rows - 1, at + 1); }
     else if (e.key === "ArrowUp") at = Math.max(0, at - 1);
     else if (e.key === "Enter") { if (!busy) use(at); }
     else return;
@@ -87,7 +100,7 @@
       <button disabled={busy} onclick={leave}>Stay on {now}</button>
     </div>
   {:else}
-    <input use:focused role="combobox" aria-expanded="true" aria-controls="branches" aria-activedescendant="branch-{at}" aria-label="Find or create a branch" placeholder="Find a branch, or name a new one" spellcheck="false" bind:value={text} />
+    <input use:focused role="combobox" aria-expanded="true" aria-controls="branches" aria-activedescendant={rows ? `branch-${at}` : undefined} aria-label="Find or create a branch" placeholder="Find a branch, or name a new one" spellcheck="false" bind:value={text} />
     <div id="branches" role="listbox" aria-label="Branches">
       {#each found as b, i (`${b.remote ?? ""}/${b.name}`)}
         <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em>{b.title}</em></button>

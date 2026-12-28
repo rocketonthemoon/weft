@@ -113,6 +113,7 @@ test("only what is staged is committed, and the rest can be discarded and come b
   await button("Commit 1 staged file").click();
   await until(() => git("log", "-1", "--format=%s") === "Shorter notes", "the commit");
   assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src/notes.txt");
+  await until(() => button("Discard the changes to index.html").isEnabled(), "discard is ready");
   await button("Discard the changes to index.html").focus();
   await win.keyboard.press("Enter");
   await until(() => read("index.html") === page("Split to Hvar"), "the old text");
@@ -156,6 +157,7 @@ test("changes in the way are never lost when the branch changes", async () => {
   await branchIs("round-corners");
   await button("Bring it back").click();
   await until(() => read("index.html") === page("Mine"), "the work that was set aside");
+  await until(() => button("Discard the changes to index.html").isEnabled(), "discard is ready");
   await button("Discard the changes to index.html").focus();
   await win.keyboard.press("Enter");
   await win.getByText("Nothing changed since the last commit.").waitFor();

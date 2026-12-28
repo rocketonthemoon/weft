@@ -57,8 +57,16 @@
 
   const use = (what: "back" | "forward" | "again" | "go", address = "") => {
     wrong = "";
-    if (!tab.check || what === "go") webs.take(tab.id); // now the person has it. A site that asks for a person can load again
-    if (what === "go") tab.own = true;
+    if (what === "go") {
+      if (!address.trim()) { wrong = "Type an address on the web."; return; }
+      shell.web(what, tab.id, address).then((r) => {
+        const no = (r as { no?: string } | null)?.no;
+        if (no) wrong = no;
+        else { webs.take(tab.id); tab.own = true; writing = null; }
+      }, onerror);
+      return;
+    }
+    if (!tab.check) webs.take(tab.id); // now the person has it. A site that asks for a person can load again
     shell.web(what, tab.id, address).then((r) => { const no = (r as { no?: string } | null)?.no; if (no) wrong = no; else writing = null; }, onerror);
   };
   // What is typed stays when the window goes away and comes back.
@@ -78,18 +86,20 @@
     <button class="icon" aria-label="Forward" title="Forward" disabled={!tab.forward} onclick={() => use("forward")}><i aria-hidden="true" class="codicon codicon-arrow-right"></i></button>
     <button class="icon" aria-label="Load again" title="Load again" onclick={() => use("again")}><i aria-hidden="true" class="codicon codicon-refresh" class:turns={tab.loading}></i></button>
     <form onsubmit={(e) => { e.preventDefault(); use("go", writing ?? ""); }}>
-      <input aria-label="Address on the web" spellcheck="false" autocomplete="off" value={writing ?? ""} oninput={(e) => { writing = e.currentTarget.value; wrong = ""; }} onfocus={all} onblur={(e) => { if (document.activeElement !== e.currentTarget) writing = null; }} onkeydown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} />
+      <input aria-label="Address on the web" spellcheck="false" autocomplete="off" value={writing ?? ""} oninput={(e) => { writing = e.currentTarget.value; wrong = ""; }} onfocus={all} onblur={(e) => { if (document.activeElement !== e.currentTarget && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".web .bar"))) writing = null; }} onkeydown={(e) => { if (e.key === "Escape") { writing = null; e.currentTarget.blur(); } }} />
       {#if writing === null}<span class="where" aria-hidden="true" title={tab.address}>{#if at?.protocol === "http:"}<em>Not secure</em>{/if}<b>{at?.host ?? ""}</b>{rest}</span>{/if}
     </form>
     <button class="icon" aria-label="Open in your browser" title={at?.protocol === "https:" ? "Open in your browser" : "Only a page with https opens in your browser"} disabled={at?.protocol !== "https:"} onclick={() => shell.openWeb(tab.address).catch(onerror)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
   </div>
   <div class="page" bind:this={place}>{#if picture}<img src={picture} alt="" />{:else if tab.no}<p><strong>This page did not open.</strong>{tab.no}</p>{/if}</div>
   <div class="who" role="status">
-    {#if wrong || note}<span>{wrong || note}</span>{:else if tab.check}<State is="asks" /><span>Only you can answer this.</span><small>weft never does it for you.</small>
+    {#if wrong}<span class="msg" title={wrong}>{wrong}</span>
+    {:else if tab.check}<State is="asks" /><span>Only you can answer this.</span><small>weft never does it for you.</small>
     {:else if tab.taken}<State is="loose" /><span>You have this page.</span><small>{tab.by} waits.</small><button class="strong" onclick={() => webs.goOn(tab.id)}>Let {tab.by} go on</button>
+    {:else if note}<span class="msg" title={note}>{note}</span>
     {:else if tab.busy}<State is="working" /><span>{tab.by} {tab.busy === "search" ? "searches here" : "reads this page"}.</span><button onclick={() => webs.take(tab.id)}>Take over</button>
     {:else if tab.no}<State is="failed" /><span>This page did not open.</span>
-    {:else if tab.loading}<State is="working" /><span>Loading {at?.hostname}</span>
+    {:else if tab.loading}<State is="working" /><span>{at?.hostname ? `Loading ${at.hostname}` : "Loading…"}</span>
     {:else}<State is="done" /><span>{tab.own ? "You" : tab.by} opened this page.</span>{/if}
   </div>
 </section>
@@ -116,6 +126,7 @@
   img { display: block; width: 100%; height: 100%; object-fit: fill; }
   .who { display: flex; align-items: center; gap: 10px; flex: none; height: 44px; padding: 0 16px; white-space: nowrap; overflow: hidden; }
   .who span { color: var(--ink-hi); }
+  .who .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .who small { overflow: hidden; text-overflow: ellipsis; font-size: inherit; color: var(--ink-3); }
   .who button { flex: none; height: 28px; margin-left: auto; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
   .who button.strong { border-color: var(--ink-hi); }

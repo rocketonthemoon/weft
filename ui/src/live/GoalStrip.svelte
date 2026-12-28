@@ -24,15 +24,15 @@
 </section>
 
 <style>
-  .goal { display: flex; flex-direction: column; gap: 4px; flex: none; margin: 6px 8px 0; padding: 4px 6px 4px 10px; background: var(--raised); }
-  .line { display: flex; align-items: center; gap: 4px; }
+  .goal { display: flex; flex-direction: column; gap: 4px; flex: none; min-width: 0; margin: 6px 8px 0; padding: 4px 6px 4px 10px; background: var(--raised); }
+  .line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
   strong { flex: none; margin-left: 6px; color: var(--ink-hi); font-weight: 600; white-space: nowrap; }
-  .what { display: flex; flex: 1; align-items: center; min-width: 0; padding: 0; text-align: left; }
+  .what { display: flex; flex: 1 1 120px; align-items: center; min-width: 0; padding: 0; text-align: left; }
   .what:hover { background: none; }
   .what span { margin-left: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .icon { display: grid; place-items: center; flex: none; width: 28px; padding: 0; }
   p { padding: 0 6px 4px 0; }
-  .took { margin-left: 4px; white-space: nowrap; }
+  .took { flex: none; margin-left: 4px; white-space: nowrap; }
   .took, .why { color: var(--ink-3); }
   p { margin: 0; overflow-wrap: anywhere; user-select: text; }
   button { min-height: 28px; padding: 0 10px; border-radius: 2px; white-space: nowrap; }

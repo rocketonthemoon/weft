@@ -17,8 +17,8 @@
 </dialog>
 
 <style>
-  dialog { max-height: calc(100% - 48px); margin: 64px auto auto; padding: 16px 20px 20px; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 0; color: var(--ink); }
-  @media (max-height: 700px) { dialog { margin-top: 24px; } }
+  dialog { max-height: calc(100% - 88px); margin: 64px auto auto; padding: 16px 20px 20px; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 0; color: var(--ink); }
+  @media (max-height: 700px) { dialog { margin-top: 24px; max-height: calc(100% - 48px); } }
   dialog::backdrop { background: rgb(0 0 0 / 55%); }
   /* A picture of the canvas is taken: nothing may lie over it. */
   dialog.away, dialog.away::backdrop { visibility: hidden; }

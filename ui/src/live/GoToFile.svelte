@@ -11,13 +11,19 @@
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
+  let alive = true;
+  $effect(() => { alive = true; return () => { alive = false; }; });
   $effect(() => {
     const q = text.trim();
     const n = ++turn;
     call<string[]>("GET", `/live/files?project=${project}&q=${encodeURIComponent(q)}`).then((l) => {
-      if (n !== turn) return;
+      if (!alive || n !== turn) return;
       list = q ? l : [...new Set([...open, ...l])].slice(0, 30); // what is open comes first
-    }, (e) => { onerror(e); onclose(); });
+    }, (e) => {
+      if (!alive || n !== turn) return;
+      onerror(e);
+      onclose();
+    });
   });
 </script>
 

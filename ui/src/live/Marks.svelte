@@ -16,7 +16,7 @@
 <ul class="marks" class:open={!!onremove} bind:this={all} aria-label="Marked places">
   {#each list as m, i (m)}
     <li title={[m.page, m.element, m.source].filter(Boolean).join("\n")}>
-      <span class="picture">{#if m.image}<img src={src(m.image)} alt="" />{/if}</span>
+      <span class="picture" aria-busy={onremove && !m.image ? true : undefined}>{#if m.image}<img src={src(m.image)} alt="" />{:else if onremove}<i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>{/if}</span>
       <span class="what"><strong>{#if list.length > 1}<b>{i + 1}</b>{/if}<span>{m.label || "Area"}</span></strong><small>{m.source ? file(m.source) : m.page}</small></span>
       {#if onremove}<button aria-label="Remove {m.label || 'the area'}" title="Remove" onclick={() => onremove(m)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}
     </li>
@@ -28,6 +28,7 @@
   .open { max-height: min(201px, 32vh); overflow-y: auto; } /* room for the words, however many there are */
   li { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 4px; background: var(--over); }
   .picture { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
+  .picture i { color: var(--ink-3); font-size: 14px; }
   img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 50%; } /* of a long line, how it begins */
   .what { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   strong { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-hi); }

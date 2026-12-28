@@ -22,20 +22,30 @@
     code.close(path);
     if (code.tab?.asks) onfront("code"); // it asks whether to save
   }
+  function nav(e: KeyboardEvent) {
+    const step = ({ ArrowRight: 1, ArrowLeft: -1, Home: -100, End: 100 } as Record<string, number>)[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey || !(e.target as HTMLElement).matches('[role="tab"]')) return;
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    if (!all.length) return;
+    const i = all.indexOf(e.target as HTMLButtonElement);
+    const next = step === -100 ? 0 : step === 100 ? all.length - 1 : (Math.max(i, 0) + step + all.length) % all.length;
+    all[next].focus();
+    e.preventDefault();
+    e.stopPropagation();
+  }
 </script>
 
-<div class="files" role="tablist" aria-label="Open tabs" use:tabRow={`${front} ${code.path} ${files.length}`}>
-  <div class="tab first" class:on={front === "canvas"} style:--front={front !== "canvas" ? undefined : home ? "var(--panel)" : "var(--canvas, var(--table))"}><button class="name" role="tab" aria-selected={front === "canvas"} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
+<!-- svelte-ignore a11y_interactive_supports_focus -->
+<div class="files" role="tablist" aria-label="Open tabs" use:tabRow={`${front} ${code.path} ${files.length}`} onkeydown={nav}>
+  <div class="tab first" role="presentation" class:on={front === "canvas"} style:--front={front !== "canvas" ? undefined : home ? "var(--panel)" : "var(--canvas, var(--table))"}><button class="name" role="tab" aria-selected={front === "canvas"} tabindex={front === "canvas" ? 0 : -1} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
   {#each files as f (f.path)}{@const on = front === "code" && f.path === code.path}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="tab" class:on title={f.path} onauxclick={(e) => e.button === 1 && shut(f.path)}>
-      <button class="name file" role="tab" aria-selected={on} class:gone={f.state === "gone"} onclick={() => onfile(f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{short(f.path)}</span>{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
+    <div class="tab" role="presentation" class:on title={f.path} onauxclick={(e) => e.button === 1 && shut(f.path)}>
+      <button class="name file" role="tab" aria-selected={on} tabindex={on ? 0 : -1} class:gone={f.state === "gone"} onclick={() => onfile(f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{short(f.path)}</span>{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
       <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => shut(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
     </div>
   {/each}
   {#each others as o (o)}{@const [name, icon, close] = about[o] ?? web(o)}{@const t = webOf(o)}{@const is = t && how(t)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="tab" class:on={front === o} title={t ? `${name}\nOpened by ${t.by}${t.check ? ". The site wants to know that you are a person" : t.taken ? ", who waits for you" : ""}` : undefined} onauxclick={(e) => e.button === 1 && onclose(o)}><button class="name" role="tab" aria-selected={front === o} onclick={() => onfront(o)}>{#if is}<State {is} />{:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}<span>{name}</span>{#if t && webs.some((x) => x !== t && nameOf(x) === name)}<small>{t.by}</small>{/if}</button>
+    <div class="tab" role="presentation" class:on={front === o} title={t ? `${name}\nOpened by ${t.by}${t.check ? ". The site wants to know that you are a person" : t.taken ? ", who waits for you" : ""}` : undefined} onauxclick={(e) => e.button === 1 && onclose(o)}><button class="name" role="tab" aria-selected={front === o} tabindex={front === o ? 0 : -1} onclick={() => onfront(o)}>{#if is}<State {is} />{:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}<span>{name}</span>{#if t && webs.some((x) => x !== t && nameOf(x) === name)}<small>{t.by}</small>{/if}</button>
       <button class="icon" aria-label={close} title="Close" onclick={() => onclose(o)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
   {/each}
 </div>

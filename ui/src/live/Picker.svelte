@@ -25,7 +25,7 @@
     const n = list?.length ?? 0;
     if (e.key === "Escape") leave();
     else if (e.key === "Tab") { /* there is nothing else to go to */ }
-    else if (e.key === "ArrowDown") at = Math.min(n - 1, at + 1);
+    else if (e.key === "ArrowDown") { if (n) at = Math.min(n - 1, at + 1); }
     else if (e.key === "ArrowUp") at = Math.max(0, at - 1);
     else if (e.key === "Enter") { if (list?.[at]) take(list[at]); }
     else return;
@@ -37,7 +37,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="behind" onclick={leave}></div>
 <div class="picker" role="dialog" aria-label={name} tabindex="-1" onkeydown={key} bind:this={box}>
-  <input use:focused role="combobox" aria-expanded="true" aria-controls="picks" aria-activedescendant="pick-{at}" aria-label={field} placeholder={hint} spellcheck="false" bind:value={text} />
+  <input use:focused role="combobox" aria-expanded="true" aria-controls="picks" aria-activedescendant={list?.length ? `pick-${at}` : undefined} aria-label={field} placeholder={hint} spellcheck="false" bind:value={text} />
   <div id="picks" role="listbox" aria-label={name}>
     {#each list ?? [] as one, i (id(one))}
       <button id="pick-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} title={title?.(one)} onclick={() => take(one)} onpointermove={(e) => over(e, i)}>{@render row(one)}</button>

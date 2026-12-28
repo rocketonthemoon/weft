@@ -50,19 +50,25 @@
     await sure(() => git.commit(skip, anyway));
   }
 
+  let alive = true;
+  let writeTurn = 0;
+  $effect(() => { alive = true; return () => { alive = false; }; });
   async function write() {
     if (!agent) return onagent();
     writing = true;
+    const n = ++writeTurn;
     const before = git.message;
+    const epoch = git.epoch;
     try {
       const r = await git.suggest(agent);
+      if (!alive || git.epoch !== epoch) return;
       if (git.message === before) git.message = r.text ? `${r.title}\n\n${r.text}` : r.title;
       await tick();
-      box?.focus();
+      if (alive && git.epoch === epoch) box?.focus();
     } catch (e) {
-      onerror(e);
+      if (alive && git.epoch === epoch) onerror(e);
     } finally {
-      writing = false;
+      if (n === writeTurn) writing = false;
     }
   }
 
@@ -122,14 +128,14 @@
     <span class="do">
       {#if f.kind !== "deleted"}<button class="icon" aria-label="Open {f.path}" title="Open the file" onclick={() => onopen(f.path)}><i aria-hidden="true" class="codicon codicon-go-to-file"></i></button>{/if}
       {#if conflict}<!-- its button is below -->
-      {:else if staged}<button class="icon" aria-label="Unstage {f.path}" title="Take out of the commit" onclick={() => act(git.unstage([f]))}><i aria-hidden="true" class="codicon codicon-remove"></i></button>
-      {:else}<button class="icon" aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => act(git.discard([f]))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
+      {:else if staged}<button class="icon" disabled={!!git.doing} aria-label="Unstage {f.path}" title="Take out of the commit" onclick={() => act(git.unstage([f]))}><i aria-hidden="true" class="codicon codicon-remove"></i></button>
+      {:else}<button class="icon" disabled={!!git.doing} aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => act(git.discard([f]))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     </span>
     <b class={f.kind} title={meaning[f.kind]}>{letter[f.kind]}</b>
   </div>
   {#if conflict}{@const m = s?.marks?.[f.path] ?? 0}
-    <div class="solve">{#if m}<span>{m === 1 ? "1 conflict" : `${m} conflicts`}</span><button class="text" title="The lines with <<<<<<< and >>>>>>> stay in the file" aria-label="Mark {f.path} as solved anyway" onclick={() => act(git.stage([f], true))}>Solved anyway</button>
-      {:else}<span>Nothing marked</span><button class="text" aria-label="{f.path} is solved" onclick={() => act(git.stage([f]))}>Solved</button>{/if}</div>{/if}
+    <div class="solve">{#if m}<span>{m === 1 ? "1 conflict" : `${m} conflicts`}</span><button class="text" disabled={!!git.doing} title="The lines with <<<<<<< and >>>>>>> stay in the file" aria-label="Mark {f.path} as solved anyway" onclick={() => act(git.stage([f], true))}>Solved anyway</button>
+      {:else}<span>Nothing marked</span><button class="text" disabled={!!git.doing} aria-label="{f.path} is solved" onclick={() => act(git.stage([f]))}>Solved</button>{/if}</div>{/if}
 {/snippet}
 
 <h2>Source Control</h2>
@@ -145,21 +151,21 @@
     <button class="go" disabled={!!git.doing} onclick={() => act(git.act("start", "/start"))}>Start a history</button></div>
 {:else}
   <div class="pad">
-    {#if s.locked}<p class="calm" role="alert">A git was cut off here and left its lock, so git refuses every change. If no other program uses git in this folder right now, the lock can go.
-      <button class="go" disabled={!!git.doing} onclick={() => act(git.act("unlock", "/unlock"))}>Remove the lock</button></p>{/if}
+    {#if s.locked}<div class="ask" role="alert"><p class="flat">A git was cut off here and left its lock, so git refuses every change. If no other program uses git in this folder right now, the lock can go.</p>
+      <button class="go" disabled={!!git.doing} onclick={() => act(git.act("unlock", "/unlock"))}>Remove the lock</button></div>{/if}
     {#if s.doing}<p class="calm">A {s.doing} is not finished. {s.doing === "rebase" ? (left ? "Solve the conflicts below, then go on." : "Go on to finish it.") : left ? "Solve the conflicts below, then commit." : "Commit to finish it."}</p>{/if}
     {#if s.doing === "rebase"}<button class="go" disabled={!!git.doing || !!left} onclick={() => act(goOn())}>{git.doing === "goon" ? "Going on" : left ? `Solve ${left === 1 ? "1 file" : `${left} files`} first` : "Go on with the rebase"}</button>{/if}
     {#if marked}<div class="ask" role="alert"><p class="flat">{marked}</p>
-      <button class="go" onclick={() => (marked = "")}>Go back</button><button class="plain" onclick={() => act(s.doing === "rebase" ? goOn(true) : commit([], true))}>They belong there</button></div>{/if}
+      <button class="go" disabled={!!git.doing} onclick={() => (marked = "")}>Go back</button><button class="plain" disabled={!!git.doing} onclick={() => act(s.doing === "rebase" ? goOn(true) : commit([], true))}>They belong there</button></div>{/if}
     {#if s.doing !== "rebase"}
       <div class="message">
         <textarea bind:this={box} bind:value={git.message} aria-label="Commit message" placeholder="Commit message" spellcheck="true" rows="1"
-          onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready) { e.preventDefault(); act(commit()); } }}></textarea>
+          onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready && !doubt && !marked) { e.preventDefault(); act(commit()); } }}></textarea>
         <button class="icon" aria-label="Let the agent write the message" title="Let the agent write the message" disabled={writing || !n} onclick={write}><i aria-hidden="true" class="codicon codicon-{writing ? 'loading codicon-modifier-spin' : 'sparkle'}"></i></button>
       </div>
       {#if doubt}
         <div class="ask" role="alert"><p class="flat">{s.doubtful.length === 1 ? `${s.doubtful[0]} looks` : `${s.doubtful.slice(0, 3).join(", ")}${s.doubtful.length > 3 ? ` and ${s.doubtful.length - 3} more look` : " look"}`} like something that should not be in the history: a secret, or an installed package.</p>
-          <button class="go" onclick={() => act(commit(s.doubtful))}>Leave {s.doubtful.length === 1 ? "it" : "them"} out</button><button class="plain" onclick={() => act(commit([]))}>Commit anyway</button><button class="plain" onclick={() => (doubt = false)}>Cancel</button></div>
+          <button class="go" disabled={!!git.doing} onclick={() => act(commit(s.doubtful))}>Leave {s.doubtful.length === 1 ? "it" : "them"} out</button><button class="plain" disabled={!!git.doing} onclick={() => act(commit([]))}>Commit anyway</button><button class="plain" disabled={!!git.doing} onclick={() => (doubt = false)}>Cancel</button></div>
       {:else if left && !marked}
         <button class="go" disabled>Solve {left === 1 ? "1 file" : `${left} files`} first</button>
       {:else if (ready || git.doing === "commit") && !marked}
@@ -181,7 +187,7 @@
     {#each s.aside.filter((a) => a.branch === s.branch) as a (a.id)}
       <div class="ask"><p class="flat">You set work aside on this branch, {ago(a.when)}.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.act("back", "/back", { id: a.id }))}>Bring it back</button></div>
     {/each}
-    {#if git.thrown}<div class="ask" role="status"><p class="flat">Changes to {git.thrown === 1 ? "1 file" : `${git.thrown} files`} are discarded.</p><button class="plain" onclick={() => act(git.undoDiscard().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
+    {#if git.thrown}<div class="ask" role="status"><p class="flat">Changes to {git.thrown === 1 ? "1 file" : `${git.thrown} files`} are discarded.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.undoDiscard().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
   </div>
 
   {#if s.conflicts.length}
@@ -190,11 +196,11 @@
     <div class="pad"><button class="plain" onclick={() => onsolve(s.conflicts.map((f) => f.path))}>Let the agent solve them</button></div>
   {/if}
   {#if s.staged.length}
-    <h3><span class="t">In the next commit</span><button class="icon" aria-label="Unstage everything" title="Take everything out" onclick={() => act(git.unstage(s.staged))}><i aria-hidden="true" class="codicon codicon-remove"></i></button><span class="n">{s.staged.length}</span></h3>
+    <h3><span class="t">In the next commit</span><button class="icon" disabled={!!git.doing} aria-label="Unstage everything" title="Take everything out" onclick={() => act(git.unstage(s.staged))}><i aria-hidden="true" class="codicon codicon-remove"></i></button><span class="n">{s.staged.length}</span></h3>
     {#each s.staged as f (f.path)}{@render row(f, true)}{/each}
   {/if}
   {#if s.changes.length}
-    <h3><span class="t">Changes</span><button class="icon" aria-label="Discard everything" title="Discard all changes" onclick={() => act(git.discard(s.changes))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
+    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => act(git.discard(s.changes))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
     {#each s.changes.slice(0, 500) as f (f.path)}{@render row(f, false)}{/each}
     {#if s.changes.length > 500}<p>{s.changes.length + (s.more ?? 0) - 500} more are not listed. If they were installed or built, name their folder in .gitignore.</p>{/if}
   {:else if !s.staged.length && !s.conflicts.length}<p>Nothing changed since the last commit.</p>{/if}
@@ -218,8 +224,8 @@
 <style>
   h2 { margin: 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 40px; color: var(--ink-hi); }
   h3 { display: flex; align-items: center; gap: 2px; height: 34px; margin: 8px 0 0; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
-  .t { flex: 1; }
-  .n { min-width: 8px; margin-left: 4px; color: var(--ink-3); text-align: right; }
+  .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .n { flex: none; min-width: 8px; margin-left: 4px; color: var(--ink-3); text-align: right; }
   p { margin: 0; padding: 6px 12px; color: var(--ink-3); overflow-wrap: anywhere; }
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
@@ -247,9 +253,10 @@
   .solve { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; padding: 0 12px 0 40px; white-space: nowrap; font-size: 12px; }
   .solve span { flex: 1 0 auto; color: var(--ink-3); }
   .text { min-height: 24px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .text:hover { text-decoration: underline; }
-  .do { display: flex; width: 0; overflow: hidden; }
-  .row:hover .do, .row:focus-within .do { width: auto; }
+  .text:hover:enabled { text-decoration: underline; }
+  .do { display: flex; flex: none; opacity: 0; pointer-events: none; }
+  .row:hover .do, .row:focus-within .do { opacity: 1; pointer-events: auto; }
+  @media (hover: none) { .do { opacity: 1; pointer-events: auto; } }
   .icon { display: grid; place-items: center; width: 24px; height: 22px; flex: none; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   b { flex: none; min-width: 7px; margin-left: 4px; font: 12px/19px var(--mono); text-align: right; }

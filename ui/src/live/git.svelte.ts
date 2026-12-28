@@ -40,9 +40,12 @@ export class Git {
   requests: Record<string, Wish> = {}; // what the person wrote for a pull request, by its branch, until it is made
   behind = $state(false); // a push found commits that are not here
 
+  #epoch = 0;
   #on: On;
   #looking: Promise<void> | null = null;
   #next = 0;
+
+  get epoch() { return this.#epoch; }
 
   constructor(on: On) {
     this.#on = on;
@@ -69,6 +72,7 @@ export class Git {
   ask = <T>(what: string, body: object = {}) => call<T>("POST", `/live/git${what}?project=${this.#on.project()}`, body);
 
   clear() {
+    this.#epoch++;
     this.now = null;
     this.log = [];
     this.message = "";
@@ -114,12 +118,12 @@ export class Git {
     }
   }
 
-  stage = (files: File[], anyway = false) => this.act("", "/stage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])), anyway });
-  unstage = (files: File[]) => this.act("", "/unstage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])) });
+  stage = (files: File[], anyway = false) => this.act("stage", "/stage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])), anyway });
+  unstage = (files: File[]) => this.act("unstage", "/unstage", { files: files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])) });
 
-  discard = (files: File[]) => this.act("", "/discard", { files: files.map((f) => f.path) });
+  discard = (files: File[]) => this.act("discard", "/discard", { files: files.map((f) => f.path) });
   async undoDiscard() {
-    return (await this.act<{ left: string[] }>("", "/discard/undo")).left;
+    return (await this.act<{ left: string[] }>("undoDiscard", "/discard/undo")).left;
   }
 
   async commit(skip: string[] = [], anyway = false) {

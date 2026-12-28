@@ -22,6 +22,7 @@ export class Search {
   writing = $state(false);
   problem = $state("");
   done = $state(""); // what was replaced, while it can be taken back
+  selfLook = 0; // bumped when replace/undo refreshes results directly
   #turn = 0;
   #on: Finder;
 
@@ -78,6 +79,7 @@ export class Search {
       this.done = `${this.with ? "Replaced" : "Deleted"} ${r.count} in ${r.files === 1 ? "1 file" : `${r.files} files`}.`;
     } finally {
       this.writing = false;
+      this.selfLook++;
       this.#on.wrote();
       await this.look();
     }
@@ -93,6 +95,7 @@ export class Search {
     } finally {
       this.writing = false;
     }
+    this.selfLook++;
     this.#on.wrote();
     await this.look();
     return left;

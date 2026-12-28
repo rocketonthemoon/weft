@@ -12,22 +12,26 @@
   let list: HTMLElement;
 
   const chosen = $derived(new Set(draw.chosen));
-  const rows = $derived.by(() => {
+  const tree = $derived.by(() => {
     void draw.made;
     const out: { e: El; depth: number; key: string; more: boolean }[] = [];
+    let clipped = false;
     const add = (e: El, depth: number, key: string) => {
       const kids = draw.inside(e);
       out.push({ e, depth, key, more: kids.length > 0 });
-      if (!kids.length || (shut.get(key) ?? depth > 1) || out.length > 1000) return;
+      if (!kids.length || (shut.get(key) ?? depth > 1)) return;
+      if (out.length > 1000) { clipped = true; return; }
       const all = kids.map((k, i) => ({ k, i, free: draw.isFree(k) }));
       for (const { k, i } of [...all.filter((x) => x.free).reverse(), ...all.filter((x) => !x.free)]) add(k, depth + 1, `${key}.${i}`);
     };
     draw.boards.forEach((b, i) => add(b, 0, String(i)));
-    return out;
+    return { rows: out, clipped };
   });
+  const rows = $derived(tree.rows);
   const sight = new Rows();
   const front = $derived(rows.findIndex((r) => r.e === draw.one || r.e === naming));
   const there = $derived(sight.shown(rows.length, [front, 0]));
+  const focusIdx = $derived(there.some((t) => rows[t.i].e === draw.one) ? rows.findIndex((r) => r.e === draw.one) : there[0]?.i ?? 0);
   // What is chosen on the canvas is in sight here.
   $effect(() => {
     const e = draw.one;
@@ -58,23 +62,27 @@
 <div class="list" role="tree" aria-label="Layers" aria-multiselectable="true" bind:this={list} use:sight.watch={rows.length} style:padding-bottom="{sight.below(rows.length, there)}px">
   {#each there as { i, above } (rows[i].key)}
     {@const r = rows[i]}
+    {@const open = !(shut.get(r.key) ?? r.depth > 1)}
     {#if naming === r.e}
-      <input style:margin-top="{above}px" aria-label="Name of the layer" value={draw.label(r.e)} use:focused style:margin-left="{20 + r.depth * 12}px" onblur={(e) => done(r.e, e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") done(r.e, e.currentTarget.value); else if (e.key === "Escape") done(r.e, null); }} />
+      {@const indent = Math.min(20 + r.depth * 12, 96)}
+      <input style:margin-top="{above}px" aria-label="Name of the layer" value={draw.label(r.e)} use:focused style:--indent="{indent}px" onblur={(e) => done(r.e, e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") done(r.e, e.currentTarget.value); else if (e.key === "Escape") done(r.e, null); }} />
     {:else}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="row" style:margin-top="{above}px" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
+      <div class="row" role="none" style:margin-top="{above}px" class:on={chosen.has(r.e)} class:over={draw.over === r.e} onpointerenter={() => (draw.over = r.e)} onpointerleave={() => (draw.over = null)}>
         <span style:width="{10 + r.depth * 14}px"></span>
-        <button class="open" class:none={!r.more} tabindex="-1" title="Show what is in it" aria-label="Show what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, !(shut.get(r.key) ?? r.depth > 1))}><i aria-hidden="true" class="codicon codicon-chevron-{(shut.get(r.key) ?? r.depth > 1) ? 'right' : 'down'}"></i></button>
-        <button class="what" role="treeitem" data-row={i} title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? !(shut.get(r.key) ?? r.depth > 1) : undefined} aria-selected={chosen.has(r.e)} tabindex={draw.one === r.e || (!draw.one && !i) ? 0 : -1}
+        <button class="open" class:none={!r.more} tabindex="-1" aria-expanded={r.more ? open : undefined} title="{open ? 'Hide' : 'Show'} what is in it" aria-label="{open ? 'Hide' : 'Show'} what is in {draw.label(r.e)}" onclick={() => shut.set(r.key, open)}><i aria-hidden="true" class="codicon codicon-chevron-{open ? 'down' : 'right'}"></i></button>
+        <button class="what" role="treeitem" data-row={i} title={draw.label(r.e)} aria-level={r.depth + 1} aria-expanded={r.more ? open : undefined} aria-selected={chosen.has(r.e)} tabindex={i === focusIdx ? 0 : -1}
           onclick={(e) => draw.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (draw.chosen.includes(r.e) ? draw.chosen.filter((x) => x !== r.e) : [...draw.chosen, r.e]) : [r.e])} ondblclick={() => { if (!draw.locked) naming = r.e; }} onkeydown={(e) => key(e, i)}><i aria-hidden="true" class="codicon old codicon-{draw.icon(r.e)}"></i><span>{draw.label(r.e)}</span></button>
       </div>
     {/if}
   {:else}<p>Nothing is drawn yet.</p>{/each}
 </div>
+{#if tree.clipped}<p class="cap" role="note">Showing the first {rows.length} layers.</p>{/if}
 
 <style>
   .row { display: flex; align-items: center; height: 26px; padding-right: 8px; }
   p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
+  .cap { font-size: 12px; padding-top: 4px; }
   .row:hover, .row.over { background: var(--hover); }
   .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
   .row > span { flex: none; }
@@ -84,5 +92,5 @@
   .what { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 22px; text-align: left; }
   .what i { flex: none; font-size: 16px; color: var(--ink-hi); }
   .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  input { width: calc(100% - 48px); height: 22px; padding: 0 4px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  input { box-sizing: border-box; margin-left: var(--indent, 20px); width: calc(100% - var(--indent, 20px) - 12px); height: 22px; padding: 0 4px; border: 1px solid var(--blue); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
 </style>

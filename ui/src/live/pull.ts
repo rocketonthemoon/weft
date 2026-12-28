@@ -18,5 +18,6 @@ export function pull(el: HTMLElement, e: PointerEvent, move: (m: PointerEvent) =
   on("pointermove", (m) => { if (m.buttons & button) move(m); else stop(); });
   on("pointerup", (m) => { move(m); stop(); }); // a quick last movement only comes with it
   on("pointercancel", stop);
+  addEventListener("blur", stop, { signal: over.signal });
   return stop;
 }

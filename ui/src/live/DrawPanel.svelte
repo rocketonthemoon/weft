@@ -72,7 +72,7 @@
 </script>
 
 {#snippet number(name: string, value: number | null | "mixed", set: (n: number) => void, min = -100000, step = 1, max = 100000)}
-  <label class="num"><span>{name}</span><input type="number" aria-label={name} {min} {max} {step} placeholder={value === "mixed" ? "Mixed" : "Auto"} value={typeof value === "number" ? value : ""} onchange={(ev) => { const n = ev.currentTarget.valueAsNumber; if (Number.isFinite(n)) set(Math.min(max, Math.max(min, n))); else ev.currentTarget.value = typeof value === "number" ? String(value) : ""; }} /></label>
+  <label class="num"><span>{name}</span><input type="number" aria-label={name} {min} {max} {step} placeholder={value === "mixed" ? "Mixed" : "Auto"} value={typeof value === "number" ? value : ""} onchange={(ev) => { const n = ev.currentTarget.valueAsNumber; if (Number.isFinite(n)) { const clamped = Math.min(max, Math.max(min, n)); if (clamped !== n) ev.currentTarget.value = String(clamped); set(clamped); } else ev.currentTarget.value = typeof value === "number" ? String(value) : ""; }} /></label>
 {/snippet}
 {#snippet choice(name: string, value: string, list: [string, string][], set: (v: string) => void, small = false)}
   <label class={small ? "num" : "line"}><span>{name}</span><select aria-label={name} {value} onpointerdown={() => (byMouse = true)} onkeydown={() => (byMouse = false)} onchange={pick(set)}>{#each list as [v, n] (v)}<option value={v}>{n}</option>{/each}{#if !list.some(([v]) => v === value)}<option {value} disabled>{value === "mixed" ? "Mixed" : value}</option>{/if}</select></label>
@@ -98,7 +98,7 @@
   {:else}
     <fieldset disabled={draw.locked}>
       <section>
-        {#if one}{#key one}<input class="title" aria-label="Name" value={read(() => draw.label(one))} onchange={(ev) => draw.rename(one, ev.currentTarget.value)} />{/key}{:else}<h2>{draw.chosen.length} {all.every((f) => f.board) ? "artboards" : "layers"}</h2>{/if}
+        {#if one}{#key one}<input class="title" aria-label="Name" value={read(() => draw.label(one))} onchange={(ev) => { if (!ev.currentTarget.value.trim()) ev.currentTarget.value = draw.label(one); else draw.rename(one, ev.currentTarget.value); }} />{/key}{:else}<h2>{draw.chosen.length} {all.every((f) => f.board) ? "artboards" : "layers"}</h2>{/if}
         <div class="grid">
           {#if all.every((f) => f.x !== null)}{@render number("X", of("x"), (n) => move("x", n))}{@render number("Y", of("y"), (n) => move("y", n))}{/if}
           {#if !some("svg")}{@render number("W", of("w"), (n) => measure("width", n), 1)}{@render number("H", of("h"), (n) => measure("height", n), 1)}{/if}
@@ -167,7 +167,7 @@
     </fieldset>
     <section>
       <h3>Agent</h3>
-      <div class="row"><button class="go" onclick={onask}>Ask agent</button><button title="Your agent makes the whole artboard as a page of this project" onclick={onbuild}>Build it in the app</button></div>
+      <div class="row"><button class="go" disabled={draw.locked} onclick={onask}>Ask agent</button><button disabled={draw.locked} title="Your agent makes the whole artboard as a page of this project" onclick={onbuild}>Build it in the app</button></div>
     </section>
   {/if}
 </div>
@@ -207,9 +207,10 @@
   .several button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .row button { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
-  .row button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .row button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
+  .row button:disabled { opacity: 0.5; cursor: default; }
   .row .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
-  .row .go:hover { background: var(--blue-hover); }
+  .row .go:hover:enabled { background: var(--blue-hover); }
   .link { min-height: 24px; margin-top: 4px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
 </style>

@@ -102,14 +102,21 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "F7") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } }} />
+<svelte:window onkeydown={(e) => {
+  if (e.key !== "F7") return;
+  if (document.querySelector("dialog[open]")) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.closest("input, textarea, select, .term, .monaco-editor")) return;
+  e.preventDefault();
+  step(e.shiftKey ? -1 : 1);
+}} />
 
 <section aria-label="Review changes">
   <div class="files" use:tabRow={shown?.path}>
     {#each list as f (f.path)}<button class="tab" class:on={f === shown} aria-pressed={f === shown} title="{f.path}: {f.kind}" onclick={() => (path = f.path)}><span class={f.kind}>{short(f.path)}</span>{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</button>{/each}
   </div>
   {#if shown}
-    <div class="bar"><State is="review" /><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}{short(shown.path)}</button><span class="g"></span>
+    <div class="bar"><State is="review" /><button class="path" title={shown.path} disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}{short(shown.path)}</button><span class="g"></span>
       <button class="plain" disabled={agents.busy || pending === agents.open} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy || pending === agents.open} onclick={() => act("keep", shown.path)}>Keep file</button></div>
     <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
@@ -148,7 +155,7 @@
   .hunk { margin-bottom: 14px; outline: 0; }
   .hunk:focus-visible .which b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
   .which { display: flex; align-items: center; gap: 8px; height: 34px; padding-left: 14px; }
-  .which b { font-weight: 600; color: var(--ink-hi); }
+  .which b { flex: none; white-space: nowrap; font-weight: 600; color: var(--ink-hi); }
   .which span:not(.g), .which em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; color: var(--ink-3); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
 </style>

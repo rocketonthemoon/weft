@@ -642,6 +642,7 @@ export class Draw {
   /** Puts a picture into the project, beside the design, and onto the canvas. */
   async picture(f: File, x: number, y: number) {
     if (this.locked) throw new Error("This design can't be changed now, so the picture was not added.");
+    if (!this.boards.length) throw new Error("Draw an artboard first.");
     const dir = this.path.includes("/") ? this.path.slice(0, this.path.lastIndexOf("/") + 1) : "";
     const file = (f.name || "picture.png").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+/, "") || "picture.png";
     const path = this.path;

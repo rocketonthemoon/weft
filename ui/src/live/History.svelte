@@ -1,5 +1,6 @@
 <script lang="ts">
   // What a file held before. Every version that weft or an agent replaced is here, also without git.
+  import { tick } from "svelte";
   import DiffLines from "./DiffLines.svelte";
   import { ago } from "./git.svelte.ts";
   import { words, type Change, type Version } from "./history.ts";
@@ -12,18 +13,21 @@
   let change = $state.raw<Change | null>(null);
   let busy = $state(false);
   let turn = 0;
+  let changeTurn = 0;
+  let listEl = $state<HTMLElement>();
   const here = $derived(list?.[at]);
 
   $effect(() => {
     void rev; // it was saved, or changed elsewhere
     const n = ++turn;
-    post<Version[]>("history", { path }).then((l) => { if (n === turn) { if (l[0]?.op !== list?.[0]?.op) at = 0; list = l; } }, onerror);
+    post<Version[]>("history", { path }).then((l) => { if (n === turn) { if (l[0]?.op !== list?.[0]?.op) at = 0; list = l; } }, (e) => { if (n === turn) onerror(e); });
   });
   $effect(() => {
     const v = here;
+    const n = ++changeTurn;
     if (!v || !list) return void (change = null);
     const before = list[at + 1]?.sum ?? "";
-    post<Change>("history/change", { path, from: before, to: v.sum }).then((c) => { if (v === here) change = c; }, onerror);
+    post<Change>("history/change", { path, from: before, to: v.sum }).then((c) => { if (n === changeTurn && v === here) change = c; }, (e) => { if (n === changeTurn && v === here) onerror(e); });
   });
 
   // What is in the file now has the same start of its name.
@@ -38,12 +42,26 @@
     const { left } = await post<{ left: string[] }>("history/undo", { id: v.op });
     onnote(left.length ? `${v.files - left.length} of ${v.files} files are back. These changed since, so weft left them alone: ${left.join(", ")}` : `All ${v.files} files are back as they were.`, !left.length);
   });
+  function listKey(e: KeyboardEvent) {
+    const n = list?.length ?? 0;
+    if (!n) return;
+    let next = at;
+    if (e.key === "ArrowDown") next = Math.min(n - 1, at + 1);
+    else if (e.key === "ArrowUp") next = Math.max(0, at - 1);
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = n - 1;
+    else return;
+    e.preventDefault();
+    at = next;
+    tick().then(() => listEl?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus());
+  }
 </script>
 
 <div class="history">
-  <div class="list" role="listbox" aria-label="Versions of {path}">
+  <!-- svelte-ignore a11y_interactive_supports_focus -->
+  <div class="list" role="listbox" aria-label="Versions of {path}" bind:this={listEl} onkeydown={listKey}>
     {#each list ?? [] as v, i (`${v.op} ${v.what}`)}
-      <button role="option" aria-selected={i === at} class:on={i === at} title={new Date(v.made).toLocaleString()} onclick={() => (at = i)}><span>{words(v)}</span><small>{now(v) ? "now" : ago(v.made / 1000)}</small></button>
+      <button role="option" tabindex={i === at ? 0 : -1} aria-selected={i === at} class:on={i === at} title={new Date(v.made).toLocaleString()} onclick={() => (at = i)}><span>{words(v)}</span><small>{now(v) ? "now" : ago(v.made / 1000)}</small></button>
     {:else}{#if list}<p>No versions yet. Each time you or an agent changes this file in weft, the earlier one is kept here.</p>{/if}{/each}
   </div>
   {#if here}
@@ -75,10 +93,10 @@
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: none; min-height: 32px; padding: 3px 12px; color: var(--ink-3); }
   .space { flex: 1; }
   .bar button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
-  .bar button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .bar button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .bar .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
-  .bar .go:hover { background: var(--blue-hover); }
-  .bar button:disabled { opacity: 0.5; }
+  .bar .go:hover:enabled { background: var(--blue-hover); }
+  .bar button:disabled { opacity: 0.5; cursor: default; }
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
   .body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }

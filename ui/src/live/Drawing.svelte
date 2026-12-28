@@ -275,7 +275,19 @@
     else if (draw.paste(e.clipboardData?.getData("text/plain") ?? "")) e.preventDefault();
   }
   let over = $state(false);
-  const act = (p: Promise<unknown>) => { p.catch(onerror); };
+  let acting = $state(false);
+  const act = (p: Promise<unknown>) => { acting = true; p.catch(onerror).finally(() => (acting = false)); };
+  function toolNav(e: KeyboardEvent) {
+    const step = ({ ArrowRight: 1, ArrowLeft: -1, Home: -100, End: 100 } as Record<string, number>)[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button:enabled")];
+    if (!all.length) return;
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = step === -100 ? 0 : step === 100 ? all.length - 1 : (Math.max(i, 0) + step + all.length) % all.length;
+    all[next].focus();
+    e.preventDefault();
+    e.stopPropagation();
+  }
 </script>
 
 <svelte:document oncopy={copy} oncut={(e) => copy(e, true)} onpaste={paste} />
@@ -283,7 +295,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="drawing" role="region" aria-label="Design {draw.path}" class:hand={space || draw.tool === "hand"} class:held class:cross={draw.tool !== "select" && draw.tool !== "hand"} class:over bind:this={root} use:passive
   onpointerdown={(e) => { e.stopPropagation(); down(e); }} onpointermove={(e) => { if (busy) return; const p = at(e); draw.over = draw.tool === "select" && !(e.target as HTMLElement).closest(".free") ? draw.hit(p.x, p.y, e.ctrlKey || e.metaKey) : null; }} onpointerleave={() => (draw.over = null)} ondblclick={twice}
-  ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = true; } }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); over = false; const p = at(e); add([...(e.dataTransfer?.files ?? [])], p.x, p.y); }}>
+  ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = true; } }} ondragleave={(e) => { if (!root.contains(e.relatedTarget as Node | null)) over = false; }} ondrop={(e) => { e.preventDefault(); over = false; const p = at(e); add([...(e.dataTransfer?.files ?? [])], p.x, p.y); }}>
   <iframe title="Design" tabindex="-1" sandbox="allow-same-origin" srcdoc="<!doctype html>" bind:this={frame}></iframe>
   <div class="glass"></div>
 
@@ -320,9 +332,9 @@
 
   <div class="free top">
     {#if t?.state === "changed"}
-      <div class="ask" role="alert"><span>This design changed outside of this window, and you changed it here too.</span><button onclick={() => act(code.save(t.path, true))}>Keep mine</button><button title="Yours goes into the history of this file" onclick={() => act(code.take(t.path))}>Take the other one</button></div>
+      <div class="ask" role="alert"><span>This design changed outside of this window, and you changed it here too.</span><button disabled={acting} onclick={() => act(code.save(t.path, true))}>Keep mine</button><button disabled={acting} title="Yours goes into the history of this file" onclick={() => act(code.take(t.path))}>Take the other one</button></div>
     {:else if t?.state === "gone"}
-      <div class="ask" role="alert"><span>This design was deleted or moved. What you see is still here.</span><button onclick={() => act(code.save(t.path, true))}>Save it again</button><button onclick={() => { const p = t.path; draw.close(); act(code.drop(p)); }}>Close</button></div>
+      <div class="ask" role="alert"><span>This design was deleted or moved. What you see is still here.</span><button disabled={acting} onclick={() => act(code.save(t.path, true))}>Save it again</button><button disabled={acting} onclick={() => { const p = t.path; draw.close(); act(code.drop(p)); }}>Close</button></div>
     {:else if t?.no}<div class="ask" role="alert"><span>{t.no}</span></div>
     {:else if draw.why}{@const why = draw.why}<div class="ask" role="alert"><span>{why.text}</span><button onclick={() => oncode(why.line)}>Show the code</button></div>
     {:else if draw.refused}<div class="ask" role="alert"><span>This change would have changed other parts of the file too, so weft did not make it.</span><button onclick={() => (draw.refused = false)}>Close</button></div>
@@ -332,13 +344,14 @@
     <button class="free" onclick={() => { draw.make("frame", { ...middle(), width: 0, height: 0 }); draw.fit(); }}>New artboard</button><p>Or press F and drag.</p></div>{/if}
   {#if bare && !draw.locked && !drawn && !draw.typing}<p class="hint">{draw.tool === "text" ? "Click on the artboard and write." : /box|round|frame/.test(draw.tool) ? "Drag on the artboard." : "Press R for a rectangle, O for an ellipse or T for text, then drag on the artboard."}</p>{/if}
 
-  <div class="free tools" role="toolbar" aria-label="Design tools">
+  <!-- svelte-ignore a11y_interactive_supports_focus -->
+  <div class="free tools" role="toolbar" aria-label="Design tools" onkeydown={toolNav}>
     {#each tools as [id, name, key, icon] (id)}
       {#if id === "frame"}<span class="bar"></span>{/if}
-      <button aria-label={name} aria-pressed={draw.tool === id} title="{name} ({key})" disabled={draw.locked && id !== "select" && id !== "hand"} onclick={() => { draw.written(); draw.tool = id; }}>
+      <button aria-label={name} aria-pressed={draw.tool === id} tabindex={draw.tool === id ? 0 : -1} title="{name} ({key})" disabled={draw.locked && id !== "select" && id !== "hand"} onclick={() => { draw.written(); draw.tool = id; }}>
         {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3 2.6 13 6.7 8.8 8.4 7 12.8z" fill="none" stroke="currentColor" stroke-linejoin="round" /></svg>{/if}</button>
     {/each}
-    <button aria-label="Picture" title="Picture. You can also drop or paste one." disabled={draw.locked} onclick={() => picker?.click()}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
+    <button aria-label="Picture" tabindex="-1" title={draw.boards.length ? "Picture. You can also drop or paste one." : "Draw an artboard first to add a picture."} disabled={draw.locked || !draw.boards.length} onclick={() => picker?.click()}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
     <input class="sr" type="file" accept="image/*" multiple tabindex="-1" aria-label="Choose pictures" bind:this={picker} onchange={(e) => { const m = middle(); add([...(e.currentTarget.files ?? [])], m.x, m.y); e.currentTarget.value = ""; }} />
   </div>
 </div>
@@ -379,18 +392,19 @@
   .ne, .sw { cursor: nesw-resize; }
   .words { position: absolute; margin: 0; resize: none; overflow: hidden; border: 0 solid transparent; outline: 0; background: none; color: transparent; user-select: text; cursor: text; }
   .words::selection { background: rgb(122 122 122 / 45%); color: transparent; }
-  .top { position: absolute; left: 0; right: 0; top: 0; }
+  .top { position: absolute; left: 0; right: 0; top: 0; z-index: 1; }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: var(--over); color: var(--ink-hi); }
   .ask span { flex: 1; min-width: 200px; }
   .ask button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
-  .ask button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+  .ask button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
+  .ask button:disabled { opacity: 0.5; cursor: default; }
+  .empty { position: absolute; inset: 0; display: grid; place-content: safe center; padding: 16px 16px 64px; overflow: auto; text-align: center; pointer-events: none; }
   h2 { margin: 0; font-size: 18px; font-weight: 400; color: var(--ink-hi); }
   .empty p { margin: 8px 0 0; color: var(--ink-3); }
   .empty button { justify-self: center; height: 28px; margin-top: 16px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; pointer-events: auto; }
   .empty button:hover { background: var(--blue-hover); }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
-  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .tools button { display: grid; place-items: center; width: 34px; height: 32px; color: var(--ink-3); cursor: pointer; }
   .tools button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .tools button:disabled { opacity: 0.4; cursor: default; }

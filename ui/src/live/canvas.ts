@@ -46,7 +46,9 @@ function matches(route: string, path: string): boolean {
 
 /** The page of an address. What follows ? or # is a state of that page. */
 export function pagePath(address: string, routes: string[] = []): string {
-  let { pathname: path } = new URL(address);
+  const u = URL.parse(address);
+  if (!u) return "/";
+  let path = u.pathname;
   if (path.length > 1) path = path.replace(/\/+$/, "") || "/";
   if (routes.includes(path)) return path;
   // A server gives the index file of a folder at the address of the folder as well.
@@ -69,7 +71,7 @@ export function addPage(c: Canvas, address: string, keep = true): Artboard {
   return a;
 }
 
-export const short = (address: string) => { const u = new URL(address); return u.pathname + u.search; };
+export const short = (address: string) => { const u = URL.parse(address); return u ? u.pathname + u.search : address; };
 
 // What a link may do when nobody clicked it: show a page. Not end a session, remove something or load a file.
 const acts = /(log|sign)[-_]?(out|off)|delete|remove|destroy|cancel|unsubscribe|download|export|impersonate/i;
@@ -85,8 +87,8 @@ export function addRoutes(c: Canvas): boolean {
 /** Pages found through links: the first ones come on the canvas, the others are listed. */
 export function addLinks(c: Canvas, addresses: string[]): boolean {
   return offer(c, addresses.filter((a) => {
-    const u = new URL(a);
-    return u.origin === c.origin && !u.search && !acts.test(u.pathname) && !isFile.test(u.pathname);
+    const u = URL.parse(a);
+    return !!u && u.origin === c.origin && !u.search && !acts.test(u.pathname) && !isFile.test(u.pathname);
   }));
 }
 
@@ -127,7 +129,8 @@ function addFrame(c: Canvas, a: Artboard) {
 export function moved(c: Canvas, name: string, address: string, title: string, byPerson: boolean): Artboard | undefined {
   const frame = c.frames.find((f) => f.name === name);
   const from = c.artboards.find((a) => a.id === frame?.artboard);
-  if (!frame || !from || new URL(address).origin !== c.origin) return undefined;
+  const u = URL.parse(address);
+  if (!frame || !from || !u || u.origin !== c.origin) return undefined;
   const path = pagePath(address, c.routes);
   const changed = path !== frame.path;
   frame.address = address;
@@ -144,7 +147,7 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   if (!to) {
     to = place(c, path, address);
     // Without what follows ?, which can be a secret of a sign-in.
-    if (!acts.test(new URL(address).pathname)) to.kept = new URL(address).pathname;
+    if (!acts.test(u.pathname)) to.kept = u.pathname;
   }
   c.removed = c.removed.filter((p) => p !== path);
   to.address = address;
@@ -258,9 +261,20 @@ export function markBadges(marks: readonly { x: number; y: number; width: number
       { under: false, right: true, inside: false, box: { x: m.x + m.width - s, y: m.y - s - pad, w: s, h: s }, fits: m.y - s - pad >= 0 && m.x + m.width - s >= 0 },
       { under: true, right: true, inside: false, box: { x: m.x + m.width - s, y: m.y + m.height + pad, w: s, h: s }, fits: m.y + m.height + s + pad <= HEIGHT && m.x + m.width - s >= 0 },
     ];
+    const overlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+      Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const collide = (box: { x: number; y: number; w: number; h: number }) => placed.reduce((sum, p) => sum + overlap(box, p), 0);
     const free = (o: typeof opts[number]) => o.fits && !placed.some((p) => hits(o.box, p));
     const clear = (o: typeof opts[number]) => free(o) && !marks.some((k, j) => j !== idx && hits(o.box, { x: k.x, y: k.y, w: k.width, h: k.height }));
-    const pick = opts.find(clear) ?? opts.find(free) ?? opts.find((o) => o.fits) ?? { under: false, right: false, inside: true, box: { x: m.x, y: m.y, w: s, h: s } };
+    const insideRight = m.x + s > WIDTH;
+    const inside: typeof opts[number] = {
+      under: false, right: insideRight, inside: true,
+      box: { x: insideRight ? m.x + m.width - s : m.x, y: m.y, w: s, h: s },
+      fits: true,
+    };
+    const pool = opts.some((o) => o.fits) ? opts.filter((o) => o.fits) : [inside];
+    const least = [...pool].sort((a, b) => collide(a.box) - collide(b.box))[0] ?? inside;
+    const pick = opts.find(clear) ?? opts.find(free) ?? least;
     placed.push(pick.box);
     return { under: pick.under, right: pick.right, inside: pick.inside };
   });

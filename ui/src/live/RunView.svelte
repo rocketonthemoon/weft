@@ -18,7 +18,8 @@
   <article aria-label={p.name}>
     <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" ? "runs" : "working"} /><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running"}>{says(p)}</span></div>
     {#if p.static}<p>weft shows the folder itself.</p>{:else}<code title={p.means || p.command}>{p.command}</code>{/if}
-    {#if p.address}<p>{p.address}</p>{:else if p.status === "running" && p.pages && !p.static}<p>{p.problem || "It gave no address yet."}</p>{/if}
+    {#if p.address}<p>{p.address}</p>{/if}
+    {#if p.status === "running" && p.pages && !p.static && (p.problem || !p.address)}<p>{p.problem || "It gave no address yet."}</p>{/if}
     {#if p.dir || p.foundIn}<p>{[p.dir ? `In ${p.dir}` : "", p.foundIn ? `${p.dir ? "from" : "From"} ${p.foundIn}` : ""].filter(Boolean).join(", ")}</p>{/if}
     {#if failed(p)}<p class="why">{why(p)}</p>{/if}
     <div class="do">
