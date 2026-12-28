@@ -16,7 +16,8 @@
   const s = $derived(git.now);
   const n = $derived(s ? s.staged.length || s.changes.length : 0);
   const ready = $derived(!!s && !git.doing && !s.conflicts.length && (n > 0 || !!s.doing));
-  const late = $derived(s ? [...s.staged, ...s.changes].map((f) => git.inside(f.path)).filter((p) => unsaved.includes(p)) : []);
+  const unsavedSet = $derived(new Set(unsaved));
+  const late = $derived(s ? [...s.staged, ...s.changes].map((f) => git.inside(f.path)).filter((p) => unsavedSet.has(p)) : []);
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
@@ -78,11 +79,6 @@
 
   const is = (f: File, staged: boolean) => !!shown && !shown.commit && shown.path === f.path && shown.staged === staged;
   const choose = (c: Commit) => onshow({ path: "", staged: false, commit: c });
-  /** Text areas grow with their text. */
-  $effect(() => {
-    void git.message;
-    if (box) { box.style.height = "0"; box.style.height = `${Math.min(220, box.scrollHeight + 2)}px`; box.style.overflowY = box.scrollHeight > 218 ? "auto" : "hidden"; }
-  });
 
   const age = (s: number) => {
     const m = (Date.now() / 1000 - s) / 60;
@@ -230,7 +226,7 @@
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
   .message { position: relative; }
-  textarea { display: block; width: 100%; height: 58px; min-height: 58px; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
+  textarea { display: block; width: 100%; min-height: 58px; max-height: 220px; field-sizing: content; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--ink-hi); }
   .message .icon { position: absolute; right: 4px; bottom: 4px; height: 24px; color: var(--ink-3); }
   .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 8px; border-radius: 2px; white-space: normal; }

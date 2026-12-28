@@ -138,10 +138,12 @@
   const folder = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
   const row = (path: string) => document.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`);
   const indent = (depth: number) => Math.min(depth, 8) * 14;
-  const statusOf = (path: string, item: Item) => {
+  let monacoWarmed = false;
+  const warmMonaco = () => { if (!monacoWarmed) { monacoWarmed = true; void import("./editor.ts").catch(() => {}); } };
+  const dirtyPaths = $derived(new Set(code.tabs.filter((t) => t.dirty).map((t) => t.path)));
+  const statusOf = (item: Item, dirty: boolean, m: string) => {
     const parts: string[] = [];
-    if (code.tabs.some((t) => t.path === path && t.dirty)) parts.push("Unsaved");
-    const m = mood(path, item);
+    if (dirty) parts.push("Unsaved");
     if (m) parts.push(item.dir ? "Contains changes" : meaning[m as keyof typeof meaning] ?? m);
     return parts.length ? parts.join(", ") : undefined;
   };
@@ -290,11 +292,13 @@
     {#if naming === r.path}
       <input style:margin-top="{above}px" style:margin-left="{12 + indent(r.depth)}px" style:width="calc(100% - {24 + indent(r.depth)}px)" aria-label="New name of {r.item.name}" spellcheck="false" use:chosen bind:value={name} onkeydown={(e) => { if (e.key === "Enter") named(); else if (e.key === "Escape") { naming = ""; tick().then(() => focus(r.path)); } e.stopPropagation(); }} onblur={() => { if (!name.trim() || name.trim() === base(r.path)) naming = ""; }} />
     {:else}
-    {@const status = statusOf(r.path, r.item)}
+    {@const m = mood(r.path, r.item)}
+    {@const dirty = dirtyPaths.has(r.path)}
+    {@const status = statusOf(r.item, dirty, m)}
     <div class="row knot" class:on={r.path === front} class:dim={r.item.ignored} role="treeitem" aria-label={r.item.name} aria-describedby={status ? `file-status-${i}` : undefined} aria-selected={r.path === front} aria-expanded={r.item.dir ? !!open.get(r.path) : undefined} aria-level={r.depth + 1} aria-posinset={r.at} aria-setsize={r.of} data-file={r.path} tabindex={r.path === front || (!i && !rows.some((x) => x.path === front)) ? 0 : -1}
-      style:margin-top="{above}px" style:padding-left="{12 + indent(r.depth)}px" title={r.path} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
+      style:margin-top="{above}px" style:padding-left="{12 + indent(r.depth)}px" title={r.path} onpointerenter={r.item.dir ? undefined : warmMonaco} onclick={() => use(r.path, r.item)} onkeydown={(e) => key(e, i)} oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); choices(r.path, e.clientX, e.clientY); }}>
       {#if r.item.dir}<i aria-hidden="true" class="codicon codicon-chevron-{open.get(r.path) ? 'down' : 'right'}"></i>{:else}<i aria-hidden="true" class="codicon codicon-{fileIcon(r.path)} leaf"></i>{/if}
-      <span class={mood(r.path, r.item)}>{r.item.name}</span>{#if code.tabs.some((t) => t.path === r.path && t.dirty)}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}{#if mood(r.path, r.item)}<span class="letter" aria-hidden="true">{r.item.dir ? "•" : letter[mood(r.path, r.item) as keyof typeof letter]}</span>{/if}{#if status}<span id="file-status-{i}" class="sr">{status}</span>{/if}
+      <span class={m}>{r.item.name}</span>{#if dirty}<i aria-hidden="true" class="codicon codicon-circle-filled dot" title="Not saved"></i>{/if}{#if m}<span class="letter" aria-hidden="true">{r.item.dir ? "•" : letter[m as keyof typeof letter]}</span>{/if}{#if status}<span id="file-status-{i}" class="sr">{status}</span>{/if}
     </div>
     {/if}
   {/each}

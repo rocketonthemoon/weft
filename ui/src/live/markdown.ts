@@ -24,6 +24,14 @@ export function inline(s: string): Inline[] {
 }
 
 const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const cellSep = /^\s*:?-+:?\s*$/;
+
+/** Linear-time check for a Markdown table separator row like "| --- | :---: |". */
+function isTableSep(line: string): boolean {
+  if (!line.includes("|") || !line.includes("-")) return false;
+  const parts = line.trim().replace(/^\||\|$/g, "").split("|");
+  return parts.length > 0 && parts.every((c) => cellSep.test(c));
+}
 
 /** Reads a text that grows: what was read and can't change any more is kept, with the same objects, so nothing is drawn again. */
 export function growing() {
@@ -38,7 +46,7 @@ export function growing() {
       if (end < 0) break;
       const line = rest.slice(at, end);
       const f = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
-      if (fence) { if (line.trimStart().startsWith(fence)) fence = ""; }
+      if (fence) { if (line.trimStart().startsWith(fence)) { fence = ""; cut = end + 1; } }
       else if (f) fence = f;
       else if (!line.trim() && /^[^\s\-*+\d]/.test(rest.slice(end + 1, end + 2))) cut = end + 1; // a list goes on over empty lines
       at = end + 1;
@@ -72,7 +80,7 @@ export function markdown(s: string): Block[] {
     } else if (/^#{1,6}\s/.test(line)) {
       flush();
       out.push({ kind: "heading", parts: inline(line.replace(/^#+\s+/, "")) });
-    } else if (line.includes("|") && /^\s*\|?[\s:|-]*-[\s:|-]*\|[\s:|-]*$/.test(lines[i + 1] ?? "")) {
+    } else if (line.includes("|") && isTableSep(lines[i + 1] ?? "")) {
       flush();
       const rows = [cells(line)];
       for (i++; i + 1 < lines.length && lines[i + 1].includes("|"); i++) rows.push(cells(lines[i + 1]));

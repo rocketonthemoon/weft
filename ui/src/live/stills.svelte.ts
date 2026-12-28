@@ -23,15 +23,27 @@ export class Stills {
   #tries = new Map<string, number>(); // how long a page that changes on and on may rest, in ms
   #timer = 0;
   #busy = false;
+  #started = false;
 
   constructor(on: { look: () => { pages: Page[]; view: DOMRect | undefined; calm: boolean }; capture: (r: { x: number; y: number; width: number; height: number }) => Promise<string | null> }) {
     this.#look = on.look;
     this.#capture = on.capture;
   }
 
-  start() {
+  #ensure() {
+    if (!this.#started || this.#timer || document.hidden) return;
     this.#timer = window.setInterval(() => { if (!document.hidden) void this.#next(); }, 100);
-    return () => clearInterval(this.#timer);
+  }
+  #stop() {
+    if (this.#timer) { clearInterval(this.#timer); this.#timer = 0; }
+  }
+
+  start() {
+    this.#started = true;
+    const vis = () => { if (document.hidden) this.#stop(); else this.#ensure(); };
+    document.addEventListener("visibilitychange", vis);
+    this.#ensure();
+    return () => { this.#started = false; this.#stop(); document.removeEventListener("visibilitychange", vis); };
   }
 
   /** Brings pages back that are needed now. It runs whenever something moves, so it is quick. */
@@ -41,6 +53,8 @@ export class Stills {
     for (const name of [...this.pics.keys(), ...this.#since.keys()]) if (!names.has(name)) { this.pics.delete(name); this.#since.delete(name); this.#tries.delete(name); }
     const back = pages.filter((p) => this.resting.has(p.name) && (!may || p.needed || p.width >= SMALL));
     if (back.length || [...this.resting].some((n) => !names.has(n))) this.wake(...back.map((p) => p.name));
+    if (may || this.resting.size) this.#ensure();
+    else this.#stop();
   }
 
   /** The page itself is shown again. */
@@ -51,12 +65,13 @@ export class Stills {
     this.resting = new Set([...this.resting].filter((n) => !names.includes(n) && this.pics.has(n)));
     // Its picture lies over it until it is drawn.
     if (list.length) setTimeout(() => { for (const n of list) if (!this.resting.has(n)) this.pics.delete(n); }, 150);
+    if (list.length) this.#ensure();
   }
 
   /** A page says that it changed. One that does so all the time gets a new picture less and less often. */
   changed(name: string, loaded = false) {
     if (loaded) this.#tries.delete(name);
-    if (!this.resting.has(name)) return void this.#since.set(name, Math.max(this.#since.get(name) ?? 0, loaded ? Date.now() : 0));
+    if (!this.resting.has(name)) { this.#since.set(name, Math.max(this.#since.get(name) ?? 0, loaded ? Date.now() : 0)); this.#ensure(); return; }
     const wait = this.#tries.get(name) ?? 0;
     if (Date.now() - this.pics.get(name)!.at < wait) return;
     this.#tries.set(name, Math.min(OLD, Math.max(4000, wait * 2)));
@@ -73,6 +88,7 @@ export class Stills {
   async #next() {
     if (this.#busy) return;
     const { pages, view, calm } = this.#look();
+    if (pages.length <= FEW && !this.resting.size) { this.#stop(); return; }
     if (!calm || !view || pages.length <= FEW) return;
     const now = Date.now();
     // A picture that was taken much smaller would be blurred, and an old one may be wrong. One after the other.

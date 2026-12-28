@@ -4,13 +4,22 @@
 // a frame shows. The shell checks who sent each message; nothing here is trusted.
 const { contextBridge, ipcRenderer } = require("electron");
 
+(() => {
+// Nested frames (e.g. third-party embeds) only report clicks so the agent knows the person used them.
+if (window.parent !== window.top) {
+  addEventListener("pointerdown", (e) => { if (e.isTrusted) ipcRenderer.send("frame", { kind: "inner" }); }, { capture: true, passive: true });
+  return;
+}
+
 const own = process.argv.find((a) => a.startsWith("--weft-origin="))?.slice("--weft-origin=".length);
+const isOwnOrigin = () => (own ? location.origin === own : location.protocol === "http:" && (location.hostname === "127.0.0.1" || location.hostname === "localhost") && ipcRenderer.sendSync("is-weft-origin") === true);
 
 // Looks at places in every frame while something moves. When nothing moved for a while it looks seldom, until something wakes it.
 const looks = [];
 let restAt = 0;
 let nap = 0;
 const wake = () => {
+  if (document.hidden) return;
   restAt = performance.now() + 500;
   if (!nap) return;
   clearTimeout(nap);
@@ -19,6 +28,10 @@ const wake = () => {
 };
 const each = () => {
   nap = 0;
+  if (document.hidden) {
+    going = false;
+    return;
+  }
   let moved = false;
   for (const look of [...looks]) {
     const r = look();
@@ -33,6 +46,7 @@ const each = () => {
 let going = false;
 const keepLooking = (look) => {
   if (!looks.includes(look)) looks.push(look);
+  if (document.hidden) return;
   restAt = performance.now() + 500;
   if (going) return wake();
   going = true;
@@ -41,6 +55,13 @@ const keepLooking = (look) => {
 if (window !== window.top) {
   for (const what of ["scroll", "wheel", "pointerdown", "pointermove", "keydown", "input", "transitionrun", "animationstart", "load"]) addEventListener(what, wake, { capture: true, passive: true });
   addEventListener("resize", wake, { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && looks.length && !going) {
+      going = true;
+      restAt = performance.now() + 500;
+      requestAnimationFrame(each);
+    }
+  });
 }
 
 // The browser forgets the sizes of scripts after the first 250. weft compares them before it trusts a script's map (made.mjs).
@@ -70,7 +91,7 @@ if (window !== window.top) contextBridge.executeInMainWorld({ func: () => {
 } });
 
 if (window === window.top) {
-  if (location.origin === own) {
+  if (isOwnOrigin()) {
     contextBridge.exposeInMainWorld("weftShell", {
       onPage(fn) {
         ipcRenderer.on("page", (_, m) => fn(m));
@@ -122,8 +143,6 @@ if (window === window.top) {
   const writes = (el) => ipcRenderer.send("writing", Boolean(el?.editContext || el?.isContentEditable || el?.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=range])")));
   addEventListener("focusin", (e) => { if (e.target?.tagName !== "IFRAME") writes(e.target); }, { capture: true, passive: true });
   addEventListener("pointerdown", () => setTimeout(() => { if (document.activeElement === document.body) writes(null); }), { capture: true, passive: true });
-} else if (window.parent !== window.top) {
-  addEventListener("pointerdown", (e) => { if (e.isTrusted) ipcRenderer.send("frame", { kind: "inner" }); }, { capture: true, passive: true });
 } else {
   const say = (kind, m) => ipcRenderer.send("frame", { kind, ...m });
   const ready = () => say("ready", { title: document.title.slice(0, 300) });
@@ -181,13 +200,18 @@ if (window === window.top) {
   };
   // The browser only hands on the wheel where it knows that somebody listens, and now and then it misses a listener that
   // was there before the page: then nothing arrives until the listeners change. So this one is added again.
+  let wheelRaf = 0;
   const listen = () => {
     removeEventListener("wheel", wheel);
     addEventListener("wheel", wheel, { passive: false });
   };
+  const relisten = () => {
+    if (wheelRaf) return;
+    wheelRaf = requestAnimationFrame(() => { wheelRaf = 0; listen(); });
+  };
   listen();
   addEventListener("load", listen);
-  addEventListener("mouseover", (e) => { if (e.isTrusted && !e.relatedTarget) listen(); }, { capture: true, passive: true });
+  addEventListener("mouseover", (e) => { if (e.isTrusted && !e.relatedTarget) relisten(); }, { capture: true, passive: true });
 }
 
 let last = 0; // a scroll that reached the end of the page stays there until it stops
@@ -244,9 +268,29 @@ function reader() {
   // Some tools put a new style sheet beside the page, where no element tells of it.
   let sheets = [];
   const styles = () => {
-    const list = [...document.styleSheets, ...document.adoptedStyleSheets].filter((x) => !x.disabled);
-    if (list.length !== sheets.length || list.some((x, i) => x !== sheets[i])) now();
-    sheets = list;
+    if (document.hidden) return;
+    const a = document.styleSheets;
+    const b = document.adoptedStyleSheets;
+    let n = 0;
+    let same = true;
+    for (let i = 0; i < a.length; i++) {
+      const s = a[i];
+      if (s.disabled) continue;
+      if (same && sheets[n] !== s) same = false;
+      n++;
+    }
+    for (let i = 0; i < b.length; i++) {
+      const s = b[i];
+      if (s.disabled) continue;
+      if (same && sheets[n] !== s) same = false;
+      n++;
+    }
+    if (same && n === sheets.length) return;
+    const next = [];
+    for (let i = 0; i < a.length; i++) if (!a[i].disabled) next.push(a[i]);
+    for (let i = 0; i < b.length; i++) if (!b[i].disabled) next.push(b[i]);
+    sheets = next;
+    now();
   };
   setInterval(styles, 500);
   // To be told of every change is work for the page. So nobody looks while it loads, and for a moment after a change. All that
@@ -535,7 +579,11 @@ function editor(say) {
   };
   const place = (el) => {
     const way = [];
-    for (let e = el; e.parentElement; e = e.parentElement) way.unshift([...e.parentElement.children].indexOf(e));
+    for (let e = el; e.parentElement; e = e.parentElement) {
+      let i = 0;
+      for (let s = e.previousElementSibling; s; s = s.previousElementSibling) i++;
+      way.unshift(i);
+    }
     return way;
   };
   // Words that are tried: text node -> what the page itself says there. Everything that looks for an element goes by that.
@@ -556,28 +604,62 @@ function editor(say) {
     say("hover", n ? { id: n, label: label(el), box: box(el), place: place(el) } : { id: 0 });
   };
   const outer = (el) => el?.closest?.("svg") ?? el;
-  addEventListener("pointermove", (e) => { if (e.isTrusted) hover(e.buttons ? null : outer(e.target)); }, { capture: true, passive: true });
-  document.addEventListener("pointerleave", () => hover(null), { passive: true });
-  addEventListener("scroll", () => hover(null), { capture: true, passive: true });
+  let hoverRaf = 0;
+  let hoverTarget = null;
+  const flushHover = () => {
+    hoverRaf = 0;
+    hover(hoverTarget);
+  };
+  addEventListener("pointermove", (e) => {
+    if (!e.isTrusted) return;
+    hoverTarget = e.buttons ? null : outer(e.target);
+    if (!hoverRaf) hoverRaf = requestAnimationFrame(flushHover);
+  }, { capture: true, passive: true });
+  const clearHover = () => {
+    if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
+    hoverTarget = null;
+    hover(null);
+  };
+  document.addEventListener("pointerleave", clearHover, { passive: true });
+  addEventListener("scroll", clearHover, { capture: true, passive: true });
 
   // Where the chosen elements are, for as long as some are chosen.
   let chosen = [];
-  let told = "";
+  let toldBoxes = null;
+  const sameBoxes = (a, b) => {
+    if (!a || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i], y = b[i];
+      if (x.id !== y.id || x.x !== y.x || x.y !== y.y || x.width !== y.width || x.height !== y.height || x.round !== y.round) return false;
+    }
+    return true;
+  };
   const follow = () => {
     if (!chosen.length) return undefined;
-    const boxes = chosen.map((n) => {
+    const boxes = [];
+    for (let i = 0; i < chosen.length; i++) {
+      const n = chosen[i];
       const el = element(n);
-      return el?.isConnected ? { id: n, ...box(el), round: getComputedStyle(el).borderRadius } : null;
-    }).filter(Boolean);
-    const now = JSON.stringify(boxes);
-    if (now === told) return false;
+      if (!el?.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      boxes.push({ id: n, x: r.x, y: r.y, width: r.width, height: r.height, round: getComputedStyle(el).borderRadius });
+    }
+    if (sameBoxes(toldBoxes, boxes)) return false;
     say("boxes", { boxes });
-    told = now;
+    toldBoxes = boxes;
     return true;
   };
 
   let pinned = [];
-  let pinsTold = "";
+  let toldPins = null;
+  const samePins = (a, b) => {
+    if (!a || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i], y = b[i];
+      if (x.id !== y.id || x.x !== y.x || x.y !== y.y) return false;
+    }
+    return true;
+  };
   const pinAt = new Map(); // id -> element, and when it was looked for
   const find = ({ place: way, tag, text }) => {
     let el = document.documentElement;
@@ -594,12 +676,13 @@ function editor(say) {
       if (!was || now - was.when > 1000 || (was.el && !was.el.isConnected)) pinAt.set(p.id, was = { el: find(p), when: now });
       const r = was.el?.getBoundingClientRect();
       // What is not shown now, such as a menu that is closed, has no place. Its pin stays where it was on the page.
-      return r?.width ? { id: p.id, x: r.x + p.fx * r.width, y: r.y + p.fy * r.height } : { id: p.id, x: p.x - scrollX, y: p.y - scrollY };
-    }).map((p) => ({ id: p.id, x: Math.round(p.x), y: Math.round(p.y) }));
-    const text = JSON.stringify(pins);
-    if (text === pinsTold) return false;
+      const x = r?.width ? r.x + p.fx * r.width : p.x - scrollX;
+      const y = r?.width ? r.y + p.fy * r.height : p.y - scrollY;
+      return { id: p.id, x: Math.round(x), y: Math.round(y) };
+    });
+    if (samePins(toldPins, pins)) return false;
     say("pins", { pins });
-    pinsTold = text;
+    toldPins = pins;
     return true;
   };
 
@@ -619,7 +702,7 @@ function editor(say) {
   return {
     choose(list) {
       chosen = list.slice(0, 500);
-      told = "";
+      toldBoxes = null;
       keepLooking(follow);
       return true;
     },
@@ -758,7 +841,7 @@ function editor(say) {
     // Says where these spots are, for as long as there are some.
     pins(list) {
       pinned = list.slice(0, 200);
-      pinsTold = "";
+      toldPins = null;
       if (pinned.length) keepLooking(pin);
       return true;
     },
@@ -935,3 +1018,4 @@ function editor(say) {
     return `#${[r, g, b, ...(a < 255 ? [a] : [])].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
   }
 }
+})();

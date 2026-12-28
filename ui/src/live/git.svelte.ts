@@ -31,6 +31,28 @@ export function ago(seconds: number) {
 export interface Wish { base: string; title: string; text: string; draft: boolean }
 interface On { project: () => number; watch: () => boolean; moved: () => void; changed: (when: number) => void }
 
+const sameFiles = (a: File[], b: File[]) => a.length === b.length && a.every((x, i) => x.path === b[i].path && x.kind === b[i].kind && x.from === b[i].from);
+const sameStrings = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameMap = <T>(a: Record<string, T> | null, b: Record<string, T> | null) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka) if (a[k] !== b[k]) return false;
+  return true;
+};
+function sameStatus(a: Status | null, b: Status | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.has === b.has && a.branch === b.branch && a.commit === b.commit && a.upstream === b.upstream &&
+    a.gone === b.gone && a.ahead === b.ahead && a.behind === b.behind && a.doing === b.doing &&
+    a.more === b.more && a.prefix === b.prefix && a.canAsk === b.canAsk && a.remote === b.remote &&
+    a.locked === b.locked && a.thrown === b.thrown &&
+    sameFiles(a.staged, b.staged) && sameFiles(a.changes, b.changes) && sameFiles(a.conflicts, b.conflicts) &&
+    sameStrings(a.doubtful, b.doubtful) && sameMap(a.marks, b.marks) && sameMap(a.stamps, b.stamps) &&
+    a.aside.length === b.aside.length && a.aside.every((x, i) => x.id === b.aside[i].id && x.branch === b.aside[i].branch && x.when === b.aside[i].when);
+}
+
 export class Git {
   now = $state.raw<Status | null>(null);
   log = $state.raw<Commit[]>([]);
@@ -93,16 +115,28 @@ export class Git {
     this.#next = Date.now() + Math.max(2000, 10 * (Date.now() - from));
     const at = (x: Status | null) => x && (x.branch || x.commit);
     const was = this.now;
-    if (JSON.stringify(s) !== JSON.stringify(was)) this.now = s;
+    if (!sameStatus(s, was)) this.now = s;
     this.tick++;
     if (s.has === "yes" && (!was || was.commit !== s.commit || was.ahead !== s.ahead || was.upstream !== s.upstream)) this.log = await this.ask<Commit[]>("/log");
     if (!was || was.has !== "yes") return;
     if (was.commit && at(was) !== at(s)) this.#on.moved();
     // Files were written, or went back to how they were. A commit alone changes no file.
     else {
-      const wrote = Object.entries(s.stamps).filter(([p, t]) => was.stamps[p] !== t).map(([, t]) => (t === "-" ? Infinity : parseInt(t)));
-      if (was.commit === s.commit && Object.keys(was.stamps).some((p) => !s.stamps[p])) wrote.push(Infinity);
-      if (wrote.length) this.#on.changed(Math.max(...wrote));
+      let latest = -Infinity;
+      let changed = false;
+      for (const [p, t] of Object.entries(s.stamps)) {
+        if (was.stamps[p] !== t) {
+          changed = true;
+          const v = t === "-" ? Infinity : parseInt(t);
+          if (v > latest) latest = v;
+        }
+      }
+      if (was.commit === s.commit) {
+        for (const p of Object.keys(was.stamps)) {
+          if (!s.stamps[p]) { changed = true; latest = Infinity; break; }
+        }
+      }
+      if (changed) this.#on.changed(latest);
     }
   }
 

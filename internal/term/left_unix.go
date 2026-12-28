@@ -86,7 +86,22 @@ func withMark(mark string) []int {
 func hasMark(pid int, mark string) bool {
 	if runtime.GOOS == "linux" {
 		b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
-		return err == nil && slices.ContainsFunc(bytes.Split(b, []byte{0}), func(kv []byte) bool { return string(kv) == mark })
+		if err != nil {
+			return false
+		}
+		target := []byte(mark)
+		for len(b) >= len(target) {
+			i := bytes.Index(b, target)
+			if i < 0 {
+				return false
+			}
+			end := i + len(target)
+			if (i == 0 || b[i-1] == 0) && (end == len(b) || b[end] == 0) {
+				return true
+			}
+			b = b[i+1:]
+		}
+		return false
 	}
 	out, err := exec.Command("ps", "-E", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	return err == nil && slices.Contains(strings.Fields(string(out)), mark)

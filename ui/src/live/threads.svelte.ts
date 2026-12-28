@@ -17,22 +17,87 @@ export class Threads {
   /** A Svelte action for the whole window. */
   weave = (root: HTMLElement) => {
     this.#root = root;
-    const changes = new MutationObserver(this.look);
-    changes.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+    const resize = new ResizeObserver(this.look);
+    const rootWatch = new MutationObserver(() => { sync(); this.look(); });
+    const asideWatch = new MutationObserver(this.look);
+    const rightWatch = new MutationObserver(() => { sync(); this.look(); });
+    const threadWatch = new MutationObserver(this.look);
+    let watched = new Set<Element>();
+    let [curAside, curRight, curThread] = [null as Element | null, null as Element | null, null as Element | null];
+    const sync = () => {
+      const next = new Set<Element>([root]);
+      const aside = root.querySelector(":scope > aside");
+      const view = root.querySelector(".view");
+      const right = root.querySelector(".right");
+      const thread = right?.querySelector(".part:not(.away) .thread") ?? null;
+      const edits = right?.querySelector(".part:not(.away) .edits") ?? null;
+      for (const el of [aside, view, right, thread, edits]) if (el) next.add(el);
+      for (const el of watched) if (!next.has(el)) resize.unobserve(el);
+      for (const el of next) if (!watched.has(el)) resize.observe(el);
+      watched = next;
+      if (aside !== curAside) {
+        asideWatch.disconnect();
+        curAside = aside;
+        // Watch .shut on aside and .knot.on class flips without observing style/childList/text churn.
+        if (aside) asideWatch.observe(aside, { attributes: true, attributeFilter: ["class"], subtree: true });
+      }
+      if (right !== curRight) {
+        rightWatch.disconnect();
+        curRight = right;
+        if (right) {
+          rightWatch.observe(right, { childList: true, subtree: false });
+          for (const part of right.querySelectorAll(":scope > .part")) rightWatch.observe(part, { attributes: true, attributeFilter: ["class"], subtree: false });
+        }
+      }
+      if (thread !== curThread) {
+        threadWatch.disconnect();
+        curThread = thread;
+        if (thread) threadWatch.observe(thread, { childList: true, subtree: false });
+      }
+    };
+    this.#sync = sync;
+    rootWatch.observe(root, { childList: true, subtree: false });
+    sync();
     addEventListener("resize", this.look);
     root.addEventListener("scroll", this.look, { capture: true, passive: true });
     this.look();
-    return { destroy: () => { changes.disconnect(); removeEventListener("resize", this.look); root.removeEventListener("scroll", this.look, true); cancelAnimationFrame(this.#due); } };
+    return { destroy: () => {
+      resize.disconnect();
+      rootWatch.disconnect();
+      asideWatch.disconnect();
+      rightWatch.disconnect();
+      threadWatch.disconnect();
+      this.#sync = undefined;
+      removeEventListener("resize", this.look);
+      root.removeEventListener("scroll", this.look, true);
+      cancelAnimationFrame(this.#due);
+    } };
   };
+
+  #sync?: () => void;
 
   #measure() {
     const root = this.#root;
-    const box = (s: string) => root?.querySelector(s)?.getBoundingClientRect();
+    if (!root) return;
+    this.#sync?.();
+    const box = (s: string) => root.querySelector(s)?.getBoundingClientRect();
     const [aside, view, right] = [box(":scope > aside:not(.shut)"), box(".view"), box(".right")];
     if (!view) return;
     const row = aside && box(":scope > aside .knot.on");
-    const thread = right && box(".part:not(.away) .thread");
-    const at = thread && root!.querySelector(".thread")!.querySelector(":scope > :last-child:not(.request, .sr), :scope > :nth-last-child(2):not(.request):has(+ .sr)");
+    const threadEl = right ? root.querySelector(".part:not(.away) .thread") : null;
+    const thread = threadEl?.getBoundingClientRect();
+    let at: Element | null = null;
+    if (threadEl) {
+      const lastEl = threadEl.lastElementChild;
+      if (lastEl && !lastEl.classList.contains("request")) {
+        if (lastEl.classList.contains("sr")) {
+          const prev = lastEl.previousElementSibling;
+          if (prev && !prev.classList.contains("request")) at = prev;
+        } else {
+          at = lastEl;
+        }
+      }
+    }
     const last = at?.getBoundingClientRect();
     const edits = right && box(".part:not(.away) .edits");
     const keep = (y: number, b: DOMRect) => Math.max(b.top, Math.min(b.bottom, y));
@@ -41,7 +106,14 @@ export class Threads {
       right: right ? right.left + 6.5 : 0, end: thread ? keep((last ?? thread).bottom - 9.5, thread) : null, asks: !!at && at.matches(".asks"), edits: edits ? edits.bottom - 22 : null,
       view: { x: view.x, y: view.y, width: view.width, height: view.height },
     };
-    if (JSON.stringify(now) !== JSON.stringify(this.at)) this.at = now;
+    const was = this.at;
+    const sameRow = now.row === was.row || (!!now.row && !!was.row && now.row[0] === was.row[0] && now.row[1] === was.row[1]);
+    if (
+      now.left !== was.left || !sameRow || now.right !== was.right || now.end !== was.end ||
+      now.asks !== was.asks || now.edits !== was.edits ||
+      now.view.x !== was.view.x || now.view.y !== was.view.y ||
+      now.view.width !== was.view.width || now.view.height !== was.view.height
+    ) this.at = now;
   }
 
   /** From the chosen row to the height y, and out of the seam up to x. */

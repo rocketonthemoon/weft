@@ -194,11 +194,14 @@ func (s *Server) watch(ss *session) {
 				return
 			case <-wait.C:
 			}
-			s.runDue(ctx, ss)
-			mine := map[string]bool{}
-			for _, x := range s.planned(ss) {
-				for _, r := range x.Runs {
-					mine[r.Thread] = true
+			var mine map[string]bool
+			if list := s.planned(ss); len(list) > 0 {
+				s.runDue(ctx, ss)
+				mine = map[string]bool{}
+				for _, x := range s.planned(ss) {
+					for _, r := range x.Runs {
+						mine[r.Thread] = true
+					}
 				}
 			}
 			ss.threads.Rest(mine, rest)

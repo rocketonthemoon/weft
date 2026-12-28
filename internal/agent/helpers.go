@@ -193,11 +193,11 @@ func (t *thread) told(all bool) string {
 			if e.From != "" {
 				who = e.From
 			}
-			out = append(out, who+": "+e.Text)
+			out = append(out, who+": "+e.text())
 		case e.Type == "text":
-			out = append(out, e.Text)
+			out = append(out, e.text())
 		case e.Type == "note":
-			out = append(out, "("+e.Text+")")
+			out = append(out, "("+e.text()+")")
 		case e.Tool != nil && all:
 			what := e.Tool.Title
 			if e.Tool.Words != "" {

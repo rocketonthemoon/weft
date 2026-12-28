@@ -250,8 +250,8 @@ func TestLongAnswerIsCut(t *testing.T) {
 		m.say(x, "agent", acp.TextBlock(strings.Repeat("a", 1<<20)))
 	}
 	e := x.entries[len(x.entries)-1]
-	if len(e.Text) != mostSaid+len(tooLong) || !strings.HasSuffix(e.Text, tooLong) {
-		t.Error(len(e.Text))
+	if got := e.text(); len(got) != mostSaid+len(tooLong) || !strings.HasSuffix(got, tooLong) {
+		t.Error(len(got))
 	}
 }
 

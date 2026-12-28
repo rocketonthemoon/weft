@@ -109,7 +109,13 @@ func (s *Server) source(ctx context.Context, ss *session) *source.Index {
 		c.index = &source.Index{Dir: ss.project.Folder, Files: func() ([]string, error) { return c.files, nil }}
 	}
 	if time.Since(c.read) > 3*time.Second {
-		files := slices.DeleteFunc(s.projectFiles(ctx, ss), made)
+		listed := s.listed(ctx, ss, 3*time.Second)
+		files := make([]string, 0, len(listed))
+		for _, f := range listed {
+			if !made(f) {
+				files = append(files, f)
+			}
+		}
 		if ctx.Err() == nil || c.files == nil { // given up, it may not be all of them
 			c.files, c.read = files, time.Now()
 		}

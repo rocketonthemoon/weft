@@ -154,13 +154,14 @@ func open(ctx context.Context, file string, steps []string) (*Store, error) {
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)") // another window may be writing
 	q.Add("_pragma", "journal_mode(WAL)")
-	q.Add("_pragma", "synchronous(FULL)")
+	q.Add("_pragma", "synchronous(NORMAL)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Set("_txlock", "immediate")
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(1)
 	s := &Store{db: db, now: time.Now}
 	// Another window may be opening the file at the same moment. While one of them switches it to WAL, SQLite
 	// refuses the other at once instead of waiting.
@@ -370,9 +371,25 @@ func (s *Store) SaveThread(ctx context.Context, project int64, t Thread) error {
 		t.ID, project, t.Agent, t.Title, t.Updated, t.Body, t.Parent); err != nil {
 		return err
 	}
-	for _, e := range t.Entries {
+	if len(t.Entries) == 1 {
+		e := t.Entries[0]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO thread_entries (thread_id, id, body) VALUES (?, ?, ?)
 			ON CONFLICT (thread_id, id) DO UPDATE SET body = excluded.body`, t.ID, e.ID, e.Body); err != nil {
+			return err
+		}
+	} else if len(t.Entries) > 1 {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO thread_entries (thread_id, id, body) VALUES (?, ?, ?)
+			ON CONFLICT (thread_id, id) DO UPDATE SET body = excluded.body`)
+		if err != nil {
+			return err
+		}
+		for _, e := range t.Entries {
+			if _, err := stmt.ExecContext(ctx, t.ID, e.ID, e.Body); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		if err := stmt.Close(); err != nil {
 			return err
 		}
 	}

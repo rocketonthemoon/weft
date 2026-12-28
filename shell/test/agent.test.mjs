@@ -280,6 +280,7 @@ test("keyboard only: files, commands, queue, stop", async () => {
   const late = async (route) => { await new Promise((ok) => setTimeout(ok, 600)); await route.continue(); looked++; };
   await win.route("**/live/files?q=*", late);
   await win.keyboard.type("say early @not");
+  await new Promise((ok) => setTimeout(ok, 160)); // let the debounced search leave before Esc cancels its late answer
   await win.keyboard.press("Escape");
   await until(() => looked > 0, "the files came");
   await new Promise((ok) => setTimeout(ok, 300));

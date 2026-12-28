@@ -670,9 +670,18 @@ export class Draw {
   around(list: Element[]): Rect | null { return this.join(list.map((e) => this.box(e))); }
   join(all: Rect[]): Rect | null {
     if (!all.length) return null;
-    const x = Math.min(...all.map((b) => b.x));
-    const y = Math.min(...all.map((b) => b.y));
-    return { x, y, width: Math.max(...all.map((b) => b.x + b.width)) - x, height: Math.max(...all.map((b) => b.y + b.height)) - y };
+    let x = all[0].x;
+    let y = all[0].y;
+    let right = x + all[0].width;
+    let bottom = y + all[0].height;
+    for (let i = 1; i < all.length; i++) {
+      const b = all[i];
+      if (b.x < x) x = b.x;
+      if (b.y < y) y = b.y;
+      if (b.x + b.width > right) right = b.x + b.width;
+      if (b.y + b.height > bottom) bottom = b.y + b.height;
+    }
+    return { x, y, width: right - x, height: bottom - y };
   }
   css(e: Element) { return this.#frame!.contentWindow!.getComputedStyle(e); }
   isBoard(e: Element) { return e.hasAttribute("data-board"); }
@@ -1067,13 +1076,17 @@ export class Draw {
   /** The design's own colours: the variables of its style. */
   colours(): Colour[] {
     const out: Colour[] = [];
+    const seen = new Set<string>();
     const root = this.doc?.documentElement;
+    const style = root ? this.css(root) : null;
+    const pen = document.createElement("canvas").getContext("2d")!;
     for (const s of this.doc?.styleSheets ?? []) for (const r of s.cssRules) {
       if (!("selectorText" in r) || !/:root|^html$|^body$/.test((r as CSSStyleRule).selectorText)) continue;
       for (const p of (r as CSSStyleRule).style) {
-        const v = p.startsWith("--") && root ? this.css(root).getPropertyValue(p).trim() : "";
-        if (!v || !CSS.supports("color", v) || out.some((c) => c.name === p)) continue;
-        const pen = document.createElement("canvas").getContext("2d")!;
+        if (!p.startsWith("--") || !style || seen.has(p)) continue;
+        const v = style.getPropertyValue(p).trim();
+        if (!v || !CSS.supports("color", v)) continue;
+        seen.add(p);
         pen.fillStyle = v;
         out.push({ name: p, value: hex(String(pen.fillStyle)) });
       }
@@ -1104,7 +1117,12 @@ export class Draw {
     };
     const best = (x: boolean) => {
       let found: { d: number; at: number; b: Rect } | null = null;
-      for (const b of others) for (const at of lines(b, x)) for (const m of mine(x)) if (Math.abs(at - m) < Math.min(near, found ? Math.abs(found.d) : near)) found = { d: at - m, at, b };
+      const myLines = mine(x);
+      let limit = near;
+      for (const b of others) for (const at of lines(b, x)) for (const m of myLines) {
+        const diff = Math.abs(at - m);
+        if (diff < limit) { limit = diff; found = { d: at - m, at, b }; }
+      }
       return found;
     };
     const [h, v] = [best(true), best(false)];

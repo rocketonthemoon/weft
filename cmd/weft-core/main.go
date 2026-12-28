@@ -149,7 +149,16 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	}
 	var copying sync.WaitGroup
 	defer func() { stop(); copying.Wait(); _ = st.Close() }()
-	copying.Go(func() { backUp(ctx, st, file) })
+	copying.Go(func() {
+		timer := time.NewTimer(30 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		backUp(ctx, st, file)
+	})
 	lines, err := listen(port)
 	if err != nil {
 		return err

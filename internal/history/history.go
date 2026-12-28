@@ -44,6 +44,8 @@ type Edit struct {
 	Was  string // or the start of it, or Any
 	To   string // from Keep, or Unknown
 	Perm fs.FileMode
+	// Data, if non-nil, holds the bytes for To so Do writes them directly without reading back from disk.
+	Data []byte
 }
 
 // Changed tells which file is not as the caller saw it.
@@ -65,15 +67,16 @@ func (e Failed) Unwrap() error { return e.Err }
 
 // Book is the history of one project.
 type Book struct {
-	store   *store.Store
-	project int64
-	folder  string
-	dir     string      // of the contents
-	was     fs.FileInfo // the folder when it was opened
-	mu      sync.Mutex
-	keeping sync.RWMutex  // Trim deletes no contents that are being kept right now
-	join    time.Duration // savings that follow within this time are one entry
-	step    func(string)  // tests stop there
+	store    *store.Store
+	project  int64
+	folder   string
+	dir      string      // of the contents
+	was      fs.FileInfo // the folder when it was opened
+	mu       sync.Mutex
+	keeping  sync.RWMutex  // Trim deletes no contents that are being kept right now
+	join     time.Duration // savings that follow within this time are one entry
+	step     func(string)  // tests stop there
+	madeDirs sync.Map      // shard dirs already created
 }
 
 // Open opens the history of a project, kept in dir.
@@ -115,20 +118,87 @@ func (b *Book) Sum(p string) (string, error) {
 	return safe.Sum(root, name)
 }
 
-// packers are used again: a new one takes a megabyte, which is more than most files.
-var packers = sync.Pool{New: func() any { z, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed); return z }}
+// packers and unpackers are reused: each gzip writer/reader allocates large internal state.
+var (
+	packers   = sync.Pool{New: func() any { z, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed); return z }}
+	unpackers = sync.Pool{}
+	copyBufs  = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
+)
+
+func (b *Book) ensureDir(dir string) error {
+	if _, ok := b.madeDirs.Load(dir); ok {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b.madeDirs.Store(dir, true)
+	return nil
+}
+
+func syncPath(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync() // not everywhere
+		_ = d.Close()
+	}
+}
+
+func (b *Book) syncDirs(dirs map[string]struct{}) {
+	if len(dirs) == 0 {
+		return
+	}
+	if len(dirs) == 1 {
+		for d := range dirs {
+			syncPath(d)
+		}
+		return
+	}
+	list := make([]string, 0, len(dirs))
+	for d := range dirs {
+		list = append(list, d)
+	}
+	each(len(list), workers(len(list)), func(i int) bool {
+		syncPath(list[i])
+		return true
+	})
+}
 
 // Keep keeps contents and names them.
 func (b *Book) Keep(from io.Reader) (string, error) {
+	sum, _, err := b.keepStream(from, true)
+	return sum, err
+}
+
+func (b *Book) keepStream(from io.Reader, syncDir bool) (string, string, error) {
+	return b.keep(from, nil, "", syncDir)
+}
+
+func (b *Book) keepBytes(text []byte, knownSum string, syncDir bool) (string, string, error) {
+	if knownSum == "" {
+		knownSum = SumOf(text)
+	}
+	if b.still(knownSum) {
+		return knownSum, "", nil
+	}
+	return b.keep(nil, text, knownSum, syncDir)
+}
+
+func (b *Book) keep(from io.Reader, data []byte, knownSum string, syncDir bool) (string, string, error) {
 	b.keeping.RLock()
 	defer b.keeping.RUnlock()
-	if err := os.MkdirAll(b.dir, 0o700); err != nil {
-		return "", err
+	if err := b.ensureDir(b.dir); err != nil {
+		return "", "", err
 	}
 	temp := filepath.Join(b.dir, "new-"+rand.Text())
 	f, err := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		b.madeDirs.Delete(b.dir)
+		if err = b.ensureDir(b.dir); err == nil {
+			f, err = os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		}
+	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	moved := false
 	defer func() {
@@ -136,52 +206,100 @@ func (b *Book) Keep(from io.Reader) (string, error) {
 			_ = os.Remove(temp)
 		}
 	}()
-	h := sha256.New()
 	z := packers.Get().(*gzip.Writer)
 	defer packers.Put(z)
 	z.Reset(f)
-	_, err = io.Copy(io.MultiWriter(h, z), from)
+	var sum string
+	if data != nil {
+		_, err = z.Write(data)
+		sum = knownSum
+	} else {
+		h := sha256.New()
+		buf := copyBufs.Get().(*[]byte)
+		_, err = io.CopyBuffer(io.MultiWriter(h, z), from, *buf)
+		copyBufs.Put(buf)
+		sum = hex.EncodeToString(h.Sum(nil))
+	}
 	err = errors.Join(err, z.Close())
-	sum := hex.EncodeToString(h.Sum(nil))
 	if err == nil && b.again(sum) {
-		return sum, f.Close()
+		return sum, "", f.Close()
 	}
 	if err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err := os.MkdirAll(filepath.Join(b.dir, sum[:2]), 0o700); err != nil {
-		return "", err
+	shard := filepath.Join(b.dir, sum[:2])
+	if err := b.ensureDir(shard); err != nil {
+		return "", "", err
 	}
-	err = os.Rename(temp, b.file(sum))
+	target := b.file(sum)
+	err = os.Rename(temp, target)
+	if errors.Is(err, fs.ErrNotExist) {
+		b.madeDirs.Delete(shard)
+		if err = b.ensureDir(shard); err == nil {
+			err = os.Rename(temp, target)
+		}
+	}
 	if moved = err == nil; !moved && !b.has(sum) {
-		return "", err
+		return "", "", err
 	}
-	if d, err := os.Open(filepath.Join(b.dir, sum[:2])); err == nil {
-		_ = d.Sync() // not everywhere
-		_ = d.Close()
+	if syncDir {
+		syncPath(shard)
+		return sum, "", nil
 	}
-	return sum, nil
+	return sum, shard, nil
 }
 
 // KeepBytes is Keep for what is in memory.
 func (b *Book) KeepBytes(text []byte) (string, error) {
-	if sum := SumOf(text); b.still(sum) {
-		return sum, nil
-	}
-	return b.Keep(bytes.NewReader(text))
+	sum, _, err := b.keepBytes(text, "", true)
+	return sum, err
 }
 
-// KeepAll is KeepBytes for many.
+// KeepAll is KeepBytes for many, syncing each touched shard directory once.
 func (b *Book) KeepAll(texts []string) ([]string, error) {
 	sums, errs := make([]string, len(texts)), make([]error, len(texts))
+	shards := make([]string, len(texts))
 	each(len(texts), workers(len(texts)), func(i int) bool {
-		sums[i], errs[i] = b.KeepBytes([]byte(texts[i]))
+		sums[i], shards[i], errs[i] = b.keepBytes([]byte(texts[i]), "", false)
 		return errs[i] == nil
 	})
-	return sums, errors.Join(errs...)
+	err := errors.Join(errs...)
+	if err != nil {
+		return sums, err
+	}
+	dirs := map[string]struct{}{}
+	for _, s := range shards {
+		if s != "" {
+			dirs[s] = struct{}{}
+		}
+	}
+	b.syncDirs(dirs)
+	return sums, nil
+}
+
+// KeepAllBytes is KeepAll for byte slices without string copies.
+func (b *Book) KeepAllBytes(texts [][]byte) ([]string, error) {
+	sums, errs := make([]string, len(texts)), make([]error, len(texts))
+	shards := make([]string, len(texts))
+	each(len(texts), workers(len(texts)), func(i int) bool {
+		sums[i], shards[i], errs[i] = b.keepBytes(texts[i], "", false)
+		return errs[i] == nil
+	})
+	err := errors.Join(errs...)
+	if err != nil {
+		return sums, err
+	}
+	dirs := map[string]struct{}{}
+	for _, s := range shards {
+		if s != "" {
+			dirs[s] = struct{}{}
+		}
+	}
+	b.syncDirs(dirs)
+	return sums, nil
 }
 
 // SumOf names contents, without keeping them.
@@ -218,7 +336,13 @@ func (b *Book) Read(sum string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	z, err := gzip.NewReader(f)
+	var z *gzip.Reader
+	if v := unpackers.Get(); v != nil {
+		z = v.(*gzip.Reader)
+		err = z.Reset(f)
+	} else {
+		z, err = gzip.NewReader(f)
+	}
 	if err != nil {
 		_ = f.Close()
 		return nil, errDamaged
@@ -229,7 +353,7 @@ func (b *Book) Read(sum string) (io.ReadCloser, error) {
 var errDamaged = errors.New("this version is damaged on the disk")
 
 type kept struct {
-	from io.Reader
+	from *gzip.Reader
 	file *os.File
 	sum  string
 	h    interface {
@@ -251,7 +375,15 @@ func (k *kept) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (k *kept) Close() error { return k.file.Close() }
+func (k *kept) Close() error {
+	var err error
+	if k.from != nil {
+		err = k.from.Close()
+		unpackers.Put(k.from)
+		k.from = nil
+	}
+	return errors.Join(err, k.file.Close())
+}
 
 // Do changes files, all of them or none. what is the kind of change, who the agent that made it or "" for the person.
 // Files that become Unknown are written by during, which may be nil. It returns 0 if nothing had to change.
@@ -261,14 +393,87 @@ func (b *Book) Do(ctx context.Context, what, who string, edits []Edit, during fu
 	return b.do(ctx, what, who, edits, during)
 }
 
+type bookBatch struct {
+	b        *Book
+	mu       sync.Mutex
+	roots    map[string]*os.Root
+	realDirs map[string]string
+}
+
+func (b *Book) newBatch() (*bookBatch, error) {
+	if err := b.Here(); err != nil {
+		return nil, err
+	}
+	return &bookBatch{b: b, roots: map[string]*os.Root{}, realDirs: map[string]string{}}, nil
+}
+
+func (bb *bookBatch) close() {
+	for _, r := range bb.roots {
+		_ = r.Close()
+	}
+}
+
+func (bb *bookBatch) at(p string) (*os.Root, string, error) {
+	folder := bb.b.folder
+	for strings.HasPrefix(p, "../") {
+		folder, p = filepath.Dir(folder), p[3:]
+	}
+	name := filepath.FromSlash(p)
+	if !filepath.IsLocal(name) || name == "." {
+		return nil, "", fmt.Errorf("%q is not a file of the project", p)
+	}
+	bb.mu.Lock()
+	root, ok := bb.roots[folder]
+	if !ok {
+		var err error
+		root, err = os.OpenRoot(folder)
+		if err != nil {
+			bb.mu.Unlock()
+			return nil, "", err
+		}
+		bb.roots[folder] = root
+	}
+	bb.mu.Unlock()
+	return root, name, nil
+}
+
+func (bb *bookBatch) placeOf(root *os.Root, name string) string {
+	full := filepath.Join(root.Name(), name)
+	if i, err := root.Lstat(name); err == nil && i.Mode()&fs.ModeSymlink != 0 {
+		return strings.ToLower(whole(full))
+	}
+	dir := filepath.Dir(full)
+	bb.mu.Lock()
+	realDir, ok := bb.realDirs[dir]
+	bb.mu.Unlock()
+	if !ok {
+		realDir = whole(dir)
+		bb.mu.Lock()
+		bb.realDirs[dir] = realDir
+		bb.mu.Unlock()
+	}
+	return strings.ToLower(filepath.Join(realDir, filepath.Base(full)))
+}
+
 func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during func() error) (int64, error) {
 	ctx = context.WithoutCancel(ctx) // half of it is worse than all of it
+	if len(edits) == 0 {
+		return 0, nil
+	}
+	bb, err := b.newBatch()
+	if err != nil {
+		return 0, Failed{edits[0].Path, err}
+	}
+	defer bb.close()
 	found := make([]found, len(edits))
+	shards := make([]string, len(edits))
 	each(len(edits), workers(len(edits)), func(i int) bool {
-		found[i] = b.find(edits[i].Path)
+		found[i], shards[i] = b.findWith(bb, edits[i].Path, false)
 		return found[i].err == nil
 	})
+	shardDirs := map[string]struct{}{}
 	files := []store.OpFile{}
+	var dataList [][]byte
 	perms := map[string]fs.FileMode{}
 	alone := false // one after the other: they share a file, or something else than its name leads there
 	places := map[string]bool{}
@@ -276,6 +481,9 @@ func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during fu
 		was, mode, err := found[i].sum, found[i].mode, found[i].err
 		if err != nil {
 			return 0, Failed{e.Path, err}
+		}
+		if shards[i] != "" {
+			shardDirs[shards[i]] = struct{}{}
 		}
 		if e.Was != Any && (e.Was == "") != (was == "") || e.Was != Any && !strings.HasPrefix(was, e.Was) {
 			return 0, Changed{e.Path}
@@ -287,12 +495,16 @@ func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during fu
 			perms[e.Path] = 0o644
 		}
 		files = append(files, store.OpFile{Path: e.Path, Before: was, After: e.To, Mode: uint32(mode)})
+		dataList = append(dataList, e.Data)
 		alone = alone || found[i].linked || places[found[i].place]
 		places[found[i].place] = true
 	}
 	if len(files) == 0 {
+		b.syncDirs(shardDirs)
 		return 0, nil
 	}
+	// Ensure all kept old blobs and their shard directories are durable before recording the op.
+	b.syncDirs(shardDirs)
 	id, err := b.store.BeginOp(ctx, b.project, store.Op{What: what, Who: who, Files: files})
 	if err != nil {
 		return 0, err
@@ -300,19 +512,26 @@ func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during fu
 	b.step("begun")
 	tried := make([]bool, len(files))
 	failed := make([]error, len(files))
+	type rootDir struct {
+		root *os.Root
+		dir  string
+	}
+	writtenDirs := make([]rootDir, len(files))
 	write := func(i int) bool {
 		f := files[i]
 		if f.After == Unknown {
 			return true
 		}
 		tried[i] = true
-		if err := b.put(f.Path, f.Before, f.After, perms[f.Path]); err != nil {
+		root, dir, err := b.putWith(bb, f.Path, f.Before, f.After, perms[f.Path], dataList[i], false)
+		if err != nil {
 			failed[i] = Failed{f.Path, err}
 			if errors.Is(err, safe.ErrChanged) {
 				failed[i] = Changed{f.Path}
 			}
 			return false
 		}
+		writtenDirs[i] = rootDir{root, dir}
 		b.step("written")
 		return true
 	}
@@ -328,6 +547,23 @@ func (b *Book) do(ctx context.Context, what, who string, edits []Edit, during fu
 		}
 		ok = each(to-from, n, func(i int) bool { return write(from + i) })
 		from = to
+	}
+	// Flush every unique parent directory once before settling or closing the op.
+	seenDirs := map[rootDir]struct{}{}
+	var toFlush []rootDir
+	for _, rd := range writtenDirs {
+		if rd.root != nil && rd.dir != "" {
+			if _, ok := seenDirs[rd]; !ok {
+				seenDirs[rd] = struct{}{}
+				toFlush = append(toFlush, rd)
+			}
+		}
+	}
+	if len(toFlush) > 0 {
+		each(len(toFlush), workers(len(toFlush)), func(i int) bool {
+			safe.FlushDir(toFlush[i].root, toFlush[i].dir)
+			return true
+		})
 	}
 	if i := slices.IndexFunc(failed, func(err error) bool { return err != nil }); i >= 0 {
 		back := []store.OpFile{}
@@ -454,52 +690,100 @@ func (b *Book) copy(p string) (string, fs.FileMode, error) {
 
 // find keeps what is in a file now, and tells all about it.
 func (b *Book) find(p string) found {
-	root, name, err := b.at(p)
-	if err != nil {
-		return found{err: err}
+	f, _ := b.findWith(nil, p, true)
+	return f
+}
+
+func (b *Book) findWith(bb *bookBatch, p string, syncDir bool) (found, string) {
+	var (
+		root  *os.Root
+		name  string
+		err   error
+		place string
+	)
+	if bb != nil {
+		root, name, err = bb.at(p)
+	} else {
+		root, name, err = b.at(p)
+		if err == nil {
+			defer func() { _ = root.Close() }()
+		}
 	}
-	defer func() { _ = root.Close() }()
-	place := strings.ToLower(whole(filepath.Join(root.Name(), name)))
+	if err != nil {
+		return found{err: err}, ""
+	}
+	if bb != nil {
+		place = bb.placeOf(root, name)
+	} else {
+		place = strings.ToLower(whole(filepath.Join(root.Name(), name)))
+	}
 	f, err := safe.Open(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return found{mode: 0o644, place: place}
+		return found{mode: 0o644, place: place}, ""
 	} else if err != nil {
-		return found{err: err}
+		return found{err: err}, ""
 	}
 	defer func() { _ = f.Close() }()
 	i, err := f.Stat()
 	if err != nil {
-		return found{err: err}
+		return found{err: err}, ""
 	}
 	out := found{mode: i.Mode().Perm(), place: place, linked: safe.Linked(i)}
+	var shard string
 	if i.Size() > inMemory {
-		out.sum, out.err = b.Keep(f)
-		return out
+		out.sum, shard, out.err = b.keepStream(f, syncDir)
+		return out, shard
 	}
 	text, err := io.ReadAll(f)
 	if err != nil {
-		return found{err: err}
+		return found{err: err}, ""
 	}
-	out.sum, out.err = b.KeepBytes(text) // often it is kept already, and then nothing is written
-	return out
+	out.sum, shard, out.err = b.keepBytes(text, "", syncDir) // often it is kept already, and then nothing is written
+	return out, shard
 }
 
 // put makes a file hold the contents to, if it still holds was.
 func (b *Book) put(p, was, to string, perm fs.FileMode) error {
-	root, name, err := b.at(p)
-	if err != nil {
-		return err
+	_, _, err := b.putWith(nil, p, was, to, perm, nil, true)
+	return err
+}
+
+func (b *Book) putWith(bb *bookBatch, p, was, to string, perm fs.FileMode, data []byte, syncDir bool) (*os.Root, string, error) {
+	var (
+		root *os.Root
+		name string
+		err  error
+	)
+	if bb != nil {
+		root, name, err = bb.at(p)
+	} else {
+		root, name, err = b.at(p)
+		if err == nil {
+			defer func() { _ = root.Close() }()
+		}
 	}
-	defer func() { _ = root.Close() }()
+	if err != nil {
+		return nil, "", err
+	}
 	if to == "" {
-		return safe.Remove(root, name, was)
+		return root, "", safe.Remove(root, name, was)
 	}
-	from, err := b.Read(to)
-	if err != nil {
-		return err
+	var from io.Reader
+	if data != nil {
+		from = bytes.NewReader(data)
+	} else {
+		rc, err := b.Read(to)
+		if err != nil {
+			return nil, "", err
+		}
+		defer func() { _ = rc.Close() }()
+		from = rc
 	}
-	defer func() { _ = from.Close() }()
-	return safe.Write(root, name, from, was, perm)
+	if syncDir {
+		return root, "", safe.Write(root, name, from, was, perm)
+	}
+	dir, err := safe.WriteBatch(root, name, from, was, perm)
+	return root, dir, err
 }
 
 // Text writes one file. was is what the person saw.
@@ -509,7 +793,7 @@ func (b *Book) Text(ctx context.Context, what, who, p, was string, text []byte) 
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	id, err = b.do(ctx, what, who, []Edit{{Path: p, Was: was, To: sum}}, nil)
+	id, err = b.do(ctx, what, who, []Edit{{Path: p, Was: was, To: sum, Data: text}}, nil)
 	if err == nil && id != 0 && what == "save" && who == "" && b.join > 0 {
 		_ = b.store.JoinSave(context.WithoutCancel(ctx), b.project, id, p, b.join) // if not, there are two entries
 	}
@@ -611,11 +895,7 @@ func (b *Book) Versions(ctx context.Context, p string) ([]Version, error) {
 		if n := len(list); f.Before != "" && f.Before != f.After && (n == 0 || list[n-1].Sum != f.Before) {
 			list = append(list, Version{Op: o.ID, Sum: f.Before, What: "found", Made: o.Made, Files: 1})
 		}
-		n, err := b.store.OpFiles(ctx, o.ID)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, Version{Op: o.ID, Sum: f.After, What: o.What, Who: o.Who, Made: o.Made, Files: n})
+		list = append(list, Version{Op: o.ID, Sum: f.After, What: o.What, Who: o.Who, Made: o.Made, Files: o.Count})
 	}
 	slices.Reverse(list)
 	return list, nil
@@ -809,6 +1089,7 @@ func (b *Book) Clear(ctx context.Context) error {
 	if err := b.store.ClearHistory(ctx, b.project); err != nil {
 		return err
 	}
+	b.madeDirs.Clear()
 	return os.RemoveAll(b.dir)
 }
 

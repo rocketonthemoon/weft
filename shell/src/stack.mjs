@@ -62,6 +62,22 @@ function mended(sum, was, now, size) {
 
 const PIECE = 8 << 20; // what one thread packs at a time
 const BACK = 32 << 10; // how far back a packed piece may point
+const MAX_DEFLATE = 2; // leave headroom on Node's 4-thread libuv pool for file I/O
+let activeDeflate = 0;
+const deflateWaiters = [];
+function runDeflate(buf, opts) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      activeDeflate++;
+      deflate(buf, opts).then(resolve, reject).finally(() => {
+        activeDeflate--;
+        deflateWaiters.shift()?.();
+      });
+    };
+    if (activeDeflate < MAX_DEFLATE) start();
+    else deflateWaiters.push(start);
+  });
+}
 
 /**
  * Puts pictures under each other that come one after the other: the next is asked for while the last one is packed.
@@ -85,7 +101,7 @@ export async function stack(count, get) {
     const go = () => {
       const at = pieces.length * PIECE;
       const dictionary = at ? raw.subarray(at - BACK, at) : before;
-      const piece = deflate(raw.subarray(at, at + PIECE), { level: LEVEL, finishFlush: zlib.constants.Z_SYNC_FLUSH, ...(dictionary && { dictionary }) });
+      const piece = runDeflate(raw.subarray(at, at + PIECE), { level: LEVEL, finishFlush: zlib.constants.Z_SYNC_FLUSH, ...(dictionary && { dictionary }) });
       piece.catch(() => {}); // it is waited for below
       pieces.push(piece);
     };
@@ -125,7 +141,28 @@ export async function stack(count, get) {
   head.writeUInt32BE(first.width, 0);
   head.writeUInt32BE(height, 4);
   first.kind.copy(head, 8);
+  const ihdr = chunk("IHDR", head);
   const last = Buffer.from([3, 0, 0, 0, 0, 0]); // an empty block that says it is the last, and the checksum
   last.writeUInt32BE(sum, 2);
-  return Buffer.concat([START, chunk("IHDR", head), chunk("IDAT", Buffer.concat([Buffer.from([0x78, 0x5e]), ...out, last])), chunk("IEND", Buffer.alloc(0))]);
+  let idatLen = 2 + last.length;
+  for (let i = 0; i < out.length; i++) idatLen += out[i].length;
+  const iend = chunk("IEND", Buffer.alloc(0));
+  const result = Buffer.allocUnsafe(START.length + ihdr.length + idatLen + 12 + iend.length);
+  let offset = 0;
+  START.copy(result, offset); offset += START.length;
+  ihdr.copy(result, offset); offset += ihdr.length;
+  result.writeUInt32BE(idatLen, offset); offset += 4;
+  const crcStart = offset;
+  result.write("IDAT", offset, "latin1"); offset += 4;
+  result[offset++] = 0x78;
+  result[offset++] = 0x5e;
+  for (let i = 0; i < out.length; i++) {
+    out[i].copy(result, offset);
+    offset += out[i].length;
+    out[i] = null;
+  }
+  last.copy(result, offset); offset += last.length;
+  result.writeUInt32BE(zlib.crc32(result.subarray(crcStart, offset)), offset); offset += 4;
+  iend.copy(result, offset);
+  return result;
 }

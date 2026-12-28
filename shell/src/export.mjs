@@ -393,7 +393,12 @@ async function record(page, job, { signal, tell }, join) {
       const head = Buffer.alloc(9);
       head[0] = c.key ? 1 : 0;
       head.writeBigUInt64BE(BigInt(c.at), 1);
-      return Buffer.concat([head, Buffer.from(c.data, "base64")]);
+      const body = typeof c.data === "string"
+        ? Buffer.from(c.data, "base64")
+        : ArrayBuffer.isView(c.data)
+          ? Buffer.from(c.data.buffer, c.data.byteOffset, c.data.byteLength)
+          : Buffer.from(c.data);
+      return Buffer.concat([head, body]);
     });
     return await join(`webm?${new URLSearchParams({ width, height, fps, codec })}`, parts(chunks));
   } finally {

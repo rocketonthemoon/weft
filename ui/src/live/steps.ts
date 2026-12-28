@@ -58,7 +58,18 @@ export function part(all: Row[], since: number | null, asks?: number, most = 200
 }
 
 /** Whether a step has these words in it. */
-export const has = (e: Entry, words: string) => [e.text, e.tool?.title, e.tool?.words, e.tool?.output, ...(e.tool?.files ?? []).map((f) => f.path), ...(e.plan ?? []).map((p) => p.text), ...(e.checks ?? []).flatMap((c) => [c.name, c.output])].some((s) => s?.toLowerCase().includes(words.toLowerCase()));
+export function has(e: Entry, words: string): boolean {
+  const q = words.toLowerCase();
+  if (e.text?.toLowerCase().includes(q)) return true;
+  const t = e.tool;
+  if (t) {
+    if (t.title?.toLowerCase().includes(q) || t.words?.toLowerCase().includes(q) || t.output?.toLowerCase().includes(q)) return true;
+    if (t.files) for (const f of t.files) if (f.path.toLowerCase().includes(q)) return true;
+  }
+  if (e.plan) for (const p of e.plan) if (p.text.toLowerCase().includes(q)) return true;
+  if (e.checks) for (const c of e.checks) if (c.name.toLowerCase().includes(q) || c.output?.toLowerCase().includes(q)) return true;
+  return false;
+}
 export const wentWrong = (e: Entry) => e.tool?.status === "failed" || !!e.checks?.some((c) => c.status === "failed");
 
 /** What a rule that the person allowed covers, in words. */

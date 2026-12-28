@@ -76,12 +76,21 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     done({ requestHeaders: headers });
   });
 
+  const isCoreOrigin = (url) => {
+    if (!url.startsWith(core.origin)) return false;
+    const ch = url[core.origin.length];
+    return !ch || ch === "/" || ch === "?" || ch === "#";
+  };
   session.webRequest.onHeadersReceived((d, done) => {
-    const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame" && app() && originOf(d.url) === app();
+    if (isCoreOrigin(d.url)) return done({});
+    const currentApp = app();
+    if (!currentApp || originOf(d.url) !== currentApp) return done({});
+    const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame";
     // weft is http, so an app with https counts as another site inside it, and would lose its sign-in.
-    const headers = app()?.startsWith("https:") && originOf(d.url) === app() ? anywhere(d.responseHeaders ?? {}) : d.responseHeaders ?? {};
-    if (inCanvas && savesFile(d.responseHeaders ?? {}) && d.frame && isFile(d.frame)) return done({ cancel: true });
-    done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === d.responseHeaders ? {} : { responseHeaders: headers });
+    const rawHeaders = d.responseHeaders ?? {};
+    const headers = currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders;
+    if (inCanvas && savesFile(rawHeaders) && d.frame && isFile(d.frame)) return done({ cancel: true });
+    done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === rawHeaders ? {} : { responseHeaders: headers });
   });
 
   // The app may not replace weft. weft itself never navigates its window.

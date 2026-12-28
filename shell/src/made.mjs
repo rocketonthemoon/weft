@@ -23,7 +23,9 @@ export async function maps(scripts) {
 }
 
 const kept = new Map(); // the maps of the last scripts: after a change a server often has no more than the newest
+let keptBytes = 0;
 const most = 60;
+const mostBytes = 64 << 20;
 const mostText = 60 << 20; // of one look; reading a map holds up weft
 
 /** Turns the places in scripts that a page told into places in the project's files. Nothing in nodes is trusted. */
@@ -42,7 +44,12 @@ export async function unravel(nodes, scripts, ask) {
         // Some tools split a map into one for each file.
         const parts = Array.isArray(text.sections) ? text.sections.map((x) => x.map) : [text];
         const code = new Map(parts.flatMap((p) => (p?.sources ?? []).map((f, n) => [(p.sourceRoot ?? "") + f, p.sourcesContent?.[n]])));
-        kept.set(key(s), { map: new SourceMap(text), code });
+        const k = key(s);
+        const bytes = texts[i].length;
+        const old = kept.get(k);
+        if (old) { keptBytes -= old.bytes; kept.delete(k); }
+        kept.set(k, { map: new SourceMap(text), code, bytes });
+        keptBytes += bytes;
       } catch {
         // no map: weft looks for the code by itself
       }
@@ -65,10 +72,16 @@ export async function unravel(nodes, scripts, ask) {
   }
   // The newest are at the end.
   for (const s of known.values()) {
-    const had = kept.get(key(s));
-    if (had) { kept.delete(key(s)); kept.set(key(s), had); }
+    const k = key(s);
+    const had = kept.get(k);
+    if (had) { kept.delete(k); kept.set(k, had); }
   }
-  for (const k of [...kept.keys()].slice(0, -most)) kept.delete(k);
+  while (kept.size > most || keptBytes > mostBytes) {
+    const oldest = kept.keys().next().value;
+    if (oldest === undefined) break;
+    keptBytes -= kept.get(oldest).bytes;
+    kept.delete(oldest);
+  }
   return codes;
 }
 

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sergi/go-diff/diffmatchpatch"
 )
@@ -53,7 +54,7 @@ func Compare(path, old, now string) Diff {
 	oldAt, newAt := 0, 0
 	var open *Hunk
 	for _, p := range m.DiffMainRunes(ra, rb, false) {
-		n := len([]rune(p.Text))
+		n := utf8.RuneCountInString(p.Text)
 		if p.Type == diffmatchpatch.DiffEqual {
 			open = nil
 			oldAt += n

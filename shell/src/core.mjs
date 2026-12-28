@@ -32,14 +32,19 @@ export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {},
     // Not at once on "exit": what it said last may still be on its way. But "close" may never come, as another program
     // that it started can hold its output open.
     let ended = false;
+    let exitTimer;
     const end = (code, signal) => {
       if (ended) return;
       ended = true;
+      clearTimeout(exitTimer);
       if (!started) fail(Object.assign(new Error(`weft's core stopped before it was ready (code ${code})`), { why }));
       else if (!stopping) onExit(code, signal);
     };
     child.once("close", end);
-    child.once("exit", (code, signal) => setTimeout(end, 1000, code, signal));
+    child.once("exit", (code, signal) => {
+      exitTimer = setTimeout(end, 1000, code, signal);
+      exitTimer.unref?.();
+    });
     createInterface({ input: child.stdout }).on("line", (line) => {
       let m;
       try {

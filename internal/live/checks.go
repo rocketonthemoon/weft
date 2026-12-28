@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
@@ -79,10 +80,19 @@ func (c *checks) state() *ChecksState {
 }
 
 func endOf(s string, most int) string {
-	if r := []rune(s); len(r) > most {
-		return "…" + string(r[len(r)-most:])
+	if len(s) <= most {
+		return s
 	}
-	return s
+	i, count := len(s), 0
+	for i > 0 && count < most {
+		_, size := utf8.DecodeLastRuneInString(s[:i])
+		i -= size
+		count++
+	}
+	if i == 0 {
+		return s
+	}
+	return "…" + s[i:]
 }
 
 // readChecks finds what the project offers and what the person chose of it.
