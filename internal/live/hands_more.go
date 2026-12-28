@@ -47,9 +47,10 @@ func (s *Server) terminalTools() {
 			w := words{text: "Type in " + its + ":\n" + in.Text}
 			if in.ID == "" { // in one that is open the same text can be an answer to anything
 				w.text = "Run in a terminal:\n" + in.Text
-				w.rule, w.always = in.Text, begins(in.Text)
+				w.rule, w.always, w.exact = in.Text, begins(in.Text), true
 				p := runplan.Process{Command: in.Text}
 				if runplan.Explain(u.ss.project.Folder, &p); p.Means != "" { // another script is another question
+					w.text += "\n\nRuns:\n" + p.Means
 					w.rule += fmt.Sprintf("\x00%x", sha256.Sum256([]byte(p.Means)))
 				}
 			}

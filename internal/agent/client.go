@@ -110,8 +110,20 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	if !ok || safe.InGit(rel) {
 		return none, outside(r.Path)
 	}
-	rel = filepath.ToSlash(rel)
-	old, _ := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: r.Path})
+	root, err := os.OpenRoot(c.m.dir)
+	if err != nil {
+		return none, err
+	}
+	resolved, err := safe.Resolve(root, rel)
+	_ = root.Close()
+	if err != nil {
+		return none, outside(r.Path)
+	}
+	rel = filepath.ToSlash(resolved)
+	if safe.InGit(rel) {
+		return none, outside(r.Path)
+	}
+	old, _ := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: filepath.Join(c.m.dir, resolved)})
 	if err := c.may(ctx, safe.RunsLater(rel), func(a agreed) bool { return a.file == rel && a.makes(old.Content, r.Content) }, func() Wish {
 		rule, _ := json.Marshal(Rule{Kind: "edit", Files: []string{rel}})
 		return Wish{Words: "Write " + rel, Rule: string(rule), Always: "changes to " + rel, Diffs: []Diff{Compare(rel, old.Content, r.Content)}}
@@ -129,7 +141,7 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	if a, err := c.m.Agents.Get(name); err == nil {
 		name = a.Name
 	}
-	_, _, err := c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
+	_, _, err = c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
 	return none, err
 }
 
@@ -323,16 +335,55 @@ func standard(list []acp.PermissionOption) (once, never string, ok bool) {
 
 // odd reports whether a tool call holds something that weft's tool of that name does not take, so that it is another one.
 func (m *Manager) odd(tool string, u acp.ToolCallUpdate) bool {
-	raw, _ := u.RawInput.Value()
+	if m.Control == nil || m.Control.Takes == nil {
+		return true
+	}
+	raw, ok := u.RawInput.Value()
+	if !ok {
+		return false // some agents omit rawInput on MCP pre-flight checks; /agent/mcp prompts with exact details
+	}
 	var in map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &in)
+	if err := json.Unmarshal(raw, &in); err != nil || in == nil {
+		return true
+	}
 	for k, v := range in {
-		if s := strings.TrimSpace(string(v)); strings.HasPrefix(s, "{") || slices.Contains(idle[4:], k) || slices.Contains([]string{"server", "server_name", "tool", "tool_name", "name"}, k) {
-			continue // some agents put what the tool gets into an object, next to its name
+		if m.Control.Takes(tool, k) {
+			continue
 		}
-		if m.Control.Takes == nil || !m.Control.Takes(tool, k) {
-			return true
+		if k == "server" || k == "server_name" {
+			var s string
+			if json.Unmarshal(v, &s) != nil || !strings.EqualFold(strings.TrimSpace(s), "weft") {
+				return true
+			}
+			continue
 		}
+		if k == "tool" || k == "tool_name" || k == "name" {
+			var s string
+			if json.Unmarshal(v, &s) != nil {
+				return true
+			}
+			s = strings.TrimSpace(s)
+			if n, _, _ := m.weftTool(s, ""); !strings.EqualFold(s, tool) && n != tool {
+				return true
+			}
+			continue
+		}
+		if slices.Contains(idle[4:], k) {
+			continue
+		}
+		// Some agents nest a tool's arguments in a wrapper object alongside server/tool metadata.
+		if slices.Contains([]string{"arguments", "args", "input", "params", "parameters"}, k) {
+			var nested map[string]json.RawMessage
+			if json.Unmarshal(v, &nested) == nil && nested != nil {
+				for sk := range nested {
+					if !m.Control.Takes(tool, sk) && !slices.Contains(idle[4:], sk) {
+						return true
+					}
+				}
+				continue
+			}
+		}
+		return true
 	}
 	return false
 }

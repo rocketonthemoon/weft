@@ -360,10 +360,28 @@ func webHost(address string) (string, error) {
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	_, ip := netip.ParseAddr(host)
-	if ip == nil || !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+	if ip == nil || !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") || nonCanonicalIP(host) {
 		return "", tools.Mistake("That is not on the public web. For the running app use page_read.")
 	}
 	return host, nil
+}
+
+// nonCanonicalIP rejects numeric, octal, hex, and shorthand IPv4 forms (inet_aton)
+// that netip.ParseAddr does not parse as canonical IP addresses.
+func nonCanonicalIP(host string) bool {
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if last == "" {
+		return true
+	}
+	if strings.HasPrefix(last, "0x") {
+		rest := last[2:]
+		return rest == "" || !strings.ContainsFunc(rest, func(r rune) bool {
+			return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
+		})
+	}
+	return !strings.ContainsFunc(last, func(r rune) bool {
+		return r < '0' || r > '9'
+	})
 }
 
 // askWeb asks the search service. Nothing about the person or the project goes with it but what is in args.

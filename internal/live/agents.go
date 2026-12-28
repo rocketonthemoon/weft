@@ -268,14 +268,26 @@ const quietFor = 1500 * time.Millisecond
 // known it is only shown if it takes long, because then it may ask something, or if it fails in a way that weft does
 // not know, and so can't explain itself.
 func (s *Server) extra(ss *session, name, dir string, env []string, known func(out string) bool, done func(code int, out string), args ...string) error {
-	line := ""
-	for _, a := range args {
-		line += " " + quote(a)
+	if len(args) == 0 {
+		return agent.Refused("There is no command to run.")
 	}
-	line = line[1:]
-	shown := line
+	parts := make([]string, len(args))
+	for i, a := range args {
+		q, err := quoteArg(a, runtime.GOOS == "windows")
+		if err != nil {
+			return err
+		}
+		parts[i] = q
+	}
+	shown := strings.Join(parts, " ")
+	line := shown
 	if bin, err := term.Find(args[0], env); err == nil && runtime.GOOS == "windows" { // there a program in the project's folder would come first
-		line = quote(bin) + strings.TrimPrefix(line, quote(args[0]))
+		q, err := quoteArg(bin, true)
+		if err != nil {
+			return err
+		}
+		parts[0] = q
+		line = strings.Join(parts, " ")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -323,15 +335,35 @@ func (s *Server) extra(ss *session, name, dir string, env []string, known func(o
 }
 
 func quote(s string) string {
+	if q, err := quoteArg(s, runtime.GOOS == "windows"); err == nil {
+		return q
+	}
+	return ""
+}
+
+// quoteArg quotes a single argument for the platform shell. On Windows, cmd.exe
+// interprets %, ! (with delayed expansion), CR/LF/NUL, and embedded quotes in
+// ways that break out of double-quoted strings, so those are rejected outright.
+func quoteArg(s string, windows bool) (string, error) {
+	if windows {
+		if strings.ContainsAny(s, "\r\n\x00%\"!") {
+			return "", agent.Refused("This command holds characters that Windows can't pass safely.")
+		}
+		if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@=+,\\", r))
+		}) {
+			return s, nil
+		}
+		// Double trailing backslashes so CommandLineToArgvW doesn't treat the closing quote as escaped.
+		trimmed := strings.TrimRight(s, `\`)
+		return `"` + s + strings.Repeat(`\`, len(s)-len(trimmed)) + `"`, nil
+	}
 	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@=+,\\", r)) || r == '\\' && runtime.GOOS != "windows"
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@=+,/", r))
 	}) {
-		return s
+		return s, nil
 	}
-	if runtime.GOOS == "windows" {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 }
 
 // lastOutput is the end of what a process printed, for a request to an agent.

@@ -215,6 +215,15 @@ func TestLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	is(t, dir, "g2", "x") // still one file with two names
+	for _, bad := range []string{"/etc/passwd", `\etc\passwd`, "../outside"} {
+		if _, err := Resolve(root, bad); err == nil {
+			t.Errorf("Resolve(%q) succeeded", bad)
+		}
+	}
+	link(`\outside`, "bsabs")
+	if _, err := Resolve(root, "bsabs"); err == nil {
+		t.Error(`Resolve("bsabs") succeeded for root-relative symlink`)
+	}
 }
 
 func TestGitIsLeftAlone(t *testing.T) {

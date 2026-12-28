@@ -262,7 +262,24 @@
     if (!e?.isConnected) return null;
     const [b, c, z] = [draw.box(e), draw.css(e), draw.cam.z];
     const n = (v: string) => `${(parseFloat(v) || 0) * z}px`;
-    return { b, style: `left: ${b.x}px; top: ${b.y}px; width: ${Math.max(b.width, 8) + 2}px; height: ${Math.max(b.height, parseFloat(c.fontSize) * z * 1.2)}px; padding: ${n(c.paddingTop)} ${n(c.paddingRight)} ${n(c.paddingBottom)} ${n(c.paddingLeft)}; border-width: ${n(c.borderTopWidth)}; font-family: ${c.fontFamily.replaceAll('"', "'")}; font-size: ${n(c.fontSize)}; font-weight: ${c.fontWeight}; font-style: ${c.fontStyle}; line-height: ${c.lineHeight === "normal" ? "normal" : n(c.lineHeight)}; letter-spacing: ${c.letterSpacing === "normal" ? "normal" : n(c.letterSpacing)}; text-align: ${c.textAlign}; text-transform: ${c.textTransform}; white-space: ${/pre|wrap/.test(c.whiteSpace) || c.whiteSpace === "normal" ? "pre-wrap" : c.whiteSpace}; caret-color: ${hex(c.color)};` };
+    return {
+      left: `${b.x}px`,
+      top: `${b.y}px`,
+      width: `${Math.max(b.width, 8) + 2}px`,
+      height: `${Math.max(b.height, parseFloat(c.fontSize) * z * 1.2)}px`,
+      padding: `${n(c.paddingTop)} ${n(c.paddingRight)} ${n(c.paddingBottom)} ${n(c.paddingLeft)}`,
+      borderWidth: n(c.borderTopWidth),
+      fontFamily: c.fontFamily,
+      fontSize: n(c.fontSize),
+      fontWeight: c.fontWeight,
+      fontStyle: c.fontStyle,
+      lineHeight: c.lineHeight === "normal" ? "normal" : n(c.lineHeight),
+      letterSpacing: c.letterSpacing === "normal" ? "normal" : n(c.letterSpacing),
+      textAlign: c.textAlign,
+      textTransform: c.textTransform,
+      whiteSpace: /pre|wrap/.test(c.whiteSpace) || c.whiteSpace === "normal" ? "pre-wrap" : c.whiteSpace,
+      caretColor: hex(c.color),
+    };
   }));
   const begin = (node: HTMLTextAreaElement) => { node.value = draw.typing?.innerText || draw.typing?.textContent || ""; node.focus(); node.select(); const e = draw.typing; node.addEventListener("blur", () => { if (draw.typing === e) draw.written(); }); };
 
@@ -354,7 +371,13 @@
     {/each}{/if}
   {/if}
   {#if draw.typing && words}
-    {#key draw.typing}<textarea class="free words" aria-label="Text" spellcheck="false" style={words.style} use:begin oninput={(e) => draw.words(e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); draw.written(); } }}></textarea>{/key}
+    {#key draw.typing}<textarea class="free words" aria-label="Text" spellcheck="false"
+      style:left={words.left} style:top={words.top} style:width={words.width} style:height={words.height}
+      style:padding={words.padding} style:border-width={words.borderWidth} style:font-family={words.fontFamily}
+      style:font-size={words.fontSize} style:font-weight={words.fontWeight} style:font-style={words.fontStyle}
+      style:line-height={words.lineHeight} style:letter-spacing={words.letterSpacing} style:text-align={words.textAlign}
+      style:text-transform={words.textTransform} style:white-space={words.whiteSpace} style:caret-color={words.caretColor}
+      use:begin oninput={(e) => draw.words(e.currentTarget.value)} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); draw.written(); } }}></textarea>{/key}
   {/if}
 
   <div class="free top">

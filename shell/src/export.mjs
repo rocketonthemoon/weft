@@ -27,6 +27,7 @@ export class Trouble extends Error {}
 class Page {
   #busy = new Map(); // requests that are on their way
   #slow = new Set(); // those that nobody waits for any more
+  #blocked = false;
 
   constructor({ width, height, scale, origin, signal }) {
     Object.assign(this, { width, height, scale, origin, signal });
@@ -39,6 +40,15 @@ class Page {
     wc.once("destroyed", () => hidden.delete(wc));
     wc.setAudioMuted(true);
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    const keepOrigin = (e) => {
+      if (!e.isMainFrame || e.url === "about:blank") return;
+      if (!this.origin || originOf(e.url) !== this.origin) {
+        this.#blocked = true;
+        e.preventDefault();
+      }
+    };
+    wc.on("will-navigate", keepOrigin);
+    wc.on("will-redirect", keepOrigin);
     this.close = () => { if (!this.win.isDestroyed()) this.win.destroy(); };
     signal.addEventListener("abort", this.close, { once: true });
   }
@@ -103,6 +113,7 @@ class Page {
   async open({ address, path: name }, film) {
     if (this.shown !== this.height) await this.resize(this.height);
     this.#busy.clear();
+    this.#blocked = false;
     let late;
     const loaded = this.contents.loadURL(address).catch((e) => {
       this.signal.throwIfAborted();
@@ -112,7 +123,7 @@ class Page {
     clearTimeout(late);
     this.signal.throwIfAborted();
     await this.quiet();
-    if (originOf(this.contents.getURL()) !== this.origin) throw new Trouble(`${name} leads away from the app, so there is nothing to export.`);
+    if (this.#blocked || originOf(this.contents.getURL()) !== this.origin) throw new Trouble(`${name} leads away from the app, so there is nothing to export.`);
     await this.call(async (overlays, scroll) => {
       const rest = (ms) => new Promise((ok) => setTimeout(ok, ms));
       const style = new CSSStyleSheet();

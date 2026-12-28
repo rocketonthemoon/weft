@@ -97,7 +97,20 @@ export class Log {
 
   #clean(line) {
     for (const s of this.#secrets) line = line.replaceAll(s, "…");
-    line = line.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@"']*@/gi, "$1…@").replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#"']*)[?#][^\s"')]*/gi, "$1?…");
+    line = line
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+      .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+    if (line.includes("://")) {
+      line = line.replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)([^\s"')]*)/gi, (_, scheme, rest) => {
+        const stop = rest.search(/[/?#]/);
+        const auth = stop < 0 ? rest : rest.slice(0, stop);
+        const at = auth.lastIndexOf("@");
+        const clean = at < 0 ? rest : `…@${rest.slice(at + 1)}`;
+        const cut = clean.search(/[?#]/);
+        return scheme + (cut < 0 ? clean : `${clean.slice(0, cut)}?…`);
+      });
+    }
     return line.length > longest ? `${line.slice(0, longest)}…` : line;
   }
 

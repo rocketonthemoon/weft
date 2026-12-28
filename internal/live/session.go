@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log"
 	"maps"
 	"net"
@@ -621,11 +622,17 @@ func (s *Server) serveFolder(ss *session, p *proc, run int) {
 	origin := "http://localhost:" + port
 	files := http.FileServerFS(root.FS())
 	srv := &http.Server{ReadHeaderTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Only by this name, so that another site can't point its own name here. Hidden files stay hidden.
-		if r.Host != "localhost:"+port || strings.Contains(r.URL.Path, "/.") {
+		// Only by this name, so that another site can't point its own name here. Hidden files and symlinks stay blocked.
+		if r.Host != "localhost:"+port || strings.Contains(r.URL.Path, "/.") || strings.Contains(r.URL.Path, "\\") {
 			http.NotFound(w, r)
 			return
 		}
+		if !serveFolderAllowed(root, strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		files.ServeHTTP(w, r)
 	})}
@@ -659,4 +666,43 @@ func (s *Server) output(p *proc, b []byte) {
 		p.past = p.past[:keepOutput]
 	}
 	s.flowOut(p, b)
+}
+
+// serveFolderAllowed reports whether serving name from root would traverse or
+// return a symlink (including index.html when serving a directory).
+func serveFolderAllowed(root *os.Root, name string) bool {
+	if name == "" {
+		if info, err := root.Lstat("index.html"); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return false
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		return true
+	}
+	cur := ""
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") {
+			return false
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		info, err := root.Lstat(filepath.FromSlash(cur))
+		if errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+			return false
+		}
+		if cur == name && info.IsDir() {
+			if idx, err := root.Lstat(filepath.FromSlash(cur + "/index.html")); err == nil && idx.Mode()&fs.ModeSymlink != 0 {
+				return false
+			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
+		}
+	}
+	return true
 }

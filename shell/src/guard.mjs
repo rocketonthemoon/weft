@@ -120,13 +120,19 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   });
 
   const remembered = new Map();
+  const mediaKey = (name, details) => {
+    if (name !== "media") return name;
+    const types = Array.isArray(details?.mediaTypes) ? [...new Set(details.mediaTypes)].filter((t) => typeof t === "string" && t).sort() : [];
+    return types.length ? `media:${types.join(",")}` : "media";
+  };
   // On the canvas weft says that a page fills the screen. Another window can't, so there the person is asked.
   const rule = (contents, name) => (name === "fullscreen" && contents !== wc ? { ask: "fill the whole screen" } : permission(name));
-  const decide = async (contents, origin, name) => {
+  const decide = async (contents, origin, name, details) => {
     const p = rule(contents, name);
     if (origin === core.origin || p.free) return Boolean(p.free);
     if (!p.ask) return false;
-    const key = `${origin} ${name}`;
+    if (origin === "null") return ask(origin, p.ask);
+    const key = `${origin} ${mediaKey(name, details)}`;
     if (!remembered.has(key)) remembered.set(key, ask(origin, p.ask));
     return remembered.get(key);
   };
@@ -134,12 +140,25 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   session.setPermissionRequestHandler((contents, name, done, details) => {
     if (quiet(contents)) return done(false);
     const origin = originOf(details.requestingUrl ?? "");
-    decide(contents, origin, name).then((yes) => {
-      if (yes) granted.add(`${origin} ${name}`);
+    decide(contents, origin, name, details).then((yes) => {
+      if (yes && origin !== "null" && origin !== core.origin) {
+        if (name === "media" && Array.isArray(details?.mediaTypes) && details.mediaTypes.length) {
+          for (const t of details.mediaTypes) if (typeof t === "string" && t) granted.add(`${origin} media:${t}`);
+        } else {
+          granted.add(`${origin} ${name}`);
+        }
+      }
       done(yes);
     }, () => done(false));
   });
-  session.setPermissionCheckHandler((contents, name, origin) => rule(contents, name).free === true || granted.has(`${originOf(origin)} ${name}`));
+  session.setPermissionCheckHandler((contents, name, origin, details) => {
+    if (quiet(contents)) return false;
+    const o = originOf(origin);
+    if (o === core.origin || o === "null") return false;
+    if (rule(contents, name).free === true) return true;
+    if (name === "media" && details?.mediaType) return granted.has(`${o} media:${details.mediaType}`);
+    return granted.has(`${o} ${name}`);
+  });
 }
 
 /** Cookies that also hold inside a page of another site. Only for the person's own app on this computer. */
@@ -149,15 +168,19 @@ export function anywhere(headers) {
 }
 
 /** Pages may open windows, as in a browser. Those windows get nothing of weft. */
-export function guardWindows(contents, stops = () => false) {
-  contents.setWindowOpenHandler(({ url }) => mayOpen(url) && !stops(url)
+export function guardWindows(contents, stops = () => false, coreOrigin = () => "") {
+  const isCore = (url) => {
+    const c = coreOrigin();
+    return Boolean(c && originOf(url) === c);
+  };
+  contents.setWindowOpenHandler(({ url }) => mayOpen(url) && !isCore(url) && !stops(url)
     ? {
         action: "allow",
         overrideBrowserWindowOptions: {
           autoHideMenuBar: true,
           // The page can ask for these, and could then look like a dialog of weft or of the system.
           frame: true, titleBarStyle: "default", transparent: false, alwaysOnTop: false, kiosk: false, fullscreen: false, skipTaskbar: false, opacity: 1,
-          webPreferences: { preload: undefined, nodeIntegrationInSubFrames: false, nodeIntegration: false, contextIsolation: true, sandbox: true },
+          webPreferences: { preload: undefined, nodeIntegrationInSubFrames: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false },
         },
       }
     : { action: "deny" });

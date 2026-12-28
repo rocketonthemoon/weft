@@ -4,11 +4,14 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 )
 
 // maxCompared is how much of a version is compared line by line.
@@ -25,7 +28,11 @@ func (s *Server) historyRoutes() {
 		Finish bool  `json:"finish"`
 	}
 	lookInProject(s, "/live/history", func(ctx context.Context, ss *session, in at) (any, error) {
-		return ss.book.Versions(ctx, in.Path)
+		name, err := s.historyPath(ss, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		return ss.book.Versions(ctx, name)
 	})
 	// What is different between two versions. "" is no file.
 	lookInProject(s, "/live/history/change", func(_ context.Context, ss *session, in struct {
@@ -54,7 +61,11 @@ func (s *Server) historyRoutes() {
 		return change{Plus: d.Plus, Minus: d.Minus, Hunks: append([]agent.Hunk{}, d.Hunks...)}, nil
 	})
 	inProject(s, "/live/history/bring", func(ctx context.Context, ss *session, in at) (any, error) {
-		list, err := ss.book.Versions(ctx, in.Path)
+		name, err := s.historyPath(ss, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		list, err := ss.book.Versions(ctx, name)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +73,7 @@ func (s *Server) historyRoutes() {
 		if in.Sum == "" || !slices.ContainsFunc(list, func(v history.Version) bool { return v.Sum == in.Sum }) {
 			return nil, history.ErrGone
 		}
-		return struct{}{}, ss.book.Bring(ctx, in.Path, in.Sum)
+		return struct{}{}, ss.book.Bring(ctx, name, in.Sum)
 	})
 	// What was typed into a file that the person closed without saving.
 	inProject(s, "/live/history/draft", func(ctx context.Context, ss *session, in struct {
@@ -121,4 +132,26 @@ func version(b *history.Book, sum string) (text string, ok bool, err error) {
 	defer func() { _ = r.Close() }()
 	t, err := io.ReadAll(io.LimitReader(r, maxCompared+1))
 	return string(t), len(t) <= maxCompared && !strings.Contains(string(t), "\x00"), err
+}
+
+// historyPath validates a path for /live/history and /live/history/bring.
+// Leading "../" segments are allowed only up to the open git repository root
+// so monorepo subprojects can still inspect and restore repo-root history.
+func (s *Server) historyPath(ss *session, raw string) (string, error) {
+	norm := strings.ReplaceAll(raw, "\\", "/")
+	if !strings.HasPrefix(norm, "../") {
+		return within(raw)
+	}
+	s.mu.Lock()
+	depth := strings.Count(ss.git.repo.Prefix, "/")
+	s.mu.Unlock()
+	p, n := norm, 0
+	for strings.HasPrefix(p, "../") {
+		p, n = p[3:], n+1
+	}
+	clean := path.Clean(p)
+	if n == 0 || n > depth || p == "" || !filepath.IsLocal(filepath.FromSlash(p)) || !filepath.IsLocal(filepath.FromSlash(clean)) || safe.InGit(p) || safe.InGit(clean) {
+		return "", httpError{http.StatusBadRequest, "weft can't open that."}
+	}
+	return strings.Repeat("../", n) + clean, nil
 }

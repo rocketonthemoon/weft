@@ -398,8 +398,63 @@ esac
 	if u != "https://github.com/ana/harbor/pull/12" || !strings.Contains(string(b), "pr create --repo github.com/ana/harbor --base=main --head=corners --title=--title --body-file=- --draft\nRounder\n`x` $(y)") {
 		t.Errorf("%s\n%s", u, b)
 	}
+	// Open request lookup must work normally and skip leading-dash branches before gh pr view.
 	put(t, filepath.Dir(saw), "saw.open", "")
 	if q, _ = r.Request(t.Context(), "corners"); q.Open == nil || q.Open.Number != 12 {
 		t.Errorf("%+v", q)
+	}
+	b, _ = os.ReadFile(saw)
+	before := len(b)
+	_, _ = r.Request(t.Context(), "--help")
+	b, _ = os.ReadFile(saw)
+	if strings.Contains(string(b[before:]), "pr view") {
+		t.Errorf("gh pr view ran for leading-dash branch:\n%s", b[before:])
+	}
+}
+
+func TestRejectsLeadingDashArgs(t *testing.T) {
+	r, dir := repo(t)
+	ctx := t.Context()
+	if where, id := r.Goes(ctx, "--help"); where != "" || id != "" {
+		t.Errorf("Goes accepted flag: %q %q", where, id)
+	}
+	if _, ok := r.site(ctx, "--help"); ok {
+		t.Error("site accepted flag")
+	}
+	if r.CanAsk(ctx, "--help", "origin") || r.CanAsk(ctx, "main", "--help") {
+		t.Error("CanAsk accepted flag")
+	}
+	if err := r.Switch(ctx, Branch{Name: "--help"}); err == nil {
+		t.Error("Switch accepted flag branch")
+	}
+	if err := r.Switch(ctx, Branch{Name: "x", Remote: "--help"}); err == nil {
+		t.Error("Switch accepted flag remote")
+	}
+	if err := r.Create(ctx, "--help"); err == nil {
+		t.Error("Create accepted flag")
+	}
+	if _, _, err := r.New(ctx, "--all", 5); err == nil {
+		t.Error("New accepted flag")
+	}
+	if _, err := r.About(ctx, "--output="+filepath.Join(dir, "leak")); err == nil {
+		t.Error("About accepted flag")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "leak")); err == nil {
+		t.Error("About wrote file via --output")
+	}
+	if _, _, err := r.Risk(ctx, "--help"); err == nil {
+		t.Error("Risk accepted flag")
+	}
+	if _, err := r.since(ctx, "--all"); err == nil {
+		t.Error("since accepted flag")
+	}
+	// Crafted remote starting with '-' in .git/config must be rejected by PushArgs.
+	cfgPath := filepath.Join(dir, ".git", "config")
+	cfg, err := os.ReadFile(cfgPath)
+	must(t, err)
+	cfg = append(cfg, []byte("\n[remote \"--receive-pack=echo\"]\n\turl = https://example.com/a/b.git\n[branch \"main\"]\n\tremote = --receive-pack=echo\n")...)
+	must(t, os.WriteFile(cfgPath, cfg, 0o600))
+	if args, err := r.PushArgs(ctx); err == nil {
+		t.Errorf("PushArgs accepted leading-dash remote: %v", args)
 	}
 }

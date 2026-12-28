@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Check that the tag and the version of the app are the same
         run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./shell/package.json").version')"
@@ -61,9 +63,34 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
         run: |
           # Signed when the keys are there (shell/README.md lists them). A secret that is not there arrives as an empty text.
           for k in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do [ -n "${!k}" ] || unset "$k"; done
+          signed=n/a
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            if [ -z "${CSC_LINK:-}" ] || [ -z "${CSC_KEY_PASSWORD:-}" ]; then
+              signed=false
+              echo "::warning::Building unsigned macOS installer (set CSC_LINK and CSC_KEY_PASSWORD to sign)."
+            else
+              signed=true
+              if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+                echo "::warning::macOS notarization secrets are incomplete; installer will be signed but not notarized."
+              fi
+            fi
+          elif [ "${RUNNER_OS}" = "Windows" ]; then
+            if [ -z "${WIN_CSC_LINK:-}" ] || [ -z "${WIN_CSC_KEY_PASSWORD:-}" ]; then
+              signed=false
+              echo "::warning::Building unsigned Windows installer (set WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD to sign)."
+            else
+              signed=true
+            fi
+          fi
+          if [ "$signed" = "false" ] && [ "${REQUIRE_SIGNING:-}" = "true" ]; then
+            echo "::error::REQUIRE_SIGNING is true, but signing credentials are missing for ${RUNNER_OS}."
+            exit 1
+          fi
+          echo "Signing status (${RUNNER_OS}): signed=$signed" >> "$GITHUB_STEP_SUMMARY"
           npm run dist
 
       - name: Keep the installer

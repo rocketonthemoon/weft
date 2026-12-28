@@ -84,8 +84,11 @@ type Opened struct {
 }
 
 func (r *Repo) site(ctx context.Context, remote string) (Site, bool) {
+	if badArg(remote) {
+		return Site{}, false
+	}
 	// First where git really goes, then what is written in the settings.
-	for _, args := range [][]string{{"remote", "get-url", remote}, {"config", "--get", "remote." + remote + ".url"}} {
+	for _, args := range [][]string{{"remote", "get-url", "--", remote}, {"config", "--get", "remote." + remote + ".url"}} {
 		if out, err := r.run(ctx, nil, args...); err == nil {
 			if s, ok := SiteOf(string(out)); ok {
 				return s, true
@@ -97,14 +100,14 @@ func (r *Repo) site(ctx context.Context, remote string) (Site, bool) {
 
 // CanAsk says whether the branch, which goes to this remote, could become a pull request, without asking any other computer.
 func (r *Repo) CanAsk(ctx context.Context, branch, remote string) bool {
-	if remote == "" || branch == "" {
+	if badArg(remote) || badArg(branch) {
 		return false
 	}
 	if _, ok := r.site(ctx, remote); !ok {
 		return false
 	}
 	base, _ := r.bases(ctx, remote, branch)
-	if base == "" || base == branch {
+	if badArg(base) || base == branch {
 		return false
 	}
 	out, err := r.run(ctx, nil, "rev-list", "-n", "1", "HEAD", "--not", remote+"/"+base, "--")
@@ -113,6 +116,9 @@ func (r *Repo) CanAsk(ctx context.Context, branch, remote string) bool {
 
 // bases gives the branches of a remote, and the one that work goes into.
 func (r *Repo) bases(ctx context.Context, remote, branch string) (string, []string) {
+	if badArg(remote) {
+		return "", nil
+	}
 	out, err := r.run(ctx, nil, "for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(symref)", "refs/remotes/"+remote)
 	if err != nil {
 		return "", nil
@@ -144,7 +150,7 @@ func (r *Repo) bases(ctx context.Context, remote, branch string) (string, []stri
 func (r *Repo) Request(ctx context.Context, branch string) (Request, error) {
 	q := Request{Bases: []string{}, Commits: []Commit{}, Tool: "missing"}
 	var err error
-	if q.Remote, err = r.Remote(ctx, branch); err != nil || q.Remote == "" {
+	if q.Remote, err = r.Remote(ctx, branch); err != nil || badArg(q.Remote) {
 		return q, err
 	}
 	q.Base, q.Bases = r.bases(ctx, q.Remote, branch)
@@ -167,7 +173,7 @@ func (r *Repo) Request(ctx context.Context, branch string) (Request, error) {
 		return q, nil
 	}
 	var o Opened
-	if r.gh(ctx, nil, &o, "pr", "view", branch, "--repo", s.Host+"/"+s.Repo, "--json", "number,title,url,state") == nil && o.State == "OPEN" {
+	if !badArg(branch) && r.gh(ctx, nil, &o, "pr", "view", "--repo", s.Host+"/"+s.Repo, "--json", "number,title,url,state", "--", branch) == nil && o.State == "OPEN" {
 		q.Open = &o
 	}
 	return q, nil
@@ -192,6 +198,9 @@ func (r *Repo) gh(ctx context.Context, in *strings.Reader, to any, args ...strin
 }
 
 func (r *Repo) since(ctx context.Context, base string) ([]Commit, error) {
+	if badArg(base) {
+		return []Commit{}, Error("git does not allow this name for a branch.")
+	}
 	list, err := r.Log(ctx, 100)
 	if err != nil {
 		return nil, err
@@ -223,6 +232,9 @@ func (r *Repo) Ask(ctx context.Context, s Site, base, branch, title, text string
 // About gathers what an agent needs to describe a commit (base is "") or a pull request. Files that may hold secrets
 // are named, but not shown.
 func (r *Repo) About(ctx context.Context, base string) (string, error) {
+	if strings.HasPrefix(base, "-") {
+		return "", Error("git does not allow this name for a branch.")
+	}
 	const most = 60 << 10
 	var b strings.Builder
 	log, err := r.Log(ctx, 12)

@@ -46,7 +46,24 @@ export const newDesign = (path: string) => `<!doctype html>
 `;
 
 // What could load another site or lead away. Scripts do not run in the frame at all.
-const NEVER = "script, iframe, frame, frameset, object, embed, base, meta[http-equiv], portal, fencedframe";
+const NEVER = "script, iframe, frame, frameset, object, embed, base, link, meta[http-equiv], portal, fencedframe";
+const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:";
+function stripHandlers(root: ParentNode, changed?: (e: Element) => void) {
+  for (const e of root.querySelectorAll("*")) {
+    let hit = false;
+    for (const a of [...e.attributes]) if (/^on/i.test(a.name)) { e.removeAttribute(a.name); hit = true; }
+    if (hit) changed?.(e);
+    if (e.localName === "template") stripHandlers((e as HTMLTemplateElement).content, (n) => { changed?.(n); changed?.(e); });
+  }
+}
+function cleanTemplates(root: ParentNode, selector: string, replace: (e: Element) => void, touched?: (host: Element) => void) {
+  for (const t of root.querySelectorAll<HTMLTemplateElement>("template")) {
+    let hit = false;
+    for (const e of [...t.content.querySelectorAll(selector)]) { replace(e); hit = true; }
+    cleanTemplates(t.content, selector, replace, () => (hit = true));
+    if (hit) touched?.(t);
+  }
+}
 const INLINE = new Set(["b", "strong", "i", "em", "u", "s", "span", "a", "br", "small", "sub", "sup", "code", "mark"]);
 const own = (url: string) => !!url && !/^([a-z][a-z\d+.-]*:|\/\/|#)/i.test(url); // a file of the project
 const inStyle = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
@@ -268,6 +285,10 @@ export class Draw {
     this.#from = new WeakMap();
     this.#cache = new WeakMap();
     this.#adopt(page.documentElement, now, from);
+    const csp = d.createElement("meta");
+    csp.httpEquiv = "Content-Security-Policy";
+    csp.content = PREVIEW_CSP;
+    (now.querySelector("head") ?? now).prepend(csp);
     d.documentElement.replaceWith(now);
     this.#watch.takeRecords();
     this.#tops = this.why ? [] : [...d.body.childNodes].map((n) => ({ n, s: this.#write(n) }));
@@ -363,6 +384,8 @@ export class Draw {
       from.set(c, from.get(e) ?? { part: { kind: "comment", raw: e.outerHTML, name: "", open: "", inner: "", close: "", kids: [], has: [] }, was: PLACE, has: new Map() });
       e.replaceWith(c);
     }
+    cleanTemplates(page, NEVER, (e) => { names.push(e.localName); e.replaceWith(page.createComment(PLACE)); }, (t) => from.delete(t));
+    stripHandlers(page, (e) => from.delete(e));
     for (const s of from.values()) if (s.whole !== undefined) s.whole = s.whole && this.#bare(s.whole);
     return { page, from, parts: p, never: names };
   }
@@ -370,6 +393,8 @@ export class Draw {
   #bare(html: string) {
     const t = new DOMParser().parseFromString(`<template>${html}</template>`, "text/html").querySelector("template")!;
     for (const e of t.content.querySelectorAll(NEVER)) e.replaceWith(t.ownerDocument.createComment(PLACE));
+    cleanTemplates(t.content, NEVER, (e) => e.replaceWith(t.ownerDocument.createComment(PLACE)));
+    stripHandlers(t.content);
     return t.innerHTML;
   }
 
@@ -954,7 +979,10 @@ export class Draw {
     const d = this.doc;
     if (!d || this.locked || !/^\s*<[a-z]/i.test(html)) return false;
     const page = new DOMParser().parseFromString(html, "text/html");
-    for (const e of page.querySelectorAll(`${NEVER}, style, link, title`)) e.remove();
+    const drop = `${NEVER}, style, title`;
+    for (const e of page.querySelectorAll(drop)) e.remove();
+    cleanTemplates(page, drop, (e) => e.remove());
+    stripHandlers(page);
     this.#fill(page);
     const chosen = this.one;
     const into = (chosen && (this.isFrame(chosen) ? chosen : chosen.parentElement)) ?? this.boards[0];
@@ -1136,7 +1164,9 @@ export class Draw {
 /** The artboards of a design, each as a page of its own that has all it needs and loads nothing. */
 export async function artboards(text: string, path: string, project: number): Promise<{ path: string; html: string }[]> {
   const page = new DOMParser().parseFromString(text, "text/html");
-  for (const e of page.querySelectorAll(`${NEVER}, link`)) e.remove();
+  for (const e of page.querySelectorAll(NEVER)) e.remove();
+  cleanTemplates(page, NEVER, (e) => e.remove());
+  stripHandlers(page);
   const known = new Map<string, string>();
   const get = async (url: string) => {
     if (!own(url)) return url;
@@ -1147,10 +1177,9 @@ export async function artboards(text: string, path: string, project: number): Pr
     }
     return known.get(file)!;
   };
-  const styles = async (s: string) => { for (const [all, , url] of [...s.matchAll(inStyle)]) if (own(url)) s = s.replaceAll(all, `url("${await get(url)}")`); return s; };
+  const styles = async (s: string) => { for (const [all, , url] of [...s.matchAll(inStyle)]) if (own(url)) s = s.replaceAll(all, `url("${(await get(url)).replace(/["\\]/g, "\\$&")}")`); return s; };
   for (const e of page.querySelectorAll("*")) {
-    for (const a of [...e.attributes]) if (/^on/i.test(a.name)) e.removeAttribute(a.name);
-    for (const a of ["src", "href", "poster"]) if (e.hasAttribute(a) && e.matches("img, source, image, input, video") && (a === "poster" || !e.closest("video"))) // of a film its picture e.setAttribute(a, await get(e.getAttribute(a)!));
+    for (const a of ["src", "href", "poster"]) if (e.hasAttribute(a) && e.matches("img, source, image, input, video") && (a === "poster" || !e.closest("video"))) e.setAttribute(a, await get(e.getAttribute(a)!)); // of a film its picture
     if (e.getAttribute("style")?.includes("url(")) e.setAttribute("style", await styles(e.getAttribute("style")!));
     if (e.localName === "style") e.textContent = await styles(e.textContent ?? "");
   }

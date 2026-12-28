@@ -48,3 +48,25 @@ test("an answer that comes in pieces is read as if it came at once", () => {
     }
   }
 });
+
+test("table separator parsing avoids catastrophic backtracking and matches exact rules", () => {
+  const start = performance.now();
+  const longBad = `| a | b |\n${"-".repeat(50_000)}x`;
+  assert.deepEqual(markdown(longBad).map((x) => x.kind), ["text"]);
+  const longGood = `| a | b |\n${"-".repeat(50_000)}|`;
+  assert.deepEqual(markdown(longGood).map((x) => x.kind), ["table"]);
+  assert.ok(performance.now() - start < 1000, "table separator check took too long");
+  assert.equal(markdown("| a | b |\n--- | ---")[0].kind, "table");
+  assert.equal(markdown("| a | b |\n| --- | nope")[0].kind, "text");
+});
+
+test("non-http links stay structured AST nodes and block validators cap size and types", () => {
+  for (const url of ["javascript:void", "data:text/html,hi", "vbscript:test"]) {
+    assert.deepEqual(inline(`[x](${url})`), [{ kind: "link", text: "x", to: url }]);
+  }
+  const tooMany = JSON.stringify(Array.from({ length: 21 }, (_, i) => ({ name: `c${i}`, command: "npm test" })));
+  assert.equal(runBlock(tooMany), null);
+  assert.equal(checkBlock(tooMany), null);
+  assert.equal(runBlock('[{"command":" "}]'), null);
+  assert.equal(checkBlock('[{"command":123}]'), null);
+});

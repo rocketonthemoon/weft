@@ -1,5 +1,6 @@
 // weft's desktop window.
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain, WebContentsView } from "electron";
+import { randomBytes } from "node:crypto";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,12 +44,18 @@ app.commandLine.appendSwitch("enable-blink-features", "BlockingFocusWithoutUserA
 app.commandLine.appendSwitch("ignore-connections-limit", "localhost");
 // An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
 // and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
+const isLoopbackOrigin = (origin) => {
+  const u = URL.parse(origin);
+  if (!u || !/^https?:$/.test(u.protocol)) return false;
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost");
+};
 app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
-  const home = appOrigin && originOf(url.replace(/^wss:/, "https:")) === appOrigin;
+  const home = contents === win?.webContents && appOrigin && isLoopbackOrigin(appOrigin) && originOf(url.replace(/^wss:/, "https:")) === appOrigin;
   if (home) e.preventDefault();
   answer(Boolean(home));
 });
-app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url)));
+app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url), () => core?.origin ?? ""));
 
 // A question of weft holds everything up until it is answered. The log says which one it was.
 for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
@@ -67,14 +74,16 @@ let appOrigin = "";
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
 async function runCore(port = 0) {
+  const secret = randomBytes(32).toString("hex");
+  log.hide(secret);
   const c = await startCore({
     bin: coreBin,
     args: ["-ui", uiDir, "-state", stateDir, ...(port ? ["-port", String(port)] : [])],
+    secret,
     onApp: (origin) => { appOrigin = origin; },
-    onSay: (text) => { process.stderr.write(text); log.writeAsync("core", text); },
+    onSay: (text) => { process.stderr.write(text.replaceAll(secret, "…")); log.writeAsync("core", text); },
     onExit: (code, signal) => { coreGone(code, signal).catch((e) => say(`restart: ${e?.stack ?? e}`)); },
   });
-  log.hide(c.secret);
   if (core) Object.assign(core, c); // whoever has it, has the new one
   else core = c;
 }

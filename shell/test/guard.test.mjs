@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowFraming, anywhere, mayOpen, permission, savesFile } from "../src/guard.mjs";
+import { allowFraming, anywhere, guard, guardWindows, mayOpen, permission, savesFile } from "../src/guard.mjs";
 
 test("only the rules against framing are taken out", () => {
   assert.deepEqual(allowFraming({
@@ -26,4 +26,49 @@ test("the cookies of an https app hold in a frame, and keep their other rules", 
   assert.deepEqual(anywhere({ "Set-Cookie": ["a=1; Path=/; HttpOnly; SameSite=Strict", "secure=x; Secure; Max-Age=5"], Vary: ["Cookie"] }), {
     "Set-Cookie": ["a=1; Path=/; HttpOnly; SameSite=None; Secure", "secure=x; Max-Age=5; SameSite=None; Secure"], Vary: ["Cookie"],
   });
+});
+
+test("permission handler scopes mediaTypes, refuses caching null origins, and enforces quiet/core.origin", async () => {
+  let reqHandler, checkHandler;
+  const session = {
+    webRequest: { onBeforeSendHeaders() {}, onHeadersReceived() {} },
+    setPermissionRequestHandler: (fn) => { reqHandler = fn; },
+    setPermissionCheckHandler: (fn) => { checkHandler = fn; },
+  };
+  const noop = () => {};
+  const wc = { id: 1, session, mainFrame: {}, on: noop, ipc: { on: noop } };
+  const hidden = { id: 2 };
+  const asks = [];
+  guard({
+    win: { webContents: wc, isDestroyed: () => false },
+    core: { origin: "http://127.0.0.1:4000", secret: "s" },
+    app: () => "http://127.0.0.1:3000",
+    quiet: (c) => c === hidden,
+    ask: async (origin, what) => { asks.push(`${origin} ${what}`); return true; },
+  });
+  const request = (c, name, details) => new Promise((ok) => reqHandler(c, name, ok, details));
+
+  assert.equal(await request(wc, "media", { requestingUrl: "http://127.0.0.1:3000/", mediaTypes: ["audio"] }), true);
+  assert.equal(checkHandler(wc, "media", "http://127.0.0.1:3000/", { mediaType: "audio" }), true);
+  assert.equal(checkHandler(wc, "media", "http://127.0.0.1:3000/", { mediaType: "video" }), false);
+  assert.equal(checkHandler(hidden, "media", "http://127.0.0.1:3000/", { mediaType: "audio" }), false);
+  assert.equal(checkHandler(wc, "fullscreen", "http://127.0.0.1:4000/"), false);
+  assert.equal(checkHandler(wc, "fullscreen", "http://127.0.0.1:3000/"), true);
+
+  assert.equal(await request(wc, "geolocation", { requestingUrl: "about:blank" }), true);
+  assert.equal(await request(wc, "geolocation", { requestingUrl: "about:blank" }), true);
+  assert.equal(asks.filter((a) => a.startsWith("null ")).length, 2);
+  assert.equal(checkHandler(wc, "geolocation", "about:blank"), false);
+});
+
+test("guardWindows denies core.origin and sets explicit safe webPreferences", () => {
+  let openHandler;
+  const contents = { setWindowOpenHandler: (fn) => { openHandler = fn; }, on() {} };
+  guardWindows(contents, () => false, () => "http://127.0.0.1:4000");
+  assert.deepEqual(openHandler({ url: "http://127.0.0.1:4000/live/state" }), { action: "deny" });
+  const ok = openHandler({ url: "https://example.com/" });
+  assert.equal(ok.action, "allow");
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.webSecurity, true);
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.webviewTag, false);
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.sandbox, true);
 });

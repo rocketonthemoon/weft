@@ -26,6 +26,9 @@ func (r *Repo) Risk(ctx context.Context, to string) (files, over []string, err e
 	if to == "" {
 		return files, nil, nil
 	}
+	if strings.HasPrefix(to, "-") {
+		return files, nil, Error("git does not allow this name for a branch.")
+	}
 	have, err := r.names(ctx, "ls-files", "-z", "--full-name")
 	if err != nil {
 		return nil, nil, err
