@@ -43,4 +43,10 @@ export default [
       "no-script-url": "error",
     },
   },
+  {
+    files: ["test/**/*.ts", "shell/test/**/*.{mjs,cjs}"],
+    rules: {
+      "no-script-url": "off",
+    },
+  },
 ];
