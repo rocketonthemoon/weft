@@ -57,7 +57,7 @@ test("table separator parsing avoids catastrophic backtracking and matches exact
   assert.deepEqual(markdown(longGood).map((x) => x.kind), ["table"]);
   assert.ok(performance.now() - start < 1000, "table separator check took too long");
   assert.equal(markdown("| a | b |\n--- | ---")[0].kind, "table");
-  assert.equal(markdown("| a | b |\n| ---")[0].kind, "text");
+  assert.equal(markdown("| a | b |\n| --- | nope")[0].kind, "text");
 });
 
 test("non-http links stay structured AST nodes and block validators cap size and types", () => {
