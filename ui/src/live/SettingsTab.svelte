@@ -122,8 +122,14 @@
   };
   let hasKey = $state(false);
   let key = $state("");
+  let savingKey = $state(false);
   $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
-  const saveKey = async (value: string) => { hasKey = (await setWebKey(value)).key; key = ""; };
+  const saveKey = async (value: string) => {
+    if (savingKey) return;
+    savingKey = true;
+    try { hasKey = (await setWebKey(value)).key; key = ""; }
+    finally { savingKey = false; }
+  };
   const hasExa = $derived(settings.now["web.searchWith"] === "exa");
   let forgot = $state("");
   const forgetSites = async () => { forgot = "now"; try { await core.shell?.web("forget"); forgot = "done"; } catch (e) { forgot = ""; onerror(e); } };
@@ -149,21 +155,22 @@
 
 {#snippet row(s: Setting)}
   {@const own = settings.own.has(s.id)}
+  {@const desc = s.about ? `${s.id}-about` : undefined}
   <div class="row" class:own>
-    <div class="top"><label for={s.id}>{s.name}</label>{#if own}<button class="icon" aria-label="Set {s.name} back to {said(s)}" title="Back to {said(s)}" onclick={() => set(s, undefined)}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}</div>
+    <div class="top">{#if s.kind === "colour"}<span class="lbl">{s.name}</span>{:else}<label for={s.id}>{s.name}</label>{/if}{#if own}<button class="icon" aria-label="Set {s.name} back to {said(s)}" title="Back to {said(s)}" onclick={() => set(s, undefined)}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}</div>
     {#if s.about && s.kind !== "switch"}<p id="{s.id}-about">{s.about}</p>{/if}
     {#if s.kind === "switch"}
-      <div class="line"><input id={s.id} type="checkbox" aria-label={s.name} checked={now(s) as boolean} onchange={(e) => set(s, e.currentTarget.checked, e.currentTarget)} />{#if s.about}<label class="about" for={s.id}>{s.about}</label>{:else}<label class="about" for={s.id}>{now(s) ? "On" : "Off"}</label>{/if}</div>
+      <div class="line"><input id={s.id} type="checkbox" aria-describedby={desc} checked={now(s) as boolean} onchange={(e) => set(s, e.currentTarget.checked, e.currentTarget)} /><span class="about" id={desc}>{s.about || (now(s) ? "On" : "Off")}</span></div>
     {:else if s.kind === "number"}
-      <div class="line"><input id={s.id} class="number" type="number" min={s.min} max={s.max} value={now(s)} onchange={(e) => { set(s, e.currentTarget.valueAsNumber, e.currentTarget); }} onkeydown={orBack(String(now(s)))} /><span class="about">{s.unit}</span></div>
+      <div class="line"><input id={s.id} class="number" type="number" min={s.min} max={s.max} aria-describedby={desc} value={now(s)} onchange={(e) => { set(s, e.currentTarget.valueAsNumber, e.currentTarget); }} onkeydown={orBack(String(now(s)))} /><span class="about">{s.unit}</span></div>
     {:else if s.kind === "words"}
-      <input id={s.id} class="words" aria-describedby="{s.id}-about" spellcheck="false" autocomplete="off" placeholder={s.hint} value={now(s)} onchange={(e) => set(s, e.currentTarget.value.trim(), e.currentTarget)} onkeydown={orBack(String(now(s)))} />
+      <input id={s.id} class="words" aria-describedby={desc} spellcheck="false" autocomplete="off" placeholder={s.hint} value={now(s)} onchange={(e) => set(s, e.currentTarget.value.trim(), e.currentTarget)} onkeydown={orBack(String(now(s)))} />
     {:else if s.kind === "choice"}
-      <select id={s.id} aria-describedby="{s.id}-about" value={now(s)} onchange={(e) => set(s, e.currentTarget.value, e.currentTarget)}>{#each s.of as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
+      <select id={s.id} aria-describedby={desc} value={now(s)} onchange={(e) => set(s, e.currentTarget.value, e.currentTarget)}>{#each s.of as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
     {:else}
       <div class="line colours">
         {#each s.of as [v, name] (v)}<button class="swatch" class:on={now(s) === v} style:background={v} style:color={onColour(v)} aria-label="{s.name}: {name}" aria-pressed={now(s) === v} title={name} onclick={() => set(s, v)}>{#if now(s) === v}<i aria-hidden="true" class="codicon codicon-check"></i>{/if}</button>{/each}
-        <label class="any" class:on={!s.of.some(([v]) => v === now(s))}><input id={s.id} type="color" value={now(s)} onchange={(e) => { set(s, e.currentTarget.value, e.currentTarget); }} />Your own</label>
+        <label class="any" class:on={!s.of.some(([v]) => v === now(s))}><input id={s.id} type="color" aria-label="{s.name}: your own" value={now(s)} onchange={(e) => { set(s, e.currentTarget.value, e.currentTarget); }} />Your own</label>
       </div>
     {/if}
     {#if no?.id === s.id}<p class="no" role="alert">{no.says}</p>{/if}
@@ -190,9 +197,10 @@
       </nav>
       <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
         {#if asked.length}
-          {#each found as s, i (s.id)}{#if s.section !== found[i - 1]?.section}<h1 class:next={i > 0}>{names[s.section]}</h1>{/if}{@render row(s)}{/each}
+          <h1 class="sr">Search results</h1>
+          {#each found as s, i (s.id)}{#if s.section !== found[i - 1]?.section}<h2 class="sec" class:next={i > 0}>{names[s.section]}</h2>{/if}{@render row(s)}{/each}
           {#each foundParts as [p, name] (p)}<button class="go" onclick={() => { query = ""; part = p; }}>{name}<i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{/each}
-          {#if foundKeys}<h1 class:next={found.length || foundParts.length}>Keyboard shortcuts</h1><Shortcuts {fits} />{/if}
+          {#if foundKeys}<h2 class="sec" class:next={found.length || foundParts.length}>Keyboard shortcuts</h2><Shortcuts {fits} />{/if}
           {#if !found.length && !foundParts.length && !foundKeys}<p>No setting has “{query.trim()}” in it.</p>{/if}
         {:else if at === "keys"}
           <h1>Keyboard shortcuts</h1>
@@ -213,8 +221,8 @@
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
           <h2>Your own Exa key</h2>
           <p>Searches with Exa are free up to a limit. Exa (exa.ai) gets the words of the search, and nothing else about you or your project.</p>
-          {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
-          {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" bind:value={key} /><button class="plain" disabled={!key.trim()}>Save</button></form>{/if}
+          {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" disabled={savingKey} onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
+          {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" disabled={savingKey} bind:value={key} /><button class="plain" disabled={savingKey || !key.trim()}>Save</button></form>{/if}
           <h2>Pages that agents open</h2>
           <p>They open in a tab of weft, apart from your app and its sign-ins.{#if hasExa}{" "}Files such as PDFs are read through Exa.{/if}</p>
           <button class="plain" disabled={forgot === "now"} onclick={forgetSites}>Forget what sites have stored</button>{#if forgot === "done"}<span class="said" role="status">Forgotten.</span>{/if}
@@ -233,7 +241,7 @@
         {:else}
           <h1>{names[at]}</h1>
           {#if at === "updates"}<p>This is weft {version}.</p>
-            {#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer()}>Get weft {newer}</button>{/if}{/if}
+            {#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer().catch(onerror)}>Get weft {newer}</button>{/if}{/if}
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
         {/if}
       </div>{/key}</div>
@@ -267,14 +275,14 @@
   .scroll { flex: 1; min-width: 0; overflow: auto; }
   .page { max-width: 760px; padding: 20px 32px 48px; }
   .page.broad { max-width: 1064px; }
-  h1 { margin: 0 0 8px; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); overflow-wrap: anywhere; }
-  h1.next { margin-top: 24px; }
+  h1, h2.sec { margin: 0 0 8px; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); overflow-wrap: anywhere; }
+  h2.sec.next { margin-top: 24px; }
   h2 { margin: 24px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 0 0 8px; color: var(--ink-3); }
   .row { position: relative; padding: 12px 0; }
   .row.own::before { content: ""; position: absolute; left: -14px; top: 14px; bottom: 14px; width: 2px; background: var(--blue); }
   .top { display: flex; align-items: center; gap: 4px; min-height: 24px; }
-  .top label { font-weight: 600; color: var(--ink-hi); }
+  .top label, .top .lbl { font-weight: 600; color: var(--ink-hi); }
   .row p { margin-bottom: 6px; }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .line:has(> [type="checkbox"]) { flex-wrap: nowrap; align-items: flex-start; }
@@ -298,6 +306,7 @@
   .rule { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
   code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); }
   form { display: flex; gap: 8px; }
+  form input { flex: 1; min-width: 0; }
   .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .go:hover { text-decoration: underline; }
   @container (max-width: 620px) {

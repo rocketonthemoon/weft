@@ -23,7 +23,8 @@
   const shown = $derived((list ?? []).filter((o) => `${o.name} ${o.about}`.toLowerCase().includes(search.trim().toLowerCase())));
   const newer = (a: Agent) => list?.find((o) => o.id === a.source && a.version && o.version !== a.version && !o.missing);
 
-  const readList = () => { list = null; listProblem = ""; offers().then((l) => (list = l), (e) => { listProblem = e.message; list = []; }); };
+  const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const readList = () => { list = null; listProblem = ""; offers().then((l) => (list = l), (e) => { listProblem = errMsg(e); list = []; }); };
   onMount(() => {
     readList();
     if (project) agents.allowed().then((r) => (rules = r), () => {});
@@ -37,7 +38,7 @@
       await fn();
       return true;
     } catch (e) {
-      problem = e instanceof Error ? e.message : String(e);
+      problem = errMsg(e);
       return false;
     } finally {
       busy = "";
@@ -101,8 +102,8 @@
       return;
     }
     if (e.key !== "Escape" || (search && (e.target as HTMLInputElement).type === "search")) return;
-    if (removing) removing = "";
-    else if (chosen) chosen = "";
+    if (removing) { e.stopPropagation(); removing = ""; }
+    else if (chosen) { e.stopPropagation(); chosen = ""; }
     else onclose();
   }
 </script>
@@ -122,13 +123,14 @@
         <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added. {project ? "If it needs an account, it asks you to sign in when you write to it." : "Open a project to start a thread with it."}</span>{/if}</div>
         <div class="does">
           {#if a.id === added && project}<button class="start" onclick={() => onstart(a.id)}>Start a thread</button>{/if}
-          {#if agents.list.length > 1}<label><input type="radio" name="first" checked={a.id === agents.first} onchange={() => act("first", () => agents.setFirst(a.id), a.id)} /> For new threads</label>{/if}
+          {#if agents.list.length > 1}<label><input type="radio" name="first" disabled={!!busy} checked={a.id === agents.first} onchange={() => act("first", () => agents.setFirst(a.id), a.id)} /> For new threads</label>{/if}
           {#if up}<button disabled={!!busy} onclick={() => act(a.id, () => agents.install(a.source!, a.id))}>{busy === a.id ? "Updating" : `Update to ${up.version}`}</button>{/if}
           <button disabled={!!busy} onclick={() => test(a)}>{busy === `try${a.id}` ? "Testing" : "Test"}</button>
-          <button onclick={() => edit(a)}>Edit</button>
+          <button disabled={!!busy} onclick={() => edit(a)}>Edit</button>
           <button disabled={!!busy} onclick={() => remove(a)}>Remove</button>
         </div>
-        {#if removing === a.id}<div class="sure" role="alert"><span>Remove {a.name}? {a.secrets?.length ? "Its settings and secrets are deleted" : "Its settings are deleted"}.</span><button onclick={() => remove(a)}>Remove it</button><button onclick={() => (removing = "")}>Keep it</button></div>{/if}
+        <!-- svelte-ignore a11y_autofocus -->
+        {#if removing === a.id}<div class="sure" role="alert"><span>Remove {a.name}? {a.secrets?.length ? "Its settings and secrets are deleted" : "Its settings are deleted"}.</span><button disabled={!!busy} onclick={() => remove(a)}>Remove it</button><button autofocus onclick={() => (removing = "")}>Keep it</button></div>{/if}
         {@render oops(a.id)}
       </div>
     {/each}
@@ -174,7 +176,7 @@
       </ul>
       {#if rules.length}
         <h2>Always allowed in this project</h2>
-        <ul class="rules">{#each rules as r (r)}<li><code>{ruleWords(r)}</code><button onclick={() => act("rule", async () => { await agents.disallow(r); rules = await agents.allowed(); })}>Ask again</button></li>{/each}</ul>
+        <ul class="rules">{#each rules as r (r)}<li><code>{ruleWords(r)}</code><button disabled={!!busy} onclick={() => act("rule", async () => { await agents.disallow(r); rules = await agents.allowed(); })}>Ask again</button></li>{/each}</ul>
         {@render oops("rule")}
       {/if}
     {/if}
@@ -204,7 +206,7 @@
   .does label { display: flex; align-items: center; gap: 5px; margin-right: 6px; }
   .does input { margin: 0; accent-color: var(--blue); }
   .does button, .rules button, .end button, .sure button, .again { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }
-  .does button:hover:enabled, .rules button:hover, .end button:hover:enabled, .sure button:hover, .again:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .does button:hover:enabled, .rules button:hover:enabled, .end button:hover:enabled, .sure button:hover:enabled, .again:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   button:disabled { opacity: 0.6; cursor: default; }
   .own { display: flex; align-items: center; min-height: 24px; gap: 6px; margin-top: 16px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .own:hover, .link:hover { text-decoration: underline; }

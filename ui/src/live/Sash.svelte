@@ -43,6 +43,7 @@
     on("pointermove", (m) => { if (m.buttons & 1) move(m); else end(); });
     on("pointerup", (m) => { move(m); end(); }); // a quick last movement only comes with it
     on("pointercancel", end);
+    addEventListener("blur", end, { signal: over.signal });
   }
 
   function key(e: KeyboardEvent) {

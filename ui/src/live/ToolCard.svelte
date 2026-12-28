@@ -132,7 +132,7 @@
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .may { margin: 9px 0; }
   /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
-  .asks { max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  .asks { overflow-y: auto; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
   :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
   :global(.low) .asks .may { margin: 0 0 6px; }
   :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -153,13 +153,15 @@
   .asks .mono { font-size: 13px; }
   .asks .more { border-top: 1px solid var(--line-2); }
   .ask { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 20px; }
+  .ask:has(kbd) { row-gap: 26px; }
   .ask button { position: relative; flex: 1 1 130px; min-height: 32px; padding: 3px 11px; border: 1px solid var(--ink-hi); border-radius: 2px; color: var(--ink-hi); font-weight: 600; white-space: normal; }
   .ask button:hover { background: var(--blue); color: var(--on); }
   kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: var(--ink-2); pointer-events: none; }
   .ask:not(:has(kbd)) { margin-bottom: 6px; }
   :global(.low) .ask { margin-block: 4px 0; }
+  :global(.low) .ask:has(kbd) { row-gap: 8px; }
   :global(.low) .ask kbd { display: none; }
-  :global(.low) .ask + p { margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.low) .ask + p { margin-top: 5px; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }

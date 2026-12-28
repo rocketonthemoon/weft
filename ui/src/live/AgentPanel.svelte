@@ -37,11 +37,12 @@
     if (again && plan?.thread === agents.open) return void (plan = null);
     if (!agents.agent) return none();
     try {
+      let thread = agents.open;
       if (!agents.thread) {
         plan = { thread: "", asking: true, untold: false, wrong: "" };
-        await agents.start(agents.agent.id);
+        thread = await agents.start(agents.agent.id);
+        if (agents.open !== thread) { if (!plan?.thread) plan = null; return; }
       }
-      const thread = agents.open;
       plan = { thread, asking: true, untold: false, wrong: "" };
       const say = (more: object) => { if (plan?.thread === thread) plan = { ...plan, asking: false, ...more }; };
       try {
@@ -95,7 +96,9 @@
   let older = $state(false); // what comes is not new, so it is not read aloud
   const shown = $derived(part(all, since, agents.question?.id));
   async function earlier() {
-    const [s, first] = [scroller!, scroller!.firstElementChild!];
+    const s = scroller;
+    const first = s?.firstElementChild;
+    if (!s || !first) return;
     const y = first.getBoundingClientRect().top;
     older = true;
     since = all[Math.max(0, all.length - shown.length - 200)].id;
@@ -167,11 +170,19 @@
     o.observe(s);
     return () => o.disconnect();
   });
+  let busyQueue = $state<Record<number, boolean>>({});
+  let busyQueueAll = $state(false);
+  let busyReview = $state(false);
+  const isCommand = (q: Waiting) => !q.from && q.text.trim().startsWith("/");
   $effect(() => {
     void agents.open;
     atEnd = true;
     since = null;
     again = null;
+    line = false;
+  });
+  $effect(() => {
+    if ((t?.queue?.length ?? 0) <= 1) line = false;
   });
 
   const alone = (left: string[]) => (left.length ? `${left.join(", ")} changed after the agent was done, so weft left ${left.length === 1 ? "it" : "them"} alone. Review the changes one by one.` : "");
@@ -179,9 +190,26 @@
   const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left), false, look); }).catch(onerror);
 
   async function rejectAll() {
-    const { n, left, again } = await agents.rejectAll();
-    if (!n) return onnote(alone(left), false, look);
-    onnote(`Took back the changes to ${n} ${n === 1 ? "file" : "files"}. ${alone(left)}`.trim(), false, [{ name: "Undo", go: () => again().then(() => onnote("The changes are back, and wait for your review.", true), onerror) }]);
+    if (busyReview) return;
+    busyReview = true;
+    try {
+      const { n, left, again } = await agents.rejectAll();
+      if (!n) return onnote(alone(left), false, look);
+      onnote(`Took back the changes to ${n} ${n === 1 ? "file" : "files"}. ${alone(left)}`.trim(), false, [{ name: "Undo", go: () => again().then(() => onnote("The changes are back, and wait for your review.", true), onerror) }]);
+    } finally {
+      busyReview = false;
+    }
+  }
+  async function keepAll() {
+    if (busyReview) return;
+    busyReview = true;
+    try {
+      onnote("", true);
+      await act("keep", { path: "" });
+      focus();
+    } finally {
+      busyReview = false;
+    }
   }
 
   const signIn = (way: string) => (/^(sign|log)[ -]?in\b/i.test(way) ? way : `Sign in: ${way}`);
@@ -192,7 +220,7 @@
 
   async function fresh(agent: string) {
     menu = "";
-    if (!(t && !agents.entries.length && t.agent === agent && !unsent.has(t.id))) await agents.start(agent).catch(onerror); // an empty one is new already
+    if (!(t && !agents.entries.length && t.agent === agent)) await agents.start(agent).catch(onerror); // an empty one is new already
     focus();
   }
 
@@ -217,11 +245,19 @@
   }
 
   async function sendAgain(e: Entry) {
-    const text = again!.text;
+    if (!agents.agent) { none(); return; }
+    const saved = again;
+    if (!saved) return;
     again = null;
     atEnd = true;
     onerror("");
-    await agents.send({ text, images: e.images ?? [], about: e.about ?? null, marks: e.marks ?? [], files: e.files ?? [] }).catch(onerror);
+    const from = agents.open;
+    try {
+      await agents.send({ text: saved.text, images: e.images ?? [], about: e.about ?? null, marks: e.marks ?? [], files: e.files ?? [] });
+    } catch (err) {
+      if (agents.open === from) again = saved;
+      onerror(err);
+    }
   }
 
   /** What the person asked last, for an agent that broke off. */
@@ -229,8 +265,26 @@
 
   /** A message that waits goes back into the message box. The others go on waiting. */
   async function take(id: number) {
+    if (busyQueue[id] || busyQueueAll) return;
+    busyQueue = { ...busyQueue, [id]: true };
     try { await agents.edit(id); } catch (e) { onerror(e); }
+    finally { const { [id]: _, ...rest } = busyQueue; busyQueue = rest; }
     focus();
+  }
+  async function queueAct(body: { waiting?: number; send?: boolean }) {
+    const id = body.waiting;
+    if (id !== undefined) {
+      if (busyQueue[id] || busyQueueAll) return;
+      busyQueue = { ...busyQueue, [id]: true };
+    } else {
+      if (busyQueueAll) return;
+      busyQueueAll = true;
+    }
+    try { await act("queue", body); }
+    finally {
+      if (id !== undefined) { const { [id]: _, ...rest } = busyQueue; busyQueue = rest; }
+      else busyQueueAll = false;
+    }
   }
 
   function away(e: PointerEvent) {
@@ -314,7 +368,7 @@
       <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-target"></i></button>
       {#if agents.entries.length}<button class="icon" aria-label="Open the thread as Markdown" title="Open the thread as Markdown" aria-pressed={reading} onclick={onread}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-      <button class="icon dotted" aria-label="Threads" title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
+      <button class="icon dotted" aria-label={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
       {#if menu}{#key menu}
         <div class="menu" role="group" aria-label={{ new: "Agents", list: "Threads", more: "More" }[menu]} use:menuKeys={() => (menu = "")}>
@@ -401,8 +455,8 @@
         {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</li>{/each}</ul>{/if}
         <div class="tools">
           <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
-          <button disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} aria-label="Reject all" onclick={() => rejectAll().catch(onerror)}>{low ? "Reject" : "Reject all"}</button>
-          <button class="keep" disabled={agents.busy} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} aria-label="Keep all" onclick={() => { onnote("", true); act("keep", { path: "" }).then(focus); }}>{low ? "Keep" : "Keep all"}</button>
+          <button disabled={agents.busy || busyReview} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} aria-label="Reject all" onclick={() => rejectAll().catch(onerror)}>{low ? "Reject" : "Reject all"}</button>
+          <button class="keep" disabled={agents.busy || busyReview} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} aria-label="Keep all" onclick={keepAll}>{low ? "Keep" : "Keep all"}</button>
         </div>
       </div>
     {/if}
@@ -411,23 +465,25 @@
       {@const waitsSignIn = t.status === "signin" || !!t.signing}
       {@const kept = t.queue.filter((q) => q.kept).length}
       {@const ready = t.status !== "starting" && !waitsSignIn}
-      {@const state = (q: Waiting) => (q.kept ? "Not sent, as the agent stopped" : waitsSignIn ? "Sent once you sign in" : q.given ? "Read at the next step" : t.midway && agents.busy && !q.from && !q.text.startsWith("/") ? "Waiting" : "Sent when done")}
+      {@const state = (q: Waiting) => (q.kept ? "Not sent, as the agent stopped" : waitsSignIn ? "Sent once you sign in" : q.given ? "Read at the next step" : t.midway && agents.busy && !q.from && !isCommand(q) ? "Waiting" : "Sent when done")}
       <div class="queue" role="group" aria-label="Messages that wait">
         {#if n > 1}
           {@const top = t.queue[n - 1]}
           {@const over = kept === n}
+          {@const pileText = waitsSignIn && !over ? `${n - kept} sent once you sign in${kept ? `, ${kept} not sent` : ""}` : `${over ? n : n - kept} ${over ? "not sent" : "waiting"}${kept && !over ? `, ${kept} not sent` : ""}`}
           <div class="queued pile" class:three={n > 2} class:line>
-            <button class="what" aria-expanded={line} aria-label="{n} messages wait" title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small>{waitsSignIn && !over ? `${n - kept} sent once you sign in${kept ? `, ${kept} not sent` : ""}` : `${over ? n : n - kept} ${over ? "not sent" : "waiting"}${kept && !over ? `, ${kept} not sent` : ""}`}<i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
-            {#if ready}<button class="choose" aria-label="Send all now" title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping} onclick={() => act("queue", { send: true })}>{line ? "Send all" : agents.busy && !over ? "Send now" : "Send"}</button>{/if}
-            {#if !line && !top.given && !top.from}<button class="icon" aria-label="Edit" title="Edit this one" onclick={() => take(top.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
+            <button class="what" aria-expanded={line} aria-label={over ? `${n} messages not sent` : waitsSignIn ? pileText : `${n} messages wait`} title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small><span class="say">{pileText}</span><i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
+            {#if ready}<button class="choose" aria-label={agents.busy && !over && !line ? "Send all now" : "Send all"} title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping || busyQueueAll} onclick={() => queueAct({ send: true })}>{line ? "Send all" : agents.busy && !over ? "Send now" : "Send"}</button>{/if}
+            {#if !line && !top.given && !top.from}<button class="icon" aria-label="Edit" title="Edit this one" disabled={!!busyQueue[top.id] || busyQueueAll} onclick={() => take(top.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
           </div>
         {:else if kept}<div class="of"><span>Not sent, as the agent stopped</span></div>{/if}
         {#if n === 1 || line}{#each t.queue as q (q.id)}
           {@const words = parts(q.text)[0]}
+          {@const rowBusy = !!busyQueue[q.id] || busyQueueAll}
           <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i><span class="what"><span title={words}>{words}</span>{#if !q.kept || n > 1}<small>{q.kept ? "Not sent" : state(q)}</small>{/if}</span>
-            {#if ready}<button class="choose" aria-label="Send now" title={agents.busy && !q.kept ? "Stops the agent, and sends this" : ""} disabled={t.stopping} onclick={() => act("queue", { waiting: q.id, send: true })}>{agents.busy && !q.kept ? "Send now" : "Send"}</button>{/if}
-            {#if !q.given && !q.from}<button class="icon" aria-label="Edit" title="Edit" onclick={() => take(q.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
-            {#if !q.given}<button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { waiting: q.id })}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
+            {#if ready}<button class="choose" aria-label="Send now" title={agents.busy && !q.kept ? "Stops the agent, and sends this" : ""} disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, send: true })}>{agents.busy && !q.kept ? "Send now" : "Send"}</button>{/if}
+            {#if !q.given && !q.from}<button class="icon" aria-label="Edit" title="Edit" disabled={rowBusy} onclick={() => take(q.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
+            {#if !q.given}<button class="icon" aria-label="Don't send" title="Don't send" disabled={rowBusy} onclick={() => queueAct({ waiting: q.id })}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
         {/each}{/if}
       </div>
     {/if}
@@ -550,7 +606,9 @@
   /* Several are one pile. Opened, its row is the head of the list. */
   .pile { position: relative; }
   .pile .what { gap: 1px; min-height: 38px; justify-content: center; text-align: left; }
-  .pile small { display: flex; align-items: center; gap: 4px; }
+  .pile small { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .pile small .say { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pile small i { flex: none; }
   .pile .what:hover :is(small, span) { color: var(--ink-hi); }
   .pile:not(.line) { margin-top: 6px; }
   .pile.three:not(.line) { margin-top: 11px; }
@@ -564,7 +622,8 @@
   .queued .what > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .queued .what > span { color: var(--ink); }
   .low .pile .what { flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 10px; min-height: 28px; }
-  .low .pile .what > small { flex: none; }
+  .low .pile .what > small { flex: 0 1 auto; min-width: 0; }
+  .low .pile .what > span { flex: 1 1 0; min-width: 0; }
   .reached { display: flex; gap: 10px; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .reached > :global(svg) { margin-top: 3.5px; }
   .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }

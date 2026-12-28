@@ -24,6 +24,7 @@ export class Agents {
   /** What the agent just did in the open thread. Entries that are only read again are not news. */
   news = $state.raw<{ thread: string; entry: Entry } | null>(null);
   #project = 0;
+  get project() { return this.#project; }
   #startSeq = 0;
   /** Every step of the thread shows, with its time. */
   details = $state(false);
@@ -169,9 +170,10 @@ export class Agents {
   /** A picture that is still being taken for the next message. */
   marking: Promise<void> | null = null;
   /** now: the agent stops for it. */
-  async send(r: Request, fresh = false, now = false) {
+  async send(r: Request, fresh = false, now = false, onthread?: (id: string) => void) {
     const coming = fresh ? null : this.#started;
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
+    onthread?.(id);
     await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime }) => ({ data, mime })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
     this.sent(id, r);
   }

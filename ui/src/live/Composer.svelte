@@ -43,22 +43,33 @@
   const free = $derived(asks.length > 0 && !asks.some((c) => c.kind.startsWith("reject")));
   const instead = $derived((!!no || free) && !older);
 
+  let sending = $state(false);
   async function reject() {
-    if (!(no || free) || empty) return;
+    if (sending || !(no || free) || empty) return;
     if (command.test(draft.text)) return send(); // the question stays
     if (!no) {
-      await agents.act("stop").catch(fail); // it asks no more, and gets these words next
+      const from = agents.open;
+      try { await agents.act("stop"); }
+      catch (e) { if (agents.open === from) fail(e); else onerror(e); return; }
+      if (agents.open !== from) return;
       return send();
     }
     const q = agents.question;
     const choice = no.id;
-    if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
-    const { more, ...r } = $state.snapshot(draft) as Request;
-    if (more) r.text = `${r.text}\n\n---\n${more}`;
-    const from = agents.open;
-    draft = { text: "", images: [], about: null, marks: [], files: [] };
-    found = [];
-    await onanswer(choice, r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+    sending = true;
+    try {
+      if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
+      const { more, ...r } = $state.snapshot(draft) as Request;
+      if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const from = agents.open;
+      draft = { text: "", images: [], about: null, marks: [], files: [] };
+      was = "";
+      found = [];
+      sending = false;
+      await onanswer(choice, r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+    } finally {
+      sending = false;
+    }
   }
   function back(from: string, r: Request) {
     agents.back(from, r);
@@ -106,33 +117,49 @@
     return agents.open === at;
   }
 
+  /** Whether a message starts a turn of its own instead of going midway. */
+  const waitsDone = (text: string, commands: { name: string }[] = []) => {
+    const s = text.trim();
+    if (/^\/goal(?:\s|$)/.test(s)) return true;
+    const first = s.split(/[\s\n]/, 1)[0];
+    return first.startsWith("/") && commands.some((c) => c.name === first.slice(1));
+  };
+
   /** now: the agent stops for it. */
   export async function send(now = false) {
+    if (sending) return;
     if (empty) {
       if (draft.marks.length) [hint, bad] = [draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.", false];
       return;
     }
-    if (!(await pictured()) || empty) return;
-    if (/^\s*\/(usage|cost)\s*$/.test(draft.text)) return usage();
-    if (goalAlone()) return;
-    const plan = draft.text.match(/^\s*\/schedule(?:\s+([^]*))?$/);
-    if (plan) { draft.text = ""; found = []; return onschedule(plan[1]?.trim()); }
-    if (!agents.agent) return onnone();
-    const { more, ...r } = $state.snapshot(draft) as Request;
-    if (more) r.text = `${r.text}\n\n---\n${more}`;
-    const from = agents.open;
-    // At once: what is typed while it is being sent is the next message.
-    draft = { text: "", images: [], about: null, marks: [], files: [] };
-    found = [];
-    hint = "";
-    onerror(""); // what went wrong before is over
-    onsent();
+    sending = true;
     try {
-      await agents.send(r, false, now);
-    } catch (e) {
-      back(from, r);
-      if (agents.open === from) fail(e);
-      else onerror(e);
+      if (!(await pictured()) || empty) return;
+      if (/^\s*\/(usage|cost)\s*$/.test(draft.text)) return usage();
+      if (goalAlone()) return;
+      const plan = draft.text.match(/^\s*\/schedule(?:\s+([^]*))?$/);
+      if (plan) { draft.text = ""; found = []; return onschedule(plan[1]?.trim()); }
+      if (!agents.agent) return onnone();
+      const { more, ...r } = $state.snapshot(draft) as Request;
+      if (more) r.text = `${r.text}\n\n---\n${more}`;
+      let from = agents.open;
+      // At once: what is typed while it is being sent is the next message.
+      draft = { text: "", images: [], about: null, marks: [], files: [] };
+      was = "";
+      found = [];
+      hint = "";
+      onerror(""); // what went wrong before is over
+      onsent();
+      sending = false;
+      try {
+        await agents.send(r, false, now, (id) => { from = id; });
+      } catch (e) {
+        back(from, r);
+        if (agents.open === from) fail(e);
+        else onerror(e);
+      }
+    } finally {
+      sending = false;
     }
   }
 
@@ -141,16 +168,19 @@
   const chip = $derived(draft.about && !(pageOnly && mentions(draft.text, pageOnly)) ? draft.about : null);
   const loose = $derived(draft.files.filter((f) => !mentions(draft.text, f)));
   let was = ""; // the text before what is typed now
+  $effect(() => { void agents.open; void draft; was = untrack(() => draft.text); });
 
   let seeking = false; // files for the word after @
 
   /** What is typed right now after @ or /. */
-  async function look() {
+  async function look(edited = false) {
     hint = "";
     bad = false;
     // What the words name goes with them, and no more once its name is taken out.
-    draft.files = draft.files.filter((f) => !mentions(was, f) || mentions(draft.text, f));
-    if (pageOnly && mentions(was, pageOnly) && !mentions(draft.text, pageOnly)) draft.about = null;
+    if (edited) {
+      draft.files = draft.files.filter((f) => !mentions(was, f) || mentions(draft.text, f));
+      if (pageOnly && mentions(was, pageOnly) && !mentions(draft.text, pageOnly)) draft.about = null;
+    }
     was = draft.text;
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
@@ -185,6 +215,7 @@
 
   async function put(s: string) {
     draft.text = draft.text.slice(0, word.from) + s + draft.text.slice(word.to);
+    was = draft.text;
     found = [];
     await tick();
     box.focus();
@@ -228,11 +259,26 @@
   }
 
   async function add(files: Iterable<File>) {
+    const target = draft;
+    const from = agents.open;
     for (const f of files) {
       if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
-      if (f.size > 8 << 20) return fail(new Error("That picture is larger than 8 MB."));
-      const url = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(f); });
-      draft.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type });
+      if (f.size > 8 << 20) {
+        if (agents.open === from && draft === target) fail(new Error("That picture is larger than 8 MB."));
+        continue;
+      }
+      const url = await new Promise<string>((ok, no) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result));
+        r.onerror = () => no(r.error ?? new Error("Could not read that picture."));
+        r.readAsDataURL(f);
+      }).catch((e) => {
+        if (agents.open === from && draft === target) fail(e);
+        return "";
+      });
+      if (!url) continue;
+      if (agents.open !== from || draft !== target) return;
+      target.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type });
     }
   }
 
@@ -246,6 +292,7 @@
   function more() {
     const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
     draft.text += `${gap}@`;
+    was = draft.text;
     tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
   }
 
@@ -265,12 +312,29 @@
   const said = (o: Option) => o.values.find((v) => v.value === o.value)?.name ?? o.value;
   // Without a thread nobody knows yet what the agent offers. Asking for the model starts one, and shows its models as soon as they are there.
   let wants = $state(false);
+  let wantId = $state("");
+  let wantSeq = 0;
   let opened = $state(""); // the setting whose menu is open
-  $effect(() => { if (wants && t && t.status !== "starting") { wants = false; opened = models[0]?.id ?? ""; } });
+  $effect(() => {
+    if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
+      wants = false;
+      wantId = "";
+      opened = models[0]?.id ?? "";
+    }
+  });
   function first() {
     if (!agents.agent) return onnone();
     wants = true;
-    agents.start(agents.agent.id).catch((e) => { wants = false; onerror(e); });
+    wantId = "";
+    const seq = ++wantSeq;
+    agents.start(agents.agent.id).then((id) => {
+      if (seq !== wantSeq) return;
+      if (agents.open === id) wantId = id;
+      else { wants = false; wantId = ""; }
+    }, (e) => {
+      if (seq === wantSeq) { wants = false; wantId = ""; }
+      onerror(e);
+    });
   }
   const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
   const set = (option: string, value: string) => agents.act("option", { option, value }).catch(onerror);
@@ -288,9 +352,9 @@
   {/if}
   {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); hint = ""; box.focus(); }} />{/if}
   {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
-    <div class="picture"><img src={src(p)} alt="Goes with your message" /><button class="icon" aria-label="Remove the picture" title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+    <div class="picture"><img src={src(p)} alt="Goes with your message" /><button class="icon" aria-label={draft.images.length > 1 ? `Remove the picture ${i + 1}` : "Remove the picture"} title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
   {/each}</div>{/if}
-  {#if (draft.images.length || draft.marks.length) && t?.met && !t.images}<p class="warn">{name} can't see pictures. It gets the text about them.</p>{/if}
+  {#if (draft.images.length || draft.marks.length) && t?.met && !t.images}<p class="warn" role="status">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if chip || loose.length || draft.more}
     <div class="chips">
       {#if draft.more}<span class="chip" title={draft.more}><i aria-hidden="true" class="codicon codicon-note"></i><span>Details for the agent</span><button aria-label="Remove the details for the agent" onclick={() => (draft.more = undefined)}><i aria-hidden="true" class="codicon codicon-close"></i></button></span>{/if}
@@ -302,8 +366,8 @@
     </div>
   {/if}
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
-  <textarea spellcheck="false" bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => { asked++; seeking = false; found = []; }}
-    aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
+  <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => look()} onkeydown={key} onpaste={paste} onblur={() => { asked++; seeking = false; found = []; }}
+    aria-label="Message {name}" aria-controls={found.length ? "found" : undefined} aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
   {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
@@ -313,11 +377,11 @@
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
     {#if (no || free) && !empty}
-      <button class="words" class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
+      <button class="words" class:first={instead} disabled={sending} aria-busy={sending || undefined} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
-      <button class="icon round" aria-label="Send" title={!agents.agent ? "Choose an agent first" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={empty && !draft.marks.length} onclick={() => send()}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
+      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={() => send()}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
     {/if}
   </div>
   </div>
@@ -325,7 +389,7 @@
     <div class="set">
       <div class="models">
       {#if !t || (t.status === "starting" && !models.length)}
-        <button class="option" disabled={!!t || wants} title="Choose the model and how hard it thinks" onclick={first}>{t || wants ? "Starting" : "Model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
+        <button class="option" disabled={!!t || (wants && !agents.open)} title="Choose the model and how hard it thinks" onclick={first}>{t || (wants && !agents.open) ? "Starting" : "Model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
       {#each models as o (o.id)}
         <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
@@ -399,7 +463,7 @@
   .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 2px; }
   .chip button:hover { background: var(--hover-2); }
   .warn { margin: 0; color: var(--weld); font-size: 12px; }
-  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 7; max-height: 264px; overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 7; max-height: min(264px, calc(100vh - 220px)); overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; cursor: pointer; }
   .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }

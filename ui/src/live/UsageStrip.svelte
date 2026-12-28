@@ -98,6 +98,8 @@
   .do:hover { background: var(--hover); border-color: var(--ink-hi); }
   .link { padding: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
+  .icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 2px; }
+  .icon:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .near { display: flex; align-items: center; flex: none; margin: 6px 8px 0; padding-left: 10px; background: var(--raised); }
   .say { flex: 1; min-width: 0; padding: 4px 0; text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--ink-hi); }
   .say:hover { text-decoration: underline; }

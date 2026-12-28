@@ -2,7 +2,9 @@
   import State from "./State.svelte";
   // A short word that something went well. It goes by itself, unless the person is on it.
   let { text, above = 30, onclose }: { text: string; above?: number; onclose: () => void } = $props();
-  let held = $state(false);
+  let hovered = $state(false);
+  let focused = $state(false);
+  const held = $derived(hovered || focused);
   $effect(() => {
     if (held) return;
     const timer = setTimeout(onclose, 6000);
@@ -10,7 +12,7 @@
   });
 </script>
 
-<div class="toast" role="status" style:bottom="{above}px" onpointerenter={() => (held = true)} onpointerleave={() => (held = false)} onfocusin={() => (held = true)} onfocusout={() => (held = false)} onpointerdown={(e) => e.stopPropagation()}>
+<div class="toast" role="status" style:bottom="{above}px" onpointerenter={() => (hovered = true)} onpointerleave={() => (hovered = false)} onfocusin={() => (focused = true)} onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) focused = false; }} onpointerdown={(e) => e.stopPropagation()}>
   <State is="done" /><span>{text}</span><button aria-label="Dismiss" title="Dismiss" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
 </div>
 

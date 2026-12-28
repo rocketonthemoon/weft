@@ -465,6 +465,7 @@
   const appHidden = $derived(covered || !!draw.path); // behind another tab or an open design
   const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
   function bring(to: Front) {
+    if (to !== "canvas") collecting = false;
     if (to === "settings") return openSettings();
     settings = false;
     webShown = to.startsWith("web ") ? to.slice(4) : "";
@@ -518,7 +519,7 @@
   const terminalShown = $derived(panel && processes.length > 0);
   const most = $derived.by(() => {
     const across = wide - 53 - 300;
-    const down = high - 102 - notesHigh - 120;
+    const down = high - 142 - notesHigh - 120;
     const left = across - (agentShown ? least.right : 0);
     return { left, bottom: down, right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0) };
   });
@@ -935,7 +936,8 @@
   function beside(e: KeyboardEvent & { currentTarget: HTMLElement }) {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
-    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")].filter((b) => b.checkVisibility());
+    if (!all.length) return;
     all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length]?.focus();
     e.preventDefault();
   }
@@ -1653,23 +1655,29 @@
     box.height = Math.min(y + r.height * cam.z, v.bottom) - box.y;
     await frames(3); // until the window shows it, without the outline
     if (closeUp) await new Promise((ok) => setTimeout(ok, 120)); // the page draws its text again
-    return (await core.shell?.capture(box).finally(async () => {
+    try {
+      if (!core.shell) return null;
+      return (await core.shell.capture(box)) ?? null;
+    } finally {
       [cam, closeUp, taking] = [was, false, false];
       seenAs = null;
-      if (!larger) return;
-      await tick();
-      await frames(3);
-      await new Promise((ok) => setTimeout(ok, 120)); // the page is drawn in its place again
-      await core.shell?.still(false); // before the next picture, or that would lose its cover
-    })) ?? null;
+      if (larger) {
+        await tick();
+        await frames(3);
+        await new Promise((ok) => setTimeout(ok, 120)); // the page is drawn in its place again
+        await core.shell?.still(false).catch(() => {}); // before the next picture, or that would lose its cover
+      }
+    }
   }
 
   /** Without an agent, the message can't be seen. So weft says that it is kept. */
   const keptFor = (what: string) => { if (!agents.list.length) notice = `Add an agent. ${what} waits for it.`; };
 
   let lastKey = 0;
+  const pendingMarks = new Map<number, { name: string; path: string; area: core.Rect }>();
   /** The mark with this key, also if the person went to another thread. Undefined if it was taken out or sent. */
   const markOf = (key: number) => [draft, ...Object.values(others)].flatMap((r) => r.marks).find((m) => m.key === key);
+  const sameBox = (a: core.Rect, b: core.Rect) => (["x", "y", "width", "height"] as const).every((k) => Math.abs(a[k] - b[k]) < 2);
   /**
    * Puts a place on a page into the message. The person can write at once; its picture and its place in the code follow.
    * more: the person marks others before they write.
@@ -1678,17 +1686,22 @@
     byHand = true;
     active = a.id;
     const path = shown(name);
-    const there = marksOn(name, path).find((m) => (["x", "y", "width", "height"] as const).every((k) => Math.abs(m[k] - area[k]) < 2));
+    const there = marksOn(name, path).find((m) => sameBox(m, area));
+    const pending = [...pendingMarks.entries()].some(([k, p]) => p.name === name && p.path === path && markOf(k) && sameBox(p.area, area));
     if (!more && commenting) setWay("use");
     openSide("agent");
     if (there) {
       if (more) draft.marks.splice(there.n - 1, 1); // a second click with Shift takes it out again, as everywhere
+    } else if (pending) {
+      if (!more) { await tick(); agentPanel?.focus(); }
+      return;
     } else if (draft.marks.length >= mostMarks) say(`${mostMarks} places fit into one message.`, true);
     else {
       const key = lastKey = Math.max(lastKey + 1, Date.now()); // one from before a restart can still be there
       draft.marks.push({ key, page: a.path, address: path && path !== a.path ? path : undefined, label, element: `an area of ${Math.round(area.width)} by ${Math.round(area.height)} pixels at ${Math.round(area.x)}, ${Math.round(area.y)}` });
+      pendingMarks.set(key, { name, path, area });
       keptFor("The place you marked");
-      const mine: Promise<void> = fill(key, name, path, area, a, label, agents.marking).catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
+      const mine: Promise<void> = fill(key, name, path, area, a, label, agents.marking).catch(fail).finally(() => { pendingMarks.delete(key); if (agents.marking === mine) agents.marking = null; });
       agents.marking = mine;
     }
     if (more) return;
@@ -1721,7 +1734,9 @@
     };
     const looks = async () => {
       await before;
-      while (collecting || mark) await new Promise((ok) => setTimeout(ok, 50));
+      const until = Date.now() + 10000;
+      while ((collecting || mark) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 50));
+      if (Date.now() >= until) collecting = false;
       if (!add({})) return; // taken out, sent, or another project
       const data = await picture(onPage(area, label === "Area" ? 0 : 24), a); // an element with a little of what is around it
       if (data) add({ image: { data, mime: "image/png" } });
@@ -2048,7 +2063,7 @@
       return;
     }
     // What the person types into a page is never a tool. weft can see such keys when it hands them on.
-    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment" } as Record<string, Way>)[e.key];
+    const letter = document.activeElement?.tagName !== "IFRAME" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ({ v: "use", s: "choose", h: "move", c: "comment" } as Record<string, Way>)[e.key.toLowerCase()];
     if (letter) {
       if (letter !== way) setWay(letter);
       return;
@@ -2103,10 +2118,13 @@
   const first = (node: HTMLElement) => node.querySelector<HTMLElement>("button")?.focus();
   /** The menu shuts when the person goes on somewhere else, a page of the app included. */
   const goesOn = (menu: HTMLElement) => {
-    const shut = (e: Event) => { if (e.target === window || !menu.parentElement?.contains(e.target as Node)) zooming = false; };
+    const parent = menu.parentElement;
+    const shut = (e: Event) => { if (e.target === window || !parent?.contains(e.target as Node)) zooming = false; };
+    const left = (e: FocusEvent) => { if (e.relatedTarget && !parent?.contains(e.relatedTarget as Node | null)) zooming = false; };
     addEventListener("pointerdown", shut, true);
     addEventListener("blur", shut);
-    return { destroy: () => { removeEventListener("pointerdown", shut, true); removeEventListener("blur", shut); } };
+    parent?.addEventListener("focusout", left);
+    return { destroy: () => { removeEventListener("pointerdown", shut, true); removeEventListener("blur", shut); parent?.removeEventListener("focusout", left); } };
   };
   function menuKeys(e: KeyboardEvent) {
     const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button")];
@@ -2420,7 +2438,7 @@
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
       {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
-      {#if settings}<div class="over" class:away={taking} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
+      {#if settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
       {#if toast.text && !taking && !inWeb}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 63 + hintHeight : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
@@ -2428,7 +2446,7 @@
     {#if exporting && !settings}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : (project?.name ?? URL.parse(canvas.origin)?.hostname ?? "")} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
     {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => openSettings("agents")} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
     {#if processes.length && panel}
-      <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => { untouched = false; openedFor = ""; }} onclose={() => useTerminal(false)} height={size("bottom")}>
+      <TerminalPanel {processes} {terminals} {busy} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => { untouched = false; openedFor = ""; }} onclose={() => useTerminal(false)} height={size("bottom")}>
         {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => useTerminal(!shut)} ondone={keepLayout} />{/snippet}
       </TerminalPanel>
     {/if}
@@ -2477,7 +2495,7 @@
 </div>
 
 <style>
-  .weft { position: relative; display: grid; height: 100%; grid-template-rows: 36px minmax(0, 1fr) 26px; }
+  .weft { position: relative; display: grid; height: 100%; grid-template-rows: 36px minmax(0, 1fr) 26px; overflow: hidden; }
   .at { position: absolute; left: 10px; color: var(--ink-3); }
   .panes { position: absolute; right: 11px; display: flex; gap: 8px; }
   .panes .icon { color: var(--ink-3); background: none !important; }
@@ -2493,7 +2511,7 @@
   .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
   .tabs .icon { margin-top: 4px; color: var(--ink-3); }
   .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
-  .toggle.calls { gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .toggle.calls { gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tabs [role="tab"] { height: 31px; padding: 0 14px; color: var(--ink-3); }
   .tabs [role="tab"]:hover { color: var(--ink-hi); }
   .tabs [aria-selected="true"] { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
@@ -2501,8 +2519,8 @@
   .part.away { display: none; }
   .rest { padding: 16px 12px; }
   .rest p { margin: 0; color: var(--ink-3); }
-  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; }
-  h1 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
+  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-width: 0; }
+  h1 { margin: 0; max-width: 100%; padding: 0 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   nav { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat; }
   nav button { position: relative; display: grid; place-items: center; width: 36px; height: 36px; color: var(--ink-3); }
   nav button i { font-size: 18px !important; }
@@ -2537,8 +2555,8 @@
   .page .m { flex: 1 0 auto; max-width: 100%; }
   .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-  .bar { display: flex; align-items: center; gap: 6px; height: 40px; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: #e4e4e2; }
-  form { display: flex; flex: 0 1 var(--address, 250px); gap: 6px; min-width: 120px; }
+  .bar { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: #e4e4e2; }
+  form { display: flex; flex: 0 1 var(--address, 250px); gap: 6px; min-width: 0; }
   input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .bar input { border-color: var(--edge-3); background: #2a2a2a; }
   .bar input:focus { border-color: var(--ink-hi); }
@@ -2553,7 +2571,7 @@
   .zoom { position: relative; }
   .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }
   .percent:hover, .percent[aria-expanded="true"] { background: var(--hover-2); }
-  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .drop { position: absolute; top: 26px; right: 0; z-index: 60; width: 220px; max-width: calc(100cqi - 72px); padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .drop button { display: flex; width: 100%; height: 26px; align-items: center; padding: 0 8px; border-radius: 2px; text-align: left; }
   .drop button:hover, .drop button:focus-visible { background: var(--hover-2); color: var(--ink-hi); }
   .drop span { flex: 1; }
@@ -2567,9 +2585,10 @@
   .back { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 4px; border-radius: 2px; }
   .back:hover, .icon[aria-pressed="true"] { background: var(--hover-2); }
   .file { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); }
-  .says { margin-left: 4px; color: var(--ink-3); }
+  .says { flex: 0 1 auto; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .bar { position: relative; z-index: 5; container-type: inline-size; } /* its menu lies over the canvas */
-  @container (max-width: 380px) { .bar .slim { display: none; } } /* the wheel and the keys zoom as well */
+  @container (max-width: 380px) { .bar { padding: 0 8px 0 12px; gap: 4px; } .bar .slim { display: none; } } /* the wheel and the keys zoom as well */
+  @container (max-width: 310px) { .bar .says { display: none; } .drop { right: -56px; max-width: calc(100cqi - 16px); } }
   .title h2 { flex: 1; }
   .add { padding: 0 8px 4px 12px; }
   .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
@@ -2587,7 +2606,8 @@
   .mark.under b { top: 100%; bottom: auto; transform-origin: 0 0; }
   .mark.right b { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
   .mark.under.right b { transform-origin: 100% 0; }
-  .mark.inside b { top: 0; bottom: auto; transform-origin: 0 0; }
+  .mark.inside b { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
+  .mark.inside.right b { left: auto; right: 0; transform-origin: 100% 0; }
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
   /* On a page of any colour: a light line with a dark one on both sides. */
   .same { position: absolute; border: calc(1px * var(--u)) solid var(--blue); box-shadow: var(--around); }
@@ -2661,8 +2681,11 @@
   .acts { position: absolute; right: -9px; top: 0; bottom: 6px; display: flex; align-items: center; padding-left: 6px; background: var(--canvas, var(--table)); opacity: 0; }
   .acts.none { display: none; } /* they would hide the whole name */
   .tab:hover .acts, .tab:focus-within .acts { opacity: 1; }
-  footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; padding: 0 14px; font-size: 12px; }
-  footer .app { display: inline-flex; align-items: center; gap: 6px; }
+  footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; min-width: 0; overflow: hidden; padding: 0 14px; font-size: 12px; white-space: nowrap; }
+  footer .app { display: inline-flex; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; align-items: center; gap: 6px; }
+  footer .toggle { flex: none; }
+  footer .toggle.first, footer .toggle.calls { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  footer .toggle.first b { min-width: 0; }
   footer i { font-size: 14px !important; }
   @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path { transition: none; } }
 </style>

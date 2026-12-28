@@ -19,7 +19,12 @@
   let inked = $state.raw<{ of: Hunk; html: string[] } | null>(null);
   $effect(() => {
     const of = hunk;
-    if (path && !wrap) import("./editor.ts").then((m) => m.ink(path, (of.lines ?? []).map((l) => l.text))).then((html) => (inked = html ? { of, html } : null), () => {});
+    if (!path || wrap) { inked = null; return; }
+    let over = false;
+    import("./editor.ts").then((m) => m.ink(path, (of.lines ?? []).map((l) => l.text))).then((html) => {
+      if (!over) inked = html ? { of, html } : null;
+    }, () => {});
+    return () => { over = true; };
   });
   // Very many lines come in pieces, each once it is near what is seen. Until then its room stands there.
   // With fewer all are there, so that they can be copied together.
@@ -44,7 +49,7 @@
 </script>
 
 {#snippet some(list: typeof lines, from: number)}{#each list as l, i (i)}
-      <div class:add={l.op === "+"} class:del={l.op === "-"}>{#if numbers}<span class="n">{l.b || l.a}</span>{/if}<span class="op">{l.op === "-" ? "−" : l.op}</span><span class="t">{#if inked?.of === hunk}<!-- eslint-disable-next-line svelte/no-at-html-tags -- the editor made it of the text, and escaped it -->{@html inked.html[from + i] || " "}{:else if l.to > l.from}{l.text.slice(0, l.from)}<mark>{l.text.slice(l.from, l.to)}</mark>{l.text.slice(l.to)}{:else}{l.text || " "}{/if}</span></div>
+      <div class:add={l.op === "+"} class:del={l.op === "-"}>{#if numbers}<span class="n">{l.b || l.a}</span>{/if}<span class="op">{l.op === "-" ? "−" : l.op}</span><span class="t">{#if inked?.of === hunk && !(l.to > l.from)}<!-- eslint-disable-next-line svelte/no-at-html-tags -- the editor made it of the text, and escaped it -->{@html inked.html[from + i] || " "}{:else if l.to > l.from}{l.text.slice(0, l.from)}<mark>{l.text.slice(l.from, l.to)}</mark>{l.text.slice(l.to)}{:else}{l.text || " "}{/if}</span></div>
 {/each}{/snippet}
 
 <div class="lines" class:wrap>

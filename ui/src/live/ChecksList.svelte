@@ -34,7 +34,7 @@
   let head: HTMLElement | undefined = $state();
   let own = $state<string | null>(null);
   let busy = $state(false);
-  const key = () => JSON.stringify([checks.list, checks.gone, proposed]);
+  const key = () => JSON.stringify([checks.list, checks.gone, checks.repair, checks.asks, checks.set, proposed]);
   let known = untrack(key);
   $effect(() => {
     const is = key();
@@ -122,11 +122,10 @@
   {#each list as c, i (i)}
     <div class="check" class:whole={first}>
       <label><input type="checkbox" bind:checked={c.on} disabled={busy} onchange={changed} /><b>{c.name}</b>{#if last(c)}<span class="says" class:bad={last(c)!.status === "failed"}>{says[last(c)!.status]}</span><State is={{ running: "working", passed: "done", failed: "failed", stopped: "loose" }[last(c)!.status] as "working"} />{/if}</label>
-      <code title={c.command}>{c.command}</code>
+      <div class="cmd"><code title={c.command}>{c.command}</code><button class="icon" aria-label="Remove {c.name}" title="Remove" disabled={busy} onclick={() => remove(i)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
       {#if c.means}<code class="means" title={c.means}>{c.means}</code>{/if}
       {#if c.dir}<span class="where">In {c.dir}</span>{/if}
       {#if proposed.some((p) => same(p, c))}<span class="where">Your agent proposes this</span>{/if}
-      <button class="icon" aria-label="Remove {c.name}" title="Remove" disabled={busy} onclick={() => remove(i)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
       {#if last(c)?.output}<pre>{last(c)!.output}</pre>{/if}
     </div>
   {/each}
@@ -152,12 +151,12 @@
   h2:focus { outline: none; }
   h2 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 0; color: var(--ink-3); overflow-wrap: anywhere; }
-  .check { position: relative; display: flex; flex-direction: column; gap: 2px; align-self: stretch; min-width: 0; }
+  .check { display: flex; flex-direction: column; gap: 2px; align-self: stretch; min-width: 0; }
   label { display: flex; align-items: center; gap: 8px; min-height: 24px; min-width: 0; }
   input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
-  .check code, .where, pre { margin-left: 24px; }
-  .check > .icon { position: absolute; right: -4px; top: 24px; }
-  .check code { margin-right: 24px; }
+  .cmd { display: flex; align-items: center; gap: 4px; margin-left: 24px; margin-right: -4px; min-width: 0; }
+  .cmd code { flex: 1; min-width: 0; margin-left: 0; }
+  .check > code, .where, pre { margin-left: 24px; }
   b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }
   .whole code { white-space: pre-wrap; overflow-wrap: anywhere; }

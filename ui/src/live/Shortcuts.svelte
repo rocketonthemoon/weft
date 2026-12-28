@@ -5,13 +5,15 @@
   let { fits }: { fits?: (text: string) => boolean } = $props();
   const mac = /Mac/.test(navigator.platform);
   const shown = $derived(shortcuts.map((g) => ({ ...g, list: fits ? g.list.filter((s: Shortcut) => fits(sought(s, mac))) : g.list })).filter((g) => g.list.length));
+  const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 </script>
 
 <div class="all">
   {#each shown as g (g.name)}
+    {@const id = `keys-${slug(g.name)}`}
     <section>
-      <h2 id="keys-{g.name}">{g.name}</h2>
-      <dl aria-labelledby="keys-{g.name}">
+      <h2 {id}>{g.name}</h2>
+      <dl aria-labelledby={id}>
         {#each g.list as s (s.name)}
           <div><dt>{s.name}</dt><dd>{#each s.keys as way, i (way)}{#if i}<small>or</small>{/if}{#each way.split(" ") as k, j (j)}{#if k === "then"}<small>then</small>{:else}<kbd>{key(k, mac)}</kbd>{/if}{/each}{/each}</dd></div>
         {/each}

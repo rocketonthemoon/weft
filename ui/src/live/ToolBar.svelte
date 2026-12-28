@@ -12,12 +12,25 @@
     ["move", "Move the canvas", "H", "move"],
     ["comment", "Comment", "C", "comment"],
   ];
+  const shown = $derived(project ? ways : ways.filter(([id]) => id === "use" || id === "move"));
+  function nav(e: KeyboardEvent) {
+    const step = ({ ArrowRight: 1, ArrowLeft: -1, Home: -100, End: 100 } as Record<string, number>)[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button:enabled")];
+    if (!all.length) return;
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = step === -100 ? 0 : step === 100 ? all.length - 1 : (Math.max(i, 0) + step + all.length) % all.length;
+    all[next].focus();
+    e.preventDefault();
+    e.stopPropagation();
+  }
 </script>
 
-<div class="tools" role="toolbar" aria-label="Canvas">
-  {#each project ? ways : ways.filter(([id]) => id === "use" || id === "move") as [id, name, key, icon] (id)}
+<!-- svelte-ignore a11y_interactive_supports_focus -->
+<div class="tools" role="toolbar" aria-label="Canvas" onkeydown={nav}>
+  {#each shown as [id, name, key, icon] (id)}
     {#if id === "comment"}<span class="line"></span>{/if}
-    <button aria-label={name} aria-pressed={way === id} title="{name} ({key}){id === "comment" ? ". Click an element or drag over an area to ask your agent about it." : ""}" onclick={() => onway(id)}>
+    <button aria-label={name} aria-pressed={way === id} tabindex={way === id ? 0 : -1} title="{name} ({key}){id === "comment" ? ". Click an element or drag over an area to ask your agent about it." : ""}" onclick={() => onway(id)}>
       {#if icon}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{:else}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 2.5 13 6.8 8.8 8.6 7 13z" fill="none" stroke="currentColor" stroke-width="1.25" /></svg>{/if}
     </button>
   {/each}

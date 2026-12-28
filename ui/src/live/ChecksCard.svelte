@@ -62,7 +62,7 @@
   ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .row { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 24px; text-align: left; }
   .row:disabled { cursor: default; opacity: 1; }
-  .row b { flex: none; color: var(--ink-hi); font-weight: 600; }
+  .row b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
   .row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font: 12px/18px var(--mono); }
   .row small { flex: none; font-size: 12px; color: var(--ink-3); }
   .row small.bad { color: var(--madder); }

@@ -13,6 +13,7 @@
 
   let wrong = $state("");
   let busy = $state(false);
+  let busyIds = $state<Record<number, boolean>>({});
   let sure = $state(0); // the one whose bin was pressed
   let past = $state(0); // the one whose runs show
   let form: HTMLFormElement | undefined = $state();
@@ -27,24 +28,42 @@
   }
   async function save(e: Event) {
     e.preventDefault();
-    if (!draft || busy) return;
+    if (!draft || busy || !draft.text.trim()) return;
     busy = true;
     wrong = "";
+    const project = agents.project;
     try {
       const { id, text, agent, every, at, day, date } = $state.snapshot(draft) as Schedule;
       await agents.ask("POST", "/live/schedules", { id, text, agent: agents.list.some((a) => a.id === agent) ? agent : agents.first, every, at, day: Number(day), date });
-      draft = null;
-    } catch (err) { wrong = err instanceof Error ? err.message : String(err); }
-    busy = false;
+      if (agents.project === project) draft = null;
+    } catch (err) {
+      if (agents.project === project) wrong = err instanceof Error ? err.message : String(err);
+    } finally {
+      busy = false;
+    }
   }
   async function act(x: Schedule, what: "run" | "pause" | "resume" | "delete") {
+    if (busyIds[x.id]) return;
     sure = 0;
+    busyIds = { ...busyIds, [x.id]: true };
+    const project = agents.project;
     try {
       const { thread } = await agents.ask<{ thread: string }>("POST", "/live/schedules/do", { id: x.id, do: what });
+      if (agents.project !== project) return;
       if (what === "delete" && draft?.id === x.id) draft = null;
       if (thread) onthread(thread);
       else if (what === "run") onnote("It could not start. Its runs say why.");
-    } catch (e) { onerror(e); }
+    } catch (e) {
+      if (agents.project === project) onerror(e);
+    } finally {
+      const { [x.id]: _, ...rest } = busyIds;
+      busyIds = rest;
+    }
+  }
+  function esc(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (sure) { e.stopPropagation(); sure = 0; }
+    else if (draft) { e.stopPropagation(); draft = null; }
   }
 
   const thread = (r: Run) => agents.threads.find((t) => t.id === r.thread);
@@ -59,7 +78,8 @@
   const sign = (r?: Run) => (!r || r.skipped ? "loose" : ["asking", "signin"].includes(status(r) ?? "") ? "asks" : ["starting", "working", "checking"].includes(status(r) ?? "") ? "working" : status(r) === "broken" || thread(r)?.failing?.length ? "failed" : ended(r) === "Done" ? "done" : "loose");
 </script>
 
-<section aria-label="Scheduled tasks">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section aria-label="Scheduled tasks" onkeydown={esc}>
   <div class="page">
     <div class="head"><h1>Scheduled tasks</h1>{#if agents.list.length && !draft && list.length}<button class="go" onclick={() => write(begun("", agents.first))}>New task</button>{/if}</div>
     <p>Your agent does these by itself, each time in a new thread, while weft is open with this project. It asks before anything risky. If weft was closed at the time, the task runs once when you are back.</p>
@@ -71,7 +91,7 @@
         <div class="fields">
           <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option></select></label>
           {#if draft.every === "week"}<label><span>Day</span><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select></label>{/if}
-          {#if draft.every === "once"}<label><span>Date</span><input type="date" min={dateOf(new Date())} bind:value={draft.date} /></label>{/if}
+          {#if draft.every === "once"}<label><span>Date</span><input type="date" min={draft.id && draft.date && draft.date < dateOf(new Date()) ? undefined : dateOf(new Date())} bind:value={draft.date} /></label>{/if}
           {#if draft.every === "hour"}<label><span>Minutes past</span><select aria-label="Minutes past" value={draft.at.slice(3)} onchange={(e) => (draft!.at = `00:${e.currentTarget.value}`)}>{#each [...new Set([...Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")), draft.at.slice(3)])].sort() as m (m)}<option>{m}</option>{/each}</select></label>
           {:else}<label><span>Time</span><input type="time" bind:value={draft.at} /></label>{/if}
           {#if agents.list.length > 1}<label><span>Agent</span><select aria-label="Agent" bind:value={draft.agent}>{#each agents.list as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
@@ -81,7 +101,7 @@
       </form>
     {:else if !list.length}<button class="go" onclick={() => write(begun("", agents.first))}>New task</button>{/if}
 
-    {#each list as x (x.id)}{@const r = x.runs[0]}
+    {#each list as x (x.id)}{@const r = x.runs[0]}{@const acting = !!busyIds[x.id]}
       <article aria-label={first(x.text)} class:off={!x.on}>
         <div class="line"><State is={sign(r)} /><h2 title={x.text}>{first(x.text)}</h2></div>
         <p>{often(x)}{agents.list.length > 1 || !agents.list.some((a) => a.id === x.agent) ? `, with ${by(x.agent)}` : ""}. {x.waits ? `Waits until this is done: ${first(x.waits)}.` : x.on && x.next ? `Next ${moment(x.next)}.` : x.why ? `Off: ${x.why}` : x.every === "once" && r ? "It is over." : "Paused."}</p>
@@ -89,11 +109,11 @@
         {#if past === x.id}<ul>{#each x.runs.slice(1) as o, i (i)}<li>{moment(o.due)}: {#if o.thread && status(o)}<button class="link" onclick={() => onthread(o.thread!)}>{ran(o)}</button>{:else}{ran(o)}{/if}</li>{/each}</ul>{/if}
         {#if sure === x.id}
           <!-- svelte-ignore a11y_autofocus -->
-          <div class="acts" role="group" aria-label="Delete this task?"><span>Delete this task? Its threads stay.</span><button class="plain" onclick={() => act(x, "delete")}>Delete</button><button class="plain" autofocus onclick={() => (sure = 0)}>Cancel</button></div>
+          <div class="acts" role="group" aria-label="Delete this task?"><span>Delete this task? Its threads stay.</span><button class="plain" disabled={acting} onclick={() => act(x, "delete")}>Delete</button><button class="plain" autofocus onclick={() => (sure = 0)}>Cancel</button></div>
         {:else}
-          <div class="acts"><button class="plain" onclick={() => act(x, "run")}>Run now</button>
-            {#if x.on}<button class="plain" onclick={() => act(x, "pause")}>Pause</button>{:else if x.next || x.every !== "once"}<button class="plain" onclick={() => act(x, "resume")}>Resume</button>{/if}
-            <button class="plain" onclick={() => write(x)}>Edit</button><button class="plain" onclick={() => (sure = x.id)}>Delete</button></div>
+          <div class="acts"><button class="plain" disabled={acting} onclick={() => act(x, "run")}>Run now</button>
+            {#if x.on}<button class="plain" disabled={acting} onclick={() => act(x, "pause")}>Pause</button>{:else if x.next || x.every !== "once"}<button class="plain" disabled={acting} onclick={() => act(x, "resume")}>Resume</button>{/if}
+            <button class="plain" disabled={acting} onclick={() => write(x)}>Edit</button><button class="plain" disabled={acting} onclick={() => (sure = x.id)}>Delete</button></div>
         {/if}
       </article>
     {/each}

@@ -90,7 +90,7 @@
         </div>
       {/if}
       {#if projects.length > 1}
-        {#if searching}<input class="find" {@attach (e) => e.focus()} aria-label="Search projects" placeholder="Name or folder" bind:value={query} spellcheck="false" onkeydown={(e) => { if (e.key === "Escape") { searching = false; query = ""; } else if (e.key === "Enter" && found[0]) onopen(found[0].folder); }} />
+        {#if searching}<input class="find" {@attach (e) => e.focus()} aria-label="Search projects" placeholder="Name or folder" bind:value={query} spellcheck="false" onkeydown={(e) => { if (e.key === "Escape") { searching = false; query = ""; } else if (e.key === "Enter" && found[0] && !busy && !facts.get(found[0].id)?.gone) onopen(found[0].folder); }} />
         {:else}<h3>Recent</h3>{/if}
       {/if}
       <div class="rest">
@@ -125,11 +125,12 @@
   .way i { font-size: 20px; color: var(--ink-hi); }
   .do { margin-top: 4px; font-size: 15px; font-weight: 600; color: var(--ink-hi); text-align: left; }
   .do:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
-  .narrow .head { height: auto; padding: 184px 0 24px 43px; }
+  .narrow .head { display: flex; flex-direction: column; height: auto; padding: 46px 16px 24px 43px; }
+  .narrow .big { position: static; margin-left: 13px; }
+  .narrow .sub { position: static; margin: 8px 0 20px 17px; }
   .narrow .ways { position: static; flex-wrap: wrap; row-gap: 16px; }
   .narrow .way { width: auto; flex: 1 1 190px; padding: 0 16px 0 17px; }
-  .narrow .sub { right: 16px; }
-  .narrow .warp { top: 330px; }
+  .narrow .warp { display: none; }
 
   .across { position: relative; background: var(--seam-across) 3px 45px / 100% 13px no-repeat; }
   .ask { position: relative; width: calc(100% - 80px); max-width: calc(100% - 80px); margin-left: 40px; padding: 16px 16px 11px; background: var(--over); box-shadow: 0 -3px var(--panel), 3px 0 var(--panel), -3px 0 var(--panel); }
@@ -149,18 +150,18 @@
   button:disabled { cursor: default; }
   .send:disabled { background: var(--panel); color: var(--off); }
 
-  .recent { position: relative; display: grid; flex: 1; grid-template: 52px auto 1fr / calc(var(--col) - 10px) minmax(0, 1fr); padding-left: 40px; }
+  .recent { position: relative; display: grid; flex: 1; grid-template: 52px auto 1fr / min(calc(var(--col) - 10px), 100%) minmax(0, 1fr); padding-left: 40px; }
   .recent::before { position: absolute; left: calc(30px + var(--col)); right: 0; top: 0; height: 3px; background: var(--panel); content: ""; }
   .chosen { grid-area: 1 / 1 / 4 / 2; padding: 52px 15px 24px 19px; background: var(--over); }
   h3, .find { grid-area: 1 / 2; margin: 20px 0 0 29px; }
   h3 { font-size: 13px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
-  .find { width: 218px; height: 28px; margin-top: 14px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
-  .rest { grid-area: 2 / 2; display: grid; grid-template-columns: repeat(auto-fill, var(--col)); grid-auto-rows: 170px; min-height: 324px; padding-left: 13px; }
+  .find { width: min(218px, calc(100% - 45px)); height: 28px; margin-top: 14px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .rest { grid-area: 2 / 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); grid-auto-rows: 170px; min-height: 324px; padding-left: 13px; }
   .rest .one { margin-left: 16px; }
   .empty { display: block; padding: 0; }
   .empty .rest { display: none; }
   .empty .more { padding: 24px 16px 24px 59px; }
-  .one { display: flex; flex-direction: column; align-self: start; gap: 4px; width: calc(var(--col) - 44px); text-align: left; color: var(--ink-3); }
+  .one { display: flex; flex-direction: column; align-self: start; gap: 4px; width: min(calc(var(--col) - 44px), calc(100% - 16px)); text-align: left; color: var(--ink-3); }
   .chosen .one { width: 100%; color: var(--ink-2); }
   .one > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name { font-size: 20px; line-height: 26px; font-weight: 500; color: var(--ink-hi); font-variation-settings: "opsz" 32; }

@@ -22,12 +22,26 @@
   $effect(() => { void focus; field.focus(); field.select(); });
   // Results follow what is typed, and what changes in the files.
   let first = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let seenSelf = untrack(() => search.selfLook);
+  let lastNow = "";
+  const runNow = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    search.look();
+  };
   $effect(() => {
-    void search.now;
+    const now = search.now;
     void fresh;
-    const t = setTimeout(() => untrack(() => search.look()), first ? 0 : 200);
+    if (!first && search.selfLook !== seenSelf && now === lastNow) {
+      seenSelf = search.selfLook;
+      return;
+    }
+    seenSelf = search.selfLook;
+    lastNow = now;
+    timer = setTimeout(() => { timer = undefined; untrack(() => search.look()); }, first ? 0 : 200);
     first = false;
-    return () => clearTimeout(t);
+    return () => { clearTimeout(timer); timer = undefined; };
   });
   // One list of all rows, of which those in sight are there, and the one with the focus.
   type Row = { key: string } & ({ page: OnPage; hit?: OnPage["hits"][number] } | { file: Found; hit?: Hit });
@@ -65,7 +79,7 @@
   <div class="fields">
     <button class="icon more" aria-label="Replace" title="Replace" aria-expanded={search.replacing} onclick={() => { search.replacing = !search.replacing; if (search.replacing) tick().then(() => instead?.focus()); }}><i aria-hidden="true" class="codicon codicon-chevron-{search.replacing ? 'down' : 'right'}"></i></button>
     <div class="col">
-      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") search.look(); else if (e.key === "Escape") search.query.text = ""; }} />
+      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") runNow(); else if (e.key === "Escape") { search.query.text = ""; runNow(); } }} />
         {#each ways as [way, icon, what] (way)}<button class="icon" class:active={search.query[way]} aria-label={what} title={what} aria-pressed={search.query[way]} onclick={() => (search.query[way] = !search.query[way])}><i aria-hidden="true" class="codicon codicon-{icon}"></i></button>{/each}</div>
       {#if search.replacing}
         <div class="field"><input bind:this={instead} bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
@@ -76,7 +90,7 @@
   </div>
   {#if search.done}<div class="note" role="status"><span>{search.done}</span><button class="link" disabled={search.writing} onclick={() => act(search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
 </div>
-<p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked}{#if !total}{search.paged === search.asked ? "Nothing found." : "Searching…"}{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
+<p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked === search.now}{#if !total}{search.paged === search.asked ? "Nothing found." : "Searching…"}{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
 
 <div class="results" use:sight.watch={list.length} style:padding-bottom="{12 + sight.below(list.length, shown)}px" onfocusin={(e) => (held = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key ?? held)}>
   {#each shown as { i, above } (list[i].key)}{@const r = list[i]}
@@ -125,6 +139,7 @@
   mark { background: var(--rib); color: var(--ink-hi); }
   del { background: var(--taken); }
   ins { background: var(--added); text-decoration: none; }
-  .row > .icon { display: none; }
-  .row:hover > .icon, .row:focus-within > .icon { display: grid; }
+  .row > .icon { opacity: 0; pointer-events: none; }
+  .row:hover > .icon, .row:focus-within > .icon { opacity: 1; pointer-events: auto; }
+  @media (hover: none) { .row > .icon { opacity: 1; pointer-events: auto; } }
 </style>

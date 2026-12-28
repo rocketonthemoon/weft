@@ -5,26 +5,41 @@
   import { tabRow } from "./tabs.ts";
   import type { Terminals } from "./terminals.ts";
 
-  let { height, edge, processes, terminals, chosen = $bindable(), onrestart, onstop, onnew, onend, onuse, onclose }: {
+  let { height, edge, processes, terminals, chosen = $bindable(), busy = false, onrestart, onstop, onnew, onend, onuse, onclose }: {
     height: number; edge: Snippet;
-    processes: Running[]; terminals: Terminals; chosen: string;
+    processes: Running[]; terminals: Terminals; chosen: string; busy?: boolean;
     onrestart: (id: string) => void; onstop: (id: string) => void; onnew?: () => void; onend: (id: string) => void; onuse: () => void; onclose: () => void;
   } = $props();
 
   const shown = $derived(processes.find((p) => p.id === chosen) ?? processes[0]);
+  let listEl = $state<HTMLElement>();
 
   const says = (p: Running) =>
     p.status === "running" ? "Running" : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : p.code > 0 || p.problem ? "Failed" : "Stopped";
   const failed = (p: Running) => says(p) === "Failed";
   const port = (p: Running) => p.address.replace(/^https?:\/\//, "");
+  function tabKey(e: KeyboardEvent) {
+    if (!processes.length) return;
+    const at = Math.max(0, processes.findIndex((p) => p.id === shown?.id));
+    let next = at;
+    if (e.key === "ArrowRight") next = (at + 1) % processes.length;
+    else if (e.key === "ArrowLeft") next = (at - 1 + processes.length) % processes.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = processes.length - 1;
+    else return;
+    e.preventDefault();
+    chosen = processes[next].id;
+    listEl?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+  }
 </script>
 
 <section aria-label="Terminal" style:height="{height}px">
   {@render edge()}
   <div class="head">
-    <div class="list" role="tablist" aria-label="Terminals" use:tabRow={shown?.id}>
+    <!-- svelte-ignore a11y_interactive_supports_focus -->
+    <div class="list" role="tablist" aria-label="Terminals" bind:this={listEl} use:tabRow={shown?.id} onkeydown={tabKey}>
       {#each processes as p (p.id)}
-        <button class="row" role="tab" aria-selected={p.id === shown?.id} class:on={p.id === shown?.id} title={p.by ? `${p.by} opened this terminal` : p.address ? port(p) : undefined} onclick={() => (chosen = p.id)}><i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name}</span>{#if p.by}<small>{p.by}</small>{/if}{#if failed(p)}<State is="failed" /><span class="sr">{says(p)}</span>{/if}</button>
+        <button id="term-tab-{p.id}" class="row" role="tab" tabindex={p.id === shown?.id ? 0 : -1} aria-selected={p.id === shown?.id} aria-controls="term-panel" class:on={p.id === shown?.id} title={p.by ? `${p.by} opened this terminal` : p.address ? port(p) : undefined} onclick={() => (chosen = p.id)}><i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name}</span>{#if p.by}<small>{p.by}</small>{/if}{#if failed(p)}<State is="failed" /><span class="sr">{says(p)}</span>{/if}</button>
       {/each}
     </div>
     <span class="space"></span>
@@ -32,26 +47,28 @@
       {#if !shown.own}<State is={failed(shown) ? "failed" : shown.status === "ended" ? "loose" : "runs"} /><span class="says">{says(shown)}</span>{/if}
       {#if shown.own}<button class="icon" aria-label="Close {shown.name}" title="Close this terminal, with what runs in it" onclick={() => onend(shown.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
       {:else}
-      {#if !shown.static || shown.status === "ended"}<button class="icon" aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-restart"></i></button>{/if}
-      {#if shown.status !== "ended"}<button class="icon" aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
+      {#if !shown.static || shown.status === "ended"}<button class="icon" disabled={busy} aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-restart"></i></button>{/if}
+      {#if shown.status !== "ended"}<button class="icon" disabled={busy} aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
       {/if}
     {/if}
     {#if onnew}<button class="icon" aria-label="New terminal" title="New terminal (Ctrl+Shift+`)" onclick={onnew}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     <button class="icon" aria-label="Hide the terminal" title="Hide" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="body" onpointerdown={onuse}>
+  <div id="term-panel" class="body" role="tabpanel" tabindex="-1" aria-labelledby={shown ? `term-tab-${shown.id}` : undefined} onpointerdown={onuse}>
     {#if shown}{#key shown.id}<div class="pad"><div class="term" use:terminals.show={shown.id}></div></div>{/key}{/if}
   </div>
 </section>
 
 <style>
-  section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 60px; padding-top: 13px; background: var(--seam-across) 0 0 / 100% 13px no-repeat; }
+  section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 110px; padding-top: 13px; background: var(--seam-across) 0 0 / 100% 13px no-repeat; container-type: inline-size; }
   .head { display: flex; align-items: flex-start; gap: 6px; height: 40px; flex: none; padding-right: 10px; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
   .head > :global(svg) { margin-top: 9.5px; }
   .says { flex: none; margin: 0 4px 0 2px; line-height: 31px; }
+  @container (max-width: 420px) { .says { display: none; } }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-top: 4px; border-radius: 2px; color: var(--ink-3); }
-  .icon:hover { background: var(--hover-2); color: var(--ink-hi); }
+  .icon:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
+  .icon:disabled { opacity: 0.4; cursor: default; }
   .space { flex: 1; }
   .list { display: flex; gap: 3px; min-width: 0; height: 40px; overflow-x: auto; scrollbar-width: none; }
   .row { display: flex; align-items: center; gap: 8px; flex: none; height: 31px; padding: 0 14px; color: var(--ink-3); }

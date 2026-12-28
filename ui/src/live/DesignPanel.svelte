@@ -71,8 +71,8 @@
     {#if design.same.length > 1}
       <fieldset>
         <legend>Applies to</legend>
-        <label><input type="radio" value="all" checked={design.scope === "all"} onchange={() => design.rescope("all").catch(onerror)} /><span>All {design.same.length}<small>One line of code makes all {design.same.length}, so they change together.</small></span></label>
-        <label><input type="radio" value="one" checked={design.scope === "one"} onchange={() => design.rescope("one").catch(onerror)} /><span>Only this<small>The agent adds an exception for number {nth}.</small></span></label>
+        <label><input type="radio" value="all" checked={design.scope === "all"} onchange={(e) => design.rescope("all").catch((err) => { e.currentTarget.checked = design.scope === "all"; onerror(err); })} /><span>All {design.same.length}<small>One line of code makes all {design.same.length}, so they change together.</small></span></label>
+        <label><input type="radio" value="one" checked={design.scope === "one"} onchange={(e) => design.rescope("one").catch((err) => { e.currentTarget.checked = design.scope === "one"; onerror(err); })} /><span>Only this<small>The agent adds an exception for number {nth}.</small></span></label>
       </fieldset>
     {/if}
     {#if design.look.picture || l.label === "Image" && !design.look.layout.text}<PictureField {project} {fresh} shows={design.look.picture} onshow={onpicture} {onwrote} {onerror} />{/if}
@@ -101,7 +101,7 @@
         <label class="line"><span>Weight</span><select value={v["font-weight"]} onchange={(e) => design.save("font-weight", e.currentTarget.value)}>
           {#if !weights.some(([w]) => w === v["font-weight"])}<option value={v["font-weight"]}>{v["font-weight"]}</option>{/if}
           {#each weights as [w, name] (w)}<option value={w}>{name}</option>{/each}</select></label>
-        {#if !inline}<div class="line"><span>Align</span><div class="aligns">{#each aligns as [a, name] (a)}<button aria-pressed={side(v["text-align"] ?? "") === a} onclick={() => design.save("text-align", a)}>{name}</button>{/each}</div></div>{/if}
+        {#if !inline}<div class="line"><span>Align</span><div class="aligns" role="group" aria-label="Align">{#each aligns as [a, name] (a)}<button aria-pressed={side(v["text-align"] ?? "") === a} onclick={() => design.save("text-align", a)}>{name}</button>{/each}</div></div>{/if}
         {@render colour("Colour", "color")}
       </section>
     {/if}
@@ -124,7 +124,7 @@
         </div>
       {:else}
         {#if s?.state === "saving"}<span class="says">Saving</span>
-        {:else if s}<span class="says"><i aria-hidden="true" class="codicon codicon-check"></i>Saved in code<button class="link" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>
+        {:else if s}<span class="says"><i aria-hidden="true" class="codicon codicon-check"></i>Saved in code<button class="link" title="{s.file}, line {s.line}" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>
         {:else if last}<span class="says last" title="The last change: {names[last.property]} of {last.on}">Last: {names[last.property]} of {last.on}</span>{/if}
         {#if last}<button class="reset" title="Undo {names[last.property]} of {last.on} ({mac ? '⌘Z' : 'Ctrl+Z'})" onclick={() => turn(false)}><i aria-hidden="true" class="codicon codicon-discard"></i>Undo</button>{/if}
         {#if design.mine > 1}<button class="reset" title="Undo all {design.mine} changes of this one: {list([...new Set(design.done.slice(-design.mine).map((e) => names[e.property]))])}" onclick={() => design.reset().catch(onerror)}>Reset</button>{/if}
@@ -171,14 +171,14 @@
   .aligns button:hover { color: var(--ink-hi); }
   .aligns button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .state { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
-  .says { display: flex; flex: 1; align-items: center; gap: 6px; }
+  .says { display: flex; flex: 1; min-width: 0; overflow: hidden; align-items: center; gap: 6px; }
   .says i { color: var(--lichen); }
-  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .reset { display: flex; align-items: center; gap: 5px; }
   .reset:hover { color: var(--ink-hi); }
   .asks { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
-  .does { display: flex; gap: 6px; }
+  .does { display: flex; flex-wrap: wrap; gap: 6px; }
   .does button { min-height: 28px; padding: 0 12px; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; }
   .does button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .does .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
