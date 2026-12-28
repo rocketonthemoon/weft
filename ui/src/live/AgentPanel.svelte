@@ -408,15 +408,16 @@
     {/if}
     {#if t?.queue?.length}
       {@const n = t.queue.length}
+      {@const waitsSignIn = t.status === "signin" || !!t.signing}
       {@const kept = t.queue.filter((q) => q.kept).length}
-      {@const ready = t.status !== "starting" && t.status !== "signin"}
-      {@const state = (q: Waiting) => (q.kept ? "Not sent, as the agent stopped" : q.given ? "Read at the next step" : t.midway && agents.busy && !q.from && !q.text.startsWith("/") ? "Waiting" : "Sent when done")}
+      {@const ready = t.status !== "starting" && !waitsSignIn}
+      {@const state = (q: Waiting) => (q.kept ? "Not sent, as the agent stopped" : waitsSignIn ? "Sent once you sign in" : q.given ? "Read at the next step" : t.midway && agents.busy && !q.from && !q.text.startsWith("/") ? "Waiting" : "Sent when done")}
       <div class="queue" role="group" aria-label="Messages that wait">
         {#if n > 1}
           {@const top = t.queue[n - 1]}
           {@const over = kept === n}
           <div class="queued pile" class:three={n > 2} class:line>
-            <button class="what" aria-expanded={line} aria-label="{n} messages wait" title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small>{over ? n : n - kept} {over ? "not sent" : "waiting"}{kept && !over ? `, ${kept} not sent` : ""}<i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
+            <button class="what" aria-expanded={line} aria-label="{n} messages wait" title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small>{waitsSignIn && !over ? `${n - kept} sent once you sign in${kept ? `, ${kept} not sent` : ""}` : `${over ? n : n - kept} ${over ? "not sent" : "waiting"}${kept && !over ? `, ${kept} not sent` : ""}`}<i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
             {#if ready}<button class="choose" aria-label="Send all now" title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping} onclick={() => act("queue", { send: true })}>{line ? "Send all" : agents.busy && !over ? "Send now" : "Send"}</button>{/if}
             {#if !line && !top.given && !top.from}<button class="icon" aria-label="Edit" title="Edit this one" onclick={() => take(top.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
           </div>
@@ -434,7 +435,7 @@
     </div>
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
     <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
+      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime }) => ({ data, mime })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -570,7 +571,7 @@
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
   /* In a low window it is one line. */
   .low .edits { flex-flow: row wrap; align-items: center; padding: 4px 4px 4px 10px; }
-  .low .edits .sum { flex: 1; width: 0; padding-right: 0; }
+  .low .edits .sum { flex: 1 1 80px; min-width: 0; padding-right: 0; }
   .low .edits .sum strong, .low .edits .tools .space { display: none; }
   .low .edits .tools button:not(.see) { padding: 0 8px; }
   .low .edits .tools .see { margin-right: 4px; }
@@ -579,7 +580,7 @@
   .sum strong { color: var(--ink-hi); font-weight: 600; }
   .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space { flex: 1; }
-  .plus, .minus { font: 12px/19px var(--mono); }
+  .plus, .minus { flex: none; font: 12px/19px var(--mono); }
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
   .edits ul { margin: 0; padding: 0 6px 0 24px; list-style: none; max-height: 132px; overflow: auto; }

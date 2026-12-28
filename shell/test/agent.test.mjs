@@ -499,3 +499,21 @@ test("an agent with a subscription signs in, in the person's browser", async () 
   // What was asked before goes on by itself.
   await win.locator(".thread > .says", { hasText: "welcome aboard" }).waitFor();
 });
+
+test("a message waiting for sign-in does not say the agent stopped", async () => {
+  await win.getByRole("button", { name: "Agent settings" }).click().catch(() => win.getByLabel("Settings").click());
+  await win.getByRole("button", { name: "Agents", exact: true }).first().click().catch(() => {});
+  await ownAgent(win);
+  await win.getByLabel("Name", { exact: true }).fill("Steward");
+  await win.getByLabel("Command").fill(fake);
+  await win.getByLabel("Variables, one per line").fill(`FAKE_SIGNIN=${path.join(tmp, "steward-signed-in")}`);
+  await win.getByRole("button", { name: "Save" }).click();
+  await win.locator(".mine", { hasText: "Steward" }).getByRole("button", { name: "Start a thread" }).click();
+  await win.locator(".settings").waitFor({ state: "detached" });
+  await win.getByLabel("Message Steward").fill("say ready to sail");
+  await win.keyboard.press("Enter");
+  await win.getByText("Steward wants you to sign in").waitFor();
+  await win.getByText("Sent once you sign in").waitFor();
+  assert.equal(await win.getByText(/Not sent, as the agent stopped/).count(), 0);
+  assert.equal(await win.getByRole("group", { name: "Messages that wait" }).getByRole("button", { name: "Send now" }).count(), 0);
+});

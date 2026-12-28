@@ -241,3 +241,27 @@ export function fit(list: Artboard[], width: number, height: number, margin = Ma
   const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 2 * margin) / w, (height - margin - top) / h)));
   return { z, x: (width - w * z) / 2 - x0 * z, y: (height + top - margin - h * z) / 2 - y0 * z };
 }
+
+export interface Badge { under: boolean; right: boolean; inside: boolean }
+
+/** Where each mark's number stands on a page so none covers its own element or another number. */
+export function markBadges(marks: readonly { x: number; y: number; width: number; height: number }[], z: number): Badge[] {
+  const s = 20 / Math.max(z, MIN_ZOOM);
+  const pad = 2 / Math.max(z, MIN_ZOOM);
+  const hits = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  return marks.map((m, idx) => {
+    const opts: (Badge & { box: { x: number; y: number; w: number; h: number }; fits: boolean })[] = [
+      { under: false, right: false, inside: false, box: { x: m.x, y: m.y - s - pad, w: s, h: s }, fits: m.y - s - pad >= 0 && m.x + s <= WIDTH },
+      { under: true, right: false, inside: false, box: { x: m.x, y: m.y + m.height + pad, w: s, h: s }, fits: m.y + m.height + s + pad <= HEIGHT && m.x + s <= WIDTH },
+      { under: false, right: true, inside: false, box: { x: m.x + m.width - s, y: m.y - s - pad, w: s, h: s }, fits: m.y - s - pad >= 0 && m.x + m.width - s >= 0 },
+      { under: true, right: true, inside: false, box: { x: m.x + m.width - s, y: m.y + m.height + pad, w: s, h: s }, fits: m.y + m.height + s + pad <= HEIGHT && m.x + m.width - s >= 0 },
+    ];
+    const free = (o: typeof opts[number]) => o.fits && !placed.some((p) => hits(o.box, p));
+    const clear = (o: typeof opts[number]) => free(o) && !marks.some((k, j) => j !== idx && hits(o.box, { x: k.x, y: k.y, w: k.width, h: k.height }));
+    const pick = opts.find(clear) ?? opts.find(free) ?? opts.find((o) => o.fits) ?? { under: false, right: false, inside: true, box: { x: m.x, y: m.y, w: s, h: s } };
+    placed.push(pick.box);
+    return { under: pick.under, right: pick.right, inside: pick.inside };
+  });
+}

@@ -24,6 +24,7 @@
   const mac = /Mac/.test(navigator.platform);
   const t = $derived(agents.thread);
   const empty = $derived(!draft.text.trim() && !draft.images.length);
+  const begun = $derived(!empty || draft.marks.length > 0);
   const name = $derived(agents.agent?.name ?? "the agent");
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const full = $derived(t?.size && t.used ? Math.min(100, Math.round((t.used / t.size) * 100)) : 0);
@@ -36,8 +37,8 @@
   const only = (kind: string) => { const l = asks.filter((c) => c.kind === kind); return l.length === 1 ? l[0] : undefined; };
   const no = $derived(only("reject_once"));
   let older = $state(false);
-  $effect(() => { void [agents.question?.id, agents.open]; older = untrack(() => !empty); });
-  $effect(() => { if (empty) older = false; });
+  $effect(() => { void [agents.question?.id, agents.open]; older = untrack(() => begun); });
+  $effect(() => { if (!begun) older = false; });
   // A question with nothing to say no to, such as which of two ways: other words are an answer too.
   const free = $derived(asks.length > 0 && !asks.some((c) => c.kind.startsWith("reject")));
   const instead = $derived((!!no || free) && !older);
@@ -49,11 +50,14 @@
       await agents.act("stop").catch(fail); // it asks no more, and gets these words next
       return send();
     }
-    if (!(await pictured())) return;
-    const r = $state.snapshot(draft) as Request;
+    const q = agents.question;
+    const choice = no.id;
+    if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
+    const { more, ...r } = $state.snapshot(draft) as Request;
+    if (more) r.text = `${r.text}\n\n---\n${more}`;
     draft = { text: "", images: [], about: null, marks: [], files: [] };
     found = [];
-    await onanswer(no.id, r).catch((e) => { back(r); fail(e); });
+    await onanswer(choice, r).catch((e) => { back(r); fail(e); });
   }
   function back(r: Request) {
     agents.back(agents.open, r);
@@ -73,13 +77,18 @@
   /** True if there is nothing to send. */
   function goalAlone(): boolean {
     const m = draft.text.trim().match(/^\/goal(?:\s+(\w+))?$/);
-    if (!m || m[1] && !["clear", "stop", "off", "reset", "cancel", "none", "pause", "resume"].includes(m[1].toLowerCase())) return false;
+    const word = m?.[1]?.toLowerCase();
+    const act = word && ({ clear: "clear", stop: "clear", off: "clear", reset: "clear", cancel: "clear", none: "clear", pause: "pause", resume: "resume" } as Record<string, string>)[word];
+    if (!m || (word && !act)) return false;
     if (t?.goal) {
-      if (!m[1]) draft.text = ""; // it stands above
-      return !m[1];
+      draft.text = "";
+      found = [];
+      hint = "";
+      if (act) agents.act("goal", { do: act }).catch(fail);
+      return true;
     }
     bad = false;
-    hint = m[1] ? "There is no goal in this thread." : "Write what should be true when it is done, such as: /goal all tests pass";
+    hint = word ? "There is no goal in this thread." : "Write what should be true when it is done, such as: /goal all tests pass";
     return true;
   }
 
@@ -98,11 +107,11 @@
 
   /** now: the agent stops for it. */
   export async function send(now = false) {
-    if (!(await pictured())) return;
     if (empty) {
       if (draft.marks.length) [hint, bad] = [draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.", false];
       return;
     }
+    if (!(await pictured()) || empty) return;
     if (/^\s*\/(usage|cost)\s*$/.test(draft.text)) return usage();
     if (goalAlone()) return;
     const plan = draft.text.match(/^\s*\/schedule(?:\s+([^]*))?$/);
@@ -210,7 +219,7 @@
       onanswer(yes.id).catch(onerror);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (instead) reject();
+      if (instead && !empty) reject();
       else send((e.ctrlKey || e.metaKey) && agents.busy && !asks.length);
     } else if (e.key === "Escape" && (agents.busy || agents.checking || starts) && !t?.stopping) agents.act("stop").catch(onerror);
   }
