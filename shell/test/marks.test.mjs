@@ -290,4 +290,103 @@ test("the tools: move the canvas over a page, and drag with Comment to ask about
   assert.match(await rows().innerText(), /Area/);
   assert.equal(await win.locator(".tools").getByRole("button", { name: "Use the app" }).getAttribute("aria-pressed"), "true");
   await shoot("tools-asked");
+  // Leave draft clean for following tests.
+  await rows().first().getByRole("button", { name: /^Remove/ }).click();
+});
+
+test("stacked marks do not cover each other's numbers", async () => {
+  await tool().click();
+  await win.keyboard.down("Shift");
+  await click("h1");
+  await rows().nth(0).waitFor();
+  await click("p");
+  await rows().nth(1).waitFor();
+  await win.keyboard.up("Shift");
+  await until(async () => (await win.locator(".world .mark b").count()) === 2, "two badges");
+  const b0 = await win.locator(".world .mark b").nth(0).boundingBox();
+  const b1 = await win.locator(".world .mark b").nth(1).boundingBox();
+  const hits = b0.x < b1.x + b1.width && b0.x + b0.width > b1.x && b0.y < b1.y + b1.height && b0.y + b0.height > b1.y;
+  assert.equal(hits, false, JSON.stringify({ b0, b1 }));
+  for (let i = 0; i < 2; i++) {
+    const m = await win.locator(".world .mark").nth(i).boundingBox();
+    const b = await win.locator(".world .mark b").nth(i).boundingBox();
+    assert.ok(b.y + b.height <= m.y + 3 || b.y >= m.y + m.height - 3, JSON.stringify({ m, b }));
+  }
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+});
+
+test("marks with permission questions: empty hint, mark-while-asking, mark-before-question, and stop race", async () => {
+  const asks = () => win.getByRole("group", { name: "The agent asks" });
+  const idle = () => until(async () => !(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).count()) && !(await asks().count()), "agent idle");
+
+  // 1. Mark with no text while agent asks shows hint instead of silently doing nothing.
+  await box().fill("run echo nope>mark-hint");
+  await box().press("Enter");
+  await asks().waitFor();
+  await tool().click();
+  await click("h1");
+  await rows().locator("img").waitFor();
+  await box().focus();
+  await box().press("Enter");
+  await win.getByText("Write what should change there.").waitFor();
+
+  // 2. Marking while asking and immediately sending with text delivers both mark and image.
+  await rows().first().getByRole("button", { name: /^Remove/ }).click();
+  await tool().click();
+  await click("h1");
+  await box().fill("tell");
+  await box().press("Enter");
+  await until(async () => {
+    const all = await win.locator(".thread .says").allTextContents();
+    return all.some((t) => /Split to Hvar/.test(t) && /"type":\s*"image"/.test(t));
+  }, "follow-up received mark and screenshot");
+  await idle();
+
+  // 3. A mark placed before a permission question arrives makes Send later primary.
+  await box().fill('tool page_wait {"text":"never-there","seconds":2}\nrun echo ok>mark-later');
+  await box().press("Enter");
+  await tool().click();
+  await click("h1");
+  await rows().locator("img").waitFor();
+  await asks().waitFor();
+  await box().fill("say about the heading");
+  await until(async () => /first/.test((await button("Send later").getAttribute("class")) || ""), "Send later is primary");
+  await asks().getByRole("button", { name: "Allow" }).click();
+  await idle();
+  await box().fill("");
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+
+  // 4. Stopping while a mark screenshot + reject is in flight throws no pageerror.
+  await box().fill("run echo race>mark-race");
+  await box().press("Enter");
+  await asks().waitFor();
+  await tool().click();
+  await click("h1");
+  await box().fill("tell");
+  const press = box().press("Enter");
+  await win.keyboard.press("Escape").catch(() => {});
+  await press.catch(() => {});
+  if (await asks().count()) await asks().getByRole("button", { name: "Reject" }).click().catch(() => {});
+  await idle();
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+});
+
+test("/goal pause and /goal clear preserve pending draft marks", async () => {
+  const idle = () => until(async () => !(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).count()), "agent idle");
+  await box().fill("/goal make the ferry faster\nsay Working on goal");
+  await box().press("Enter");
+  await win.getByRole("region", { name: "Goal" }).waitFor();
+  await idle();
+  await tool().click();
+  await click("h1");
+  await rows().locator("img").waitFor();
+  await box().fill("/goal pause");
+  await box().press("Enter");
+  await win.getByRole("region", { name: "Goal" }).getByText(/paused/i).waitFor();
+  assert.equal(await rows().count(), 1, "/goal pause keeps draft marks");
+  await box().fill("/goal clear");
+  await box().press("Enter");
+  await win.getByRole("region", { name: "Goal" }).waitFor({ state: "detached" });
+  assert.equal(await rows().count(), 1, "/goal clear keeps draft marks");
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
 });

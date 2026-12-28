@@ -404,11 +404,12 @@
     {/if}
     {#if t?.queue?.length}
       {@const n = t.queue.length}
-      <div class="queue" role="group" aria-label={agents.busy ? "Sent next" : "Not sent"}>
-        {#if n > 2 || !agents.busy}<div class="of"><span>{agents.busy ? `${n} messages are sent next` : `Not sent, as the agent stopped${n > 2 ? `: ${n} messages` : ""}`}</span>{#if n > 2}<button class="link" aria-expanded={line} onclick={() => (line = !line)}>{line ? "Hide" : "Show"}</button>{/if}</div>{/if}
+      {@const waitsSignIn = t.status === "signin" || !!t.signing}
+      <div class="queue" role="group" aria-label={agents.busy || waitsSignIn ? "Sent next" : "Not sent"}>
+        {#if n > 2 || !agents.busy}<div class="of"><span>{waitsSignIn ? (n === 1 ? "Sent once you sign in" : `${n} messages are sent once you sign in`) : agents.busy ? `${n} messages are sent next` : `Not sent, as the agent stopped${n > 2 ? `: ${n} messages` : ""}`}</span>{#if n > 2}<button class="link" aria-expanded={line} onclick={() => (line = !line)}>{line ? "Hide" : "Show"}</button>{/if}</div>{/if}
         {#if n <= 2 || line}{#each t.queue as q, i (i)}
-          <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={!agents.busy}></i><span title={q}>{q}</span>
-            {#if !agents.busy}<button class="choose" aria-label="Send now" onclick={() => act("queue", { at: i, send: true })}>Send</button>{/if}
+          <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={!agents.busy && !waitsSignIn}></i><span title={q}>{q}</span>
+            {#if !agents.busy && !waitsSignIn}<button class="choose" aria-label="Send now" onclick={() => act("queue", { at: i, send: true })}>Send</button>{/if}
             <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
         {/each}{/if}
       </div>
@@ -417,7 +418,7 @@
     </div>
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
     <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { atEnd = true; const id = agents.open; await agents.act("answer", { entry: agents.question!.id, choice, instead }); if (instead) agents.sent(id, instead); }} />
+      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime }) => ({ data, mime })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -536,7 +537,7 @@
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
   /* In a low window it is one line. */
   .low .edits { flex-flow: row wrap; align-items: center; padding: 4px 4px 4px 10px; }
-  .low .edits .sum { flex: 1; width: 0; padding-right: 0; }
+  .low .edits .sum { flex: 1 1 80px; min-width: 0; padding-right: 0; }
   .low .edits .sum strong, .low .edits .tools .space { display: none; }
   .low .edits .tools button:not(.see) { padding: 0 8px; }
   .low .edits .tools .see { margin-right: 4px; }
@@ -545,7 +546,7 @@
   .sum strong { color: var(--ink-hi); font-weight: 600; }
   .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space { flex: 1; }
-  .plus, .minus { font: 12px/19px var(--mono); }
+  .plus, .minus { flex: none; font: 12px/19px var(--mono); }
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
   .edits ul { margin: 0; padding: 0 6px 0 24px; list-style: none; max-height: 132px; overflow: auto; }

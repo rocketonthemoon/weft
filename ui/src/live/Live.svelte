@@ -2379,8 +2379,9 @@
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {@const list = a ? marksOn(f.name, f.path) : []}
           {#if a && list.length}
+            {@const badges = model.markBadges(list, cam.z)}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
-              {#each list as m (m.id)}<div class="mark" class:under={m.y * cam.z < 24} class:inside={m.y * cam.z < 24 && (model.HEIGHT - m.y - m.height) * cam.z < 24} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px">{#if draft.marks.length > 1}<b>{m.n}</b>{/if}</div>{/each}
+              {#each list as m, i (m.id)}<div class="mark" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px">{#if draft.marks.length > 1}<b>{m.n}</b>{/if}</div>{/each}
             </div>
           {/if}
         {/each}{/if}
@@ -2573,7 +2574,9 @@
   /* The number stands on the outline, so that it covers nothing of what is marked. At the top of a page it stands under it, and only inside of what fills the page. */
   .mark b { position: absolute; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
   .mark.under b { top: 100%; bottom: auto; transform-origin: 0 0; }
-  .mark.inside b { top: 0; }
+  .mark.right b { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
+  .mark.under.right b { transform-origin: 100% 0; }
+  .mark.inside b { top: 0; bottom: auto; transform-origin: 0 0; }
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
   /* On a page of any colour: a light line with a dark one on both sides. */
   .same { position: absolute; border: calc(1px * var(--u)) solid var(--blue); box-shadow: var(--around); }
