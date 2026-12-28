@@ -185,12 +185,12 @@ test("a hostile page gets nothing of weft", async () => {
   for (const [what, how] of Object.entries(results)) assert.equal(how, "refused", what);
   assert.equal(await win.locator("footer").textContent().then((t) => t.trim()), origin.replace("http://", ""));
   assert.match(win.url(), /^http:\/\/localhost:\d+\/$/);
-  // A window of the app that goes to weft's address gets the closed door.
-  const popup = weft.waitForEvent("window");
-  await page.evaluate((u) => { window.open(u); }, win.url());
-  const w = await popup;
-  await until(async () => (await w.textContent("body")).includes("forbidden"), "weft refuses the window");
-  await w.close();
+  // A window of the app that goes to weft's address is denied before opening.
+  const before = weft.windows().length;
+  const opened = await page.evaluate((u) => window.open(u) !== null, win.url());
+  assert.equal(opened, false, "weft refuses the window");
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.equal(weft.windows().length, before, "no popup opened for weft's address");
 });
 
 test("a page that was opened by its address can be exported too", async () => {

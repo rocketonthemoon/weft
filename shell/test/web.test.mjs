@@ -51,7 +51,16 @@ before(async () => {
   await weft.evaluate(({ session }, port) => {
     const html = (body, more = {}) => new Response(`<!doctype html>${body}`, { headers: { "content-type": "text/html; charset=utf-8", ...more } });
     globalThis.asked = [];
-    session.fromPartition("persist:web").protocol.handle("https", async (q) => {
+    const webSession = session.fromPartition("persist:web");
+    const realResolve = webSession.resolveHost.bind(webSession);
+    webSession.resolveHost = (host, ...rest) => {
+      const h = String(host).toLowerCase().replace(/\.+$/, "");
+      if (h === "example.com" || h.endsWith(".example.com") || h.endsWith(".example.net") || h === "duckduckgo.com") {
+        return Promise.resolve({ endpoints: [{ address: "93.184.216.34" }] });
+      }
+      return realResolve(host, ...rest);
+    };
+    webSession.protocol.handle("https", async (q) => {
       const u = new URL(q.url);
       globalThis.asked.push(q.url);
       if (u.hostname === "docs.example.com" && u.pathname === "/ferry") return html(`<title>Ferries</title><nav><a href=/a>Everything else</a></nav><main><h1>Ferries to Hvar</h1><p>They leave at <b>nine</b>. See <a href="/times?day=1">the times</a>.</p><pre>a  b
