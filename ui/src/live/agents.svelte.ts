@@ -24,6 +24,7 @@ export class Agents {
   /** What the agent just did in the open thread. Entries that are only read again are not news. */
   news = $state.raw<{ thread: string; entry: Entry } | null>(null);
   #project = 0;
+  #startSeq = 0;
   /** Every step of the thread shows, with its time. */
   details = $state(false);
   #coming = $state(""); // the agent of a thread that is being made
@@ -64,6 +65,10 @@ export class Agents {
   async show(project: number) {
     if (project !== this.#project) {
       this.#project = project;
+      this.#startSeq++;
+      this.#coming = "";
+      this.#started = null;
+      this.news = null;
       this.threads = [];
       this.entries = [];
       this.open = "";
@@ -76,6 +81,7 @@ export class Agents {
   }
 
   async read(id: string, carry = false) {
+    const project = this.#project;
     if (id !== this.open) {
       this.entries = [];
       this.opens(this.open, id, carry);
@@ -83,7 +89,7 @@ export class Agents {
     this.open = id;
     if (!id) return;
     const r = await this.ask<{ thread: Thread; entries: Entry[] }>("GET", `/live/thread?id=${id}`);
-    if (this.open !== id) return;
+    if (project !== this.#project || this.open !== id) return;
     this.#head(r.thread);
     this.#merge(r.entries);
   }
@@ -130,6 +136,8 @@ export class Agents {
   async start(agent: string, alone = false) {
     // The old thread is left at once, so that nothing typed from now on goes there.
     const before = this.open;
+    const project = this.#project;
+    const seq = ++this.#startSeq;
     const carry = !alone || !before;
     if (before) this.opens(before, "", carry);
     this.open = "";
@@ -139,18 +147,21 @@ export class Agents {
     this.#started = coming;
     try {
       const t = await coming;
+      if (project !== this.#project) return t.id;
       this.#head(t);
-      if (!this.open) {
+      if (seq === this.#startSeq && !this.open) {
         this.opens("", t.id, true);
         this.open = t.id;
       }
       return t.id;
     } catch (e) {
-      if (!this.open) this.read(before, true).catch(() => {});
+      if (project === this.#project && seq === this.#startSeq && !this.open) this.read(before, true).catch(() => {});
       throw e;
     } finally {
-      this.#coming = "";
-      this.#started = null;
+      if (seq === this.#startSeq) {
+        this.#coming = "";
+        this.#started = null;
+      }
     }
   }
 

@@ -14,7 +14,9 @@
   let list = $state.raw<Review[]>([]);
   let path = $state("");
   let loaded = $state(false);
+  let pending = $state("");
   let turn = 0;
+  let seen = "";
   const shown = $derived(list.find((f) => f.path === path) ?? list[0]);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
@@ -27,38 +29,59 @@
     return [...new Set(names.filter((n) => !!n))].slice(0, 3).map((n) => `“${n!.slice(0, 40)}”`).join(", ");
   }
 
-  async function load() {
+  async function load(thread = agents.open) {
     const n = ++turn;
     try {
       const r = await agents.review();
-      if (n === turn) [list, loaded] = [r, true];
+      if (n === turn && thread === agents.open) [list, loaded] = [r, true];
     } catch (e) {
-      onerror(e);
+      if (n === turn && thread === agents.open) onerror(e);
     }
   }
   $effect(() => {
     void agents.look;
-    void agents.open;
-    load();
+    const thread = agents.open;
+    if (thread !== seen) {
+      seen = thread;
+      list = [];
+      path = "";
+      loaded = false;
+    }
+    load(thread);
   });
 
   async function act(what: string, p: string) {
+    const thread = agents.open;
+    if (!thread || pending === thread) return;
+    pending = thread;
     try {
       const r = await agents.act(what, { path: p });
+      if (thread !== agents.open) return;
       if (r.left?.length) onnote(`${r.left.join(", ")} changed since the agent was done, so weft left it alone. Reject its changes one by one instead.`);
-      await load();
-      if (!list.length) ondone();
+      await load(thread);
+      if (thread === agents.open && loaded && !list.length) ondone();
     } catch (e) {
-      onerror(e);
+      if (thread === agents.open) onerror(e);
+    } finally {
+      if (pending === thread) pending = "";
     }
   }
   async function hunk(at: number, keep: boolean) {
+    const thread = agents.open;
+    const f = shown;
+    if (!thread || !f || pending === thread) return;
+    pending = thread;
     try {
-      list = await agents.hunk(shown.path, shown.rev, at, keep);
+      const next = await agents.hunk(f.path, f.rev, at, keep);
+      if (thread !== agents.open) return;
+      list = next;
       if (!list.length) ondone();
     } catch (e) {
+      if (thread !== agents.open) return;
       onerror(e);
-      load();
+      load(thread);
+    } finally {
+      if (pending === thread) pending = "";
     }
   }
   let body: HTMLElement | undefined = $state();
@@ -87,12 +110,12 @@
   </div>
   {#if shown}
     <div class="bar"><State is="review" /><button class="path" title="Open the file" disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}{short(shown.path)}</button><span class="g"></span>
-      <button class="plain" disabled={agents.busy} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy} onclick={() => act("keep", shown.path)}>Keep file</button></div>
+      <button class="plain" disabled={agents.busy || pending === agents.open} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy || pending === agents.open} onclick={() => act("keep", shown.path)}>Keep file</button></div>
     <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}
         <div class="hunk" tabindex="-1" role="group" aria-label="Change at line {line(h)}">
-          <div class="which"><b title="F7: next change, Shift+F7: the one before">Line {line(h)}</b>{#if isDesign(shown.path) && layers(h)}<span>{layers(h)}</span>{/if}{#if h.yours}<em title="Reject takes back both.">You changed this place too</em>{/if}<span class="g"></span><button class="plain" disabled={agents.busy} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button class="plain" disabled={agents.busy} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
+          <div class="which"><b title="F7: next change, Shift+F7: the one before">Line {line(h)}</b>{#if isDesign(shown.path) && layers(h)}<span>{layers(h)}</span>{/if}{#if h.yours}<em title="Reject takes back both.">You changed this place too</em>{/if}<span class="g"></span><button class="plain" disabled={agents.busy || pending === agents.open} aria-label="Reject the change at line {line(h)}{h.yours ? ', with your own' : ''}" onclick={() => hunk(i, false)}>{h.yours ? "Reject both" : "Reject"}</button><button class="plain" disabled={agents.busy || pending === agents.open} aria-label="Keep the change at line {line(h)}" onclick={() => hunk(i, true)}>Keep</button></div>
           <DiffLines hunk={h} numbers path={shown.path} wrap={isDesign(shown.path)} />
         </div>
       {/each}

@@ -38,7 +38,10 @@
         if (!on) return;
         picture = typeof p === "string" ? p : "";
         requestAnimationFrame(() => { if (on) shell.web("show", id, null).catch(onerror); });
-      }).catch(onerror);
+      }, (e) => {
+        if (on) shell.web("show", id, null).catch(() => {});
+        onerror(e);
+      });
       return () => { on = false; };
     }
     const lay = () => {

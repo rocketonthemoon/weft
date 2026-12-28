@@ -29,6 +29,7 @@
   });
 
   async function to(b: Branch, aside = false) {
+    if (busy) return;
     if (b.here) return onclose();
     busy = true;
     const had = git.count;
@@ -48,6 +49,7 @@
     }
   }
   async function make() {
+    if (busy) return;
     busy = true;
     try {
       await git.act("switch", "/create", { name: fresh });
@@ -66,7 +68,7 @@
     else if (way) return;
     else if (e.key === "ArrowDown") at = Math.min(rows - 1, at + 1);
     else if (e.key === "ArrowUp") at = Math.max(0, at - 1);
-    else if (e.key === "Enter") use(at);
+    else if (e.key === "Enter") { if (!busy) use(at); }
     else return;
     e.preventDefault();
     e.stopPropagation();

@@ -78,11 +78,48 @@
 
   // What does not stand in the file: agents could change it there, or it is a secret, or it belongs to one project.
   let rules = $state.raw<string[]>([]);
-  $effect(() => { if (project) { void agents.thread?.status; agents.allowed().then((r) => (rules = r), onerror); } });
   let can = $state.raw<HandGroup[]>([]);
-  $effect(() => { if (project) agents.hands().then((g) => (can = g), onerror); });
-  const turn = async (id: string, on: boolean) => { try { can = await agents.setHands(id, on); } catch (e) { can = [...can]; onerror(e); } };
-  const forget = async (r: string) => { await agents.disallow(r); rules = await agents.allowed(); };
+  let kept = $state(-1);
+  let sure = $state(false);
+  const same = (nowId: number, nowProject: string) => id === nowId && project === nowProject;
+  $effect(() => {
+    void [id, project];
+    rules = [];
+    can = [];
+    kept = -1;
+    sure = false;
+  });
+  $effect(() => {
+    const [nowId, nowProject] = [id, project];
+    if (!nowProject) return;
+    void agents.thread?.status;
+    let alive = true;
+    agents.allowed().then((r) => { if (alive && same(nowId, nowProject)) rules = r; }, (e) => { if (alive && same(nowId, nowProject)) onerror(e); });
+    return () => { alive = false; };
+  });
+  $effect(() => {
+    const [nowId, nowProject] = [id, project];
+    if (!nowProject) return;
+    let alive = true;
+    agents.hands().then((g) => { if (alive && same(nowId, nowProject)) can = g; }, (e) => { if (alive && same(nowId, nowProject)) onerror(e); });
+    return () => { alive = false; };
+  });
+  const turn = async (handId: string, on: boolean) => {
+    const [nowId, nowProject] = [id, project];
+    try {
+      const next = await agents.setHands(handId, on);
+      if (same(nowId, nowProject)) can = next;
+    } catch (e) {
+      if (same(nowId, nowProject)) { can = [...can]; onerror(e); }
+    }
+  };
+  const forget = async (r: string) => {
+    const [nowId, nowProject] = [id, project];
+    await agents.disallow(r);
+    if (!same(nowId, nowProject)) return;
+    const next = await agents.allowed();
+    if (same(nowId, nowProject)) rules = next;
+  };
   let hasKey = $state(false);
   let key = $state("");
   $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
@@ -90,12 +127,24 @@
   const hasExa = $derived(settings.now["web.searchWith"] === "exa");
   let forgot = $state("");
   const forgetSites = async () => { forgot = "now"; try { await core.shell?.web("forget"); forgot = "done"; } catch (e) { forgot = ""; onerror(e); } };
-  let kept = $state(-1);
-  let sure = $state(false);
-  const past = <T>(what: string) => core.call<T>("POST", `/live/history/${what}?project=${id}`, {});
-  const measure = () => past<{ size: number }>("size").then((r) => (kept = r.size));
-  $effect(() => { if (id) measure().catch(onerror); });
-  const clear = async () => { sure = false; await past("clear"); await measure(); };
+  const past = <T>(what: string, forId = id) => core.call<T>("POST", `/live/history/${what}?project=${forId}`, {});
+  const measure = async (forId = id) => {
+    const r = await past<{ size: number }>("size", forId);
+    if (id === forId) kept = r.size;
+  };
+  $effect(() => {
+    const nowId = id;
+    if (!nowId) return;
+    let alive = true;
+    past<{ size: number }>("size", nowId).then((r) => { if (alive && id === nowId) kept = r.size; }, (e) => { if (alive && id === nowId) onerror(e); });
+    return () => { alive = false; };
+  });
+  const clear = async () => {
+    const nowId = id;
+    sure = false;
+    await past("clear", nowId);
+    if (id === nowId) await measure(nowId);
+  };
 </script>
 
 {#snippet row(s: Setting)}

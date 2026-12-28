@@ -26,7 +26,12 @@
   $effect(() => {
     if (!shown.commit) void git.tick;
     const at = key;
-    if (!at) return void (diff = null);
+    if (!at) {
+      turn++;
+      read = "";
+      diff = null;
+      return;
+    }
     untrack(() => {
       if (shown.commit && at === read) return;
       const n = ++turn;

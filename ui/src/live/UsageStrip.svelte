@@ -5,7 +5,7 @@
 
   let { quota, context, by, open, asking, untold, wrong, own, onopen, onclose, onweb }: {
     quota?: Quota; context?: { used: number; size: number; compact?: () => void }; by: string; open: boolean; asking: boolean; untold: boolean; wrong: string; own?: () => void; // the agent has a command of its own for it
-    onopen: () => void; onclose: () => void; onweb: (address: string) => void;
+    onopen: () => void; onclose: (restoreFocus?: boolean) => void; onweb: (address: string) => void;
   } = $props();
 
   const pools = $derived((quota?.pools ?? []).filter((p) => p.meters?.length || p.description || p.state));
@@ -22,14 +22,20 @@
     .sort((a, b) => Number(b.m.status === "exceeded") - Number(a.m.status === "exceeded"))[0]);
   const key = $derived(near ? `${near.p.poolId} ${near.m.meterId} ${near.m.status} ${near.m.resetsAt ?? ""}` : "");
   let seen = $state("");
-  function esc(e: KeyboardEvent) { if (open && e.key === "Escape") { e.stopPropagation(); onclose(); } }
+  let section = $state<HTMLElement>();
+  function esc(e: KeyboardEvent) {
+    if (!open || e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+    e.stopPropagation();
+    const active = document.activeElement;
+    onclose(!active || active === document.body || !!section?.contains(active));
+  }
 </script>
 
-<svelte:window onkeydowncapture={esc} />
+<svelte:window onkeydown={esc} />
 
 {#if open}
-  <section class="usage" aria-label="Usage">
-    <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+  <section class="usage" aria-label="Usage" bind:this={section}>
+    <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={() => onclose()}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     <div class="told" role="status">
     {#if wrong}<p>{wrong}</p>
     {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>{#if own}<button class="do" onclick={own}>Ask it with its own command, /usage</button>{/if}

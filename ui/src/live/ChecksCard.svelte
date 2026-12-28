@@ -26,6 +26,7 @@
   const time = (ms = 0) => (ms >= 950 ? took(ms) : "");
   const opens = $derived(!offered && list.some((c) => c.name));
   const wide = $derived(list.some((c) => c.status === "failed"));
+  const keyOf = (c: (typeof list)[number], i: number) => `${c.dir ?? ""}\n${c.command ?? c.name}\n${i}`;
   let open = $state(false);
   let shown = $state<Record<string, boolean>>({});
 </script>
@@ -36,9 +37,9 @@
   {#if offered}<p>You chose to be asked always. The checks run code that {by} may have changed.</p>{/if}
   {#if open && opens}
     <ul>
-      {#each list as c (c.name)}
-        <li><button class="row" aria-expanded={c.output ? (shown[c.name] ?? c.status === "failed") : undefined} disabled={!c.output} title={[c.command, c.dir && `in ${c.dir}`].filter(Boolean).join(" ")} onclick={() => (shown[c.name] = !(shown[c.name] ?? c.status === "failed"))}><b>{c.name}</b>{#if c.command}<code>{c.command}</code>{:else}<span class="space"></span>{/if}<small class:bad={c.status === "failed"}>{says[c.status]}{time(c.ms) ? `, ${time(c.ms)}` : ""}</small></button>
-          {#if c.output && (shown[c.name] ?? c.status === "failed")}<pre>{c.output}</pre>{/if}</li>
+      {#each list as c, i (keyOf(c, i))}{@const k = keyOf(c, i)}
+        <li><button class="row" aria-expanded={c.output ? (shown[k] ?? c.status === "failed") : undefined} disabled={!c.output} title={[c.command, c.dir && `in ${c.dir}`].filter(Boolean).join(" ")} onclick={() => (shown[k] = !(shown[k] ?? c.status === "failed"))}><b>{c.name}</b>{#if c.command}<code>{c.command}</code>{:else}<span class="space"></span>{/if}<small class:bad={c.status === "failed"}>{says[c.status]}{time(c.ms) ? `, ${time(c.ms)}` : ""}</small></button>
+          {#if c.output && (shown[k] ?? c.status === "failed")}<pre>{c.output}</pre>{/if}</li>
       {/each}
     </ul>
   {/if}

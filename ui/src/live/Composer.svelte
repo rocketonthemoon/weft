@@ -55,12 +55,13 @@
     if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
     const { more, ...r } = $state.snapshot(draft) as Request;
     if (more) r.text = `${r.text}\n\n---\n${more}`;
+    const from = agents.open;
     draft = { text: "", images: [], about: null, marks: [], files: [] };
     found = [];
-    await onanswer(choice, r).catch((e) => { back(r); fail(e); });
+    await onanswer(choice, r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
   }
-  function back(r: Request) {
-    agents.back(agents.open, r);
+  function back(from: string, r: Request) {
+    agents.back(from, r);
   }
 
   export async function focus() {
@@ -119,6 +120,7 @@
     if (!agents.agent) return onnone();
     const { more, ...r } = $state.snapshot(draft) as Request;
     if (more) r.text = `${r.text}\n\n---\n${more}`;
+    const from = agents.open;
     // At once: what is typed while it is being sent is the next message.
     draft = { text: "", images: [], about: null, marks: [], files: [] };
     found = [];
@@ -128,8 +130,9 @@
     try {
       await agents.send(r, false, now);
     } catch (e) {
-      back(r);
-      fail(e);
+      back(from, r);
+      if (agents.open === from) fail(e);
+      else onerror(e);
     }
   }
 
@@ -299,7 +302,7 @@
     </div>
   {/if}
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
-  <textarea spellcheck="false" bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
+  <textarea spellcheck="false" bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => { asked++; seeking = false; found = []; }}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
@@ -353,7 +356,7 @@
   .words.first:hover { background: var(--blue-hover); }
   .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 5; } /* its menus lie over the thread */
+  .set { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 7; } /* its menus lie over the thread and UsageStrip */
   .models { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
   /* Little room: two rows, not three. */
   .models + :global(*) { margin-left: auto; }
