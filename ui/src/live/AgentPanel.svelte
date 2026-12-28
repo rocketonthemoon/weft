@@ -107,8 +107,17 @@
     see();
     requestAnimationFrame(() => (older = false));
   }
+  let seeDue = 0;
+  let scrollDue = 0;
+  let scrollPending = false;
+  let lastScrollHeight = 0;
+  let thumbRev = $state(0);
+  function scheduleSee() {
+    seeDue ||= requestAnimationFrame(() => { seeDue = 0; if (scroller) see(); });
+  }
   function see() {
     const s = scroller!;
+    if (s.scrollHeight !== lastScrollHeight) { lastScrollHeight = s.scrollHeight; thumbRev++; }
     atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
     top = s.scrollTop;
     if (atEnd) since = null;
@@ -118,6 +127,7 @@
     const v = s.getBoundingClientRect();
     hidden = !!q && (q.top > v.bottom - 20 || q.bottom < v.top + 20);
   }
+  $effect(() => () => { cancelAnimationFrame(seeDue); cancelAnimationFrame(scrollDue); });
   $effect(() => { if (web?.check) tick().then(() => scroller?.scrollTo(0, scroller.scrollHeight)); });
   /** Brings the question of a thread into view, and with it what it is about. */
   export async function show(thread: string) {
@@ -160,13 +170,31 @@
     void t?.status;
     // Who has just scrolled up stays there, also if the window did not hear of it yet.
     const down = untrack(() => atEnd && !(scroller && scroller.scrollTop < top - 1));
-    tick().then(() => { if (!scroller) return; if (down) scroller.scrollTo(0, scroller.scrollHeight); see(); });
+    scrollPending = scrollPending || down;
+    scrollDue ||= requestAnimationFrame(() => {
+      scrollDue = 0;
+      const go = scrollPending;
+      scrollPending = false;
+      if (!scroller) return;
+      if (go) scroller.scrollTo(0, scroller.scrollHeight);
+      see();
+    });
   });
   // The list below grew, or the pane is another size: the end stays in view.
   $effect(() => {
     if (!scroller) return;
     const s = scroller;
-    const o = new ResizeObserver(() => { if (atEnd) s.scrollTo(0, s.scrollHeight); see(); });
+    const o = new ResizeObserver(() => {
+      scrollPending = scrollPending || atEnd;
+      scrollDue ||= requestAnimationFrame(() => {
+        scrollDue = 0;
+        const go = scrollPending;
+        scrollPending = false;
+        if (!s.isConnected) return;
+        if (go) s.scrollTo(0, s.scrollHeight);
+        see();
+      });
+    });
     o.observe(s);
     return () => o.disconnect();
   });
@@ -403,7 +431,7 @@
       <div class="look"><input type="search" aria-label="Find a step" placeholder="Find a step" spellcheck="false" bind:value={words} /><button class="choose" aria-pressed={wrong} onclick={() => (wrong = !wrong)}>Failed</button><button class="icon" aria-label="Hide the details" title="Hide the details" onclick={ondetails}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/if}
     <div class="body">
-    <div class="thread" style:--high="{high}px" class:woven={agents.busy} class:waits={!agents.busy && !!t?.files.length} bind:this={scroller} bind:clientHeight={high} onscroll={see} aria-live={older ? "off" : "polite"}>
+    <div class="thread" style:--high="{high}px" class:woven={agents.busy} class:waits={!agents.busy && !!t?.files.length} bind:this={scroller} bind:clientHeight={high} onscroll={scheduleSee} aria-live={older ? "off" : "polite"}>
       {#each shown as e (e.id)}
         {#if "fold" in e}
           <div class="fold"><button class="thought" aria-expanded={!!openThought[-e.id]} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !openThought[-e.id]; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{together(e.fold)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[-e.id] ? 'down' : 'right'}"></i></button>
@@ -435,7 +463,7 @@
         {#if !pressed}{@render which()}{/if}
       {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made."}</p>{/if}
     </div>
-    <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={agents.open} /></div>
+    <div class="bar-of" style:--high="{high}px"><Thumb of={scroller} fresh={`${agents.open}:${thumbRev}`} /></div>
 
     <div class="dock">
     {#if call}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>

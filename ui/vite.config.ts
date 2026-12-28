@@ -22,13 +22,12 @@ export default defineConfig({
     outDir: path.join(here, "..", "public"),
     emptyOutDir: true,
     license: { fileName: "licenses.md" }, // of the packages in the interface; it goes into the installers
-    cssMinify: false, // leave the CSS as written
     rolldownOptions: {
       input: { live: path.join(here, "live.html") },
       output: {
         manualChunks(id) {
           // Only split third-party packages so app chunks do not form circular ES module init cycles.
-          if (id.includes("node_modules")) return /monaco-editor|dompurify/.test(id) ? undefined : "vendor"; // the code editor loads by itself, when a file opens
+          if (id.includes("node_modules")) return /monaco-editor|dompurify|@xterm/.test(id) ? undefined : "vendor"; // the code editor loads by itself, when a file opens
         },
       },
     },

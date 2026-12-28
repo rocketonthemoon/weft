@@ -28,8 +28,8 @@ const stateDir = process.env.WEFT_STATE_DIR || path.join(app.getPath("appData"),
 app.setPath("userData", path.join(stateDir, "browser"));
 
 const log = new Log(path.join(stateDir, "logs"));
-const say = (text) => { process.stderr.write(`${text}\n`); log.write("weft", text); };
-log.write("weft", `${app.getVersion()} starts on ${process.platform} ${os.release()} ${process.arch}`);
+const say = (text) => { process.stderr.write(`${text}\n`); log.writeAsync("weft", text); };
+log.writeAsync("weft", `${app.getVersion()} starts on ${process.platform} ${os.release()} ${process.arch}`);
 process.on("uncaughtExceptionMonitor", (e) => log.write("weft", `broke: ${e?.stack ?? e}`)); // Electron shows it
 process.on("unhandledRejection", (e) => say(`not handled: ${e?.stack ?? e}`));
 
@@ -71,7 +71,7 @@ async function runCore(port = 0) {
     bin: coreBin,
     args: ["-ui", uiDir, "-state", stateDir, ...(port ? ["-port", String(port)] : [])],
     onApp: (origin) => { appOrigin = origin; },
-    onSay: (text) => { process.stderr.write(text); log.write("core", text); },
+    onSay: (text) => { process.stderr.write(text); log.writeAsync("core", text); },
     onExit: (code, signal) => { coreGone(code, signal).catch((e) => say(`restart: ${e?.stack ?? e}`)); },
   });
   log.hide(c.secret);
@@ -138,6 +138,7 @@ let calm = 0;
  * On a busy computer that process gets only a part of a processor, and one measurement can miss it. Two don't.
  */
 const busyForever = () => {
+  if (!appProcess) return false;
   const m = app.getAppMetrics().find((x) => x.pid === appProcess);
   calm = m && m.cpu.percentCPUUsage * os.cpus().length > 40 ? 0 : calm + 1; // it is given as a part of all processors
   return !!m && calm < 2;
@@ -145,7 +146,9 @@ const busyForever = () => {
 const pages = watch({
   every: 2000, most: 12_000,
   ask: async () => {
+    if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return;
     const list = canvasFrames();
+    if (!list.length) return tellHealth("fine");
     if (list.some(frameGone)) return tellHealth("gone");
     // All pages of the app share a process, so the first one tells it for all.
     const f = appOrigin && list.find((x) => x.origin === appOrigin);
@@ -153,7 +156,7 @@ const pages = watch({
       appProcess = f.osProcessId;
       // One question each time: a frame that goes away meanwhile never answers.
       await Promise.race([f.executeJavaScript("1").catch((e) => { if (frameGone(f)) throw e; }), new Promise((_, no) => setTimeout(no, 1900))]);
-    } else if (list.length && busyForever()) throw new Error("no answer");
+    } else if (busyForever()) throw new Error("no answer");
     tellHealth("fine");
   },
   gone: () => tellHealth(canvasFrames().some(frameGone) ? "gone" : "stuck"),
@@ -200,9 +203,12 @@ function smallest() {
   win.setMinimumSize(Math.min(least.width, width), Math.min(least.height, height));
 }
 
+ipcMain.on("is-weft-origin", (e) => {
+  e.returnValue = Boolean(core?.origin && win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin);
+});
+
 async function start() {
-  await firstCore();
-  log.write("weft", `the core runs after ${Math.round(performance.now())} ms`);
+  const coreReady = firstCore();
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#131313", title: "weft",
     webPreferences: {
@@ -212,11 +218,13 @@ async function start() {
       preload: path.join(here, "preload.cjs"),
       nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
-      additionalArguments: [`--weft-origin=${core.origin}`, `--weft-version=${app.getVersion()}`],
+      additionalArguments: [`--weft-version=${app.getVersion()}`],
     },
   });
   smallest();
   win.on("moved", smallest);
+  win.on("restore", () => pages.fresh());
+  win.on("show", () => pages.fresh());
   screen.on("display-metrics-changed", smallest);
   // Text that is not saved is kept for the next time, so closing asks nothing. Only if it could not be kept, weft asks.
   // The app on the canvas can't hold up weft either.
@@ -244,8 +252,16 @@ async function start() {
     if (response === 1) win?.webContents.forcefullyCrashRenderer(); // then it is loaded again, as after a crash
   });
   win.webContents.on("console-message", (e) => {
-    if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.write("window", e.message);
+    if (e.level === "error" && e.frame === win?.webContents.mainFrame) log.writeAsync("window", e.message);
   });
+  win.once("ready-to-show", () => { log.writeAsync("weft", `the window shows after ${Math.round(performance.now())} ms`); win.show(); });
+  // Windows shuts down or the person logs off. There is no time for questions.
+  win.on("query-session-end", hurry);
+  win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
+  win.on("closed", () => { unstill(); win = undefined; });
+  await coreReady;
+  if (!core || !win || win.isDestroyed()) return;
+  log.writeAsync("weft", `the core runs after ${Math.round(performance.now())} ms`);
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
   webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
   const follow = followFrames();
@@ -261,15 +277,10 @@ async function start() {
   });
   // A page that is exported saves nothing by itself.
   win.webContents.session.on("will-download", (e, _, contents) => { if (isHidden(contents)) e.preventDefault(); });
-  win.once("ready-to-show", () => { log.write("weft", `the window shows after ${Math.round(performance.now())} ms`); win.show(); });
-  // Windows shuts down or the person logs off. There is no time for questions.
-  win.on("query-session-end", hurry);
-  win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
-  win.on("closed", () => { win = undefined; });
   // An app that once ran at this address could have left a page or a worker for it. That would be weft's own page now.
+  // Keep Chromium's HTTP/V8 bytecode cache intact so Vite content-hashed assets stay warm across launches.
   const { session } = win.webContents;
   await session.clearStorageData({ origin: core.origin, storages: ["serviceworkers", "cachestorage", "indexdb", "localstorage", "filesystem"] }); // not cookies: they are the apps'
-  await session.clearCache();
   // Closing the window while it loads is not an error. weft ends then, as at any other time.
   if (!win) return;
   await win.loadURL(core.url).catch(async (e) => {
@@ -282,11 +293,21 @@ async function start() {
 function followFrames() {
   const wc = win.webContents;
   const known = new Map(); // frame tree node -> its name, and whether the person used it since it last arrived
+  const pruneKnown = () => {
+    const main = wc.mainFrame;
+    const live = new Set(main && !main.detached ? main.frames.map((f) => f.frameTreeNodeId) : []);
+    for (const id of known.keys()) if (!live.has(id)) known.delete(id);
+  };
   const entry = (frame) => {
     if (!frame || frame.parent !== wc.mainFrame || !appOrigin || frame.origin !== appOrigin) return undefined;
-    if (!known.has(frame.frameTreeNodeId) && /^weft-\d+$/.test(frame.name)) known.set(frame.frameTreeNodeId, { name: frame.name, used: false, path: "" });
+    if (!known.has(frame.frameTreeNodeId) && /^weft-\d+$/.test(frame.name)) {
+      if (known.size >= 32) pruneKnown();
+      known.set(frame.frameTreeNodeId, { name: frame.name, used: false, path: "" });
+    }
     return known.get(frame.frameTreeNodeId);
   };
+  wc.on("did-navigate", pruneKnown);
+  wc.on("render-process-gone", () => known.clear());
   const tell = (m) => wc.mainFrame.send("page", m);
   const arrived = (frame, address, title) => {
     const k = entry(frame);
@@ -323,7 +344,7 @@ function followFrames() {
     } else if (m?.kind === "changed") tell({ kind: "changed", name: k.name });
     else if (m?.kind === "answer") {
       const a = asked.get(m.n);
-      if (a?.frame === f.frameTreeNodeId) a.done(plain(m.value));
+      if (a?.frameId === f.frameTreeNodeId) a.done(plain(m.value));
     } else if (m?.kind === "wheel") {
       const n = [m.dx, m.dy, m.x, m.y].map(Number);
       if (n.every(Number.isFinite)) tell({ kind: "wheel", name: k.name, dx: n[0], dy: n[1], x: n[2], y: n[3], zoom: m.zoom === true });
@@ -361,6 +382,16 @@ function openWindow(url) {
 // Questions to the helper in a page of the app that wait for their answer.
 const asked = new Map();
 let question = 0;
+let askSweep;
+function sweepAsked() {
+  for (const a of [...asked.values()]) {
+    if (a.frame.detached || frameGone(a.frame)) a.done(null); // a page that loads again never answers
+  }
+  if (!asked.size && askSweep) {
+    clearInterval(askSweep);
+    askSweep = undefined;
+  }
+}
 const where = (b) => {
   const n = [b?.x, b?.y, b?.width, b?.height].map(Number);
   return n.every(Number.isFinite) ? { x: n[0], y: n[1], width: n[2], height: n[3] } : undefined;
@@ -380,13 +411,19 @@ function askPage(frame, what, args) {
   return new Promise((ok) => {
     const done = (v) => {
       clearTimeout(late);
-      clearInterval(left);
       asked.delete(n);
+      if (!asked.size && askSweep) {
+        clearInterval(askSweep);
+        askSweep = undefined;
+      }
       ok(v);
     };
     const late = setTimeout(done, 3000, null);
-    const left = setInterval(() => { if (frame.detached || frameGone(frame)) done(null); }, 100); // a page that loads again never answers
-    asked.set(n, { frame: frame.frameTreeNodeId, done });
+    asked.set(n, { frameId: frame.frameTreeNodeId, frame, done });
+    if (!askSweep) {
+      askSweep = setInterval(sweepAsked, 100);
+      askSweep.unref?.();
+    }
     frame.send("ask", { n, what: String(what), args });
   });
 }
@@ -436,7 +473,7 @@ ipcMain.handle("trace", async (e, name, places, words) => {
   return { nodes: got.nodes, ask: got.ask, codes };
 });
 
-const fromWeft = (e) => win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin;
+const fromWeft = (e) => Boolean(core?.origin && win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin);
 const box = (r) => {
   const n = [r?.x, r?.y, r?.width, r?.height].map((v) => Math.round(Number(v)));
   return n.every(Number.isFinite) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
@@ -521,7 +558,10 @@ ipcMain.handle("still", async (e, on) => {
   mine.setBackgroundColor("#00000000"); // nothing of it shows before the picture is there
   mine.setBounds({ x: 0, y: 0, width, height });
   const [image] = await Promise.all([win.webContents.capturePage(), mine.webContents.loadURL("about:blank")]);
-  if (still !== mine || image.isEmpty()) return;
+  if (still !== mine || image.isEmpty() || !win || win.isDestroyed() || mine.webContents.isDestroyed()) {
+    if (still === mine) unstill();
+    return;
+  }
   win.contentView.addChildView(mine);
   await mine.webContents.executeJavaScript(`(async () => {
     document.body.style.cssText = "margin:0;overflow:hidden";
@@ -531,9 +571,9 @@ ipcMain.handle("still", async (e, on) => {
     i.style.cssText = "display:block;width:100vw;height:100vh";
     document.body.append(i);
   })()`);
-  // It answers when the cover is drawn. The window takes up to four frames more to show it.
-  if (still === mine) await mine.webContents.capturePage();
-  if (still === mine) await mine.webContents.executeJavaScript("new Promise((ok) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : ok()); f(); })");
+  // It answers when the cover is drawn. Keep the readback barrier so the compositor commits the cover before the underlying page scales.
+  if (still === mine && !mine.webContents.isDestroyed()) await mine.webContents.capturePage();
+  if (still === mine && !mine.webContents.isDestroyed()) await mine.webContents.executeJavaScript("new Promise((ok) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : ok()); f(); })");
 });
 
 /** Where a place of weft's page is in the window, when its text is larger or smaller than usual. */
@@ -678,47 +718,46 @@ ipcMain.handle("choose-folder", async (e) => {
 });
 
 const choose = (what) => win?.webContents.mainFrame.send("menu", what);
-Menu.setApplicationMenu(Menu.buildFromTemplate([
-  ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
-  { label: "File", submenu: [
-    { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
-    { label: "Go to File…", accelerator: "CommandOrControl+P", click: () => choose("goto") },
-    { label: "Close Project", click: () => choose("home") }, { type: "separator" },
-    { label: "Settings…", accelerator: "CommandOrControl+,", click: () => choose("settings") }, { type: "separator" },
-    { label: "Save", accelerator: "CommandOrControl+S", click: () => choose("save") },
-    { label: "Save All", accelerator: "CommandOrControl+Shift+S", click: () => choose("save-all") },
-    { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
-  { role: "editMenu" },
-  { label: "View", submenu: [
-    { label: "Comment on a Page", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
-    { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
-    { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
-    { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
-    // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.
-    ...[["Zoom to 100%", "zoom"], ["This Page", "page", "Shift+2"], ["All Pages", "pages", "Shift+1"]].map(([label, what, keys]) => ({ label, click: () => choose(what), ...(keys && process.platform !== "darwin" ? { accelerator: keys, registerAccelerator: false } : {}) })), { type: "separator" },
-    { label: "Next Part of the Window", accelerator: "F6", click: () => { win?.webContents.focus(); choose("part-next"); } },
-    { label: "Part Before It", accelerator: "Shift+F6", click: () => { win?.webContents.focus(); choose("part-before"); } }, { type: "separator" },
-    { label: "Larger Text", accelerator: "CommandOrControl+=", click: () => choose("larger") },
-    { label: "Larger Text", accelerator: "CommandOrControl+Plus", visible: false, acceleratorWorksWhenHidden: true, click: () => choose("larger") },
-    { label: "Smaller Text", accelerator: "CommandOrControl+-", click: () => choose("smaller") },
-    { label: "Usual Text Size", accelerator: "CommandOrControl+0", click: () => choose("usual") }, { type: "separator" },
-    { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
-    { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
-    { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") },
-    { label: "Write to the Agent", accelerator: "CommandOrControl+Shift+J", click: () => { win?.webContents.focus(); choose("write"); } },
-    { label: "Details of the Agent's Work", accelerator: "CommandOrControl+Shift+O", click: () => choose("details") }, { type: "separator" },
-    { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
-  { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
-  { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
-  { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
-]));
-
-protocol.registerSchemesAsPrivileged([film]);
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    { label: "File", submenu: [
+      { label: "Open Folder…", accelerator: "CommandOrControl+O", click: () => choose("open") },
+      { label: "Go to File…", accelerator: "CommandOrControl+P", click: () => choose("goto") },
+      { label: "Close Project", click: () => choose("home") }, { type: "separator" },
+      { label: "Settings…", accelerator: "CommandOrControl+,", click: () => choose("settings") }, { type: "separator" },
+      { label: "Save", accelerator: "CommandOrControl+S", click: () => choose("save") },
+      { label: "Save All", accelerator: "CommandOrControl+Shift+S", click: () => choose("save-all") },
+      { label: "Close File", accelerator: "CommandOrControl+W", click: () => choose("close-file") }] },
+    { role: "editMenu" },
+    { label: "View", submenu: [
+      { label: "Comment on a Page", accelerator: "CommandOrControl+Shift+M", click: () => win?.webContents.mainFrame.send("comment") },
+      { label: "All Commands…", accelerator: "CommandOrControl+Shift+P", click: () => { win?.webContents.focus(); choose("commands"); } },
+      { label: "Search in Files and Pages", accelerator: "CommandOrControl+Shift+F", click: () => win?.webContents.mainFrame.send("search") },
+      { label: "Export…", accelerator: "CommandOrControl+Shift+E", click: () => win?.webContents.mainFrame.send("export") }, { type: "separator" },
+      // The keys only show here: as real menu keys they would take the "!" and "@" from every text field.
+      ...[["Zoom to 100%", "zoom"], ["This Page", "page", "Shift+2"], ["All Pages", "pages", "Shift+1"]].map(([label, what, keys]) => ({ label, click: () => choose(what), ...(keys && process.platform !== "darwin" ? { accelerator: keys, registerAccelerator: false } : {}) })), { type: "separator" },
+      { label: "Next Part of the Window", accelerator: "F6", click: () => { win?.webContents.focus(); choose("part-next"); } },
+      { label: "Part Before It", accelerator: "Shift+F6", click: () => { win?.webContents.focus(); choose("part-before"); } }, { type: "separator" },
+      { label: "Larger Text", accelerator: "CommandOrControl+=", click: () => choose("larger") },
+      { label: "Larger Text", accelerator: "CommandOrControl+Plus", visible: false, acceleratorWorksWhenHidden: true, click: () => choose("larger") },
+      { label: "Smaller Text", accelerator: "CommandOrControl+-", click: () => choose("smaller") },
+      { label: "Usual Text Size", accelerator: "CommandOrControl+0", click: () => choose("usual") }, { type: "separator" },
+      { label: "Left Pane", accelerator: "CommandOrControl+B", click: () => choose("left") },
+      { label: "Bottom Pane", accelerator: "CommandOrControl+J", click: () => choose("bottom") },
+      { label: "Right Pane", accelerator: "CommandOrControl+Alt+B", click: () => choose("right") },
+      { label: "Write to the Agent", accelerator: "CommandOrControl+Shift+J", click: () => { win?.webContents.focus(); choose("write"); } },
+      { label: "Details of the Agent's Work", accelerator: "CommandOrControl+Shift+O", click: () => choose("details") }, { type: "separator" },
+      { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
+    { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
+    { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
+    { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+  ]));
+  protocol.registerSchemesAsPrivileged([film]);
   app.on("second-instance", () => { win?.show(); win?.focus(); });
   app.whenReady().then(() => {
-    log.write("weft", `ready after ${Math.round(performance.now())} ms`);
+    log.writeAsync("weft", `ready after ${Math.round(performance.now())} ms`);
     // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.
     for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => { hurry(); app.quit(); });
     powerMonitor.on("shutdown", (e) => { // not on Windows
@@ -742,7 +781,10 @@ else {
   let stopped = false;
   app.on("will-quit", (e) => {
     quitting = true;
-    if (stopped || !core) return;
+    if (stopped || !core) {
+      log.flush();
+      return;
+    }
     e.preventDefault();
     core.stop(ending ? shutdownWait : undefined).finally(() => {
       log.write("weft", "ends");

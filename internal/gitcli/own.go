@@ -97,6 +97,7 @@ func (r *Repo) runStatus(ctx context.Context) ([]byte, error) {
 		q := *r
 		q.env = append(slices.Clone(r.env), "GIT_INDEX_FILE="+own)
 		q.locks = true
+		q.setCmdEnv(true)
 		how := []string{"-c", "core.splitIndex=false", "-c", "status.showUntrackedFiles=all"}
 		if runtime.GOOS != "windows" { // there the time of a folder can be late, and a new file in it would be missed
 			how = append(how, "-c", "core.untrackedCache=true")

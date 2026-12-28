@@ -261,6 +261,10 @@ func Env() []string {
 	return envList
 }
 
+type findKey struct{ path, name string }
+
+var findCache sync.Map
+
 // Find finds a command on the PATH that commands of the person get, not on weft's own.
 func Find(name string, env []string) (string, error) {
 	if runtime.GOOS == "windows" || strings.ContainsRune(name, filepath.Separator) {
@@ -278,9 +282,14 @@ func Find(name string, env []string) (string, error) {
 	}
 	for _, kv := range slices.Backward(env) {
 		if dirs, ok := strings.CutPrefix(kv, "PATH="); ok {
+			key := findKey{dirs, name}
+			if cached, ok := findCache.Load(key); ok {
+				return cached.(string), nil
+			}
 			for _, d := range filepath.SplitList(dirs) {
 				f := filepath.Join(d, name)
 				if i, err := os.Stat(f); err == nil && !i.IsDir() && i.Mode()&0o111 != 0 {
+					findCache.Store(key, f)
 					return f, nil
 				}
 			}

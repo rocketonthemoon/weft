@@ -38,6 +38,7 @@ const (
 type Entry struct {
 	shown   int    // how much of Text the interface has, in bytes; 0: it gets all
 	shownAt int    // the same in UTF-16
+	textBuf []byte // accumulates streamed text without O(N^2) string copies
 	ID      int    `json:"id"`
 	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal
 
@@ -64,6 +65,23 @@ type Entry struct {
 	Plan   []PlanItem `json:"plan,omitempty"`
 
 	saved int // V as it was saved, and one more; 0 if it never was
+}
+
+func (e *Entry) text() string {
+	if len(e.textBuf) > 0 {
+		return string(e.textBuf)
+	}
+	return e.Text
+}
+
+func (e *Entry) MarshalJSON() ([]byte, error) {
+	type alias Entry
+	if len(e.textBuf) > 0 {
+		cp := *e
+		cp.Text = string(e.textBuf)
+		return json.Marshal((*alias)(&cp))
+	}
+	return json.Marshal((*alias)(e))
 }
 
 // Weft is who a request is from that weft sends by itself.

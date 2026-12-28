@@ -12,14 +12,25 @@
   let lies = $state(false);
   const hidden = $derived(away || lies);
   $effect(() => {
+    const OVERLAY = "dialog[open], [role=menu], [role=dialog], .menu";
+    const touchesOverlay = (node: Node) => node instanceof Element && (node.matches(OVERLAY) || !!node.querySelector(OVERLAY));
     let soon = 0;
     const look = () => {
       soon = 0;
       const p = place.getBoundingClientRect();
-      lies = [...document.querySelectorAll("dialog[open], [role=menu], [role=dialog], .menu")].some((e) => { const b = e.getBoundingClientRect(); return e.tagName === "DIALOG" || (b.width > 0 && b.right > p.left && b.left < p.right && b.bottom > p.top && b.top < p.bottom); });
+      lies = [...document.querySelectorAll(OVERLAY)].some((e) => { const b = e.getBoundingClientRect(); return e.tagName === "DIALOG" || (b.width > 0 && b.right > p.left && b.left < p.right && b.bottom > p.top && b.top < p.bottom); });
     };
-    const see = new MutationObserver(() => { soon ||= requestAnimationFrame(look); });
-    see.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open"] });
+    const see = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === "attributes") {
+          if (r.target instanceof HTMLDialogElement || (r.target instanceof Element && r.target.matches(OVERLAY))) { soon ||= requestAnimationFrame(look); return; }
+        } else {
+          for (const n of r.addedNodes) if (touchesOverlay(n)) { soon ||= requestAnimationFrame(look); return; }
+          for (const n of r.removedNodes) if (touchesOverlay(n)) { soon ||= requestAnimationFrame(look); return; }
+        }
+      }
+    });
+    see.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
     look();
     return () => { see.disconnect(); cancelAnimationFrame(soon); };
   });

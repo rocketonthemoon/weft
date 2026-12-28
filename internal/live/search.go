@@ -375,15 +375,23 @@ func (s *Server) searchRoutes() {
 		}
 		var list []history.Edit
 		// The new texts are kept side by side, as each waits for the disk. Only so much of them is in memory at a time.
-		var texts []string
+		var texts [][]byte
 		size := 0
-		keep := func() error {
-			sums, err := ss.book.KeepAll(texts)
+		flushed := false
+		keep := func(attachData bool) error {
+			if len(texts) == 0 {
+				return nil
+			}
+			sums, err := ss.book.KeepAllBytes(texts)
 			if err != nil {
 				return err
 			}
+			start := len(list) - len(sums)
 			for i, sum := range sums {
-				list[len(list)-len(sums)+i].To = sum
+				list[start+i].To = sum
+				if attachData {
+					list[start+i].Data = texts[i]
+				}
 			}
 			texts, size = nil, 0
 			return nil
@@ -402,15 +410,16 @@ func (s *Server) searchRoutes() {
 			count += n
 			if !bytes.Equal(now, b) {
 				list = append(list, history.Edit{Path: name, Was: f.Rev})
-				texts = append(texts, string(now))
+				texts = append(texts, now)
 				if size += len(now); size > keepAtOnce {
-					if err := keep(); err != nil {
+					flushed = true
+					if err := keep(false); err != nil {
 						return nil, err
 					}
 				}
 			}
 		}
-		if err := keep(); err != nil {
+		if err := keep(!flushed); err != nil {
 			return nil, err
 		}
 		if n, ok := disk.Least(s.cfg.State, ss.project.Folder); ok && n < disk.None {
@@ -420,6 +429,7 @@ func (s *Server) searchRoutes() {
 		if err != nil {
 			return nil, err
 		}
+		ss.revs.clear()
 		ss.written = id
 		return map[string]int{"count": count, "files": len(list)}, nil
 	})
@@ -432,6 +442,7 @@ func (s *Server) searchRoutes() {
 		if err != nil {
 			return nil, err
 		}
+		ss.revs.clear()
 		ss.written = 0
 		return left, nil
 	})

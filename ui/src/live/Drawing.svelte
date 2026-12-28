@@ -88,7 +88,9 @@
       if (k.key === "Escape") leave("esc");
     };
     addEventListener("keydown", keys, true);
-    const stop = pull(root, e, (m) => {
+    let moveDue = 0;
+    let lastMove: PointerEvent | null = null;
+    const applyMove = (m: PointerEvent) => {
       const p = at(m);
       if (!moved && Math.hypot(p.x - from.x, p.y - from.y) < 3) return;
       if (off) return;
@@ -97,7 +99,15 @@
       if (first && edits) draw.begin();
       move(p, m);
       if (first && edits) draw.commit();
+    };
+    const stop = pull(root, e, (m) => {
+      lastMove = m;
+      moveDue ||= requestAnimationFrame(() => {
+        moveDue = 0;
+        if (lastMove && !off) applyMove(lastMove);
+      });
     }, () => {
+      if (moveDue) { cancelAnimationFrame(moveDue); moveDue = 0; if (lastMove && !off) applyMove(lastMove); }
       removeEventListener("keydown", keys, true);
       if (edits) draw.stop = null;
       if (off) draw.land();
@@ -124,12 +134,13 @@
     if (e.button) return;
     if (draw.tool !== "select") {
       const tool = draw.tool;
+      const others = draw.beside([], draw.holder(from.x, from.y) ?? draw.doc?.body);
       let r: Rect = { ...from, width: 0, height: 0 };
       return drag(e, (p, m) => {
         const [x, y] = [p.x < from.x ? -1 : 1, p.y < from.y ? -1 : 1];
         if (m.shiftKey) { const s = Math.max(Math.abs(p.x - from.x), Math.abs(p.y - from.y)); p = { x: from.x + x * s, y: from.y + y * s }; }
         else if (!m.ctrlKey && !m.metaKey) {
-          const s = draw.snap(between(from, p), [], `${y < 0 ? "n" : "s"}${x < 0 ? "w" : "e"}`, draw.beside([], draw.holder(from.x, from.y) ?? draw.doc?.body));
+          const s = draw.snap(between(from, p), [], `${y < 0 ? "n" : "s"}${x < 0 ? "w" : "e"}`, others);
           p = { x: p.x + s.dx, y: p.y + s.dy };
           guides = s.guides;
         }
@@ -199,12 +210,13 @@
     e.stopPropagation();
     const from = at(e);
     const [b, free, spot, z] = [draw.box(el), draw.isFree(el), draw.spot(el), draw.cam.z];
+    const others = draw.beside([el]);
     drag(e, (p, m) => {
       let [dx, dy] = [p.x - from.x, p.y - from.y];
       const edges = () => ({ l: b.x + (edge.includes("w") ? dx : 0), r: b.x + b.width + (edge.includes("e") ? dx : 0), t: b.y + (edge.includes("n") ? dy : 0), b: b.y + b.height + (edge.includes("s") ? dy : 0) });
       let g = edges();
       if (!m.ctrlKey && !m.metaKey && !m.shiftKey) {
-        const s = draw.snap({ x: g.l, y: g.t, width: g.r - g.l, height: g.b - g.t }, [el], edge);
+        const s = draw.snap({ x: g.l, y: g.t, width: g.r - g.l, height: g.b - g.t }, [el], edge, others);
         dx += s.dx;
         dy += s.dy;
         guides = s.guides;
@@ -288,13 +300,28 @@
     e.preventDefault();
     e.stopPropagation();
   }
+  let hoverDue = 0;
+  let hoverLast: PointerEvent | null = null;
+  const hoverMove = (e: PointerEvent) => {
+    if (busy) return;
+    hoverLast = e;
+    hoverDue ||= requestAnimationFrame(() => {
+      hoverDue = 0;
+      const m = hoverLast;
+      hoverLast = null;
+      if (!m || busy) return;
+      const p = at(m);
+      draw.over = draw.tool === "select" && !(m.target as HTMLElement).closest(".free") ? draw.hit(p.x, p.y, m.ctrlKey || m.metaKey) : null;
+    });
+  };
+  $effect(() => () => cancelAnimationFrame(hoverDue));
 </script>
 
 <svelte:document oncopy={copy} oncut={(e) => copy(e, true)} onpaste={paste} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="drawing" role="region" aria-label="Design {draw.path}" class:hand={space || draw.tool === "hand"} class:held class:cross={draw.tool !== "select" && draw.tool !== "hand"} class:over bind:this={root} use:passive
-  onpointerdown={(e) => { e.stopPropagation(); down(e); }} onpointermove={(e) => { if (busy) return; const p = at(e); draw.over = draw.tool === "select" && !(e.target as HTMLElement).closest(".free") ? draw.hit(p.x, p.y, e.ctrlKey || e.metaKey) : null; }} onpointerleave={() => (draw.over = null)} ondblclick={twice}
+  onpointerdown={(e) => { e.stopPropagation(); down(e); }} onpointermove={hoverMove} onpointerleave={() => { cancelAnimationFrame(hoverDue); hoverDue = 0; hoverLast = null; draw.over = null; }} ondblclick={twice}
   ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = true; } }} ondragleave={(e) => { if (!root.contains(e.relatedTarget as Node | null)) over = false; }} ondrop={(e) => { e.preventDefault(); over = false; const p = at(e); add([...(e.dataTransfer?.files ?? [])], p.x, p.y); }}>
   <iframe title="Design" tabindex="-1" sandbox="allow-same-origin" srcdoc="<!doctype html>" bind:this={frame}></iframe>
   <div class="glass"></div>

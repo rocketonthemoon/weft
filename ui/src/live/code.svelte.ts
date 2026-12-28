@@ -11,8 +11,22 @@ interface Held { model: Model; rev: string; saved: number; view: ViewState }
 
 /** The line ending that every line gets on saving, if the file has several kinds now. */
 function mixed(text: string, eol: string) {
-  const all = text.match(/\r\n?|\n/g);
-  return all?.some((e) => e !== eol) ? (eol === "\n" ? "LF" : "CRLF") : "";
+  const crlf = eol === "\r\n";
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 13) { // \r
+      const next = text.charCodeAt(i + 1);
+      if (next === 10) {
+        if (!crlf) return "LF";
+        i++;
+      } else {
+        return crlf ? "CRLF" : "LF";
+      }
+    } else if (c === 10) { // \n
+      if (crlf) return "CRLF";
+    }
+  }
+  return "";
 }
 
 export class Code {
@@ -41,7 +55,14 @@ export class Code {
     this.#failed = on.failed;
     this.#project = on.project;
     this.#saved = on.saved;
-    setInterval(() => { if (!document.hidden) this.check().catch(() => {}); }, 1500);
+    let timer = 0;
+    const sync = () => {
+      if (document.hidden) { clearInterval(timer); timer = 0; }
+      else if (!timer) { timer = window.setInterval(() => { this.check().catch(() => {}); }, 1500); this.check().catch(() => {}); }
+    };
+    document.addEventListener("visibilitychange", sync);
+    addEventListener("focus", () => { if (!document.hidden) this.check().catch(() => {}); });
+    sync();
   }
 
   #post = <T>(what: string, body: object) => call<T>("POST", `/live/${what}?project=${this.#project()}`, body);

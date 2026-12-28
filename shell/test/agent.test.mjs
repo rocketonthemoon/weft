@@ -276,10 +276,11 @@ test("keyboard only: files, commands, queue, stop", async () => {
   await until(async () => !/file:/.test(await win.locator(".thread > .says").last().textContent()), "no file goes along");
   await idle();
   // Esc before the files are there: no list opens after it, and Enter sends.
-  let looked = 0;
-  const late = async (route) => { await new Promise((ok) => setTimeout(ok, 600)); await route.continue(); looked++; };
+  let started = 0, looked = 0;
+  const late = async (route) => { started++; await new Promise((ok) => setTimeout(ok, 600)); await route.continue(); looked++; };
   await win.route("**/live/files?q=*", late);
   await win.keyboard.type("say early @not");
+  await until(() => started > 0, "the search left"); // let the debounced search leave before Esc cancels its late answer
   await win.keyboard.press("Escape");
   await until(() => looked > 0, "the files came");
   await new Promise((ok) => setTimeout(ok, 300));

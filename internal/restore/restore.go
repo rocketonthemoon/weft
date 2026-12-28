@@ -25,12 +25,13 @@ import (
 
 // Repo holds the snapshots of one project.
 type Repo struct {
-	dir   string // the project
-	git   string // weft's git folder for it
-	max   int64  // the largest file that is kept
-	lock  sync.Mutex
-	last  struct{ tree, text, id string } // the snapshot before; lock guards it
-	inner map[string]bool                 // other git repositories inside the project, with a / at the end; lock guards it
+	dir     string // the project
+	git     string // weft's git folder for it
+	max     int64  // the largest file that is kept
+	baseEnv []string
+	lock    sync.Mutex
+	last    struct{ tree, text, id string } // the snapshot before; lock guards it
+	inner   map[string]bool                 // other git repositories inside the project, with a / at the end; lock guards it
 }
 
 // Entry is a file as it was at some time: its mode and the name of its contents. "" means that it was not there.
@@ -49,12 +50,23 @@ var ErrNoGit = errors.New("weft needs git to undo changes, and it is not install
 // Folders that tools fill by themselves. Projects usually ignore them, but not always.
 const exclude = "node_modules/\n.venv/\nvenv/\n__pycache__/\n.next/\n.nuxt/\n.svelte-kit/\n.turbo/\n.DS_Store\n.weft-*.tmp\n"
 
+func buildBaseEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0",
+		"GIT_AUTHOR_NAME=weft", "GIT_AUTHOR_EMAIL=weft@localhost", "GIT_COMMITTER_NAME=weft", "GIT_COMMITTER_EMAIL=weft@localhost")
+}
+
 // Open prepares snapshots of the project in dir, kept in the folder git.
 func Open(ctx context.Context, dir, git string) (*Repo, error) {
 	if _, err := findGit(); err != nil {
 		return nil, ErrNoGit
 	}
-	r := &Repo{dir: dir, git: git, max: maxFile}
+	r := &Repo{dir: dir, git: git, max: maxFile, baseEnv: buildBaseEnv()}
 	if _, err := os.Stat(git); err != nil {
 		return r, r.init(ctx)
 	}
@@ -82,14 +94,15 @@ func (r *Repo) run(ctx context.Context, env []string, stdin io.Reader, args ...s
 	}
 	cmd := exec.CommandContext(ctx, bin, all...)
 	cmd.Dir = r.dir
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
+	base := r.baseEnv
+	if base == nil {
+		base = buildBaseEnv()
 	}
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0",
-		"GIT_AUTHOR_NAME=weft", "GIT_AUTHOR_EMAIL=weft@localhost", "GIT_COMMITTER_NAME=weft", "GIT_COMMITTER_EMAIL=weft@localhost")
-	cmd.Env = append(cmd.Env, env...)
+	if len(env) == 0 {
+		cmd.Env = base
+	} else {
+		cmd.Env = append(slices.Clone(base), env...)
+	}
 	cmd.Stdin = stdin
 	var out, problem bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &problem

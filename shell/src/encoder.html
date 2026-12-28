@@ -5,19 +5,32 @@
   // Makes a film from pictures. It never sees the app, only the pictures.
   let encoder, problem;
   const chunks = [];
-  const text = (b) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.readAsDataURL(new Blob([b])); });
   let size;
   async function start(width, height, fps) {
     size = { width, height };
     for (const [codec, id] of [["vp09.00.51.08", "V_VP9"], ["vp8", "V_VP8"]]) {
       const config = { codec, width, height, framerate: fps, bitrate: Math.max(1e6, Math.round(width * height * fps * 0.12)), latencyMode: "quality" };
       if (!(await VideoEncoder.isConfigSupported(config).catch(() => ({}))).supported) continue;
-      encoder = new VideoEncoder({ output: (c) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ key: c.type === "key", at: c.timestamp, data: text(b) }); }, error: (e) => { problem = e; } });
+      encoder = new VideoEncoder({ output: (c) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ key: c.type === "key", at: c.timestamp, data: b }); }, error: (e) => { problem = e; } });
       encoder.configure(config);
       return id;
     }
     return "";
   }
+  const waitQueue = () => new Promise((ok) => {
+    if (!encoder || encoder.encodeQueueSize <= 8 || problem) return ok();
+    let done = false;
+    const finishWait = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      encoder.removeEventListener?.("dequeue", onDequeue);
+      ok();
+    };
+    const onDequeue = () => { if (!encoder || encoder.encodeQueueSize <= 8 || problem) finishWait(); };
+    const timer = setTimeout(finishWait, 250);
+    encoder.addEventListener?.("dequeue", onDequeue);
+  });
   let last = Promise.resolve();
   /** Pictures are unpacked side by side, and go into the film in their order. */
   function add(jpeg, timestamp, keyFrame) {
@@ -32,12 +45,12 @@
       encoder.encode(frame, { keyFrame });
       frame.close();
       picture.close();
-      while (encoder.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 5));
+      while (encoder.encodeQueueSize > 8 && !problem) await waitQueue();
     })());
   }
   async function finish() {
     await encoder.flush();
     if (problem) throw problem;
-    return Promise.all(chunks.map(async (c) => ({ ...c, data: await c.data })));
+    return chunks;
   }
 </script>

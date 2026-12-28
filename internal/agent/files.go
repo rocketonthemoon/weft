@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/restore"
 )
@@ -128,11 +129,29 @@ func (m *Manager) lookSoon(t *thread) {
 		return
 	}
 	t.refresh = true
+	doing := t.doing
 	m.turns.Go(func() {
+		timer := time.NewTimer(200 * time.Millisecond)
+		defer timer.Stop()
+		if doing != nil {
+			select {
+			case <-timer.C:
+			case <-doing.Done():
+				m.mu.Lock()
+				t.refresh = false
+				m.mu.Unlock()
+				return
+			}
+		} else {
+			<-timer.C
+		}
 		m.mu.Lock()
 		t.refresh = false
+		closed := m.closed || !t.inTurn
 		m.mu.Unlock()
-		_ = m.look(t) // the end of the turn looks again and reports what is wrong
+		if !closed {
+			_ = m.look(t) // the end of the turn looks again and reports what is wrong
+		}
 	})
 }
 

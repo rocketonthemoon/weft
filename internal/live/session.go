@@ -44,6 +44,7 @@ type session struct {
 	code     code
 	git      git
 	list     listing
+	revs     revCache
 	book     *history.Book
 	checks   checks
 	planned  schedules
@@ -654,7 +655,8 @@ func (s *Server) output(p *proc, b []byte) {
 	p.past = append(p.past, b...)
 	p.printed += len(b)
 	if len(p.past) > keepOutput+keepOutput/4 {
-		p.past = append([]byte(nil), p.past[len(p.past)-keepOutput:]...)
+		copy(p.past, p.past[len(p.past)-keepOutput:])
+		p.past = p.past[:keepOutput]
 	}
 	s.flowOut(p, b)
 }

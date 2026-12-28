@@ -36,7 +36,7 @@ export class Agents {
   /** Another one when other changes wait, and not with everything else that the thread says of itself. */
   readonly look = $derived(this.thread ? `${this.thread.id} ${this.thread.look}` : "");
   /** What the open thread asks now. */
-  readonly question = $derived(this.entries.find((e) => e.tool?.choices?.length));
+  question = $state.raw<Entry | undefined>(undefined);
   /** The threads that stand still until the person answers. */
   readonly calls = $derived(this.threads.filter((t) => t.status === "asking" || (t.status === "signin" && !t.signing)));
   /** weft looks at what the agent did. A message does not have to wait for that. */
@@ -72,6 +72,7 @@ export class Agents {
       this.news = null;
       this.threads = [];
       this.entries = [];
+      this.question = undefined;
       this.open = "";
     }
     if (!project) return;
@@ -85,6 +86,7 @@ export class Agents {
     const project = this.#project;
     if (id !== this.open) {
       this.entries = [];
+      this.question = undefined;
       this.opens(this.open, id, carry);
     }
     this.open = id;
@@ -117,20 +119,30 @@ export class Agents {
   }
 
   #merge(list: (Entry & { at?: number; more?: string })[]) {
-    const all = this.entries.slice();
+    if (!list.length) return;
+    let all: Entry[] | null = null;
+    let checkQuestion = false;
     for (const e of list) {
-      let i = all.length; // what changes is nearly always at the end
-      while (i > 0 && all[i - 1].id > e.id) i--;
-      const had = all[i - 1]?.id === e.id ? all[i - 1] : undefined;
+      const src = all ?? this.entries;
+      let i = src.length; // what changes is nearly always at the end
+      while (i > 0 && src[i - 1].id > e.id) i--;
+      const had = src[i - 1]?.id === e.id ? src[i - 1] : undefined;
       if (had && e.v < had.v) continue;
       if (e.more !== undefined) {
         const text = had?.text ?? "";
         if (!had || text.length < e.at!) return void this.read(this.open).catch(() => {}); // a piece is missing
+        all ??= this.entries.slice();
         all[i - 1] = { ...had, v: e.v, ended: e.ended, text: text.slice(0, e.at) + e.more };
-      } else if (had) all[i - 1] = e;
-      else all.splice(i, 0, e);
+      } else {
+        all ??= this.entries.slice();
+        if (had) all[i - 1] = e;
+        else all.splice(i, 0, e);
+        if (e.tool?.choices?.length || had?.tool?.choices?.length) checkQuestion = true;
+      }
     }
+    if (!all) return;
     this.entries = all;
+    if (checkQuestion) this.question = all.find((x) => x.tool?.choices?.length);
   }
 
   /** alone: what the person typed stays with the thread that is open now. */
@@ -143,6 +155,7 @@ export class Agents {
     if (before) this.opens(before, "", carry);
     this.open = "";
     this.entries = [];
+    this.question = undefined;
     this.#coming = agent;
     const coming = this.ask<Thread>("POST", "/live/threads/new", { agent });
     this.#started = coming;

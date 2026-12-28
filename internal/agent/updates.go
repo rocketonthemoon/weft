@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -111,6 +113,8 @@ const (
 	tooLong  = "\n\n(This answer is longer than weft can show. The rest is left out.)"
 )
 
+var tooLongBytes = []byte(tooLong)
+
 func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 	text := ""
 	var img *Image
@@ -133,13 +137,19 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 		}
 		e = t.add(&Entry{Type: kind})
 	}
-	if text != "" && len(e.Text)+len(text) > mostSaid {
-		if strings.HasSuffix(e.Text, tooLong) {
-			return
+	if text != "" {
+		if len(e.textBuf) == 0 && e.Text != "" {
+			e.textBuf = append(e.textBuf, e.Text...)
+			e.Text = ""
 		}
-		text = tooLong
+		if len(e.textBuf)+len(text) > mostSaid {
+			if bytes.HasSuffix(e.textBuf, tooLongBytes) {
+				return
+			}
+			text = tooLong
+		}
+		e.textBuf = append(e.textBuf, text...)
 	}
-	e.Text += text
 	e.Ended = now()
 	if img != nil {
 		e.Images = append(e.Images, *img)
@@ -154,6 +164,26 @@ func (e *Entry) news() ([]byte, error) {
 	from, at := e.shown, e.shownAt
 	if e.Type != "text" && e.Type != "thought" {
 		return json.Marshal(e)
+	}
+	if len(e.textBuf) > 0 {
+		for i := from; i < len(e.textBuf); { // places are counted as the interface counts them
+			r, size := utf8.DecodeRune(e.textBuf[i:])
+			i += size
+			if e.shownAt++; r > 0xffff {
+				e.shownAt++
+			}
+		}
+		if e.shown = len(e.textBuf); from == 0 {
+			e.shownAt -= at
+			return json.Marshal(e)
+		}
+		return json.Marshal(struct {
+			ID   int    `json:"id"`
+			V    int64  `json:"v"`
+			At   int    `json:"at"`
+			More string `json:"more"`
+			End  int64  `json:"ended"`
+		}{e.ID, int64(e.V), at, string(e.textBuf[from:]), e.Ended})
 	}
 	for _, r := range e.Text[from:] { // places are counted as the interface counts them
 		if e.shownAt++; r > 0xffff {

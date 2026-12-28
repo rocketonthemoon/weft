@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -90,6 +91,8 @@ func RunsLater(name string) bool {
 // step is called between the parts of a write. Tests stop there.
 var step = func(string) {}
 
+var copyBufs = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
+
 // Sum names the contents of a file, "" if there is none.
 func Sum(root *os.Root, name string) (string, error) {
 	f, err := Open(root, name)
@@ -100,7 +103,10 @@ func Sum(root *os.Root, name string) (string, error) {
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	buf := copyBufs.Get().(*[]byte)
+	_, err = io.CopyBuffer(h, f, *buf)
+	copyBufs.Put(buf)
+	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -124,12 +130,27 @@ func Open(root *os.Root, name string) (*os.File, error) {
 // Write gives a file new contents. was is what Sum said of the file that the caller saw; if it is something else by now,
 // nothing is written. perm is for a file that is new; others keep theirs. A link stays, and what it leads to is written.
 func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileMode) error {
+	_, err := write(root, name, from, was, perm, true)
+	return err
+}
+
+// WriteBatch is Write without syncing the parent directory; if it returns a non-empty dir and nil error, the caller must call FlushDir(root, dir).
+func WriteBatch(root *os.Root, name string, from io.Reader, was string, perm fs.FileMode) (string, error) {
+	return write(root, name, from, was, perm, false)
+}
+
+// FlushDir syncs dir inside root so renames and directory creation in it are durable.
+func FlushDir(root *os.Root, dir string) {
+	flushDir(root, dir)
+}
+
+func write(root *os.Root, name string, from io.Reader, was string, perm fs.FileMode, syncDir bool) (string, error) {
 	name, err := follow(root, name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if InGit(name) {
-		return ErrGit
+		return "", ErrGit
 	}
 	dir := filepath.Dir(name)
 	var old fs.FileInfo
@@ -137,16 +158,16 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if was != "" {
-			return ErrChanged
+			return "", ErrChanged
 		}
 		old = nil
 		if err := root.MkdirAll(dir, 0o755); err != nil {
-			return err
+			return "", err
 		}
 	case err != nil:
-		return err
+		return "", err
 	case !old.Mode().IsRegular():
-		return &fs.PathError{Op: "write", Path: name, Err: ErrNotFile}
+		return "", &fs.PathError{Op: "write", Path: name, Err: ErrNotFile}
 	default:
 		// Taking its name needs no right to write the file itself. A file that is protected stays as it is.
 		if err := patiently(func() error {
@@ -156,10 +177,10 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 			}
 			return err
 		}); err != nil {
-			return err
+			return "", err
 		}
 		if shared(old) {
-			return over(root, name, from, was)
+			return "", over(root, name, from, was)
 		}
 	}
 	temp := filepath.Join(dir, ".weft-"+rand.Text()+".tmp")
@@ -171,9 +192,9 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 	f, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		if old != nil && errors.Is(err, fs.ErrPermission) {
-			return over(root, name, from, was) // no new files in this folder
+			return "", over(root, name, from, was) // no new files in this folder
 		}
-		return err
+		return "", err
 	}
 	done := false
 	defer func() {
@@ -182,7 +203,13 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 		}
 	}()
 	step("write")
-	_, err = io.Copy(f, from)
+	if _, ok := from.(io.WriterTo); ok {
+		_, err = io.Copy(f, from)
+	} else {
+		buf := copyBufs.Get().(*[]byte)
+		_, err = io.CopyBuffer(f, from, *buf)
+		copyBufs.Put(buf)
+	}
 	if err == nil && old != nil && runtime.GOOS != "windows" {
 		err = f.Chmod(old.Mode().Perm())
 	}
@@ -191,13 +218,13 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+		return "", err
 	}
 	step("check")
 	if now, err := Sum(root, name); err != nil {
-		return err
+		return "", err
 	} else if now != was {
-		return ErrChanged
+		return "", ErrChanged
 	}
 	step("rename")
 	if err := patiently(func() error {
@@ -207,12 +234,15 @@ func Write(root *os.Root, name string, from io.Reader, was string, perm fs.FileM
 		}
 		return err
 	}); err != nil {
-		return err
+		return "", err
 	}
 	done = true
 	step("renamed")
-	flushDir(root, dir)
-	return nil
+	if syncDir {
+		flushDir(root, dir)
+		return "", nil
+	}
+	return dir, nil
 }
 
 // Linked reports whether a file has more names on the disk, or belongs to somebody else. Such a file is written in place.

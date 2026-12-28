@@ -61,8 +61,13 @@ func Merge(pdfs [][]byte) ([]byte, error) {
 		}
 		rewrite := func(b []byte) []byte {
 			return objRefRe.ReplaceAllFunc(b, func(ref []byte) []byte {
-				m := objRefRe.FindSubmatch(ref)
-				n, _ := strconv.Atoi(string(m[1]))
+				n := 0
+				for _, c := range ref {
+					if c < '0' || c > '9' {
+						break
+					}
+					n = n*10 + int(c-'0')
+				}
 				if nn, ok := renum[n]; ok {
 					return fmt.Appendf(nil, "%d 0 R", nn)
 				}
@@ -147,6 +152,45 @@ func readDoc(pdf []byte) (*doc, error) {
 	return &doc{pdf: pdf, offsets: offsets, trailer: trailer}, nil
 }
 
+func matchObjHeader(b []byte, want int) int {
+	i := 0
+	isWS := func(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v' }
+	for i < len(b) && isWS(b[i]) {
+		i++
+	}
+	start := i
+	num := 0
+	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+		num = num*10 + int(b[i]-'0')
+		i++
+	}
+	if i == start || num != want {
+		return -1
+	}
+	ws := i
+	for i < len(b) && isWS(b[i]) {
+		i++
+	}
+	if i == ws {
+		return -1
+	}
+	gen := i
+	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+		i++
+	}
+	if i == gen {
+		return -1
+	}
+	ws = i
+	for i < len(b) && isWS(b[i]) {
+		i++
+	}
+	if i == ws || !bytes.HasPrefix(b[i:], []byte("obj")) {
+		return -1
+	}
+	return i + 3
+}
+
 // object returns object n's text after "n g obj": head, up to and including its dictionary when it is a stream, and
 // tail, the stream ("stream", its data and "endstream") or nothing.
 func (d *doc) object(n int) (head, tail []byte, err error) {
@@ -155,11 +199,11 @@ func (d *doc) object(n int) (head, tail []byte, err error) {
 		return nil, nil, fmt.Errorf("object %d not in xref", n)
 	}
 	rest := d.pdf[off:]
-	m := regexp.MustCompile(`^\s*` + strconv.Itoa(n) + `\s+\d+\s+obj`).FindIndex(rest)
-	if m == nil {
+	endHdr := matchObjHeader(rest, n)
+	if endHdr < 0 {
 		return nil, nil, fmt.Errorf("object %d not at its offset", n)
 	}
-	rest = rest[m[1]:]
+	rest = rest[endHdr:]
 	end := bytes.Index(rest, []byte("endobj"))
 	s := streamRe.FindSubmatchIndex(rest)
 	if s == nil || (end >= 0 && end < s[0]) {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Want is a change that a person made on the page.
@@ -108,6 +109,22 @@ func (x *Index) read(file string) (string, error) {
 
 // ---- The style attribute.
 
+var (
+	jsxStyleCache sync.Map
+	jsxPaddingRe  = regexp.MustCompile(`(?:^|[{,\s])["']?padding["']?\s*:\s*("[^"]*"|'[^']*'|\d+(?:\.\d+)?)\s*(?:[,}]|$)`)
+	unescapeRe    = regexp.MustCompile(`\\(.)`)
+	nonSpaceRe    = regexp.MustCompile(`\S+`)
+)
+
+func jsxStyleRe(key string) *regexp.Regexp {
+	if re, ok := jsxStyleCache.Load(key); ok {
+		return re.(*regexp.Regexp)
+	}
+	re := regexp.MustCompile(`(?:^|[{,\s])["']?` + key + `["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|(-?\d+(?:\.\d+)?))\s*(?:[,}]|$)`)
+	jsxStyleCache.Store(key, re)
+	return re
+}
+
 func (x *Index) inline(tag *Tag, w Want, value string) (Edit, error) {
 	a := tag.Attr("style")
 	if a == nil {
@@ -116,10 +133,10 @@ func (x *Index) inline(tag *Tag, w Want, value string) (Edit, error) {
 	if kindOf(tag.File) == "jsx" {
 		// style={{ width: 20, color: "red" }}
 		key := camel(w.Property)
-		m := regexp.MustCompile(`(?:^|[{,\s])["']?`+key+`["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|(-?\d+(?:\.\d+)?))\s*(?:[,}]|$)`).FindAllStringSubmatchIndex(a.Value, -1)
+		m := jsxStyleRe(key).FindAllStringSubmatchIndex(a.Value, -1)
 		if len(m) == 0 && paddings[w.Property] != nil {
 			// padding: "0 20px", or padding: 20
-			m = regexp.MustCompile(`(?:^|[{,\s])["']?padding["']?\s*:\s*("[^"]*"|'[^']*'|\d+(?:\.\d+)?)\s*(?:[,}]|$)`).FindAllStringSubmatchIndex(a.Value, -1)
+			m = jsxPaddingRe.FindAllStringSubmatchIndex(a.Value, -1)
 			if len(m) == 1 {
 				old := a.Value[m[0][2]:m[0][3]]
 				if quoted := strings.Trim(old, `"'`); quoted != old {
@@ -279,7 +296,7 @@ func means(property, s string) bool {
 	case "border-style":
 		return lines[s]
 	case "font-weight":
-		return s == "bold" || s == "bolder" || s == "lighter" || regexp.MustCompile(`^[1-9]00$`).MatchString(s)
+		return s == "bold" || s == "bolder" || s == "lighter" || (len(s) == 3 && s[0] >= '1' && s[0] <= '9' && s[1] == '0' && s[2] == '0')
 	}
 	return false
 }
@@ -489,7 +506,7 @@ func (x *Index) utility(tag *Tag, w Want, _ string) (Edit, bool, error) {
 	if m == nil || !has || !x.usesTailwind() {
 		return Edit{}, false, nil
 	}
-	class := regexp.MustCompile(`\\(.)`).ReplaceAllString(m[1], "$1")
+	class := unescapeRe.ReplaceAllString(m[1], "$1")
 	if len(w.Media) > 0 || !f.own.MatchString(class) {
 		if !strings.Contains(class, ":") && !f.own.MatchString(class) {
 			return Edit{}, false, nil // a class of the project
@@ -505,7 +522,7 @@ func (x *Index) utility(tag *Tag, w Want, _ string) (Edit, bool, error) {
 		return Edit{}, true, No{Why: "The classes are worked out in the code."}
 	}
 	var at [][]int
-	for _, p := range regexp.MustCompile(`\S+`).FindAllStringIndex(a.Value, -1) {
+	for _, p := range nonSpaceRe.FindAllStringIndex(a.Value, -1) {
 		if a.Value[p[0]:p[1]] == class {
 			at = append(at, p)
 		}

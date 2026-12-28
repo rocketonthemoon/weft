@@ -136,14 +136,23 @@ export function web({ win, session, View, tell, call, leave }) {
     const host = new URL(address).hostname;
     if (isIP(host.replace(/^\[|\]$/g, ""))) return false; // it was looked at already
     const known = hosts.get(host);
-    if (known && Date.now() - known.at < 60_000) return known.is;
+    if (known && Date.now() - known.at < 60_000) {
+      hosts.delete(host);
+      hosts.set(host, known);
+      return known.is;
+    }
     const is = (async () => {
       // With a proxy the names are looked up there, and this computer can't tell.
       if ((await session.resolveProxy(address)) !== "DIRECT") return false;
       const { endpoints } = await session.resolveHost(host);
       return endpoints.some((x) => isNear(x.address));
     })().catch(() => false); // then the page does not load either
-    if (hosts.size > 500) hosts.clear();
+    if (hosts.size >= 500) {
+      for (const k of hosts.keys()) {
+        hosts.delete(k);
+        if (hosts.size <= 400) break;
+      }
+    }
     hosts.set(host, { at: Date.now(), is });
     return is;
   }
@@ -311,26 +320,43 @@ export function web({ win, session, View, tell, call, leave }) {
     // How much it says, since when, and whether it said something else before.
     let [size, since, grew] = [-1, 0, false];
     let r = null;
-    for (const start = Date.now(); Date.now() - start < 8000; await sleep(60)) {
-      const t = tabs.get(id);
-      if (!t) return null;
-      const now = await ask(t, "document.readyState === 'loading' ? -1 : document.body?.innerText.length ?? 0");
-      if (now === null || now < 0) continue;
-      if (now !== size) [grew, size, since] = [size >= 0, now, Date.now()];
-      // A question for a person, a file and the results of a search are known at once. All else is read when it does not change any more.
-      if (search || size < 1500) {
-        r = (await look(t, search)) ?? r;
-        if (r?.check || (search && r?.found.length)) return r;
-        if (r?.file) { t.no = "That is a file. weft shows only pages of the web."; t.now(); }
-        if (r?.file || (r?.plain && r.length)) return r;
+    let debugWc = null;
+    const ensureDebug = (wc) => {
+      if (!debugWc && !wc.isDestroyed() && wc.isLoadingMainFrame() && !wc.debugger.isAttached()) {
+        try {
+          wc.debugger.attach("1.3");
+          debugWc = wc;
+        } catch { /* another caller attached or wc is closing */ }
       }
-      // While pictures and the like still load, more words can come. A page that says little may only have begun.
-      const quiet = size < 200 ? 1900 : t.wc.isLoadingMainFrame() || (beside.has(t.wc.id) && coming.get(t.wc.id)?.size) ? 1000 : beside.has(t.wc.id) ? 400 : grew ? 250 : 120;
-      if (size > 0 && Date.now() - since >= quiet) return (await look(t, search)) ?? r;
+    };
+    try {
+      for (const start = Date.now(); Date.now() - start < 8000; await sleep(60)) {
+        const t = tabs.get(id);
+        if (!t) return null;
+        ensureDebug(t.wc);
+        const now = await ask(t, "document.readyState === 'loading' ? -1 : document.body?.innerText.length ?? 0");
+        if (now === null || now < 0) continue;
+        if (now !== size) [grew, size, since] = [size >= 0, now, Date.now()];
+        // A question for a person, a file and the results of a search are known at once. All else is read when it does not change any more.
+        if (search || size < 1500) {
+          r = (await look(t, search)) ?? r;
+          if (r?.check || (search && r?.found.length)) return r;
+          if (r?.file) { t.no = "That is a file. weft shows only pages of the web."; t.now(); }
+          if (r?.file || (r?.plain && r.length)) return r;
+        }
+        // While pictures and the like still load, more words can come. A page that says little may only have begun.
+        const quiet = size < 200 ? 1900 : t.wc.isLoadingMainFrame() || (beside.has(t.wc.id) && coming.get(t.wc.id)?.size) ? 1000 : beside.has(t.wc.id) ? 400 : grew ? 250 : 120;
+        if (size > 0 && Date.now() - since >= quiet) return (await look(t, search)) ?? r;
+      }
+      const t = tabs.get(id);
+      if (t) ensureDebug(t.wc);
+      r = (t && (await look(t, search))) ?? r;
+      return r ?? { no: "The page does not answer." };
+    } finally {
+      if (debugWc && !debugWc.isDestroyed() && debugWc.debugger.isAttached()) {
+        try { debugWc.debugger.detach(); } catch { /* already detached */ }
+      }
     }
-    const t = tabs.get(id);
-    r = (t && (await look(t, search))) ?? r;
-    return r ?? { no: "The page does not answer." };
   }
 
   return {

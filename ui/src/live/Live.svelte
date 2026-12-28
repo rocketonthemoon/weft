@@ -575,10 +575,7 @@
     signing = t?.signing ? t.id : "";
   });
 
-  // The editor of code is large. Where files are chosen it is fetched before the first one is opened.
-  $effect(() => {
-    if (project && (going || (leftShown && ["files", "search", "git"].includes(left)))) requestIdleCallback(() => { import("./editor.ts").catch(() => {}); }, { timeout: 1000 });
-  });
+  // The editor of code loads lazily on opening a file, Code/Review/Settings, or hovering a file row.
   function openLeft(what: Left) {
     left = what;
     showPane("left", true);
@@ -1231,12 +1228,17 @@
     void project?.id;
     const look = () => core.call<typeof room>("GET", "/live/room").then((r) => {
       const back = room.gone && !r.gone;
-      if (JSON.stringify(r) !== JSON.stringify(room)) room = r;
+      if (r.free !== room.free || r.low !== room.low || r.none !== room.none || r.gone !== room.gone) room = r;
       if (back) wrote();
     }, () => {});
-    look();
-    const timer = setInterval(() => { if (!document.hidden) look(); }, 4000);
-    return () => clearInterval(timer);
+    let timer = 0;
+    const sync = () => {
+      if (document.hidden) { clearInterval(timer); timer = 0; }
+      else if (!timer) { timer = window.setInterval(look, 4000); look(); }
+    };
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", sync); };
   });
 
   let health = $state("fine"); // of the app's pages
@@ -1410,8 +1412,24 @@
   let picture0 = $state(""); // to show in Images
   let choosing = $state(false); // the next click on a page chooses the element there
   let moving = $state(false); // dragging moves the canvas, also over a page
+  let hoverDue = 0;
+  let hoverBusy = false;
+  let hoverLast: PointerEvent | null = null;
   /** What is under the pointer, while the next click chooses it. */
   async function under(e: PointerEvent, take = false) {
+    if (!take) {
+      hoverLast = e;
+      if (hoverBusy || hoverDue) return;
+      hoverDue = requestAnimationFrame(async () => {
+        hoverDue = 0;
+        const m = hoverLast;
+        hoverLast = null;
+        if (!m || (!choosing && !commenting) || taking || mark) return;
+        hoverBusy = true;
+        try { await underHover(m); } finally { hoverBusy = false; if (hoverLast) void under(hoverLast, false); }
+      });
+      return;
+    }
     const r = view.getBoundingClientRect();
     const [x, y] = [(e.clientX - r.left - cam.x) / cam.z, (e.clientY - r.top - cam.y) / cam.z];
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
@@ -1419,11 +1437,21 @@
     if (!a || !frame) return void (design.over = null);
     const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; place: number[] } | null;
     if (!o || !choosing && !commenting || taking || mark) return;
-    if (!take) return void (design.over = { frame: frame.name, ...o });
     design.over = null;
     byHand = true;
     await pick(frame.name, o.id, o);
   }
+  async function underHover(e: PointerEvent) {
+    const r = view.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left - cam.x) / cam.z, (e.clientY - r.top - cam.y) / cam.z];
+    const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
+    const frame = a && canvas.frames.find((f) => f.artboard === a.id);
+    if (!a || !frame) return void (design.over = null);
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; place: number[] } | null;
+    if (!o || !choosing && !commenting || taking || mark) return;
+    design.over = { frame: frame.name, ...o };
+  }
+  $effect(() => () => cancelAnimationFrame(hoverDue));
 
   /** What an element is called wherever weft shows it: by its component if it has one. */
   const calledOf = (o: { id: number; label: string }) => design.layers.find((l) => l.id === o.id)?.from.name || o.label;
@@ -1932,7 +1960,13 @@
     panning = true;
     byHand = true;
     const from = { px: e.clientX, py: e.clientY, x: cam.x, y: cam.y };
-    pull(view!, e, (m) => (cam = { ...cam, x: from.x + m.clientX - from.px, y: from.y + m.clientY - from.py }), () => { panning = false; touched = Date.now(); });
+    let due = 0;
+    let last: PointerEvent | null = null;
+    const apply = () => {
+      due = 0;
+      if (last) cam = { ...cam, x: from.x + last.clientX - from.px, y: from.y + last.clientY - from.py };
+    };
+    pull(view!, e, (m) => { last = m; due ||= requestAnimationFrame(apply); }, () => { if (due) { cancelAnimationFrame(due); apply(); } panning = false; touched = Date.now(); });
   }
 
   let going = $state(false); // to a file
@@ -2148,21 +2182,43 @@
   const fileOf = (path: string) => { const f = sources[path] ?? ""; return f.split("/").slice(/(^|\/)(\+?page|index)\.\w+$/.test(f) && f.includes("/") ? -2 : -1).join("/"); };
   // Where an agent works now, and which pages show what waits for a review.
   const doing = $derived.by(() => { const t = agents.busy ? agents.entries.findLast((e) => e.tool)?.tool : undefined; return t && ["pending", "in_progress"].includes(t.status) ? inProject(t.diffs?.[0]?.path ?? t.files?.[0]?.path ?? "") : ""; });
-  const worked = $derived(canvas.frames.filter((f) => (hands.pages[f.name] && !hands.pages[f.name].taken) || agents.threads.some((t) => ["working", "asking"].includes(t.status) && given[t.id] === place(f.name)?.path) || (doing && sources[place(f.name)?.path ?? ""] === doing)).map((f) => f.artboard));
+  const artboardsById = $derived(new Map(canvas.artboards.map((a) => [a.id, a])));
+  const worked = $derived.by(() => {
+    const busyPaths = new Set<string>();
+    for (const t of agents.threads) {
+      if ((t.status === "working" || t.status === "asking") && given[t.id]) busyPaths.add(given[t.id]);
+    }
+    const out: number[] = [];
+    for (const f of canvas.frames) {
+      const p = artboardsById.get(f.artboard)?.path;
+      if ((hands.pages[f.name] && !hands.pages[f.name].taken) || (p && busyPaths.has(p)) || (doing && p && sources[p] === doing)) out.push(f.artboard);
+    }
+    return out;
+  });
   // With many pages, the small ones rest: a picture is in their place.
   let pointed = $state(""); // the page that the pointer went to
   const everyone = $derived(taking || closeUp || choosing || altHeld || commenting); // any page may be needed
   const seen = () => {
     const v = view?.getBoundingClientRect();
+    const workedSet = new Set(worked);
     return { view: v, calm: !!v && !gliding && !panning && !home && Date.now() - touched > 700, pages: canvas.frames.flatMap((f) => {
-      const a = canvas.artboards.find((x) => x.id === f.artboard);
-      return a ? [{ name: f.name, needed: everyone || a.id === active || f.name === pointed || f.name === design.frame && !!design.id || lit.has(f.name) || worked.includes(a.id) || !!hands.pages[f.name] || !!fell[f.name] || !since[f.name] || !!marksOn(f.name, f.path).length,
+      const a = artboardsById.get(f.artboard);
+      return a ? [{ name: f.name, needed: everyone || a.id === active || f.name === pointed || f.name === design.frame && !!design.id || lit.has(f.name) || workedSet.has(a.id) || !!hands.pages[f.name] || !!fell[f.name] || !since[f.name] || !!marksOn(f.name, f.path).length,
         x: (v?.left ?? 0) + cam.x + a.x * cam.z, y: (v?.top ?? 0) + cam.y + a.y * cam.z, width: model.WIDTH * cam.z, height: model.HEIGHT * cam.z }] : [];
     }) };
   };
   const stills = new Stills({ look: seen, capture: async (r) => (await core.shell?.capture(r)) ?? null });
   $effect(() => stills.start());
-  $effect(() => { const { pages } = seen(); untrack(() => stills.settle(pages)); });
+  let settleDue = 0;
+  $effect(() => {
+    void [canvas.frames, artboardsById, everyone, active, pointed, design.frame, design.id, lit, worked, hands.pages, fell, since, draft.marks, cam, viewWide, viewHigh];
+    settleDue ||= requestAnimationFrame(() => {
+      settleDue = 0;
+      const { pages } = seen();
+      untrack(() => stills.settle(pages));
+    });
+    return () => { if (settleDue) { cancelAnimationFrame(settleDue); settleDue = 0; } };
+  });
 
   const waiting = $derived(new Set((agents.thread?.files ?? []).map((f) => inProject(f.path))));
   // The height of a page's name in the window, if it is in sight.
@@ -2174,7 +2230,7 @@
   };
   const light = $derived.by(() => {
     if (home || taking || closeUp) return null;
-    if (facing === "canvas" && left === "canvas" && !draw.path) { const n = nameAt(canvas.artboards.find((a) => a.id === active)); return n && n.x > threads.at.view.x + 16 ? threads.toPage(n.y, n.x - 8) : null; }
+    if (facing === "canvas" && left === "canvas" && !draw.path) { const n = nameAt(artboardsById.get(active)); return n && n.x > threads.at.view.x + 16 ? threads.toPage(n.y, n.x - 8) : null; }
     if ((facing === "code" || facing === "changes") && ["files", "git", "search"].includes(left)) return threads.toPage(threads.at.view.y + 20, threads.at.view.x + 9);
     return null;
   });
@@ -2184,7 +2240,7 @@
     if (facing !== "canvas" || draw.path || threads.at.end === null || !agents.busy) return [];
     // One thread for a row of pages, from the first of them.
     const rows = new Map<number, number>();
-    for (const id of worked) { const n = nameAt(canvas.artboards.find((a) => a.id === id)); if (n) rows.set(n.y, Math.min(n.x, rows.get(n.y) ?? Infinity)); }
+    for (const id of worked) { const n = nameAt(artboardsById.get(id)); if (n) rows.set(n.y, Math.min(n.x, rows.get(n.y) ?? Infinity)); }
     return [...rows].map(([y, x]) => threads.toAgent(threads.at.end!, y, Math.max(x, threads.at.view.x), threads.at.asks ? undefined : 20.5)); // what it asks has no thread of its own to go on in
   });
 
@@ -2362,7 +2418,7 @@
           </div>
         {/each}
         {#each canvas.frames as f (f.name)}
-          {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
+          {@const a = artboardsById.get(f.artboard)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
             <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={appHidden || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
@@ -2405,7 +2461,7 @@
           {/if}
         {/if}
         {#if !taking}{#each canvas.frames as f (f.name)}
-          {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
+          {@const a = artboardsById.get(f.artboard)}
           {@const list = a ? marksOn(f.name, f.path) : []}
           {#if a && list.length}
             {@const badges = model.markBadges(list, cam.z)}

@@ -66,8 +66,44 @@ func CleanUp(file string) {
 var taken = regexp.MustCompile(`(?i)EADDRINUSE|address already in use|port \d+ is (already )?(in use|taken|being used)|port is already (in use|allocated)|only one usage of each socket address`)
 var portIn = regexp.MustCompile(`(?i)(?:port |localhost:|127\.0\.0\.1:|0\.0\.0\.0:|:::|\]:|\*:|address: .*?:)(\d{2,5})\b`)
 
+func hasFold(hay []byte, needle string) bool {
+	n := len(needle)
+	if len(hay) < n {
+		return false
+	}
+	first := needle[0]
+	for i := 0; i <= len(hay)-n; i++ {
+		c := hay[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			cj := hay[i+j]
+			if cj >= 'A' && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // PortTaken tells whether a program ended because another one has its port, and which.
 func PortTaken(output []byte) (port string, ok bool) {
+	// Fast zero-alloc check on raw bytes before stripping ANSI escapes or lowercasing.
+	if !hasFold(output, "eaddrinuse") && !hasFold(output, "address") && !hasFold(output, "port") && !hasFold(output, "socket") {
+		return "", false
+	}
 	text := Plain(output)
 	// This is asked again and again of a program that prints much. Looking for the words first is far quicker than the expression.
 	low := strings.ToLower(text)

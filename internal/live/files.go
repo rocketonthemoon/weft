@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rocketonthemoon/weft/internal/history"
@@ -106,6 +108,77 @@ func rooted[T any](fn func(context.Context, *session, *os.Root, T) (any, error))
 	}
 }
 
+type revEntry struct {
+	size  int64
+	mtime int64
+	rev   string
+}
+
+type revCache struct {
+	mu sync.Mutex
+	by map[string]revEntry
+}
+
+func (c *revCache) get(name string, size, mtime int64) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.by[name]
+	if ok && e.size == size && e.mtime == mtime {
+		return e.rev, true
+	}
+	return "", false
+}
+
+func (c *revCache) set(name string, size, mtime int64, rev string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.by == nil {
+		c.by = map[string]revEntry{}
+	}
+	c.by[name] = revEntry{size: size, mtime: mtime, rev: rev}
+}
+
+func (c *revCache) delete(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.by, name)
+}
+
+func (c *revCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.by)
+}
+
+func readRev(root *os.Root, cache *revCache, name string) (string, error) {
+	fp := filepath.FromSlash(name)
+	info, err := root.Stat(fp)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		cache.delete(name)
+		return "", nil
+	case err != nil:
+		return "", err
+	case !info.Mode().IsRegular() || info.Size() > maxText:
+		cache.delete(name)
+		return "-", nil
+	}
+	size, mtime := info.Size(), info.ModTime().UnixNano()
+	// Avoid trusting mtime+size on files modified within the last 2s (racy-git guard).
+	if time.Since(info.ModTime()) > 2*time.Second {
+		if rev, ok := cache.get(name, size, mtime); ok {
+			return rev, nil
+		}
+	}
+	b, err := root.ReadFile(fp)
+	if err != nil {
+		return "", err
+	}
+	rev := revOf(b)
+	cache.set(name, size, mtime, rev)
+	return rev, nil
+}
+
 func (s *Server) fileRoutes() {
 	type at struct {
 		Path string `json:"path"`
@@ -164,14 +237,14 @@ func (s *Server) fileRoutes() {
 		return readText(root, name)
 	})
 	// What open files are now, so that the window notices changes made elsewhere.
-	inFolder(s, "/live/file/revs", func(_ context.Context, _ *session, root *os.Root, in struct {
+	inFolder(s, "/live/file/revs", func(_ context.Context, ss *session, root *os.Root, in struct {
 		Paths []string `json:"paths"`
 	}) (any, error) {
 		out := map[string]string{}
 		for _, p := range in.Paths[:min(len(in.Paths), 100)] {
 			if name, err := within(p); err == nil {
-				if f, err := readText(root, name); err == nil {
-					out[p] = f.Rev
+				if rev, err := readRev(root, &ss.revs, name); err == nil {
+					out[p] = rev
 				}
 			}
 		}
@@ -200,6 +273,7 @@ func (s *Server) fileRoutes() {
 		} else if err != nil {
 			return nil, err
 		}
+		ss.revs.delete(name)
 		return map[string]any{"rev": revOf([]byte(in.Text))}, nil
 	})
 }

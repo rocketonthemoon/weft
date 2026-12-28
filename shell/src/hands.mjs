@@ -75,9 +75,10 @@ export function hands({ win, app, tell, ask }) {
   });
   wc.on("console-message", (e) => log(e.frame, `${e.level}: ${String(e.message).slice(0, 1000)}${e.level === "error" && e.sourceId ? ` (${plainAddress(e.sourceId)}:${e.lineNumber})` : ""}`));
   const { webRequest } = wc.session;
-  webRequest.onCompleted((d) => { if (d.webContentsId === wc.id && d.statusCode >= 400) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`); });
+  const isCanvasReq = (d) => d.webContentsId === wc.id && d.resourceType !== "mainFrame" && d.frame !== wc.mainFrame;
+  webRequest.onCompleted((d) => { if (d.statusCode >= 400 && isCanvasReq(d)) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`); });
   // The browser itself stops loading a song or a film, when it is paused for example, and calls that a failure too.
-  webRequest.onErrorOccurred((d) => { if (d.webContentsId === wc.id && d.error !== "net::ERR_ABORTED" && d.resourceType !== "media") log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
+  webRequest.onErrorOccurred((d) => { if (d.error !== "net::ERR_ABORTED" && d.resourceType !== "media" && isCanvasReq(d)) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
 
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;

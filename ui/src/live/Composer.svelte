@@ -171,9 +171,12 @@
   $effect(() => { void agents.open; void draft; was = untrack(() => draft.text); });
 
   let seeking = false; // files for the word after @
+  let searchTimer = 0;
+  const cancelSearch = () => { clearTimeout(searchTimer); searchTimer = 0; asked++; seeking = false; };
+  $effect(() => () => clearTimeout(searchTimer));
 
   /** What is typed right now after @ or /. */
-  async function look(edited = false) {
+  function look(edited = false) {
     hint = "";
     bad = false;
     // What the words name goes with them, and no more once its name is taken out.
@@ -184,6 +187,8 @@
     was = draft.text;
     const upTo = draft.text.slice(0, box.selectionStart);
     const m = upTo.match(/(?:^|\s)@([^\s@]*)$/) ?? upTo.match(/^\/(\S*)$/);
+    clearTimeout(searchTimer);
+    searchTimer = 0;
     const turn = ++asked;
     seeking = false;
     at = 0;
@@ -207,13 +212,19 @@
     const picture = "picture".startsWith(q) ? [{ icon: "file-media", name: "Picture", note: "From this computer", take: () => { put(""); picker.click(); } }] : [];
     found = [...picture, ...places];
     seeking = true;
-    const files = await agents.files(q).catch(() => []);
-    if (turn !== asked) return;
-    seeking = false;
-    found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(`${mention(f)} `); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+    const run = async () => {
+      searchTimer = 0;
+      const files = await agents.files(q).catch(() => []);
+      if (turn !== asked) return;
+      seeking = false;
+      found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(`${mention(f)} `); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+    };
+    if (edited) searchTimer = window.setTimeout(run, 120);
+    else void run();
   }
 
   async function put(s: string) {
+    cancelSearch();
     draft.text = draft.text.slice(0, word.from) + s + draft.text.slice(word.to);
     was = draft.text;
     found = [];
@@ -241,8 +252,7 @@
     // Also while the files are still being looked for: a list that opens after Esc would take the next Enter.
     if (e.key === "Escape" && (found.length || seeking)) {
       e.preventDefault();
-      asked++;
-      seeking = false;
+      cancelSearch();
       return void (found = []);
     }
     const yes = e.key === "Enter" ? only("allow_once") : e.key === "Backspace" ? no : undefined;
@@ -366,7 +376,7 @@
     </div>
   {/if}
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
-  <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => look()} onkeydown={key} onpaste={paste} onblur={() => { asked++; seeking = false; found = []; }}
+  <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => look()} onkeydown={key} onpaste={paste} onblur={() => { cancelSearch(); found = []; }}
     aria-label="Message {name}" aria-controls={found.length ? "found" : undefined} aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>

@@ -6,12 +6,14 @@
   $effect(() => {
     void fresh;
     if (!of) return;
+    let due = 0;
+    const soon = () => { due ||= requestAnimationFrame(() => { due = 0; look(); }); };
     look();
-    const [sizes, kids] = [new ResizeObserver(look), new MutationObserver(look)];
+    const [sizes, kids] = [new ResizeObserver(soon), new MutationObserver(soon)];
     sizes.observe(of);
-    kids.observe(of, { childList: true, subtree: true });
-    of.addEventListener("scroll", look, { passive: true });
-    return () => { sizes.disconnect(); kids.disconnect(); of.removeEventListener("scroll", look); };
+    kids.observe(of, { childList: true, subtree: false });
+    of.addEventListener("scroll", soon, { passive: true });
+    return () => { cancelAnimationFrame(due); sizes.disconnect(); kids.disconnect(); of.removeEventListener("scroll", soon); };
   });
   const size = $derived(Math.max(24, (high * high) / all));
   const at = $derived((top / (all - high)) * (high - size));

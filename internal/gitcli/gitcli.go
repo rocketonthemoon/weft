@@ -33,12 +33,16 @@ func (e Error) Error() string { return string(e) }
 
 // Repo is a repository as it is checked out. Paths of files are those inside of it, with slashes.
 type Repo struct {
-	Dir    string // its top folder
-	Prefix string // the project inside of it: "", or "web/"
-	env    []string
-	own    string // folder for weft's copy of git's list of files
-	locks  bool
-	marks  map[string]string // where git keeps the files that say what goes on, by their names
+	Dir         string // its top folder
+	Prefix      string // the project inside of it: "", or "web/"
+	env         []string
+	cmdEnv      []string
+	cmdEnvLen   int
+	cmdEnvLast  string
+	cmdEnvLocks bool
+	own         string // folder for weft's copy of git's list of files
+	locks       bool
+	marks       map[string]string // where git keeps the files that say what goes on, by their names
 }
 
 // These files say what git has not finished, the last ones whether anything is set aside, and whether git keeps such
@@ -57,6 +61,34 @@ func Clean(env []string) []string {
 	})
 }
 
+func buildCmdEnv(env []string, locks bool) []string {
+	out := make([]string, 0, len(env)+7)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "LC_ALL", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_EDITOR", "GIT_PAGER", "GH_PROMPT_DISABLED", "NO_COLOR":
+			continue
+		}
+		out = append(out, kv)
+	}
+	optLocks := "GIT_OPTIONAL_LOCKS=0"
+	if locks {
+		optLocks = "GIT_OPTIONAL_LOCKS=1"
+	}
+	return append(out, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", optLocks, "GIT_EDITOR=true", "GIT_PAGER=cat", "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
+}
+
+func (r *Repo) setCmdEnv(locks bool) {
+	r.cmdEnv = buildCmdEnv(r.env, locks)
+	r.cmdEnvLen = len(r.env)
+	r.cmdEnvLocks = locks
+	if len(r.env) > 0 {
+		r.cmdEnvLast = r.env[len(r.env)-1]
+	} else {
+		r.cmdEnvLast = ""
+	}
+}
+
 // Open finds the repository that a folder is in.
 func Open(ctx context.Context, folder string, env []string) (*Repo, error) {
 	env = Clean(env)
@@ -64,6 +96,7 @@ func Open(ctx context.Context, folder string, env []string) (*Repo, error) {
 		return nil, ErrNoGit
 	}
 	r := &Repo{Dir: folder, env: env}
+	r.setCmdEnv(false)
 	args := []string{"rev-parse", "--is-inside-work-tree", "--show-toplevel", "--show-prefix"}
 	for _, m := range markFiles {
 		args = append(args, "--git-path", m)
@@ -92,6 +125,7 @@ func Open(ctx context.Context, folder string, env []string) (*Repo, error) {
 // Start makes a repository of a folder.
 func Start(ctx context.Context, folder string, env []string) error {
 	r := &Repo{Dir: folder, env: Clean(env)}
+	r.setCmdEnv(false)
 	_, err := r.run(ctx, nil, "init", "-q")
 	return err
 }
@@ -129,9 +163,10 @@ func (r *Repo) program(ctx context.Context, name string, in io.Reader, args ...s
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir, cmd.Stdin = r.Dir, in
 	cmd.WaitDelay = 2 * time.Second // a hook can leave something running
-	cmd.Env = append(slices.Clone(r.env), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_EDITOR=true", "GIT_PAGER=cat", "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
-	if r.locks {
-		cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=1")
+	if r.cmdEnv != nil && r.cmdEnvLen == len(r.env) && r.cmdEnvLocks == r.locks && (len(r.env) == 0 || r.cmdEnvLast == r.env[len(r.env)-1]) {
+		cmd.Env = r.cmdEnv
+	} else {
+		cmd.Env = buildCmdEnv(r.env, r.locks)
 	}
 	var said bytes.Buffer
 	cmd.Stderr = &said
@@ -514,13 +549,17 @@ func (r *Repo) Log(ctx context.Context, n int) ([]Commit, error) {
 	if err != nil {
 		return nil, err
 	}
+	mineSet := map[string]bool{}
+	for _, id := range strings.Fields(string(mine)) {
+		mineSet[id] = true
+	}
 	for _, l := range strings.Split(string(out), "\x00") {
 		p := strings.Split(l, "\x1f")
 		if len(p) < 6 {
 			continue
 		}
 		when, _ := strconv.ParseInt(p[4], 10, 64)
-		list = append(list, Commit{ID: p[0], Title: p[1], Text: strings.TrimSpace(p[2]), Who: p[3], When: when, There: !strings.Contains(string(mine), p[0]), Parents: strings.Fields(p[5])})
+		list = append(list, Commit{ID: p[0], Title: p[1], Text: strings.TrimSpace(p[2]), Who: p[3], When: when, There: !mineSet[p[0]], Parents: strings.Fields(p[5])})
 	}
 	return list, nil
 }
