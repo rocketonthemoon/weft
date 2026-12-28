@@ -128,10 +128,13 @@ func (s *Server) agentRoutes() {
 	})
 	threads(s, "/live/threads/queue", func(_ context.Context, m *agent.Manager, in struct {
 		thread
-		At   int
-		Send bool
+		Waiting int
+		Send    bool
 	}) (any, error) {
-		return done, m.Queue(in.Thread, in.At, in.Send)
+		if in.Send {
+			return done, m.SendNow(in.Thread, in.Waiting)
+		}
+		return m.Take(in.Thread, in.Waiting)
 	})
 	threads(s, "/live/threads/signin", func(_ context.Context, m *agent.Manager, in struct {
 		thread

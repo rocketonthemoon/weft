@@ -96,9 +96,15 @@ type thread struct {
 	proc      *process
 	cancel    context.CancelFunc
 	inTurn    bool
-	agreed    []agreed // what the person said yes to in this turn, when the agent asked by itself
-	uses      int      // of weft's tools in this turn
-	turn      int      // the entry of the running request
+	ticket    int           // the last ID of a message that waits
+	heard     bool          // the agent said something in this turn, so it can take more
+	deaf      bool          // it takes no more of them in this turn
+	message   string        // the text that it writes, or wrote last in this turn
+	handing   chan struct{} // closes when the agent has said whether it takes a message
+	hurry     bool          // it was stopped for the next message
+	agreed    []agreed      // what the person said yes to in this turn, when the agent asked by itself
+	uses      int           // of weft's tools in this turn
+	turn      int           // the entry of the running request
 	stopping  bool
 	replay    bool
 	refresh   bool
@@ -153,7 +159,15 @@ type Request struct {
 	Plan   string   `json:"plan,omitempty"` // the agent that proposed this task, which the person agreed to
 	Auto   string   `json:"-"`              // why weft sends it, if From is Weft
 	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed or the person pressed Stop: only they send it
-	next   bool     // the person wrote it after they pressed Stop
+	Now    bool     `json:"now,omitempty"`  // the agent stops for it
+	ID     int      `json:"-"`              // while it waits
+	next   bool     // the person wrote it after they pressed Stop, or wants it now
+
+	due     bool   // a step ended since it waits, so the agent gets it
+	given   bool   // the agent has it, but may not have read it yet
+	taken   bool   // it said so
+	stepped bool   // a step ended since
+	during  string // the text that the agent wrote when it got it
 }
 
 // said is what the person answers to a question. instead is what they want in place of what they rejected.
@@ -203,7 +217,7 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 
 func newThread(id, agent string) *thread {
 	return &thread{
-		head:    Head{ID: id, Agent: agent, Status: Idle, Options: []Option{}, Commands: []Command{}, Files: []File{}, Queue: []string{}, Access: AskRisky},
+		head:    Head{ID: id, Agent: agent, Status: Idle, Options: []Option{}, Commands: []Command{}, Files: []File{}, Queue: []Waiting{}, Access: AskRisky},
 		changes: map[int]map[string]restore.Change{}, pending: map[string]restore.Change{},
 		touched: map[string]bool{}, terminals: map[string]*terminal{}, asked: map[int]chan said{},
 	}
@@ -230,9 +244,9 @@ func (t *thread) copyHead() Head {
 		t.head.V = time.Now().UnixMilli()
 	}
 	h := t.head
-	h.Queue = []string{}
+	h.Queue = []Waiting{}
 	for _, q := range t.queue {
-		h.Queue = append(h.Queue, q.Text)
+		h.Queue = append(h.Queue, Waiting{q.ID, q.Text, q.given, q.Kept, q.From})
 	}
 	if h.Goal != nil {
 		g := *h.Goal
@@ -351,7 +365,7 @@ func (m *Manager) load(t *thread) error {
 	t.freely = b.Freely
 	for _, r := range b.Queue {
 		r.Kept = true
-		t.queue = append(t.queue, r)
+		t.wait(r, false)
 	}
 	if b.Access != "" {
 		t.head.Access = b.Access
@@ -556,6 +570,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		t.proc = p
 		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
 		t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
+		t.head.Midway = p.steers()
 		t.head.Met = true
 		t.head.Quota = nil
 		t.head.Ways = ways(p.init.AuthMethods)
@@ -751,8 +766,13 @@ func (m *Manager) Ask(id string, r Request) error {
 		return err
 	}
 	if t.inTurn || t.head.Status == Starting || t.head.Status == SignIn {
-		r.Kept, r.next = false, t.stopping
-		t.queue = append(t.queue, r)
+		now := r.Now && t.inTurn
+		r.Kept, r.next, r.Now = false, t.stopping || now, false
+		t.wait(r, now)
+		if now {
+			m.hurry(t)
+		}
+		m.hand(t)
 		m.headChanged(t)
 		m.save(t)
 		return nil
@@ -762,34 +782,116 @@ func (m *Manager) Ask(id string, r Request) error {
 	return nil
 }
 
-// Queue sends a waiting request now, or takes it out.
-func (m *Manager) Queue(id string, at int, send bool) error {
+// SendNow sends a message now that waits, or all with 0. If the agent works, it stops for it. One that was only kept goes like any other first.
+func (m *Manager) SendNow(id string, waiting int) error {
 	if err := m.ready(context.Background(), id); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if waiting == 0 {
+		return m.sendAll(id)
+	}
+	t, at, err := m.waiting(id, waiting)
+	if err != nil {
+		return err
+	}
+	if !t.inTurn && (t.head.Status == Starting || t.head.Status == SignIn) {
+		return Refused("The agent is not ready yet.")
+	}
+	r := t.queue[at]
+	if t.inTurn && r.Kept {
+		t.queue[at].Kept, t.queue[at].next, t.queue[at].due = false, t.stopping, false
+		m.hand(t)
+		m.headChanged(t)
+		m.save(t)
+		return nil
+	}
+	t.queue = slices.Delete(t.queue, at, at+1)
+	if t.inTurn {
+		r.next, r.Kept, r.given = true, false, false
+		t.queue = slices.Insert(t.queue, 0, r)
+		m.hurry(t)
+	} else {
+		m.uncheck(t)
+		defer m.begin(t, r, nil)
+	}
+	m.headChanged(t)
+	m.save(t)
+	return nil
+}
+
+// sendAll sends all that waits, in its order. m.mu is held.
+func (m *Manager) sendAll(id string) error {
 	t, err := m.find(id)
 	if err != nil {
 		return err
 	}
-	if at < 0 || at >= len(t.queue) {
-		return Refused("That is not waiting any more.")
+	if !t.inTurn && (t.head.Status == Starting || t.head.Status == SignIn) {
+		return Refused("The agent is not ready yet.")
 	}
-	if send && (t.inTurn || t.head.Status == Starting || t.head.Status == SignIn) {
-		return Refused("The agent is still working.")
+	if len(t.queue) == 0 {
+		return Refused("Nothing waits any more.")
 	}
-	r := t.queue[at]
-	t.queue = slices.Delete(t.queue, at, at+1)
-	if send {
+	fresh := slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
+	for i := range t.queue {
+		r := &t.queue[i]
+		r.Kept, r.due = false, false
+		if t.inTurn && (fresh || t.stopping) {
+			r.next, r.given = true, false
+		}
+	}
+	if !t.inTurn {
 		m.uncheck(t)
+		defer m.nextInQueue(t)
+	} else if fresh {
+		m.hurry(t)
+	} else {
+		m.hand(t)
 	}
 	m.headChanged(t)
 	m.save(t)
-	if send {
-		m.begin(t, r, nil)
-	}
 	return nil
+}
+
+// Take takes a message out that waits, and gives it back.
+func (m *Manager) Take(id string, waiting int) (*Request, error) {
+	if err := m.ready(context.Background(), id); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, at, err := m.waiting(id, waiting)
+	if err != nil {
+		return nil, err
+	}
+	r := t.queue[at]
+	if r.given {
+		return nil, Refused("The agent has this message already. It reads it at its next step.")
+	}
+	t.queue = slices.Delete(t.queue, at, at+1)
+	m.headChanged(t)
+	m.save(t)
+	return &r, nil
+}
+
+// waiting finds a message that waits. m.mu is held.
+func (m *Manager) waiting(id string, waiting int) (*thread, int, error) {
+	t, err := m.find(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	at := slices.IndexFunc(t.queue, func(r Request) bool { return r.ID == waiting })
+	if at < 0 {
+		return nil, 0, Refused("That is not waiting any more.")
+	}
+	return t, at, nil
+}
+
+// hurry stops the agent for the message that is next. m.mu is held.
+func (m *Manager) hurry(t *thread) {
+	t.hurry = t.hurry || !t.stopping // Stop stays Stop
+	m.stop(t)
 }
 
 // nextInQueue sends what waits, and says whether something did. m.mu is held.
@@ -846,6 +948,10 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Status, t.head.Problem = Working, ""
 	t.head.Updated = time.Now().UnixMilli()
 	t.inTurn, t.stopping, t.ran, t.turn, t.before = true, false, false, e.ID, ""
+	t.heard, t.deaf, t.message, t.hurry = false, false, "", false
+	for i := range t.queue {
+		t.queue[i].due = false
+	}
 	if m.busy != nil {
 		m.busy()
 	}
@@ -871,6 +977,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	done := make(chan struct{})
 	go m.keepSaving(t, done)
 	reason, err := m.prompt(t, r)
+	m.settled(t)
 	if t.before != "" { // only this goroutine writes it during a turn
 		if rerr := m.look(t); rerr != nil && err == nil {
 			err = rerr
@@ -880,9 +987,11 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	defer m.mu.Unlock()
 	close(done)
 	t.endDoing()
-	stopped := t.stopping
+	stopped, hurry := t.stopping, t.hurry
+	t.hurry = false
+	m.handed(t, stopped || err != nil)
 	t.inTurn, t.stopping, t.endedAt = false, false, time.Now()
-	t.head.Stopping, t.head.Halted = false, stopped
+	t.head.Stopping, t.head.Halted = false, stopped && !hurry
 	t.head.Turns++
 	for _, e := range t.entries {
 		if e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
@@ -902,7 +1011,11 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	}
 	if stopped {
 		err = nil
-		m.note(t, "Stopped. Changes that were already made are still there.")
+		if hurry {
+			m.note(t, "Stopped for your next message. Changes that were already made are still there.")
+		} else {
+			m.note(t, "Stopped. Changes that were already made are still there.")
+		}
 		if t.proc != nil {
 			go m.leftBehind(t, t.proc, t.kids)
 		}
@@ -925,6 +1038,13 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	t.head.Updated = time.Now().UnixMilli()
 	m.save(t)
 	switch {
+	case stopped && hurry && !m.closed:
+		if t.head.Goal != nil {
+			t.head.Goal.is = ""
+		}
+		if t.head.Status == Idle {
+			m.nextInQueue(t)
+		}
 	case stopped:
 		if m.closed {
 			m.pause(t, "weft was closed meanwhile.")

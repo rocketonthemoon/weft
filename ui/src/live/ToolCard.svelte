@@ -159,7 +159,7 @@
   .ask:not(:has(kbd)) { margin-bottom: 6px; }
   :global(.low) .ask { margin-block: 4px 0; }
   :global(.low) .ask kbd { display: none; }
-  :global(.low) .ask + p { margin-top: 5px; }
+  :global(.low) .ask + p { margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }

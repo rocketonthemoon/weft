@@ -47,10 +47,11 @@ type Entry struct {
 	Images []Image  `json:"images,omitempty"`
 	About  *About   `json:"about,omitempty"`
 	Marks  []Mark   `json:"marks,omitempty"`
-	Files  []string `json:"files,omitempty"` // that went with a request
-	Undo   bool     `json:"undo,omitempty"`  // this request changed files, and that can be undone
-	V      int      `json:"v"`               // grows with every change
-	Began  int64    `json:"began,omitempty"` // Unix milliseconds; 0 for one from before weft noted it
+	Files  []string `json:"files,omitempty"`  // that went with a request
+	Midway bool     `json:"midway,omitempty"` // a request that the agent read while it worked on the one before
+	Undo   bool     `json:"undo,omitempty"`   // this request changed files, and that can be undone
+	V      int      `json:"v"`                // grows with every change
+	Began  int64    `json:"began,omitempty"`  // Unix milliseconds; 0 for one from before weft noted it
 	Ended  int64    `json:"ended,omitempty"`
 	Waited int64    `json:"waited,omitempty"` // milliseconds of that for the person
 	Used   *Used    `json:"used,omitempty"`   // of a request: what its turn used
@@ -201,10 +202,11 @@ type Head struct {
 	Halted   bool      `json:"halted,omitempty"`   // the person stopped the last turn
 	Turns    int       `json:"turns"`              // how many ended since the project was opened
 	Images   bool      `json:"images"`             // the agent can see pictures
+	Midway   bool      `json:"midway,omitempty"`   // it reads messages while it works
 	Met      bool      `json:"met,omitempty"`      // it has run, so it said what it can do
 	Files    []File    `json:"files"`
 	Look     int       `json:"look"` // grows when the changes that wait are others
-	Queue    []string  `json:"queue"`
+	Queue    []Waiting `json:"queue"`
 	Parent   string    `json:"parent,omitempty"`  // the thread whose agent started this one
 	Access   string    `json:"access"`            // what it may do with weft without a question
 	Failing  []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn

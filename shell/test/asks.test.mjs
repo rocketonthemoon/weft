@@ -52,10 +52,11 @@ before(async () => {
   await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("iframe").first().waitFor();
   await button("Add an agent").click();
-  for (const name of ["Skipper", "Bosun"]) {
+  for (const name of ["Skipper", "Bosun", "Mate"]) {
     await ownAgent(win);
     await win.getByLabel("Name", { exact: true }).fill(name);
     await win.getByLabel("Command").fill(fake);
+    if (name === "Mate") await win.getByLabel("Variables, one per line").fill("FAKE_STEER=1"); // it reads messages while it works
     await button("Save").click();
     await win.locator(".mine", { hasText: name }).waitFor();
   }
@@ -132,7 +133,7 @@ test("what was begun before the question came rejects nothing", async () => {
   await say('tool page_wait {"text":"never there","seconds":2}\nrun echo d>made-d');
   await box().fill("say later");
   await asks().waitFor();
-  await until(async () => /first/.test(await button("Send later").getAttribute("class")), "Enter means later");
+  await until(async () => !/first/.test((await button("Reject and say this").getAttribute("class")) ?? ""), "Enter does not reject");
   await box().press("Enter");
   await win.locator(".queued", { hasText: "say later" }).waitFor();
   assert.equal(await asks().count(), 1);
@@ -142,7 +143,7 @@ test("what was begun before the question came rejects nothing", async () => {
   await idle();
   assert.equal(wrote("made-d"), true);
 });
-const idleQuestion = () => until(async () => (await asks().count()) === 1 && !(await button("Send later").count()), "the question waits for a plain answer");
+const idleQuestion = () => until(async () => (await asks().count()) === 1 && !(await button("Reject and say this").count()), "the question waits for a plain answer");
 
 test("a question shows wherever the person is", async () => {
   for (let i = 0; i < 6; i++) { await say(`say line ${i}\nsay and more of it\nsay and still more`); await idle(); }
@@ -202,6 +203,48 @@ test("each thread keeps its own unsent text, also over a restart", async () => {
   await until(async () => (await box().inputValue()) === "for Skipper only", "the text of the open thread");
   await thread("made-f");
   assert.equal(await box().inputValue(), "for Bosun only");
+});
+
+test("a message during the work is read between two steps", async () => {
+  await fresh("Mate");
+  const waits = win.locator(".queued");
+  await say("step 5000\nstep 2500\nsay first");
+  await win.locator(".thread .words", { hasText: "step 5000" }).waitFor();
+  await box().fill("say between");
+  await box().press("Enter");
+  await waits.getByText("Waiting").waitFor();
+  await say("say wrong");
+  await say("say last");
+  // Each can be edited. The others go on waiting, and what was edited comes last.
+  await win.getByRole("button", { name: "3 messages wait" }).click();
+  await waits.filter({ hasText: "say wrong" }).getByRole("button", { name: "Edit", exact: true }).click();
+  await until(async () => (await box().inputValue()) === "say wrong", "it is in the message box again");
+  assert.equal(await waits.count(), 3); // two, and the head of the list
+  await box().fill("say right");
+  await box().press("Enter");
+  await waits.getByText("Read at the next step").first().waitFor();
+  await until(async () => !(await waits.getByRole("button", { name: "Edit", exact: true }).count()), "the agent has it");
+  await idle();
+  assert.equal(await waits.count(), 0);
+  const all = await win.locator(".thread").innerText();
+  assert.ok(["Step 2500", "say between", "say last", "say right", "betweenlastrightfirst"].every((s, i, l) => all.indexOf(s) > (i ? all.indexOf(l[i - 1]) : 0)) && !all.includes("say wrong"), all);
+  // Stop: it was not read, so it is not lost.
+  await say("step 60000");
+  await win.getByRole("button", { name: "Step 60000 Running" }).waitFor();
+  await say("say kept");
+  await waits.getByText("Waiting").waitFor();
+  await box().press("Escape");
+  await win.getByText("Not sent, as the agent stopped").waitFor();
+  await waits.getByRole("button", { name: "Edit", exact: true }).click();
+  await until(async () => (await box().inputValue()) === "say kept", "it is in the message box");
+  await box().fill("");
+  await say("wait");
+  await say("/later for Mate");
+  await waits.getByText("Sent when done").waitFor(); // a command starts a turn of its own
+  await box().press("Escape");
+  await win.getByText("Not sent, as the agent stopped").waitFor();
+  await waits.getByRole("button", { name: "Don't send" }).click();
+  await until(async () => !(await waits.count()), "it is out");
 });
 
 test("stopping says that it was heard", async () => {
