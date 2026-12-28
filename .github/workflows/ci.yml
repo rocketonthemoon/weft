@@ -21,11 +21,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
           cache: false
 
       - name: Run go vet
@@ -47,6 +49,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7
@@ -80,11 +84,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
           cache: false
 
       - name: Set up Node.js 22
@@ -99,7 +105,7 @@ jobs:
           npm run build
           cd shell
           npm ci
-          npm audit --omit=dev --audit-level=high
+          npm audit --audit-level=high
           npx install-electron
           npm run build:core
 
@@ -140,11 +146,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
           cache: false
 
       - name: Set up Node.js 22
@@ -216,12 +224,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The finished program too: what is inside it, not only what the lock files say.
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
           cache: false
 
       - name: Set up Node.js 22
@@ -239,11 +249,11 @@ jobs:
 
       - name: Scan the repository for known holes, unsafe settings and secrets
         run: |
-          docker run --rm -v "${{ github.workspace }}:/src:ro" -v trivy-cache:/root/.cache/ docker.io/aquasec/trivy:latest fs \
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v trivy-cache:/root/.cache/ docker.io/aquasec/trivy:latest fs \
             --scanners vuln,misconfig,secret --include-dev-deps --exit-code 1 --severity HIGH,CRITICAL \
             --skip-dirs '**/node_modules' --skip-dirs /src/shell/dist --skip-dirs /src/test/fixtures /src
 
       - name: Scan the finished program
         run: |
-          docker run --rm -v "${{ github.workspace }}/shell/dist/linux-unpacked:/app:ro" -v trivy-cache:/root/.cache/ docker.io/aquasec/trivy:latest rootfs \
+          docker run --rm -v "$GITHUB_WORKSPACE/shell/dist/linux-unpacked:/app:ro" -v trivy-cache:/root/.cache/ docker.io/aquasec/trivy:latest rootfs \
             --scanners vuln,secret --exit-code 1 --severity HIGH,CRITICAL /app

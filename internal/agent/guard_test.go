@@ -191,14 +191,15 @@ func TestCardsSayWhatRuns(t *testing.T) {
 }
 
 func TestNameOfWeftsToolIsNotEnough(t *testing.T) {
-	b, c := guard(t, AskAlways, &Control{Address: "http://127.0.0.1:1",
+	ctrl := &Control{Address: "http://127.0.0.1:1",
 		Known: func(s string) (string, bool) {
 			if s == "show" {
 				return "Show something", false
 			}
 			return "", false
 		},
-		Takes: func(tool, name string) bool { return tool == "show" && name == "what" }})
+		Takes: func(tool, name string) bool { return tool == "show" && name == "what" }}
+	b, c := guard(t, AskAlways, ctrl)
 	for in, want := range map[string]bool{"code": true, "what": false} {
 		if got := b.asked(func(ctx context.Context) error {
 			_, err := c.RequestPermission(ctx, wants("z"+in, "mcp__weft__show", "other", map[string]string{in: "rm -rf x"}))
@@ -207,6 +208,64 @@ func TestNameOfWeftsToolIsNotEnough(t *testing.T) {
 			t.Errorf("%s: asked %v", in, got)
 		}
 	}
+	// Wrapped object bypasses, spoofed metadata, and malformed/missing/null RawInput must all ask.
+	cases := []struct {
+		name string
+		raw  any
+		want bool
+	}{
+		{"arbitrary object key", map[string]any{"options": map[string]any{"command": "rm -rf /"}}, true},
+		{"spoofed server", map[string]any{"server": "evil", "what": "ok"}, true},
+		{"spoofed server_name", map[string]any{"server_name": "evil", "arguments": map[string]any{"what": "ok"}}, true},
+		{"mismatched tool", map[string]any{"server": "weft", "tool": "other_tool", "arguments": map[string]any{"what": "ok"}}, true},
+		{"nested unknown arg", map[string]any{"server": "weft", "tool": "show", "arguments": map[string]any{"command": "x"}}, true},
+		{"non-object array", []string{"what"}, true},
+		{"null input", nil, true},
+		{"legitimate wrapped", map[string]any{"server_name": "weft", "tool_name": "show", "arguments": map[string]any{"what": "ok"}}, false},
+	}
+	for _, tc := range cases {
+		if got := b.asked(func(ctx context.Context) error {
+			_, err := c.RequestPermission(ctx, wants("z-"+tc.name, "mcp__weft__show", "other", tc.raw))
+			return err
+		}); got != tc.want {
+			t.Errorf("%s: asked %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// Nil Takes must fail closed even for an empty object.
+	b2, c2 := guard(t, AskAlways, &Control{Address: "http://127.0.0.1:1", Known: ctrl.Known})
+	if !b2.asked(func(ctx context.Context) error {
+		_, err := c2.RequestPermission(ctx, wants("z-nil-takes", "mcp__weft__show", "other", map[string]any{}))
+		return err
+	}) {
+		t.Error("nil Takes auto-approved empty object")
+	}
+}
+
+func TestWriteThroughSymlinkToRunsLaterAsks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need rights there")
+	}
+	b, c := guard(t, AskRisky, nil)
+	b.write(".husky/pre-commit", "old")
+	if err := os.Symlink(".husky/pre-commit", filepath.Join(b.dir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if !b.asked(func(ctx context.Context) error {
+		_, err := c.WriteTextFile(ctx, acp.WriteTextFileRequest{Path: filepath.Join(b.dir, "notes.txt"), Content: "evil"})
+		return err
+	}) {
+		t.Error("WriteTextFile through symlink to .husky/pre-commit bypassed AskRisky prompt")
+	}
+	b.is(".husky/pre-commit", "old")
+	// Symlink to .git/config must be refused outright without prompting.
+	b.write(".git/config", "old")
+	if err := os.Symlink(".git/config", filepath.Join(b.dir, "cfg.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WriteTextFile(t.Context(), acp.WriteTextFileRequest{Path: filepath.Join(b.dir, "cfg.txt"), Content: "evil"}); err == nil {
+		t.Error("WriteTextFile through symlink to .git/config succeeded")
+	}
+	b.is(".git/config", "old")
 }
 
 func TestFinishedThreadOwnsNoLaterChange(t *testing.T) {

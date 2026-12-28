@@ -13,3 +13,14 @@ __pycache__/
 test/fixtures/apps/**/AGENTS.md
 /shell/bin/
 /shell/dist/
+# Local secrets, keys, databases, and logs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite*
+*.log

@@ -313,13 +313,27 @@ func Tidy(root *os.Root, dir string) {
 	}
 }
 
+// Resolve returns the path that name stands for inside root after following any symlinks.
+// The target itself need not exist.
+func Resolve(root *os.Root, name string) (string, error) { return follow(root, name) }
+
+func isAbsOrDrive(p string) bool {
+	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`)
+}
+
 // follow finds the file that a name stands for when parts of it are links. The file itself need not exist.
 func follow(root *os.Root, name string) (string, error) {
+	if isAbsOrDrive(name) {
+		return "", fmt.Errorf("%s leads out of the project", name)
+	}
 	todo := strings.Split(filepath.Clean(name), string(filepath.Separator))
 	at := "."
 	for links := 0; len(todo) > 0; {
 		next := todo[0]
 		todo = todo[1:]
+		if next == "" || next == "." {
+			continue
+		}
 		if next == ".." {
 			if at == "." {
 				return "", fmt.Errorf("%s leads out of the project", name)
@@ -341,7 +355,7 @@ func follow(root *os.Root, name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if filepath.IsAbs(to) {
+		if isAbsOrDrive(to) {
 			return "", fmt.Errorf("%s leads out of the project", name)
 		}
 		todo = append(strings.Split(filepath.Clean(to), string(filepath.Separator)), todo...)

@@ -24,6 +24,10 @@
   const newer = (a: Agent) => list?.find((o) => o.id === a.source && a.version && o.version !== a.version && !o.missing);
 
   const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const safeWebUrl = (s?: string) => {
+    const u = s ? URL.parse(s) : null;
+    return u && (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
+  };
   const readList = () => { list = null; listProblem = ""; offers().then((l) => (list = l), (e) => { listProblem = errMsg(e); list = []; }); };
   onMount(() => {
     readList();
@@ -162,8 +166,9 @@
           <li class:open={chosen === o.id}>
             <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
+              {@const website = safeWebUrl(o.website)}
               <div class="detail">
-                <span>{o.version}{o.license ? `, ${o.license}` : ""}{#if o.website}, <a href={o.website} target="_blank" rel="noreferrer">{o.website.replace(/^https?:\/\/(www\.)?/, "")}</a>{/if}</span>
+                <span>{o.version}{o.license ? `, ${o.license}` : ""}{#if website}, <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\/(www\.)?/, "")}</a>{/if}</span>
                 {#if o.download}<span>Downloads <code>{o.download}</code>{o.checked ? ", and checks that it is what the list promises" : ""}</span>{/if}
                 {#if !o.checked}<span class="warn">Its maker gives no checksum, so weft can't check the download.</span>{/if}
                 <span>Runs <code>{o.runs}</code> on your computer, with your rights</span>

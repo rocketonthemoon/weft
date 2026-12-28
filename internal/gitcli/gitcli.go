@@ -431,10 +431,15 @@ func (r *Repo) Remote(ctx context.Context, branch string) (string, error) {
 	return list[0], nil
 }
 
+func badArg(s string) bool { return s == "" || strings.HasPrefix(s, "-") }
+
 // Goes says where a push to a remote really goes, for the person, and names it so that a change of it is noticed. The
 // name of a remote says nothing: the settings can give it another address at any time.
 func (r *Repo) Goes(ctx context.Context, remote string) (where, id string) {
-	out, err := r.run(ctx, nil, "remote", "get-url", "--push", "--all", remote)
+	if badArg(remote) {
+		return "", ""
+	}
+	out, err := r.run(ctx, nil, "remote", "get-url", "--push", "--all", "--", remote)
 	if err != nil {
 		return "", ""
 	}
@@ -451,17 +456,23 @@ func (r *Repo) Goes(ctx context.Context, remote string) (where, id string) {
 
 // Switch checks out a branch. Changes that are not committed come along; git refuses if they would be lost.
 func (r *Repo) Switch(ctx context.Context, b Branch) error {
+	if badArg(b.Name) || b.Remote != "" && badArg(b.Remote) {
+		return Error("git does not allow this name for a branch or remote.")
+	}
 	if b.Remote != "" {
-		_, err := r.run(ctx, nil, "switch", "--track", "-c", b.Name, b.Remote+"/"+b.Name)
+		_, err := r.run(ctx, nil, "switch", "--track", "-c", b.Name, "--", b.Remote+"/"+b.Name)
 		return err
 	}
-	_, err := r.run(ctx, nil, "switch", "--no-guess", b.Name)
+	_, err := r.run(ctx, nil, "switch", "--no-guess", "--", b.Name)
 	return err
 }
 
 // Create makes a branch from what is checked out, and checks it out.
 func (r *Repo) Create(ctx context.Context, name string) error {
-	if _, err := r.run(ctx, nil, "check-ref-format", "--branch", name); err != nil || strings.HasPrefix(name, "-") || strings.HasPrefix(name, "@") {
+	if badArg(name) || strings.HasPrefix(name, "@") {
+		return Error("git does not allow this name for a branch. Letters, numbers, - and / always work.")
+	}
+	if _, err := r.run(ctx, nil, "check-ref-format", "--branch", name); err != nil {
 		return Error("git does not allow this name for a branch. Letters, numbers, - and / always work.")
 	}
 	_, err := r.run(ctx, nil, "switch", "-c", name)
@@ -566,6 +577,9 @@ func (r *Repo) Log(ctx context.Context, n int) ([]Commit, error) {
 
 // New is how many commits are here and not in base, and the titles of the newest n. base "" is every remote.
 func (r *Repo) New(ctx context.Context, base string, n int) (titles []string, all int, err error) {
+	if strings.HasPrefix(base, "-") {
+		return nil, 0, Error("git does not allow this name for a branch.")
+	}
 	if base == "" {
 		base = "--remotes"
 	}
@@ -630,6 +644,9 @@ func (r *Repo) PushArgs(ctx context.Context) ([]string, error) {
 		return nil, Error("This repository has no remote to push to. Make one on the web, then add it with: git remote add origin <address>")
 	}
 	there := r.There(ctx, st)
+	if badArg(remote) || badArg(st.Branch) || badArg(there) {
+		return nil, Error("git does not allow this name for a remote or branch.")
+	}
 	args := []string{"push", "--porcelain"}
 	if st.Upstream != remote+"/"+there && (st.Upstream == "" || st.Gone || strings.HasPrefix(st.Upstream, remote+"/")) {
 		args = append(args, "--set-upstream")

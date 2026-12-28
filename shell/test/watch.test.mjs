@@ -22,6 +22,16 @@ test("the log leaves out secrets, and has a limit", () => {
   assert.ok(readFileSync(log.file, "utf8").includes("line 99 "));
   log.write("x", "z".repeat(1e5));
   assert.ok(readFileSync(log.file, "utf8").length < 3500);
+  const start = Date.now();
+  log.write("x", "http://".repeat(15_000));
+  assert.ok(Date.now() - start < 2000, "repeated scheme redaction must stay linear");
+  const ctrlLog = new Log(path.join(tmp, "ctrl"), { most: 200, keep: 2 });
+  ctrlLog.write("core", "a\x1b[31mred\x1b[0m\x1b]0;title\x07\x00\tb https://u:p@ss@example.com/@me?k=v#h");
+  const ctrlText = readFileSync(ctrlLog.file, "utf8");
+  assert.match(ctrlText, /core: ared\tb https:\/\/…@example\.com\/@me\?…\n$/);
+  ctrlLog.write("core", "é".repeat(150));
+  ctrlLog.write("core", "next");
+  assert.deepEqual(readdirSync(path.join(tmp, "ctrl")).sort(), ["weft.1.log", "weft.log"]);
 });
 
 test("a log that can't be written stops nothing", () => {

@@ -4,11 +4,10 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 
 /**
- * @param {{ bin: string, args?: string[], onApp?: (origin: string) => void, onExit?: (code: number | null, signal: string | null) => void, onSay?: (text: string) => void }} options
+ * @param {{ bin: string, args?: string[], secret?: string, onApp?: (origin: string) => void, onExit?: (code: number | null, signal: string | null) => void, onSay?: (text: string) => void }} options
  * @returns {Promise<{ url: string, origin: string, secret: string, pid: number, stop: (most?: number) => Promise<void>, kill: () => void }>}
  */
-export function startCore({ bin, args = [], onApp = () => {}, onExit = () => {}, onSay = (text) => process.stderr.write(text) }) {
-  const secret = randomBytes(32).toString("hex");
+export function startCore({ bin, args = [], secret = randomBytes(32).toString("hex"), onApp = () => {}, onExit = () => {}, onSay = (text) => process.stderr.write(text) }) {
   const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let stopping = false;
   const gone = new Promise((done) => child.once("exit", (code, signal) => done({ code, signal })));

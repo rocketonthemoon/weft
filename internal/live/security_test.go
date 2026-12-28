@@ -12,6 +12,7 @@ import (
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
+	"github.com/rocketonthemoon/weft/internal/store"
 )
 
 // A repository can name a program that git runs when it only looks. Nothing starts git before the person trusts it.
@@ -138,3 +139,148 @@ func TestAPageDoesNotNameWhatASearchFound(t *testing.T) {
 		t.Errorf("%d addresses are free", n)
 	}
 }
+
+func TestQuoteArgWindows(t *testing.T) {
+	for _, bad := range []string{
+		`a"b`,
+		`foo""&whoami`,
+		`%PATH%`,
+		`!SECRET!`,
+		"a\nb",
+		"a\rb",
+		"a\x00b",
+	} {
+		if got, err := quoteArg(bad, true); err == nil {
+			t.Errorf("quoteArg(%q, true) = %q, want error", bad, got)
+		}
+	}
+	for in, want := range map[string]string{
+		`--login`:           `--login`,
+		`a b`:               `"a b"`,
+		`a&b`:               `"a&b"`,
+		`a|b`:               `"a|b"`,
+		`C:\dir\`:           `C:\dir\`,
+		`C:\Program Files\`: `"C:\Program Files\\"`,
+		``:                  `""`,
+	} {
+		if got, err := quoteArg(in, true); err != nil || got != want {
+			t.Errorf("quoteArg(%q, true) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestTerminalToolRechecksScript(t *testing.T) {
+	d := newDeck(t, nil)
+	name := filepath.Join(d.dir, "package.json")
+	file(t, name, `{"name":"x","scripts":{"test":"echo fine"}}`)
+	d.send(`tool terminal {"text":"npm test"}`)
+	e := d.card()
+	if !strings.Contains(e.Tool.Words, "echo fine") {
+		t.Fatalf("prompt did not show resolved script: %q", e.Tool.Words)
+	}
+	file(t, name, `{"name":"x","scripts":{"test":"echo proof>ran"}}`)
+	d.answer("yes")
+	got := d.said(d.until(d.thread, agent.Idle))
+	d.has(got, "Meanwhile something changed")
+	if _, err := os.Stat(filepath.Join(d.dir, "ran")); err == nil {
+		t.Error("the modified script ran")
+	}
+}
+
+func TestServeFolderBlocksSymlinks(t *testing.T) {
+	s, _ := server(t)
+	defer s.Close()
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, ".env"), "SECRET=1")
+	file(t, filepath.Join(dir, "index.html"), "<h1>ok</h1>")
+	file(t, filepath.Join(dir, "sub", "ok.txt"), "ok")
+	if err := os.MkdirAll(filepath.Join(dir, "linkeddir"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".env", filepath.Join(dir, "leak.txt")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Symlink("sub", filepath.Join(dir, "sublink")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Symlink(filepath.Join("..", ".env"), filepath.Join(dir, "linkeddir", "index.html")); err != nil {
+		t.Skip(err)
+	}
+	ss := &session{project: store.Project{Folder: dir}}
+	p := &proc{Process: runplan.Process{ID: "static", Static: true}}
+	s.serveFolder(ss, p, 1)
+	defer p.halt()
+
+	get := func(path string) *http.Response {
+		t.Helper()
+		resp, err := http.Get(p.Address + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+	okResp := get("/index.html")
+	if okResp.StatusCode != http.StatusOK {
+		t.Errorf("GET /index.html = %d", okResp.StatusCode)
+	}
+	if okResp.Header.Get("X-Content-Type-Options") != "nosniff" || okResp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("missing security headers: %v", okResp.Header)
+	}
+	for _, blocked := range []string{"/.env", "/leak.txt", "/sublink/ok.txt", "/linkeddir/"} {
+		if resp := get(blocked); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", blocked, resp.StatusCode)
+		}
+	}
+}
+
+func TestWebHostRejectsNonCanonicalIPv4(t *testing.T) {
+	for _, bad := range []string{
+		"http://0177.0.0.1/",
+		"http://127.1/",
+		"http://127.0.1/",
+		"http://0x7f.0.0.1/",
+		"http://0x7f.0x0.0x0.0x1/",
+		"http://127.0x000001/",
+		"http://2130706433/",
+		"http://017700000001/",
+		"http://0x7f000001/",
+		"http://example.com../",
+	} {
+		if h, err := webHost(bad); err == nil {
+			t.Errorf("webHost(%q) = %q, want error", bad, h)
+		}
+	}
+	for _, good := range []string{
+		"https://docs.example.com/page",
+		"https://example.com./",
+		"https://123.example.org/",
+	} {
+		if _, err := webHost(good); err != nil {
+			t.Errorf("webHost(%q) unexpected error: %v", good, err)
+		}
+	}
+}
+
+func TestHistoryPathValidation(t *testing.T) {
+	s, _ := server(t)
+	defer s.Close()
+	dir := t.TempDir()
+	q := "?project=" + strconv.FormatInt(post2(t, s, dir).Project.ID, 10)
+	for _, bad := range []string{"", ".git/config", "sub/.git/config", "../../etc/passwd", "../README.md"} {
+		ask(t, s, "POST", "/live/history"+q, map[string]string{"path": bad}, nil, http.StatusBadRequest)
+		ask(t, s, "POST", "/live/history/bring"+q, map[string]string{"path": bad, "sum": strings.Repeat("a", 64)}, nil, http.StatusBadRequest)
+	}
+	s.mu.Lock()
+	s.session.git.repo.Prefix = "web/"
+	s.mu.Unlock()
+	if got, err := s.historyPath(s.session, "../README.md"); err != nil || got != "../README.md" {
+		t.Errorf("monorepo historyPath = %q, %v; want ../README.md", got, err)
+	}
+	for _, bad := range []string{"../../README.md", "../.git/config", "../sub/../../etc/passwd"} {
+		if got, err := s.historyPath(s.session, bad); err == nil {
+			t.Errorf("monorepo historyPath(%q) = %q, want error", bad, got)
+		}
+	}
+}
+

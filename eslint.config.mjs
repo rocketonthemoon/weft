@@ -8,6 +8,10 @@ const rules = {
   "@typescript-eslint/no-unused-vars": ["error", { caughtErrors: "none", argsIgnorePattern: "^_" }],
   "no-dupe-keys": "error",
   "no-constant-condition": ["error", { checkLoops: false }],
+  "no-eval": "error",
+  "no-implied-eval": "error",
+  "no-new-func": "error",
+  "no-script-url": "error",
 };
 
 export default [
@@ -28,6 +32,15 @@ export default [
   {
     files: ["eslint.config.mjs", "shell/**/*.{mjs,cjs}"],
     languageOptions: { ecmaVersion: 2024, sourceType: "module" },
-    rules: { "no-unused-vars": ["error", { caughtErrors: "none", argsIgnorePattern: "^_" }], "no-undef": "off", "no-dupe-keys": "error", "no-redeclare": "error" },
+    rules: {
+      "no-unused-vars": ["error", { caughtErrors: "none", argsIgnorePattern: "^_" }],
+      "no-undef": "off",
+      "no-dupe-keys": "error",
+      "no-redeclare": "error",
+      "no-eval": "error",
+      "no-implied-eval": "error",
+      "no-new-func": "error",
+      "no-script-url": "error",
+    },
   },
 ];
