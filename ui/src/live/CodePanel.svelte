@@ -203,7 +203,7 @@
     {:else if t.no && t.rev && fileIcon(t.path) === "file-media"}<div class="picture"><img src={code.address(t.path, t.rev)} alt={short(t.path)} /></div>
     {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
-  <div class="editor" class:away={!!t?.no} class:out={!!t?.past} bind:this={box}></div>
+  <div class="editor" class:away={!!t?.no} class:out={!!t?.past || (!!t?.no && !!t.rev && fileIcon(t.path) === "file-media")} bind:this={box}></div>
 </section>
 
 <style>
@@ -233,7 +233,7 @@
   .ask .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .ask .go:hover { background: var(--blue-hover); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
-  .picture { position: absolute; inset: 40px 0 0; display: grid; place-items: center; padding: 16px; }
+  .picture { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; }
   .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }
   .editor { flex: 1; min-height: 0; }
   .away { visibility: hidden; }

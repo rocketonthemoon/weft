@@ -101,10 +101,11 @@
     changed();
     stay(had);
   }
+  const dup = $derived(own !== null && !!own.trim() && list.some((c) => c.dir === "" && c.command === own!.trim()));
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const command = own?.trim();
-    if (!command) return;
+    if (!command || dup) return;
     own = null;
     list.push({ id: "", name: checkName(command), command, dir: "", on: true, own: true });
     changed();
@@ -131,7 +132,8 @@
   {/each}
   {#if own !== null}
     <!-- svelte-ignore a11y_autofocus -->
-    <form onsubmit={add}><input autofocus aria-label="Command of the check" placeholder="npm run test" spellcheck="false" autocomplete="off" bind:value={own} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); own = null; } }} /><button class="plain" disabled={!own.trim()}>Add</button></form>
+    <form onsubmit={add}><input autofocus aria-label="Command of the check" placeholder="npm run test" spellcheck="false" autocomplete="off" bind:value={own} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); own = null; } }} /><button class="plain" disabled={!own.trim() || dup}>Add</button></form>
+    {#if dup}<p role="alert">This check is already in the list.</p>{/if}
   {:else}<button class="link" onclick={() => (own = "")}>Add a check</button>{/if}
   {#if seeker}<div class="seek" role="status"><State is="working" /><span>{seeker} looks for checks</span><button class="link" onclick={onseek}>Show</button></div>
   {:else if !proposed.length}<button class="link" title="It reads the project and proposes commands. It uses a little of your agent's plan." onclick={onseek}>Find checks with your agent</button>{/if}

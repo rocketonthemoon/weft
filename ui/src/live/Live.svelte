@@ -462,6 +462,7 @@
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
+  const appHidden = $derived(covered || !!draw.path); // behind another tab or an open design
   const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
   function bring(to: Front) {
     if (to === "settings") return openSettings();
@@ -915,7 +916,7 @@
   function toPart(by: number) {
     const parts: [string, string][] = [
       [".weft > nav, .weft > aside", '[aria-current], [aria-selected="true"], input, button, [tabindex="0"]'],
-      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button' : '.start textarea, .empty button, .tab.on .name, .tab .name, .design [tabindex="0"], [role=tab]'],
+      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button' : draw.path ? '.design button:not([tabindex="-1"]), .tab.on .name, [role=tab]' : '.start textarea, .empty button, .tab.on .name, .tab .name, [role=tab]'],
       ['section[aria-label="Terminal"]', ".term textarea, button"],
       [".right", ".part:not(.away) textarea, .part:not(.away) :is(input, button)"],
     ];
@@ -988,6 +989,11 @@
       proposed = null;
       shut("review");
       shut("changes");
+      shut("thread");
+      shut("schedules");
+      scheduleDraft = null;
+      exporting = null;
+      choosing = moving = commenting = collecting = false;
       mark = null;
       design.forget();
       side = "agent";
@@ -2294,9 +2300,9 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
-        <div class="empty" inert={covered}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
+        <div class="empty" inert={appHidden}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
-        <div class="empty" inert={covered}>
+        <div class="empty" inert={appHidden}>
           {#if own.some(failed)}{@const bad = own.find(failed)!}
             {#if helping}
             <h2>{fixer} is looking at why {project.name} did not start</h2>
@@ -2319,16 +2325,16 @@
         </div>
       {:else if home}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="start" inert={covered} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+        <div class="start" inert={appHidden} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
           <Home {projects} {about} agent={agents.agent?.name ?? ""} agents={agents.list.length} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
-      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}<div class="with" inert={covered}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
+      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}<div class="with" inert={appHidden}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
       {@render lines(true)}
-      <div class="world" class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
+      <div class="world" inert={appHidden} class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="tab" inert={covered} onkeydown={beside} class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
+          <div class="tab" inert={appHidden} onkeydown={beside} class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
             <button class="name" title={both(a)} onclick={() => show(a)} onfocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !nameAt(a)) byItself(() => look([a])); }}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
             <div class="acts" class:none={model.WIDTH * cam.z < 120}>
               <button class="icon" tabindex="-1" aria-label="Load {a.path} again" title="Load again" onclick={() => model.reload(canvas, a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
@@ -2341,13 +2347,13 @@
           {@const a = canvas.artboards.find((x) => x.id === f.artboard)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={covered || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={appHidden || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
             {#if stills.pics.has(f.name) && !taking}
               <!-- svelte-ignore a11y_no_static_element_interactions (the page itself is there for the keys and for screen readers) -->
               <img class="still" class:gone={!stills.resting.has(f.name)} src={stills.pics.get(f.name)!.url} alt="" draggable="false" onpointermove={(e) => { if (e.movementX || e.movementY) pointed = f.name; }} onpointerdown={() => (pointed = f.name)} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" />
             {/if}
             {#if fell[f.name] === "failed"}
-              <div class="fell" inert={covered} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
+              <div class="fell" inert={appHidden} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
                 <i aria-hidden="true" class="codicon codicon-warning"></i>
                 {#if model.WIDTH * cam.z > 300}<h2>{f.path} did not load</h2><p>Your app gave no answer for this page. The terminal may say why.</p><button class="second" onclick={() => model.reload(canvas, a)}>Load again</button>{/if}
               </div>
@@ -2419,7 +2425,7 @@
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
-    {#if exporting && !settings}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : (project?.name ?? new URL(canvas.origin).hostname)} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
+    {#if exporting && !settings}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : (project?.name ?? URL.parse(canvas.origin)?.hostname ?? "")} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
     {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => openSettings("agents")} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
     {#if processes.length && panel}
       <TerminalPanel {processes} {terminals} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => { untouched = false; openedFor = ""; }} onclose={() => useTerminal(false)} height={size("bottom")}>

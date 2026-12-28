@@ -256,7 +256,12 @@
 
   const add = (files: Iterable<File>, x: number, y: number) => { for (const f of files) if (f.type.startsWith("image/")) draw.picture(f, x, y).catch(onerror); };
   const middle = () => ({ x: root.clientWidth / 2, y: root.clientHeight / 2 });
-  const elsewhere = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.("input, textarea, select, .term, .monaco-editor, [contenteditable]") || !!getSelection()?.toString();
+  const elsewhere = (e: Event) => {
+    if (!root || root.closest("[inert]") || document.querySelector("dialog[open]")) return true;
+    const t = e.target as HTMLElement | null;
+    if (t && t !== document.body && t !== document.documentElement && !root.contains(t)) return true;
+    return !!t?.closest?.("input, textarea, select, .term, .monaco-editor, [contenteditable]") || !!getSelection()?.toString();
+  };
   function copy(e: ClipboardEvent, cut = false) {
     if (elsewhere(e) || !draw.chosen.length) return;
     e.preventDefault();
