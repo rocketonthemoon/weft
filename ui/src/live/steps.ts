@@ -24,7 +24,7 @@ export interface End { id: number; end: Entry }
 export type Row = Entry | Fold | End;
 /** The entries of a thread as they are shown. Two or more quiet ones in a row are one line, once the turn is over, unless each one is to be seen. */
 export function rows(list: Entry[], busy: boolean, each = false): Row[] {
-  const over = busy ? list.findLastIndex((e) => e.type === "user") : list.length;
+  const over = busy ? list.findLastIndex((e) => e.type === "user" && !e.midway) : list.length;
   const out: Row[] = [];
   let asked: Entry | undefined;
   let run: Entry[] = [];
@@ -35,8 +35,8 @@ export function rows(list: Entry[], busy: boolean, each = false): Row[] {
   };
   // The checks and what weft says of a goal come after the turn.
   const ends = (e?: Entry) => {
-    if (asked?.ended && (!e || ["user", "checks", "goal"].includes(e.type))) { out.push({ id: (e ? e.id : asked.id + 1e9) - 0.5, end: asked }); asked = undefined; }
-    if (e?.type === "user") asked = e;
+    if (asked?.ended && (!e || ["user", "checks", "goal"].includes(e.type) && !e.midway)) { out.push({ id: (e ? e.id : asked.id + 1e9) - 0.5, end: asked }); asked = undefined; }
+    if (e?.type === "user" && !e.midway) asked = e;
   };
   list.forEach((e, i) => {
     if (!each && i < over && (e.type === "thought" || (e.tool && isQuiet(e.tool) && e.tool.status !== "failed"))) return void run.push(e);

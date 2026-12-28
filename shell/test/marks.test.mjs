@@ -342,7 +342,7 @@ test("marks with permission questions: empty hint, mark-while-asking, mark-befor
   }, "follow-up received mark and screenshot");
   await idle();
 
-  // 3. A mark placed before a permission question arrives makes Send later primary.
+  // 3. A mark placed before a permission question arrives keeps Enter from rejecting.
   await box().fill('tool page_wait {"text":"never-there","seconds":2}\nrun echo ok>mark-later');
   await box().press("Enter");
   await tool().click();
@@ -350,7 +350,7 @@ test("marks with permission questions: empty hint, mark-while-asking, mark-befor
   await rows().locator("img").waitFor();
   await asks().waitFor();
   await box().fill("say about the heading");
-  await until(async () => /first/.test((await button("Send later").getAttribute("class")) || ""), "Send later is primary");
+  await until(async () => !/first/.test((await button("Reject and say this").getAttribute("class")) || ""), "Reject and say this is not primary");
   await asks().getByRole("button", { name: "Allow" }).click();
   await idle();
   await box().fill("");
@@ -368,7 +368,10 @@ test("marks with permission questions: empty hint, mark-while-asking, mark-befor
   await press.catch(() => {});
   if (await asks().count()) await asks().getByRole("button", { name: "Reject" }).click().catch(() => {});
   await idle();
-  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+  for (let i = 0; i < 5 && (await rows().count()); i++) {
+    await rows().first().getByRole("button", { name: /^Remove/ }).click({ timeout: 1000 }).catch(() => {});
+  }
+  assert.equal(await rows().count(), 0);
 });
 
 test("/goal pause and /goal clear preserve pending draft marks", async () => {

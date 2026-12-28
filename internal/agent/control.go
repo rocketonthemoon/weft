@@ -214,7 +214,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 			m.note(t, "You said: "+r.Text)
 			return Refused("The person said no to this. They said: " + r.Text)
 		} else if r != nil {
-			t.queue = slices.Insert(t.queue, 0, *r)
+			t.wait(*r, true)
 			m.headChanged(t)
 			m.save(t)
 			return Refused("The person said no to this. What they want instead comes as their next message, so end your turn now.")
@@ -227,7 +227,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 // entry is the running call of a tool in the thread, if the agent told about it. m.mu is held.
 func (h *Hand) entry(tool string) *Entry {
 	for _, e := range slices.Backward(h.t.entries) {
-		if e.Type == "user" {
+		if e.Type == "user" && !e.Midway {
 			return nil
 		}
 		if e.Tool != nil && e.Tool.weft == tool && len(e.Tool.Choices) == 0 && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {

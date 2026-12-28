@@ -204,8 +204,8 @@ func TestWhatIsWrittenWhileItStops(t *testing.T) {
 	}
 	d.send("say instead")
 	h, list := d.rests()
-	if len(h.Queue) != 1 || h.Queue[0] != "say before" || list[len(list)-1].Text != "instead" {
-		t.Errorf("%q waits, the last is %+v", h.Queue, list[len(list)-1])
+	if len(h.Queue) != 1 || h.Queue[0].Text != "say before" || list[len(list)-1].Text != "instead" {
+		t.Errorf("%+v waits, the last is %+v", h.Queue, list[len(list)-1])
 	}
 }
 
@@ -254,7 +254,7 @@ func TestClearWhileItAsks(t *testing.T) {
 	d.call("POST", "/live/threads/answer", map[string]any{"thread": d.thread, "entry": e.ID, "choice": no, "instead": map[string]any{"text": "/goal clear"}}, nil, 200)
 	h, list := d.rests()
 	if h.Goal != nil || rounds(list) != 0 || len(h.Queue) != 0 {
-		t.Errorf("%d rounds, %+v, %q", rounds(list), h.Goal, h.Queue)
+		t.Errorf("%d rounds, %+v, %+v", rounds(list), h.Goal, h.Queue)
 	}
 }
 

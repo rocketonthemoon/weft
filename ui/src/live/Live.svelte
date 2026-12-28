@@ -273,12 +273,17 @@
     delete rest[from];
     if (carry) {
       // What was typed for the other one is not lost either.
-      draft = typed(there) ? { text: [there.text, now.text].filter(Boolean).join("\n"), images: [...there.images, ...now.images], about: there.about ?? now.about, marks: [...there.marks, ...now.marks], files: [...new Set([...there.files, ...now.files])] } : now;
+      draft = typed(there) ? joined(there, now) : now;
     } else {
       if (typed(now)) rest[from] = now;
       draft = there;
     }
     others = rest;
+  };
+  const joined = (a: Request, b: Request): Request => ({ text: [a.text, b.text].filter(Boolean).join("\n"), images: [...a.images, ...b.images], about: a.about ?? b.about, marks: [...a.marks, ...b.marks], files: [...new Set([...a.files, ...b.files])], more: [a.more, b.more].filter(Boolean).join("\n") || undefined });
+  agents.back = (thread, r) => {
+    if (thread === agents.open) draft = joined(r, $state.snapshot(draft) as Request);
+    else others = { ...others, [thread]: joined(r, others[thread] ?? blank()) };
   };
   let agentPanel: AgentPanel | undefined = $state();
   let notice = $state("");

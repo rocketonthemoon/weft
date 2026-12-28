@@ -292,10 +292,44 @@ test("keyboard only: files, commands, queue, stop", async () => {
   await win.locator(".note.busy").waitFor();
   await say("say queued");
   await win.locator(".queued", { hasText: "say queued" }).waitFor();
+  // It can be changed as long as the agent does not have it.
+  await box.fill("and more");
+  await win.getByRole("button", { name: "Edit", exact: true }).click();
+  await until(async () => (await box.inputValue()) === "say queued\nand more", "the words are in the message box again");
+  assert.equal(await win.locator(".queued").count(), 0);
+  await box.fill("say queued");
+  await win.keyboard.press("Enter");
+  await win.locator(".queued", { hasText: "Sent when done" }).waitFor();
   await win.keyboard.press("Escape");
   await win.getByText("Stopped. Changes that were already made are still there.").waitFor();
   await win.getByRole("button", { name: "Send now" }).click();
   await win.locator(".thread > .says", { hasText: "queued" }).waitFor();
+});
+
+test("a message can stop the agent and go at once", async () => {
+  await idle();
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  const words = (s) => win.locator(".thread > .says", { hasText: s });
+  await say("wait");
+  await win.locator(".note.busy").waitFor();
+  await say("say second");
+  await say("say third");
+  const pile = win.getByRole("button", { name: "2 messages wait" });
+  await pile.getByText("say third").waitFor(); // several are one row, with the newest
+  assert.equal(await win.locator(".queued").count(), 1);
+  await pile.click();
+  await win.locator(".queued", { hasText: "say third" }).getByRole("button", { name: "Send now" }).click();
+  await words("third").waitFor();
+  await words("second").waitFor();
+  assert.equal(await win.getByText("Stopped for your next message.").count(), 1);
+  assert.equal(await win.locator(".queued").count(), 0);
+  await idle();
+  await say("wait");
+  await win.locator(".note.busy").waitFor();
+  await box.fill("say at once");
+  await box.press("ControlOrMeta+Enter");
+  await words("at once").waitFor();
+  await idle();
 });
 
 test("a long thread shows its end, and the rest as the person scrolls up", async () => {
@@ -481,5 +515,5 @@ test("a message waiting for sign-in does not say the agent stopped", async () =>
   await win.getByText("Steward wants you to sign in").waitFor();
   await win.getByText("Sent once you sign in").waitFor();
   assert.equal(await win.getByText(/Not sent, as the agent stopped/).count(), 0);
-  assert.equal(await win.getByRole("group", { name: "Sent next" }).getByRole("button", { name: "Send now" }).count(), 0);
+  assert.equal(await win.getByRole("group", { name: "Messages that wait" }).getByRole("button", { name: "Send now" }).count(), 0);
 });

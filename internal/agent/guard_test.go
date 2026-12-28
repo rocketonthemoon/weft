@@ -267,7 +267,7 @@ func TestStopWhileItStarts(t *testing.T) {
 	if h, _ = b.until(Idle); len(h.Queue) != 1 || h.Turns != 0 || h.Stopping {
 		t.Errorf("%+v", h)
 	}
-	b.must(b.m.Queue(h.ID, 0, true))
+	b.must(b.m.SendNow(h.ID, h.Queue[0].ID))
 	b.until(Idle)
 	b.is("a.txt", "x")
 }

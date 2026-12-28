@@ -1,7 +1,7 @@
 <script lang="ts">
   import { mentions } from "./mention.ts";
   import { getContext, tick, untrack, type ComponentProps } from "svelte";
-  import type { Agents, Entry, Request, Thread } from "./agents.svelte.ts";
+  import { parts, type Agents, type Entry, type Request, type Thread, type Waiting } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
   import ChecksCard from "./ChecksCard.svelte";
@@ -226,8 +226,12 @@
 
   /** What the person asked last, for an agent that broke off. */
   const last = $derived(agents.entries.findLast((e) => e.type === "user" && !e.from));
-  /** A request that weft wrote for the person: its first line, and what is only for the agent. */
-  const parts = (text: string) => { const at = text.indexOf("\n\n---\n"); return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + 6)]; };
+
+  /** A message that waits goes back into the message box. The others go on waiting. */
+  async function take(id: number) {
+    try { await agents.edit(id); } catch (e) { onerror(e); }
+    focus();
+  }
 
   function away(e: PointerEvent) {
     if (menu && !(e.target as HTMLElement).closest(".menu, .top")) menu = "";
@@ -405,12 +409,25 @@
     {#if t?.queue?.length}
       {@const n = t.queue.length}
       {@const waitsSignIn = t.status === "signin" || !!t.signing}
-      <div class="queue" role="group" aria-label={agents.busy || waitsSignIn ? "Sent next" : "Not sent"}>
-        {#if n > 2 || !agents.busy}<div class="of"><span>{waitsSignIn ? (n === 1 ? "Sent once you sign in" : `${n} messages are sent once you sign in`) : agents.busy ? `${n} messages are sent next` : `Not sent, as the agent stopped${n > 2 ? `: ${n} messages` : ""}`}</span>{#if n > 2}<button class="link" aria-expanded={line} onclick={() => (line = !line)}>{line ? "Hide" : "Show"}</button>{/if}</div>{/if}
-        {#if n <= 2 || line}{#each t.queue as q, i (i)}
-          <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={!agents.busy && !waitsSignIn}></i><span title={q}>{q}</span>
-            {#if !agents.busy && !waitsSignIn}<button class="choose" aria-label="Send now" onclick={() => act("queue", { at: i, send: true })}>Send</button>{/if}
-            <button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { at: i, send: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+      {@const kept = t.queue.filter((q) => q.kept).length}
+      {@const ready = t.status !== "starting" && !waitsSignIn}
+      {@const state = (q: Waiting) => (q.kept ? "Not sent, as the agent stopped" : waitsSignIn ? "Sent once you sign in" : q.given ? "Read at the next step" : t.midway && agents.busy && !q.from && !q.text.startsWith("/") ? "Waiting" : "Sent when done")}
+      <div class="queue" role="group" aria-label="Messages that wait">
+        {#if n > 1}
+          {@const top = t.queue[n - 1]}
+          {@const over = kept === n}
+          <div class="queued pile" class:three={n > 2} class:line>
+            <button class="what" aria-expanded={line} aria-label="{n} messages wait" title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small>{waitsSignIn && !over ? `${n - kept} sent once you sign in${kept ? `, ${kept} not sent` : ""}` : `${over ? n : n - kept} ${over ? "not sent" : "waiting"}${kept && !over ? `, ${kept} not sent` : ""}`}<i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
+            {#if ready}<button class="choose" aria-label="Send all now" title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping} onclick={() => act("queue", { send: true })}>{line ? "Send all" : agents.busy && !over ? "Send now" : "Send"}</button>{/if}
+            {#if !line && !top.given && !top.from}<button class="icon" aria-label="Edit" title="Edit this one" onclick={() => take(top.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
+          </div>
+        {:else if kept}<div class="of"><span>Not sent, as the agent stopped</span></div>{/if}
+        {#if n === 1 || line}{#each t.queue as q (q.id)}
+          {@const words = parts(q.text)[0]}
+          <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i><span class="what"><span title={words}>{words}</span>{#if !q.kept || n > 1}<small>{q.kept ? "Not sent" : state(q)}</small>{/if}</span>
+            {#if ready}<button class="choose" aria-label="Send now" title={agents.busy && !q.kept ? "Stops the agent, and sends this" : ""} disabled={t.stopping} onclick={() => act("queue", { waiting: q.id, send: true })}>{agents.busy && !q.kept ? "Send now" : "Send"}</button>{/if}
+            {#if !q.given && !q.from}<button class="icon" aria-label="Edit" title="Edit" onclick={() => take(q.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
+            {#if !q.given}<button class="icon" aria-label="Don't send" title="Don't send" onclick={() => act("queue", { waiting: q.id })}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
         {/each}{/if}
       </div>
     {/if}
@@ -530,7 +547,24 @@
   .of span { flex: 1; min-width: 0; }
   .queued .off { visibility: hidden; width: 0; margin-right: -6px; }
   .queued { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
-  .queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Several are one pile. Opened, its row is the head of the list. */
+  .pile { position: relative; }
+  .pile .what { gap: 1px; min-height: 38px; justify-content: center; text-align: left; }
+  .pile small { display: flex; align-items: center; gap: 4px; }
+  .pile .what:hover :is(small, span) { color: var(--ink-hi); }
+  .pile:not(.line) { margin-top: 6px; }
+  .pile.three:not(.line) { margin-top: 11px; }
+  .pile:not(.line)::before, .pile.three:not(.line)::after { content: ""; position: absolute; right: 6px; bottom: calc(100% + 1px); left: 6px; height: 4px; border: 1px dashed var(--edge); border-bottom: 0; border-radius: 2px 2px 0 0; }
+  .pile.three:not(.line)::after { right: 12px; bottom: calc(100% + 6px); left: 12px; }
+  .pile.line { border-color: transparent; }
+  .pile.line .what { min-height: 28px; }
+  .low .pile:not(.line) { margin-top: 0; }
+  .low .pile.queued::before, .low .pile.queued::after { display: none; }
+  .queued .what { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .queued .what > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queued .what > span { color: var(--ink); }
+  .low .pile .what { flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 10px; min-height: 28px; }
+  .low .pile .what > small { flex: none; }
   .reached { display: flex; gap: 10px; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .reached > :global(svg) { margin-top: 3.5px; }
   .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }

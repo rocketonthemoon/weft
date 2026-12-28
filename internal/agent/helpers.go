@@ -77,7 +77,7 @@ func (h *Hand) Begin(agent, title, text string) (string, error) {
 	t.loaded = true
 	t.head.Title, t.head.Parent, t.head.Access = short(title), h.t.head.ID, h.t.head.Access
 	t.head.Updated, t.head.Status = time.Now().UnixMilli(), Starting
-	t.queue = []Request{{Text: text, From: name}}
+	t.wait(Request{Text: text, From: name}, false)
 	m.threads = append(m.threads, t)
 	m.headChanged(t)
 	m.save(t)

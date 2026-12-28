@@ -3,6 +3,7 @@
   import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
   import { fitting, mention, mentions } from "./mention.ts";
   import { isDesign } from "./draw.svelte.ts";
+  import { key as onKey } from "./shortcuts.ts";
   import Pick from "./Pick.svelte";
   import Marks from "./Marks.svelte";
 
@@ -20,6 +21,7 @@
   let word = { from: 0, to: 0 };
   let asked = 0;
 
+  const mac = /Mac/.test(navigator.platform);
   const t = $derived(agents.thread);
   const empty = $derived(!draft.text.trim() && !draft.images.length);
   const begun = $derived(!empty || draft.marks.length > 0);
@@ -27,7 +29,7 @@
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const full = $derived(t?.size && t.used ? Math.min(100, Math.round((t.used / t.size) * 100)) : 0);
 
-  // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so Enter keeps that for later.
+  // While the agent asks, words can go with a no. Who began to write before it asked meant something else, so with Enter that waits, as always while it works.
   const asks = $derived(agents.question?.tool?.choices ?? []);
   let came = 0; // the question that shows now
   const which = $derived(agents.question && `${t?.id} ${agents.question.id}`);
@@ -58,7 +60,7 @@
     await onanswer(choice, r).catch((e) => { back(r); fail(e); });
   }
   function back(r: Request) {
-    draft = { text: [r.text, draft.text].filter(Boolean).join("\n"), images: [...r.images, ...draft.images], about: r.about ?? draft.about, marks: [...r.marks, ...draft.marks], files: [...new Set([...r.files, ...draft.files])], more: draft.more };
+    agents.back(agents.open, r);
   }
 
   export async function focus() {
@@ -103,7 +105,8 @@
     return agents.open === at;
   }
 
-  export async function send() {
+  /** now: the agent stops for it. */
+  export async function send(now = false) {
     if (empty) {
       if (draft.marks.length) [hint, bad] = [draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.", false];
       return;
@@ -123,7 +126,7 @@
     onerror(""); // what went wrong before is over
     onsent();
     try {
-      await agents.send(r);
+      await agents.send(r, false, now);
     } catch (e) {
       back(r);
       fail(e);
@@ -217,7 +220,7 @@
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (instead && !empty) reject();
-      else send();
+      else send((e.ctrlKey || e.metaKey) && agents.busy && !asks.length);
     } else if (e.key === "Escape" && (agents.busy || agents.checking || starts) && !t?.stopping) agents.act("stop").catch(onerror);
   }
 
@@ -299,9 +302,6 @@
   <textarea spellcheck="false" bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={look} onclick={look} onkeydown={key} onpaste={paste} onblur={() => (found = [])}
     aria-label="Message {name}" aria-controls="found" aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
     placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
-  {#if asks.length && !empty}
-    <div class="words"><button class:first={!instead} title={instead ? "" : "Enter"} onclick={send}>Send later</button>{#if no || free}<button class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>{/if}</div>
-  {/if}
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
   {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
   <div class="foot">
@@ -309,11 +309,12 @@
     {#if t?.size}<button class="icon full" class:near={full >= 90} aria-label="Context {full}% full" title="Context: {full}% full. {many(t.used ?? 0)} of {many(t.size)} tokens" onclick={() => onusage(true)}>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
-    {#if asks.length && !empty}<!-- its two buttons are above -->
+    {#if (no || free) && !empty}
+      <button class="words" class:first={instead} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else}
-      <button class="icon round" aria-label={agents.busy ? "Send when it is done" : "Send"} title={!agents.agent ? "Choose an agent first" : agents.busy ? "Send when it is done" : "Send (Enter)"} disabled={empty && !draft.marks.length} onclick={send}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
+      <button class="icon round" aria-label="Send" title={!agents.agent ? "Choose an agent first" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={empty && !draft.marks.length} onclick={() => send()}><i aria-hidden="true" class="codicon codicon-arrow-up"></i></button>
     {/if}
   </div>
   </div>
@@ -346,11 +347,10 @@
   .d { color: var(--ink-3); }
   textarea { flex: 1; width: 100%; min-height: 40px; max-height: 30vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
-  .words { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-  .words button { min-height: 28px; padding: 2px 13px; border: 1px solid var(--edge); border-radius: 2px; }
-  .words button:hover { background: var(--hover-2); border-color: var(--ink-hi); }
-  .words .first { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
-  .words .first:hover { background: var(--blue-hover); }
+  .words { flex: none; min-height: 28px; padding: 2px 13px; border: 1px solid var(--edge); border-radius: 2px; }
+  .words:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .words.first { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
+  .words.first:hover { background: var(--blue-hover); }
   .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
   .set { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 5; } /* its menus lie over the thread */

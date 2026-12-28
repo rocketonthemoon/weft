@@ -15,6 +15,12 @@ test("quiet steps in a row are one line once the turn is over", () => {
   assert.deepEqual(shown(list, true), ["user", "Read 2 files, searched once, thought 2 times", "edit", "thought", "text", "user", "read", "fetch"]);
 });
 
+test("a message that was read during the work ends no turn", () => {
+  const first = { ...said("user"), ended: 5 }, second = { ...said("user"), midway: true };
+  assert.deepEqual(shown([first, tool("read"), second, tool("edit"), said("text")], false), ["user", "read", "user", "edit", "text", "end"]);
+  assert.deepEqual(shown([said("user"), tool("read"), tool("search"), second, tool("read")], true), ["user", "read", "search", "user", "read"]);
+});
+
 test("what went wrong and what asks stays in view", () => {
   assert.deepEqual(shown([said("thought"), tool("read", { status: "failed" }), said("thought"), tool("read", { choices: [{}] }), said("thought")], false), ["thought", "read", "thought", "read", "thought"]);
   assert.deepEqual(shown([], true), []);
