@@ -1,6 +1,18 @@
 // The rules between weft's own page and the app that runs inside it. The app is other people's code: it may do
 // everything a normal browser tab may do, and nothing with weft itself.
 
+/** Strips caching headers on localhost app responses so preview panes always show fresh edits. */
+export function noCache(headers) {
+  const out = {};
+  for (const [name, values] of Object.entries(headers)) {
+    const key = name.toLowerCase();
+    if (key === "cache-control" || key === "pragma" || key === "expires" || key === "etag" || key === "last-modified") continue;
+    out[name] = values;
+  }
+  out["Cache-Control"] = ["no-store, must-revalidate"];
+  return out;
+}
+
 /** The app's headers without the ones that forbid showing it in a frame. All other rules stay. */
 export function allowFraming(headers) {
   const out = {};
@@ -66,21 +78,36 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
   const wc = win.webContents;
   const { session } = wc;
 
-  session.webRequest.onBeforeSendHeaders({ urls: [`${core.origin}/*`, `${core.origin.replace("http", "ws")}/*`] }, (d, done) => {
-    // Cookies hold for every port of this computer. weft has none, and too many from an app would shut the person out.
-    const headers = { ...d.requestHeaders };
-    for (const k of Object.keys(headers)) if (["x-weft-secret", "cookie"].includes(k.toLowerCase())) delete headers[k];
-    // Only weft's own page carries the secret: the window itself, never a page inside it or another window.
-    const own = d.webContentsId === wc.id && (d.resourceType === "mainFrame" || (d.frame && d.frame === wc.mainFrame));
-    if (own) headers["X-Weft-Secret"] = core.secret;
-    done({ requestHeaders: headers });
+  const isCoreOrigin = (url) => {
+    const ws = core.origin.replace(/^http/, "ws");
+    const match = (base) => {
+      if (!url.startsWith(base)) return false;
+      const ch = url[base.length];
+      return !ch || ch === "/" || ch === "?" || ch === "#";
+    };
+    return match(core.origin) || match(ws);
+  };
+  session.webRequest.onBeforeSendHeaders((d, done) => {
+    if (isCoreOrigin(d.url)) {
+      // Cookies hold for every port of this computer. weft has none, and too many from an app would shut the person out.
+      const headers = { ...d.requestHeaders };
+      for (const k of Object.keys(headers)) if (["x-weft-secret", "cookie"].includes(k.toLowerCase())) delete headers[k];
+      // Only weft's own page carries the secret: the window itself, never a page inside it or another window.
+      const own = d.webContentsId === wc.id && (d.resourceType === "mainFrame" || (d.frame && d.frame === wc.mainFrame));
+      if (own) headers["X-Weft-Secret"] = core.secret;
+      return done({ requestHeaders: headers });
+    }
+    const currentApp = app();
+    if (d.webContentsId === wc.id && currentApp && originOf(d.url) === currentApp) {
+      const headers = { ...d.requestHeaders };
+      for (const k of Object.keys(headers)) if (["if-none-match", "if-modified-since", "cache-control", "pragma"].includes(k.toLowerCase())) delete headers[k];
+      headers["Cache-Control"] = "no-cache";
+      headers.Pragma = "no-cache";
+      return done({ requestHeaders: headers });
+    }
+    done({});
   });
 
-  const isCoreOrigin = (url) => {
-    if (!url.startsWith(core.origin)) return false;
-    const ch = url[core.origin.length];
-    return !ch || ch === "/" || ch === "?" || ch === "#";
-  };
   session.webRequest.onHeadersReceived((d, done) => {
     if (isCoreOrigin(d.url)) return done({});
     const currentApp = app();
@@ -88,7 +115,8 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame";
     // weft is http, so an app with https counts as another site inside it, and would lose its sign-in.
     const rawHeaders = d.responseHeaders ?? {};
-    const headers = currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders;
+    const scoped = currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders;
+    const headers = d.webContentsId === wc.id ? noCache(scoped) : scoped;
     if (inCanvas && savesFile(rawHeaders) && d.frame && isFile(d.frame)) return done({ cancel: true });
     done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === rawHeaders ? {} : { responseHeaders: headers });
   });

@@ -218,12 +218,14 @@ ipcMain.on("is-weft-origin", (e) => {
 
 async function start() {
   const coreReady = firstCore();
+  const isMac = process.platform === "darwin";
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#131313", title: "weft",
+    ...(isMac ? { titleBarStyle: "hidden", trafficLightPosition: { x: 14, y: 12 } } : {}),
     webPreferences: {
       // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
       // So there a page fills weft's window, and the window stays as it is.
-      disableHtmlFullscreenWindowResize: process.platform === "darwin",
+      disableHtmlFullscreenWindowResize: isMac,
       preload: path.join(here, "preload.cjs"),
       nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
@@ -234,6 +236,8 @@ async function start() {
   win.on("moved", smallest);
   win.on("restore", () => pages.fresh());
   win.on("show", () => pages.fresh());
+  win.on("enter-full-screen", () => win?.webContents.mainFrame.send("page", { kind: "fullscreen", name: "", on: true }));
+  win.on("leave-full-screen", () => win?.webContents.mainFrame.send("page", { kind: "fullscreen", name: "", on: false }));
   screen.on("display-metrics-changed", smallest);
   // Text that is not saved is kept for the next time, so closing asks nothing. Only if it could not be kept, weft asks.
   // The app on the canvas can't hold up weft either.
@@ -520,6 +524,9 @@ ipcMain.handle("get-newer", (e) => { if (fromWeft(e)) return shell.openExternal(
 // A page of the app outside the canvas, for one that does not work inside another page.
 ipcMain.handle("open-page", (e, address) => {
   if (fromWeft(e) && typeof address === "string" && appOrigin && originOf(address) === appOrigin) openWindow(address);
+});
+ipcMain.handle("clear-cache", async (e) => {
+  if (fromWeft(e) && win && !win.isDestroyed()) await win.webContents.session.clearCache();
 });
 
 // The tabs with pages of the web that agents open.

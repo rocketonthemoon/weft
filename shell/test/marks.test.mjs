@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-marks-"));
@@ -90,6 +90,7 @@ test("a click marks an element, and its outline stays with it when the page scro
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await tool().click();
   const h = await still("h1");
   await win.mouse.move(h.x + 20, h.y + h.height / 2);
@@ -101,7 +102,7 @@ test("a click marks an element, and its outline stays with it when the page scro
   await rows().getByText("index.html:4").waitFor();
   assert.match(await rows().innerText(), /Heading “Split to Hvar”/);
   assert.equal(await tool().getAttribute("aria-pressed"), "false");
-  assert.equal(await win.locator(".marks b, .mark b").count(), 0, "one place has no number");
+  assert.equal(await win.locator(".marks b, .mark b, .mark-badge b").count(), 0, "one place has no number");
   await around(0, "h1");
   await shoot("marked");
   await (await page()).evaluate(() => scrollTo(0, 30));
@@ -119,17 +120,17 @@ test("with Shift the person marks several, takes one out, and all go in one mess
   await click("a");
   await rows().nth(1).waitFor();
   assert.equal(await tool().getAttribute("aria-pressed"), "true", "the next click marks too");
-  await until(async () => (await win.locator(".world .mark b").count()) === 2, "both are outlined at once");
+  await until(async () => (await win.locator(".world .mark-badge b").count()) === 2, "both are outlined at once");
   await click("p");
   await win.keyboard.up("Shift");
   await until(async () => (await rows().locator("img").count()) === 3, "three pictures");
   assert.equal(await tool().getAttribute("aria-pressed"), "false");
   await until(() => win.evaluate(() => document.activeElement.matches(".composer textarea")), "the person can write");
   assert.deepEqual(await rows().locator("b").allTextContents(), ["1", "2", "3"]);
-  await until(async () => (await win.locator(".world .mark b").allTextContents()).sort().join() === "1,2,3", "the numbers are on the page");
+  await until(async () => (await win.locator(".world .mark-badge b").allTextContents()).sort().join() === "1,2,3", "the numbers are on the page");
   await shoot("marked-several");
   for (let i = 0; i < 3; i++) { // a number covers nothing of what is marked, also at the top of a page that is shown small
-    const [m, b] = [await win.locator(".world .mark").nth(i).boundingBox(), await win.locator(".world .mark b").nth(i).boundingBox()];
+    const [m, b] = [await win.locator(".world .mark").nth(i).boundingBox(), await win.locator(".world .mark-badge b").nth(i).boundingBox()];
     assert.ok(b.y + b.height <= m.y + 3 || b.y >= m.y + m.height - 3, JSON.stringify({ m, b }));
   }
   await rows().nth(1).getByRole("button", { name: /^Remove/ }).click();
@@ -224,6 +225,7 @@ test("a picture arrives where it belongs, also if the person goes to another thr
   const other = async () => { await button("Threads").first().click(); await win.locator(".menu .item:not(.on) .pick").first().click(); };
   await button("New thread").first().click(); // what is in the message comes along
   await win.locator(".right").getByText("New thread", { exact: true }).first().waitFor();
+  await pickModel(win);
   await tool().click();
   await click("p");
   await rows().nth(had).waitFor();
@@ -302,14 +304,14 @@ test("stacked marks do not cover each other's numbers", async () => {
   await click("p");
   await rows().nth(1).waitFor();
   await win.keyboard.up("Shift");
-  await until(async () => (await win.locator(".world .mark b").count()) === 2, "two badges");
-  const b0 = await win.locator(".world .mark b").nth(0).boundingBox();
-  const b1 = await win.locator(".world .mark b").nth(1).boundingBox();
+  await until(async () => (await win.locator(".world .mark-badge b").count()) === 2, "two badges");
+  const b0 = await win.locator(".world .mark-badge b").nth(0).boundingBox();
+  const b1 = await win.locator(".world .mark-badge b").nth(1).boundingBox();
   const hits = b0.x < b1.x + b1.width && b0.x + b0.width > b1.x && b0.y < b1.y + b1.height && b0.y + b0.height > b1.y;
   assert.equal(hits, false, JSON.stringify({ b0, b1 }));
   for (let i = 0; i < 2; i++) {
     const m = await win.locator(".world .mark").nth(i).boundingBox();
-    const b = await win.locator(".world .mark b").nth(i).boundingBox();
+    const b = await win.locator(".world .mark-badge b").nth(i).boundingBox();
     assert.ok(b.y + b.height <= m.y + 3 || b.y >= m.y + m.height - 3, JSON.stringify({ m, b }));
   }
   while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();

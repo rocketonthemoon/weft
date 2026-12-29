@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-pages-"));
@@ -30,7 +30,16 @@ const until = async (fn, what) => {
 const button = (name) => win.getByRole("button", { name, exact: true });
 const bar = (text) => win.locator(".problem", { hasText: text });
 const tabs = async () => (await win.locator(".world .tab .name span").allTextContents()).sort();
-const pages = (list) => until(async () => JSON.stringify(await tabs()) === JSON.stringify([...list].sort()), `the pages are ${list}`);
+const pages = async (list) => {
+  const want = JSON.stringify([...list].sort());
+  let got = [];
+  for (let i = 0; i < 80; i++) {
+    got = await tabs();
+    if (JSON.stringify(got) === want) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`the pages are ${list} (got ${got.join(",")}; weft says: ${await win.locator(".bars").allTextContents()})`);
+};
 const type = async (text) => { await win.fill("#address", text); await win.press("#address", "Enter"); };
 const frame = async (p) => win.frames().filter((f) => f.url().endsWith(p));
 const port = async () => new URL(await win.locator("iframe").first().getAttribute("src")).port;
@@ -182,6 +191,7 @@ const addAgent = async (name) => {
   await button("Save").click();
   await win.locator(".mine", { hasText: name }).waitFor();
   await button("Close the settings").click();
+  await pickModel(win);
 };
 
 test("a start that fails: without an agent the question waits, then it is asked once", async () => {
@@ -234,6 +244,8 @@ test("with two agents the question waits until one is chosen, and goes there", a
   await win.keyboard.press("Enter"); // goes to the choice
   assert.equal(await win.evaluate(() => document.activeElement.textContent), "Skipper");
   await win.locator(".which-agent").getByRole("button", { name: "Bosun" }).click();
+  await pickModel(win);
+  await box.press("Enter");
   await win.locator(".request", { hasText: "does not start, and fix it" }).waitFor();
   assert.equal(await box.inputValue(), "");
   await bar("Bosun is done.").waitFor();

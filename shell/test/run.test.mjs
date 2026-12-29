@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { openFolder, ownAgent, settled, shut, windowOf, withRightPane } from "./panes.mjs";
+import { openFolder, ownAgent, pickModel, settled, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-run-"));
@@ -120,6 +120,7 @@ test("the person hears of the agent only while weft is not in front, and only if
   await win.getByLabel("Command").fill(fake);
   await button("Save").click();
   await button("Close the settings").click();
+  await pickModel(win);
   const send = async (text) => {
     await win.getByRole("combobox", { name: /^Message/ }).fill(text);
     await win.keyboard.press("Enter");
@@ -136,7 +137,7 @@ test("the person hears of the agent only while weft is not in front, and only if
   await weft.evaluate(() => { globalThis.front = true; });
   await send("write notes.txt two");
   await win.getByText("two").first().waitFor();
-  await until(async () => !(await win.getByText("Working", { exact: true }).count()), "it is done");
+  await until(async () => !(await win.locator(".note.busy").count()), "it is done");
   assert.deepEqual(await heard(), []);
 
   await weft.evaluate(() => { globalThis.front = false; });
@@ -146,7 +147,7 @@ test("the person hears of the agent only while weft is not in front, and only if
   await button("Close the settings").click();
   await send("write notes.txt three");
   await win.getByText("three").first().waitFor();
-  await until(async () => !(await win.getByText("Working", { exact: true }).count()), "it is done");
+  await until(async () => !(await win.locator(".note.busy").count()), "it is done");
   assert.deepEqual(await heard(), []);
 });
 
@@ -167,7 +168,7 @@ createServer((q, r) => { r.setHeader("Content-Type", "text/html"); r.end("<h1>he
 `);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, second);
   await openFolder(weft);
-  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click({ timeout: 15000 });
   await win.getByRole("heading", { name: "stubborn can't start" }).waitFor({ timeout: 15000 });
   await win.getByText(`Another program already uses port ${port}.`).first().waitFor();
   await shoot("run-port-taken");

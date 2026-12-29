@@ -179,7 +179,7 @@ func TestAConversation(t *testing.T) {
 	}
 
 	// All that belongs to a request arrives.
-	b.must(b.m.Ask(b.thread, Request{Text: "tell", Images: []Image{{"aGk=", "image/png"}}, Files: []string{"a.txt", "../x"},
+	b.must(b.m.Ask(b.thread, Request{Text: "tell", Images: []Image{{Data: "aGk=", Mime: "image/png"}}, Files: []string{"a.txt", "../x"},
 		About: &About{Page: "/trips", Address: "/trips?x=1", Element: "row 1043", Source: "TripRow.tsx"}}))
 	_, list = b.until(Idle)
 	got := list[len(list)-1].Text
@@ -194,8 +194,8 @@ func TestAConversation(t *testing.T) {
 
 	// Several marked places, each with its own picture right behind it.
 	b.must(b.m.Ask(b.thread, Request{Text: "tell", Marks: []Mark{
-		{About: About{Page: "/trips", Element: "row 1043", Source: "TripRow.tsx"}, Label: "Row", Image: &Image{"b25l", "image/png"}},
-		{About: About{Page: "/prices", Element: "the total"}, Label: "Text", Image: &Image{"dHdv", "image/png"}},
+		{About: About{Page: "/trips", Element: "row 1043", Source: "TripRow.tsx"}, Label: "Row", Image: &Image{Data: "b25l", Mime: "image/png"}},
+		{About: About{Page: "/prices", Element: "the total"}, Label: "Text", Image: &Image{Data: "dHdv", Mime: "image/png"}},
 	}}))
 	_, list = b.until(Idle)
 	got = list[len(list)-1].Text
@@ -677,6 +677,41 @@ func TestSignInGivenUp(t *testing.T) {
 	}
 }
 
+func TestTerminalAuthArgsAndRetry(t *testing.T) {
+	t.Parallel()
+	if got := terminalAuthArgs([]string{"--acp"}, []string{"login"}); !slices.Equal(got, []string{"login"}) {
+		t.Fatalf("expected --acp stripped: %q", got)
+	}
+	if got := terminalAuthArgs([]string{"-y", "@pkg/agent", "acp"}, []string{"auth", "login"}); !slices.Equal(got, []string{"-y", "@pkg/agent", "auth", "login"}) {
+		t.Fatalf("expected trailing acp stripped: %q", got)
+	}
+	if got := terminalAuthArgs([]string{"-y", "@pkg/agent"}, []string{"--login"}); !slices.Equal(got, []string{"-y", "@pkg/agent", "--login"}) {
+		t.Fatalf("expected package args kept: %q", got)
+	}
+	in := filepath.Join(t.TempDir(), "in")
+	b := newBench(t, map[string]string{"FAKE_SIGNIN": in})
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	b.until(SignIn)
+	// Simulate signing in externally via terminal, then clicking "I've signed in — retry".
+	b.must(os.WriteFile(in, nil, 0o600))
+	b.must(b.m.SignIn(b.thread, "retry"))
+	b.until(Idle)
+}
+
+func TestQuestionToolFallbackDetection(t *testing.T) {
+	t.Parallel()
+	for _, title := range []string{"Run ask_question", "AskUserQuestion", "ask_user_question"} {
+		if !isQuestionTool(title) {
+			t.Errorf("expected %q to be detected as question tool", title)
+		}
+	}
+	if isQuestionTool("grep -rn foo") {
+		t.Error("did not expect grep to be detected as question tool")
+	}
+}
+
 func TestAgentSettings(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, nil)
@@ -813,4 +848,76 @@ func TestNoRoom(t *testing.T) {
 	disk.Free = func(string) (uint64, error) { return 10 << 30, nil }
 	b.ask("write a.txt by the agent")
 	b.is("a.txt", "by the agent")
+}
+
+// Custom "Other" replies on ask_question must be accepted by Answer and returned verbatim.
+func TestAskQuestionCustomAnswer(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+
+	h := &Hand{m: b.m, t: x}
+	done := make(chan struct {
+		ans string
+		err error
+	}, 1)
+	go func() {
+		ans, err := h.AskQuestion(t.Context(), Question{Text: "Which style?", Options: []string{"Blue", "Green"}})
+		done <- struct {
+			ans string
+			err error
+		}{ans, err}
+	}()
+
+	var entryID int
+	for range 100 {
+		b.m.mu.Lock()
+		for _, e := range x.entries {
+			if e.Tool != nil && e.Tool.Question != nil && len(e.Tool.Choices) == 3 {
+				entryID = e.ID
+			}
+		}
+		b.m.mu.Unlock()
+		if entryID != 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if entryID == 0 {
+		t.Fatal("ask_question entry did not appear")
+	}
+
+	b.must(b.m.Answer(b.thread, entryID, "custom", &Request{Text: "Craft with quiet precision"}))
+	got := <-done
+	if got.err != nil || got.ans != "Craft with quiet precision" {
+		t.Fatalf("got (%q, %v), want custom reply", got.ans, got.err)
+	}
+}
+
+// Retry must work even while browser sign-in is waiting (head.Status == Starting, Signing == "browser").
+func TestSignInRetryDuringBrowserAuth(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	cancelled := false
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+	b.m.mu.Lock()
+	x.head.Status, x.head.Signing, x.head.SignInURL = Starting, "browser", "https://example.com/auth"
+	x.unsign = func() { cancelled = true }
+	b.m.mu.Unlock()
+
+	if err := b.m.SignIn(b.thread, "retry"); err != nil {
+		t.Fatalf("retry during browser sign-in failed: %v", err)
+	}
+	if !cancelled {
+		t.Fatal("expected pending browser auth to be cancelled")
+	}
+	b.until(Idle)
 }

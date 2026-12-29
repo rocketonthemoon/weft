@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/rocketonthemoon/weft/internal/source"
 )
 
 func TestEditingTheCode(t *testing.T) {
@@ -61,5 +63,57 @@ func TestEditingTheCode(t *testing.T) {
 	ask(t, s, "POST", "/live/edit"+q, edit, &done, http.StatusOK)
 	if got, _ := os.ReadFile(outside); string(got) != css || done.No == "" {
 		t.Fatalf("%s %+v", got, done)
+	}
+}
+
+func TestFindInTemplates(t *testing.T) {
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, "src/main/resources/static/index.html"), "<!doctype html>\n<div class=\"active-shell\"></div>\n")
+	file(t, filepath.Join(dir, "src/main/resources/static/app.js"), "function render() {\n  return `<button class=\"active pl-play-btn\" id=\"playHero\">Play</button>`;\n}\n")
+	file(t, filepath.Join(dir, "src/main/resources/static/styles.css"), ".pl-play-btn { background: green; }\n")
+	file(t, filepath.Join(dir, "target/classes/static/app.js"), "function render() {\n  return `<button class=\"active pl-play-btn\" id=\"playHero\">Play</button>`;\n}\n")
+
+	files := []string{
+		"target/classes/static/app.js",
+		"src/main/resources/static/styles.css",
+		"src/main/resources/static/index.html",
+		"src/main/resources/static/app.js",
+	}
+
+	// Distinctive hyphenated class resolves to app.js line 2 rather than styles.css or target/ or index.html's active-shell.
+	gotFile, gotLine := findInTemplates(dir, files, source.Element{Tag: "button", Classes: []string{"active", "pl-play-btn"}})
+	if gotFile != "src/main/resources/static/app.js" || gotLine != 2 {
+		t.Fatalf("class lookup got %q:%d, want src/main/resources/static/app.js:2", gotFile, gotLine)
+	}
+
+	// ID lookup resolves to app.js line 2.
+	gotFile, gotLine = findInTemplates(dir, files, source.Element{Tag: "button", Attrs: map[string]string{"id": "playHero"}})
+	if gotFile != "src/main/resources/static/app.js" || gotLine != 2 {
+		t.Fatalf("id lookup got %q:%d, want src/main/resources/static/app.js:2", gotFile, gotLine)
+	}
+
+	// Token boundary prevents "active" matching "active-shell".
+	gotFile, gotLine = findInTemplates(dir, files, source.Element{Tag: "div", Classes: []string{"active"}})
+	if gotFile != "src/main/resources/static/app.js" || gotLine != 2 {
+		t.Fatalf("token boundary lookup got %q:%d, want src/main/resources/static/app.js:2", gotFile, gotLine)
+	}
+}
+
+func TestDynamicTemplateSource(t *testing.T) {
+	dir := t.TempDir()
+	file(t, filepath.Join(dir, "index.html"), "<!doctype html>\n<div id=\"root\"></div>\n")
+	file(t, filepath.Join(dir, "app.js"), "const row = () => `\n  <div class=\"lib-item\">Discover Weekly</div>\n`;\n")
+	s, _ := server(t)
+	open := post2(t, s, dir)
+	q := "?project=" + strconv.FormatInt(open.Project.ID, 10)
+	nodes := []map[string]any{
+		{"up": -1, "tag": "body", "kids": []string{"div"}},
+		{"up": 0, "tag": "div", "attrs": map[string]string{"id": "root"}, "kids": []string{"div"}},
+		{"up": 1, "tag": "div", "classes": []string{"lib-item"}, "text": "Discover Weekly"},
+	}
+	var places []place
+	ask(t, s, "POST", "/live/source"+q, map[string]any{"page": "/", "nodes": nodes, "ask": []int{2}}, &places, http.StatusOK)
+	if len(places) != 1 || places[0].Sure != source.Likely || places[0].File != "app.js" || places[0].Line != 2 {
+		t.Fatalf("got %+v, want likely app.js:2", places)
 	}
 }

@@ -8,9 +8,28 @@
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { tool, by, may, note, full = false, onanswer }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string) => void } = $props();
+  let { tool, by, may, note, full = false, onanswer }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
+  let picked = $state<string[]>([]);
+  let otherText = $state("");
+
+  function togglePick(opt: string) {
+    picked = picked.includes(opt) ? picked.filter((x) => x !== opt) : [...picked, opt];
+  }
+  function submitMulti() {
+    const parts = [...picked, ...(otherText.trim() ? [otherText.trim()] : [])];
+    if (!parts.length) return;
+    onanswer("custom", parts.join("; "));
+    picked = [];
+    otherText = "";
+  }
+  function submitOther(e: SubmitEvent) {
+    e.preventDefault();
+    if (!otherText.trim()) return;
+    onanswer("custom", otherText.trim());
+    otherText = "";
+  }
 
   // Open is what the person opened, or everything while they look at each step.
   const isOpen = (k: string) => open[k] ?? full;
@@ -40,7 +59,48 @@
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
 </script>
 
-{#if quiet}
+{#if tool.questionFallback}
+  <div class="line subtle">
+    <i aria-hidden="true" class="codicon codicon-question"></i>
+    <span class="verb">Asked below</span>
+  </div>
+{:else if tool.question && tool.choices?.length}
+  {@const q = tool.question}
+  {@const opts = tool.choices.filter((c) => c.kind === "question_option")}
+  <div class="cards asks qcard" role="group" aria-label="Question from {by}">
+    <div class="who"><State is="asks" /><h3>{by} asks you</h3>{#if q.multi}<span class="qhint">Select one or more</span>{/if}</div>
+    <p class="qtext">{q.text}</p>
+    <div class="qopts">
+      {#each opts as c, i (c.id)}
+        {#if q.multi}
+          {@const on = picked.includes(c.name)}
+          <button class="qopt" class:on aria-pressed={on} onclick={() => togglePick(c.name)}>
+            <span class="qnum">{on ? "✓" : i + 1}</span>
+            <span class="qlabel">{c.name}</span>
+          </button>
+        {:else}
+          <button class="qopt" onclick={() => onanswer(c.id)}>
+            <span class="qnum">{i + 1}</span>
+            <span class="qlabel">{c.name}</span>
+          </button>
+        {/if}
+      {/each}
+    </div>
+    <form class="qother" onsubmit={q.multi ? (e) => { e.preventDefault(); submitMulti(); } : submitOther}>
+      <input type="text" placeholder="Other answer…" aria-label="Other answer" bind:value={otherText} spellcheck="false" />
+      {#if q.multi}
+        <button class="qsend" disabled={!picked.length && !otherText.trim()}>Submit</button>
+      {:else}
+        <button class="qsend" disabled={!otherText.trim()}>Reply</button>
+      {/if}
+    </form>
+  </div>
+{:else if tool.question}
+  <div class="qdone">
+    <div class="qdone-head"><i aria-hidden="true" class="codicon codicon-question"></i><span>{tool.question.text}</span></div>
+    {#if tool.question.answer}<div class="qdone-ans"><State is="done" /><span>{tool.question.answer}</span></div>{/if}
+  </div>
+{:else if quiet}
   <div class="line" class:bad={status === "failed"}>
     {#if !read}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}
     {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
@@ -132,7 +192,7 @@
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .may { margin: 9px 0; }
   /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
-  .asks { overflow-y: auto; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  .asks { overflow-y: auto; scrollbar-width: thin; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
   :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
   :global(.low) .asks .may { margin: 0 0 6px; }
   :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -165,4 +225,24 @@
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }
+  .line.subtle { opacity: 0.72; }
+  .qhint { margin-left: auto; font-size: 11.5px; color: var(--ink-3); }
+  .qtext { margin: 10px 0 8px; color: var(--ink-hi); font-size: 13px; line-height: 19px; }
+  .qopts { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+  .qopt { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 3px; background: var(--well); color: var(--ink); text-align: left; white-space: normal; }
+  .qopt:hover, .qopt:focus-visible { border-color: var(--ink-hi); background: var(--raised); color: var(--ink-hi); }
+  .qopt.on { border-color: var(--blue); background: var(--sel); color: var(--ink-hi); }
+  .qnum { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: -1px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font: 600 11px/18px var(--mono); }
+  .qopt.on .qnum { background: var(--blue); border-color: var(--blue); color: var(--on); }
+  .qlabel { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
+  .qother { display: flex; gap: 6px; margin-top: 2px; }
+  .qother input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  .qother input:focus { border-color: var(--ink-hi); outline: 0; }
+  .qsend { flex: none; height: 28px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
+  .qsend:hover:enabled { background: var(--blue-hover); }
+  .qsend:disabled { background: var(--panel); color: var(--off); cursor: default; }
+  .qdone { display: flex; flex-direction: column; gap: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--raised); }
+  .qdone-head { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); font-size: 12.5px; }
+  .qdone-head i { flex: none; font-size: 13px; color: var(--ink-3); }
+  .qdone-ans { display: flex; align-items: center; gap: 8px; color: var(--ink-hi); font-size: 12.5px; font-weight: 500; }
 </style>

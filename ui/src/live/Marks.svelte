@@ -17,7 +17,7 @@
   {#each list as m, i (m)}
     <li title={[m.page, m.element, m.source].filter(Boolean).join("\n")}>
       <span class="picture" aria-busy={onremove && !m.image ? true : undefined}>{#if m.image}<img src={src(m.image)} alt="" />{:else if onremove}<i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>{/if}</span>
-      <span class="what"><strong>{#if list.length > 1}<b>{i + 1}</b>{/if}<span>{m.label || "Area"}</span></strong><small>{m.source ? file(m.source) : m.page}</small></span>
+      <span class="what"><strong>{#if list.length > 1}<b>{i + 1}</b>{/if}<span>{m.label || "Area"}</span></strong><small>{m.source ? `${file(m.source)} · ${m.page}` : m.page}</small></span>
       {#if onremove}<button aria-label="Remove {m.label || 'the area'}" title="Remove" onclick={() => onremove(m)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}
     </li>
   {/each}
@@ -25,7 +25,7 @@
 
 <style>
   .marks { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
-  .open { max-height: min(201px, 32vh); overflow-y: auto; } /* room for the words, however many there are */
+  .open { max-height: min(160px, 22vh); overflow-y: auto; } /* room for the words, however many there are */
   li { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 4px; background: var(--over); }
   .picture { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
   .picture i { color: var(--ink-3); font-size: 14px; }

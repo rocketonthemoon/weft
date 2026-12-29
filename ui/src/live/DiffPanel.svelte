@@ -70,7 +70,7 @@
 
 <style>
   section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-  .files { display: flex; flex: none; height: 38px; padding: 10px 16px 0; overflow-x: auto; scrollbar-width: none; }
+  .files { display: flex; flex: none; height: 38px; padding: 10px 24px 0 16px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%); }
   .tab { display: flex; align-items: center; gap: 10px; flex: none; height: 28px; padding: 0 12px; font: 12px/19px var(--mono); }
   .tab.on { background: var(--over); color: var(--ink-hi); }
   .more { display: flex; align-items: center; flex: none; height: 28px; padding: 0 12px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }

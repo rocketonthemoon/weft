@@ -220,7 +220,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		was := *x
 		defer func() {
 			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
-			x.Why, x.Outside, x.guess = was.Why, was.Outside, was.guess
+			x.Why, x.Outside, x.guess, x.Question, x.QuestionFallback = was.Why, was.Outside, was.guess, was.Question, was.QuestionFallback
 			x.Command, x.Dir, x.More = was.Command, was.Dir, was.More
 		}()
 	}
@@ -256,6 +256,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
 		if x.Status = string(v); x.Status == "failed" && (x.stopped || t.stopping) {
 			x.Status = "stopped"
+		}
+		if x.weft == "" && x.Status == "failed" && isQuestionTool(x.Title) {
+			x.QuestionFallback = true
 		}
 		if e.Ended = 0; x.Status != "pending" && x.Status != "in_progress" {
 			e.Ended = now()
@@ -308,6 +311,16 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if x.Status == "completed" && kind != "read" && kind != "search" && kind != "think" && kind != "fetch" {
 		m.lookSoon(t)
 	}
+}
+
+func isQuestionTool(title string) bool {
+	s := strings.ToLower(strings.TrimSpace(title))
+	for _, k := range []string{"ask_question", "askuserquestion", "ask_user_question", "ask_user"} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func end(s string) string {

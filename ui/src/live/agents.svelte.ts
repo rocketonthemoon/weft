@@ -187,7 +187,7 @@ export class Agents {
     const coming = fresh ? null : this.#started;
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
     onthread?.(id);
-    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime }) => ({ data, mime })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
     this.sent(id, r);
   }
   sent: (thread: string, r: Request) => void = () => {};

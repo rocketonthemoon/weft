@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { asked, ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+import { asked, ownAgent, pickModel, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-git-"));
@@ -128,6 +128,7 @@ test("the agent writes a message, and the person can change it", async () => {
   await win.getByLabel("Command", { exact: true }).fill(fake);
   await button("Save").click();
   await button("Close the settings").click();
+  await pickModel(win);
   await button("Let the agent write the message").click();
   await until(async () => (await message().inputValue()) === "Round the corners", "the agent's message");
   await message().press("ControlOrMeta+End");

@@ -6,7 +6,7 @@ import { pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string }
+interface Input { page?: string; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. */
@@ -287,7 +287,9 @@ export class Hands {
       }
     }
     const after = this.#shows(name);
-    return { page: after, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : "", await this.#changes(name), await this.#wrongs(name, wrong)].filter(Boolean).join("\n") };
+    const png = i.screenshot ? (await this.#weft.picture(name)) ?? undefined : undefined;
+    const summary = i.quiet ? "" : await this.#changes(name);
+    return { page: after, png, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : "", summary, await this.#wrongs(name, wrong)].filter(Boolean).join("\n") };
   }
 
   /** What an action changed on the page. So nobody has to read the page again only to see that. */
@@ -331,6 +333,7 @@ export class Hands {
 
   async #open(m: Errand, now: () => void): Promise<Seen> {
     const u = this.#address(m.in.page ?? "/");
+    if (m.in.hardReload) await this.#shell!.clearCache?.();
     const c = this.#weft.canvas();
     const path = pagePath(u.href, c.routes);
     const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === path)?.id);
@@ -344,7 +347,9 @@ export class Hands {
     this.#take(f.name, m);
     const title = await this.#settle(f.name, now, 30_000);
     const page = this.#shows(f.name);
-    return { page, text: `${page} is open.${page !== u.pathname + u.search ? ` The app went there from ${u.pathname}.` : ""}`, says: [`Title: ${title}`, await this.#start(f.name), await this.#wrongs(f.name, wrong)].filter(Boolean).join("\n") };
+    const png = m.in.screenshot ? (await this.#weft.picture(f.name)) ?? undefined : undefined;
+    const body = m.in.quiet ? "" : await this.#start(f.name);
+    return { page, png, text: `${page} is open.${page !== u.pathname + u.search ? ` The app went there from ${u.pathname}.` : ""}`, says: [`Title: ${title}`, body, await this.#wrongs(f.name, wrong)].filter(Boolean).join("\n") };
   }
 
   async #wait(m: Errand, name: string, now: () => void): Promise<Seen> {

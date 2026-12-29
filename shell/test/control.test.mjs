@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { access, lastKeys, ownAgent, realKey, shut, withRightPane, windowOf } from "./panes.mjs";
+import { access, lastKeys, ownAgent, pickModel, realKey, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-control-"));
@@ -25,7 +25,7 @@ const idle = () => stop().waitFor({ state: "detached" });
 const said = () => win.evaluate(() => document.querySelectorAll(".thread > .says").forEach((e) => { e.dataset.old = "1"; }));
 /** The agent has answered and is done. Only that nothing works is not enough: it may not have begun yet. */
 const answered = async () => {
-  await win.locator(".thread > .says:not([data-old])").first().waitFor({ timeout: 10000 });
+  await win.locator(".thread > .says:not([data-old])").first().waitFor({ timeout: 25000 });
   await idle();
 };
 /** Asks the agent and gives what it said to that. */
@@ -64,6 +64,7 @@ far.onclick = () => { out.textContent = "far was clicked"; }; console.error("a b
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
 });
 after(async () => {
   await shut(weft, path.join(tmp, "state"));

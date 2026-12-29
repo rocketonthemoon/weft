@@ -112,9 +112,10 @@ func (s *Server) programs(ss *session, id string) ([]*proc, error) {
 	return list, nil
 }
 
-// settled waits a little for programs to answer, and says how they are.
+// settled waits for programs to answer HTTP requests, and says how they are.
 func (s *Server) settled(ctx context.Context, list []*proc) string {
-	for range 100 {
+	var lastOut []string
+	for range 225 { // up to 45s for JVM/Spring Boot or slow dev server builds
 		s.mu.Lock()
 		busy := false
 		var out []string
@@ -123,9 +124,17 @@ func (s *Server) settled(ctx context.Context, list []*proc) string {
 			switch {
 			case p.Status == ended:
 				line += ", the last it printed:\n" + quoted("output", lastLines(p.past, 30))
+			case p.Ready && p.Address != "":
+				line += " at " + p.Address + " (ready)"
 			case p.Address != "":
-				line += " at " + p.Address
+				line += " at " + p.Address + " (starting)"
+				if p.Pages {
+					busy = true
+				}
 			case p.Status == waiting || p.Status == setup || p.Pages:
+				if p.Stage != "" {
+					line += " (" + p.Stage + ")"
+				}
 				busy = true
 			}
 			if p.Problem != "" {
@@ -133,6 +142,7 @@ func (s *Server) settled(ctx context.Context, list []*proc) string {
 			}
 			out = append(out, line)
 		}
+		lastOut = out
 		s.mu.Unlock()
 		if !busy {
 			return strings.Join(out, "\n")
@@ -143,7 +153,7 @@ func (s *Server) settled(ctx context.Context, list []*proc) string {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return "It is still starting. Look again with weft_state and app_output."
+	return strings.Join(lastOut, "\n") + "\nIt is still starting. Look again with weft_state and app_output."
 }
 
 func lastLines(past []byte, n int) string {

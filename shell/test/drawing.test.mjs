@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-drawing-"));
@@ -536,18 +536,19 @@ test("the question to the agent has the design, the part and its picture", async
   await win.getByLabel("Command", { exact: true }).fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await win.getByRole("tab", { name: "Design", exact: true }).click();
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   await button("Ask agent").click();
   await until(async () => /In “Headline” \(<div>\) on the artboard “Artboard 1” of the design design\.weft/.test(await win.locator(".right textarea").inputValue()), "the message names it");
-  await win.getByAltText("Goes with your message").waitFor();
+  await win.locator(".composer .pictures img").waitFor();
   await shoot("ask");
   // Another part takes the place of the first one, as nothing was said about that yet.
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Phone" }).click();
   await win.getByRole("tab", { name: "Design", exact: true }).click();
   await button("Ask agent").click();
   await until(async () => /^In the artboard “Phone” of the design design\.weft: $/.test(await win.locator(".right textarea").inputValue()), "only the new part is named");
-  assert.equal(await win.getByAltText("Goes with your message").count(), 1);
+  assert.equal(await win.locator(".composer .pictures img").count(), 1);
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
 });
 
@@ -557,8 +558,8 @@ test("Build it in the app gives the agent the whole artboard and says what to do
   await win.getByRole("tab", { name: "Design", exact: true }).click();
   await button("Build it in the app").click();
   await until(async () => /^Build the artboard “Artboard 1” of the design design\.weft as a page of this app/.test(await win.locator(".right textarea").inputValue()), "the message says what to build");
-  await win.getByAltText("Goes with your message").waitFor();
-  const { w, h } = await win.getByAltText("Goes with your message").evaluate((i) => ({ w: i.naturalWidth, h: i.naturalHeight }));
+  await win.locator(".composer .pictures img").waitFor();
+  const { w, h } = await win.locator(".composer .pictures img").evaluate((i) => ({ w: i.naturalWidth, h: i.naturalHeight }));
   assert.ok(Math.abs(w / h - 1440 / 900) < 0.1, `the picture is of the artboard: ${w} x ${h}`);
 });
 

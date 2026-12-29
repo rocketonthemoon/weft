@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { access, ownAgent, shut, windowOf, withRightPane, withTerminal } from "./panes.mjs";
+import { access, ownAgent, pickModel, shut, windowOf, withRightPane, withTerminal } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-keys-"));
@@ -56,6 +56,7 @@ before(async () => {
   await win.getByLabel("Command").fill(fake);
   await button("Save").click();
   await button("Close the settings").click();
+  await pickModel(win);
 });
 after(async () => {
   await shut(weft, path.join(tmp, "state"));

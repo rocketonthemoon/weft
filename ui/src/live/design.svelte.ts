@@ -85,12 +85,16 @@ export class Design {
   #post = <T>(path: string, body: object) => call<T>("POST", `${path}?project=${this.#project()}`, body);
 
   #misses = 0; // how often a page did not answer, one after the other
-  /** Where an element is in the code, such as "src/app/pages.tsx:51". What a framework calls it may not be its name there. */
+  /** Where an element is in the code, such as "src/app/pages.tsx:51". Walks up a few ancestors if the exact inner node is generated. */
   async codeAt(frame: string, at: number[]) {
-    const t = this.#project() ? await shell?.trace(frame, [at]) : null;
+    if (!this.#project() || !at.length) return "";
+    const candidates: number[][] = [];
+    for (let len = at.length; len >= 2 && candidates.length < 5; len--) candidates.push(at.slice(0, len));
+    const t = await shell?.trace(frame, candidates);
     if (!t) return "";
-    const [p] = await this.#post<Place[]>("/live/source", { page: this.#page(frame), nodes: t.nodes, ask: t.ask, codes: t.codes });
-    return p?.file && p.sure !== "unknown" ? `${p.file}:${p.line}` : "";
+    const places = await this.#post<Place[]>("/live/source", { page: this.#page(frame), nodes: t.nodes, ask: t.ask, codes: t.codes });
+    const hit = places.find((p) => p?.file && p.sure !== "unknown");
+    return hit?.file ? `${hit.file}:${hit.line}` : "";
   }
 
   /** Reads what is on a page, and where in the code each part comes from. */

@@ -6,7 +6,7 @@ export interface Project { id: number; folder: string; name: string; openedAt: n
 export interface Process {
   id: string; name: string; command: string; dir: string; setup?: string; foundIn?: string; means?: string; typed?: boolean; pages: boolean; static?: boolean;
 }
-export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
+export interface Running extends Process { status: "waiting" | "setup" | "running" | "ended"; ready?: boolean; stage?: string; code: number; address: string; problem?: string; quiet?: boolean; own?: boolean; by?: string }
 export interface Check { id: string; name: string; command: string; dir: string; foundIn?: string; means?: string; on: boolean; own?: boolean; agent?: boolean }
 /** The project's own checks. Nothing runs until the person chose. asks: a script is another one now. */
 export interface Checks { set: boolean; asks?: boolean; repair: boolean; list: Check[]; gone?: Check[]; last: Record<string, { status: "running" | "passed" | "failed" | "stopped"; output?: string; ms?: number }> }
@@ -23,6 +23,7 @@ export type PageMessage =
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "changed"; name: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
+  | { kind: "fullscreen"; name: ""; on: boolean }
   | { kind: "hover"; name: string; id: number; label: string; box?: Rect; place?: number[] }
   | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
@@ -61,6 +62,7 @@ export interface WeftShell {
   newer(): Promise<string>;
   getNewer(): Promise<void>;
   openPage(address: string): Promise<void>;
+  clearCache?(): Promise<void>;
   front(): Promise<void>; // brings the window to the front
   openWeb(address: string): Promise<void>;
   textSize(percent: number): Promise<void>;

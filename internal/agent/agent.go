@@ -91,6 +91,8 @@ const Weft = "weft"
 type Image struct {
 	Data string `json:"data"` // base64
 	Mime string `json:"mime"`
+	Name string `json:"name,omitempty"` // filename or label
+	Page string `json:"page,omitempty"` // page or artboard context, if any
 }
 
 // About says what on the canvas a request is about.
@@ -114,28 +116,38 @@ type PlanItem struct {
 	Status string `json:"status"`
 }
 
+// Question is an interactive multiple-choice question that an agent asks the person.
+type Question struct {
+	Text    string   `json:"text"`
+	Options []string `json:"options,omitempty"`
+	Multi   bool     `json:"multi,omitempty"`
+	Answer  string   `json:"answer,omitempty"`
+}
+
 // Tool is something the agent does.
 type Tool struct {
-	ID       string   `json:"id"`
-	Kind     string   `json:"kind"`
-	Title    string   `json:"title"`
-	Status   string   `json:"status"` // pending, in_progress, completed, failed, rejected
-	Files    []Place  `json:"files,omitempty"`
-	Diffs    []Diff   `json:"diffs,omitempty"`
-	Output   string   `json:"output,omitempty"`
-	Terminal string   `json:"-"`
-	Choices  []Choice `json:"choices,omitempty"` // set while the agent waits for an answer
-	Always   string   `json:"always,omitempty"`  // what "always" would cover, in words
-	Words    string   `json:"words,omitempty"`   // what a tool of weft does, in weft's words
-	Weft     string   `json:"weft,omitempty"`    // the name of that tool
-	Why      string   `json:"why,omitempty"`     // the reason that the agent gives
-	Outside  bool     `json:"outside,omitempty"` // it wants to leave its sandbox for this
-	Command  string   `json:"command,omitempty"` // what really runs, whatever the title says
-	Dir      string   `json:"dir,omitempty"`     // where, if that is not the project's own folder
-	More     string   `json:"more,omitempty"`    // what else belongs to it, such as an environment
-	weft     string   // which one it is
-	guess    string   // the bare name of the tool, if weft made the title and the kind from its input
-	stopped  bool     // the person stopped it, so it is no fault when it fails
+	ID               string    `json:"id"`
+	Kind             string    `json:"kind"`
+	Title            string    `json:"title"`
+	Status           string    `json:"status"` // pending, in_progress, completed, failed, rejected
+	Files            []Place   `json:"files,omitempty"`
+	Diffs            []Diff    `json:"diffs,omitempty"`
+	Output           string    `json:"output,omitempty"`
+	Terminal         string    `json:"-"`
+	Choices          []Choice  `json:"choices,omitempty"`          // set while the agent waits for an answer
+	Question         *Question `json:"question,omitempty"`         // structured interactive question card
+	QuestionFallback bool      `json:"questionFallback,omitempty"` // built-in question tool failed in headless ACP and fell back to text
+	Always           string    `json:"always,omitempty"`           // what "always" would cover, in words
+	Words            string    `json:"words,omitempty"`            // what a tool of weft does, in weft's words
+	Weft             string    `json:"weft,omitempty"`             // the name of that tool
+	Why              string    `json:"why,omitempty"`              // the reason that the agent gives
+	Outside          bool      `json:"outside,omitempty"`          // it wants to leave its sandbox for this
+	Command          string    `json:"command,omitempty"`          // what really runs, whatever the title says
+	Dir              string    `json:"dir,omitempty"`              // where, if that is not the project's own folder
+	More             string    `json:"more,omitempty"`             // what else belongs to it, such as an environment
+	weft             string    // which one it is
+	guess            string    // the bare name of the tool, if weft made the title and the kind from its input
+	stopped          bool      // the person stopped it, so it is no fault when it fails
 }
 
 // Place is a file, inside the project with /, or as the agent named it.
@@ -214,9 +226,10 @@ type Head struct {
 	Problem  string    `json:"problem,omitempty"`
 	Options  []Option  `json:"options"`
 	Commands []Command `json:"commands"`
-	Ways     []Way     `json:"ways,omitempty"`
-	Signing  string    `json:"signing,omitempty"`  // where the person signs in now: browser or terminal
-	Stopping bool      `json:"stopping,omitempty"` // the person stopped it, and it is not over yet
+	Ways      []Way     `json:"ways,omitempty"`
+	Signing   string    `json:"signing,omitempty"`   // where the person signs in now: browser or terminal
+	SignInURL string    `json:"signInUrl,omitempty"` // URL printed by the agent during browser sign-in, if any
+	Stopping  bool      `json:"stopping,omitempty"`  // the person stopped it, and it is not over yet
 	Halted   bool      `json:"halted,omitempty"`   // the person stopped the last turn
 	Turns    int       `json:"turns"`              // how many ended since the project was opened
 	Images   bool      `json:"images"`             // the agent can see pictures

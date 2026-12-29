@@ -40,6 +40,7 @@ func TestEveryToolAsks(t *testing.T) {
 		{"answer_wait", `{"id":"x"}`, looks},
 		{"weft_state", `{}`, looks},
 		{"goal", `{"is":"blocked","why":"x"}`, looks},
+		{"ask_question", `{"question":"Which one?","options":["One","Two"]}`, looks},
 		{"schedule", `{"text":"tell","every":"day","at":"09:00"}`, danger},
 		{"page_read", `{}`, looks},
 		{"page_picture", `{}`, looks},
@@ -74,6 +75,14 @@ func TestEveryToolAsks(t *testing.T) {
 		d.access(mode)
 		for _, x := range all {
 			d.send("tool " + x.tool + " " + x.input)
+			if x.tool == "ask_question" {
+				d.answer("opt:0")
+				got := d.said(d.until(d.thread, agent.Idle))
+				if !strings.Contains(got, "The person answered: One") {
+					t.Errorf("%s with %q: %s", x.tool, mode, got)
+				}
+				continue
+			}
 			asked := x.tool == "schedule" || x.risk == danger && mode != agent.Full || x.risk == usual && mode == agent.AskAlways
 			if asked {
 				d.answer("no")

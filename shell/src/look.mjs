@@ -17,14 +17,42 @@ export function look(area) {
     const fit = both / (size(r) + area.width * area.height - both);
     if (fit > most) [best, most] = [el, fit];
   }
-  const name = (el) => el.tagName.toLowerCase() + (el.id ? `#${el.id}` : "") + [...el.classList].slice(0, 6).map((c) => `.${c}`).join("");
+  const name = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const id = el.id ? `#${el.id}` : "";
+    const cls = [...el.classList].slice(0, 6).map((c) => `.${c}`).join("");
+    const attr = !id && el.getAttribute("data-testid") ? `[data-testid="${el.getAttribute("data-testid")}"]`
+      : !id && !cls && el.getAttribute("aria-label") ? `[aria-label="${el.getAttribute("aria-label").slice(0, 40)}"]` : "";
+    return tag + id + cls + attr;
+  };
   const path = [];
-  for (let el = best; el && el !== document.body && path.length < 4; el = el.parentElement) path.unshift(name(el));
-  const same = best.parentElement ? [...best.parentElement.children].filter((c) => c.tagName === best.tagName && c.className === best.className).length : 1;
-  const text = (best.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  for (let el = best; el && el !== document.body && path.length < 5; el = el.parentElement) path.unshift(name(el));
+  const clsOf = (el) => (typeof el.className === "string" ? el.className : el.getAttribute?.("class") ?? "");
+  const same = best.parentElement ? [...best.parentElement.children].filter((c) => c.tagName === best.tagName && clsOf(c) === clsOf(best)).length : 1;
+  const text = (best.innerText || best.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const br = best.getBoundingClientRect();
+  const cs = getComputedStyle(best);
+  const styleBits = [];
+  if (br.width && br.height) styleBits.push(`${Math.round(br.width)}x${Math.round(br.height)}px`);
+  if (cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") styleBits.push(`bg ${cs.backgroundColor}`);
+  if (cs.borderRadius && cs.borderRadius !== "0px") styleBits.push(`radius ${cs.borderRadius}`);
+  if (cs.color) styleBits.push(`color ${cs.color}`);
+  if (cs.fontSize) styleBits.push(`font ${cs.fontSize}`);
+  const viewHeading = (() => {
+    for (const sel of ["main h1", "h1", '[role="heading"][aria-level="1"]', "main h2"]) {
+      const h = document.querySelector(sel);
+      if (h && h.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) {
+        const t = (h.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+        if (t) return t;
+      }
+    }
+    return (document.title || "").trim().slice(0, 80);
+  })();
   let element = path.join(" > ") || "the whole page";
   if (same > 1) element += ` (one of ${same} alike)`;
+  if (styleBits.length) element += ` [${styleBits.join(", ")}]`;
   if (text) element += `, with the text "${text}"`;
+  if (viewHeading && viewHeading !== text) element += `, in view "${viewHeading}"`;
 
   let component = "";
   let file = "";
