@@ -204,7 +204,7 @@
           {#if !found.length && !foundParts.length && !foundKeys}<p>No setting has “{query.trim()}” in it.</p>{/if}
         {:else if at === "keys"}
           <h1>Keyboard shortcuts</h1>
-          <p>The shortcuts of weft, in one place.{mac ? "" : " While you type in a terminal, most keys go to the program in it."}</p>
+          <p>The shortcuts of weft, in one place. While you type in a terminal, most keys go to the program in it.</p>
           <Shortcuts />
         {:else if at === "agents"}
           <AgentSettings {agents} project={!!project} {onstart} {onclose} />
@@ -220,7 +220,7 @@
           <h1>Web for agents</h1>
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
           <h2>Your own Exa key</h2>
-          <p>Searches with Exa are free up to a limit. Exa (exa.ai) gets the words of the search, and nothing else about you or your project.</p>
+          <p>Searches with Exa are free up to a limit. Get a key at <a href="https://exa.ai" target="_blank" rel="noreferrer">exa.ai</a>. Exa gets the words of the search, and nothing else about you or your project.</p>
           {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" disabled={savingKey} onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" disabled={savingKey} bind:value={key} /><button class="plain" disabled={savingKey || !key.trim()}>Save</button></form>{/if}
           <h2>Pages that agents open</h2>
@@ -240,7 +240,7 @@
           {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}{/if}
         {:else}
           <h1>{names[at]}</h1>
-          {#if at === "updates"}<p>This is weft {version}.</p>
+          {#if at === "updates"}<p>This is weft {version}.{#if !newer}{" "}You are up to date.{/if}</p>
             {#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer().catch(onerror)}>Get weft {newer}</button>{/if}{/if}
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
         {/if}

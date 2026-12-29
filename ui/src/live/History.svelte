@@ -60,6 +60,7 @@
 <div class="history">
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <div class="list" role="listbox" aria-label="Versions of {path}" bind:this={listEl} onkeydown={listKey}>
+    {#if list === null}<p role="status">Loading versions…</p>{/if}
     {#each list ?? [] as v, i (`${v.op} ${v.what}`)}
       <button role="option" tabindex={i === at ? 0 : -1} aria-selected={i === at} class:on={i === at} title={new Date(v.made).toLocaleString()} onclick={() => (at = i)}><span>{words(v)}</span><small>{now(v) ? "now" : ago(v.made / 1000)}</small></button>
     {:else}{#if list}<p>No versions yet. Each time you or an agent changes this file in weft, the earlier one is kept here.</p>{/if}{/each}
@@ -70,7 +71,7 @@
         {#if change && !change.binary}<span class="plus">+{change.plus}</span><span class="minus">-{change.minus}</span>{/if}
         <i class="space"></i>
         {#if here.files > 1}<button disabled={busy} title="Every file that this changed goes back to how it was before" onclick={() => undo(here)}>Take it back in all {here.files} files</button>{/if}
-        {#if here.sum && !now(here)}<button class="go" disabled={busy} onclick={() => bring(here)}>Bring this version back</button>{/if}</div>
+        {#if here.sum && !now(here)}<button class="go" disabled={busy} title="The current version is kept in history" onclick={() => bring(here)}>Bring this version back</button>{/if}</div>
       <div class="body">
         {#if change?.binary}<p>This is not text, so weft can't show what is different. It can still be brought back.</p>
         {:else if change && !change.hunks.length}<p>The text is the same.</p>{/if}

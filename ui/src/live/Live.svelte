@@ -1283,7 +1283,7 @@
     if (project && ownApp && canvas.origin && canvas.origin !== ownApp) list.push({ key: "other", kind: "calm", text: `This is ${hostOf(canvas.origin)}, not ${project.name}.`, acts: [{ name: `Back to ${project.name}`, go: () => act(core.openApp(ownApp)) }] });
     if (wish) list.push({ key: "wish", kind: "calm", icon: "hubot", text: `${wish.by} wants to show you ${wish.what}.`, acts: [{ name: "Show", go: () => { wish!.go(); wish = null; } }], shut: () => (wish = null) });
     if (notice && !waiting) list.push({ key: "notice", kind: "calm", text: notice, acts: told?.text === notice ? told.acts : undefined, shut: () => (notice = "") });
-    if (changesReady && live) list.push({ key: "changes-ready", kind: "calm", icon: "refresh", text: "Files changed on disk.", acts: [{ name: "Hard reload", first: true, go: () => hardReloadCanvas() }], shut: () => (changesReady = false) });
+    if (changesReady && live && !covered) list.push({ key: "changes-ready", kind: "calm", icon: "refresh", text: "Files changed on disk.", acts: [{ name: "Hard reload", first: true, go: () => hardReloadCanvas() }], shut: () => (changesReady = false) });
     if (!bad && approved && live && own.length && own.every((p) => p.status === "ended")) list.push({ key: "stopped", kind: "calm", icon: "debug-stop", text: `${project?.name} is stopped, so its pages don't answer.`, acts: [{ name: "Start", go: () => act(core.restart()) }] });
     return list;
   });
@@ -1473,6 +1473,7 @@
     design.over = null;
     byHand = true;
     await pick(frame.name, o.id, o);
+    if (choosing && !e.shiftKey) choosing = false;
   }
   async function underHover(e: PointerEvent) {
     const r = view.getBoundingClientRect();
@@ -2248,7 +2249,11 @@
     ["What is chosen", "Shift+2", () => draw.fit(draw.chosen.length ? draw.chosen : undefined)],
     ["All artboards", "Shift+1", () => draw.fit()],
   ] : [
-    ["Zoom to 100%", "", () => zoomBy(1 / cam.z)],
+    ["Zoom to 100%", "", () => {
+      const a = canvas.artboards.find((b) => b.id === active) ?? canvas.artboards[0];
+      if (a) byItself(() => { cam.z = 1; cam.x = Math.round(Math.max(24 - a.x, (view.clientWidth - model.WIDTH) / 2 - a.x)); cam.y = Math.round(24 - a.y); });
+      else zoomBy(1 / cam.z);
+    }],
     ["This page", "Shift+2", () => byItself(() => look(canvas.artboards.filter((a) => a.id === active)))],
     ["All pages", "Shift+1", () => byItself(() => look(canvas.artboards))],
   ]);
@@ -2512,7 +2517,7 @@
             <p>Its pages come back when it runs.</p>
             <button class="go" disabled={busy} onclick={() => act(core.restart())}>Start</button>
           {:else}
-            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} stage={own.find((p) => p.pages && p.stage)?.stage ?? own.find((p) => p.stage)?.stage ?? ""} problem={own.find((p) => p.problem)?.problem ?? ""} {busy} onstop={() => act(core.stop())} onagain={() => act(core.restart())} onedit={() => (editing = true)} />{/key}
+            {#key project.id}<Starting name={project.name} installing={own.some((p) => p.status === "setup")} stage={own.find((p) => p.pages && p.stage)?.stage ?? own.find((p) => p.stage)?.stage ?? ""} problem={own.find((p) => p.problem)?.problem ?? ""} {busy} onstop={() => act(core.stop())} onagain={() => act(core.restart())} onedit={() => (editing = true)} onterminal={() => { const p = own.find((x) => x.status !== "ended") ?? own[0]; if (p) chosen = p.id; useTerminal(true); }} />{/key}
           {/if}
         </div>
       {:else if home}
@@ -2562,7 +2567,7 @@
             {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !altHeld && !taking && !mark && (choosing || commenting || cam.z >= 0.5 || (side === "design" && agentShown))}
+        {#if design.over && design.over.id !== design.id && !altHeld && !taking && !mark && (choosing || commenting || (side === "design" && agentShown))}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
@@ -2750,7 +2755,7 @@
   .check-pill.bad { border-color: var(--madder); color: var(--madder); }
   .check-pill .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .check-pill .cstate { flex: none; font-weight: 600; white-space: nowrap; }
-  @container (max-width: 560px) { .check-pill { display: none; } }
+  @container (max-width: 560px) { .check-pill:not(.bad) { display: none; } .check-pill.bad .cname { display: none; } }
   .space { flex: 1; }
   .zoom { position: relative; }
   .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }

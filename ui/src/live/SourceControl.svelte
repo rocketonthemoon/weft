@@ -196,7 +196,7 @@
     {#each s.staged as f (f.path)}{@render row(f, true)}{/each}
   {/if}
   {#if s.changes.length}
-    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => act(git.discard(s.changes))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
+    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => { if (s.changes.length > 1 && confirm(`Discard changes to all ${s.changes.length} files?`)) act(git.discard(s.changes)); else if (s.changes.length === 1) act(git.discard(s.changes)); }}><i aria-hidden="true" class="codicon codicon-discard"></i></button><span class="sep-sm"></span><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
     {#each s.changes.slice(0, 500) as f (f.path)}{@render row(f, false)}{/each}
     {#if s.changes.length > 500}<p>{s.changes.length + (s.more ?? 0) - 500} more are not listed. If they were installed or built, name their folder in .gitignore.</p>{/if}
   {:else if !s.staged.length && !s.conflicts.length}<p>Nothing changed since the last commit.</p>{/if}
@@ -225,6 +225,8 @@
   p { margin: 0; padding: 6px 12px; color: var(--ink-3); overflow-wrap: anywhere; }
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
+  .sep-sm { width: 1px; height: 14px; margin: 0 3px; background: var(--line); }
+  .go:disabled { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); cursor: default; opacity: 1; }
   .message { position: relative; }
   textarea { display: block; width: 100%; min-height: 58px; max-height: 220px; field-sizing: content; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--ink-hi); }

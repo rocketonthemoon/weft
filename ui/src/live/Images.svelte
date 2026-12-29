@@ -112,14 +112,14 @@
       {#if used.pages.length || used.files.length}<h3>Used in</h3>
         {#each used.pages as p (`${p.frame} ${p.id}`)}<button class="row use" title="Show it on the page" onclick={() => onpage(p.frame, p.id)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{p.path}</span></button>{/each}
         {#each used.files as f (f.path)}{#each f.hits as h (h.n)}<button class="row use" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{base(f.path)}</span><small>line {h.line}</small></button>{/each}{/each}
-      {:else}<p class="flat">No file names it, and no page on the canvas shows it.</p>{/if}
+      {:else}<p class="flat">No file matches this exact name, and no page on the canvas shows it.</p>{/if}
     {/if}
   </section>
 {/if}
 {#if list && list.length > 8}<input class="filter" bind:value={filter} aria-label="Filter the images" placeholder="Filter" spellcheck="false" />{/if}
 {#each folders as [folder, all] (folder)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="folder" class:over={over === folder} ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = folder; } }} ondragleave={() => (over = null)} ondrop={(e) => { e.preventDefault(); over = null; const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) act(add(folder, f)); }}>
+  <div class="folder" class:over={over === folder} ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = folder; } }} ondragleave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) over = null; }} ondrop={(e) => { e.preventDefault(); over = null; const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) act(add(folder, f)); }}>
     <h3 title={folder}>{folder || "The project's folder"}</h3>
     {#each all as p (p.path)}
       <button class="row" class:on={p.path === chosen} aria-current={p.path === chosen || undefined} title={p.path} onclick={() => { chosen = p.path; }}><img use:near={address(p)} src={thumbs.get(address(p))?.src} alt="" onload={(e) => { const i = e.currentTarget as HTMLImageElement; if (i.naturalWidth) sizes[p.path] = thumbs.get(address(p))?.size || `${i.naturalWidth} × ${i.naturalHeight}`; }} /><span>{base(p.path)}</span><small>{sizes[p.path] ?? ""}</small></button>

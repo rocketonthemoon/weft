@@ -369,7 +369,7 @@
   // Weft can only promise for the agent's own tools what a mode of the agent does.
   const ways = $derived([
     { id: "ask", icon: "lock", name: "Ask always", about: mode && !mode.asks ? `Before everything except looking that goes through weft. ${name} has no way to always ask for the rest` : "Before everything except looking, also files and commands" },
-    { id: "risky", icon: "shield", name: "Ask for risky", about: `Before weft pushes, uses a terminal or does something else that is risky.${mode ? ` For its own commands, ${name} goes by its choice below` : ""}` },
+    { id: "risky", icon: "shield", name: "Ask for risky", about: `Before weft pushes, uses a terminal, or changes settings.${mode ? ` For its own commands, ${name} goes by its choice below` : ""}` },
     { id: "full", icon: "shield-alert", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
   ]);
   const wayItem = $derived(ways.find((w) => w.id === t?.access) ?? ways[1]);
@@ -419,6 +419,9 @@
         wants = false;
         wantId = "";
         onerror(e);
+      } else {
+        hint = e instanceof Error ? e.message : "Could not load models.";
+        bad = true;
       }
     });
   }
@@ -540,7 +543,8 @@
     <div class="set">
       <div class="models">
       {#if !t || (t.status === "starting" && !models.length)}
-        <button class="option" class:warn={needsModel} disabled={!!t || (wants && !agents.open)} title="Choose the model and how hard it thinks" onclick={first}>{t || (wants && !agents.open) ? "Loading models…" : "Choose model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
+        {@const loading = !!t || preloadState === "loading" || (wants && !agents.open)}
+        <button class="option" class:warn={needsModel} disabled={loading} title={loading ? `Loading available models from ${name}` : "Choose the model and how hard it thinks"} onclick={first}>{loading ? "Loading models…" : "Choose model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
       {#if primaryModel}
         <ModelPick

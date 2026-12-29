@@ -69,7 +69,6 @@
   const use = (i: number) => (i < found.length ? to(found[i]) : canMake ? make() : undefined);
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") leave();
-    else if (e.key === "Tab" && !way) { /* there is nothing else to go to */ }
     else if (way) {
       if (e.key !== "Tab") return;
       const buttons = [...box.querySelectorAll<HTMLElement>(".way button:enabled")];
@@ -102,6 +101,7 @@
   {:else}
     <input use:focused role="combobox" aria-expanded="true" aria-controls="branches" aria-activedescendant={rows ? `branch-${at}` : undefined} aria-label="Find or create a branch" placeholder="Find a branch, or name a new one" spellcheck="false" bind:value={text} />
     <div id="branches" role="listbox" aria-label="Branches">
+      {#if list === null}<p class="loading" role="status">Loading branches…</p>{/if}
       {#each found as b, i (`${b.remote ?? ""}/${b.name}`)}
         <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em>{b.title}</em></button>
       {/each}

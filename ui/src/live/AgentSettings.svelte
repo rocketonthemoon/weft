@@ -111,7 +111,7 @@
   };
   /** Asks first if what was typed for it would be lost for good. */
   function remove(a: Agent) {
-    if (removing !== a.id && (!a.source || a.secrets?.length)) return void (removing = a.id);
+    if (removing !== a.id) return void (removing = a.id);
     removing = "";
     act("remove", () => agents.remove(a.id), a.id).then((ok) => { if (ok && form?.id === a.id) form = null; });
   }
@@ -169,7 +169,7 @@
           <button type="button" class="link" onclick={() => form!.secrets.push({ name: "", value: "", old: false })}>Add a secret</button>
         </div>
         {@render oops("save")}
-        <div class="end"><button type="button" onclick={() => (form = null)}>Cancel</button><button class="go" disabled={!form.name.trim() || !form.command.trim() || !!busy}>Save</button></div>
+        <div class="end"><button type="button" onclick={() => (form = null)}>Cancel</button><button class="go" disabled={!form.name.trim() || !form.command.trim() || !!busy} title={!form.name.trim() || !form.command.trim() ? "Name and Command are required" : ""}>Save</button></div>
       </form>
     {:else}
       <button class="own" onclick={() => edit()}><i aria-hidden="true" class="codicon codicon-add"></i>Add your own by its command</button>
@@ -195,7 +195,7 @@
         {/each}
       </ul>
       {#if rules.length}
-        <h2>Always allowed in this project</h2>
+        <h2>Agents may always do this here</h2>
         <ul class="rules">{#each rules as r (r)}<li><code>{ruleWords(r)}</code><button disabled={!!busy} onclick={() => act("rule", async () => { await agents.disallow(r); rules = await agents.allowed(); })}>Ask again</button></li>{/each}</ul>
         {@render oops("rule")}
       {/if}
@@ -213,7 +213,7 @@
   .icon:hover { background: var(--hover-2); }
   .mine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .names { display: flex; flex: 1 1 240px; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
-  .names code { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .names code { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   strong { font-weight: 600; color: var(--ink-hi); }
   small { font-size: 12px; color: var(--ink-3); }
   code { font: 12px/18px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; }

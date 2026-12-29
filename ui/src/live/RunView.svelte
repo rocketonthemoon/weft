@@ -18,7 +18,7 @@
   <article aria-label={p.name}>
     <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" && (p.ready || !p.pages) ? "runs" : "working"} /><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running" && (p.ready || !p.pages)}>{says(p)}</span></div>
     {#if p.static}<p>weft shows the folder itself.</p>{:else}<code title={p.means || p.command}>{p.command}</code>{/if}
-    {#if p.address}<p>{p.address}</p>{/if}
+    {#if p.address}<p><a class="addr" href={p.address} target="_blank" rel="noreferrer">{p.address}</a></p>{/if}
     {#if p.status === "running" && p.pages && !p.static && (p.problem || !p.address)}<p>{p.problem || "It gave no address yet."}</p>{/if}
     {#if p.dir || p.foundIn}<p>{[p.dir ? `In ${p.dir}` : "", p.foundIn ? `${p.dir ? "from" : "From"} ${p.foundIn}` : ""].filter(Boolean).join(", ")}</p>{/if}
     {#if failed(p)}<p class="why">{why(p)}</p>{/if}
@@ -49,6 +49,8 @@
   .says.failed { color: var(--madder); }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }
   p { margin: 0; color: var(--ink-3); overflow-wrap: anywhere; user-select: text; }
+  .addr { color: var(--ink-2); text-decoration: underline var(--edge); text-underline-offset: 2px; }
+  .addr:hover { color: var(--ink-hi); text-decoration-color: var(--ink-hi); }
   .why { color: var(--ink); }
   .none { padding: 0 12px; }
   .do { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }

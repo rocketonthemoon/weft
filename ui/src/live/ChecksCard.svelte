@@ -28,13 +28,20 @@
   const wide = $derived(list.some((c) => c.status === "failed"));
   const keyOf = (c: (typeof list)[number], i: number) => `${c.dir ?? ""}\n${c.command ?? c.name}\n${i}`;
   let open = $state(false);
+  let autoOpened = false;
+  $effect(() => {
+    if (wide && latest && !autoOpened) {
+      open = true;
+      autoOpened = true;
+    }
+  });
   let shown = $state<Record<string, boolean>>({});
 </script>
 
 <div class="checks">
   <button class="head" aria-expanded={opens ? open : undefined} disabled={!opens} onclick={() => (open = !open)}><State is={how} /><span class="name" class:bad={how === "failed"}>{title}</span>{#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{open ? 'down' : 'right'}"></i>{/if}</button>
   {#if entry.text}<p>{entry.text}{#if !list.some((c) => c.name)}{" "}<button class="link" onclick={onrun}>Open the Run view</button>{/if}</p>{/if}
-  {#if offered}<p>You chose to be asked always. The checks run code that {by} may have changed.</p>{/if}
+  {#if offered}<p>You chose to be asked always (change it from the shield icon below). The checks run code that {by} may have changed.</p>{/if}
   {#if open && opens}
     <ul>
       {#each list as c, i (keyOf(c, i))}{@const k = keyOf(c, i)}

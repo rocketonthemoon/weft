@@ -119,7 +119,7 @@
           <div class="does">
             {#if design.others}<button onclick={() => design.wide()}>Change all</button>{/if}
             <button class="go" onclick={onask}>Ask agent</button>
-            <button onclick={() => design.drop().catch(onerror)}>Undo</button>
+            <button onclick={() => design.drop().catch(onerror)}>Discard</button>
           </div>
         </div>
       {:else}

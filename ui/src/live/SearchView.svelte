@@ -79,12 +79,12 @@
   <div class="fields">
     <button class="icon more" aria-label="Replace" title="Replace" aria-expanded={search.replacing} onclick={() => { search.replacing = !search.replacing; if (search.replacing) tick().then(() => instead?.focus()); }}><i aria-hidden="true" class="codicon codicon-chevron-{search.replacing ? 'down' : 'right'}"></i></button>
     <div class="col">
-      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") runNow(); else if (e.key === "Escape") { search.query.text = ""; runNow(); } }} />
+      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") runNow(); else if (e.key === "Escape") { if (search.query.text) { search.query.text = ""; runNow(); } else field.blur(); } }} />
         {#each ways as [way, icon, what] (way)}<button class="icon" class:active={search.query[way]} aria-label={what} title={what} aria-pressed={search.query[way]} onclick={() => (search.query[way] = !search.query[way])}><i aria-hidden="true" class="codicon codicon-{icon}"></i></button>{/each}</div>
       {#if search.replacing}
         <div class="field"><input bind:this={instead} bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
 </div>
-        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => act(search.replace(search.files))}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
+        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => { if (!search.with && search.count > 1 && !confirm(`Delete ${search.count} matches in ${search.files.length} files?`)) return; act(search.replace(search.files)); }}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
       {/if}
     </div>
   </div>

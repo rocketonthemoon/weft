@@ -399,7 +399,7 @@
 
   .pop { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 280px; max-width: calc(100% - 16px); }
   .pop.inline { display: flex; flex-direction: column; gap: 3px; padding: 3px; max-height: min(60vh, calc(100vh - 180px)); overflow-y: auto; }
-  .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--panel); }
   .ways.has-search { padding-top: 0; }
   .search-wrap { position: sticky; top: 0; z-index: 1; margin: 0 -4px 2px; padding: 4px 4px 2px; background: var(--over); }
   .sub-wrap { position: absolute; right: calc(100% + 6px); width: 184px; }
@@ -407,8 +407,8 @@
   .sub-wrap.inline-sub { position: static; width: auto; }
   .sub-wrap.inline-sub::after { display: none; }
   .hdr { margin: 0; padding: 5px 8px 3px; font-size: 12px; color: var(--ink-3); }
-  .sub-hdr { display: flex; flex-direction: column; gap: 1px; }
-  .hdr-name { flex: none; }
+  .sub-hdr { display: flex; flex-direction: column; gap: 1px; margin-bottom: 2px; padding-bottom: 5px; border-bottom: 1px solid var(--line-2); }
+  .hdr-name { flex: none; font-weight: 600; color: var(--ink-2); }
   .hdr-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-weight: 400; }
   .empty { margin: 0; padding: 6px 8px; font-size: 12px; color: var(--ink-3); }
   .ways button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border-radius: 2px; text-align: left; white-space: normal; }
