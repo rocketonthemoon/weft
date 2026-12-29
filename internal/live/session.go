@@ -693,11 +693,10 @@ func (s *Server) whenAnswering(p *proc, run int, origin string) {
 		}
 		p.Ready = true
 		p.Stage = "Ready on :" + port
-		s.mu.Unlock()
-		if p.Pages && origin != s.cfg.Origin {
-			s.setApp(origin)
+		if p.Pages && origin != s.cfg.Origin && s.session != nil && s.app != origin {
+			s.app = origin
+			s.cfg.AppChanged(origin)
 		}
-		s.mu.Lock()
 		s.changed()
 		s.mu.Unlock()
 		return
@@ -740,13 +739,13 @@ func (s *Server) serveFolder(ss *session, p *proc, run int) {
 		w.Header().Set("Cache-Control", "no-store")
 		files.ServeHTTP(w, r)
 	})}
-	p.Status, p.Ready, p.Address = running, true, origin
+	p.Status, p.Address = running, origin
 	p.halt = func() {
 		_ = srv.Close()
 		_ = root.Close()
 		s.mu.Lock()
 		if p.run == run {
-			p.Status = ended
+			p.Status, p.Ready = ended, false
 			s.changed()
 		}
 		s.mu.Unlock()
@@ -758,7 +757,7 @@ func (s *Server) serveFolder(ss *session, p *proc, run int) {
 			log.Printf("[weft] site: %v", err)
 		}
 	}()
-	s.whenAnswering(p, run, origin)
+	go s.whenAnswering(p, run, origin)
 }
 
 // output keeps and sends what a process printed. s.mu is held.

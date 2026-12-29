@@ -241,11 +241,21 @@
 
   // Follow the answer, unless the person scrolled up to read. This looks before the thread changes: rows that go would look like scrolling.
   let lastStatus = "";
+  let lastOpen = "";
   $effect.pre(() => {
     void agents.entries;
+    const open = agents.open;
+    const switched = open !== lastOpen;
+    lastOpen = open;
     const status = t?.status ?? "";
     const statusChanged = status !== lastStatus;
     lastStatus = status;
+    if (switched) {
+      atEnd = true;
+      top = 0;
+      queueScroll(true, true);
+      return;
+    }
     // Who has just scrolled up stays there, also if the window did not hear of it yet.
     const down = untrack(() => atEnd && !(scroller && scrolledUp(scroller)));
     queueScroll(down, statusChanged);

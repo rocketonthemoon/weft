@@ -72,6 +72,7 @@ createServer((q, r) => {
 });
 after(async () => {
   await shut(weft, path.join(tmp, "state"));
+  other.closeAllConnections();
   other.close();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
@@ -107,7 +108,7 @@ test("a page that was chosen stays whole when the window changes, until the pers
   await size(1400, 860);
   await still();
   await win.locator("aside button.row", { has: win.getByText("/boats", { exact: true }) }).click();
-  assert.equal((await still()).whole, true, "it is shown whole");
+  await until(async () => (await still()).whole === true, "it is shown whole");
   await size(1100, 700);
   await until(async () => (await lies()).whole, "it is still whole in the small window");
   const v = await win.locator(".view").boundingBox();

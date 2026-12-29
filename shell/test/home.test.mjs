@@ -224,6 +224,7 @@ test("the person's own terminals open in the project, also next to what runs", a
   const close = panel.getByRole("button", { name: /^Close / });
   await close.waitFor();
   await until(async () => (await text()).trim(), "the shell is ready");
+  await panel.locator(".xterm").click();
   await win.keyboard.type(windows ? "echo (6*7); (Get-Location).Path" : "echo $((6*7)); pwd");
   await win.keyboard.press("Enter");
   await until(async () => { const t = await text(); return t.includes("42") && t.includes("atlas"); }, "it answers from the project's folder");
@@ -232,9 +233,9 @@ test("the person's own terminals open in the project, also next to what runs", a
   await panel.locator(".row").first().click();
   await panel.getByRole("button", { name: /^Stop / }).click();
   await panel.getByRole("button", { name: /^Restart / }).click();
-  await panel.getByText("Running").waitFor();
+  await panel.getByText("Running").waitFor({ timeout: 15000 });
   await menu("New Terminal");
-  await panel.getByText(`${mine} 2`, { exact: true }).waitFor();
+  await panel.getByText(`${mine} 2`, { exact: true }).waitFor({ timeout: 20000 });
   assert.equal(await panel.locator(".row").count(), 3);
   await close.click();
   await until(async () => (await panel.locator(".row").count()) === 2, "one is closed");

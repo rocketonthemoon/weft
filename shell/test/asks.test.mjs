@@ -148,7 +148,7 @@ const idleQuestion = () => until(async () => (await asks().count()) === 1 && !(a
 test("a question shows wherever the person is", async () => {
   for (let i = 0; i < 6; i++) { await say(`say line ${i}\nsay and more of it\nsay and still more`); await idle(); }
   const scroller = win.locator(".thread");
-  await scroller.evaluate((s) => s.scrollTo(0, 0));
+  await until(async () => scroller.evaluate((s) => { s.scrollTo(0, 0); return s.scrollHeight - s.scrollTop - s.clientHeight >= 40; }), "the thread can scroll back");
   await button("Go to the end").waitFor();
   // Sending goes to the end.
   await say("run echo e>made-e");
