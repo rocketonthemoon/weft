@@ -10,8 +10,8 @@ the agent that you already have: it sees your app live on one canvas, you point 
 
 [Website](https://weftdesign.vercel.app/index.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
 
-> weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux, and
-> [isn't released yet](#get-it). In the film, the agent follows a script.
+> weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux
+> ([get 0.5.0](#get-it)). In the film, the agent follows a script.
 
 ## What it does
 
@@ -48,8 +48,16 @@ the agent that you already have: it sees your app live on one canvas, you point 
 
 ## Get it
 
-**0.5 has no release yet.** What the [releases](https://github.com/rocketonthemoon/weft/releases) offer until then is 0.4, an older and different
-program. So run weft from the code, with git, [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
+Download [weft 0.5.0](https://github.com/rocketonthemoon/weft/releases/tag/v0.5.0) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
+
+- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_mac_x64.dmg) (Intel)
+- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_win_x64.exe)
+- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_linux_amd64.deb)
+- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/SHA256SUMS)
+
+The installers are not signed yet, so macOS and Windows will warn when you open them.
+
+Or run weft from the code, with git, [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
 
 ```sh
 git clone https://github.com/rocketonthemoon/weft.git
@@ -57,9 +65,6 @@ cd weft
 npm ci && npm --prefix shell ci
 npm start
 ```
-
-With the release come installers: `.dmg` for macOS (`arm64` for Apple's own processors, `x64` for Intel), `.exe` for Windows, `.deb` for Debian and
-Ubuntu. They are not signed yet, so macOS and Windows will warn when you open them.
 
 **Coming from 0.4?** 0.5 is a new program. It does not open the projects of 0.4, and leaves their files where they are. On Windows, uninstall 0.4
 first; otherwise both stay installed.
