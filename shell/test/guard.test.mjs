@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowFraming, anywhere, guard, guardWindows, mayOpen, noCache, permission, savesFile } from "../src/guard.mjs";
+import { allowFraming, anywhere, guard, guardWindows, mayOpen, noCache, permission, savesFile, shouldNoCache } from "../src/guard.mjs";
 
 test("only the rules against framing are taken out", () => {
   assert.deepEqual(allowFraming({
@@ -93,20 +93,55 @@ test("localhost preview responses strip cache headers and set no-store", () => {
   });
 
   let reqOut;
-  beforeSend({ webContentsId: 1, url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"', "If-Modified-Since": "now", Accept: "text/css" } }, (r) => { reqOut = r; });
+  beforeSend({ webContentsId: 1, method: "GET", resourceType: "stylesheet", url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"', "If-Modified-Since": "now", Accept: "text/css" } }, (r) => { reqOut = r; });
   assert.equal(reqOut.requestHeaders["If-None-Match"], undefined);
   assert.equal(reqOut.requestHeaders["If-Modified-Since"], undefined);
   assert.equal(reqOut.requestHeaders["Cache-Control"], "no-cache");
   assert.equal(reqOut.requestHeaders.Accept, "text/css");
 
   let otherReqOut;
-  beforeSend({ webContentsId: 99, url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"' } }, (r) => { otherReqOut = r; });
+  beforeSend({ webContentsId: 99, method: "GET", resourceType: "stylesheet", url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"' } }, (r) => { otherReqOut = r; });
   assert.deepEqual(otherReqOut, {});
 
   let resOut;
-  headersReceived({ webContentsId: 1, resourceType: "stylesheet", url: "http://localhost:8080/styles.css", responseHeaders: { ETag: ['"v1"'], "Content-Type": ["text/css"] } }, (r) => { resOut = r; });
+  headersReceived({ webContentsId: 1, method: "GET", resourceType: "stylesheet", url: "http://localhost:8080/styles.css", responseHeaders: { ETag: ['"v1"'], "Content-Type": ["text/css"] } }, (r) => { resOut = r; });
   assert.equal(resOut.responseHeaders.ETag, undefined);
   assert.deepEqual(resOut.responseHeaders["Cache-Control"], ["no-store, must-revalidate"]);
+
+  // PR-4: shouldNoCache scopes to GET/HEAD document/script/style/font/image, not POST API or media.
+  for (const resourceType of ["mainFrame", "subFrame", "document", "stylesheet", "style", "script", "font", "image"]) {
+    assert.equal(shouldNoCache({ method: "GET", resourceType }), true, `expected GET ${resourceType} to be no-cache`);
+    assert.equal(shouldNoCache({ method: "HEAD", resourceType }), true, `expected HEAD ${resourceType} to be no-cache`);
+    let r;
+    beforeSend({ webContentsId: 1, method: "GET", resourceType, url: "http://localhost:8080/a", requestHeaders: { "If-None-Match": '"1"' } }, (x) => { r = x; });
+    assert.equal(r.requestHeaders["Cache-Control"], "no-cache", `beforeSend GET ${resourceType}`);
+    let h;
+    headersReceived({ webContentsId: 1, method: "GET", resourceType, url: "http://localhost:8080/a", responseHeaders: { ETag: ['"1"'] } }, (x) => { h = x; });
+    assert.deepEqual(h.responseHeaders["Cache-Control"], ["no-store, must-revalidate"], `headersReceived GET ${resourceType}`);
+  }
+  for (const [method, resourceType] of [
+    ["POST", "xhr"],
+    ["POST", "script"],
+    ["PUT", "xhr"],
+    ["DELETE", "xhr"],
+    ["GET", "xhr"],
+    ["GET", "media"],
+    ["HEAD", "media"],
+    ["GET", "webSocket"],
+  ]) {
+    assert.equal(shouldNoCache({ method, resourceType }), false, `expected ${method} ${resourceType} to bypass no-cache`);
+    let r;
+    beforeSend({ webContentsId: 1, method, resourceType, url: "http://localhost:8080/api", requestHeaders: { "If-None-Match": '"1"', "Cache-Control": "max-age=60" } }, (x) => { r = x; });
+    assert.deepEqual(r, {}, `beforeSend ${method} ${resourceType} must be untouched`);
+    let h;
+    headersReceived({ webContentsId: 1, method, resourceType, url: "http://localhost:8080/api", responseHeaders: { ETag: ['"1"'], "Cache-Control": ["private, max-age=60"] } }, (x) => { h = x; });
+    assert.deepEqual(h, {}, `headersReceived ${method} ${resourceType} must be untouched`);
+  }
+  // subFrame POST still strips framing headers without applying no-store.
+  let subPost;
+  headersReceived({ webContentsId: 1, method: "POST", resourceType: "subFrame", url: "http://localhost:8080/submit", responseHeaders: { "X-Frame-Options": ["DENY"], "Cache-Control": ["private, max-age=30"] } }, (x) => { subPost = x; });
+  assert.equal(subPost.responseHeaders["X-Frame-Options"], undefined);
+  assert.deepEqual(subPost.responseHeaders["Cache-Control"], ["private, max-age=30"]);
 });
 
 test("guardWindows denies core.origin and sets explicit safe webPreferences", () => {
