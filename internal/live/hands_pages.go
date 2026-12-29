@@ -19,27 +19,60 @@ type seen struct {
 }
 
 type onPage struct {
-	Page string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
+	Page string `json:"page,omitempty" about:"path; default: last"`
 }
 
 // step is one thing that an agent does on a page.
 type step struct {
-	Do      string `json:"do" one:"click|double|type|add|keys|choose|scroll" about:"type replaces what is in the field, add writes behind it"`
-	Element string `json:"element,omitempty" about:"its name from page_read, such as kd12"`
-	Text    string `json:"text,omitempty" about:"what to type; keys such as Enter or Control+a; the option to choose; scroll: up, down, top, bottom"`
+	Do       string `json:"do" one:"click|double|hover|rightClick|drag|wheel|type|add|keys|choose|scroll|expect" about:"type replaces, add appends"`
+	Element  string `json:"element,omitempty" about:"id from page_read"`
+	Selector string `json:"selector,omitempty" about:"CSS selector"`
+	Role     string `json:"role,omitempty" about:"with text: target role"`
+	Text     string `json:"text,omitempty" about:"value, keys, option, dir, or assert text"`
+	To       string `json:"to,omitempty" about:"drag target"`
+	Expect   string `json:"expect,omitempty" one:"visible|gone|url|count|noErrors"`
+	Count    *int   `json:"count,omitempty" about:"for expect:count"`
 }
 
 const mostSteps = 30
 
+func (p step) hasTarget() bool {
+	return p.Element != "" || strings.TrimSpace(p.Selector) != "" || p.Role != ""
+}
+
+func (p step) targetLabel(name string) string {
+	if name != "" {
+		return name
+	}
+	if s := strings.TrimSpace(p.Selector); s != "" {
+		return oneLine(s)
+	}
+	if p.Role != "" {
+		if p.Text != "" {
+			return oneLine(p.Role + " “" + begins(p.Text) + "”")
+		}
+		return oneLine(p.Role)
+	}
+	return oneLine(p.Element)
+}
+
 // check finds what is missing in a step before the person is asked.
 func (p step) check() string {
 	switch p.Do {
-	case "click", "double":
-		if p.Element == "" {
-			return "needs an element"
+	case "click", "double", "hover", "rightClick":
+		if !p.hasTarget() {
+			return "needs an element, selector, or role"
+		}
+	case "drag":
+		if !p.hasTarget() || strings.TrimSpace(p.To) == "" {
+			return "needs an element/selector/role and a to target"
+		}
+	case "wheel":
+		if !p.hasTarget() && strings.TrimSpace(p.Text) == "" {
+			return "needs a target or a direction (up, down, left, right, or dx,dy) as text"
 		}
 	case "type", "add", "choose":
-		if p.Element == "" || p.Do != "type" && strings.TrimSpace(p.Text) == "" {
+		if (p.Element == "" && strings.TrimSpace(p.Selector) == "") || p.Do != "type" && strings.TrimSpace(p.Text) == "" {
 			return "needs an element and a text"
 		}
 	case "keys":
@@ -47,8 +80,26 @@ func (p step) check() string {
 			return "needs the keys as text"
 		}
 	case "scroll":
-		if p.Element == "" && p.Text != "up" && p.Text != "down" && p.Text != "top" && p.Text != "bottom" {
-			return "needs an element, or up, down, top or bottom as text"
+		if !p.hasTarget() && p.Text != "up" && p.Text != "down" && p.Text != "top" && p.Text != "bottom" {
+			return "needs an element, selector, role, or up, down, top or bottom as text"
+		}
+	case "expect":
+		switch p.Expect {
+		case "visible", "gone":
+			if !p.hasTarget() && strings.TrimSpace(p.Text) == "" {
+				return "needs a target or text"
+			}
+		case "url":
+			if strings.TrimSpace(p.Text) == "" {
+				return "needs url text"
+			}
+		case "count":
+			if !p.hasTarget() || p.Count == nil || *p.Count < 0 {
+				return "needs a target and a non-negative count"
+			}
+		case "noErrors":
+		default:
+			return "needs expect to be visible, gone, url, count or noErrors"
 		}
 	}
 	return ""
@@ -56,48 +107,83 @@ func (p step) check() string {
 
 // words says a step to the person. name is the element's.
 func (p step) words(name string) string {
+	who := p.targetLabel(name)
 	switch p.Do {
 	case "click":
-		return "Click " + name
+		return "Click " + who
 	case "double":
-		return "Double-click " + name
+		return "Double-click " + who
+	case "hover":
+		return "Hover over " + who
+	case "rightClick":
+		return "Right-click " + who
+	case "drag":
+		return "Drag " + who + " to " + oneLine(p.To)
+	case "wheel":
+		if who != "" {
+			return "Scroll wheel on " + who
+		}
+		return "Scroll wheel " + begins(p.Text)
 	case "type":
 		if p.Text == "" {
-			return "Empty " + name
+			return "Empty " + who
 		}
-		return "Type “" + begins(p.Text) + "” into " + name
+		return "Type “" + begins(p.Text) + "” into " + who
 	case "add":
-		return "Add “" + begins(p.Text) + "” to " + name
+		return "Add “" + begins(p.Text) + "” to " + who
 	case "keys":
 		return "Press " + begins(p.Text)
 	case "choose":
-		return "Choose “" + begins(p.Text) + "” in " + name
+		return "Choose “" + begins(p.Text) + "” in " + who
+	case "expect":
+		switch p.Expect {
+		case "visible":
+			return "Expect " + p.expectWhat(who) + " visible"
+		case "gone":
+			return "Expect " + p.expectWhat(who) + " gone"
+		case "url":
+			return "Expect URL to match “" + begins(p.Text) + "”"
+		case "count":
+			if p.Count != nil {
+				return fmt.Sprintf("Expect %d matching %s", *p.Count, who)
+			}
+			return "Expect count for " + who
+		case "noErrors":
+			return "Expect no page errors"
+		}
 	}
-	if p.Element != "" {
-		return "Scroll to " + name
+	if p.hasTarget() {
+		return "Scroll to " + who
 	}
 	return "Scroll " + map[string]string{"up": "up", "down": "down", "top": "to the top", "bottom": "to the bottom"}[p.Text]
 }
 
+func (p step) expectWhat(who string) string {
+	if who != "" {
+		return who
+	}
+	return "“" + begins(p.Text) + "”"
+}
+
 // pageTools uses the live pages on the canvas, the ones that the person sees.
 func (s *Server) pageTools() {
-	add(s, "page_read", "Read a page", looks, "Reads a page of the running app: text, links, buttons and fields in order, each with a name in brackets to use in page_do.", nil,
+	add(s, "page_read", "Read a page", looks, "Reads app page text, links, buttons and fields with [id] tags for page_do.", nil,
 		func(ctx context.Context, u use, in struct {
-			Page   string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
-			Within string `json:"within,omitempty" about:"only what is inside this element"`
-			From   int    `json:"from,omitempty" about:"the line to go on from"`
-			Mode   string `json:"mode,omitempty" one:"full|compact|interactive" about:"full by default; interactive keeps actionable elements, headings and landmarks"`
+			Page   string `json:"page,omitempty" about:"path; default: last"`
+			Within string `json:"within,omitempty" about:"id or selector"`
+			From   int    `json:"from,omitempty" about:"start line"`
+			Mode   string `json:"mode,omitempty" one:"full|compact|interactive" about:"interactive: controls, headings, landmarks"`
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
 		})
-	add(s, "page_picture", "Take a picture of a page", looks, "Gives a picture of a page as the person sees it. For an address with ?a=1 behind it, give all of it.", nil,
+	add(s, "page_picture", "Take a picture of a page", looks, "Screenshot of a page as shown. Include full ?query.", nil,
 		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
 			return s.onPage(ctx, u, "picture", in)
 		})
-	add(s, "design_picture", "Take a picture of a design", looks, "Picture of an artboard in a .weft design file: plain HTML/CSS where each top-level <section data-board=\"Name\"> is an artboard (no scripts). Edit with file tools; weft previews live.", nil,
+	add(s, "design_picture", "Take a picture of a design", looks, "Picture of a .weft artboard (<section data-board=\"Name\">, no scripts). Edit with file tools; previews live.", nil,
 		func(ctx context.Context, u use, in struct {
-			File     string `json:"file" about:"the design, such as design.weft"`
-			Artboard string `json:"artboard,omitempty" about:"its name; left out: the first one"`
+			File     string `json:"file" about:"design.weft"`
+			Artboard string `json:"artboard,omitempty" about:"default: first"`
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "design", in)
 		})
@@ -113,23 +199,23 @@ func (s *Server) pageTools() {
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "log", in)
 		})
-	add(s, "page_wait", "Wait for a page", looks, "Waits until a page has loaded, or shows a text.", nil,
+	add(s, "page_wait", "Wait for a page", looks, "Waits until a page loads or shows text.", nil,
 		func(ctx context.Context, u use, in struct {
-			Page    string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
+			Page    string `json:"page,omitempty" about:"path; default: last"`
 			Text    string `json:"text,omitempty"`
-			Gone    bool   `json:"gone,omitempty" about:"until the text is gone"`
-			Seconds int    `json:"seconds,omitempty" about:"at most; 10 if left out, up to 120"`
+			Gone    bool   `json:"gone,omitempty" about:"until text is gone"`
+			Seconds int    `json:"seconds,omitempty" about:"max wait (default 10, max 120)"`
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "wait", in)
 		})
 	type address struct {
-		Page       string `json:"page" about:"path in the app, such as /search?q=ferry"`
-		Match      string `json:"match,omitempty" one:"path|exact" about:"path reuses same-path artboard; exact keeps distinct ?query slots (default with ?query)"`
-		HardReload bool   `json:"hardReload,omitempty" about:"flush the browser cache before reloading"`
-		Screenshot bool   `json:"screenshot,omitempty" about:"also return a picture of the page"`
-		Quiet      bool   `json:"quiet,omitempty" about:"omit the page text outline; only return status, errors and any picture"`
+		Page       string `json:"page" about:"app path, e.g. /search?q=ferry"`
+		Match      string `json:"match,omitempty" one:"path|exact" about:"exact keeps ?query (default w/ ?query)"`
+		HardReload bool   `json:"hardReload,omitempty" about:"flush cache"`
+		Screenshot bool   `json:"screenshot,omitempty" about:"also return picture"`
+		Quiet      bool   `json:"quiet,omitempty" about:"omit outline"`
 	}
-	add(s, "page_open", "Open a page", usual, "Shows a page of the app on the canvas, or loads it again. Gives what is on it, as page_read does unless quiet is true. Use hardReload to flush the cache and screenshot for a picture.",
+	add(s, "page_open", "Open a page", usual, "Opens or reloads an app page on the canvas and reads it unless quiet.",
 		func(_ context.Context, _ use, in address) (words, error) {
 			if in.HardReload {
 				return words{text: "Hard-reload " + oneLine(in.Page)}, nil
@@ -140,12 +226,12 @@ func (s *Server) pageTools() {
 			return s.onPage(ctx, u, "open", in)
 		})
 	type steps struct {
-		Page       string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
+		Page       string `json:"page,omitempty" about:"path; default: last"`
 		Steps      []step `json:"steps"`
-		Screenshot bool   `json:"screenshot,omitempty" about:"also return a picture of the page after the steps"`
-		Quiet      bool   `json:"quiet,omitempty" about:"omit the changed-text dump; only return status, errors and any picture"`
+		Screenshot bool   `json:"screenshot,omitempty" about:"return picture"`
+		Quiet      bool   `json:"quiet,omitempty" about:"omit diff"`
 	}
-	add(s, "page_do", "Use a page", usual, "Uses a page as the person would, with real clicks and keys. Give all steps that you know at once, such as a whole form. It stops at the first that does not work, and gives what changed on the page (or a picture when screenshot is true).",
+	add(s, "page_do", "Use a page", usual, "Acts on a page with real clicks and keys. Stops at first failure; returns diff (or picture).",
 		func(ctx context.Context, u use, in steps) (words, error) {
 			if len(in.Steps) == 0 {
 				return words{}, tools.Mistake("Give at least one step.")
@@ -176,10 +262,10 @@ func (s *Server) pageTools() {
 		},
 		func(ctx context.Context, u use, in steps) (tools.Result, error) { return s.onPage(ctx, u, "do", in) })
 	type code struct {
-		Page string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
-		Code string `json:"code" about:"body of an async function; what it returns comes back as JSON"`
+		Page string `json:"page,omitempty" about:"path; default: last"`
+		Code string `json:"code" about:"async fn body; returns JSON"`
 	}
-	add(s, "page_run", "Run code in a page", danger, "Runs your own JavaScript in a page, for what the other tools can't do.",
+	add(s, "page_run", "Run code in a page", danger, "Runs JS in a page for what other tools can't do.",
 		func(ctx context.Context, u use, in code) (words, error) {
 			var is seen
 			err := s.inWindow(ctx, u, "about", onPage{in.Page}, &is)

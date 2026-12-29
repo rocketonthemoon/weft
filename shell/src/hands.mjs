@@ -507,7 +507,7 @@ export function hands({ win, app, tell, ask }) {
       if (!acting) borrowed = ""; // else the next step has it already
       returning = false;
     },
-    /** @param {{ kind: "click" | "text" | "keys", x?: number, y?: number, count?: number, element?: string, add?: boolean, text?: string, borrow?: boolean }} m  text: what is typed, or the keys */
+    /** @param {{ kind: "click" | "rightClick" | "hover" | "drag" | "wheel" | "text" | "keys", x?: number, y?: number, toX?: number, toY?: number, from?: { x: number, y: number }, to?: { x: number, y: number }, dx?: number, dy?: number, deltaX?: number, deltaY?: number, count?: number, element?: string | object, add?: boolean, text?: string, borrow?: boolean }} m  text: what is typed, or the keys */
     async act(name, m) {
       if (acting) return { no: "weft is still busy on another page." };
       // Somebody who is writing is not disturbed in the middle of a word.
@@ -532,15 +532,38 @@ export function hands({ win, app, tell, ask }) {
           return r ?? { no: "That page does not answer." };
         }
         if (m.kind === "keys") {
-          // Whoever writes elsewhere may have the focus back by now. From here on their keys wait, so it stays in the page.
+          // BlockingFocusWithoutUserActivation blocks script window.focus() without activation,
+          // so focus the iframe element from the top frame with userGesture=true and enable focus emulation on the frame session.
+          const focusFrame = async () => {
+            const elFrame = wc.mainFrame;
+            if (elFrame && !elFrame.detached && typeof elFrame.executeJavaScript === "function") {
+              await within(1000, elFrame.executeJavaScript(
+                `(() => { const f = document.querySelector('iframe[name=${JSON.stringify(name)}]'); if (f) { f.focus({ preventScroll: true }); return true; } return false; })()`,
+                true,
+              )).catch(() => false);
+            }
+            await send(s, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+            await send(s, "Runtime.evaluate", {
+              expression: "window.focus()",
+              userGesture: true,
+              returnByValue: true,
+            }).catch(() => null);
+          };
+          const hasFocus = () => focused() === name || place() === name;
           for (let i = 0; i < 25; i++) {
-            const there = focused() === name;
+            const there = hasFocus();
             const r = await ask(name, "aim", []);
             if (!r) return { no: "That page does not answer." };
             if (there) break; // the page had the focus already, so the field has it now
+            if (i === 0 || i === 4 || i === 10) await focusFrame();
             await sleep(20);
           }
-          if (focused() !== name) return { no: "The page did not get the focus, so no key was pressed. weft's window may be hidden." };
+          if (!hasFocus()) {
+            await focusFrame();
+            await sleep(40);
+            await ask(name, "aim", []).catch(() => null);
+          }
+          if (!hasFocus()) return { no: "The page did not get the focus, so no key was pressed. weft's window may be hidden." };
         }
         const until = Date.now() + 3000;
         if (m.kind === "click") {
@@ -552,7 +575,38 @@ export function hands({ win, app, tell, ask }) {
             await send(s, "Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", clickCount: n });
             await send(s, "Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: n });
           }
-        } else {
+        } else if (m.kind === "rightClick") {
+          const at = { x: Math.round(Number(m.x)), y: Math.round(Number(m.y)) };
+          if (![at.x, at.y].every(Number.isFinite)) return { no: "There is no such place." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          expected.push({ name, key: false, ...at, until });
+          await send(s, "Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "right", clickCount: 1 });
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "right", clickCount: 1 });
+        } else if (m.kind === "hover") {
+          const at = { x: Math.round(Number(m.x)), y: Math.round(Number(m.y)) };
+          if (![at.x, at.y].every(Number.isFinite)) return { no: "There is no such place." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+        } else if (m.kind === "drag") {
+          const from = { x: Math.round(Number(m.from?.x ?? m.x)), y: Math.round(Number(m.from?.y ?? m.y)) };
+          const to = { x: Math.round(Number(m.to?.x ?? m.toX)), y: Math.round(Number(m.to?.y ?? m.toY)) };
+          if (![from.x, from.y, to.x, to.y].every(Number.isFinite)) return { no: "There is no such place." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
+          expected.push({ name, key: false, ...from, until });
+          await send(s, "Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", clickCount: 1, buttons: 1 });
+          const steps = 5;
+          for (let i = 1; i <= steps; i++) {
+            const x = Math.round(from.x + ((to.x - from.x) * i) / steps);
+            const y = Math.round(from.y + ((to.y - from.y) * i) / steps);
+            await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left", buttons: 1 });
+          }
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", clickCount: 1, buttons: 0 });
+        } else if (m.kind === "wheel") {
+          const at = { x: Math.round(Number(m.x ?? 0)), y: Math.round(Number(m.y ?? 0)) };
+          const deltaX = Math.round(Number(m.deltaX ?? m.dx ?? 0));
+          const deltaY = Math.round(Number(m.deltaY ?? m.dy ?? 0));
+          if (![at.x, at.y, deltaX, deltaY].every(Number.isFinite)) return { no: "There is no such wheel delta." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseWheel", ...at, deltaX, deltaY });
+        } else if (m.kind === "keys") {
           for (const k of keys) {
             expected.push({ name, key: true, until });
             own++;
@@ -563,6 +617,8 @@ export function hands({ win, app, tell, ask }) {
               own--;
             }
           }
+        } else {
+          return { no: `Unknown action kind: ${String(m.kind)}` };
         }
         await sleep(150); // what the click opens comes a little later
         return wanted ? { wanted, inside: originOf(wanted) === app() } : {};
