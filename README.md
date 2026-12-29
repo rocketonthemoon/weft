@@ -6,12 +6,12 @@ leaves the last word to you. What changes is your code.
 It is not a design tool. A design tool draws a picture of an app that somebody has to build again. weft is what stands around
 the agent that you already have: it sees your app live on one canvas, you point at what you mean, and "done" is checked.
 
-![weft with a music app open: its pages live on the canvas, a part of a page marked for the agent, Claude adds a shuffle button there and tries it out, the checks pass, and the change is reviewed and kept](assets/images/weft.webp)
+![weft with a music app open: Google Antigravity is chosen in the model picker, the greeting area is marked for the agent, Google Antigravity adds a green Shuffle Play pill button, opens the live page to click and verify it, and the edits are kept](assets/images/weft.webp)
 
 [Website](https://weftdesign.vercel.app/index.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
 
 > weft 0.5 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux
-> ([get 0.5.0](#get-it)). In the film, the agent follows a script.
+> ([get 0.5.1](#get-it)). In the film, Google Antigravity runs live in weft.
 
 ## What it does
 
@@ -48,12 +48,12 @@ the agent that you already have: it sees your app live on one canvas, you point 
 
 ## Get it
 
-Download [weft 0.5.0](https://github.com/rocketonthemoon/weft/releases/tag/v0.5.0) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
+Download [weft 0.5.1](https://github.com/rocketonthemoon/weft/releases/tag/v0.5.1) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
 
-- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_mac_x64.dmg) (Intel)
-- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_win_x64.exe)
-- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/weft_0.5.0_linux_amd64.deb)
-- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.0/SHA256SUMS)
+- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.1/weft_0.5.1_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.1/weft_0.5.1_mac_x64.dmg) (Intel)
+- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.1/weft_0.5.1_win_x64.exe)
+- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.1/weft_0.5.1_linux_amd64.deb)
+- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.5.1/SHA256SUMS)
 
 The installers are not signed yet, so macOS and Windows will warn when you open them.
 
