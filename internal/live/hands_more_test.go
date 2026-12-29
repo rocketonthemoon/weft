@@ -146,3 +146,51 @@ func TestTerminalWaitsForTheCommand(t *testing.T) {
 		t.Errorf("a quick command took %v", took)
 	}
 }
+
+func TestTerminalCloseAndMultilineWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell test")
+	}
+	d := newDeck(t, nil)
+
+	// Multi-line command in a new terminal warns clearly in both Words and Always.
+	// Use \u000a so fakeagent's literal \n expansion doesn't break JSON encoding.
+	d.send(`tool terminal {"text":"echo line1\u000aecho line2"}`)
+	c := d.card()
+	if !strings.Contains(c.Tool.Words, "multi-line command (2 lines)") {
+		t.Errorf("missing multi-line warning in Words: %q", c.Tool.Words)
+	}
+	if !strings.Contains(c.Tool.Always, "multi-line: 2 lines") {
+		t.Errorf("missing multi-line warning in Always: %q", c.Tool.Always)
+	}
+	d.answer("yes")
+	got := d.said(d.until(d.thread, agent.Idle))
+	d.has(got, "line1", "line2")
+	id := regexp.MustCompile(`Terminal (\w+)\.`).FindStringSubmatch(got)[1]
+
+	// weft_state lists it in terminals and with kind "terminal" in programs.
+	d.has(d.ask("tool weft_state"), `"kind":"terminal"`, `"terminals":[{"id":"`+id+`"`)
+
+	// Validation for close.
+	d.has(d.ask(`tool terminal {"close":true}`), "Which terminal should close?")
+	d.has(d.ask(`tool terminal {"id":"`+id+`","close":true,"text":"ls"}`), "Give only one of text, stop, or close.")
+	d.has(d.ask(`tool terminal {"id":"`+id+`","close":true,"stop":true}`), "Give only one of text, stop, or close.")
+
+	// stop: true caps quiet wait at 2s even with large silent/seconds settings.
+	d.s.silent = 10 * time.Second
+	start := time.Now()
+	d.has(d.ask(`tool terminal {"id":"`+id+`","stop":true,"seconds":60}`), "Terminal "+id)
+	if took := time.Since(start); took > 3500*time.Millisecond {
+		t.Errorf("stop took %v, expected <= 2s quiet cap", took)
+	}
+
+	// close: true terminates and removes the terminal.
+	d.has(d.ask(`tool terminal {"id":"`+id+`","close":true}`), "Terminal "+id+" closed.")
+	d.s.mu.Lock()
+	for _, p := range d.s.session.procs {
+		if p.ID == id {
+			t.Errorf("closed terminal %s still in procs", id)
+		}
+	}
+	d.s.mu.Unlock()
+}
