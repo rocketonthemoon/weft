@@ -87,13 +87,16 @@
   }
 
   async function pickEffort(val: string) {
+    const modelId = model.id;
+    const effortId = effort?.id;
     const targetModel = hoveredModel || model.value;
+    const shouldPickModel = unpicked || targetModel !== model.value;
     close();
-    if (targetModel !== model.value) {
-      await onpick(model.id, targetModel);
+    if (shouldPickModel) {
+      await onpick(modelId, targetModel);
     }
-    if (effort) {
-      await onpick(effort.id, val);
+    if (effortId) {
+      await onpick(effortId, val);
     }
   }
 
