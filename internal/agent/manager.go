@@ -1290,9 +1290,7 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	t.cancel = cancel
 	blocks := []acp.ContentBlock{}
 	command := r.command(t.head.Commands)
-	if m.Control != nil && !t.introduced && !command {
-		blocks = append(blocks, acp.TextBlock(weftIntro))
-	}
+	intro := m.Control != nil && !t.introduced && !command
 	if len(t.tell) > 0 && !command { // it waits for the next words then
 		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
 	}
@@ -1312,6 +1310,10 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 		r = r.inWords()
 	}
 	blocks = append(blocks, m.blocks(r, t.head.Images)...)
+	if intro {
+		// Append after the user's message so agents deriving session titles from the first block do not echo weftIntro.
+		blocks = append(blocks, acp.TextBlock(weftIntro))
+	}
 	session := acp.SessionId(t.session)
 	m.mu.Unlock()
 	res, err := p.conn.Prompt(ctx, acp.PromptRequest{SessionId: session, Prompt: blocks})

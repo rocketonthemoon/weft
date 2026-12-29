@@ -656,7 +656,7 @@
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.lit { color: var(--ink-hi); }
   .path:hover:enabled { color: var(--ink-hi); }
-  .menu { position: absolute; right: 8px; top: 36px; z-index: 8; width: 280px; max-height: 60vh; overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .menu { position: absolute; right: 8px; top: 36px; z-index: 8; width: 280px; max-width: calc(100% - 16px); max-height: 60vh; overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
   .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; }
   button.item { padding: 0 8px; justify-content: space-between; }
@@ -671,8 +671,9 @@
   .sure small { white-space: normal; }
   .item:hover { background: var(--hover-2); }
   .item.on { background: var(--panel); color: var(--ink-hi); }
-  .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 26px; padding: 0 0 0 8px; text-align: left; }
-  .pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 26px; padding: 0 8px; text-align: left; }
+  .pick > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick > small { flex: none; white-space: nowrap; }
   small { font-size: 12px; color: var(--ink-3); }
   .item.on small { color: inherit; }
   small.calls { color: var(--weld); }

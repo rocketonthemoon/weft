@@ -979,6 +979,15 @@ func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
 	if !strings.Contains(first, "weft MCP server") || !strings.Contains(first, "weft-checks") || !strings.Contains(first, "weft-run") || !strings.Contains(first, ".weft") {
 		t.Fatalf("expected weftIntro on first prompt, got: %s", first)
 	}
+	if strings.HasPrefix(strings.TrimSpace(first), "[You are running inside weft") {
+		t.Fatalf("expected user prompt before weftIntro so agents do not title threads with the preamble, got: %s", first)
+	}
+	if !isInternalTitle("[You are running inside weft, a desktop app…]") {
+		t.Fatal("expected isInternalTitle to reject weftIntro")
+	}
+	if isInternalTitle("Fix login button") {
+		t.Fatal("expected isInternalTitle to allow normal thread titles")
+	}
 	second := b.ask("tell")
 	if strings.Contains(second, "weft MCP server") {
 		t.Fatalf("expected weftIntro only once per session, got again: %s", second)
