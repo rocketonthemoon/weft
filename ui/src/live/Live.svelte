@@ -99,10 +99,11 @@
   const hands = new Hands(core.shell, {
     canvas: () => canvas,
     front: () => front,
-    open(address) {
-      const was = canvas.artboards.find((a) => a.path === model.pagePath(address, canvas.routes));
+    open(address, match = "path") {
+      const key = model.pageKey(address, canvas.routes, match);
+      const was = canvas.artboards.find((a) => a.path === key);
       if (!was) {
-        const a = model.addPage(canvas, address);
+        const a = model.addPage(canvas, address, true, match);
         overview();
         return a;
       }
@@ -123,9 +124,12 @@
     async other(m, spot, left) {
       const i = m.in;
       const board = (page: string) => {
+        if (!page.trim()) return { path: "", match: "path" as model.PageMatch, a: undefined };
         const u = URL.parse(page, canvas.origin || "http://none");
-        const path = u && u.origin === canvas.origin ? model.pagePath(u.href, canvas.routes) : "";
-        return { path, a: canvas.artboards.find((x) => x.path === path) };
+        if (!u || u.origin !== canvas.origin) return { path: "", match: "path" as model.PageMatch, a: undefined };
+        const match: model.PageMatch = u.search ? "exact" : "path";
+        const path = model.pageKey(u.href, canvas.routes, match);
+        return { path, match, a: canvas.artboards.find((x) => x.path === path) };
       };
       if (m.what === "design") {
         const file = inProject(i.file ?? "");
@@ -143,12 +147,19 @@
         if (!canvas.origin) throw new No("The app does not run, so it has no pages.");
         const add = (i.add ?? []).map((p) => ({ p, ...board(p) }));
         const remove = (i.remove ?? []).map((p) => ({ p, ...board(p) }));
-        const wrong = [...add.filter((x) => !x.path), ...remove.filter((x) => !x.a)].map((x) => x.p);
+        const wrong = [...add.filter((x) => !x.path), ...remove.filter((x) => !x.a)].map((x) => x.p || '""');
         if (wrong.length) throw new No(`Not ${wrong.length === 1 ? "a page" : "pages"} of the app that can be used here: ${wrong.join(", ")}`);
-        for (const x of add) if (!x.a) model.addPage(canvas, new URL(x.p, canvas.origin).href);
         for (const x of remove) {
-          if (hands.pages[canvas.frames.find((f) => f.artboard === x.a!.id)?.name ?? ""]?.taken) throw new No(`The person is using ${x.path}.`);
+          const use = hands.pages[canvas.frames.find((f) => f.artboard === x.a!.id)?.name ?? ""];
+          if (use?.taken) throw new No(`The person is using ${x.a!.path}.`);
+          if (use && use.thread !== m.thread) throw new No(`${use.by} is using ${x.a!.path}.`);
+        }
+        for (const x of add) if (!x.a) model.addPage(canvas, new URL(x.p, canvas.origin).href, true, x.match);
+        for (const x of remove) {
+          const at = canvas.artboards.indexOf(x.a!);
+          const wasActive = x.a!.id === active;
           model.removeArtboard(canvas, x.a!.id);
+          if (wasActive) active = canvas.artboards[Math.max(0, at - 1)]?.id ?? 0;
         }
         const go = () => look(canvas.artboards);
         return { text: `On the canvas: ${canvas.artboards.map((a) => a.path).join(", ")}. ${offer(m.by, "all pages", go)}` };
@@ -2448,10 +2459,17 @@
     return null;
   });
 
-  const both = (a: model.Artboard) => (a.title ? `${a.path}\n${a.title}` : a.path);
+  function reloadArtboard(a: model.Artboard) {
+    void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
+      if (canvas.artboards.some((x) => x.id === a.id)) model.reload(canvas, a);
+    });
+  }
+  const both = (a: model.Artboard) => `${a.title ? `${a.path}\n${a.title}` : a.path}\nLeft/Right arrows for page actions`;
   const elsewhere = (a: model.Artboard) => {
     const f = canvas.frames.find((x) => x.artboard === a.id);
-    return f && f.path !== a.path ? f.path : "";
+    if (!f || f.path === a.path) return "";
+    const u = URL.parse(f.address);
+    return u ? u.pathname + u.search : f.path;
   };
 </script>
 
@@ -2611,13 +2629,14 @@
       {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path && !(project && (!approved || proposed || editing))}<div class="with" inert={appHidden}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
       {@render lines(true)}
       <div class="world" inert={appHidden} class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
+        <span class="sr" id="page-tab-hint">Use Left and Right arrow keys to reach page actions</span>
         {#each canvas.artboards as a (a.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="tab" inert={appHidden} onkeydown={beside} class:on={a.id === active} class:tiny={model.GAP_Y * cam.z < 26} style:left="{a.x}px" style:top="{a.y}px" style:width="calc({model.WIDTH}px * var(--z))" style:--high="min(26px, {model.GAP_Y}px * var(--z))">
-            <button class="name" title={both(a)} onclick={() => show(a)} onfocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !nameAt(a)) byItself(() => look([a])); }}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
-            <div class="acts" class:none={model.WIDTH * cam.z < 120}>
-              <button class="icon" tabindex="-1" aria-label="Load {a.path} again" title="Hard reload" onclick={() => { void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => model.reload(canvas, a)); }}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
-              <button class="icon" tabindex="-1" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
+            <button class="name" title={both(a)} aria-keyshortcuts="ArrowLeft ArrowRight" aria-describedby="page-tab-hint" onclick={() => show(a)} onfocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !nameAt(a)) byItself(() => look([a])); }}><span>{a.path}</span>{#if fate(a) && model.WIDTH * cam.z > 160}{" "}<em>{says[fate(a)]}</em>{:else if !fate(a) && elsewhere(a)}{" "}<em>shows {elsewhere(a)}</em>{/if}</button>{#if sources[a.path] && model.WIDTH * cam.z > 220}<span class="from">{fileOf(a.path)}</span>{/if}
+            <div class="acts" class:none={model.WIDTH * cam.z < 120} role="toolbar" aria-label="Actions for {a.path}">
+              <button class="icon" tabindex="-1" aria-label="Load {a.path} again" title="Hard reload" onclick={() => reloadArtboard(a)}><i aria-hidden="true" class="codicon codicon-refresh"></i></button>
+              <button class="icon" tabindex="-1" aria-label="Open {a.path} in its own window" title="Open in its own window, for a page that doesn't work here" onclick={() => core.shell?.openPage(a.address || canvas.origin + a.path).catch(fail)}><i aria-hidden="true" class="codicon codicon-link-external"></i></button>
               <button class="icon" tabindex="-1" aria-label="Take {a.path} off the canvas" title="Take off the canvas" onclick={() => takeOff(a)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
             </div>
           </div>
@@ -2634,7 +2653,7 @@
             {#if fell[f.name] === "failed"}
               <div class="fell" inert={appHidden} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH * cam.z}px" style:height="{model.HEIGHT * cam.z}px">
                 <i aria-hidden="true" class="codicon codicon-warning"></i>
-                {#if model.WIDTH * cam.z > 300}<h2>{f.path} did not load</h2><p>Your app gave no answer for this page. The terminal may say why.</p><button class="second" onclick={() => model.reload(canvas, a)}>Load again</button>{/if}
+                {#if model.WIDTH * cam.z > 300}<h2>{f.path} did not load</h2><p>Your app gave no answer for this page. The terminal may say why.</p><button class="second" onclick={() => reloadArtboard(a)}>Load again</button>{/if}
               </div>
             {/if}
           {/if}

@@ -273,7 +273,7 @@ function reader() {
     const where = `${location.pathname}${location.search}${document.title ? ` (${line(document.title, 60)})` : ""}`;
     const hint = items.length ? ` Interactive elements now: ${items.join(", ")}.` : "";
     const why = String(n).startsWith(letters) ? "That element is not on the page any more." : "There is no such element (the page may have loaded again).";
-    return { no: `${why} Page is ${where}.${hint} Call page_read on ${location.pathname} for fresh IDs.` };
+    return { no: `${why} Page is ${where}.${hint} Call page_read on ${location.pathname}${location.search} for fresh IDs.` };
   };
   const get = (n) => {
     const el = byName.get(n)?.deref();

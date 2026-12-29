@@ -40,7 +40,7 @@ const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.jo
 before(async () => {
   execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   mkdirSync(project);
-  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a>");
+  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a><script>const v = new URLSearchParams(location.search).get('v'); if (v) { document.title = 'Trips v' + v; document.querySelector('h1').textContent = 'Trips v' + v; console.log('variant ' + v); }</script>");
   writeFileSync(path.join(project, "book.html"), `<!doctype html><title>Book</title><style>body { margin: 20px } label { display: block; margin: 8px } #over { position: absolute; left: 0; top: 500px; width: 400px; height: 60px; background: #eee }</style>
 <h1>Book a trip</h1>
 <form><label>Name <input name=who required></label><label>Password <input type=password name=pw value=hush></label><label>Day <input type=date name=day></label>
@@ -576,11 +576,60 @@ test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotatio
   assert.match(serialized, /<p#out/i);
 
   // page_run error surfaces as failed tool (isError: true)
-  const badBefore = await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count();
+  const badTools = win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad"));
+  const badBefore = await badTools.count();
   assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"boom\\")"}'), /boom/);
-  assert.ok(await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count() > badBefore, "page_run throw should mark tool failed");
+  await until(async () => (await badTools.count()) > badBefore, "page_run throw should mark tool failed");
 
   await page("Book").locator("#pr2-extra").evaluate((el) => el.remove());
+});
+
+test("PR-3 canvas URLs: exact ?query slots, match modes, traversal note, canvas guards, and own-window URL", async () => {
+  await access(win, "Full access");
+  // Open / and /?v=1 simultaneously as distinct slots
+  assert.match(await ask('tool page_open {"page":"/"}'), /\/ is open/);
+  assert.match(await ask('tool page_open {"page":"/?v=1"}'), /\/\?v=1 is open/);
+  const state = await ask("tool weft_state");
+  assert.match(state, /"openPages":\[[^\]]*"\/"/);
+  assert.match(state, /"openPages":\[[^\]]*"\/\?v=1"/);
+
+  // Isolated page_read, page_log, page_run, and lost() hint with query string
+  assert.match(await ask('tool page_read {"page":"/"}'), /heading 1 “Trips”/);
+  assert.match(await ask('tool page_read {"page":"/?v=1"}'), /heading 1 “Trips v1”/);
+  assert.match(await ask('tool page_log {"page":"/?v=1"}'), /variant 1/);
+  assert.doesNotMatch(await ask('tool page_log {"page":"/"}'), /variant 1/);
+  assert.match(await ask('tool page_run {"page":"/?v=1","code":"return location.pathname + location.search"}'), /"\/\?v=1"/);
+  assert.match(await ask('tool page_run {"page":"/","code":"return location.pathname + location.search"}'), /"\/"/);
+  assert.match(await steps("/?v=1", { do: "click", element: "missing" }), /Call page_read on \/\?v=1 for fresh IDs\./);
+  assert.match(await ask('tool page_read {"page":"/?v=999"}'), /\/\?v=999 is not on the canvas/);
+
+  // "Open in its own window" preserves full URL with ?v=1
+  const beforeWins = new Set(weft.windows());
+  await win.locator('.world .tab .name', { hasText: "/?v=1" }).first().focus();
+  await win.getByRole("button", { name: "Open /?v=1 in its own window" }).click({ force: true });
+  await until(() => weft.windows().length > beforeWins.size, "own window opened for /?v=1");
+  const ownWin = weft.windows().find((w) => !beforeWins.has(w));
+  await ownWin.waitForLoadState();
+  assert.match(ownWin.url(), /\/\?v=1$/);
+  await ownWin.close();
+
+  // canvas rejects empty/whitespace add entries and removes /?v=1 without touching /
+  assert.match(await ask('tool canvas {"add":[""]}'), /Not a page/);
+  assert.match(await ask('tool canvas {"add":["   "]}'), /Not a page/);
+  const afterRemove = await ask('tool canvas {"remove":["/?v=1"]}');
+  assert.doesNotMatch(afterRemove, /\/\?v=1/);
+  assert.match(afterRemove, /\//);
+
+  // Explicit match: "exact" creates a distinct slot; match: "path" reuses /
+  assert.match(await ask('tool page_open {"page":"/?v=1","match":"exact"}'), /\/\?v=1 is open/);
+  assert.match(await ask("tool weft_state"), /\/\?v=1/);
+  assert.match(await ask('tool canvas {"remove":["/?v=1"]}'), /On the canvas:/);
+  assert.match(await ask('tool page_open {"page":"/?v=2","match":"path"}'), /\/\?v=2 is open/);
+  assert.doesNotMatch(await ask("tool weft_state"), /"\/\?v=2"/);
+  assert.match(await ask('tool page_open {"page":"/","match":"path"}'), /\/ is open/);
+
+  // Path traversal normalization warning
+  assert.match(await ask('tool page_open {"page":"/../book.html"}'), /normalized to "\/book\.html"/);
 });
 
 test("the person turns off what agents can do in this project", async () => {
