@@ -83,6 +83,15 @@
   let sure = $state(false);
   const same = (nowId: number, nowProject: string) => id === nowId && project === nowProject;
   $effect(() => {
+    void [at, file];
+    no = null;
+    sure = false;
+  });
+  $effect(() => {
+    void [query, settings.text];
+    no = null;
+  });
+  $effect(() => {
     void [id, project];
     rules = [];
     can = [];

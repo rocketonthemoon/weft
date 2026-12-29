@@ -7,8 +7,22 @@
   import type { Found, Hit, OnPage, Search } from "./search.svelte.ts";
 
   let { search, fresh, focus, onopen, onpage, onerror, onnote }: { search: Search; fresh: unknown; focus: number; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void } = $props();
-  const undoReplaceAct: Bar["acts"] = [{ name: "Undo", go: () => search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }, onerror) }];
-  const doReplace = (files: Found[], one?: number) => act(search.replace(files, one).then(() => { if (search.done) { onerror(""); onnote(search.done, false, undoReplaceAct); } }));
+  const doReplace = (files: Found[], one?: number) => {
+    const pid = search.project;
+    act(search.replace(files, one).then(() => {
+      if (search.project !== pid || !search.done) return;
+      onnote(search.done, false, [{
+        name: "Undo",
+        go: () => {
+          if (search.project !== pid) return;
+          return search.undo().then(
+            (left) => { if (search.project === pid && left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); },
+            (e) => { if (search.project === pid) { onerror(e); throw e; } },
+          );
+        },
+      }]);
+    }));
+  };
   let field: HTMLInputElement;
   const closed = new SvelteSet<string>();
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);

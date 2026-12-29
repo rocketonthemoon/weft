@@ -36,7 +36,7 @@
 {#if open}
   <section class="usage" aria-label="Usage" bind:this={section}>
     <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={() => onclose()}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
-    <div class="told" role="status">
+    <div class="told" role={wrong ? "alert" : "status"}>
     {#if wrong}<p>{wrong}</p>
     {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>{#if own}<button class="do" onclick={own}>Ask it with its own command, /usage</button>{/if}
     {:else if asking && !pools.length}<p>Asking {by}</p>

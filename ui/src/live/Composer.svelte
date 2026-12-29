@@ -104,7 +104,7 @@
   }
   export function openModel() {
     if (models.length) opened = primaryModel?.id ?? models[0].id;
-    else first();
+    else if (!agents.open) first();
   }
   export function needsModelSelection() {
     return needsModel;
@@ -137,6 +137,7 @@
       draft.text = "";
       found = [];
       hint = "";
+      bad = false;
       if (act) agents.act("goal", { do: act }).catch(fail);
       return true;
     }
@@ -194,7 +195,7 @@
       was = "";
       found = [];
       hint = "";
-      onerror(""); // what went wrong before is over
+      bad = false;
       onsent();
       sending = false;
       try {
@@ -393,6 +394,7 @@
   let preloadKey = "";
   let preloadState = $state<"idle" | "loading" | "failed">("idle");
   let preloadSeq = 0;
+  $effect(() => { void agents.open; void agents.project; hint = ""; bad = false; opened = ""; });
   $effect(() => {
     const key = agents.project && agents.agent ? `${agents.project}:${agents.agent.id}` : "";
     if (key !== preloadKey) {
@@ -411,14 +413,16 @@
     agents.start(agents.agent.id).then((id) => {
       if (seq !== preloadSeq) return;
       preloadState = "idle";
+      if (bad) { hint = ""; bad = false; }
       if (wants && agents.open === id) wantId = id;
     }, (e) => {
       if (seq !== preloadSeq) return;
       preloadState = "failed";
+      if (agents.open) return;
       if (wants) {
         wants = false;
         wantId = "";
-        onerror(e);
+        fail(e);
       } else {
         hint = e instanceof Error ? e.message : "Could not load models.";
         bad = true;
@@ -434,8 +438,13 @@
     if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
       wants = false;
       wantId = "";
-      if (hint.startsWith("Loading models")) hint = "Choose a model before sending.";
-      opened = primaryModel?.id ?? models[0]?.id ?? "";
+      if (primaryModel && primaryModel.values.length > 1) {
+        if (hint.startsWith("Loading models")) { hint = "Choose a model before sending."; bad = false; }
+        opened = primaryModel.id;
+      } else {
+        if (hint.startsWith("Loading models")) { hint = ""; bad = false; }
+        opened = models[0]?.id ?? "";
+      }
     }
   });
   function first() {
@@ -448,14 +457,15 @@
     preloadState = "loading";
     const pSeq = ++preloadSeq;
     agents.start(agents.agent.id).then((id) => {
-      if (pSeq === preloadSeq) preloadState = "idle";
+      if (pSeq === preloadSeq) { preloadState = "idle"; if (bad) { hint = ""; bad = false; } }
       if (seq !== wantSeq) return;
       if (agents.open === id) wantId = id;
       else { wants = false; wantId = ""; }
     }, (e) => {
       if (pSeq === preloadSeq) preloadState = "failed";
       if (seq === wantSeq) { wants = false; wantId = ""; }
-      onerror(e);
+      if (pSeq !== preloadSeq || agents.open) return;
+      fail(e);
     });
   }
   const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
@@ -466,7 +476,7 @@
       await agents.act("option", { option, value });
       if (isPrimary && tid) {
         chosenModel = { ...chosenModel, [tid]: true };
-        if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) hint = "";
+        if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) { hint = ""; bad = false; }
       }
       return true;
     } catch (e) {
@@ -487,7 +497,7 @@
       {/each}
     </div>
   {/if}
-  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); hint = ""; box.focus(); }} />{/if}
+  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); hint = ""; bad = false; box.focus(); }} />{/if}
   {#if draft.images.length}
     <ul class="pictures" aria-label="Attached pictures">
       {#each draft.images as p, i (i)}

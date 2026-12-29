@@ -9,8 +9,23 @@
     git: Git; agent: string; unsaved: string[]; shown: Shown | null; typing: number; onshow: (s: Shown) => void; onopen: (path: string) => void; onrequest: () => void;
     onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
-  const undoDiscardAct: Bar["acts"] = [{ name: "Undo", go: () => git.undoDiscard().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }, onerror) }];
-  const discardFiles = (files: File[]) => act(git.discard(files).then(() => { if (git.thrown) { onerror(""); onnote(`Changes to ${git.thrown === 1 ? "1 file" : `${git.thrown} files`} are discarded.`, false, undoDiscardAct); } }));
+  const discardFiles = (files: File[]) => {
+    const pid = git.project;
+    act(git.discard(files).then(() => {
+      if (git.project !== pid || !git.thrown) return;
+      const what = git.thrown === 1 ? (files.length === 1 ? base(files[0].path) : "1 file") : `${git.thrown} files`;
+      onnote(`Changes to ${what} are discarded.`, false, [{
+        name: "Undo",
+        go: () => {
+          if (git.project !== pid) return;
+          return git.undoDiscard().then(
+            (left) => { if (git.project === pid && left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); },
+            (e) => { if (git.project === pid) { onerror(e); throw e; } },
+          );
+        },
+      }]);
+    }));
+  };
 
   let doubt = $state(false);
   let marked = $state(""); // why weft does not commit: marks of a conflict
@@ -168,7 +183,7 @@
       {:else if left && !marked}
         <button class="go" disabled>Solve {left === 1 ? "1 file" : `${left} files`} first</button>
       {:else if (ready || git.doing === "commit") && !marked}
-        <button class="go" disabled={!ready} title={git.message.trim() || s.doing ? "Ctrl+Enter" : "Write a message first"} onclick={() => act(commit())}><i aria-hidden="true" class="codicon codicon-check"></i>{git.doing === "commit" ? "Committing" : `Commit ${n} ${s.staged.length ? "staged " : ""}${n === 1 ? "file" : "files"}`}</button>
+        <button class="go" class:needs-msg={!git.message.trim() && !s.doing} disabled={!ready} title={git.message.trim() || s.doing ? "Ctrl+Enter" : "Write a message first"} onclick={() => act(commit())}><i aria-hidden="true" class="codicon codicon-check"></i>{git.doing === "commit" ? "Committing" : `Commit ${n} ${s.staged.length ? "staged " : ""}${n === 1 ? "file" : "files"}`}</button>
       {/if}
       {#if n && !left && !doubt && !marked && !git.message.trim() && !s.doing}<p class="hint">Write a message first.</p>{/if}
       {#if late.length}<p class="calm">{late.map(base).join(", ")} {late.length === 1 ? "has" : "have"} text that is not saved. It would not be in the commit.</p>{/if}
@@ -236,6 +251,8 @@
   .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 8px; border-radius: 2px; white-space: normal; }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
+  .go.needs-msg { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); }
+  .go.needs-msg:hover:enabled { background: var(--hover-2); border-color: var(--edge); color: var(--ink); }
   .go.second, .plain { border: 1px solid var(--edge); background: none; color: var(--ink); }
   .go.second:hover:enabled, .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   button:disabled { opacity: 0.5; cursor: default; }

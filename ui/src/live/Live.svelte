@@ -158,9 +158,11 @@
         const wrong = list.filter((x) => !x.a).map((x) => x.p);
         if (wrong.length) throw new No(`Not on the canvas: ${wrong.join(", ")}. Open them with page_open.`);
         const pages = list.map((x) => showing(x.a!));
-        notice = `${m.by} exports ${pages.map((p) => p.path).join(", ")}. Choose where it goes.`;
+        const exportNotice = `${m.by} exports ${pages.map((p) => p.path).join(", ")}. Choose where it goes.`;
+        notice = exportNotice;
+        told = null;
         const watch = setInterval(() => { if (left()) core.shell?.stopExport(); }, 300);
-        const r = await core.shell!.export({ kind: i.as!, name: pages.length > 1 ? project!.name : pages[0].path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home", pages, width: model.WIDTH, height: model.HEIGHT, scale: 2, whole: true, seconds: i.seconds || 5, fps: 30 }).finally(() => { clearInterval(watch); notice = ""; });
+        const r = await core.shell!.export({ kind: i.as!, name: pages.length > 1 ? project!.name : pages[0].path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home", pages, width: model.WIDTH, height: model.HEIGHT, scale: 2, whole: true, seconds: i.seconds || 5, fps: 30 }).finally(() => { clearInterval(watch); clearNotice(exportNotice); });
         if (r.problem) throw new No(r.problem);
         return { text: r.saved ? `Saved as ${r.saved}.` : "The person did not choose a place, so nothing was exported." };
       }
@@ -293,7 +295,47 @@
   let mended = $state(""); // what became of weft's own data
   let toast = $state.raw({ text: "" }); // a new one each time, so that its time starts again
   /** Says something. What only confirms goes by itself; the rest waits for the person. */
-  const say = (text: string, brief = false, acts?: Bar["acts"]) => { if (brief) { toast = { text }; if (told) notice = ""; told = null; } else { notice = text; told = acts ? { text, acts: acts.map((a) => ({ ...a, go: () => { notice = ""; told = null; return a.go(); } })) } : null; } };
+  const clearNotice = (match?: string) => {
+    if (match === undefined || notice === match) {
+      notice = "";
+      told = null;
+    }
+  };
+  const clearProjectState = () => {
+    notice = "";
+    told = null;
+    problem = "";
+    waits = [];
+    unanswered = "";
+    toast = { text: "" };
+    seekSays = "";
+    health = "fine";
+    changesReady = false;
+    asked = null;
+  };
+  const say = (text: string, brief = false, acts?: Bar["acts"]) => {
+    if (brief) {
+      toast = { text };
+    } else {
+      notice = text;
+      told = acts
+        ? {
+            text,
+            acts: acts.map((a) => ({
+              ...a,
+              go: async () => {
+                try {
+                  await a.go();
+                } catch {
+                  return;
+                }
+                clearNotice(text);
+              },
+            })),
+          }
+        : null;
+    }
+  };
   let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
   let altHeld = $state(false);
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // being drawn, on its page
@@ -504,6 +546,9 @@
     const shown = left === "git"; // opening it shows how it is now, not how it was some seconds ago
     if (project && (approved || shown)) untrack(() => git.look().catch(shown ? fail : () => {}));
   });
+  $effect(() => {
+    if (git.thrown === 0 && untrack(() => notice.startsWith("Changes to ") && notice.endsWith(" are discarded."))) clearNotice();
+  });
   let notesHigh = $state(0);
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
   let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false });
@@ -669,7 +714,7 @@
   function openChanged(path: string, line = 0) {
     const p = git.inside(path);
     if (p) openFile(p, line);
-    else notice = `${path} is in the same repository, but outside of this project, so weft does not open it.`;
+    else say(`${path} is in the same repository, but outside of this project, so weft does not open it.`);
   }
   /** Asks the agent about files with conflicts. The person sends it. */
   async function askToSolve(files: string[]) {
@@ -681,7 +726,7 @@
   /** Opens a file of the project. Agents name files with their whole path. */
   function openFile(path: string, line = 0) {
     const p = inProject(path);
-    if (!p) return void (notice = `${path} is not in this project, so weft does not open it.`);
+    if (!p) return void say(`${path} is not in this project, so weft does not open it.`);
     // A conflict is solved in the text. The canvas can't show it.
     if (!isDesign(p) || git.kinds.get(p) === "conflict") return void code.open(p, line).then(() => bring("code"), fail);
     openDesign(p).then(() => (line ? code.open(p, line).then(() => bring("code")) : undefined)).catch(fail);
@@ -732,7 +777,14 @@
   /** What was typed or said in the other place is not about this one. */
   function moved<T>(ok: T) { if (ok) { address = ""; adding = null; } return ok; }
 
-  const goHome = async () => { if (!home && await mayStop() && mayLeave("Close the project")) { notice = ""; if (moved(await act(core.closeProject()))) bring("canvas"); } };
+  const goHome = async () => {
+    if (!home && await mayStop() && mayLeave("Close the project")) {
+      if (moved(await act(core.closeProject()))) {
+        clearProjectState();
+        bring("canvas");
+      }
+    }
+  };
   /** From the home screen: opens the project, and gives the agent what the person wrote. */
   async function startWith(folder: string, text: string) {
     folder ||= (await core.shell?.chooseFolder()) ?? "";
@@ -744,21 +796,23 @@
     await tick();
     if (!agents.agent) {
       if (other) draft.text = `${other}\n${text}`;
-      notice = agents.list.length ? "Choose an agent. What you wrote waits for it." : "Add an agent. What you wrote waits for it.";
+      say(agents.list.length ? "Choose an agent. What you wrote waits for it." : "Add an agent. What you wrote waits for it.");
       if (!agents.list.length) openSettings("agents");
       return;
     }
-    if (!agents.open) {
-      const id = await agents.start(agents.agent.id).catch((e) => { fail(e); return ""; });
+    let id = agents.open;
+    if (!id) {
+      id = await agents.start(agents.agent.id).catch((e) => { fail(e); return ""; });
       if (!id) return;
-      for (let i = 0; i < 200 && agents.open === id && agents.thread?.status === "starting"; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      await tick();
     }
-    if (agentPanel?.needsModel()) {
+    for (let i = 0; i < 200 && agents.open === id && agents.thread?.status === "starting"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await tick();
+    if (agents.open !== id) return;
+    if (agents.thread?.status === "starting" || agentPanel?.needsModel()) {
       if (other) draft.text = `${other}\n${text}`;
-      agentPanel.promptModel();
+      agentPanel?.promptModel();
       return;
     }
     try {
@@ -970,7 +1024,7 @@
       newCore = performance.now();
       if (problem === unanswered) problem = "";
     }
-    if (other && !s.mended) notice = "A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.";
+    if (other && !s.mended) say("A part of weft stopped, so weft started it again. Your files are whole, and what you did not save is still here.");
     await agents.show(project?.id ?? 0);
     code.check().catch(() => {});
     git.look().catch(() => {});
@@ -997,6 +1051,7 @@
     if (project?.id !== s.project?.id) search.done = "";
     project = s.project;
     if (other) {
+      clearProjectState();
       kept = s.canvas ?? null;
       keptText = "";
       fixing = null;
@@ -1279,7 +1334,9 @@
     // An answer to what the person just did comes before what went wrong earlier.
     if (asked) list.push({ key: "asked", kind: "calm", text: `${hostOf(asked.origin)} is another app. Show it instead of ${project?.name}?`, acts: [{ name: "Show it", first: true, go: () => { const a = asked!; asked = null; address = ""; return openApp(a.address, a.origin).catch(fail); } }], shut: () => (asked = null) });
     const waiting = notice.endsWith("waits for it.");
-    if (waiting) list.push({ key: "notice", kind: "calm", text: notice, shut: () => (notice = "") });
+    const actionable = !!notice && !waiting && told?.text === notice && !!told.acts?.length;
+    if (waiting) list.push({ key: "notice", kind: "calm", text: notice, shut: () => clearNotice() });
+    if (actionable) list.push({ key: "notice", kind: "calm", text: notice, acts: told!.acts, shut: () => clearNotice() });
     if (problem) list.push({ key: "problem", kind: "bad", text: problem, shut: () => (problem = "") });
     if (drafts.problem && code.dirty.length) list.push({ key: "drafts", kind: "bad", text: drafts.problem });
     for (const c of cuts) list.push({ key: `cut ${c.id}`, kind: "warn", ...cutOff(c), acts: [{ name: "Take it back", go: () => settle(c, false) }, { name: "Finish it", go: () => settle(c, true), first: true }] });
@@ -1290,7 +1347,7 @@
     if (bad) list.push({ key: "bad", kind: "bad", text: helping ? `${bad.name} stopped with an error. ${fixer} is looking at why.` : fixing ? `${bad.name} stopped with an error. ${fixer} is done.` : `${bad.name} stopped with an error. The pages show what they had.`, acts: helping ? [{ name: "Show", go: showFix }, { name: "Stop", go: () => agents.stop(fixing!.thread).catch(fail) }] : [{ name: "Start again", first: !!fixing, go: () => startAgain(bad.id) }, ...(fixing ? [] : [{ name: "Let the agent fix it", go: () => askToRun(bad) }])] });
     if (project && ownApp && canvas.origin && canvas.origin !== ownApp) list.push({ key: "other", kind: "calm", text: `This is ${hostOf(canvas.origin)}, not ${project.name}.`, acts: [{ name: `Back to ${project.name}`, go: () => act(core.openApp(ownApp)) }] });
     if (wish) list.push({ key: "wish", kind: "calm", icon: "hubot", text: `${wish.by} wants to show you ${wish.what}.`, acts: [{ name: "Show", go: () => { wish!.go(); wish = null; } }], shut: () => (wish = null) });
-    if (notice && !waiting) list.push({ key: "notice", kind: "calm", text: notice, acts: told?.text === notice ? told.acts : undefined, shut: () => (notice = "") });
+    if (notice && !waiting && !actionable) list.push({ key: "notice", kind: "calm", text: notice, shut: () => clearNotice() });
     if (changesReady && live && !covered) list.push({ key: "changes-ready", kind: "calm", icon: "refresh", text: "Files changed on disk.", acts: [{ name: "Hard reload", first: true, go: () => hardReloadCanvas() }], shut: () => (changesReady = false) });
     if (!bad && approved && live && own.length && own.every((p) => p.status === "ended")) list.push({ key: "stopped", kind: "calm", icon: "debug-stop", text: `${project?.name} is stopped, so its pages don't answer.`, acts: [{ name: "Start", go: () => act(core.restart()) }] });
     return list;
@@ -1793,7 +1850,7 @@
   }
 
   /** Without an agent, the message can't be seen. So weft says that it is kept. */
-  const keptFor = (what: string) => { if (!agents.list.length) notice = `Add an agent. ${what} waits for it.`; };
+  const keptFor = (what: string) => { if (!agents.list.length) say(`Add an agent. ${what} waits for it.`); };
 
   let lastKey = 0;
   const pendingMarks = new Map<number, { name: string; path: string; area: core.Rect }>();
@@ -1888,13 +1945,13 @@
   const startAgain = (id?: string) => { fixing = null; return act(core.restart(id)); };
   agents.sent = (thread, r) => {
     given = { ...given, [thread]: r.marks[0]?.page ?? r.about?.page ?? "" };
-    if (notice.endsWith("waits for it.")) notice = "";
+    if (notice.endsWith("waits for it.")) clearNotice();
     if (wants && r.text.includes(wants)) { fixing = { thread }; wants = ""; }
     if (r.text.startsWith(seekWords) && project) seeking = { thread, project: project.id };
   };
 
   // What waited for an agent can be sent now.
-  $effect(() => { if (agents.list.length && untrack(() => notice.startsWith("Add an agent."))) notice = ""; });
+  $effect(() => { if (agents.list.length && untrack(() => notice.startsWith("Add an agent."))) clearNotice(); });
 
   /** Asks the agent in the currently selected thread (or holds in the draft until a model is chosen on a fresh thread). */
   async function ask(text: string, about = "") {
@@ -1909,7 +1966,7 @@
       if (agents.list.length) agents.read("").catch(fail);
       else openSettings("agents");
       putInDraft();
-      notice = agents.list.length ? `Choose an agent. ${about || "The question"} waits for it.` : `Add an agent. ${about || "The question"} waits for it.`;
+      say(agents.list.length ? `Choose an agent. ${about || "The question"} waits for it.` : `Add an agent. ${about || "The question"} waits for it.`);
       return;
     }
     if (agentPanel?.needsModel()) {
@@ -1924,7 +1981,7 @@
     }
   }
   // An agent that asks stands still, so it shows wherever the person is.
-  const callers = $derived(new Set(agents.calls.map(agents.nameOf)).size > 1 || agents.calls.length > 1 ? `${agents.calls.length} agents ask you` : agents.calls[0] ? `${agents.nameOf(agents.calls[0])} asks you` : "");
+  const callers = $derived(new Set(agents.calls.map(agents.nameOf)).size > 1 || agents.calls.length > 1 ? `${agents.calls.length} agents ask you` : agents.calls[0] ? `${agents.nameOf(agents.calls[0])} ${agents.calls[0].status === "signin" ? "wants you to sign in" : "asks you"}` : "");
   /** A site asks the person something, while an agent wants to read it. */
   const webCheck = $derived(webs.tabs.find((t) => t.check && t.id === agents.open) ?? webs.tabs.find((t) => t.check));
   let webAsked = "";
@@ -1945,7 +2002,7 @@
   let proposedChecks = $state.raw<core.Check[]>([]);
   let chosenChecks = $state.raw<Chosen | null>(null);
   let seekSays = ""; // what weft said about the last search, until there is something newer
-  const sought = (text = "") => { if (seekSays && notice === seekSays) notice = ""; seekSays = text; if (text) say(text); };
+  const sought = (text = "") => { if (seekSays && notice === seekSays) clearNotice(seekSays); seekSays = text; if (text) say(text); };
   let seeking = $state.raw<{ thread: string; project: number } | null>(null);
   const seekWords = "Find out how this project is checked";
   const seekThread = $derived(agents.threads.find((t) => t.id === seeking?.thread));
@@ -2626,7 +2683,7 @@
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
-        {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review."); focusFront(); }} />
+        {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
         {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
         {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
@@ -2654,9 +2711,14 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          <AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+          {#key project.id}<AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} onpage={pageToo}
-            onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => { newTerminal().catch(fail); }} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />
+            onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
+              const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";
+              const signIn = processes.find((p) => p.status !== "ended" && (name ? p.name === name : p.name.startsWith("Sign in to "))) ?? processes.find((p) => p.status !== "ended" && p.name.startsWith("Sign in to "));
+              if (signIn) { chosen = signIn.id; useTerminal(true); tick().then(() => terminals.focus(signIn.id)); }
+              else newTerminal().catch(fail);
+            }} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />{/key}
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
@@ -2673,7 +2735,7 @@
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
-    {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => { notice = ""; picking = true; }}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
+    {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => (picking = true)}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
       {#if !git.count && git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
     <span class="app">{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{#if home}<i aria-hidden="true" class="codicon codicon-folder"></i>{/if}{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}{/if}</span>
     {#if code.tabs.length}<button class="toggle" aria-pressed={facing === "code"} onclick={() => bring(facing === "code" ? "canvas" : "code")}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}

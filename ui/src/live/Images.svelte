@@ -9,6 +9,8 @@
 
   interface Shows { frame: string; path: string; id: number }
   let { project, fresh, first = "", pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; first?: string; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void } = $props();
+  let alive = true;
+  $effect(() => { alive = true; return () => { alive = false; }; });
   let list = $state.raw<Picture[] | null>(null);
   let chosen = $state(untrack(() => first));
   $effect(() => { if (first) chosen = first; });
@@ -75,17 +77,29 @@
   }
   async function replace(file: File) {
     const path = chosen;
+    const pid = project;
     await put(path, file, true);
-    onerror("");
-    onnote("It has another picture now.", false, [{ name: "Undo", go: () => undo().catch(onerror) }]);
+    if (!alive || project !== pid) return;
+    onnote("It has another picture now.", false, [{
+      name: "Undo",
+      go: async () => {
+        try {
+          await undo(pid);
+        } catch (e) {
+          if (alive && project === pid) { onerror(e); throw e; }
+        }
+      },
+    }]);
     await read();
-    onwrote();
+    if (alive && project === pid) onwrote();
   }
-  async function undo() {
-    const left = await call<string[]>("POST", `/live/unwrite?project=${project}`, {});
+  async function undo(pid: number) {
+    if (!alive || project !== pid) return;
+    const left = await call<string[]>("POST", `/live/unwrite?project=${pid}`, {});
+    if (!alive || project !== pid) return;
     if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`);
     await read();
-    onwrote();
+    if (alive && project === pid) onwrote();
   }
   const files = (e: Event & { currentTarget: HTMLInputElement }) => {
     const f = [...(e.currentTarget.files ?? [])];

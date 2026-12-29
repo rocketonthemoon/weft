@@ -27,6 +27,7 @@ export class Search {
   #on: Finder;
 
   constructor(on: Finder) { this.#on = on; }
+  get project() { return this.#on.project(); }
   #post = <T>(what: string, body: object) => call<T>("POST", `/live/${what}?project=${this.#on.project()}`, body);
   readonly now = $derived(JSON.stringify(this.query));
 

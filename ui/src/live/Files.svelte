@@ -134,6 +134,7 @@
   let menu = $state<{ path: string; x: number; y: number } | null>(null);
   let name = $state("");
   let last = $state<{ says: string; op: number; back?: [string, string]; drawn?: string } | null>(null); // it can be taken back
+  let undoing = $state(false);
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const folder = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
   const row = (path: string) => document.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`);
@@ -248,10 +249,12 @@
     }
   }
   async function undo() {
-    const l = last!;
-    last = null;
+    const l = last;
+    if (!l || undoing) return;
+    undoing = true;
     try {
       const { left } = await code.past<{ left: string[] }>("history/undo", { id: l.op });
+      if (last === l) last = null;
       const was = drawn;
       if (l.back) { await code.moved(...l.back); follow(was, ...l.back); }
       if (l.drawn && !left.length) onopen(l.drawn);
@@ -260,6 +263,8 @@
       again();
     } catch (e) {
       onerror(e);
+    } finally {
+      undoing = false;
     }
   }
 
@@ -285,7 +290,7 @@
 {#if making !== null}
   <input use:focused aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => { if (!making?.trim()) making = null; }} />
 {/if}
-{#if last}<div class="note" role="status"><span>{last.says}</span><button onclick={undo}>Undo</button></div>{/if}
+{#if last}<div class="note" role="status"><span>{last.says}</span><button disabled={undoing} onclick={undo}>Undo</button><button class="icon shut" aria-label="Dismiss" title="Dismiss" disabled={undoing} onclick={() => (last = null)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/if}
 <!-- svelte-ignore a11y_interactive_supports_focus -->
 <div role="tree" class="tree" aria-label="Files" use:sight.watch={rows.length} style:padding-bottom="{sight.below(rows.length, shown)}px" onfocusin={(e) => (held = (e.target as HTMLElement).dataset.file ?? held)} oncontextmenu={(e) => { e.preventDefault(); choices("", e.clientX, e.clientY); }}>
   {#each shown as { i, above } (rows[i].path)}{@const r = rows[i]}
@@ -336,10 +341,12 @@
   .menu:hover button:focus:not(:hover) { background: none; }
   .menu span { flex: 1; }
   .menu small { color: var(--ink-3); }
-  .note { display: flex; gap: 8px; margin: 0 12px 6px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }
+  .note { display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 6px 6px 6px 10px; background: var(--over); color: var(--ink-hi); }
   .note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .note button { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .note button:hover { text-decoration: underline; }
+  .note button:not(.icon) { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .note button:not(.icon):hover:enabled { text-decoration: underline; }
+  .note button:disabled { opacity: 0.5; cursor: default; }
+  .note .shut { width: 20px; height: 20px; }
   h3 { margin: 12px 0 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 34px; color: var(--ink-hi); }
   .row.was { height: 26px; padding-left: 12px; cursor: default; }
   .was span { flex: 1; color: var(--ink-3); text-decoration: line-through; }

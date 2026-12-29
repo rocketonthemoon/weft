@@ -68,6 +68,7 @@ export class Git {
   #next = 0;
 
   get epoch() { return this.#epoch; }
+  get project() { return this.#on.project(); }
 
   constructor(on: On) {
     this.#on = on;
