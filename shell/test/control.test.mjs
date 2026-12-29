@@ -576,9 +576,10 @@ test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotatio
   assert.match(serialized, /<p#out/i);
 
   // page_run error surfaces as failed tool (isError: true)
-  const badBefore = await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count();
+  const badTools = win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad"));
+  const badBefore = await badTools.count();
   assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"boom\\")"}'), /boom/);
-  assert.ok(await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count() > badBefore, "page_run throw should mark tool failed");
+  await until(async () => (await badTools.count()) > badBefore, "page_run throw should mark tool failed");
 
   await page("Book").locator("#pr2-extra").evaluate((el) => el.remove());
 });
