@@ -112,8 +112,26 @@
   let scrollPending = false;
   let lastScrollHeight = 0;
   let thumbRev = $state(0);
+  const scrolledUp = (s: HTMLElement) => s.scrollTop < top - 1 && s.scrollHeight - s.scrollTop - s.clientHeight >= 40;
   function scheduleSee() {
+    if (scroller && scrolledUp(scroller)) scrollPending = false;
     seeDue ||= requestAnimationFrame(() => { seeDue = 0; if (scroller) see(); });
+  }
+  function flushScroll() {
+    const go = scrollPending;
+    scrollPending = false;
+    if (!scroller?.isConnected) return;
+    if (go && !scrolledUp(scroller)) scroller.scrollTo(0, scroller.scrollHeight);
+    see();
+  }
+  function queueScroll(down: boolean, now = false) {
+    scrollPending = scrollPending || down;
+    if (now) {
+      if (scrollDue) { cancelAnimationFrame(scrollDue); scrollDue = 0; }
+      tick().then(flushScroll);
+      return;
+    }
+    scrollDue ||= requestAnimationFrame(() => { scrollDue = 0; flushScroll(); });
   }
   function see() {
     const s = scroller!;
@@ -165,36 +183,21 @@
   export const focus = () => composer?.focus();
 
   // Follow the answer, unless the person scrolled up to read. This looks before the thread changes: rows that go would look like scrolling.
+  let lastStatus = "";
   $effect.pre(() => {
     void agents.entries;
-    void t?.status;
+    const status = t?.status ?? "";
+    const statusChanged = status !== lastStatus;
+    lastStatus = status;
     // Who has just scrolled up stays there, also if the window did not hear of it yet.
-    const down = untrack(() => atEnd && !(scroller && scroller.scrollTop < top - 1));
-    scrollPending = scrollPending || down;
-    scrollDue ||= requestAnimationFrame(() => {
-      scrollDue = 0;
-      const go = scrollPending;
-      scrollPending = false;
-      if (!scroller) return;
-      if (go) scroller.scrollTo(0, scroller.scrollHeight);
-      see();
-    });
+    const down = untrack(() => atEnd && !(scroller && scrolledUp(scroller)));
+    queueScroll(down, statusChanged);
   });
   // The list below grew, or the pane is another size: the end stays in view.
   $effect(() => {
     if (!scroller) return;
     const s = scroller;
-    const o = new ResizeObserver(() => {
-      scrollPending = scrollPending || atEnd;
-      scrollDue ||= requestAnimationFrame(() => {
-        scrollDue = 0;
-        const go = scrollPending;
-        scrollPending = false;
-        if (!s.isConnected) return;
-        if (go) s.scrollTo(0, s.scrollHeight);
-        see();
-      });
-    });
+    const o = new ResizeObserver(() => queueScroll(atEnd && !scrolledUp(s)));
     o.observe(s);
     return () => o.disconnect();
   });
@@ -205,6 +208,7 @@
   $effect(() => {
     void agents.open;
     atEnd = true;
+    top = 0;
     since = null;
     again = null;
     line = false;
@@ -278,6 +282,7 @@
     if (!saved) return;
     again = null;
     atEnd = true;
+    top = 0;
     onerror("");
     const from = agents.open;
     try {
@@ -519,7 +524,7 @@
     </div>
     {#if pressed && !agents.agent}<div class="above">{@render which()}</div>{/if}
     <Composer bind:this={composer} {agents} bind:draft {pages} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime }) => ({ data, mime })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime }) => ({ data, mime })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -564,7 +569,7 @@
   .body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
   /* The thread always keeps room: what lies below it scrolls if it is too much. */
   .dock { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: hidden auto; }
-  .thread { display: flex; flex: 1 0 45%; flex-direction: column; gap: 7px; min-height: 0; margin-left: -13px; padding: 6px 16px 12px 44px; overflow: hidden auto; scrollbar-width: none; }
+  .thread { display: flex; flex: 1 0 45%; flex-direction: column; gap: 7px; min-height: 0; margin-left: -13px; padding: 6px 16px 12px 44px; overflow: hidden auto; overflow-anchor: none; scrollbar-width: none; } /* earlier() anchors manually; auto anchoring shifts scrollTop when old rows trim */
   /* What it did ends in what waits for a review. */
   .thread.waits { padding-bottom: 0; }
   .thread.waits::after { flex: 1 0 12px; width: 2px; margin: -8px 0 0 -18px; background: var(--orchil); content: ""; }
