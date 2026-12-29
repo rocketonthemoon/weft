@@ -27,8 +27,9 @@ export function look(area) {
   };
   const path = [];
   for (let el = best; el && el !== document.body && path.length < 5; el = el.parentElement) path.unshift(name(el));
-  const same = best.parentElement ? [...best.parentElement.children].filter((c) => c.tagName === best.tagName && String(c.className) === String(best.className)).length : 1;
-  const text = (best.innerText ?? best.getAttribute?.("aria-label") ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const clsOf = (el) => (typeof el.className === "string" ? el.className : el.getAttribute?.("class") ?? "");
+  const same = best.parentElement ? [...best.parentElement.children].filter((c) => c.tagName === best.tagName && clsOf(c) === clsOf(best)).length : 1;
+  const text = (best.innerText || best.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 300);
   const br = best.getBoundingClientRect();
   const cs = getComputedStyle(best);
   const styleBits = [];

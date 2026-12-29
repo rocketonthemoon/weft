@@ -275,6 +275,12 @@ func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
 		if _, err := fmt.Sscanf(id, "opt:%d", &idx); err == nil && idx >= 0 && idx < len(q.Options) {
 			answer = q.Options[idx]
 		}
+	case id == "custom":
+		if own && e.Tool.Status == "in_progress" {
+			e.Tool.Status = "completed"
+			m.entryChanged(t, e)
+		}
+		return "", Refused("No answer was given.")
 	default:
 		answer = id
 	}

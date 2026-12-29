@@ -849,3 +849,75 @@ func TestNoRoom(t *testing.T) {
 	b.ask("write a.txt by the agent")
 	b.is("a.txt", "by the agent")
 }
+
+// Custom "Other" replies on ask_question must be accepted by Answer and returned verbatim.
+func TestAskQuestionCustomAnswer(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+
+	h := &Hand{m: b.m, t: x}
+	done := make(chan struct {
+		ans string
+		err error
+	}, 1)
+	go func() {
+		ans, err := h.AskQuestion(t.Context(), Question{Text: "Which style?", Options: []string{"Blue", "Green"}})
+		done <- struct {
+			ans string
+			err error
+		}{ans, err}
+	}()
+
+	var entryID int
+	for range 100 {
+		b.m.mu.Lock()
+		for _, e := range x.entries {
+			if e.Tool != nil && e.Tool.Question != nil && len(e.Tool.Choices) == 3 {
+				entryID = e.ID
+			}
+		}
+		b.m.mu.Unlock()
+		if entryID != 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if entryID == 0 {
+		t.Fatal("ask_question entry did not appear")
+	}
+
+	b.must(b.m.Answer(b.thread, entryID, "custom", &Request{Text: "Craft with quiet precision"}))
+	got := <-done
+	if got.err != nil || got.ans != "Craft with quiet precision" {
+		t.Fatalf("got (%q, %v), want custom reply", got.ans, got.err)
+	}
+}
+
+// Retry must work even while browser sign-in is waiting (head.Status == Starting, Signing == "browser").
+func TestSignInRetryDuringBrowserAuth(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	cancelled := false
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+	b.m.mu.Lock()
+	x.head.Status, x.head.Signing, x.head.SignInURL = Starting, "browser", "https://example.com/auth"
+	x.unsign = func() { cancelled = true }
+	b.m.mu.Unlock()
+
+	if err := b.m.SignIn(b.thread, "retry"); err != nil {
+		t.Fatalf("retry during browser sign-in failed: %v", err)
+	}
+	if !cancelled {
+		t.Fatal("expected pending browser auth to be cancelled")
+	}
+	b.until(Idle)
+}

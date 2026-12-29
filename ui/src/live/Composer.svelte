@@ -382,21 +382,23 @@
   let wantSeq = 0;
   let opened = $state(""); // the setting whose menu is open
   let preloaded = "";
+  let preloadSeq = 0;
   $effect(() => {
     if (agents.open) return;
     if (!agents.project || !agents.agent) { preloaded = ""; return; }
-    const key = `${agents.project}:${agents.agent.id}:${agents.threads.length}`;
+    const key = `${agents.project}:${agents.agent.id}`;
     if (preloaded === key) return;
     preloaded = key;
-    const seq = ++wantSeq;
+    const seq = ++preloadSeq;
     agents.start(agents.agent.id).then((id) => {
-      if (seq === wantSeq && wants && agents.open === id) wantId = id;
+      if (seq === preloadSeq && wants && agents.open === id) wantId = id;
     }, () => {});
   });
   $effect(() => {
     if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
       wants = false;
       wantId = "";
+      if (hint.startsWith("Loading models")) hint = "Choose a model before sending.";
       opened = primaryModel?.id ?? models[0]?.id ?? "";
     }
   });

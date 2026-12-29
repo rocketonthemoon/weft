@@ -233,17 +233,31 @@ func findInTemplates(dir string, files []string, el source.Element) (string, int
 		}
 	}
 	slices.SortStableFunc(candidates, func(a, b string) int { return rank(a) - rank(b) })
+	cache := make(map[string]string, len(candidates))
+	readOnce := func(f string) (string, bool) {
+		if text, ok := cache[f]; ok {
+			return text, text != ""
+		}
+		info, err := root.Stat(filepath.FromSlash(f))
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 512<<10 {
+			cache[f] = ""
+			return "", false
+		}
+		b, err := root.ReadFile(filepath.FromSlash(f))
+		if err != nil {
+			cache[f] = ""
+			return "", false
+		}
+		text := string(b)
+		cache[f] = text
+		return text, text != ""
+	}
 	for _, q := range queries {
 		for _, f := range candidates {
-			info, err := root.Stat(filepath.FromSlash(f))
-			if err != nil || !info.Mode().IsRegular() || info.Size() > 512<<10 {
+			text, ok := readOnce(f)
+			if !ok {
 				continue
 			}
-			b, err := root.ReadFile(filepath.FromSlash(f))
-			if err != nil {
-				continue
-			}
-			text := string(b)
 			idx := indexToken(text, q.needle, q.wholeToken)
 			if idx < 0 {
 				continue

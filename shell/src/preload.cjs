@@ -859,7 +859,7 @@ function editor(say) {
       if (cs.borderRadius && cs.borderRadius !== "0px") bits.push(`radius ${cs.borderRadius}`);
       if (cs.color) bits.push(`color ${cs.color}`);
       if (cs.fontSize) bits.push(`font ${cs.fontSize}`);
-      const text = (el.innerText ?? el.getAttribute?.("aria-label") ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+      const text = (el.innerText || el.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 200);
       let view = "";
       for (const s of ["main h1", "h1", '[role="heading"][aria-level="1"]', "main h2"]) {
         const h = document.querySelector(s);

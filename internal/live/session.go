@@ -576,10 +576,10 @@ func detectStage(tail []byte) string {
 	switch {
 	case strings.Contains(low, "started ") && strings.Contains(low, " in ") && strings.Contains(low, "seconds"):
 		return "Starting server"
-	case strings.Contains(low, "starting ") && (strings.Contains(low, "application") || strings.Contains(low, "tomcat") || strings.Contains(low, "spring")):
-		return "Starting Spring Boot"
 	case strings.Contains(low, "tomcat initialized") || strings.Contains(low, "netty") || strings.Contains(low, "jetty"):
 		return "Starting server"
+	case strings.Contains(low, "starting ") && (strings.Contains(low, "application") || strings.Contains(low, "tomcat") || strings.Contains(low, "spring")):
+		return "Starting Spring Boot"
 	case strings.Contains(low, "compiling") || strings.Contains(low, "maven-compiler") || strings.Contains(low, "compilejava") || strings.Contains(low, "building ") || strings.Contains(low, "bundling"):
 		return "Compiling"
 	case strings.Contains(low, "downloading") || strings.Contains(low, "resolving"):
@@ -630,7 +630,7 @@ func (s *Server) whenAnswering(p *proc, run int, origin string) {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
 	client := &http.Client{
-		Timeout: 500 * time.Millisecond,
+		Timeout: 1200 * time.Millisecond,
 		Transport: &http.Transport{
 			Proxy:           nil,
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // loopback dev server only
@@ -638,7 +638,8 @@ func (s *Server) whenAnswering(p *proc, run int, origin string) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
-	tcpOnly := 0
+	tcpNonHTTP := 0
+	tcpTimeouts := 0
 	for end := time.Now().Add(answerWait); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
 		s.mu.Lock()
 		over := p.run != run || p.stopped || p.Status == ended
@@ -653,15 +654,26 @@ func (s *Server) whenAnswering(p *proc, run int, origin string) {
 			}
 			res, err := client.Do(req)
 			if err != nil {
-				// If TCP is already accepting connections (not refused) and stays non-HTTP across probes, accept TCP readiness.
+				var ne net.Error
+				isTimeout := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+				// Only fall back to TCP readiness quickly for non-HTTP responses (e.g. EOF/malformed).
+				// Timeouts usually mean an HTTP server is still booting, so keep waiting longer for real HTTP.
 				if c, derr := net.DialTimeout("tcp", net.JoinHostPort("localhost", port), 200*time.Millisecond); derr == nil {
 					_ = c.Close()
-					tcpOnly++
-					if tcpOnly < 2 {
-						continue
+					if isTimeout {
+						tcpTimeouts++
+						if tcpTimeouts < 5 {
+							continue
+						}
+					} else {
+						tcpNonHTTP++
+						if tcpNonHTTP < 2 {
+							continue
+						}
 					}
 				} else {
-					tcpOnly = 0
+					tcpNonHTTP = 0
+					tcpTimeouts = 0
 					continue
 				}
 			} else {

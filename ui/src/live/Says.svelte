@@ -1,6 +1,6 @@
 <script lang="ts">
   // What an agent wrote, with rich Markdown typography, syntax-highlighted code blocks, copy buttons, and clickable file chips.
-  import { getContext } from "svelte";
+  import { getContext, onDestroy } from "svelte";
   import { checkBlock, fileLink, growing, highlightCode, runBlock, type Inline } from "./markdown.ts";
   import { fileIcon } from "./icons.ts";
   import type { Process } from "./api.ts";
@@ -11,6 +11,7 @@
   const blocks = $derived(read(text));
   let copied = $state<number | null>(null);
   let copyTimer = 0;
+  onDestroy(() => clearTimeout(copyTimer));
 
   async function copyCode(idx: number, body: string) {
     try {

@@ -19,6 +19,18 @@
   });
   const stages = ["Compiling", "Starting server", "Waiting for HTTP"];
   const activeStage = $derived(installing ? "Installing dependencies" : stage || "Starting");
+  let sawCompile = $state(false);
+  $effect(() => {
+    const low = stage.toLowerCase();
+    if (low.includes("compil") || low.includes("build") || low.includes("bundl")) sawCompile = true;
+  });
+  const stepIndex = $derived.by(() => {
+    const low = activeStage.toLowerCase();
+    if (low.includes("http") || low.includes("waiting")) return 2;
+    if (low.includes("starting server") || low.includes("starting spring") || low.includes("tomcat") || low.includes("netty") || low.includes("jetty")) return 1;
+    if (low.includes("compil") || low.includes("build") || low.includes("bundl")) return 0;
+    return -1;
+  });
 </script>
 
 <div role="status">
@@ -27,8 +39,8 @@
     <p class="stage"><span>{activeStage}</span>{#if elapsed >= 2}<small class="elapsed">{elapsed}s</small>{/if}</p>
     <div class="steps" aria-hidden="true">
       {#each stages as s, i (s)}
-        {@const done = stages.findIndex((x) => activeStage.toLowerCase().includes(x.split(" ")[0].toLowerCase())) > i}
-        {@const now = activeStage.toLowerCase().includes(s.split(" ")[0].toLowerCase())}
+        {@const done = stepIndex > i && (i > 0 || sawCompile)}
+        {@const now = stepIndex === i || (stepIndex === -1 && i === 1 && !installing)}
         <span class:done class:now>{s}</span>{#if i < stages.length - 1}<i class="codicon codicon-chevron-right"></i>{/if}
       {/each}
     </div>

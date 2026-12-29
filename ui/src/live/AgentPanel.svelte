@@ -169,7 +169,7 @@
   });
   $effect(() => {
     if (!activeRun) { turnStart = 0; lastPulse = 0; return; }
-    const start = agents.entries.findLast((e) => e.type === "user")?.began || Date.now();
+    const start = untrack(() => agents.entries.findLast((e) => e.type === "user")?.began || Date.now());
     turnStart = start;
     lastPulse = Date.now();
     nowTick = Date.now();

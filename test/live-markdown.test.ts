@@ -75,6 +75,9 @@ test("headings, blockquotes, dividers, strikethrough, file chips, and code token
   assert.ok(toks.some((t) => t.kind === "kw" && t.text === "const"));
   assert.ok(toks.some((t) => t.kind === "str" && t.text === '"hi"'));
   assert.ok(toks.some((t) => t.kind === "com" && t.text === "// note"));
+  assert.deepEqual(highlightCode("const x = 1", "diff"), [{ kind: "plain", text: "const x = 1" }]);
+  assert.deepEqual(highlightCode("const x = 1", "log"), [{ kind: "plain", text: "const x = 1" }]);
+  assert.deepEqual(highlightCode("const x = 1", ""), [{ kind: "plain", text: "const x = 1" }]);
 
   const q = extractQuickChoices("Which one would you like changed to `48px`?\n\n- [1] Playlist cover artwork\n- [2] Now Playing artwork\n- [3] Library thumbnail icons");
   assert.deepEqual(q, {
@@ -82,6 +85,7 @@ test("headings, blockquotes, dividers, strikethrough, file chips, and code token
     options: ["Playlist cover artwork", "Now Playing artwork", "Library thumbnail icons"],
   });
   assert.equal(extractQuickChoices("Summary of changes:\n\n- Updated CSS\n- Fixed bug"), null);
+  assert.equal(extractQuickChoices("Next steps:\n\n1. Run tests\n2. Ship it"), null);
 });
 
 test("non-http links stay structured AST nodes and block validators cap size and types", () => {

@@ -70,7 +70,8 @@ const codeTokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(
 
 /** Lightweight, zero-dependency syntax tokenizer for fenced code blocks. Produces safe token spans, never HTML. */
 export function highlightCode(text: string, lang: string): CodeToken[] {
-  if (!text || text.length > 40_000 || /^(text|txt|plain|log|output|diff)?$/i.test(lang.trim()) && !lang.trim()) {
+  const trimmed = lang.trim();
+  if (!text || text.length > 40_000 || !trimmed || /^(text|txt|plain|log|output|diff)$/i.test(trimmed)) {
     return [{ kind: "plain", text }];
   }
   const tokens: CodeToken[] = [];
@@ -173,7 +174,7 @@ export function markdown(s: string): Block[] {
   return out;
 }
 
-/** Detects a multiple-choice question in an agent's final message (e.g. "Which one...?" followed by 2-6 list options) so Weft can show Claude Code-style clickable reply cards. */
+/** Detects a multiple-choice question in an agent's final message (e.g. "Which one...?" followed by 2-6 list options) so Weft can show clickable reply cards. */
 export function extractQuickChoices(text: string): { question: string; options: string[] } | null {
   const blocks = markdown(text.trim());
   if (blocks.length < 2) return null;
@@ -184,7 +185,9 @@ export function extractQuickChoices(text: string): { question: string; options: 
   const plain = (parts: Inline[]): string => parts.map((p) => (p.kind === "bold" ? plain(p.parts) : p.text)).join("").trim();
   const prompt = prev?.kind === "text" || prev?.kind === "heading" ? plain(prev.parts) : "";
   const numbered = last.ordered || last.items.every((it) => /^\[?\d+\]?[.):]?\s+/.test(plain(it.parts)));
-  if (!prompt.includes("?") && !numbered) return null;
+  const asks = prompt.includes("?") || /\b(which|choose|pick|select|prefer)\b/i.test(prompt);
+  if (!asks && !numbered) return null;
+  if (!prompt.includes("?") && numbered && !/\b(which|choose|pick|select|prefer|would you like)\b/i.test(prompt)) return null;
   const options = last.items.map((it) => plain(it.parts).replace(/^\[(\d+)\]\s*/, "").trim()).filter(Boolean);
   if (options.length < 2 || options.some((o) => o.length > 180)) return null;
   return { question: prompt.split("\n").at(-1)?.trim() || "Choose an option", options };

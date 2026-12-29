@@ -691,11 +691,12 @@ func (m *Manager) SignIn(id, way string) error {
 		return nil
 	}
 	if way == "retry" {
-		if t.inTurn || t.head.Status == Starting {
+		if t.inTurn || (t.head.Status == Starting && t.head.Signing != "browser") {
 			return Refused("The agent is busy right now.")
 		}
 		if t.unsign != nil {
 			t.unsign()
+			t.unsign = nil
 		}
 		p := t.proc
 		t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL = Starting, "", "", ""
@@ -770,7 +771,8 @@ func (m *Manager) SignIn(id, way string) error {
 					p.mu.Lock()
 					raw := string(p.said)
 					p.mu.Unlock()
-					if u := signInURLPattern.FindString(raw); u != "" {
+					if matches := signInURLPattern.FindAllString(raw, -1); len(matches) > 0 {
+						u := matches[len(matches)-1]
 						m.mu.Lock()
 						if t.head.Signing == "browser" && t.head.SignInURL != u {
 							t.head.SignInURL = u
@@ -1466,12 +1468,16 @@ func (m *Manager) Answer(id string, entry int, choice string, instead *Request) 
 	}
 	answer := t.asked[entry]
 	i := slices.IndexFunc(t.entries, func(e *Entry) bool { return e.ID == entry })
-	if answer == nil || i < 0 || !slices.ContainsFunc(t.entries[i].Tool.Choices, func(c Choice) bool {
-		return c.ID == choice && (instead == nil || c.Kind == "reject_once")
-	}) {
+	if answer == nil || i < 0 {
 		return Refused("The agent does not wait for that any more.")
 	}
-	if instead != nil {
+	ci := slices.IndexFunc(t.entries[i].Tool.Choices, func(c Choice) bool {
+		return c.ID == choice && (instead == nil || c.Kind == "reject_once" || c.Kind == "question_custom")
+	})
+	if ci < 0 {
+		return Refused("The agent does not wait for that any more.")
+	}
+	if instead != nil && t.entries[i].Tool.Choices[ci].Kind == "reject_once" {
 		if done, err := m.goalCommand(t, instead); done || err != nil { // the question stays
 			return err
 		}

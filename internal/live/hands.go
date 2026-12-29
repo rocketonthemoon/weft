@@ -362,7 +362,7 @@ func (s *Server) handTools() {
 	add(s, "ask_question", "Ask the person a question", looks, "Asks the person a clarifying question with clickable options (and an Other text box). Use this whenever you need the person to choose between options or clarify an ambiguous target.", nil,
 		func(ctx context.Context, u use, in struct {
 			Question string   `json:"question" about:"clear, concise question for the person"`
-			Options  []string `json:"options" about:"2 to 6 short options for the person to choose from"`
+			Options  []string `json:"options" about:"2 to 8 short options for the person to choose from"`
 			Multi    bool     `json:"multi,omitempty" about:"true if the person may select more than one option"`
 		}) (tools.Result, error) {
 			qText := strings.TrimSpace(in.Question)
