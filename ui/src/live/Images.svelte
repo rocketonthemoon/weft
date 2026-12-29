@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import type { Bar } from "./Bars.svelte";
   import { call } from "./api.ts";
   import { near, thumbs } from "./thumbs.svelte.ts";
   import { fileIcon } from "./icons.ts";
@@ -7,12 +8,11 @@
   import type { Found } from "./search.svelte.ts";
 
   interface Shows { frame: string; path: string; id: number }
-  let { project, fresh, first = "", pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; first?: string; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
+  let { project, fresh, first = "", pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; first?: string; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void } = $props();
   let list = $state.raw<Picture[] | null>(null);
   let chosen = $state(untrack(() => first));
   $effect(() => { if (first) chosen = first; });
   let filter = $state("");
-  let done = $state("");
   let over = $state<string | null>(null); // a folder that files are dragged over
   let sizes = $state<Record<string, string>>({});
   let used = $state.raw<{ name: string; files: Found[]; pages: Shows[] } | null>(null);
@@ -68,7 +68,6 @@
       let last = "";
       for (const f of files) last = await put(folder ? `${folder}/${f.name}` : f.name, f);
       if (last) chosen = last;
-      done = "";
     } finally {
       await read();
       onwrote();
@@ -77,14 +76,14 @@
   async function replace(file: File) {
     const path = chosen;
     await put(path, file, true);
-    done = path;
+    onerror("");
+    onnote("It has another picture now.", false, [{ name: "Undo", go: () => undo().catch(onerror) }]);
     await read();
     onwrote();
   }
   async function undo() {
     const left = await call<string[]>("POST", `/live/unwrite?project=${project}`, {});
     if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`);
-    done = "";
     await read();
     onwrote();
   }
@@ -107,7 +106,6 @@
     <div class="what"><b title={one.path}>{base(one.path)}</b><span>{[sizes[one.path], weight(one.size)].filter(Boolean).join(", ")}</span></div>
     <div class="do"><button class="plain" onclick={() => other.click()}>Replace</button><button class="plain" onclick={() => onask(one.path)}>Ask agent</button>
       <button class="icon" aria-label="Copy the path" title="Copy the path" onclick={() => act(navigator.clipboard.writeText(one.path).then(() => onnote("The path is copied.", true)))}><i aria-hidden="true" class="codicon codicon-copy"></i></button></div>
-    {#if done === one.path}<div class="note" role="status"><span>It has another picture now.</span><button class="link" onclick={() => act(undo())}>Undo</button></div>{/if}
     {#if used}
       {#if used.pages.length || used.files.length}<h3>Used in</h3>
         {#each used.pages as p (`${p.frame} ${p.id}`)}<button class="row use" title="Show it on the page" onclick={() => onpage(p.frame, p.id)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{p.path}</span></button>{/each}
@@ -163,10 +161,6 @@
   .plain { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .do .icon { margin-left: auto; }
-  .note { display: flex; gap: 8px; margin-top: 8px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }
-  .note span { flex: 1; }
-  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .link:hover { text-decoration: underline; }
   .filter { width: calc(100% - 24px); height: 28px; margin: 0 12px 4px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .filter:focus { border-color: var(--ink-hi); }
   .over { outline: 2px dashed var(--ink-hi); outline-offset: -2px; background: var(--raised); }

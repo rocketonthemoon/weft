@@ -748,6 +748,14 @@
       if (!agents.list.length) openSettings("agents");
       return;
     }
+    if (!agents.open) {
+      const id = await agents.start(agents.agent.id).catch((e) => { fail(e); return ""; });
+      if (!id) return;
+      for (let i = 0; i < 200 && agents.open === id && agents.thread?.status === "starting"; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await tick();
+    }
     if (agentPanel?.needsModel()) {
       if (other) draft.text = `${other}\n${text}`;
       agentPanel.promptModel();
@@ -1332,6 +1340,12 @@
     } else if (m.kind === "links") {
       if (model.addLinks(canvas, m.links)) overview();
     } else if (m.kind === "alt") altHeld = m.on && !hands.pages[m.name];
+    else if (m.kind === "chord") {
+      if (!home && !covered && canvas.artboards.length) {
+        const to: Record<typeof m.key, Way> = { v: "use", s: "choose", h: "move", c: "comment" };
+        setWay(to[m.key]);
+      }
+    }
     else if (m.kind === "pins") markAt[m.name] = m.pins;
     else if (m.kind === "press") {
       if (m.agent) return;

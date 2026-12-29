@@ -1,13 +1,16 @@
 <script lang="ts">
   import State from "./State.svelte";
   import { tick } from "svelte";
+  import type { Bar } from "./Bars.svelte";
   import { fileIcon } from "./icons.ts";
   import { ago, letter, meaning, type Commit, type File, type Git, type Shown } from "./git.svelte.ts";
 
   let { git, agent, unsaved, shown, typing, onshow, onopen, onrequest, onsolve, onagent, onerror, onnote }: {
     git: Git; agent: string; unsaved: string[]; shown: Shown | null; typing: number; onshow: (s: Shown) => void; onopen: (path: string) => void; onrequest: () => void;
-    onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void;
+    onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
+  const undoDiscardAct: Bar["acts"] = [{ name: "Undo", go: () => git.undoDiscard().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }, onerror) }];
+  const discardFiles = (files: File[]) => act(git.discard(files).then(() => { if (git.thrown) { onerror(""); onnote(`Changes to ${git.thrown === 1 ? "1 file" : `${git.thrown} files`} are discarded.`, false, undoDiscardAct); } }));
 
   let doubt = $state(false);
   let marked = $state(""); // why weft does not commit: marks of a conflict
@@ -125,7 +128,7 @@
       {#if f.kind !== "deleted"}<button class="icon" aria-label="Open {f.path}" title="Open the file" onclick={() => onopen(f.path)}><i aria-hidden="true" class="codicon codicon-go-to-file"></i></button>{/if}
       {#if conflict}<!-- its button is below -->
       {:else if staged}<button class="icon" disabled={!!git.doing} aria-label="Unstage {f.path}" title="Take out of the commit" onclick={() => act(git.unstage([f]))}><i aria-hidden="true" class="codicon codicon-remove"></i></button>
-      {:else}<button class="icon" disabled={!!git.doing} aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => act(git.discard([f]))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
+      {:else}<button class="icon" disabled={!!git.doing} aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => discardFiles([f])}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     </span>
     <b class={f.kind} title={meaning[f.kind]}>{letter[f.kind]}</b>
   </div>
@@ -183,7 +186,6 @@
     {#each s.aside.filter((a) => a.branch === s.branch) as a (a.id)}
       <div class="ask"><p class="flat">You set work aside on this branch, {ago(a.when)}.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.act("back", "/back", { id: a.id }))}>Bring it back</button></div>
     {/each}
-    {#if git.thrown}<div class="ask" role="status"><p class="flat">Changes to {git.thrown === 1 ? "1 file" : `${git.thrown} files`} are discarded.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.undoDiscard().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
   </div>
 
   {#if s.conflicts.length}
@@ -196,7 +198,7 @@
     {#each s.staged as f (f.path)}{@render row(f, true)}{/each}
   {/if}
   {#if s.changes.length}
-    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => { if (s.changes.length > 1 && confirm(`Discard changes to all ${s.changes.length} files?`)) act(git.discard(s.changes)); else if (s.changes.length === 1) act(git.discard(s.changes)); }}><i aria-hidden="true" class="codicon codicon-discard"></i></button><span class="sep-sm"></span><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
+    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => { if (s.changes.length > 1 && confirm(`Discard changes to all ${s.changes.length} files?`)) discardFiles(s.changes); else if (s.changes.length === 1) discardFiles(s.changes); }}><i aria-hidden="true" class="codicon codicon-discard"></i></button><span class="sep-sm"></span><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
     {#each s.changes.slice(0, 500) as f (f.path)}{@render row(f, false)}{/each}
     {#if s.changes.length > 500}<p>{s.changes.length + (s.more ?? 0) - 500} more are not listed. If they were installed or built, name their folder in .gitignore.</p>{/if}
   {:else if !s.staged.length && !s.conflicts.length}<p>Nothing changed since the last commit.</p>{/if}
