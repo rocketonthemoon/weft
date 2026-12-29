@@ -468,6 +468,7 @@ test("an agent with a subscription signs in, in the person's browser", async () 
   await win.getByRole("button", { name: "Start a thread" }).click();
   await win.locator(".settings").waitFor({ state: "detached" });
   await idle();
+  await pickModel(win);
   await win.getByLabel("Message Purser").fill("say welcome aboard");
   await win.keyboard.press("Enter");
   await win.getByText("Purser wants you to sign in").first().waitFor();

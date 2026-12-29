@@ -168,7 +168,7 @@ createServer((q, r) => { r.setHeader("Content-Type", "text/html"); r.end("<h1>he
 `);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, second);
   await openFolder(weft);
-  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click({ timeout: 15000 });
   await win.getByRole("heading", { name: "stubborn can't start" }).waitFor({ timeout: 15000 });
   await win.getByText(`Another program already uses port ${port}.`).first().waitFor();
   await shoot("run-port-taken");
