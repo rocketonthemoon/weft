@@ -12,7 +12,7 @@
   import { shortcuts, sought } from "./shortcuts.ts";
   import { size } from "./history.ts";
   import { settings } from "./settings.svelte.ts";
-  import { onColour, sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
+  import { onColour, sections, settings as all, withTemplate, wrong, type Setting, type Value } from "./settings.ts";
   import { ruleWords } from "./steps.ts";
 
   let { part = $bindable(), file = $bindable(), agents, project, id, version, newer, onstart, onrun, onclose, onerror }: {
@@ -73,6 +73,19 @@
     // Back at weft's own way, it does not have to stand in the file.
     settings.set(s.id, value === s.is ? undefined : value).catch((e) => { onerror(e); back(); });
   }
+  function insertTemplate() {
+    if (settings.broken) return;
+    const next = withTemplate(settings.text);
+    if (next !== settings.text) settings.write(next).catch(onerror);
+  }
+  const missingTemplate = $derived(!settings.broken && withTemplate(settings.text) !== settings.text);
+  function toggleFile() {
+    file = !file;
+    query = "";
+    if (file && !settings.broken && settings.own.size === 0 && !all.some((s) => settings.text.includes(`"${s.id}"`))) {
+      insertTemplate();
+    }
+  }
   const now = (s: Setting) => settings.now[s.id as keyof typeof settings.now] as Value;
   const said = (s: Setting) => (s.kind === "switch" ? (s.is ? "on" : "off") : "of" in s ? s.of.find(([v]) => v === s.is)![1] : s.kind === "number" ? `${s.is} ${s.unit}` : "weft's own font");
 
@@ -82,6 +95,15 @@
   let kept = $state(-1);
   let sure = $state(false);
   const same = (nowId: number, nowProject: string) => id === nowId && project === nowProject;
+  $effect(() => {
+    void [at, file];
+    no = null;
+    sure = false;
+  });
+  $effect(() => {
+    void [query, settings.text];
+    no = null;
+  });
   $effect(() => {
     void [id, project];
     rules = [];
@@ -180,8 +202,9 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="settings" aria-label="Settings">
   <div class="head">
-    <input type="search" aria-label="Search settings" placeholder="Search settings and shortcuts" spellcheck="false" bind:value={query} disabled={file} />
-    <button class="plain" aria-pressed={file} title={settings.path} onclick={() => { file = !file; query = ""; }}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
+    <input type="search" aria-label="Search settings" placeholder="Search settings and shortcuts" title={file ? "Search is available in the controls view" : ""} spellcheck="false" bind:value={query} disabled={file} />
+    {#if file && missingTemplate}<button class="plain" title="Add commented-out examples for settings not yet in this file" onclick={insertTemplate}>Insert template</button>{/if}
+    <button class="plain" aria-pressed={file} title={settings.path} onclick={toggleFile}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
   </div>
   {#if settings.troubles.length && !file}
     <div class="trouble" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{trouble}</span>
@@ -204,7 +227,7 @@
           {#if !found.length && !foundParts.length && !foundKeys}<p>No setting has “{query.trim()}” in it.</p>{/if}
         {:else if at === "keys"}
           <h1>Keyboard shortcuts</h1>
-          <p>The shortcuts of weft, in one place.{mac ? "" : " While you type in a terminal, most keys go to the program in it."}</p>
+          <p>The shortcuts of weft, in one place. While you type in a terminal, most keys go to the program in it.</p>
           <Shortcuts />
         {:else if at === "agents"}
           <AgentSettings {agents} project={!!project} {onstart} {onclose} />
@@ -220,7 +243,7 @@
           <h1>Web for agents</h1>
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
           <h2>Your own Exa key</h2>
-          <p>Searches with Exa are free up to a limit. Exa (exa.ai) gets the words of the search, and nothing else about you or your project.</p>
+          <p>Searches with Exa are free up to a limit. Get a key at <a href="https://exa.ai" target="_blank" rel="noreferrer">exa.ai</a>. Exa gets the words of the search, and nothing else about you or your project.</p>
           {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" disabled={savingKey} onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" disabled={savingKey} bind:value={key} /><button class="plain" disabled={savingKey || !key.trim()}>Save</button></form>{/if}
           <h2>Pages that agents open</h2>
@@ -240,7 +263,7 @@
           {:else if kept > 0}<button class="plain" onclick={() => (sure = true)}>Delete earlier versions</button>{/if}{/if}
         {:else}
           <h1>{names[at]}</h1>
-          {#if at === "updates"}<p>This is weft {version}.</p>
+          {#if at === "updates"}<p>This is weft {version}.{#if !newer}{" "}You are up to date.{/if}</p>
             {#if newer}<p>Version {newer} is there. Your settings and projects stay when you install it.</p><button class="plain" onclick={() => core.shell?.getNewer().catch(onerror)}>Get weft {newer}</button>{/if}{/if}
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
         {/if}

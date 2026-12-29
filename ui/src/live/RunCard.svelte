@@ -40,7 +40,7 @@
       <div class="top">
         <strong>{p.name}</strong>
         {#if p.dir}<span class="dir">in {p.dir}</span>{/if}
-        {#if list.length > 1 || !p.pages}<label><input type="checkbox" bind:checked={p.pages} /> Show its pages</label>{/if}
+        {#if list.length > 1 || !p.pages}<label title="Show pages served by this command on the canvas"><input type="checkbox" bind:checked={p.pages} /> Show its pages</label>{/if}
         {#if list.length > 1}
           <button type="button" class="icon" aria-label="Leave out {label(p, i)}" title="Leave out" onclick={() => list.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
         {/if}
@@ -57,10 +57,10 @@
   <button type="button" class="link" onclick={add}><i aria-hidden="true" class="codicon codicon-add"></i>Add a command</button>
   {#if !list.every((p) => p.static)}<p class="rights">These commands run on your computer with your rights. weft asks again when they change.</p>{/if}
   <footer>
-    {#if !known}<button type="button" class="second" disabled={busy} onclick={onagent}>Let your agent find out</button>{/if}
+    <button type="button" class="second" disabled={busy} onclick={onagent}>Let your agent find out</button>
     <div class="end">
       {#if oncancel}<button type="button" class="second" disabled={busy} onclick={oncancel}>Cancel</button>{/if}
-      <button class="go" disabled={!ready || busy}>{busy ? "Starting" : "Run"}</button>
+      <button class="go" disabled={!ready || busy} title={!ready ? "Enter a command first" : ""}>{busy ? "Starting" : "Run"}</button>
     </div>
   </footer>
 </form>

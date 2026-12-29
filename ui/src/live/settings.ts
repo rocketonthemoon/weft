@@ -107,5 +107,44 @@ export function change(text: string, id: string, value: Value | undefined): stri
 
 export const lineOf = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
+function hintOf(s: Setting): string {
+  switch (s.kind) {
+    case "switch": return "true | false";
+    case "number": return `${s.min}–${s.max}${s.unit ? ` (${s.unit})` : ""}`;
+    case "words": return s.about || `e.g. "${s.hint}"`;
+    case "choice": return s.of.map(([v]) => `"${v}"`).join(" | ");
+    case "colour": return s.of.map(([v]) => `"${v}"`).join(" | ");
+  }
+}
+
+/** Adds commented-out examples for every setting not already present (active or commented) in settings.json. */
+export function withTemplate(text: string): string {
+  const from = text.startsWith("\ufeff") ? "\ufeff" : "";
+  const body = text.slice(from.length);
+  const eol = body.includes("\r\n") ? "\r\n" : "\n";
+  const present = (id: string) => body.includes(`"${id}"`);
+  const lines: string[] = [];
+  for (const [sec, label] of sections) {
+    const missing = settings.filter((s) => s.section === sec && !present(s.id));
+    if (!missing.length) continue;
+    if (lines.length) lines.push("");
+    lines.push(`  // ${label}`);
+    for (const s of missing) {
+      lines.push(`  // "${s.id}": ${JSON.stringify(s.is)}, // ${hintOf(s)}`);
+    }
+  }
+  if (!lines.length) return text;
+  const block = lines.join(eol);
+  if (!body.trim()) {
+    return `${from}// Your settings for weft. Uncomment a line to change it.${eol}{${eol}${block}${eol}}${eol}`;
+  }
+  const close = body.lastIndexOf("}");
+  if (close < 0) return text;
+  const before = body.slice(0, close);
+  const sep = before.endsWith("\n") || before.endsWith("\r\n") ? "" : eol;
+  const lead = before.trim().endsWith("{") ? "" : eol;
+  return `${from}${before}${sep}${lead}${block}${eol}${body.slice(close)}`;
+}
+
 /** The person's font, to stand before weft's own ones. */
 export const fontName = (name: string) => (name.trim() ? name.split(",").map((n) => n.trim().replace(/^["']|["']$/g, "")).filter(Boolean).map((n) => `"${n.replaceAll('"', "")}", `).join("") : "");

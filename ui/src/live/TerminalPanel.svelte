@@ -44,14 +44,14 @@
     </div>
     <span class="space"></span>
     {#if shown}
-      {#if !shown.own}<State is={failed(shown) ? "failed" : shown.status === "ended" ? "loose" : "runs"} /><span class="says">{says(shown)}</span>{/if}
+      {#if !shown.own}<span class="dot-wrap" title={says(shown)}><State is={failed(shown) ? "failed" : shown.status === "ended" ? "loose" : "runs"} /></span><span class="says">{says(shown)}</span>{/if}
       {#if shown.own}<button class="icon" aria-label="Close {shown.name}" title="Close this terminal, with what runs in it" onclick={() => onend(shown.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
       {:else}
       {#if !shown.static || shown.status === "ended"}<button class="icon" disabled={busy} aria-label="Restart {shown.name}" title="Restart" onclick={() => onrestart(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-restart"></i></button>{/if}
       {#if shown.status !== "ended"}<button class="icon" disabled={busy} aria-label="Stop {shown.name}" title="Stop" onclick={() => onstop(shown.id)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
       {/if}
     {/if}
-    {#if onnew}<button class="icon" aria-label="New terminal" title="New terminal (Ctrl+Shift+`)" onclick={onnew}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
+    {#if onnew}<button class="icon" aria-label="New terminal" title="New terminal ({/Mac/.test(navigator.platform) ? '⌃⇧`' : 'Ctrl+Shift+`'})" onclick={onnew}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     <button class="icon" aria-label="Hide the terminal" title="Hide" onclick={onclose}><i aria-hidden="true" class="codicon codicon-close"></i></button>
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -63,7 +63,7 @@
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 110px; padding-top: 13px; background: var(--seam-across) 0 0 / 100% 13px no-repeat; container-type: inline-size; }
   .head { display: flex; align-items: flex-start; gap: 6px; height: 40px; flex: none; padding-right: 10px; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
-  .head > :global(svg) { margin-top: 9.5px; margin-left: 8px; }
+  .head > :global(svg), .dot-wrap { display: inline-flex; margin-top: 9.5px; margin-left: 8px; }
   .says { flex: none; margin: 0 4px 0 2px; line-height: 31px; }
   @container (max-width: 500px) { .says { display: none; } }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-top: 4px; border-radius: 2px; color: var(--ink-3); }

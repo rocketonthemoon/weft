@@ -4,10 +4,11 @@
   import { took } from "./usage.ts";
   import State from "./State.svelte";
 
-  let { goal, by, busy, checking, ondo, oncheck }: { goal: Goal; by: string; busy: boolean; checking: boolean; ondo: (what: "pause" | "resume" | "clear") => void; oncheck: () => void } = $props();
+  let { goal, thread = "", by, busy, checking, ondo, oncheck }: { goal: Goal; thread?: string; by: string; busy: boolean; checking: boolean; ondo: (what: "pause" | "resume" | "clear") => void; oncheck: () => void } = $props();
   let now = $state(Date.now());
   let whole = $state(false); // all of its text shows
   $effect(() => {
+    void thread;
     void goal.text;
     whole = false;
   });

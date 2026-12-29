@@ -188,7 +188,16 @@ if (window === window.top) {
   // While Alt is held the person marks an area; weft's page can't see the key when this frame has the focus.
   let alt = false;
   const hold = (on) => { if (on !== alt) say("alt", { on: (alt = on) }); };
-  addEventListener("keydown", (e) => { if (e.isTrusted) hold(e.key === "Alt" && !e.ctrlKey && !e.metaKey); }, { capture: true, passive: true });
+  const chords = new Set(["v", "s", "h", "c"]);
+  const typing = (t) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+  addEventListener("keydown", (e) => {
+    if (!e.isTrusted) return;
+    hold(e.key === "Alt" && !e.ctrlKey && !e.metaKey);
+    if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !typing(e.target)) {
+      const k = String(e.key ?? "").toLowerCase();
+      if (chords.has(k)) say("chord", { key: k });
+    }
+  }, { capture: true, passive: true });
   addEventListener("keyup", (e) => { if (e.isTrusted && e.key === "Alt") hold(false); }, { capture: true, passive: true });
   // The page scrolls first. What it can't use moves the canvas; with Ctrl or Command it zooms.
   const wheel = (e) => {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import type { Bar } from "./Bars.svelte";
   import { call } from "./api.ts";
   import { near, thumbs } from "./thumbs.svelte.ts";
   import { fileIcon } from "./icons.ts";
@@ -7,12 +8,13 @@
   import type { Found } from "./search.svelte.ts";
 
   interface Shows { frame: string; path: string; id: number }
-  let { project, fresh, first = "", pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; first?: string; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void } = $props();
+  let { project, fresh, first = "", pages, onopen, onpage, onask, onwrote, onerror, onnote }: { project: number; fresh: unknown; first?: string; pages: (name: string) => Promise<Shows[]>; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onask: (path: string) => void; onwrote: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void } = $props();
+  let alive = true;
+  $effect(() => { alive = true; return () => { alive = false; }; });
   let list = $state.raw<Picture[] | null>(null);
   let chosen = $state(untrack(() => first));
   $effect(() => { if (first) chosen = first; });
   let filter = $state("");
-  let done = $state("");
   let over = $state<string | null>(null); // a folder that files are dragged over
   let sizes = $state<Record<string, string>>({});
   let used = $state.raw<{ name: string; files: Found[]; pages: Shows[] } | null>(null);
@@ -68,7 +70,6 @@
       let last = "";
       for (const f of files) last = await put(folder ? `${folder}/${f.name}` : f.name, f);
       if (last) chosen = last;
-      done = "";
     } finally {
       await read();
       onwrote();
@@ -76,17 +77,29 @@
   }
   async function replace(file: File) {
     const path = chosen;
+    const pid = project;
     await put(path, file, true);
-    done = path;
+    if (!alive || project !== pid) return;
+    onnote("It has another picture now.", false, [{
+      name: "Undo",
+      go: async () => {
+        try {
+          await undo(pid);
+        } catch (e) {
+          if (alive && project === pid) { onerror(e); throw e; }
+        }
+      },
+    }]);
     await read();
-    onwrote();
+    if (alive && project === pid) onwrote();
   }
-  async function undo() {
-    const left = await call<string[]>("POST", `/live/unwrite?project=${project}`, {});
+  async function undo(pid: number) {
+    if (!alive || project !== pid) return;
+    const left = await call<string[]>("POST", `/live/unwrite?project=${pid}`, {});
+    if (!alive || project !== pid) return;
     if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`);
-    done = "";
     await read();
-    onwrote();
+    if (alive && project === pid) onwrote();
   }
   const files = (e: Event & { currentTarget: HTMLInputElement }) => {
     const f = [...(e.currentTarget.files ?? [])];
@@ -107,19 +120,18 @@
     <div class="what"><b title={one.path}>{base(one.path)}</b><span>{[sizes[one.path], weight(one.size)].filter(Boolean).join(", ")}</span></div>
     <div class="do"><button class="plain" onclick={() => other.click()}>Replace</button><button class="plain" onclick={() => onask(one.path)}>Ask agent</button>
       <button class="icon" aria-label="Copy the path" title="Copy the path" onclick={() => act(navigator.clipboard.writeText(one.path).then(() => onnote("The path is copied.", true)))}><i aria-hidden="true" class="codicon codicon-copy"></i></button></div>
-    {#if done === one.path}<div class="note" role="status"><span>It has another picture now.</span><button class="link" onclick={() => act(undo())}>Undo</button></div>{/if}
     {#if used}
       {#if used.pages.length || used.files.length}<h3>Used in</h3>
         {#each used.pages as p (`${p.frame} ${p.id}`)}<button class="row use" title="Show it on the page" onclick={() => onpage(p.frame, p.id)}><i aria-hidden="true" class="codicon codicon-browser"></i><span>{p.path}</span></button>{/each}
         {#each used.files as f (f.path)}{#each f.hits as h (h.n)}<button class="row use" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{base(f.path)}</span><small>line {h.line}</small></button>{/each}{/each}
-      {:else}<p class="flat">No file names it, and no page on the canvas shows it.</p>{/if}
+      {:else}<p class="flat">No file matches this exact name, and no page on the canvas shows it.</p>{/if}
     {/if}
   </section>
 {/if}
 {#if list && list.length > 8}<input class="filter" bind:value={filter} aria-label="Filter the images" placeholder="Filter" spellcheck="false" />{/if}
 {#each folders as [folder, all] (folder)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="folder" class:over={over === folder} ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = folder; } }} ondragleave={() => (over = null)} ondrop={(e) => { e.preventDefault(); over = null; const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) act(add(folder, f)); }}>
+  <div class="folder" class:over={over === folder} ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); over = folder; } }} ondragleave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) over = null; }} ondrop={(e) => { e.preventDefault(); over = null; const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) act(add(folder, f)); }}>
     <h3 title={folder}>{folder || "The project's folder"}</h3>
     {#each all as p (p.path)}
       <button class="row" class:on={p.path === chosen} aria-current={p.path === chosen || undefined} title={p.path} onclick={() => { chosen = p.path; }}><img use:near={address(p)} src={thumbs.get(address(p))?.src} alt="" onload={(e) => { const i = e.currentTarget as HTMLImageElement; if (i.naturalWidth) sizes[p.path] = thumbs.get(address(p))?.size || `${i.naturalWidth} × ${i.naturalHeight}`; }} /><span>{base(p.path)}</span><small>{sizes[p.path] ?? ""}</small></button>
@@ -163,10 +175,6 @@
   .plain { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .do .icon { margin-left: auto; }
-  .note { display: flex; gap: 8px; margin-top: 8px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }
-  .note span { flex: 1; }
-  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .link:hover { text-decoration: underline; }
   .filter { width: calc(100% - 24px); height: 28px; margin: 0 12px 4px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .filter:focus { border-color: var(--ink-hi); }
   .over { outline: 2px dashed var(--ink-hi); outline-offset: -2px; background: var(--raised); }

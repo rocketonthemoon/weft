@@ -61,6 +61,8 @@
 
   function edit(a?: Agent) {
     problem = "";
+    wrong = "";
+    removing = "";
     form = a
       ? { id: a.id, name: a.name, command: a.command, args: line({ ...a, command: "" }).trim(), env: Object.entries(a.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"), secrets: (a.secrets ?? []).map((name) => ({ name, value: "", old: true })), source: a.source, version: a.version }
       : { id: "", name: "", command: "", args: "", env: "", secrets: [] };
@@ -111,7 +113,7 @@
   };
   /** Asks first if what was typed for it would be lost for good. */
   function remove(a: Agent) {
-    if (removing !== a.id && (!a.source || a.secrets?.length)) return void (removing = a.id);
+    if (removing !== a.id) return void (removing = a.id);
     removing = "";
     act("remove", () => agents.remove(a.id), a.id).then((ok) => { if (ok && form?.id === a.id) form = null; });
   }
@@ -121,8 +123,8 @@
       return;
     }
     if (e.key !== "Escape" || (search && (e.target as HTMLInputElement).type === "search")) return;
-    if (removing) { e.stopPropagation(); removing = ""; }
-    else if (chosen) { e.stopPropagation(); chosen = ""; }
+    if (removing) { e.stopPropagation(); if (wrong === removing) { problem = ""; wrong = ""; } removing = ""; }
+    else if (chosen) { e.stopPropagation(); if (wrong === chosen) { problem = ""; wrong = ""; } chosen = ""; }
     else onclose();
   }
 </script>
@@ -149,7 +151,7 @@
           <button disabled={!!busy} onclick={() => remove(a)}>Remove</button>
         </div>
         <!-- svelte-ignore a11y_autofocus -->
-        {#if removing === a.id}<div class="sure" role="alert"><span>Remove {a.name}? {a.secrets?.length ? "Its settings and secrets are deleted" : "Its settings are deleted"}.</span><button disabled={!!busy} onclick={() => remove(a)}>Remove it</button><button autofocus onclick={() => (removing = "")}>Keep it</button></div>{/if}
+        {#if removing === a.id}<div class="sure" role="alert"><span>Remove {a.name}? {a.secrets?.length ? "Its settings and secrets are deleted" : "Its settings are deleted"}.</span><button disabled={!!busy} onclick={() => remove(a)}>Remove it</button><button autofocus onclick={() => { if (wrong === removing) { problem = ""; wrong = ""; } removing = ""; }}>Keep it</button></div>{/if}
         {@render oops(a.id)}
       </div>
     {/each}
@@ -169,7 +171,7 @@
           <button type="button" class="link" onclick={() => form!.secrets.push({ name: "", value: "", old: false })}>Add a secret</button>
         </div>
         {@render oops("save")}
-        <div class="end"><button type="button" onclick={() => (form = null)}>Cancel</button><button class="go" disabled={!form.name.trim() || !form.command.trim() || !!busy}>Save</button></div>
+        <div class="end"><button type="button" onclick={() => (form = null)}>Cancel</button><button class="go" disabled={!form.name.trim() || !form.command.trim() || !!busy} title={!form.name.trim() || !form.command.trim() ? "Name and Command are required" : ""}>Save</button></div>
       </form>
     {:else}
       <button class="own" onclick={() => edit()}><i aria-hidden="true" class="codicon codicon-add"></i>Add your own by its command</button>
@@ -179,7 +181,7 @@
       <ul>
         {#each shown as o (o.id)}
           <li class:open={chosen === o.id}>
-            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => (chosen = chosen === o.id ? "" : o.id)}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
+            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => { const next = chosen === o.id ? "" : o.id; if (!next && wrong === o.id) { problem = ""; wrong = ""; } chosen = next; }}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
               {@const website = safeWebUrl(o.website)}
               <div class="detail">
@@ -195,7 +197,7 @@
         {/each}
       </ul>
       {#if rules.length}
-        <h2>Always allowed in this project</h2>
+        <h2>Agents may always do this here</h2>
         <ul class="rules">{#each rules as r (r)}<li><code>{ruleWords(r)}</code><button disabled={!!busy} onclick={() => act("rule", async () => { await agents.disallow(r); rules = await agents.allowed(); })}>Ask again</button></li>{/each}</ul>
         {@render oops("rule")}
       {/if}
@@ -213,7 +215,7 @@
   .icon:hover { background: var(--hover-2); }
   .mine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .names { display: flex; flex: 1 1 240px; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
-  .names code { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .names code { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   strong { font-weight: 600; color: var(--ink-hi); }
   small { font-size: 12px; color: var(--ink-3); }
   code { font: 12px/18px var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; }

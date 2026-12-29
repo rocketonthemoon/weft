@@ -74,7 +74,8 @@ test("the agent repairs what it broke", async () => {
   writeFileSync(repairs, "write trips.js const trips = 5;");
   await say("write trips.js var trips = 5;");
   await line("Checks passed").waitFor();
-  await line("Lint failed").getByRole("button", { name: /Lint failed/ }).click();
+  const lintBtn = line("Lint failed").getByRole("button", { name: /Lint failed/ });
+  if (await lintBtn.getAttribute("aria-expanded") !== "true") await lintBtn.click();
   await line("Lint failed").getByText("Unexpected var, use let or const instead").waitFor();
   await win.getByRole("button", { name: "weft asked Skipper to repair: Lint" }).first().waitFor();
   assert.equal(readFileSync(path.join(project, "trips.js"), "utf8"), "const trips = 5;");
@@ -87,7 +88,8 @@ test("an error that only the page shows is found too", async () => {
   await line("Pages failed").waitFor();
   await line("Checks passed").waitFor();
   await win.waitForFunction(() => /Checks passed/.test([...document.querySelectorAll(".thread .checks")].at(-1).textContent));
-  await line("Pages failed").getByRole("button", { name: /Pages failed/ }).click();
+  const pagesBtn = line("Pages failed").getByRole("button", { name: /Pages failed/ });
+  if (await pagesBtn.getAttribute("aria-expanded") !== "true") await pagesBtn.click();
   await line("Pages failed").getByText(/no ferry today/).waitFor();
   await shoot("checks-page");
 });

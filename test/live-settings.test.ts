@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { change, fontName, read, settings, usual, wrong } from "../ui/src/live/settings.ts";
+import { change, fontName, read, settings, usual, withTemplate, wrong } from "../ui/src/live/settings.ts";
 
 test("every setting starts with a value that can be", () => {
   for (const s of settings) assert.equal(wrong(s, s.is), "", s.id);
@@ -53,4 +53,24 @@ test("a change keeps comments, order and what weft does not know", () => {
 test("fonts are put in quotes", () => {
   assert.equal(fontName("JetBrains Mono, 'Fira Code'"), '"JetBrains Mono", "Fira Code", ');
   assert.equal(fontName(" "), "");
+});
+
+test("withTemplate inserts commented-out defaults without breaking JSONC or duplicating entries", () => {
+  const empty = withTemplate("");
+  const r = read(empty);
+  assert.deepEqual(r.troubles, []);
+  assert.equal(r.own.size, 0);
+  assert.deepEqual(r.values, usual);
+  for (const s of settings) assert.ok(empty.includes(`// "${s.id}":`), s.id);
+  assert.equal(withTemplate(empty), empty);
+
+  const partial = '// mine\n{\n  "editor.fontSize": 18,\n}\n';
+  const filled = withTemplate(partial);
+  const rp = read(filled);
+  assert.deepEqual(rp.troubles, []);
+  assert.equal(rp.values!["editor.fontSize"], 18);
+  assert.ok(filled.includes("// mine"));
+  assert.ok(!filled.includes('// "editor.fontSize":'));
+  assert.ok(filled.includes('// "canvas.wheel": "move",'));
+  assert.equal(withTemplate(filled), filled);
 });

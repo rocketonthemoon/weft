@@ -1,11 +1,28 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import type { Bar } from "./Bars.svelte";
   import { fileIcon } from "./icons.ts";
   import { Rows } from "./rows.svelte.ts";
   import type { Found, Hit, OnPage, Search } from "./search.svelte.ts";
 
-  let { search, fresh, focus, onopen, onpage, onerror, onnote }: { search: Search; fresh: unknown; focus: number; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { search, fresh, focus, onopen, onpage, onerror, onnote }: { search: Search; fresh: unknown; focus: number; onopen: (path: string, line: number) => void; onpage: (frame: string, id: number) => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void } = $props();
+  const doReplace = (files: Found[], one?: number) => {
+    const pid = search.project;
+    act(search.replace(files, one).then(() => {
+      if (search.project !== pid || !search.done) return;
+      onnote(search.done, false, [{
+        name: "Undo",
+        go: () => {
+          if (search.project !== pid) return;
+          return search.undo().then(
+            (left) => { if (search.project === pid && left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); },
+            (e) => { if (search.project === pid) { onerror(e); throw e; } },
+          );
+        },
+      }]);
+    }));
+  };
   let field: HTMLInputElement;
   const closed = new SvelteSet<string>();
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -69,7 +86,7 @@
 {#snippet head(key: string, icon: string, name: string, more: string, count: number, above: number, f?: Found)}
   <div class="row head" data-key={key} style:margin-top="{above}px">
     <button class="open" aria-expanded={!closed.has(key)} title={f?.path ?? name} onclick={() => toggle(key)}><i aria-hidden="true" class="codicon codicon-chevron-{closed.has(key) ? 'right' : 'down'}"></i><i aria-hidden="true" class="codicon codicon-{icon} kind"></i><span class="name">{name}</span>{" "}<small>{more}</small></button>
-    {#if f && search.replacing}<button class="icon" aria-label="Replace all in {f.path}" title="{search.with ? 'Replace' : 'Delete'} all in this file" disabled={!current} onclick={() => act(search.replace([f]))}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button>{/if}
+    {#if f && search.replacing}<button class="icon" aria-label="Replace all in {f.path}" title="{search.with ? 'Replace' : 'Delete'} all in this file" disabled={!current} onclick={() => doReplace([f])}><i aria-hidden="true" class="codicon codicon-replace-all"></i></button>{/if}
     <span class="n">{count}</span>
   </div>
 {/snippet}
@@ -79,16 +96,15 @@
   <div class="fields">
     <button class="icon more" aria-label="Replace" title="Replace" aria-expanded={search.replacing} onclick={() => { search.replacing = !search.replacing; if (search.replacing) tick().then(() => instead?.focus()); }}><i aria-hidden="true" class="codicon codicon-chevron-{search.replacing ? 'down' : 'right'}"></i></button>
     <div class="col">
-      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") runNow(); else if (e.key === "Escape") { search.query.text = ""; runNow(); } }} />
+      <div class="field"><input bind:this={field} bind:value={search.query.text} aria-label="Search in files and pages" placeholder="Search" spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === "Enter") runNow(); else if (e.key === "Escape") { if (search.query.text) { search.query.text = ""; runNow(); } else field.blur(); } }} />
         {#each ways as [way, icon, what] (way)}<button class="icon" class:active={search.query[way]} aria-label={what} title={what} aria-pressed={search.query[way]} onclick={() => (search.query[way] = !search.query[way])}><i aria-hidden="true" class="codicon codicon-{icon}"></i></button>{/each}</div>
       {#if search.replacing}
         <div class="field"><input bind:this={instead} bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
 </div>
-        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => act(search.replace(search.files))}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
+        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => { if (!search.with && search.count > 1 && !confirm(`Delete ${search.count} matches in ${search.files.length} files?`)) return; doReplace(search.files); }}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
       {/if}
     </div>
   </div>
-  {#if search.done}<div class="note" role="status"><span>{search.done}</span><button class="link" disabled={search.writing} onclick={() => act(search.undo().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
 </div>
 <p role="status">{#if search.problem}{search.problem}{:else if search.query.text.length < 2}Type two letters to search the files of the project and the pages on the canvas.{:else if search.asked === search.now}{#if !total}{search.paged === search.asked ? "Nothing found." : "Searching…"}{:else}{total} {total === 1 ? "result" : "results"} in {where}{search.more ? ". There are more; search for something more exact." : ""}{/if}{:else}Searching…{/if}</p>
 
@@ -100,7 +116,7 @@
     {:else if !r.hit}{@render head(r.key, fileIcon(r.file.path), base(r.file.path), dir(r.file.path), r.file.count, above, r.file)}
     {:else}{@const [f, h] = [r.file, r.hit]}
       <div class="row" data-key={r.key} style:margin-top="{above}px"><button class="hit" title="{f.path}, line {h.line}" onclick={() => onopen(f.path, h.line)}>{@render text(h, search.replacing)}</button>
-        {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="{search.with ? 'Replace' : 'Delete'} this one" disabled={!current} onclick={() => act(search.replace([f], h.n))}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>
+        {#if search.replacing}<button class="icon" aria-label="Replace in line {h.line} of {f.path}" title="{search.with ? 'Replace' : 'Delete'} this one" disabled={!current} onclick={() => doReplace([f], h.n)}><i aria-hidden="true" class="codicon codicon-replace"></i></button>{/if}</div>
     {/if}
   {/each}
 </div>
@@ -121,10 +137,6 @@
   button:disabled { opacity: 0.4; cursor: default; }
   .all { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .all:hover:enabled { background: var(--blue-hover); }
-  .note { display: flex; gap: 8px; margin-left: 16px; padding: 8px 10px; background: var(--over); color: var(--ink-hi); }
-  .note span { flex: 1; }
-  .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .link:hover { text-decoration: underline; }
   .results { display: flow-root; }
   .row { display: flex; align-items: center; width: 100%; height: 26px; padding-right: 12px; }
   .row:hover, .row:focus-within { background: var(--hover); }

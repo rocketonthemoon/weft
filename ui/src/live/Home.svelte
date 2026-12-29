@@ -58,7 +58,7 @@
       <form class="ask" onsubmit={(e) => { e.preventDefault(); start(); }}>
         <div class="wish"><label class="sr" for="wish">What should happen with the project</label>
           <textarea spellcheck="false" id="wish" rows="1" bind:value={text} placeholder="Run it and show me every page" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(); } }}></textarea>
-          <button class="send" title="Start (Enter)" disabled={busy || now?.gone}>Start</button></div>
+          <button class="send" title={now?.gone ? "This project folder could not be found" : "Start (Enter)"} disabled={busy || now?.gone}>Start</button></div>
         <div class="line">
           {#if at}
             <span class="which"><i aria-hidden="true" class="codicon codicon-folder"></i>
@@ -108,7 +108,7 @@
 {#snippet one(p: Project)}
   {@const a = facts.get(p.id)}
   <button class="one" class:gone={a?.gone} disabled={busy || a?.gone} title={a?.gone ? `${p.folder} is not there now` : `Open ${p.folder}`} onclick={() => onopen(p.folder)}>
-    <span class="name">{p.name}</span><span class="path"><bdi>{a?.place ?? p.folder}</bdi></span><span class="last"><span class="kind">{#if a?.gone}<State is="failed" />Not found{:else}{a?.kinds.join(", ")}{/if}</span><span class="when">{when(p.openedAt)}</span></span>
+    <span class="name">{p.name}</span><span class="path"><bdi>{a?.place ?? p.folder}</bdi></span><span class="last"><span class="kind">{#if a?.gone}<State is="failed" />Not found{:else}{a?.kinds.join(", ") || "Project"}{/if}</span><span class="when">{when(p.openedAt)}</span></span>
   </button>
 {/snippet}
 
@@ -137,7 +137,7 @@
   .wish { display: flex; align-items: center; min-height: 48px; padding: 0 8px 0 14px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--field); }
   .wish:focus-within { border-color: var(--ink-hi); }
   textarea { flex: 1; min-width: 0; max-height: 200px; padding: 10px 0; border: 0; outline: 0; resize: none; field-sizing: content; background: none; color: var(--ink-hi); font: inherit; font-size: 17px; line-height: 25px; user-select: text; }
-  textarea::placeholder { color: var(--ink-hi); opacity: 1; }
+  textarea::placeholder { color: var(--ink-3); opacity: 1; }
   .wish:focus-within textarea::placeholder, .find::placeholder { color: var(--ink-3); opacity: 1; }
   .send { flex: none; height: 32px; padding: 0 18px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 17px; font-weight: 600; }
   .send:hover:enabled { background: var(--blue-hover); }

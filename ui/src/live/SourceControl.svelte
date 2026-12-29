@@ -1,13 +1,31 @@
 <script lang="ts">
   import State from "./State.svelte";
   import { tick } from "svelte";
+  import type { Bar } from "./Bars.svelte";
   import { fileIcon } from "./icons.ts";
   import { ago, letter, meaning, type Commit, type File, type Git, type Shown } from "./git.svelte.ts";
 
   let { git, agent, unsaved, shown, typing, onshow, onopen, onrequest, onsolve, onagent, onerror, onnote }: {
     git: Git; agent: string; unsaved: string[]; shown: Shown | null; typing: number; onshow: (s: Shown) => void; onopen: (path: string) => void; onrequest: () => void;
-    onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean) => void;
+    onsolve: (files: string[]) => void; onagent: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
+  const discardFiles = (files: File[]) => {
+    const pid = git.project;
+    act(git.discard(files).then(() => {
+      if (git.project !== pid || !git.thrown) return;
+      const what = git.thrown === 1 ? (files.length === 1 ? base(files[0].path) : "1 file") : `${git.thrown} files`;
+      onnote(`Changes to ${what} are discarded.`, false, [{
+        name: "Undo",
+        go: () => {
+          if (git.project !== pid) return;
+          return git.undoDiscard().then(
+            (left) => { if (git.project === pid && left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); },
+            (e) => { if (git.project === pid) { onerror(e); throw e; } },
+          );
+        },
+      }]);
+    }));
+  };
 
   let doubt = $state(false);
   let marked = $state(""); // why weft does not commit: marks of a conflict
@@ -125,7 +143,7 @@
       {#if f.kind !== "deleted"}<button class="icon" aria-label="Open {f.path}" title="Open the file" onclick={() => onopen(f.path)}><i aria-hidden="true" class="codicon codicon-go-to-file"></i></button>{/if}
       {#if conflict}<!-- its button is below -->
       {:else if staged}<button class="icon" disabled={!!git.doing} aria-label="Unstage {f.path}" title="Take out of the commit" onclick={() => act(git.unstage([f]))}><i aria-hidden="true" class="codicon codicon-remove"></i></button>
-      {:else}<button class="icon" disabled={!!git.doing} aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => act(git.discard([f]))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
+      {:else}<button class="icon" disabled={!!git.doing} aria-label="Discard the changes to {f.path}" title="Discard the changes" onclick={() => discardFiles([f])}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage {f.path}" title="Put into the commit" onclick={() => act(git.stage([f]))}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}
     </span>
     <b class={f.kind} title={meaning[f.kind]}>{letter[f.kind]}</b>
   </div>
@@ -165,7 +183,7 @@
       {:else if left && !marked}
         <button class="go" disabled>Solve {left === 1 ? "1 file" : `${left} files`} first</button>
       {:else if (ready || git.doing === "commit") && !marked}
-        <button class="go" disabled={!ready} title={git.message.trim() || s.doing ? "Ctrl+Enter" : "Write a message first"} onclick={() => act(commit())}><i aria-hidden="true" class="codicon codicon-check"></i>{git.doing === "commit" ? "Committing" : `Commit ${n} ${s.staged.length ? "staged " : ""}${n === 1 ? "file" : "files"}`}</button>
+        <button class="go" class:needs-msg={!git.message.trim() && !s.doing} disabled={!ready} title={git.message.trim() || s.doing ? "Ctrl+Enter" : "Write a message first"} onclick={() => act(commit())}><i aria-hidden="true" class="codicon codicon-check"></i>{git.doing === "commit" ? "Committing" : `Commit ${n} ${s.staged.length ? "staged " : ""}${n === 1 ? "file" : "files"}`}</button>
       {/if}
       {#if n && !left && !doubt && !marked && !git.message.trim() && !s.doing}<p class="hint">Write a message first.</p>{/if}
       {#if late.length}<p class="calm">{late.map(base).join(", ")} {late.length === 1 ? "has" : "have"} text that is not saved. It would not be in the commit.</p>{/if}
@@ -183,7 +201,6 @@
     {#each s.aside.filter((a) => a.branch === s.branch) as a (a.id)}
       <div class="ask"><p class="flat">You set work aside on this branch, {ago(a.when)}.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.act("back", "/back", { id: a.id }))}>Bring it back</button></div>
     {/each}
-    {#if git.thrown}<div class="ask" role="status"><p class="flat">Changes to {git.thrown === 1 ? "1 file" : `${git.thrown} files`} are discarded.</p><button class="plain" disabled={!!git.doing} onclick={() => act(git.undoDiscard().then((left) => { if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`); }))}>Undo</button></div>{/if}
   </div>
 
   {#if s.conflicts.length}
@@ -196,7 +213,7 @@
     {#each s.staged as f (f.path)}{@render row(f, true)}{/each}
   {/if}
   {#if s.changes.length}
-    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => act(git.discard(s.changes))}><i aria-hidden="true" class="codicon codicon-discard"></i></button><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
+    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => { if (s.changes.length > 1 && confirm(`Discard changes to all ${s.changes.length} files?`)) discardFiles(s.changes); else if (s.changes.length === 1) discardFiles(s.changes); }}><i aria-hidden="true" class="codicon codicon-discard"></i></button><span class="sep-sm"></span><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
     {#each s.changes.slice(0, 500) as f (f.path)}{@render row(f, false)}{/each}
     {#if s.changes.length > 500}<p>{s.changes.length + (s.more ?? 0) - 500} more are not listed. If they were installed or built, name their folder in .gitignore.</p>{/if}
   {:else if !s.staged.length && !s.conflicts.length}<p>Nothing changed since the last commit.</p>{/if}
@@ -225,6 +242,8 @@
   p { margin: 0; padding: 6px 12px; color: var(--ink-3); overflow-wrap: anywhere; }
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
+  .sep-sm { width: 1px; height: 14px; margin: 0 3px; background: var(--line); }
+  .go:disabled { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); cursor: default; opacity: 1; }
   .message { position: relative; }
   textarea { display: block; width: 100%; min-height: 58px; max-height: 220px; field-sizing: content; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--ink-hi); }
@@ -232,6 +251,8 @@
   .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 8px; border-radius: 2px; white-space: normal; }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
+  .go.needs-msg { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); }
+  .go.needs-msg:hover:enabled { background: var(--hover-2); border-color: var(--edge); color: var(--ink); }
   .go.second, .plain { border: 1px solid var(--edge); background: none; color: var(--ink); }
   .go.second:hover:enabled, .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   button:disabled { opacity: 0.5; cursor: default; }

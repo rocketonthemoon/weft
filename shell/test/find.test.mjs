@@ -167,7 +167,7 @@ test("the pictures of the project, where they are used, and another one in their
   assert.deepEqual(readFileSync(full("img/hvar.png")), before);
 
   await button("old.png 64 × 64").click();
-  await win.getByText("No file names it, and no page on the canvas shows it.").waitFor();
+  await win.getByText("No file matches this exact name, and no page on the canvas shows it.").waitFor();
   await button("logo.svg 96 × 24").click();
   await win.getByRole("region", { name: "logo.svg" }).getByRole("button", { name: "/", exact: true }).click(); // a background
   assert.notEqual(await win.title(), "ran");

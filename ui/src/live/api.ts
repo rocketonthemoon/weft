@@ -21,6 +21,7 @@ export type PageMessage =
   | { kind: "took"; name: string; key: string }
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
+  | { kind: "chord"; name: string; key: "v" | "s" | "h" | "c" }
   | { kind: "changed"; name: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
   | { kind: "fullscreen"; name: ""; on: boolean }

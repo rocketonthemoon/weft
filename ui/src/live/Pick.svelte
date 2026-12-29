@@ -13,16 +13,26 @@
   let root: HTMLElement;
   let list: HTMLElement | undefined = $state();
   let q = $state("");
+  let maxH = $state(420);
+  let moreBelow = $state(false);
   const many = $derived(groups.reduce((n, g) => n + g.items.length, 0) > 10);
   const shown = $derived(groups.map((g) => ({ ...g, items: g.items.filter((i) => `${i.name} ${i.about ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())) })).filter((g) => g.items.length));
+
+  function updateScrollCue() {
+    if (!list) { moreBelow = false; return; }
+    moreBelow = list.scrollHeight - list.scrollTop - list.clientHeight > 4;
+  }
 
   // Only when it opens: news of the agent must not take the keys back to the first place while the person chooses.
   const isOpen = $derived(open);
   $effect(() => {
-    if (!isOpen) return void (q = "");
+    if (!isOpen) { q = ""; moreBelow = false; return; }
+    const rect = root?.getBoundingClientRect();
+    if (rect) maxH = Math.max(120, Math.min(420, Math.floor(rect.top - 24)));
     tick().then(() => {
       const on = list?.querySelector<HTMLElement>("[aria-checked=true]");
       on?.scrollIntoView({ block: "nearest" });
+      updateScrollCue();
       (list?.querySelector("input") ?? on ?? list?.querySelector("button"))?.focus({ preventScroll: true });
     });
   });
@@ -50,7 +60,7 @@
 <div class="pick" class:end class:icon-only={iconOnly} bind:this={root} onfocusout={(e) => { const to = e.relatedTarget as Node | null; if (open && to && !root.contains(to)) open = false; }}>
   <button class="option" class:warn class:compact={iconOnly} aria-haspopup="menu" aria-expanded={open} aria-label={label} {title} {disabled} onclick={() => (open = !open)}>{@render children()}</button>
   {#if open}
-    <div class="ways" role="menu" tabindex="-1" aria-label={menu} bind:this={list} onkeydown={steer}>
+    <div class="ways" class:more-below={moreBelow} role="menu" tabindex="-1" aria-label={menu} style:max-height="{maxH}px" bind:this={list} onscroll={updateScrollCue} onkeydown={steer}>
       {#if many}<input type="text" aria-label="Find" placeholder="Find" bind:value={q} />{/if}
       {#each shown as g (g.name ?? "")}
         {#if g.name}<p class:warn={g.warn}>{g.name}</p>{/if}
@@ -71,6 +81,7 @@
   .option :global(span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .option :global(i) { flex: none; font-size: 14px; }
   .ways { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 310px; max-width: calc(100% - 16px); max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .ways.more-below { box-shadow: inset 0 -10px 10px -8px rgba(0, 0, 0, 0.55), 0 0 0 3px var(--panel); }
   .end { flex: 0 1 auto; max-width: 100%; }
   .end .ways { left: auto; right: 8px; }
   .option.compact { flex: none; justify-content: center; width: 26px; padding: 0; }

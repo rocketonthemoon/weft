@@ -224,10 +224,11 @@ export class Agents {
   stop = (thread: string) => this.ask("POST", "/live/threads/stop", { thread });
   /** Takes back all changes that wait for review. again() brings them back, as long as nothing else happened. */
   async rejectAll() {
+    const project = this.#project;
     const thread = this.open;
     const all = this.thread?.files.length ?? 0;
     const left = (await this.act("reject", { path: "" })).left ?? [];
-    return { n: all - left.length, left, again: async () => { await this.ask("POST", "/live/threads/unreject", { thread }); this.restored(); } };
+    return { n: all - left.length, left, again: async () => { if (project !== this.#project) return; await this.ask("POST", "/live/threads/unreject", { thread }); if (project === this.#project) this.restored(); } };
   }
   review = () => this.ask<Review[]>("GET", `/live/review?id=${this.open}`);
   async hunk(path: string, rev: string, at: number, keep: boolean) {

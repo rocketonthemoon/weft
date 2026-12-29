@@ -346,6 +346,8 @@ function followFrames() {
       tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
     } else if (m?.kind === "alt") {
       tell({ kind: "alt", name: k.name, on: m.on === true });
+    } else if (m?.kind === "chord" && ["v", "s", "h", "c"].includes(m.key)) {
+      if (!agentHands.acts(k.name)) tell({ kind: "chord", name: k.name, key: m.key });
     } else if (m?.kind === "hover") {
       if (agentHands.acts(k.name)) return;
       const b = where(m.box);

@@ -41,7 +41,9 @@
   const status = $derived(tool.status);
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
-  const title = $derived(tool.words || tool.title);
+  const title = $derived(tool.words || (/(?:^|_)ask_question$/i.test(tool.title) || /^tool ask_question\b/i.test(tool.title) ? "Asked a question" : tool.title));
+  // Shorten absolute temp/home prefixes in permission cards so the target file stands out.
+  const shortCmd = (s: string) => s.replace(/\/private\/var\/folders\/[^/\s]+\/[^/\s]+\/T\//g, "…/tmp/").replace(/\/var\/folders\/[^/\s]+\/[^/\s]+\/T\//g, "…/tmp/");
   // The title is what the agent says. What really runs stands above it.
   const bare = (s: string) => s.replace(/[`\s]+/g, " ").trim();
   const claims = $derived(tool.command && !tool.words && bare(tool.title) !== bare(tool.command) ? tool.title : "");
@@ -118,7 +120,7 @@
         <!-- The lines of a design are long, so here are only those that change. -->
         <div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div></div>
     {:else}
-      <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute" || !!tool.command}>{tool.command || title}</span></div></div>
+      <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute" || !!tool.command}>{shortCmd(tool.command || title)}</span></div></div>
     {/each}
     {#if tool.command && tool.diffs?.length}<p class="why">It also runs <code>{tool.command}</code></p>{/if}
     {#if tool.dir || tool.more}<p class="why">{#if tool.dir}In the folder <code>{tool.dir}</code>{/if}{#if tool.more}{tool.dir ? ", with " : "With "}<code>{tool.more}</code>{/if}</p>{/if}
