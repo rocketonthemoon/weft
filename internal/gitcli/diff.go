@@ -40,6 +40,118 @@ const (
 	Head                  // the file as it is, with the last commit
 )
 
+// NumStat holds per-file line addition/deletion counts.
+type NumStat struct {
+	Plus   int
+	Minus  int
+	Binary bool
+}
+
+// Numstat returns per-file +N/-M diffstat counts using a single git diff --numstat call.
+func (r *Repo) Numstat(ctx context.Context, staged bool) (map[string]NumStat, error) {
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--numstat", "-z"}
+	if staged {
+		args = append(args, "--cached")
+	}
+	out, err := r.run(ctx, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	stats := make(map[string]NumStat)
+	parts := strings.Split(string(out), "\x00")
+	for i := 0; i < len(parts); i++ {
+		line := parts[i]
+		if line == "" {
+			continue
+		}
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		name := fields[2]
+		if name == "" && i+2 < len(parts) { // rename: empty path followed by old\0new\0
+			name = parts[i+2]
+			i += 2
+		}
+		if name == "" {
+			continue
+		}
+		var ns NumStat
+		if fields[0] == "-" || fields[1] == "-" {
+			ns.Binary = true
+		} else {
+			ns.Plus, _ = strconv.Atoi(fields[0])
+			ns.Minus, _ = strconv.Atoi(fields[1])
+		}
+		stats[name] = ns
+	}
+	return stats, nil
+}
+
+// RawDiff returns a bounded unified diff or --stat summary for the given repo-relative paths.
+func (r *Repo) RawDiff(ctx context.Context, files []string, staged, stat bool, maxBytes int) (string, bool, error) {
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"}
+	if stat {
+		args = append(args, "--stat=100")
+	} else {
+		args = append(args, "-U3")
+	}
+	if staged {
+		args = append(args, "--cached")
+	}
+	if len(files) > 0 {
+		args = append(args, "--")
+		args = append(args, files...)
+	}
+	out, err := r.run(ctx, nil, args...)
+	if err != nil {
+		return "", false, err
+	}
+	if maxBytes > 0 && len(out) > maxBytes {
+		cut := bytes.LastIndexByte(out[:maxBytes], '\n')
+		if cut <= 0 {
+			cut = maxBytes
+		}
+		return string(out[:cut]), true, nil
+	}
+	return string(out), false, nil
+}
+
+// HooksActive inspects .git/hooks and .git/config without spawning git.
+func (r *Repo) HooksActive() []string {
+	var found []string
+	cfgPath := r.marks["config"]
+	hooksDir := filepath.Join(r.Dir, ".git", "hooks")
+	if cfgPath != "" {
+		hooksDir = filepath.Join(filepath.Dir(cfgPath), "hooks")
+		if b, err := os.ReadFile(cfgPath); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				k, v, ok := strings.Cut(line, "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "hooksPath") && strings.TrimSpace(v) != "" {
+					found = append(found, "core.hooksPath="+strings.TrimSpace(v))
+				}
+			}
+		}
+	}
+	entries, err := os.ReadDir(hooksDir)
+	if err != nil {
+		return found
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".sample") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Mode().Perm()&0o111 != 0 || os.PathSeparator == '\\' {
+			found = append(found, ".git/hooks/"+e.Name())
+		}
+	}
+	return found
+}
+
 // Diff shows what changed in a file.
 func (r *Repo) Diff(ctx context.Context, f File, with Against) (Change, error) {
 	c := Change{File: f, Hunks: []agent.Hunk{}}

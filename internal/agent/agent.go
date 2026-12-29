@@ -243,7 +243,8 @@ type Head struct {
 	Access   string    `json:"access"`            // what it may do with weft without a question
 	Failing  []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
 	Goal     *Goal     `json:"goal,omitempty"`
-	Quota    *Quota    `json:"quota,omitempty"` // as the provider told it last
+	Focus    string    `json:"focus,omitempty"`  // live phase/focus line set by the agent
+	Quota    *Quota    `json:"quota,omitempty"`  // as the provider told it last
 	Uses     int       `json:"uses,omitempty"`  // of weft's tools in this turn, once they are many
 	Used     int64     `json:"used,omitempty"`  // of the agent's memory
 	Size     int64     `json:"size,omitempty"`

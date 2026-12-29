@@ -109,6 +109,18 @@ func (h *Hand) Access() string {
 	return h.t.head.Access
 }
 
+// SetFocus updates the thread's live phase/focus display line.
+func (h *Hand) SetFocus(text string) string {
+	text = middleOut(Plain(strings.TrimSpace(text)), 120)
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	if h.t.head.Focus != text {
+		h.t.head.Focus = text
+		h.m.headChanged(h.t)
+	}
+	return text
+}
+
 // Work ends when the person stops the agent, or when its turn is over. Between turns an agent does nothing in weft.
 func (h *Hand) Work() (context.Context, error) {
 	h.m.mu.Lock()

@@ -152,3 +152,66 @@ func TestGitTools(t *testing.T) {
 	d.has(d.ask(`tool git_commit {"message":"Outside","files":["`+filepath.ToSlash(outside)+`"]}`), "no:", "outside the project folder")
 	d.has(d.ask(`tool git_change {"do":"discard","files":["`+filepath.ToSlash(outside)+`"]}`), "no:", "outside the project folder")
 }
+
+func TestGitDiffAndStatus(t *testing.T) {
+	d := newDeck(t, nil)
+	dir := d.s.session.project.Folder
+	d.call("POST", "/live/git/start", struct{}{}, nil, 200)
+	gitIn(t, dir, "checkout", "-q", "-B", "main")
+	gitIn(t, dir, "config", "user.name", "Ada")
+	gitIn(t, dir, "config", "user.email", "ada@example.com")
+	gitIn(t, dir, "config", "core.autocrlf", "false")
+	write := func(name, text string, mode os.FileMode) {
+		t.Helper()
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.txt", "line1\nline2\n", 0o600)
+	write("b.txt", "alpha\n", 0o600)
+	gitIn(t, dir, "add", "a.txt", "b.txt")
+	gitIn(t, dir, "commit", "-q", "-m", "Init")
+
+	// Clean repo has no differences and no hooksChanged line.
+	d.has(d.ask(`tool git_diff {}`), "No differences.")
+	if st := d.ask("tool git_status"); strings.Contains(st, "hooksChanged") {
+		t.Errorf("unexpected hooksChanged on clean repo: %s", st)
+	}
+
+	// Modify unstaged a.txt and stage b.txt.
+	write("a.txt", "line1\nline2-mod\nline3\n", 0o600)
+	write("b.txt", "alpha\nbeta\n", 0o600)
+	gitIn(t, dir, "add", "b.txt")
+
+	// git_status shows per-file +N/-M diffstat for both staged and changed files.
+	st := d.ask("tool git_status")
+	d.has(st, "changed b.txt (+1/-0)", "changed a.txt (+2/-1)")
+
+	// git_diff supports default unstaged, staged, stat, and files filter.
+	d.has(d.ask(`tool git_diff {}`), "line2-mod", "+line3")
+	if got := d.ask(`tool git_diff {}`); strings.Contains(got, "+beta") {
+		t.Errorf("unstaged diff unexpectedly included staged change: %s", got)
+	}
+	d.has(d.ask(`tool git_diff {"staged":true}`), "+beta")
+	d.has(d.ask(`tool git_diff {"stat":true}`), "a.txt", "3 ++-")
+	if got := d.ask(`tool git_diff {"files":["b.txt"]}`); strings.TrimSpace(got) != "No differences." {
+		t.Errorf("expected no unstaged diff for b.txt, got %q", got)
+	}
+
+	// Path confinement rejects relative traversal, absolute escape, and empty paths.
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	d.has(d.ask(`tool git_diff {"files":["../secret.txt"]}`), "no:", "outside the project folder")
+	d.has(d.ask(`tool git_diff {"files":["`+filepath.ToSlash(outside)+`"]}`), "no:", "outside the project folder")
+	d.has(d.ask(`tool git_diff {"files":[""]}`), "no:", "can't be empty")
+
+	// hooksChanged detects .husky modifications and executable .git/hooks files.
+	write(".husky/pre-commit", "#!/bin/sh\necho hi\n", 0o755)
+	d.has(d.ask("tool git_status"), "hooksChanged", ".husky/pre-commit")
+	_ = os.RemoveAll(filepath.Join(dir, ".husky"))
+	write(filepath.Join(".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", 0o755)
+	d.has(d.ask("tool git_status"), "hooksChanged", ".git/hooks/pre-commit")
+}
