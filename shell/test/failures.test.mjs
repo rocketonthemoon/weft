@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron } from "playwright-core";
-import { ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-failures-"));
@@ -241,6 +241,7 @@ test("the core is killed while an agent works: weft starts it again, and nothing
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await win.getByRole("combobox", { name: /^Message/ }).fill("write web/a.txt by the agent\nwait");
   await win.keyboard.press("Enter");
   await until(() => read("web/a.txt") === "by the agent", "the agent wrote");

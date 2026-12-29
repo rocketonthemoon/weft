@@ -78,12 +78,12 @@
               {#if now.gone}<p>Its folder is not at {now.place} now. It was moved, renamed or deleted. If you moved it, open it from its new place.</p>
               {:else}
                 <dl>
-                  {#if now.branch}<dt>Branch</dt><dd><i aria-hidden="true" class="codicon codicon-git-branch"></i><span>{now.branch}</span></dd>{/if}
+                  {#if now.branch}<dt>Branch</dt><dd><i aria-hidden="true" class="codicon codicon-git-branch"></i><span title={now.branch}>{now.branch}</span></dd>{/if}
                   {#if now.reads.length}<dt>Found in</dt>{#each now.reads.slice(0, 4) as f (f)}<dd><i aria-hidden="true" class="codicon codicon-file"></i><code title={f}>{f}</code></dd>{/each}{/if}
                   {#if now.commands.length}<dt>Starts with</dt>{#each now.commands.slice(0, 4) as c, i (i)}<dd><i aria-hidden="true" class="codicon codicon-terminal"></i><code title={c}>{c}</code></dd>{/each}{/if}
                 </dl>
                 {#if !now.reads.length}<p>{now.kinds.includes("Design") ? "It has designs. weft found no app to start in it." : `weft found no file that says how it starts. ${agent || "Your agent"} can work it out.`}</p>{/if}
-                <button class="open" disabled={busy} onclick={() => onopen(at.folder)}>Open {at.name}</button>
+                <button class="open" title="Open {at.name}" disabled={busy} onclick={() => onopen(at.folder)}>Open {at.name}</button>
               {/if}
             </div>
           {/if}
@@ -118,7 +118,7 @@
   .warp { position: absolute; top: 0; bottom: 0; width: 9px; background: var(--seam-down) -2px 0 / 13px 100%; }
   .warp.low { top: 311px; }
   .head { position: relative; height: 204px; flex: none; }
-  .big { position: absolute; left: 56px; top: 46px; margin: 0; font-size: 84px; line-height: 84px; font-weight: 300; letter-spacing: -2.5px; color: var(--ink-hi); font-variation-settings: "opsz" 32; }
+  .big { position: absolute; left: 56px; top: 46px; margin: 0; font-size: 84px; line-height: 92px; font-weight: 300; letter-spacing: -2.5px; color: var(--ink-hi); font-variation-settings: "opsz" 32; }
   .sub { position: absolute; left: 60px; top: 138px; margin: 0; font-size: 17px; line-height: 25px; color: var(--ink); font-variation-settings: "opsz" 32; letter-spacing: -0.08px; }
   .ways { position: absolute; left: calc(43px + 2 * var(--col)); right: 0; top: 60px; display: flex; }
   .way { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: var(--col); padding: 0 28px 0 16px; color: var(--ink-3); }
@@ -156,7 +156,7 @@
   h3, .find { grid-area: 1 / 2; margin: 20px 0 0 29px; }
   h3 { font-size: 13px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
   .find { width: min(218px, calc(100% - 45px)); height: 28px; margin-top: 14px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
-  .rest { grid-area: 2 / 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); grid-auto-rows: 170px; min-height: 324px; padding-left: 13px; }
+  .rest { grid-area: 2 / 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), var(--col))); grid-auto-rows: 170px; min-height: 324px; padding-left: 13px; }
   .rest .one { margin-left: 16px; }
   .empty { display: block; padding: 0; }
   .empty .rest { display: none; }

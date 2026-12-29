@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-made-"));
@@ -115,6 +115,7 @@ test("the page that an agent was asked about stays in front, whatever other page
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await win.locator("aside button.row", { has: win.getByText("/", { exact: true }) }).first().click();
   await win.waitForFunction(() => !document.querySelector(".world.gliding"));
   await win.locator(".tools").getByRole("button", { name: "Comment" }).click();

@@ -87,7 +87,7 @@
       {/each}
     </div>
     <form class="qother" onsubmit={q.multi ? (e) => { e.preventDefault(); submitMulti(); } : submitOther}>
-      <input type="text" placeholder="Or type your own answer…" bind:value={otherText} spellcheck="false" />
+      <input type="text" placeholder="Other answer…" aria-label="Other answer" bind:value={otherText} spellcheck="false" />
       {#if q.multi}
         <button class="qsend" disabled={!picked.length && !otherText.trim()}>Submit</button>
       {:else}
@@ -192,7 +192,7 @@
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .may { margin: 9px 0; }
   /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
-  .asks { overflow-y: auto; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  .asks { overflow-y: auto; scrollbar-width: thin; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
   :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
   :global(.low) .asks .may { margin: 0 0 6px; }
   :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

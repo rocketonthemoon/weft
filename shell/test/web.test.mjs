@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { isNear, isPublic, typed } from "../src/web.mjs";
-import { access, ownAgent, shut, windowOf, withRightPane } from "./panes.mjs";
+import { access, ownAgent, pickModel, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-web-"));
@@ -95,6 +95,7 @@ before(async () => {
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await ask("tool weft_state");
   await access(win, "Full access");
 });

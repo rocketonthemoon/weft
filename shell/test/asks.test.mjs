@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-asks-"));
@@ -29,7 +29,7 @@ const box = () => win.locator(".composer textarea");
 const say = async (text) => { await box().fill(text); await box().press("Enter"); };
 const asks = () => win.getByRole("group", { name: "The agent asks" });
 const idle = () => until(async () => !(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).count()) && !(await asks().count()), "the agent is done");
-const fresh = async (agent) => { await button("New thread").click(); await win.locator(".menu .item", { hasText: agent }).click(); await box().waitFor(); };
+const fresh = async (agent) => { await button("New thread").click(); await win.locator(".menu .item", { hasText: agent }).click(); await box().waitFor(); await pickModel(win); };
 const thread = async (title) => { await win.getByRole("button", { name: "Threads" }).click(); await win.locator(".menu .pick", { hasText: title }).click(); };
 // A key that comes right with a question was not meant for it.
 const asked = async () => { await asks().waitFor(); await new Promise((r) => setTimeout(r, 600)); };

@@ -635,10 +635,11 @@
 </aside>
 
 <style>
-  .agent { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+  .agent { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; container-type: inline-size; }
   .top { position: relative; display: flex; align-items: center; gap: 4px; height: 40px; flex: none; padding: 0 10px 0 12px; }
   .title { flex: 1 0 64px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-hi); }
   .who { min-width: 0; max-width: 40%; margin: 0 4px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  @container (max-width: 310px) { .who { display: none; } }
   .top > .icon { color: var(--ink-3); }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:disabled { opacity: 0.4; cursor: default; }

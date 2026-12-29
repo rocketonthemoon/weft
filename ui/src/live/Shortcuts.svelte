@@ -15,7 +15,7 @@
       <h2 {id}>{g.name}</h2>
       <dl aria-labelledby={id}>
         {#each g.list as s (s.name)}
-          <div><dt>{s.name}</dt><dd>{#each s.keys as way, i (way)}{#if i}<small>or</small>{/if}{#each way.split(" ") as k, j (j)}{#if k === "then"}<small>then</small>{:else}<kbd>{key(k, mac)}</kbd>{/if}{/each}{/each}</dd></div>
+          <div><dt>{s.name}</dt><dd>{#each s.keys as way, i (way)}{#if i}<small>or</small>{/if}<span class="chord">{#each way.split(" ") as k, j (j)}{#if k === "then"}<small>then</small>{:else}<kbd>{key(k, mac)}</kbd>{/if}{/each}</span>{/each}</dd></div>
         {/each}
       </dl>
     </section>
@@ -30,6 +30,7 @@
   dl div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
   dt { min-width: 0; color: var(--ink); user-select: text; }
   dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; margin: 0; }
+  .chord { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
   kbd { min-width: 24px; padding: 0 7px; border: 1px solid var(--line-2, var(--line)); border-radius: 2px; background: var(--field); color: var(--ink); font: 12px/20px var(--mono); font-feature-settings: "liga" 0, "calt" 0; text-align: center; white-space: nowrap; }
   small { margin: 0 3px; font-size: 12px; color: var(--ink-3); }
 </style>

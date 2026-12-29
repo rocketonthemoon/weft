@@ -63,14 +63,14 @@
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 110px; padding-top: 13px; background: var(--seam-across) 0 0 / 100% 13px no-repeat; container-type: inline-size; }
   .head { display: flex; align-items: flex-start; gap: 6px; height: 40px; flex: none; padding-right: 10px; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
-  .head > :global(svg) { margin-top: 9.5px; }
+  .head > :global(svg) { margin-top: 9.5px; margin-left: 8px; }
   .says { flex: none; margin: 0 4px 0 2px; line-height: 31px; }
-  @container (max-width: 420px) { .says { display: none; } }
+  @container (max-width: 500px) { .says { display: none; } }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-top: 4px; border-radius: 2px; color: var(--ink-3); }
   .icon:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .icon:disabled { opacity: 0.4; cursor: default; }
   .space { flex: 1; }
-  .list { display: flex; gap: 3px; min-width: 0; height: 40px; overflow-x: auto; scrollbar-width: none; }
+  .list { display: flex; gap: 3px; min-width: 0; height: 40px; padding-right: 14px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
   .row { display: flex; align-items: center; gap: 8px; flex: none; height: 31px; padding: 0 14px; color: var(--ink-3); }
   .row:hover { color: var(--ink-hi); }
   .row.on { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }

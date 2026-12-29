@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-drawing-"));
@@ -536,6 +536,7 @@ test("the question to the agent has the design, the part and its picture", async
   await win.getByLabel("Command", { exact: true }).fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await win.getByRole("tab", { name: "Design", exact: true }).click();
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Headline" }).click();
   await button("Ask agent").click();

@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-pages-"));
@@ -182,6 +182,7 @@ const addAgent = async (name) => {
   await button("Save").click();
   await win.locator(".mine", { hasText: name }).waitFor();
   await button("Close the settings").click();
+  await pickModel(win);
 };
 
 test("a start that fails: without an agent the question waits, then it is asked once", async () => {

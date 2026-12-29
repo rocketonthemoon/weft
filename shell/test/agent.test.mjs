@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-agent-"));
@@ -398,6 +398,7 @@ test("with several agents, none is first until the person says so", async () => 
   await win.getByRole("button", { name: "Close the settings" }).click();
   await win.getByRole("button", { name: "New thread" }).click();
   await win.locator(".menu .item", { hasText: "Bosun" }).click();
+  await pickModel(win);
   await say("write late.txt x\nsay done with it");
   await win.locator(".thread > .says", { hasText: "done with it" }).waitFor();
   await idle();

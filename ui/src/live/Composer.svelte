@@ -514,15 +514,15 @@
   .field { display: flex; flex-direction: column; gap: 6px; min-height: 92px; padding: 9px 8px 7px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--well); }
   .field:focus-within { border-color: var(--ink-hi); }
   .d { color: var(--ink-3); }
-  textarea { flex: 1; width: 100%; min-height: 40px; max-height: 30vh; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
+  textarea { flex: 1; width: 100%; min-height: 40px; max-height: min(180px, 22vh); field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: inherit; user-select: text; }
   textarea::placeholder { color: var(--ink-3); }
   .words { flex: none; min-height: 28px; padding: 2px 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .words:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .words.first { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .words.first:hover { background: var(--blue-hover); }
-  .foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 7; } /* its menus lie over the thread and UsageStrip */
+  .set { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 7; } /* its menus lie over the thread and UsageStrip above .composer */
   .models { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
   /* Little room: two rows, not three. */
   .models + :global(*) { margin-left: auto; }
@@ -552,7 +552,7 @@
   .full .in { stroke: var(--ink-hi); transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray 300ms; }
   .full.near .in { stroke: var(--weld); }
   @media (prefers-reduced-motion: reduce) { .full .in { transition: none; } }
-  .pictures { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; max-height: min(201px, 32vh); overflow-y: auto; }
+  .pictures { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; max-height: min(160px, 22vh); overflow-y: auto; }
   .pictures li { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 4px; background: var(--over); }
   .picture { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
   .picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 50%; }

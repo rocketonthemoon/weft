@@ -100,6 +100,18 @@ export async function access(win, name) {
   await win.getByRole("button", { name: `What the agent may do in weft: ${name}` }).waitFor();
 }
 
+/** Selects the first model when a fresh thread shows the explicit Choose model gate. */
+export async function pickModel(win) {
+  const pick = win.locator(".composer").getByRole("button", { name: /^Model: Choose model/ });
+  const appeared = await pick.waitFor({ state: "visible", timeout: 15000 }).then(() => true, () => false);
+  if (!appeared) return;
+  await pick.click();
+  const menu = win.getByRole("menu", { name: "Model" });
+  await menu.waitFor();
+  await menu.locator("button").first().click();
+  await win.locator(".composer").getByRole("button", { name: /^Model: (?!Choose model)/ }).waitFor();
+}
+
 /** Ends weft. If it does not end, the test fails and says what weft did last, instead of waiting for ever. */
 export async function shut(weft, state) {
   if (!weft) return;

@@ -25,7 +25,7 @@
 
 <style>
   .marks { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
-  .open { max-height: min(201px, 32vh); overflow-y: auto; } /* room for the words, however many there are */
+  .open { max-height: min(160px, 22vh); overflow-y: auto; } /* room for the words, however many there are */
   li { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 4px; background: var(--over); }
   .picture { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
   .picture i { color: var(--ink-3); font-size: 14px; }

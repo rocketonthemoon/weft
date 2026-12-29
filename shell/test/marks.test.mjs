@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-marks-"));
@@ -90,6 +90,7 @@ test("a click marks an element, and its outline stays with it when the page scro
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save", exact: true }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
   await tool().click();
   const h = await still("h1");
   await win.mouse.move(h.x + 20, h.y + h.height / 2);
@@ -224,6 +225,7 @@ test("a picture arrives where it belongs, also if the person goes to another thr
   const other = async () => { await button("Threads").first().click(); await win.locator(".menu .item:not(.on) .pick").first().click(); };
   await button("New thread").first().click(); // what is in the message comes along
   await win.locator(".right").getByText("New thread", { exact: true }).first().waitFor();
+  await pickModel(win);
   await tool().click();
   await click("p");
   await rows().nth(had).waitFor();

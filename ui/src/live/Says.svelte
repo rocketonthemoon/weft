@@ -119,7 +119,7 @@
   .tok-type { color: #9ecbff; }
   a { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   a:hover { text-decoration-color: var(--ink-hi); }
-  .wide { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 3px; }
+  .wide { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 3px; scrollbar-width: thin; }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th, td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: normal; }
   th { background: var(--raised); color: var(--ink-hi); font-weight: 600; border-bottom-color: var(--line-2); }

@@ -2162,7 +2162,8 @@
     if (draw.path) return drawKey(e);
     if (e.key === "Enter" && commenting) { e.preventDefault(); collecting = e.shiftKey; return markHere(e.shiftKey); }
     if (e.key === "Escape") {
-      if (choosing || moving || commenting) setWay("use");
+      if (approved && (editing || proposed)) { proposed = null; editing = false; }
+      else if (choosing || moving || commenting) setWay("use");
       else design.none();
       return;
     }
@@ -2329,10 +2330,10 @@
     const active = checks.list.filter((c) => c.on);
     if (!active.length) return null;
     const states = active.map((c) => ({ name: c.name, status: checks!.last[c.id]?.status ?? "" }));
-    if (states.some((s) => s.status === "running")) return { kind: "working" as const, text: `Checking ${states.find((s) => s.status === "running")!.name}` };
+    if (states.some((s) => s.status === "running")) return { kind: "working" as const, name: `Checking ${states.find((s) => s.status === "running")!.name}`, status: "" };
     const failedList = states.filter((s) => s.status === "failed");
-    if (failedList.length) return { kind: "failed" as const, text: `${failedList.length === 1 ? failedList[0].name : `${failedList.length} checks`} failed` };
-    if (states.every((s) => s.status === "passed")) return { kind: "done" as const, text: active.length === 1 ? `${active[0].name} passed` : `${active.length} checks passed` };
+    if (failedList.length) return { kind: "failed" as const, name: failedList.length === 1 ? failedList[0].name : `${failedList.length} checks`, status: "failed" };
+    if (states.every((s) => s.status === "passed")) return { kind: "done" as const, name: active.length === 1 ? active[0].name : `${active.length} checks`, status: "passed" };
     return null;
   });
 
@@ -2370,7 +2371,7 @@
 {/snippet}
 
 <div class="weft" use:threads.weave style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
-  <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1>{project?.name ?? "weft"}</h1><div class="panes">
+  <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Right pane" title="Right pane (Ctrl+Alt+B)" aria-pressed={agentShown} disabled={home} onclick={() => showPane("right", !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button>
@@ -2454,7 +2455,7 @@
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!draw.boards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{:else if !home}<div class="bar" class:behind={covered}>
       {@render where()}
-      {#if checkPill}<button class="check-pill" class:bad={checkPill.kind === "failed"} title="Open Run and checks" onclick={() => openLeft("run")}><State is={checkPill.kind} /><span>{checkPill.text}</span></button>{/if}
+      {#if checkPill}<button class="check-pill" class:bad={checkPill.kind === "failed"} title="Open Run and checks" onclick={() => openLeft("run")}><State is={checkPill.kind} /><span class="cname">{checkPill.name}</span>{#if checkPill.status}<span class="cstate">{checkPill.status}</span>{/if}</button>{/if}
       <span class="space"></span>
       <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
@@ -2496,7 +2497,7 @@
           <Home {projects} {about} agent={agents.agent?.name ?? ""} agents={agents.list.length} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
         </div>
       {/if}
-      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path}<div class="with" inert={appHidden}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
+      {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path && !(project && (!approved || proposed || editing))}<div class="with" inert={appHidden}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
       {@render lines(true)}
       <div class="world" inert={appHidden} class:gliding style:transform="translate({cam.x}px, {cam.y}px) scale({cam.z})" style:--z={cam.z}>
         {#each canvas.artboards as a (a.id)}
@@ -2559,7 +2560,8 @@
           {#if a && list.length}
             {@const badges = model.markBadges(list, cam.z)}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
-              {#each list as m, i (m.id)}<div class="mark" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px">{#if draft.marks.length > 1}<b>{m.n}</b>{/if}</div>{/each}
+              {#each list as m, i (m.id)}<div class="mark" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"></div>{/each}
+              {#if draft.marks.length > 1}{#each list as m, i (m.id)}<div class="mark-badge" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><b>{m.n}</b></div>{/each}{/if}
             </div>
           {/if}
         {/each}{/if}
@@ -2722,7 +2724,8 @@
   .check-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 200px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink); font-size: 12px; }
   .check-pill:hover { border-color: var(--ink-hi); color: var(--ink-hi); }
   .check-pill.bad { border-color: var(--madder); color: var(--madder); }
-  .check-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .check-pill .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .check-pill .cstate { flex: none; font-weight: 600; white-space: nowrap; }
   @container (max-width: 560px) { .check-pill { display: none; } }
   .space { flex: 1; }
   .zoom { position: relative; }
@@ -2758,13 +2761,14 @@
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
-  /* The number stands on the outline, so that it covers nothing of what is marked. At the top of a page it stands under it, and only inside of what fills the page. */
-  .mark b { position: absolute; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
-  .mark.under b { top: 100%; bottom: auto; transform-origin: 0 0; }
-  .mark.right b { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
-  .mark.under.right b { transform-origin: 100% 0; }
-  .mark.inside b { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
-  .mark.inside.right b { left: auto; right: 0; transform-origin: 100% 0; }
+  /* Render badges in a second sibling pass above all .mark outlines so later boxes never occlude earlier numbers. */
+  .mark-badge { position: absolute; z-index: 2; pointer-events: none; }
+  .mark-badge b { position: absolute; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .mark-badge.under b { top: 100%; bottom: auto; transform-origin: 0 0; }
+  .mark-badge.right b { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
+  .mark-badge.under.right b { transform-origin: 100% 0; }
+  .mark-badge.inside b { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
+  .mark-badge.inside.right b { left: auto; right: 0; transform-origin: 100% 0; }
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
   /* On a page of any colour: a light line with a dark one on both sides. */
   .same { position: absolute; border: calc(1px * var(--u)) solid var(--blue); box-shadow: var(--around); }
@@ -2838,6 +2842,7 @@
   .acts { position: absolute; right: -9px; top: 0; bottom: 6px; display: flex; align-items: center; padding-left: 6px; background: var(--canvas, var(--table)); opacity: 0; }
   .acts.none { display: none; } /* they would hide the whole name */
   .tab:hover .acts, .tab:focus-within .acts { opacity: 1; }
+  .tab:hover .from, .tab:focus-within .from { opacity: 0; }
   footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; min-width: 0; overflow: hidden; padding: 0 14px; font-size: 12px; white-space: nowrap; }
   footer .app { display: inline-flex; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; align-items: center; gap: 6px; }
   footer .toggle { flex: none; }

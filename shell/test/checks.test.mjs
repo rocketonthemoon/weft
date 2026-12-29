@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, shut, withRightPane, windowOf } from "./panes.mjs";
+import { ownAgent, pickModel, shut, withRightPane, windowOf } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-checks-"));
@@ -46,6 +46,7 @@ before(async () => {
   await win.getByLabel("Command").fill(fake);
   await win.getByRole("button", { name: "Save" }).click();
   await win.getByRole("button", { name: "Close the settings" }).click();
+  await pickModel(win);
 });
 after(async () => {
   await shut(weft, path.join(tmp, "state"));
@@ -145,6 +146,7 @@ test("Stop ends a check, and a switch works at once", async () => {
 
 test("the agent finds checks in any language, and the person decides", async () => {
   await win.getByRole("button", { name: "New thread", exact: true }).first().click();
+  await pickModel(win);
   await win.getByRole("button", { name: "Run", exact: true }).first().click();
   if (!(await run().count())) await win.getByRole("button", { name: "Run", exact: true }).first().click();
   writeFileSync(path.join(project, "Makefile"), "verify: words\n\t@node -e 0\nwords:\n\techo words\n");
