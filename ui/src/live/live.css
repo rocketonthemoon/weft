@@ -21,8 +21,9 @@
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03", "tnum"; font-optical-sizing: none; user-select: none; }
 code, pre { font-feature-settings: "liga" 0, "calt" 0; }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-button { white-space: nowrap; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease; }
+button:active:enabled:not(.row, .pick, .head, .sum, .tab, [role="tab"]) { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:enabled { transform: none; } }
 input:is([type="radio"], [type="checkbox"]) { width: 16px; height: 16px; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { border: 3px solid transparent; background: var(--edge) content-box; }

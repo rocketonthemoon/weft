@@ -134,6 +134,127 @@ func made(name string) bool {
 	})
 }
 
+// isTokenChar reports whether c is part of an HTML/CSS/JS identifier or class token.
+func isTokenChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// indexToken finds needle in text at token boundaries (so "btn" does not match "play-btn").
+func indexToken(text, needle string, wholeToken bool) int {
+	if !wholeToken {
+		return strings.Index(text, needle)
+	}
+	for off := 0; off < len(text); {
+		i := strings.Index(text[off:], needle)
+		if i < 0 {
+			return -1
+		}
+		pos := off + i
+		beforeOK := pos == 0 || !isTokenChar(text[pos-1])
+		after := pos + len(needle)
+		afterOK := after == len(text) || !isTokenChar(text[after])
+		if beforeOK && afterOK {
+			return pos
+		}
+		off = pos + 1
+	}
+	return -1
+}
+
+// findInTemplates locates dynamically rendered elements (such as HTML built inside JS template literals)
+// by matching their id or distinctive class names in project source files. Returns Likely (never Exact).
+func findInTemplates(dir string, files []string, el source.Element) (string, int) {
+	type query struct {
+		needle     string
+		wholeToken bool
+	}
+	var queries []query
+	if id := strings.TrimSpace(el.Attrs["id"]); len(id) >= 2 {
+		queries = append(queries,
+			query{`id="` + id + `"`, false},
+			query{`id='` + id + `'`, false},
+			query{`"` + id + `"`, false},
+			query{`'` + id + `'`, false},
+			query{"#" + id, true},
+		)
+	}
+	classes := make([]string, 0, len(el.Classes))
+	for _, cls := range el.Classes {
+		if len(cls) >= 3 && !strings.ContainsAny(cls, " :[]/()") {
+			classes = append(classes, cls)
+		}
+	}
+	// Prefer more specific classes (hyphenated/underscored, then longer) over generic ones like "box" or "active".
+	slices.SortStableFunc(classes, func(a, b string) int {
+		aSpec := strings.ContainsAny(a, "-_")
+		bSpec := strings.ContainsAny(b, "-_")
+		if aSpec != bSpec {
+			if aSpec {
+				return -1
+			}
+			return 1
+		}
+		return len(b) - len(a)
+	})
+	for _, cls := range classes {
+		queries = append(queries, query{cls, true})
+	}
+	if len(queries) == 0 {
+		return "", 0
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", 0
+	}
+	defer func() { _ = root.Close() }()
+	// Prefer markup/script files where elements are created over stylesheets, skipping compiled output trees.
+	rank := func(f string) int {
+		parts := strings.Split(f, "/")
+		for _, p := range parts[:len(parts)-1] {
+			if p == "target" || p == "build" || p == "out" {
+				return 3
+			}
+		}
+		switch strings.ToLower(filepath.Ext(f)) {
+		case ".html", ".htm", ".svelte", ".vue", ".jsx", ".tsx", ".astro":
+			return 0
+		case ".js", ".mjs", ".ts":
+			return 1
+		case ".css", ".scss":
+			return 2
+		default:
+			return 3
+		}
+	}
+	candidates := make([]string, 0, len(files))
+	for _, f := range files {
+		if rank(f) < 3 {
+			candidates = append(candidates, f)
+		}
+	}
+	slices.SortStableFunc(candidates, func(a, b string) int { return rank(a) - rank(b) })
+	for _, q := range queries {
+		for _, f := range candidates {
+			info, err := root.Stat(filepath.FromSlash(f))
+			if err != nil || !info.Mode().IsRegular() || info.Size() > 512<<10 {
+				continue
+			}
+			b, err := root.ReadFile(filepath.FromSlash(f))
+			if err != nil {
+				continue
+			}
+			text := string(b)
+			idx := indexToken(text, q.needle, q.wholeToken)
+			if idx < 0 {
+				continue
+			}
+			line := 1 + strings.Count(text[:idx], "\n")
+			return f, line
+		}
+	}
+	return "", 0
+}
+
 func (s *Server) sourceRoutes() {
 	// Where elements of a page come from.
 	lookInProject(s, "/live/source", func(ctx context.Context, ss *session, in struct {
@@ -162,6 +283,10 @@ func (s *Server) sourceRoutes() {
 				}
 				if a := t.Class(); a != nil && a.Fixed {
 					l.Class = a.Value
+				}
+			} else if p >= 0 && p < len(in.Nodes) {
+				if file, line := findInTemplates(ss.project.Folder, ss.code.files, in.Nodes[p].Element); file != "" {
+					l.Sure, l.File, l.Line = source.Likely, file, line
 				}
 			}
 			out = append(out, l)

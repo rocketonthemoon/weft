@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowFraming, anywhere, guard, guardWindows, mayOpen, permission, savesFile } from "../src/guard.mjs";
+import { allowFraming, anywhere, guard, guardWindows, mayOpen, noCache, permission, savesFile } from "../src/guard.mjs";
 
 test("only the rules against framing are taken out", () => {
   assert.deepEqual(allowFraming({
@@ -59,6 +59,50 @@ test("permission handler scopes mediaTypes, refuses caching null origins, and en
   assert.equal(await request(wc, "geolocation", { requestingUrl: "about:blank" }), true);
   assert.equal(asks.filter((a) => a.startsWith("null ")).length, 2);
   assert.equal(checkHandler(wc, "geolocation", "about:blank"), false);
+});
+
+test("localhost preview responses strip cache headers and set no-store", () => {
+  assert.deepEqual(noCache({
+    "Content-Type": ["text/css"],
+    ETag: ['"abc"'],
+    "Last-Modified": ["Tue, 29 Dec 2026 06:00:00 GMT"],
+    "Cache-Control": ["public, max-age=3600"],
+    Expires: ["Wed, 30 Dec 2026 06:00:00 GMT"],
+    Pragma: ["cache"],
+  }), {
+    "Content-Type": ["text/css"],
+    "Cache-Control": ["no-store, must-revalidate"],
+  });
+
+  let beforeSend, headersReceived;
+  const session = {
+    webRequest: {
+      onBeforeSendHeaders: (fn) => { beforeSend = fn; },
+      onHeadersReceived: (fn) => { headersReceived = fn; },
+    },
+    setPermissionRequestHandler() {},
+    setPermissionCheckHandler() {},
+  };
+  const noop = () => {};
+  const wc = { id: 1, session, mainFrame: {}, on: noop, ipc: { on: noop } };
+  guard({
+    win: { webContents: wc, isDestroyed: () => false },
+    core: { origin: "http://127.0.0.1:4000", secret: "s" },
+    app: () => "http://localhost:8080",
+    ask: async () => false,
+  });
+
+  let reqOut;
+  beforeSend({ url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"', "If-Modified-Since": "now", Accept: "text/css" } }, (r) => { reqOut = r; });
+  assert.equal(reqOut.requestHeaders["If-None-Match"], undefined);
+  assert.equal(reqOut.requestHeaders["If-Modified-Since"], undefined);
+  assert.equal(reqOut.requestHeaders["Cache-Control"], "no-cache");
+  assert.equal(reqOut.requestHeaders.Accept, "text/css");
+
+  let resOut;
+  headersReceived({ webContentsId: 1, resourceType: "stylesheet", url: "http://localhost:8080/styles.css", responseHeaders: { ETag: ['"v1"'], "Content-Type": ["text/css"] } }, (r) => { resOut = r; });
+  assert.equal(resOut.responseHeaders.ETag, undefined);
+  assert.deepEqual(resOut.responseHeaders["Cache-Control"], ["no-store, must-revalidate"]);
 });
 
 test("guardWindows denies core.origin and sets explicit safe webPreferences", () => {

@@ -274,6 +274,7 @@ func (s *Server) fileRoutes() {
 			return nil, err
 		}
 		ss.revs.delete(name)
+		_, _ = syncStaticAsset(ss.project.Folder, name)
 		return map[string]any{"rev": revOf([]byte(in.Text))}, nil
 	})
 }

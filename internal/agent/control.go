@@ -224,6 +224,68 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 	return Refused("The person stopped this.")
 }
 
+// AskQuestion shows an interactive multiple-choice question card to the person and waits for their answer.
+func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
+	m, t := h.m, h.t
+	m.mu.Lock()
+	e := h.entry("ask_question")
+	if e == nil {
+		m.mu.Unlock()
+		select {
+		case <-time.After(150 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		e = h.entry("ask_question")
+	}
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		return "", Refused("The person stopped this.")
+	}
+	own := false
+	if e == nil {
+		own = true
+		e = t.add(&Entry{Type: "tool", Tool: &Tool{ID: "weft:" + rand.Text(), Kind: "other", Status: "in_progress"}})
+	}
+	q.Text = Plain(q.Text)
+	for i := range q.Options {
+		q.Options[i] = Plain(q.Options[i])
+	}
+	e.Tool.Words, e.Tool.Weft = "Question for you", "ask_question"
+	e.Tool.Question = &q
+	choices := make([]Choice, 0, len(q.Options)+1)
+	for i, opt := range q.Options {
+		choices = append(choices, Choice{ID: fmt.Sprintf("opt:%d", i), Name: opt, Kind: "question_option"})
+	}
+	choices = append(choices, Choice{ID: "custom", Name: "Other", Kind: "question_custom"})
+	e.Tool.Choices = choices
+	id, instead := m.askPerson(ctx, t, e)
+	answer := ""
+	switch {
+	case id == "":
+		if own && e.Tool.Status == "in_progress" {
+			e.Tool.Status = "stopped"
+			m.entryChanged(t, e)
+		}
+		return "", Refused("The person stopped this.")
+	case instead != nil && strings.TrimSpace(instead.Text) != "":
+		answer = strings.TrimSpace(instead.Text)
+	case strings.HasPrefix(id, "opt:"):
+		var idx int
+		if _, err := fmt.Sscanf(id, "opt:%d", &idx); err == nil && idx >= 0 && idx < len(q.Options) {
+			answer = q.Options[idx]
+		}
+	default:
+		answer = id
+	}
+	e.Tool.Question.Answer = answer
+	if own && e.Tool.Status == "in_progress" {
+		e.Tool.Status = "completed"
+	}
+	m.entryChanged(t, e)
+	return answer, nil
+}
+
 // entry is the running call of a tool in the thread, if the agent told about it. m.mu is held.
 func (h *Hand) entry(tool string) *Entry {
 	for _, e := range slices.Backward(h.t.entries) {

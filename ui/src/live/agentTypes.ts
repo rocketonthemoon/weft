@@ -1,7 +1,7 @@
 // What the core tells about agents and their threads.
 export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
 export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
-export interface Picture { data: string; mime: string }
+export interface Picture { data: string; mime: string; name?: string; page?: string }
 export interface About { page: string; address?: string; element?: string; source?: string }
 /** A place on a page that the person marked. label: for the person. key and at (where it is): only for as long as it is in the message. */
 export interface Mark extends About { label: string; image?: Picture; key?: number; at?: { path: string; width: number; height: number; spot: Spot } }
@@ -12,9 +12,10 @@ export interface Line { op: " " | "+" | "-"; text: string }
 export interface Hunk { oldLine: number; newLine: number; lines: Line[]; yours?: boolean }
 export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
 export interface Choice { id: string; name: string; kind: string }
+export interface Question { text: string; options?: string[]; multi?: boolean; answer?: string }
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
-  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; always?: string; words?: string; weft?: string;
+  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; always?: string; words?: string; weft?: string;
   /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
   why?: string; outside?: boolean; command?: string; dir?: string; more?: string;
 }
@@ -40,7 +41,7 @@ export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Waiting { id: number; text: string; given?: boolean; kept?: boolean; from?: string }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
-  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; stopping?: boolean;
+  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; signInUrl?: string; stopping?: boolean;
   halted?: boolean; goal?: Goal; quota?: Quota; failing?: string[]; // checks that failed at the end
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: Waiting[]; midway?: boolean /* it reads messages while it works */; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;

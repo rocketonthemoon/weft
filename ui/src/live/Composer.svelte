@@ -9,8 +9,8 @@
 
   import { many } from "./usage.ts";
 
-  let { agents, draft = $bindable(), pages, onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
-    agents: Agents; draft: Request; pages: string[];
+  let { agents, draft = $bindable(), pages, activePage = "", onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[]; activePage?: string;
     onpage: (page: string) => void; onpowers: () => void; onusage: (again?: boolean) => void; onschedule: (text?: string) => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
@@ -44,9 +44,28 @@
   const instead = $derived((!!no || free) && !older);
 
   let sending = $state(false);
+  const isQuestion = $derived(!!agents.question?.tool?.question);
   async function reject() {
     if (sending || !(no || free) || empty) return;
     if (command.test(draft.text)) return send(); // the question stays
+    if (isQuestion) {
+      const q = agents.question;
+      sending = true;
+      try {
+        if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
+        const { more, ...r } = $state.snapshot(draft) as Request;
+        if (more) r.text = `${r.text}\n\n---\n${more}`;
+        const from = agents.open;
+        draft = { text: "", images: [], about: null, marks: [], files: [] };
+        was = "";
+        found = [];
+        sending = false;
+        await onanswer("custom", r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+      } finally {
+        sending = false;
+      }
+      return;
+    }
     if (!no) {
       const from = agents.open;
       try { await agents.act("stop"); }
@@ -78,6 +97,24 @@
   export async function focus() {
     await tick();
     box?.focus();
+  }
+  export function openModel() {
+    if (models.length) opened = primaryModel?.id ?? models[0].id;
+    else first();
+  }
+  export function needsModelSelection() {
+    return needsModel;
+  }
+  export function promptModel() {
+    bad = false;
+    if (primaryModel) {
+      hint = "Choose a model before sending.";
+      opened = primaryModel.id;
+    } else {
+      hint = "Loading models — choose one before sending.";
+      if (t) { wants = true; wantId = t.id; }
+      else first();
+    }
   }
 
   /** What weft does itself with a message. */
@@ -140,6 +177,10 @@
       const plan = draft.text.match(/^\s*\/schedule(?:\s+([^]*))?$/);
       if (plan) { draft.text = ""; found = []; return onschedule(plan[1]?.trim()); }
       if (!agents.agent) return onnone();
+      if (needsModel) {
+        promptModel();
+        return;
+      }
       const { more, ...r } = $state.snapshot(draft) as Request;
       if (more) r.text = `${r.text}\n\n---\n${more}`;
       let from = agents.open;
@@ -288,8 +329,17 @@
       });
       if (!url) continue;
       if (agents.open !== from || draft !== target) return;
-      target.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type });
+      const page = draft.about?.page || activePage || undefined;
+      target.images.push({ data: url.slice(url.indexOf(",") + 1), mime: f.type, ...(f.name ? { name: f.name } : {}), ...(page ? { page } : {}) });
     }
+  }
+
+  function dropFiles(e: DragEvent) {
+    if (!e.dataTransfer?.files?.length) return;
+    const imgs = [...e.dataTransfer.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (!imgs.length) return;
+    e.preventDefault();
+    add(imgs);
   }
 
   function paste(e: ClipboardEvent) {
@@ -319,17 +369,35 @@
   const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
   const order = (o: Option) => ["model", "thought_level"].indexOf(o.category || o.id) + 1 || 3;
   const models = $derived(offered.filter((o) => o !== mode).sort((a, b) => order(a) - order(b)));
+  const primaryModel = $derived(models.find((o) => (o.category || o.id) === "model") ?? models[0]);
   const said = (o: Option) => o.values.find((v) => v.value === o.value)?.name ?? o.value;
-  // Without a thread nobody knows yet what the agent offers. Asking for the model starts one, and shows its models as soon as they are there.
+  // Require an explicit model choice on every fresh thread (when multiple models exist) so a new thread never silently spends credits on an expensive default.
+  let chosenModel = $state<Record<string, boolean>>({});
+  const freshThread = $derived(agents.entries.length === 0 && (!t || (t.status !== "working" && t.status !== "asking" && !t.queue.length)));
+  const modelUnpicked = $derived(freshThread && !!t && !!primaryModel && primaryModel.values.length > 1 && !chosenModel[t.id]);
+  const needsModel = $derived(freshThread && (!t ? !!agents.agent : (t.status === "starting" && !models.length) || modelUnpicked));
+  // Without a thread nobody knows yet what the agent offers. Preload models automatically when an agent is connected so the user can choose before sending.
   let wants = $state(false);
   let wantId = $state("");
   let wantSeq = 0;
   let opened = $state(""); // the setting whose menu is open
+  let preloaded = "";
+  $effect(() => {
+    if (agents.open) return;
+    if (!agents.project || !agents.agent) { preloaded = ""; return; }
+    const key = `${agents.project}:${agents.agent.id}:${agents.threads.length}`;
+    if (preloaded === key) return;
+    preloaded = key;
+    const seq = ++wantSeq;
+    agents.start(agents.agent.id).then((id) => {
+      if (seq === wantSeq && wants && agents.open === id) wantId = id;
+    }, () => {});
+  });
   $effect(() => {
     if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
       wants = false;
       wantId = "";
-      opened = models[0]?.id ?? "";
+      opened = primaryModel?.id ?? models[0]?.id ?? "";
     }
   });
   function first() {
@@ -347,11 +415,18 @@
     });
   }
   const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
-  const set = (option: string, value: string) => agents.act("option", { option, value }).catch(onerror);
+  const set = (option: string, value: string) => {
+    if (t && primaryModel && option === primaryModel.id) {
+      chosenModel = { ...chosenModel, [t.id]: true };
+      if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) hint = "";
+    }
+    return agents.act("option", { option, value }).catch(onerror);
+  };
 </script>
 
 <div class="composer">
-  <div class="field">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="field" ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); }} ondrop={dropFiles}>
   {#if found.length}
     <div class="found" id="found" role="listbox" aria-label="Add">
       {#each found as f, i (i)}
@@ -361,9 +436,20 @@
     </div>
   {/if}
   {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); hint = ""; box.focus(); }} />{/if}
-  {#if draft.images.length}<div class="pictures" class:many={draft.images.length > 1}>{#each draft.images as p, i (i)}
-    <div class="picture"><img src={src(p)} alt="Goes with your message" /><button class="icon" aria-label={draft.images.length > 1 ? `Remove the picture ${i + 1}` : "Remove the picture"} title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
-  {/each}</div>{/if}
+  {#if draft.images.length}
+    <ul class="pictures" aria-label="Attached pictures">
+      {#each draft.images as p, i (i)}
+        <li title={[p.name || `Image ${i + 1}`, p.page].filter(Boolean).join("\n")}>
+          <span class="picture"><img src={src(p)} alt={p.name || `Image ${i + 1}`} /></span>
+          <span class="pic-what">
+            <strong>{#if draft.images.length > 1}<b>{i + 1}</b>{/if}<span>{p.name || `Image ${i + 1}`}</span></strong>
+            {#if p.page}<small>{p.page}</small>{/if}
+          </span>
+          <button class="icon" aria-label={draft.images.length > 1 ? `Remove ${p.name || `picture ${i + 1}`}` : "Remove the picture"} title="Remove" onclick={() => draft.images.splice(i, 1)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if (draft.images.length || draft.marks.length) && t?.met && !t.images}<p class="warn" role="status">{name} can't see pictures. It gets the text about them.</p>{/if}
   {#if chip || loose.length || draft.more}
     <div class="chips">
@@ -390,6 +476,9 @@
       <button class="words" class:first={instead} disabled={sending} aria-busy={sending || undefined} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+    {:else if agents.busy && !empty && !asks.length}
+      <button class="words" disabled={sending} title={`Wait for ${name} to finish (Enter)`} onclick={() => send(false)}>Queue</button>
+      <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={() => send(true)}>Interrupt &amp; send</button>
     {:else}
       <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={() => send()}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
     {/if}
@@ -399,11 +488,12 @@
     <div class="set">
       <div class="models">
       {#if !t || (t.status === "starting" && !models.length)}
-        <button class="option" disabled={!!t || (wants && !agents.open)} title="Choose the model and how hard it thinks" onclick={first}>{t || (wants && !agents.open) ? "Starting" : "Model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
+        <button class="option" class:warn={needsModel} disabled={!!t || (wants && !agents.open)} title="Choose the model and how hard it thinks" onclick={first}>{t || (wants && !agents.open) ? "Loading models…" : "Choose model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
       {#each models as o (o.id)}
-        <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
-          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}><span>{#if order(o) > 1}<span class="d">{o.name}</span>{" "}{/if}{said(o).replace(/ \(recommended\)$/i, "")}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+        {@const pickFirst = modelUnpicked && o === primaryModel}
+        <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label={pickFirst ? `${o.name}: Choose model` : `${o.name}: ${said(o)}`} title={pickFirst ? `Choose a ${o.name.toLowerCase()} before sending (default: ${said(o)})` : o.name} menu={o.name} warn={pickFirst} disabled={t?.status === "starting"} onclosed={() => box.focus()}
+          groups={[{ value: pickFirst ? "" : o.value, items: o.values, take: (v) => set(o.id, v) }]}><span>{#if pickFirst}Choose model{:else}{#if order(o) > 1}<span class="d">{o.name}</span>{" "}{/if}{said(o).replace(/ \(recommended\)$/i, "")}{/if}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/each}
       </div>
       {#if t}
@@ -441,6 +531,7 @@
   }
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
   .option:hover:enabled { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
   .option:disabled { cursor: default; }
   .option i { font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
@@ -459,11 +550,15 @@
   .full .in { stroke: var(--ink-hi); transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray 300ms; }
   .full.near .in { stroke: var(--weld); }
   @media (prefers-reduced-motion: reduce) { .full .in { transition: none; } }
-  .pictures { display: flex; flex-wrap: wrap; gap: 6px; }
-  .picture { position: relative; max-width: 100%; min-width: 32px; }
-  .many img { height: 72px; max-width: 128px; object-fit: cover; object-position: top left; }
-  .picture img { display: block; max-width: 100%; max-height: 120px; border-radius: 2px; background: #fff; }
-  .picture .icon { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; background: var(--well); }
+  .pictures { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; max-height: min(201px, 32vh); overflow-y: auto; }
+  .pictures li { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 4px; background: var(--over); }
+  .picture { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
+  .picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 50%; }
+  .pic-what { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .pic-what strong { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-hi); }
+  .pic-what strong span, .pic-what small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pic-what small { font: 12px/18px var(--mono); color: var(--ink-3); }
+  .pic-what b { display: grid; place-items: center; flex: none; width: 16px; height: 16px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: 2px; background: var(--over); font: 12px/24px var(--mono); }
   .chip.page { background: var(--over); color: var(--ink-hi); }

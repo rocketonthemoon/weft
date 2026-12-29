@@ -41,6 +41,8 @@ func Kinds(folder string, p Plan) []string {
 			kind = "Docker"
 		case strings.HasSuffix(file, ".go"), file == "Makefile":
 			kind = "Go"
+		case file == "pom.xml" || strings.HasPrefix(file, "build.gradle"):
+			kind = "Spring Boot"
 		}
 		if kind == "" || slices.Contains(pages, kind) || slices.Contains(rest, kind) {
 			continue

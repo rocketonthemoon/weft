@@ -328,8 +328,9 @@ func shellPath(sh string) string {
 }
 
 var (
-	escapes = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)`)
-	address = regexp.MustCompile(`https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[a-z0-9.-]+\.localhost)(:\d{2,5})?(/[^\s"'<>),]*)?`)
+	escapes    = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)`)
+	address    = regexp.MustCompile(`https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[a-z0-9.-]+\.localhost)(:\d{2,5})?(/[^\s"'<>),]*)?`)
+	serverPort = regexp.MustCompile(`(?i)(?:tomcat|netty|jetty|undertow|server)\s+started\s+on\s+port(?:s)?:?\s+(\d{2,5})(?:\s*\((https?)\))?`)
 )
 
 // Plain is output as it stands on the screen, without colours and the like. What a program wrote over, such as each turn
@@ -368,8 +369,18 @@ func Plain(output []byte) string {
 
 // Address finds the first address of a local server in output. Colours in the middle of it don't matter.
 func Address(output []byte) string {
-	if !bytes.Contains(output, []byte("http")) {
-		return ""
+	clean := escapes.ReplaceAllString(string(output), "")
+	if bytes.Contains(output, []byte("http")) {
+		if a := strings.TrimRight(address.FindString(clean), "."); a != "" {
+			return a
+		}
 	}
-	return strings.TrimRight(address.FindString(escapes.ReplaceAllString(string(output), "")), ".")
+	if m := serverPort.FindStringSubmatch(clean); m != nil {
+		scheme := strings.ToLower(m[2])
+		if scheme == "" {
+			scheme = "http"
+		}
+		return scheme + "://localhost:" + m[1]
+	}
+	return ""
 }

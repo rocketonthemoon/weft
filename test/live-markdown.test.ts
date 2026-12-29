@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkBlock, checkName, growing, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
+import { checkBlock, checkName, extractQuickChoices, fileLink, growing, highlightCode, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
@@ -58,6 +58,30 @@ test("table separator parsing avoids catastrophic backtracking and matches exact
   assert.ok(performance.now() - start < 1000, "table separator check took too long");
   assert.equal(markdown("| a | b |\n--- | ---")[0].kind, "table");
   assert.equal(markdown("| a | b |\n| --- | nope")[0].kind, "text");
+});
+
+test("headings, blockquotes, dividers, strikethrough, file chips, and code tokens", () => {
+  const b = markdown("## Sub\n\n> quoted line\n> second\n\n---\n\n~~old~~ text");
+  assert.deepEqual(b.map((x) => x.kind), ["heading", "quote", "hr", "text"]);
+  assert.equal(b[0].kind === "heading" && b[0].level, 2);
+  assert.deepEqual(inline("~~gone~~"), [{ kind: "strike", text: "gone" }]);
+
+  assert.deepEqual(fileLink("file:///proj/src/styles.css#L687-L702"), { path: "/proj/src/styles.css", line: 687, label: "styles.css:687-702" });
+  assert.deepEqual(fileLink("file:///C:/app/main.go#L12"), { path: "C:/app/main.go", line: 12, label: "main.go:12" });
+  assert.equal(fileLink("https://example.com/a.ts"), null);
+  assert.equal(fileLink("javascript:alert(1)"), null);
+
+  const toks = highlightCode('const x = "hi"; // note', "ts");
+  assert.ok(toks.some((t) => t.kind === "kw" && t.text === "const"));
+  assert.ok(toks.some((t) => t.kind === "str" && t.text === '"hi"'));
+  assert.ok(toks.some((t) => t.kind === "com" && t.text === "// note"));
+
+  const q = extractQuickChoices("Which one would you like changed to `48px`?\n\n- [1] Playlist cover artwork\n- [2] Now Playing artwork\n- [3] Library thumbnail icons");
+  assert.deepEqual(q, {
+    question: "Which one would you like changed to 48px?",
+    options: ["Playlist cover artwork", "Now Playing artwork", "Library thumbnail icons"],
+  });
+  assert.equal(extractQuickChoices("Summary of changes:\n\n- Updated CSS\n- Fixed bug"), null);
 });
 
 test("non-http links stay structured AST nodes and block validators cap size and types", () => {

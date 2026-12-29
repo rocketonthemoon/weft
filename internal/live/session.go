@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -64,6 +65,8 @@ const (
 type proc struct {
 	runplan.Process
 	Status  string `json:"status"`
+	Ready   bool   `json:"ready,omitempty"`
+	Stage   string `json:"stage,omitempty"`
 	Code    int    `json:"code"`
 	Address string `json:"address"`
 	Problem string `json:"problem,omitempty"`
@@ -134,7 +137,7 @@ func (s *Server) running() State {
 		st.Routes = append(st.Routes, ss.routes...)
 		maps.Copy(st.Sources, ss.sources)
 		for _, p := range ss.procs {
-			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own, By: p.By})
+			st.Processes = append(st.Processes, proc{Process: p.Process, Status: p.Status, Ready: p.Ready, Stage: p.Stage, Code: p.Code, Address: p.Address, Problem: p.Problem, Quiet: p.Quiet, Own: p.Own, By: p.By})
 		}
 	}
 	return st
@@ -450,7 +453,7 @@ func (s *Server) start(ss *session, p *proc) {
 	s.mu.Lock()
 	p.run++
 	run := p.run
-	p.stopped, p.Status, p.Code, p.Address, p.Problem, p.said, p.boxes, p.past, p.term = false, waiting, 0, "", "", "", nil, nil, nil
+	p.stopped, p.Status, p.Ready, p.Stage, p.Code, p.Address, p.Problem, p.said, p.boxes, p.past, p.term = false, waiting, false, "Starting", 0, "", "", "", nil, nil, nil
 	p.flow = nil
 	s.send(message{Type: "clear", ID: p.ID})
 	s.mu.Unlock()
@@ -496,6 +499,10 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 				return
 			}
 			tail = append(tail, b...)
+			if st := detectStage(tail); st != "" && st != p.Stage && !p.Ready {
+				p.Stage = st
+				s.changed()
+			}
 			// An address at the very end may still be coming.
 			if a := term.Address(tail[:lastBreak(tail)]); a != "" {
 				if origin, err := AppOrigin(a); err == nil {
@@ -504,7 +511,8 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 						p.said = origin
 						return
 					}
-					p.Address, p.Problem = origin, ""
+					p.Address, p.Problem, p.Stage = origin, "", "Waiting for HTTP"
+					s.changed()
 					go s.whenAnswering(p, run, origin)
 				}
 			}
@@ -526,7 +534,7 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 			if p.stopped {
 				code, p.Problem = 0, "" // the person ended it, whatever it says about that
 			}
-			p.Status, p.Code, p.halt, p.term = ended, code, nil, nil
+			p.Status, p.Ready, p.Stage, p.Code, p.halt, p.term = ended, false, "", code, nil, nil
 			if port, ok := term.PortTaken(p.past); ok && code != 0 {
 				p.Problem = portTaken(port)
 			}
@@ -542,10 +550,18 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 		},
 	})
 	if err != nil {
-		p.Status, p.Code, p.Problem = ended, -1, "The command could not start: "+err.Error()
+		p.Status, p.Ready, p.Stage, p.Code, p.Problem = ended, false, "", -1, "The command could not start: "+err.Error()
 		s.output(p, []byte(p.Problem+"\r\n"))
 	} else {
 		p.Status, p.term, p.halt = status, t, t.Stop
+		if status == setup {
+			p.Stage = "Installing dependencies"
+		} else if p.Stage == "" {
+			p.Stage = "Starting"
+		}
+		if status == running && isJVMProcess(p) {
+			go s.watchStaticResources(ss, p, run)
+		}
 		if tool != "" {
 			began := time.Now()
 			p.halt = func() { s.endBoxes(ss, p, t, tool, began) }
@@ -553,6 +569,41 @@ func (s *Server) exec(ss *session, p *proc, run int, command, status string, nex
 		}
 	}
 	s.changed()
+}
+
+func detectStage(tail []byte) string {
+	low := strings.ToLower(term.Plain(tail[max(0, len(tail)-2048):]))
+	switch {
+	case strings.Contains(low, "started ") && strings.Contains(low, " in ") && strings.Contains(low, "seconds"):
+		return "Starting server"
+	case strings.Contains(low, "starting ") && (strings.Contains(low, "application") || strings.Contains(low, "tomcat") || strings.Contains(low, "spring")):
+		return "Starting Spring Boot"
+	case strings.Contains(low, "tomcat initialized") || strings.Contains(low, "netty") || strings.Contains(low, "jetty"):
+		return "Starting server"
+	case strings.Contains(low, "compiling") || strings.Contains(low, "maven-compiler") || strings.Contains(low, "compilejava") || strings.Contains(low, "building ") || strings.Contains(low, "bundling"):
+		return "Compiling"
+	case strings.Contains(low, "downloading") || strings.Contains(low, "resolving"):
+		return "Installing dependencies"
+	}
+	return ""
+}
+
+// watchStaticResources keeps Maven/Gradle classpath static resources in sync while a JVM server runs so static
+// CSS/HTML/JS edits take effect immediately without a full JVM restart.
+func (s *Server) watchStaticResources(ss *session, p *proc, run int) {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		s.mu.Lock()
+		alive := s.session == ss && p.run == run && !p.stopped && p.Status != ended
+		dir := p.Dir
+		folder := ss.project.Folder
+		s.mu.Unlock()
+		if !alive {
+			return
+		}
+		syncStaticTree(folder, dir)
+	}
 }
 
 func portTaken(port string) string {
@@ -568,7 +619,7 @@ func lastBreak(b []byte) int {
 	return 0
 }
 
-// whenAnswering puts the app on the canvas as soon as it takes connections.
+// whenAnswering puts the app on the canvas as soon as its HTTP server actually answers requests.
 func (s *Server) whenAnswering(p *proc, run int, origin string) {
 	u, err := url.Parse(origin)
 	if err != nil {
@@ -578,6 +629,16 @@ func (s *Server) whenAnswering(p *proc, run int, origin string) {
 	if port == "" {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
+	client := &http.Client{
+		Timeout: 500 * time.Millisecond,
+		Transport: &http.Transport{
+			Proxy:           nil,
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // loopback dev server only
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	defer client.CloseIdleConnections()
+	tcpOnly := 0
 	for end := time.Now().Add(answerWait); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
 		s.mu.Lock()
 		over := p.run != run || p.stopped || p.Status == ended
@@ -585,11 +646,42 @@ func (s *Server) whenAnswering(p *proc, run int, origin string) {
 		if over {
 			return
 		}
-		c, err := net.DialTimeout("tcp", net.JoinHostPort("localhost", port), time.Second)
-		if err != nil {
-			continue
+		if p.Pages {
+			req, reqErr := http.NewRequest(http.MethodGet, origin+"/", nil)
+			if reqErr != nil {
+				return
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				// If TCP is already accepting connections (not refused) and stays non-HTTP across probes, accept TCP readiness.
+				if c, derr := net.DialTimeout("tcp", net.JoinHostPort("localhost", port), 200*time.Millisecond); derr == nil {
+					_ = c.Close()
+					tcpOnly++
+					if tcpOnly < 2 {
+						continue
+					}
+				} else {
+					tcpOnly = 0
+					continue
+				}
+			} else {
+				_ = res.Body.Close()
+			}
+		} else {
+			c, err := net.DialTimeout("tcp", net.JoinHostPort("localhost", port), time.Second)
+			if err != nil {
+				continue
+			}
+			_ = c.Close()
 		}
-		_ = c.Close()
+		s.mu.Lock()
+		if p.run != run || p.stopped || p.Status == ended {
+			s.mu.Unlock()
+			return
+		}
+		p.Ready = true
+		p.Stage = "Ready on :" + port
+		s.mu.Unlock()
 		if p.Pages && origin != s.cfg.Origin {
 			s.setApp(origin)
 		}

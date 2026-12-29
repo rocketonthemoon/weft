@@ -17,7 +17,7 @@
   {#each list as m, i (m)}
     <li title={[m.page, m.element, m.source].filter(Boolean).join("\n")}>
       <span class="picture" aria-busy={onremove && !m.image ? true : undefined}>{#if m.image}<img src={src(m.image)} alt="" />{:else if onremove}<i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>{/if}</span>
-      <span class="what"><strong>{#if list.length > 1}<b>{i + 1}</b>{/if}<span>{m.label || "Area"}</span></strong><small>{m.source ? file(m.source) : m.page}</small></span>
+      <span class="what"><strong>{#if list.length > 1}<b>{i + 1}</b>{/if}<span>{m.label || "Area"}</span></strong><small>{m.source ? `${file(m.source)} · ${m.page}` : m.page}</small></span>
       {#if onremove}<button aria-label="Remove {m.label || 'the area'}" title="Remove" onclick={() => onremove(m)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}
     </li>
   {/each}

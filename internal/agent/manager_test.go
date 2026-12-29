@@ -179,7 +179,7 @@ func TestAConversation(t *testing.T) {
 	}
 
 	// All that belongs to a request arrives.
-	b.must(b.m.Ask(b.thread, Request{Text: "tell", Images: []Image{{"aGk=", "image/png"}}, Files: []string{"a.txt", "../x"},
+	b.must(b.m.Ask(b.thread, Request{Text: "tell", Images: []Image{{Data: "aGk=", Mime: "image/png"}}, Files: []string{"a.txt", "../x"},
 		About: &About{Page: "/trips", Address: "/trips?x=1", Element: "row 1043", Source: "TripRow.tsx"}}))
 	_, list = b.until(Idle)
 	got := list[len(list)-1].Text
@@ -194,8 +194,8 @@ func TestAConversation(t *testing.T) {
 
 	// Several marked places, each with its own picture right behind it.
 	b.must(b.m.Ask(b.thread, Request{Text: "tell", Marks: []Mark{
-		{About: About{Page: "/trips", Element: "row 1043", Source: "TripRow.tsx"}, Label: "Row", Image: &Image{"b25l", "image/png"}},
-		{About: About{Page: "/prices", Element: "the total"}, Label: "Text", Image: &Image{"dHdv", "image/png"}},
+		{About: About{Page: "/trips", Element: "row 1043", Source: "TripRow.tsx"}, Label: "Row", Image: &Image{Data: "b25l", Mime: "image/png"}},
+		{About: About{Page: "/prices", Element: "the total"}, Label: "Text", Image: &Image{Data: "dHdv", Mime: "image/png"}},
 	}}))
 	_, list = b.until(Idle)
 	got = list[len(list)-1].Text
@@ -674,6 +674,41 @@ func TestSignInGivenUp(t *testing.T) {
 		if h, _ := b.until(SignIn); h.Signing != "" || h.Problem != "" {
 			t.Errorf("after giving up: %+v", h)
 		}
+	}
+}
+
+func TestTerminalAuthArgsAndRetry(t *testing.T) {
+	t.Parallel()
+	if got := terminalAuthArgs([]string{"--acp"}, []string{"login"}); !slices.Equal(got, []string{"login"}) {
+		t.Fatalf("expected --acp stripped: %q", got)
+	}
+	if got := terminalAuthArgs([]string{"-y", "@pkg/agent", "acp"}, []string{"auth", "login"}); !slices.Equal(got, []string{"-y", "@pkg/agent", "auth", "login"}) {
+		t.Fatalf("expected trailing acp stripped: %q", got)
+	}
+	if got := terminalAuthArgs([]string{"-y", "@pkg/agent"}, []string{"--login"}); !slices.Equal(got, []string{"-y", "@pkg/agent", "--login"}) {
+		t.Fatalf("expected package args kept: %q", got)
+	}
+	in := filepath.Join(t.TempDir(), "in")
+	b := newBench(t, map[string]string{"FAKE_SIGNIN": in})
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	b.until(SignIn)
+	// Simulate signing in externally via terminal, then clicking "I've signed in — retry".
+	b.must(os.WriteFile(in, nil, 0o600))
+	b.must(b.m.SignIn(b.thread, "retry"))
+	b.until(Idle)
+}
+
+func TestQuestionToolFallbackDetection(t *testing.T) {
+	t.Parallel()
+	for _, title := range []string{"Run ask_question", "AskUserQuestion", "ask_user_question"} {
+		if !isQuestionTool(title) {
+			t.Errorf("expected %q to be detected as question tool", title)
+		}
+	}
+	if isQuestionTool("grep -rn foo") {
+		t.Error("did not expect grep to be detected as question tool")
 	}
 }
 

@@ -5,7 +5,7 @@
 
   let { processes, helper, busy, onrestart, onstop, onshow, onfix, onedit, checks, proposed = $bindable(), chosen = $bindable(), seeker, onseek, onchecks, oncheck, onerror }: { checks: Checks | null; proposed: Check[]; chosen: Chosen | null; seeker: string; onseek: () => void; onchecks: (list: Check[], gone: Check[], repair: boolean) => Promise<unknown>; oncheck: (on: boolean) => void; onerror: (e: unknown) => void; processes: Running[]; helper: string; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
   const failed = (p: Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
-  const says = (p: Running) => (p.status === "running" ? "Running" : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : failed(p) ? "Failed" : "Stopped");
+  const says = (p: Running) => (p.status === "running" ? (p.ready ? "Ready" : p.stage || (p.pages && !p.static ? "Starting" : "Running")) : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : failed(p) ? "Failed" : "Stopped");
   const why = (p: Running) => p.problem || (p.code > 0 ? `It ended with code ${p.code}. The terminal says why.` : "");
   const up = $derived(processes.some((p) => p.status !== "ended"));
 </script>
@@ -16,7 +16,7 @@
 </div>
 {#each processes as p (p.id)}
   <article aria-label={p.name}>
-    <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" ? "runs" : "working"} /><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running"}>{says(p)}</span></div>
+    <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" && (p.ready || !p.pages) ? "runs" : "working"} /><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running" && (p.ready || !p.pages)}>{says(p)}</span></div>
     {#if p.static}<p>weft shows the folder itself.</p>{:else}<code title={p.means || p.command}>{p.command}</code>{/if}
     {#if p.address}<p>{p.address}</p>{/if}
     {#if p.status === "running" && p.pages && !p.static && (p.problem || !p.address)}<p>{p.problem || "It gave no address yet."}</p>{/if}

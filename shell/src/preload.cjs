@@ -120,6 +120,7 @@ if (window === window.top) {
       newer: () => ipcRenderer.invoke("newer"),
       getNewer: () => ipcRenderer.invoke("get-newer"),
       openPage: (address) => ipcRenderer.invoke("open-page", address),
+      clearCache: () => ipcRenderer.invoke("clear-cache"),
       front: () => ipcRenderer.invoke("front"),
       openWeb: (address) => ipcRenderer.invoke("open-web", address),
       textSize: (percent) => ipcRenderer.invoke("text-size", percent),
@@ -836,6 +837,47 @@ function editor(say) {
       const el = outer(document.elementFromPoint(x, y)) ?? document.body;
       const r = el.getBoundingClientRect();
       return { place: place(el), tag: el.localName, label: label(el), text: own(el).slice(0, 60), fx: r.width ? (px - r.x) / r.width : 0, fy: r.height ? (py - r.y) / r.height : 0, x: px + scrollX, y: py + scrollY };
+    },
+    describeElement(n) {
+      const el = element(n);
+      if (!el?.isConnected) return null;
+      const r = el.getBoundingClientRect();
+      const selName = (e) => {
+        const tag = e.localName;
+        const id = e.id ? `#${e.id}` : "";
+        const cls = [...e.classList].slice(0, 6).map((c) => `.${c}`).join("");
+        const attr = !id && e.getAttribute("data-testid") ? `[data-testid="${e.getAttribute("data-testid")}"]`
+          : !id && !cls && e.getAttribute("aria-label") ? `[aria-label="${e.getAttribute("aria-label").slice(0, 40)}"]` : "";
+        return tag + id + cls + attr;
+      };
+      const path = [];
+      for (let cur = el; cur && cur !== document.body && path.length < 5; cur = cur.parentElement) path.unshift(selName(cur));
+      const cs = getComputedStyle(el);
+      const bits = [];
+      if (r.width && r.height) bits.push(`${Math.round(r.width)}x${Math.round(r.height)}px`);
+      if (cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") bits.push(`bg ${cs.backgroundColor}`);
+      if (cs.borderRadius && cs.borderRadius !== "0px") bits.push(`radius ${cs.borderRadius}`);
+      if (cs.color) bits.push(`color ${cs.color}`);
+      if (cs.fontSize) bits.push(`font ${cs.fontSize}`);
+      const text = (el.innerText ?? el.getAttribute?.("aria-label") ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+      let view = "";
+      for (const s of ["main h1", "h1", '[role="heading"][aria-level="1"]', "main h2"]) {
+        const h = document.querySelector(s);
+        if (h && h.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) {
+          const t = (h.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+          if (t) { view = t; break; }
+        }
+      }
+      if (!view) view = (document.title || "").trim().slice(0, 80);
+      let desc = path.join(" > ") || el.localName;
+      if (bits.length) desc += ` [${bits.join(", ")}]`;
+      if (text) desc += `, with the text "${text}"`;
+      if (view && view !== text) desc += `, in view "${view}"`;
+      return {
+        element: desc,
+        box: { x: r.x, y: r.y, width: r.width, height: r.height },
+        spot: { place: place(el), tag: el.localName, label: label(el), text: own(el).slice(0, 60), fx: 0, fy: 0, x: r.x + scrollX, y: r.y + scrollY },
+      };
     },
     box: (n) => box(element(n)),
     // Says where these spots are, for as long as there are some.

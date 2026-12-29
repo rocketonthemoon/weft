@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -658,7 +659,24 @@ func ways(list []acp.AuthMethod) []Way {
 	return out
 }
 
+var signInURLPattern = regexp.MustCompile(`https://[^\s"'<>)\]]+`)
+
+// terminalAuthArgs builds the arguments for a terminal sign-in command. When the agent's normal args end with an
+// ACP protocol flag (like --acp or acp) and the sign-in method provides its own subcommand/flags, strip the ACP flag
+// so the CLI runs its interactive login flow instead of trying to start ACP mode.
+func terminalAuthArgs(base, extra []string) []string {
+	out := slices.Clone(base)
+	if len(extra) > 0 && len(out) > 0 {
+		last := out[len(out)-1]
+		if last == "--acp" || last == "acp" {
+			out = out[:len(out)-1]
+		}
+	}
+	return append(out, extra...)
+}
+
 // SignIn signs in the way that the person chose, then goes on. No way gives up the one that waits for the browser.
+// "retry" restarts the agent process to pick up credentials obtained externally (e.g. via terminal login).
 func (m *Manager) SignIn(id, way string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -670,6 +688,24 @@ func (m *Manager) SignIn(id, way string) error {
 		if t.unsign != nil {
 			t.unsign()
 		}
+		return nil
+	}
+	if way == "retry" {
+		if t.inTurn || t.head.Status == Starting {
+			return Refused("The agent is busy right now.")
+		}
+		if t.unsign != nil {
+			t.unsign()
+		}
+		p := t.proc
+		t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL = Starting, "", "", ""
+		m.headChanged(t)
+		m.turns.Go(func() {
+			if p != nil {
+				p.stop()
+			}
+			m.start(t)
+		})
 		return nil
 	}
 	i := slices.IndexFunc(t.head.Ways, func(w Way) bool { return w.ID == way })
@@ -690,10 +726,10 @@ func (m *Manager) SignIn(id, way string) error {
 			env = append(env, k+"="+v)
 		}
 		was := t.head.Status
-		t.head.Status, t.head.Problem, t.head.Signing = Starting, "", "terminal"
+		t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL = Starting, "", "terminal", ""
 		m.headChanged(t)
 		m.turns.Go(func() {
-			err := m.Terminal("Sign in to "+c.Name, c.Command, append(slices.Clone(c.Args), w.args...), env, func(code int) {
+			err := m.Terminal("Sign in to "+c.Name, c.Command, terminalAuthArgs(c.Args, w.args), env, func(code int) {
 				m.mu.Lock()
 				t.head.Signing = ""
 				if code != 0 {
@@ -718,17 +754,42 @@ func (m *Manager) SignIn(id, way string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	was := t.head.Status
-	t.head.Status, t.head.Problem, t.head.Signing, t.unsign = Starting, "", "browser", cancel
+	t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL, t.unsign = Starting, "", "browser", "", cancel
 	m.headChanged(t)
 	m.turns.Go(func() {
+		// Poll stderr briefly while waiting for browser sign-in so any printed OAuth URL can be opened directly.
+		stopScan := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(400 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopScan:
+					return
+				case <-ticker.C:
+					p.mu.Lock()
+					raw := string(p.said)
+					p.mu.Unlock()
+					if u := signInURLPattern.FindString(raw); u != "" {
+						m.mu.Lock()
+						if t.head.Signing == "browser" && t.head.SignInURL != u {
+							t.head.SignInURL = u
+							m.headChanged(t)
+						}
+						m.mu.Unlock()
+					}
+				}
+			}
+		}()
 		_, err := p.conn.Authenticate(ctx, acp.AuthenticateRequest{MethodId: acp.AuthMethodId(w.ID)})
+		close(stopScan)
 		over := ctx.Err()
 		cancel()
 		if over != nil {
 			p.stop() // it still waits for the browser: the next try gets a new one
 		}
 		m.mu.Lock()
-		t.head.Signing, t.unsign = "", nil
+		t.head.Signing, t.head.SignInURL, t.unsign = "", "", nil
 		switch {
 		case over != nil:
 			err = nil
@@ -740,6 +801,14 @@ func (m *Manager) SignIn(id, way string) error {
 		m.mu.Unlock()
 		if !failed {
 			m.start(t) // a new session says by itself whether it still wants a sign-in
+			// Some agents cache unauthenticated state in-process until restarted; retry once with a fresh process.
+			m.mu.Lock()
+			stillNeedsAuth := over == nil && t.head.Status == SignIn && !t.inTurn
+			m.mu.Unlock()
+			if stillNeedsAuth {
+				p.stop()
+				m.start(t)
+			}
 		}
 	})
 	return nil
@@ -1283,7 +1352,20 @@ func (m *Manager) blocks(r Request, images bool) []acp.ContentBlock {
 		out = append(out, acp.TextBlock(r.About.says("", len(r.Images) > 0, images && len(r.Images) > 0)))
 	}
 	if images {
-		for _, i := range r.Images {
+		for idx, i := range r.Images {
+			if i.Name != "" || i.Page != "" {
+				label := "Image"
+				if len(r.Images) > 1 {
+					label = fmt.Sprintf("Image %d of %d", idx+1, len(r.Images))
+				}
+				if i.Name != "" {
+					label += ": " + i.Name
+				}
+				if i.Page != "" {
+					label += " (page " + i.Page + ")"
+				}
+				out = append(out, acp.TextBlock(label))
+			}
 			out = append(out, acp.ImageBlock(i.Data, i.Mime))
 		}
 	}

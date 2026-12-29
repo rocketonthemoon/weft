@@ -177,6 +177,7 @@ func (d *detector) folder(dir string) {
 	d.node(dir)
 	d.django(dir)
 	d.golang(dir)
+	d.java(dir)
 	if len(d.found) == n && d.asItIs(dir) && d.has(dir, "index.html") && !d.inside(dir) {
 		d.add(Process{Name: "Site", Dir: dir, FoundIn: path.Join(dir, "index.html"), Pages: true, Static: true})
 	}
@@ -382,6 +383,31 @@ func (d *detector) golang(dir string) {
 			name, command = serverName(path.Base(at)), "go run ./"+at
 		}
 		d.add(Process{Name: name, Command: command, Dir: dir, FoundIn: path.Join(dir, at, "main.go")})
+	}
+}
+
+func (d *detector) java(dir string) {
+	if pom := d.read(dir, "pom.xml"); strings.Contains(pom, "spring-boot") {
+		cmd := "mvn spring-boot:run"
+		if runtime.GOOS == "windows" && d.has(dir, "mvnw.cmd") {
+			cmd = "mvnw.cmd spring-boot:run"
+		} else if runtime.GOOS != "windows" && d.has(dir, "mvnw") {
+			cmd = "./mvnw spring-boot:run"
+		}
+		d.add(Process{Name: "Spring Boot", Command: cmd, Dir: dir, FoundIn: path.Join(dir, "pom.xml"), Pages: true})
+		return
+	}
+	for _, gradle := range []string{"build.gradle", "build.gradle.kts"} {
+		if body := d.read(dir, gradle); strings.Contains(body, "spring-boot") {
+			cmd := "gradle bootRun"
+			if runtime.GOOS == "windows" && d.has(dir, "gradlew.bat") {
+				cmd = "gradlew.bat bootRun"
+			} else if runtime.GOOS != "windows" && d.has(dir, "gradlew") {
+				cmd = "./gradlew bootRun"
+			}
+			d.add(Process{Name: "Spring Boot", Command: cmd, Dir: dir, FoundIn: path.Join(dir, gradle), Pages: true})
+			return
+		}
 	}
 }
 
