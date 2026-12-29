@@ -285,8 +285,8 @@ func (s turnstile) unlock() { <-s }
 
 // checked is what follows from the checks. m.mu is held.
 func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err error) {
-	if m.closed || (t.checking != nil && t.checking != mine) {
-		return // superseded by a newer check run or closed; do not mutate shared entry, ours, or halted
+	if t.checking != nil && t.checking != mine {
+		return // superseded by a newer check run; do not mutate shared entry, ours, or halted
 	}
 	e.Checks = slices.Clone(e.Checks)
 	if len(e.Checks) == 0 && (err == nil || errors.Is(err, context.Canceled)) {
@@ -297,7 +297,7 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 			e.Checks[i].Status = CheckStopped
 		}
 	}
-	if t.checking != mine { // stopped with no replacement run
+	if t.checking != mine || m.closed { // stopped or closed with no replacement run
 		m.entryChanged(t, e)
 		m.save(t)
 		return
