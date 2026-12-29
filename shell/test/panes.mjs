@@ -102,14 +102,30 @@ export async function access(win, name) {
 
 /** Selects the first model when a fresh thread shows the explicit Choose model gate. */
 export async function pickModel(win) {
+  const picked = win.locator(".composer").getByRole("button", { name: /^Model: (?!Choose model)/ });
+  if (await picked.isVisible().catch(() => false)) return;
+  const start = win.locator(".composer").getByRole("button", { name: "Choose model" });
   const pick = win.locator(".composer").getByRole("button", { name: /^Model: Choose model/ });
-  const appeared = await pick.waitFor({ state: "visible", timeout: 15000 }).then(() => true, () => false);
-  if (!appeared) return;
-  await pick.click();
+  const which = await Promise.race([
+    pick.waitFor({ state: "visible", timeout: 15000 }).then(() => "pick"),
+    start.waitFor({ state: "visible", timeout: 15000 }).then(() => "start"),
+  ]).catch(() => "");
+  if (!which) return;
   const menu = win.getByRole("menu", { name: "Model" });
+  if (which === "start") {
+    await start.click();
+    const opened = await Promise.race([
+      menu.waitFor({ state: "visible", timeout: 15000 }).then(() => "menu"),
+      pick.waitFor({ state: "visible", timeout: 15000 }).then(() => "pick"),
+    ]).catch(() => "");
+    if (!opened) return;
+    if (opened === "pick" && !(await menu.isVisible().catch(() => false))) await pick.click();
+  } else {
+    await pick.click();
+  }
   await menu.waitFor();
   await menu.locator("button").first().click();
-  await win.locator(".composer").getByRole("button", { name: /^Model: (?!Choose model)/ }).waitFor();
+  await picked.waitFor();
 }
 
 /** Ends weft. If it does not end, the test fails and says what weft did last, instead of waiting for ever. */

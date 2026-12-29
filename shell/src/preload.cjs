@@ -249,7 +249,23 @@ function reader() {
     }
     return names.get(el);
   };
-  const lost = (n) => ({ no: String(n).startsWith(letters) ? "That element is not on the page any more. Read the page again." : "There is no such element. The page may have loaded again; read it again." });
+  const sample = () => {
+    const out = [];
+    for (const el of document.querySelectorAll("a[href], button, input, select, textarea, summary, [role='button'], [role='link']")) {
+      if (out.length >= 5) break;
+      if (!seen(el)) continue;
+      const t = title(el);
+      out.push(`[${nameOf(el)}] ${role(el) || el.localName}${t ? ` “${line(t, 40)}”` : ""}`);
+    }
+    return out;
+  };
+  const lost = (n) => {
+    const items = sample();
+    const where = `${location.pathname}${location.search}${document.title ? ` (${line(document.title, 60)})` : ""}`;
+    const hint = items.length ? ` Interactive elements now: ${items.join(", ")}.` : "";
+    const why = String(n).startsWith(letters) ? "That element is not on the page any more." : "There is no such element (the page may have loaded again).";
+    return { no: `${why} Page is ${where}.${hint} Call page_read on ${location.pathname} for fresh IDs.` };
+  };
   const get = (n) => {
     const el = byName.get(n)?.deref();
     return el?.isConnected ? el : null;

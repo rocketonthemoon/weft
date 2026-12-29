@@ -130,7 +130,7 @@ func (s *Server) source(ctx context.Context, ss *session) *source.Index {
 func made(name string) bool {
 	parts := strings.Split(name, "/")
 	return slices.ContainsFunc(parts[:len(parts)-1], func(p string) bool {
-		return strings.HasPrefix(p, ".") || p == "node_modules" || p == "dist" || p == "coverage" || p == "venv"
+		return strings.HasPrefix(p, ".") || p == "node_modules" || p == "dist" || p == "coverage" || p == "venv" || p == "vendor"
 	})
 }
 
@@ -207,18 +207,18 @@ func findInTemplates(dir string, files []string, el source.Element) (string, int
 		return "", 0
 	}
 	defer func() { _ = root.Close() }()
-	// Prefer markup/script files where elements are created over stylesheets, skipping compiled output trees.
+	// Prefer markup/script files where elements are created over stylesheets, skipping compiled output and vendored trees.
 	rank := func(f string) int {
 		parts := strings.Split(f, "/")
 		for _, p := range parts[:len(parts)-1] {
-			if p == "target" || p == "build" || p == "out" {
+			if p == "target" || p == "build" || p == "out" || p == "vendor" {
 				return 3
 			}
 		}
 		switch strings.ToLower(filepath.Ext(f)) {
-		case ".html", ".htm", ".svelte", ".vue", ".jsx", ".tsx", ".astro":
+		case ".html", ".htm", ".svelte", ".vue", ".jsx", ".tsx", ".astro", ".jsp", ".ftl", ".gohtml", ".hbs", ".ejs":
 			return 0
-		case ".js", ".mjs", ".ts":
+		case ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts":
 			return 1
 		case ".css", ".scss":
 			return 2
@@ -226,14 +226,18 @@ func findInTemplates(dir string, files []string, el source.Element) (string, int
 			return 3
 		}
 	}
-	candidates := make([]string, 0, len(files))
+	markup := make([]string, 0, len(files))
+	styles := make([]string, 0)
 	for _, f := range files {
-		if rank(f) < 3 {
-			candidates = append(candidates, f)
+		switch r := rank(f); r {
+		case 0, 1:
+			markup = append(markup, f)
+		case 2:
+			styles = append(styles, f)
 		}
 	}
-	slices.SortStableFunc(candidates, func(a, b string) int { return rank(a) - rank(b) })
-	cache := make(map[string]string, len(candidates))
+	slices.SortStableFunc(markup, func(a, b string) int { return rank(a) - rank(b) })
+	cache := make(map[string]string, len(markup)+len(styles))
 	readOnce := func(f string) (string, bool) {
 		if text, ok := cache[f]; ok {
 			return text, text != ""
@@ -252,21 +256,26 @@ func findInTemplates(dir string, files []string, el source.Element) (string, int
 		cache[f] = text
 		return text, text != ""
 	}
-	for _, q := range queries {
-		for _, f := range candidates {
-			text, ok := readOnce(f)
-			if !ok {
-				continue
+	search := func(list []string) (string, int) {
+		for _, q := range queries {
+			for _, f := range list {
+				text, ok := readOnce(f)
+				if !ok {
+					continue
+				}
+				idx := indexToken(text, q.needle, q.wholeToken)
+				if idx < 0 {
+					continue
+				}
+				return f, 1 + strings.Count(text[:idx], "\n")
 			}
-			idx := indexToken(text, q.needle, q.wholeToken)
-			if idx < 0 {
-				continue
-			}
-			line := 1 + strings.Count(text[:idx], "\n")
-			return f, line
 		}
+		return "", 0
 	}
-	return "", 0
+	if f, line := search(markup); f != "" {
+		return f, line
+	}
+	return search(styles)
 }
 
 func (s *Server) sourceRoutes() {

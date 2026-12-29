@@ -45,8 +45,9 @@
 
   let sending = $state(false);
   const isQuestion = $derived(!!agents.question?.tool?.question);
+  const hasReply = $derived(!empty || (isQuestion && !older && (draft.marks.length > 0 || draft.files.length > 0 || !!draft.about)));
   async function reject() {
-    if (sending || !(no || free) || empty) return;
+    if (sending || !(no || free) || !hasReply) return;
     if (command.test(draft.text)) return send(); // the question stays
     if (isQuestion) {
       const q = agents.question;
@@ -376,24 +377,37 @@
   const freshThread = $derived(agents.entries.length === 0 && (!t || (t.status !== "working" && t.status !== "asking" && !t.queue.length)));
   const modelUnpicked = $derived(freshThread && !!t && !!primaryModel && primaryModel.values.length > 1 && !chosenModel[t.id]);
   const needsModel = $derived(freshThread && modelUnpicked);
-  // Without a thread nobody knows yet what the agent offers. Preload models automatically when an agent is connected so the user can choose before sending.
+  // Without a thread nobody knows yet what the agent offers. Preload lazily when the user interacts with the composer so opening a project to browse code/canvas never spawns an agent process.
   let wants = $state(false);
   let wantId = $state("");
   let wantSeq = 0;
   let opened = $state(""); // the setting whose menu is open
-  let preloaded = "";
+  let preloadKey = "";
+  let preloadState = $state<"idle" | "loading" | "failed">("idle");
   let preloadSeq = 0;
   $effect(() => {
-    if (agents.open) return;
-    if (!agents.project || !agents.agent) { preloaded = ""; return; }
+    const key = agents.project && agents.agent ? `${agents.project}:${agents.agent.id}` : "";
+    if (key !== preloadKey) {
+      preloadKey = key;
+      preloadState = "idle";
+      preloadSeq++;
+    }
+  });
+  function preload() {
+    if (agents.open || !agents.project || !agents.agent) return;
+    if (preloadState === "loading") return;
     const key = `${agents.project}:${agents.agent.id}`;
-    if (preloaded === key) return;
-    preloaded = key;
+    preloadKey = key;
+    preloadState = "loading";
     const seq = ++preloadSeq;
     agents.start(agents.agent.id).then((id) => {
-      if (seq === preloadSeq && wants && agents.open === id) wantId = id;
-    }, () => {});
-  });
+      if (seq !== preloadSeq) return;
+      preloadState = "idle";
+      if (wants && agents.open === id) wantId = id;
+    }, () => {
+      if (seq === preloadSeq) preloadState = "failed";
+    });
+  }
   $effect(() => {
     if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
       wants = false;
@@ -464,9 +478,9 @@
     </div>
   {/if}
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
-  <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => look()} onkeydown={key} onpaste={paste} onblur={() => { cancelSearch(); found = []; }}
+  <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => { preload(); look(); }} onfocus={preload} onkeydown={key} onpaste={paste} onblur={() => { cancelSearch(); found = []; }}
     aria-label="Message {name}" aria-controls={found.length ? "found" : undefined} aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
-    placeholder={no ? "Answer above, or say what to do instead" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
+    placeholder={(no || free) ? (isQuestion ? "Answer above, or reply with custom text…" : "Answer above, or say what to do instead") : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
   {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
   <div class="foot">
@@ -474,7 +488,10 @@
     {#if t?.size}<button class="icon full" class:near={full >= 90} aria-label="Context {full}% full" title="Context: {full}% full. {many(t.used ?? 0)} of {many(t.size)} tokens" onclick={() => onusage(true)}>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{full} 100" /></svg></button>{/if}
     <span class="space"></span>
-    {#if (no || free) && !empty}
+    {#if (no || free) && hasReply}
+      {#if isQuestion && (agents.busy || agents.checking || starts)}
+        <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+      {/if}
       <button class="words" class:first={instead} disabled={sending} aria-busy={sending || undefined} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>

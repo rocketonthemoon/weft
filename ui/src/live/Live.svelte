@@ -110,6 +110,9 @@
       model.reload(canvas, was);
       return was;
     },
+    reloaded() {
+      changesReady = false;
+    },
     async picture(name) {
       // The canvas moves for a picture, so it waits until the person's hands are off it.
       for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || altHeld || commenting || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));

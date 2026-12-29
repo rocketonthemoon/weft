@@ -61,8 +61,15 @@ export function hands({ win, app, tell, ask }) {
     if (!logs.has(name)) logs.set(name, []);
     const list = logs.get(name);
     const now = Date.now();
-    if (list.at(-1)?.line === line) { list.at(-1).times++; list.at(-1).last = now; }
-    else list.push({ line, times: 1, first: list.find((l) => l.line === line)?.first ?? now, last: now });
+    const prevIdx = list.findIndex((l) => l.line === line);
+    if (prevIdx >= 0) {
+      const [item] = list.splice(prevIdx, 1);
+      item.times++;
+      item.last = now;
+      list.push(item);
+    } else {
+      list.push({ line, times: 1, first: now, last: now });
+    }
     if (list.length > MOST) list.shift();
     if (logs.size > 200) logs.delete(logs.keys().next().value);
   };

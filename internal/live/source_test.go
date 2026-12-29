@@ -97,6 +97,19 @@ func TestFindInTemplates(t *testing.T) {
 	if gotFile != "src/main/resources/static/app.js" || gotLine != 2 {
 		t.Fatalf("token boundary lookup got %q:%d, want src/main/resources/static/app.js:2", gotFile, gotLine)
 	}
+
+	// Stylesheet #id match must never shadow a markup/script class match, and vendor/ must be skipped.
+	file(t, filepath.Join(dir, "vendor/ui.html"), `<div id="cardId" class="card-unique"></div>`)
+	file(t, filepath.Join(dir, "templates/view.ejs"), `<div class="card-unique"></div>`)
+	file(t, filepath.Join(dir, "styles/card.css"), `#cardId { color: red; }`)
+	gotFile, gotLine = findInTemplates(dir, []string{"vendor/ui.html", "styles/card.css", "templates/view.ejs"}, source.Element{
+		Tag:     "div",
+		Attrs:   map[string]string{"id": "cardId"},
+		Classes: []string{"card-unique"},
+	})
+	if gotFile != "templates/view.ejs" || gotLine != 1 {
+		t.Fatalf("markup priority & vendor skip got %q:%d, want templates/view.ejs:1", gotFile, gotLine)
+	}
 }
 
 func TestDynamicTemplateSource(t *testing.T) {
