@@ -1,12 +1,12 @@
 // What agents do on the pages of the canvas. The core sends an errand, this does it on the page that the person sees and
 // answers. A page belongs to one agent at a time, and to the person as soon as they click or type in it.
 import type { WeftShell } from "./api.ts";
-import type { Artboard, Canvas } from "./canvas.ts";
-import { pagePath } from "./canvas.ts";
+import type { Artboard, Canvas, Frame, PageMatch } from "./canvas.ts";
+import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; match?: PageMatch; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. */
@@ -29,7 +29,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 interface Weft {
   canvas(): Canvas;
   front(): string; // the page that the person used last
-  open(address: string): Artboard;
+  open(address: string, match?: PageMatch): Artboard;
   reloaded?(): void; // called after a hard reload initiated by an agent
   picture(name: string): Promise<string | null>;
   show(a: Artboard): void; // unless the person is busy
@@ -147,10 +147,20 @@ export class Hands {
     const c = this.#weft.canvas();
     let f;
     if (m.in.page) {
-      const path = pagePath(this.#address(m.in.page).href, c.routes);
-      const a = c.artboards.find((x) => x.path === path);
-      f = c.frames.find((x) => x.artboard === a?.id) ?? c.frames.find((x) => x.path === path);
-      if (!f) throw new No(`${path} is not on the canvas. Open it with page_open. On the canvas: ${c.artboards.map((x) => x.path).join(", ")}`);
+      const u = this.#address(m.in.page);
+      const exactKey = pageKey(u.href, c.routes, "exact");
+      const basePath = pagePath(u.href, c.routes);
+      const hasQuery = u.search.length > 0;
+      if (hasQuery) {
+        const a = c.artboards.find((x) => x.path === exactKey);
+        f = (a && c.frames.find((x) => x.artboard === a.id))
+          ?? c.frames.find((x) => pageKey(x.address, c.routes, "exact") === exactKey);
+      } else {
+        const a = c.artboards.find((x) => x.path === basePath);
+        f = (a && c.frames.find((x) => x.artboard === a.id))
+          ?? c.frames.find((x) => x.path === basePath);
+      }
+      if (!f) throw new No(`${hasQuery ? exactKey : basePath} is not on the canvas. Open it with page_open. On the canvas: ${c.artboards.map((x) => x.path).join(", ")}`);
     } else {
       const last = this.#last.get(m.thread);
       f = c.frames.find((x) => x.name === last?.frame) ?? c.frames.find((x) => x.artboard === last?.artboard) ?? c.frames.find((x) => x.name === this.#weft.front());
@@ -376,16 +386,34 @@ export class Hands {
   }
 
   async #open(m: Errand, now: () => void): Promise<Seen> {
-    const u = this.#address(m.in.page ?? "/");
-    // guard.mjs already enforces no-cache / no-store on every preview request for the app origin, so avoid flushing the whole Electron session cache here.
+    const raw = (m.in.page ?? "/").trim() || "/";
+    const u = this.#address(raw);
+    const requested = u.pathname + u.search;
+    const rawPath = (raw.startsWith("http://") || raw.startsWith("https://")
+      ? raw.replace(/^https?:\/\/[^/?#]*/i, "")
+      : raw.startsWith("/") ? raw : `/${raw}`).split(/[?#]/)[0];
+    const normalizedTraversal = /(^|\/)(\.\.|%2e%2e)(\/|$)/i.test(rawPath);
+    const traversalNote = normalizedTraversal ? ` Note: path "${raw}" was normalized to "${requested}".` : "";
+    const match: PageMatch = m.in.match ?? (u.search ? "exact" : "path");
     const c = this.#weft.canvas();
-    const path = pagePath(u.href, c.routes);
-    const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === path)?.id);
+    const key = pageKey(u.href, c.routes, match);
+    const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === key)?.id);
+    const tookThere = there ? !this.pages[there.name] : false;
     if (there) this.#take(there.name, m);
-    const a = this.#weft.open(u.href);
-    const f = this.#weft.canvas().frames.find((x) => x.artboard === a.id);
-    if (!f) throw new No("The page could not be put on the canvas.");
-    const wrong = !m.in.hardReload && there?.name === f.name ? await this.#wrongs(f.name) : new Map<string, number>();
+    let a: Artboard;
+    let f: Frame | undefined;
+    try {
+      // Flush cached styles, scripts, and external assets when hardReload is requested.
+      if (m.in.hardReload) await this.#shell!.clearCache?.();
+      now();
+      a = this.#weft.open(u.href, match);
+      f = this.#weft.canvas().frames.find((x) => x.artboard === a.id);
+      if (!f) throw new No("The page could not be put on the canvas.");
+    } catch (e) {
+      if (there && tookThere) delete this.pages[there.name];
+      throw e;
+    }
+    const wrong = new Map<string, number>();
     this.#last.set(m.thread, { frame: f.name, artboard: a.id });
     if (there && there.name !== f.name) delete this.pages[there.name];
     this.#take(f.name, m);
@@ -394,7 +422,9 @@ export class Hands {
     const page = this.#shows(f.name);
     const png = m.in.screenshot ? (await this.#weft.picture(f.name)) ?? undefined : undefined;
     const body = m.in.quiet ? "" : await this.#start(f.name);
-    return { page, png, text: `${page} is open.${page !== u.pathname + u.search ? ` The app went there from ${u.pathname}.` : ""}`, says: [`Title: ${title}`, body, await this.#wrongs(f.name, wrong)].filter(Boolean).join("\n") };
+    const capNote = a.path !== key ? ` Reused ${a.path} because the canvas is at the ${MAX_QUERY_VARIANTS} query-variant limit.` : "";
+    const redirectNote = page !== requested ? ` The app went there from ${requested}.` : "";
+    return { page, png, text: `${page} is open.${redirectNote}${capNote}${traversalNote}`, says: [`Title: ${title}`, body, await this.#wrongs(f.name, wrong)].filter(Boolean).join("\n") };
   }
 
   async #wait(m: Errand, name: string, now: () => void): Promise<Seen> {
