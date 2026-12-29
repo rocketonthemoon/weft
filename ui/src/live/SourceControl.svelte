@@ -27,6 +27,9 @@
     }));
   };
 
+  let discardingAll = $state(false);
+  let discardAllBtn = $state<HTMLButtonElement>();
+  let keepAllBtn = $state<HTMLButtonElement>();
   let doubt = $state(false);
   let marked = $state(""); // why weft does not commit: marks of a conflict
   let writing = $state(false);
@@ -53,6 +56,7 @@
     }
   }
   $effect(() => { if (typing) box?.focus(); }); // the person came to commit
+  $effect(() => { void git.project; if (!s || s.changes.length <= 1) discardingAll = false; });
   async function goOn(anyway = false) {
     await sure(async () => { if (await git.goOn(anyway)) onnote("The next commit changed the same lines too. Solve the conflicts, then go on."); });
   }
@@ -213,7 +217,16 @@
     {#each s.staged as f (f.path)}{@render row(f, true)}{/each}
   {/if}
   {#if s.changes.length}
-    <h3><span class="t">Changes</span><button class="icon" disabled={!!git.doing} aria-label="Discard everything" title="Discard all changes" onclick={() => { if (s.changes.length > 1 && confirm(`Discard changes to all ${s.changes.length} files?`)) discardFiles(s.changes); else if (s.changes.length === 1) discardFiles(s.changes); }}><i aria-hidden="true" class="codicon codicon-discard"></i></button><span class="sep-sm"></span><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
+    <h3><span class="t">Changes</span><button class="icon" bind:this={discardAllBtn} disabled={!!git.doing} aria-label="Discard all changes" title="Discard all changes" aria-expanded={s.changes.length > 1 ? discardingAll : undefined} onclick={() => { if (s.changes.length > 1) { discardingAll = true; tick().then(() => keepAllBtn?.focus()); } else discardFiles(s.changes); }}><i aria-hidden="true" class="codicon codicon-discard"></i></button><span class="sep-sm"></span><button class="icon" disabled={!!git.doing} aria-label="Stage everything" title="Put everything into the commit" onclick={() => act(git.stage(s.changes))}><i aria-hidden="true" class="codicon codicon-add"></i></button><span class="n">{s.changes.length + (s.more ?? 0)}</span></h3>
+    {#if discardingAll && s.changes.length > 1}
+      <div class="ask confirm-row" role="alertdialog" aria-label="Discard changes to all {s.changes.length} files?" tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); discardingAll = false; discardAllBtn?.focus(); } }}>
+        <p class="flat">Discard changes to all {s.changes.length} files?</p>
+        <div class="acts">
+          <button class="plain" disabled={!!git.doing} onclick={() => { discardingAll = false; discardFiles(s.changes); }}>Discard all</button>
+          <button class="go" bind:this={keepAllBtn} onclick={() => { discardingAll = false; discardAllBtn?.focus(); }}>Cancel</button>
+        </div>
+      </div>
+    {/if}
     {#each s.changes.slice(0, 500) as f (f.path)}{@render row(f, false)}{/each}
     {#if s.changes.length > 500}<p>{s.changes.length + (s.more ?? 0) - 500} more are not listed. If they were installed or built, name their folder in .gitignore.</p>{/if}
   {:else if !s.staged.length && !s.conflicts.length}<p>Nothing changed since the last commit.</p>{/if}
@@ -258,6 +271,8 @@
   button:disabled { opacity: 0.5; cursor: default; }
   .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--over); border-radius: 2px; }
   .ask p { color: var(--ink-hi); }
+  .confirm-row { margin: 0 12px 6px; }
+  .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .row { display: flex; align-items: center; height: 26px; padding-right: 12px; }
   .row.on .file span { font-weight: 700; }
   .row:hover, .row:focus-within { background: var(--hover); }

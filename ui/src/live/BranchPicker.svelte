@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { focused } from "./icons.ts";
   import { ago, type Branch, type Git } from "./git.svelte.ts";
 
@@ -19,8 +20,11 @@
   const rows = $derived(found.length + (canMake ? 1 : 0));
 
   let alive = true;
-  $effect(() => { alive = true; return () => { alive = false; }; });
-  git.ask<Branch[]>("/branches").then((l) => { if (alive) list = l; }, (e) => { if (!alive) return; onerror(e); onclose(); });
+  onMount(() => {
+    alive = true;
+    git.ask<Branch[]>("/branches").then((l) => { if (alive) list = l; }, (e) => { if (!alive) return; onerror(e); onclose(); });
+    return () => { alive = false; };
+  });
   $effect(() => {
     void text;
     at = 0;

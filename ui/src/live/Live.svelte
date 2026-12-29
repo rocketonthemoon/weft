@@ -767,6 +767,19 @@
   });
   // Closing the project ends what runs in it. Where that is more than its app, the person is asked.
   let leaving = $state.raw<((go: boolean) => void) | null>(null);
+  let askingSure = $state.raw<{ label: string; body: string; cancel: string; ok: string; answer: (go: boolean) => void } | null>(null);
+  function askSure(label: string, body: string, cancel: string, ok: string) {
+    askingSure?.answer(false);
+    return new Promise<boolean>((resolve) => {
+      askingSure = {
+        label,
+        body,
+        cancel,
+        ok,
+        answer: (go) => { askingSure = null; resolve(go); },
+      };
+    });
+  }
   async function mayStop() {
     keepCanvas();
     const works = agents.threads.some((t) => ["working", "asking", "starting", "signin"].includes(t.status) || !!t.signing) || processes.some((p) => p.own && p.status !== "ended");
@@ -777,16 +790,38 @@
     return go;
   }
   /** Unsaved text stays kept when the project closes. Only if that did not work, weft asks. */
-  const mayLeave = (to = "Open the other project") => drafts.now() || !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved and could not be kept. ${to} without saving them?`);
+  async function mayLeave(to = "Open the other project") {
+    if (drafts.now() || !code.dirty.length) return true;
+    const files = code.dirty.map((t) => t.path).join(", ");
+    const many = code.dirty.length !== 1;
+    return askSure(
+      "Unsaved changes",
+      `${files} ${many ? "have" : "has"} changes that are not saved and could not be kept. ${to} without saving them?`,
+      "Stay",
+      to,
+    );
+  }
   const openProject = async (folder: string) => {
-    if (leaving) return false;
-    return (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)).then(moved) : false;
+    if (leaving || askingSure) return false;
+    if (!(folder === project?.folder || await mayStop()) || !(await mayLeave())) return false;
+    const open = (sure = false): Promise<core.State> => core.openProject(folder, sure).catch(async (e) => {
+      if (sure || !(e as { sure?: boolean }).sure) throw e;
+      const go = await askSure(
+        "Open this folder?",
+        `${(e as Error).message}\n\nOpen ${folder} all the same?`,
+        "Cancel",
+        "Open anyway",
+      );
+      if (!go) throw new Error("The folder was not opened. Choose the folder of one project.");
+      return open(true);
+    });
+    return moved(await act(open()));
   };
   /** What was typed or said in the other place is not about this one. */
   function moved<T>(ok: T) { if (ok) { address = ""; adding = null; } return ok; }
 
   const goHome = async () => {
-    if (!home && await mayStop() && mayLeave("Close the project")) {
+    if (!home && !leaving && !askingSure && await mayStop() && await mayLeave("Close the project")) {
       if (moved(await act(core.closeProject()))) {
         clearProjectState();
         bring("canvas");
@@ -2699,12 +2734,14 @@
         {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
-      {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
+      {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!askingSure || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
       {#if settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
       {#if toast.text && !taking && !inWeb}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 63 + hintHeight : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
     {#if leaving}<Sheet label="Close {project?.name}?" wide={380} onclose={() => leaving?.(false)}><p class="close">Its app, terminals and agent stop. Your files, threads and what you did not save stay.</p>
       <div class="closing"><button class="second" data-first onclick={() => leaving?.(false)}>Stay</button><button class="go" onclick={() => leaving?.(true)}>Close</button></div></Sheet>{/if}
+    {#if askingSure}<Sheet label={askingSure.label} wide={420} onclose={() => askingSure?.answer(false)}><p class="close ask-body">{askingSure.body}</p>
+      <div class="closing"><button class="second" data-first onclick={() => askingSure?.answer(false)}>{askingSure.cancel}</button><button class="go" onclick={() => askingSure?.answer(true)}>{askingSure.ok}</button></div></Sheet>{/if}
     {#if exporting && !settings}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : (project?.name ?? URL.parse(canvas.origin)?.hostname ?? "")} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
     {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => openSettings("agents")} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
     {#if processes.length && panel}
@@ -2897,6 +2934,7 @@
   .over { position: absolute; inset: 0; z-index: 4; cursor: auto; }
   .over.away { visibility: hidden; }
   .close { margin: 0 0 16px; color: var(--ink-3); }
+  .ask-body { white-space: pre-line; overflow-wrap: anywhere; }
   .closing { display: flex; justify-content: flex-end; gap: 8px; }
   .two { display: flex; gap: 8px; margin-top: 16px; }
   .second { height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }

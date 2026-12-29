@@ -1,5 +1,6 @@
 <script lang="ts">
   // A pull request: written here, made with GitHub's own tool or in the browser.
+  import { onMount, untrack } from "svelte";
   import { shell } from "./api.ts";
   import Sheet from "./Sheet.svelte";
   import type { Git, Ready } from "./git.svelte.ts";
@@ -16,7 +17,7 @@
   let problem = $state("");
   let late = $state(false); // someone else pushed first
   // What the person wrote waits in Git until the request is made, whatever closes this form.
-  const branch = git.now?.branch ?? "";
+  const branch = untrack(() => git.now?.branch ?? "");
   let written = false;
   function keep() {
     written = true;
@@ -27,18 +28,23 @@
   const name = $derived(r?.site?.kind === "gitlab" ? "merge request" : "pull request");
   const unpushed = $derived(!!git.now && (!git.now.upstream || git.now.gone || git.now.ahead > 0));
 
-  git.ask<Ready>("/request").then((x) => {
-    r = x;
-    base = x.base;
-    const was = git.requests[branch];
-    if (was) { written = true; ({ title, text, draft } = was); if ([x.base, ...x.bases].includes(was.base)) base = was.base; return; }
-    if (x.commits.length === 1) [title, text] = [x.commits[0].title, x.commits[0].text ?? ""];
-    else {
-      const words = (git.now?.branch ?? "").split("/").at(-1)!.replace(/[-_]+/g, " ");
-      title = words.charAt(0).toUpperCase() + words.slice(1);
-      text = x.commits.map((c) => `- ${c.title}`).reverse().join("\n");
-    }
-  }, (e) => { onerror(e); onclose(); });
+  onMount(() => {
+    let alive = true;
+    git.ask<Ready>("/request").then((x) => {
+      if (!alive) return;
+      r = x;
+      base = x.base;
+      const was = git.requests[branch];
+      if (was) { written = true; ({ title, text, draft } = was); if ([x.base, ...x.bases].includes(was.base)) base = was.base; return; }
+      if (x.commits.length === 1) [title, text] = [x.commits[0].title, x.commits[0].text ?? ""];
+      else {
+        const words = (git.now?.branch ?? "").split("/").at(-1)!.replace(/[-_]+/g, " ");
+        title = words.charAt(0).toUpperCase() + words.slice(1);
+        text = x.commits.map((c) => `- ${c.title}`).reverse().join("\n");
+      }
+    }, (e) => { if (!alive) return; onerror(e); onclose(); });
+    return () => { alive = false; };
+  });
 
   async function write() {
     if (!agent) return onagent();

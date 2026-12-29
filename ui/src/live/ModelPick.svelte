@@ -31,6 +31,7 @@
   let subOpen = $state(false);
   let inlineSub = $state(false);
   let subTop = $state(0);
+  let moreBelow = $state(false);
   let hoverTimer = 0;
   let pendingHover: { val: string; rowEl: HTMLElement } | null = null;
   let trail: { x: number; y: number; t: number }[] = [];
@@ -77,6 +78,11 @@
     pendingHover = null;
   }
 
+  function updateScrollCue() {
+    if (!mainMenu) { moreBelow = false; return; }
+    moreBelow = mainMenu.scrollHeight - mainMenu.scrollTop - mainMenu.clientHeight > 4;
+  }
+
   // Only when open actually changes: updates from the agent must not pull keyboard focus back while choosing.
   const isOpen = $derived(open);
   $effect(() => {
@@ -89,14 +95,24 @@
       hoveredModel = "";
       subOpen = false;
       subTop = 0;
+      moreBelow = false;
       return;
     }
     checkRoom();
     tick().then(() => {
       const on = mainMenu?.querySelector<HTMLElement>("[aria-checked=true]");
       on?.scrollIntoView({ block: "nearest" });
+      updateScrollCue();
       (mainMenu?.querySelector("input") ?? on ?? mainMenu?.querySelector("button"))?.focus({ preventScroll: true });
     });
+  });
+
+  $effect(() => {
+    void isOpen;
+    void q;
+    void shown.length;
+    if (!isOpen) return;
+    tick().then(updateScrollCue);
   });
 
   $effect(() => () => clearPending());
@@ -321,7 +337,7 @@
 
   {#if open}
     <div class="pop" class:inline={inlineSub} bind:this={popEl}>
-      <div class="ways main" class:has-search={many} role="menu" tabindex="-1" aria-label={model.name} bind:this={mainMenu} onkeydown={steerMain} onpointermove={onMainMove} onscroll={() => { if (subOpen && activeRow && !inlineSub) positionSub(activeRow); }}>
+      <div class="ways main" class:has-search={many} class:more-below={moreBelow} role="menu" tabindex="-1" aria-label={model.name} bind:this={mainMenu} onkeydown={steerMain} onpointermove={onMainMove} onscroll={() => { updateScrollCue(); if (subOpen && activeRow && !inlineSub) positionSub(activeRow); }}>
         {#if many}
           <div class="search-wrap">
             <p class="hdr">{model.name}</p>
@@ -400,6 +416,7 @@
   .pop { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 280px; max-width: calc(100% - 16px); }
   .pop.inline { display: flex; flex-direction: column; gap: 3px; padding: 3px; max-height: min(60vh, calc(100vh - 180px)); overflow-y: auto; }
   .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--panel); }
+  .ways.more-below { box-shadow: inset 0 -10px 10px -8px rgba(0, 0, 0, 0.55), 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--panel); }
   .ways.has-search { padding-top: 0; }
   .search-wrap { position: sticky; top: 0; z-index: 1; margin: 0 -4px 2px; padding: 4px 4px 2px; background: var(--over); }
   .sub-wrap { position: absolute; right: calc(100% + 6px); width: 184px; }

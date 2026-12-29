@@ -62,7 +62,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" onkeydown={keys} oninput={(e) => typing(e, true)} onchange={(e) => typing(e, false)} onfocusout={(e) => typing(e, false)}>
     <div class="head">
-      <div class="first"><i aria-hidden="true" class="codicon old codicon-{layerIcon(l)}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
+      <div class="first"><i aria-hidden="true" class="codicon codicon-{layerIcon(l)}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
         <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft leaves changes to the agent.</p>{/if}

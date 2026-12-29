@@ -47,11 +47,16 @@
     since: async (i) => (changed[i] ? Math.max(0, Date.now() - changed[i]) : Infinity),
     path: () => "", one: () => {},
   });
-  draw.onchanged = (l) => {
-    if (!worked() || document.activeElement?.closest(".monaco-editor")) return;
-    void shine.wrote();
-    for (const i of l) changed[i] = Date.now() + 1;
-  };
+  $effect(() => {
+    const d = draw;
+    const handler = (l: number[]) => {
+      if (!worked() || document.activeElement?.closest(".monaco-editor")) return;
+      void shine.wrote();
+      for (const i of l) changed[i] = Date.now() + 1;
+    };
+    d.onchanged = handler;
+    return () => { if (d.onchanged === handler) d.onchanged = null; };
+  });
 
   onMount(() => {
     const start = () => draw.attach(frame);
@@ -59,7 +64,7 @@
     if (frame.contentDocument?.readyState === "complete" && frame.contentDocument.URL === "about:srcdoc") start();
     const sized = new ResizeObserver(() => draw.resized(root.clientWidth, root.clientHeight));
     sized.observe(root);
-    return () => { sized.disconnect(); draw.onchanged = null; draw.detach(); };
+    return () => { sized.disconnect(); draw.detach(); };
   });
 
   // It is saved by itself, a moment after the last change. If the file changed elsewhere, the person decides first.

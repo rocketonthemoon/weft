@@ -16,14 +16,14 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
 - **Agents can control weft**: the app's pages, running and terminals, weft's window and git, and other agents. weft gives
   each thread its own tools over a small MCP server that is built in, so there is nothing to set up. (This replaces an
   earlier decision, "No MCP".) New threads ask before what is risky; the person can choose another way for each thread.
-- No preview mode and no tool modes. Click uses the app, the tag on an element edits it, a drag asks.
+- A four-mode toolbar (`ToolBar`) sits at the bottom of the canvas: **Use the app** (`V`), **Choose an element** (`S`), **Move the canvas** (`H`), and **Comment** (`C`, click an element or drag over an area to ask your agent about it).
 - The terminal opens at the bottom, chat is on the right.
 - **Designs are files too.** A design ends in `.weft` and is plain HTML and CSS, so git, the editor and every agent can work with it.
 - The Vector Store and the Design System are gone.
 - The look is weft's own, "Over and under" (`design/language.weft`), chosen in December 2026 over the earlier
   VS Code look. What is chosen lies over and joins what it opens. Three fine lines are the seam between two panes.
   A light thread leads from a page or file in the list to where it is shown, a pink one from the agent to the page it
-  changes. The icons of the layers stayed as they were, in white. What can be used shows it before the pointer is there: a list to choose from and a
+  changes. The layer icons use weft's own SVG set (in `ui/src/live/icons.css`). What can be used shows it before the pointer is there: a list to choose from and a
   button that does something have a frame, what goes somewhere is underlined. The model, the effort and the permission
   at the message box have the frame too, though the drawing shows them as plain text.
 - What you choose after `@` stays in the sentence, as `@path`, and goes along as long as it stands there. A command
@@ -34,7 +34,7 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
 - **Export stays.** PNG, PDF and video, now taken from the real running pages: one element, one page
   or all pages.
 - **No backward compatibility.** Projects made with the current weft do not have to open in the new one.
-- **Any agent.** No agent is built in or preferred. People add agents that speak ACP, from the public ACP
+- **Any agent.** No agent is built in, preferred, or named in the interface. People add agents that speak ACP, from the public ACP
   registry or with their own command, and configure each one. Every thread picks its agent.
 - **The real codebase.** weft works directly in the opened folder, on the branch that is checked out. It makes no
   copy and never creates or switches a branch by itself. The person picks the branch.
@@ -61,7 +61,8 @@ screen that does not exist yet there are designs: artboards to draw on freely, e
 | A styled element | A class, a stylesheet or a theme | Finds the source, shows file and line |
 | Not sure where it comes from | Several candidates | Says it is not sure and lets the agent look |
 
-A visual edit has three visible states: **On the page only**, **Saving to (file)**, **Saved in code**.
+A visual edit has four visible states: **On the page only**, **Saving to (file)**, **Saved in code**, and **Likely**
+(probably here — weft leaves changes to the agent when it is not sure of the exact source line).
 After saving, the page reloads by itself, or the process that needs it is restarted.
 
 ## How it works
