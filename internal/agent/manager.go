@@ -38,6 +38,8 @@ type Options struct {
 	Checks   *Checker // the project's checks; nil for none
 	// Behind says which scripts a command in a folder of the project stands for, "" if it is what it says.
 	Behind func(dir, command string) string
+	// OnWrite is called with a slash-separated project-relative path after an agent WriteTextFile succeeds.
+	OnWrite func(rel string)
 }
 
 // Entries are the entries of a thread that changed.

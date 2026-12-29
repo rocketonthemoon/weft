@@ -52,6 +52,8 @@ type session struct {
 	planned  schedules
 	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
 	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
+
+	staticSync staticSyncer // mirrors JVM static assets; guarded by its own mutex
 }
 
 // Status of a process.
@@ -215,7 +217,8 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 			runplan.Explain(project.Folder, &p)
 			return p.Means
 		},
-		Checks: s.checker(ss),
+		Checks:  s.checker(ss),
+		OnWrite: s.syncWrittenAsset(ss),
 	})
 	if err != nil {
 		return nil, err
@@ -602,7 +605,24 @@ func (s *Server) watchStaticResources(ss *session, p *proc, run int) {
 		if !alive {
 			return
 		}
-		syncStaticTree(folder, dir)
+		ss.staticSync.syncTree(folder, dir)
+	}
+}
+
+// syncWrittenAsset returns an agent write hook that immediately mirrors changed static resources
+// while static sync is active for the session.
+func (s *Server) syncWrittenAsset(ss *session) func(rel string) {
+	return func(rel string) {
+		s.mu.Lock()
+		active := s.staticSyncActive(ss)
+		folder := ss.project.Folder
+		s.mu.Unlock()
+		if !active {
+			return
+		}
+		if _, err := ss.staticSync.syncAsset(folder, rel); err != nil {
+			log.Printf("[weft] static sync %s: %v", rel, err)
+		}
 	}
 }
 

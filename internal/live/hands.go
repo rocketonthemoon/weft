@@ -338,15 +338,16 @@ func (s *Server) handTools() {
 			pages := make([]string, len(u.ss.routes))
 			copy(pages, u.ss.routes)
 			out := struct {
-				Folder    string    `json:"folder"`
-				App       string    `json:"app,omitempty"`
-				Pages     []string  `json:"pages"`
-				OpenPages []string  `json:"openPages"`
-				Approved  bool      `json:"mayRun"`
-				Programs  []program `json:"programs"`
-				Checks    []check   `json:"checksAfterYourChanges"`
-				Asks      string    `json:"personIsAsked"`
-			}{folder, s.app, pages, openPages, u.ss.approved, []program{}, []check{},
+				Folder           string    `json:"folder"`
+				App              string    `json:"app,omitempty"`
+				Pages            []string  `json:"pages"`
+				OpenPages        []string  `json:"openPages"`
+				Approved         bool      `json:"mayRun"`
+				StaticSyncActive bool      `json:"staticSyncActive"`
+				Programs         []program `json:"programs"`
+				Checks           []check   `json:"checksAfterYourChanges"`
+				Asks             string    `json:"personIsAsked"`
+			}{folder, s.app, pages, openPages, u.ss.approved, s.staticSyncActive(u.ss), []program{}, []check{},
 				map[string]string{agent.AskAlways: "for every step", agent.AskRisky: "for risky steps, such as commands", agent.Full: "for nothing"}[access]}
 			if u.ss.checks.set && !u.ss.checks.asks {
 				for _, c := range u.ss.checks.list {
