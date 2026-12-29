@@ -576,10 +576,16 @@ test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotatio
   assert.match(serialized, /<p#out/i);
 
   // page_run error surfaces as failed tool (isError: true)
-  const badTools = win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad"));
-  const badBefore = await badTools.count();
-  assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"boom\\")"}'), /boom/);
-  await until(async () => (await badTools.count()) > badBefore, "page_run throw should mark tool failed");
+  const failedBefore = await win.locator(".thread .card .says.bad", { hasText: "Failed" }).count();
+  const boomReply = await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"boom\\")"}');
+  assert.match(boomReply, /boom/);
+  await until(async () => {
+    const failedNow = await win.locator(".thread .card .says.bad", { hasText: "Failed" }).count();
+    if (failedNow > failedBefore) return true;
+    // Long threads may window out earlier cards while keeping the latest failed tool card visible.
+    const lastCard = win.locator(".thread .card").last();
+    return await lastCard.locator(".says.bad", { hasText: "Failed" }).count() > 0;
+  }, "page_run throw should mark tool failed");
 
   await page("Book").locator("#pr2-extra").evaluate((el) => el.remove());
 });
@@ -604,11 +610,11 @@ test("PR-3 canvas URLs: exact ?query slots, match modes, traversal note, canvas 
   assert.match(await ask('tool page_read {"page":"/?v=999"}'), /\/\?v=999 is not on the canvas/);
 
   // "Open in its own window" preserves full URL with ?v=1
-  const beforeWins = new Set(weft.windows());
-  await win.locator('.world .tab .name', { hasText: "/?v=1" }).first().focus();
-  await win.getByRole("button", { name: "Open /?v=1 in its own window" }).click({ force: true });
-  await until(() => weft.windows().length > beforeWins.size, "own window opened for /?v=1");
-  const ownWin = weft.windows().find((w) => !beforeWins.has(w));
+  const openBtn = win.getByRole("button", { name: "Open /?v=1 in its own window" });
+  await openBtn.waitFor({ state: "attached" });
+  const winOpened = weft.waitForEvent("window");
+  await openBtn.evaluate((el) => el.click());
+  const ownWin = await winOpened;
   await ownWin.waitForLoadState();
   assert.match(ownWin.url(), /\/\?v=1$/);
   await ownWin.close();
