@@ -1170,7 +1170,7 @@
     show(putPage(origin + (u ? u.pathname + u.search : "/")));
   }
   /** The address at which the project itself runs, if weft started it. */
-  const ownApp = $derived(processes.find((p) => p.pages && p.address)?.address ?? "");
+  const ownApp = $derived(processes.find((p) => p.pages && p.address && (p.ready || p.static))?.address ?? "");
 
   // The canvas is there again the next time as the person left it. What belongs to another app is not kept.
   let kept: Partial<model.Kept> | null = null;

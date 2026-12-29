@@ -740,7 +740,7 @@ func (s *Server) serveFolder(ss *session, p *proc, run int) {
 		w.Header().Set("Cache-Control", "no-store")
 		files.ServeHTTP(w, r)
 	})}
-	p.Status, p.Address = running, origin
+	p.Status, p.Ready, p.Address = running, true, origin
 	p.halt = func() {
 		_ = srv.Close()
 		_ = root.Close()

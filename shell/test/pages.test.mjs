@@ -30,7 +30,16 @@ const until = async (fn, what) => {
 const button = (name) => win.getByRole("button", { name, exact: true });
 const bar = (text) => win.locator(".problem", { hasText: text });
 const tabs = async () => (await win.locator(".world .tab .name span").allTextContents()).sort();
-const pages = (list) => until(async () => JSON.stringify(await tabs()) === JSON.stringify([...list].sort()), `the pages are ${list}`);
+const pages = async (list) => {
+  const want = JSON.stringify([...list].sort());
+  let got = [];
+  for (let i = 0; i < 80; i++) {
+    got = await tabs();
+    if (JSON.stringify(got) === want) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`the pages are ${list} (got ${got.join(",")}; weft says: ${await win.locator(".bars").allTextContents()})`);
+};
 const type = async (text) => { await win.fill("#address", text); await win.press("#address", "Enter"); };
 const frame = async (p) => win.frames().filter((f) => f.url().endsWith(p));
 const port = async () => new URL(await win.locator("iframe").first().getAttribute("src")).port;
