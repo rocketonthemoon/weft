@@ -156,7 +156,7 @@ export function hands({ win, app, tell, ask }) {
   const line = [];
   let arrived; // weft's page has put the last one in its place
   let lining = false;
-  let coming; // the letter that is on its way to weft's own page
+  const coming = []; // letters on their way to weft's own page, matched in FIFO order
   const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
   // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
   const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
@@ -186,6 +186,11 @@ export function hands({ win, app, tell, ask }) {
       if (input.type === "keyDown" && !modifier.test(input.key)) inLine(keyOf(input));
       return;
     }
+    if (returning && borrowed) {
+      e.preventDefault();
+      if (input.type === "keyDown" && !modifier.test(input.key)) queue.push(keyOf(input));
+      return;
+    }
     if (!borrowed && !acting && writing) {
       if (input.type === "keyDown" && input.key === "Tab") writing = false; // it may lead into a page. If not, weft says so at once
     }
@@ -207,7 +212,18 @@ export function hands({ win, app, tell, ask }) {
     const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
     // Just after the focus has moved, a letter that comes next can get between the parts of this one. So that one waits until
     // this is there. Weft's page is silent if it took the key for something else.
-    const there = types && new Promise((ok) => { coming = { key: k.key, ok }; setTimeout(ok, 300); });
+    const there = types && new Promise((ok) => {
+      const wait = { key: k.key, ok: () => {} };
+      const done = () => {
+        const idx = coming.indexOf(wait);
+        if (idx >= 0) coming.splice(idx, 1);
+        clearTimeout(timer);
+        ok();
+      };
+      wait.ok = done;
+      const timer = setTimeout(done, 300);
+      coming.push(wait);
+    });
     replaying = true;
     wc.sendInputEvent({ type: "keyDown", ...event });
     if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
@@ -228,7 +244,10 @@ export function hands({ win, app, tell, ask }) {
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
     /** A letter has arrived in weft's own page. */
-    came(key) { if (coming?.key === key) coming.ok(); },
+    came(key) {
+      const idx = coming.findIndex((c) => c.key === key);
+      if (idx >= 0) coming[idx].ok();
+    },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */

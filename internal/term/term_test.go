@@ -175,6 +175,8 @@ func TestPlain(t *testing.T) {
 		"no\n\\\x1b[1G\x1b[0K":        "no\n",
 		"10%\r50%\r100% done":         "100% done",
 		"long line\r\x1b[Kshort\nend": "short\nend",
+		"s\bsleep 1.5; echo la''te":   "sleep 1.5; echo la''te",
+		"abc\b\bX":                    "aXc",
 	} {
 		if got := Plain([]byte(in)); got != want {
 			t.Errorf("%q is %q, not %q", in, got, want)

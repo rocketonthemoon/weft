@@ -338,12 +338,12 @@ var (
 func Plain(output []byte) string {
 	text := strings.NewReplacer("\x1b[1G", "\r", "\x1b[G", "\r", "\x1b[K", "\x00", "\x1b[0K", "\x00", "\x1b[2K", "\r\x00").Replace(string(output))
 	text = strings.ReplaceAll(escapes.ReplaceAllString(text, ""), "\r\n", "\n")
-	if !strings.ContainsAny(text, "\r\x00") {
+	if !strings.ContainsAny(text, "\r\x00\b") {
 		return text
 	}
 	lines := strings.Split(text, "\n")
 	for i, l := range lines {
-		if !strings.ContainsAny(l, "\r\x00") {
+		if !strings.ContainsAny(l, "\r\x00\b") {
 			continue
 		}
 		var on []rune
@@ -352,6 +352,10 @@ func Plain(output []byte) string {
 			switch {
 			case r == '\r':
 				at = 0
+			case r == '\b':
+				if at > 0 {
+					at--
+				}
 			case r == 0:
 				on = on[:min(at, len(on))]
 			case at < len(on):

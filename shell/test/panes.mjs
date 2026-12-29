@@ -7,8 +7,8 @@ import path from "node:path";
  * The window of weft, deaf to the computer's own mouse. Several test files run on one screen: a window that opens or closes
  * there takes the pointer from another one, and then a name or a drag is gone. Playwright's mouse goes to the page directly.
  */
-export async function windowOf(weft) {
-  const win = await weft.firstWindow({ timeout: 15000 }).catch(async (e) => { throw new Error(`${e.message}\n${await since(weft)}`); });
+export async function windowOf(weft, state) {
+  const win = await weft.firstWindow({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\n${await since(weft, state)}`); });
   await weft.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true); });
   return win;
 }
@@ -34,7 +34,7 @@ export function asked(win, state) {
 }
 
 /** How far weft came: what its main program says now, and what it wrote down. */
-async function since(weft) {
+async function since(weft, stateDir) {
   let timer;
   const now = await Promise.race([
     weft.evaluate(({ app, BrowserWindow }) => JSON.stringify({ ready: app.isReady(), windows: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL(), w.webContents.isLoading()]), programs: app.getAppMetrics().map((m) => m.type), after: Math.round(process.uptime() * 1000), state: process.env.WEFT_STATE_DIR })),
@@ -42,12 +42,19 @@ async function since(weft) {
   ]).catch((e) => e.message);
   clearTimeout(timer);
   let log = "";
-  try { log = readFileSync(path.join(JSON.parse(now).state, "logs", "weft.log"), "utf8").slice(-3000); } catch (e) { log = `no log: ${e.message}`; }
+  let dir = stateDir;
+  if (!dir) { try { dir = JSON.parse(now).state; } catch { dir = ""; } }
+  try { log = dir ? readFileSync(path.join(dir, "logs", "weft.log"), "utf8").slice(-3000) : "no state dir"; } catch (e) { log = `no log: ${e.message}`; }
   return `Now: ${now}\n${log}`;
 }
 
 /** Opens a folder from the menu, which is there on every screen. */
-export const openFolder = (weft) => weft.evaluate(({ Menu }) => { for (const m of Menu.getApplicationMenu().items) m.submenu?.items.find((i) => i.label === "Open Folder…")?.click(); });
+export const openFolder = (weft) => weft.evaluate(({ Menu }) => {
+  const items = Menu.getApplicationMenu()?.items.flatMap((m) => m.submenu?.items ?? []) ?? [];
+  const item = items.find((i) => i.label === "Open Folder…");
+  if (!item || !item.enabled) throw new Error(`Open Folder… menu item missing or disabled (saw: ${items.map((i) => i.label).filter(Boolean).join(", ")})`);
+  item.click();
+});
 
 /** The right pane is open, as if the person had opened it the last time. */
 export async function withRightPane(win) {
@@ -113,12 +120,14 @@ export async function pickModel(win) {
   if (!which) return;
   const menu = win.getByRole("menu", { name: "Model" });
   if (which === "start") {
-    await start.click();
+    // Models may arrive while clicking "Choose model", replacing it with "Model: Choose model".
+    await start.click({ timeout: 2000 }).catch(() => {});
     const opened = await Promise.race([
       menu.waitFor({ state: "visible", timeout: 15000 }).then(() => "menu"),
       pick.waitFor({ state: "visible", timeout: 15000 }).then(() => "pick"),
+      picked.waitFor({ state: "visible", timeout: 15000 }).then(() => "picked"),
     ]).catch(() => "");
-    if (!opened) return;
+    if (!opened || opened === "picked") return;
     if (opened === "pick" && !(await menu.isVisible().catch(() => false))) await pick.click();
   } else {
     await pick.click();

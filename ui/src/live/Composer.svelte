@@ -420,12 +420,18 @@
     if (!agents.agent) return onnone();
     wants = true;
     wantId = "";
+    if (preloadState === "loading") return; // reuse in-flight preload instead of spawning a second agent process
     const seq = ++wantSeq;
+    preloadKey = `${agents.project}:${agents.agent.id}`;
+    preloadState = "loading";
+    const pSeq = ++preloadSeq;
     agents.start(agents.agent.id).then((id) => {
+      if (pSeq === preloadSeq) preloadState = "idle";
       if (seq !== wantSeq) return;
       if (agents.open === id) wantId = id;
       else { wants = false; wantId = ""; }
     }, (e) => {
+      if (pSeq === preloadSeq) preloadState = "failed";
       if (seq === wantSeq) { wants = false; wantId = ""; }
       onerror(e);
     });
