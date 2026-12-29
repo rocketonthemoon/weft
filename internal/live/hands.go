@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -301,7 +302,7 @@ func (s *Server) handTools() {
 				return tools.Result{Text: "Still not done. Call answer_wait with the same id again, or tell the person what you are waiting for."}, nil
 			}
 		})
-	add(s, "weft_state", "Look at what is open and runs", looks, "Tells what is open in weft now: the project, its running app address, known routes, open canvas pages, programs with IDs, checks run after your changes, and when the person is asked.", nil,
+	add(s, "weft_state", "Look at what is open and runs", looks, "Returns weft state: project, app URL, routes, open pages, programs/terminals, checks, designs, goal, git, and access.", nil,
 		func(ctx context.Context, u use, _ nothing) (tools.Result, error) {
 			me, _ := u.Thread()
 			openPages := []string{}
@@ -311,23 +312,26 @@ func (s *Server) handTools() {
 				openPages = got.Names
 			}
 			cancel()
-			access := u.Access() // call before s.mu.Lock() to prevent AB-BA deadlock with m.mu -> Checks.Now()
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			folder := u.ss.project.Folder
-			if real, err := filepath.EvalSymlinks(folder); err == nil {
-				folder = real
-			}
+			// Call into agent.Manager outside s.mu to prevent AB-BA deadlock with m.mu -> Checks.Now().
+			access := u.Access()
+			threads := u.ss.threads.List()
+
 			type program struct {
 				ID      string `json:"id"`
 				Name    string `json:"name"`
+				Kind    string `json:"kind"`
 				Command string `json:"command,omitempty"`
 				Status  string `json:"status"`
 				Ready   bool   `json:"ready,omitempty"`
 				Stage   string `json:"stage,omitempty"`
-				Code    int    `json:"exitCode,omitempty"`
+				Code    *int   `json:"exitCode,omitempty"`
 				Address string `json:"address,omitempty"`
 				Problem string `json:"problem,omitempty"`
+			}
+			type termInfo struct {
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Status string `json:"status"`
 			}
 			type check struct {
 				Name    string `json:"name"`
@@ -335,31 +339,131 @@ func (s *Server) handTools() {
 				Dir     string `json:"dir,omitempty"`
 				Last    string `json:"last,omitempty"`
 			}
-			pages := make([]string, len(u.ss.routes))
-			copy(pages, u.ss.routes)
-			out := struct {
-				Folder           string    `json:"folder"`
-				App              string    `json:"app,omitempty"`
-				Pages            []string  `json:"pages"`
-				OpenPages        []string  `json:"openPages"`
-				Approved         bool      `json:"mayRun"`
-				StaticSyncActive bool      `json:"staticSyncActive"`
-				Programs         []program `json:"programs"`
-				Checks           []check   `json:"checksAfterYourChanges"`
-				Asks             string    `json:"personIsAsked"`
-			}{folder, s.app, pages, openPages, u.ss.approved, s.staticSyncActive(u.ss), []program{}, []check{},
-				map[string]string{agent.AskAlways: "for every step", agent.AskRisky: "for risky steps, such as commands", agent.Full: "for nothing"}[access]}
-			if u.ss.checks.set && !u.ss.checks.asks {
-				for _, c := range u.ss.checks.list {
-					if c.On {
-						out.Checks = append(out.Checks, check{c.Name, c.Command, c.Dir, u.ss.checks.last[c.ID].Status})
-					}
+			type checksInfo struct {
+				Set     bool `json:"set"`
+				Asks    bool `json:"asks,omitempty"`
+				Enabled int  `json:"enabled"`
+				Passing int  `json:"passing,omitempty"`
+				Failing int  `json:"failing,omitempty"`
+			}
+			type goalInfo struct {
+				Text  string `json:"text"`
+				Turns int    `json:"turns"`
+				Why   string `json:"why,omitempty"`
+			}
+
+			s.mu.Lock()
+			rawFolder := u.ss.project.Folder
+			app := s.app
+			windowOnline := len(s.windows) > 0
+			approved := u.ss.approved
+			trusted := u.ss.trusted
+			routes := make([]string, len(u.ss.routes))
+			copy(routes, u.ss.routes)
+			checksOut := []check{}
+			ci := checksInfo{Set: u.ss.checks.set, Asks: u.ss.checks.asks}
+			for _, c := range u.ss.checks.list {
+				if !c.On {
+					continue
+				}
+				ci.Enabled++
+				last := u.ss.checks.last[c.ID].Status
+				switch last {
+				case agent.CheckPassed:
+					ci.Passing++
+				case agent.CheckFailed:
+					ci.Failing++
+				}
+				if u.ss.checks.set && !u.ss.checks.asks {
+					checksOut = append(checksOut, check{c.Name, c.Command, c.Dir, last})
 				}
 			}
+			programs := []program{}
+			terminals := []termInfo{}
 			for _, p := range u.ss.procs {
 				if !p.extra && !p.Own || p.by != "" && p.by == me {
-					out.Programs = append(out.Programs, program{p.ID, p.Name, p.Command, p.Status, p.Ready, p.Stage, p.Code, p.Address, p.Problem})
+					kind := "program"
+					if p.Own {
+						kind = "terminal"
+						terminals = append(terminals, termInfo{ID: p.ID, Name: p.Name, Status: p.Status})
+					}
+					var code *int
+					if p.Status == ended {
+						c := p.Code
+						code = &c
+					}
+					programs = append(programs, program{p.ID, p.Name, kind, p.Command, p.Status, p.Ready, p.Stage, code, p.Address, p.Problem})
 				}
+			}
+			var gitCached *gitSummary
+			var gitAt time.Time
+			if u.ss.git.summary != nil {
+				cp := *u.ss.git.summary
+				gitCached = &cp
+				gitAt = u.ss.git.summaryAt
+			}
+			s.mu.Unlock()
+
+			// Slow / filesystem / git work happens strictly outside s.mu.
+			folder := rawFolder
+			if real, err := filepath.EvalSymlinks(rawFolder); err == nil {
+				folder = real
+			}
+			dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			designs := listDesigns(dctx, rawFolder)
+			dcancel()
+
+			var activeGoal *goalInfo
+			busyThreads := 0
+			for _, h := range threads {
+				switch h.Status {
+				case agent.Starting, agent.Checking, agent.Working, agent.Asking:
+					busyThreads++
+				}
+				if h.ID == me && h.Goal != nil && !h.Goal.Paused {
+					activeGoal = &goalInfo{Text: h.Goal.Text, Turns: h.Goal.Turns, Why: h.Goal.Why}
+				}
+			}
+
+			gitInfo := s.cachedGitSummary(ctx, u.ss, trusted, gitCached, gitAt)
+			staticSyncActive := s.staticSyncActive(u.ss)
+
+			out := struct {
+				Folder           string      `json:"folder"`
+				App              string      `json:"app,omitempty"`
+				KnownRoutes      []string    `json:"knownRoutes"`
+				Pages            []string    `json:"pages"` // deprecated alias for knownRoutes
+				OpenPages        []string    `json:"openPages"`
+				WindowOnline     bool        `json:"windowOnline"`
+				Approved         bool        `json:"mayRun"`
+				StaticSyncActive bool        `json:"staticSyncActive"`
+				Programs         []program   `json:"programs"`
+				Terminals        []termInfo  `json:"terminals"`
+				Checks           []check     `json:"checksAfterYourChanges"`
+				ChecksState      checksInfo  `json:"checksState"`
+				Designs          []string    `json:"designs"`
+				ActiveGoal       *goalInfo   `json:"activeGoal,omitempty"`
+				BusyThreads      int         `json:"busyThreads"`
+				Git              *gitSummary `json:"git,omitempty"`
+				Asks             string      `json:"personIsAsked"`
+			}{
+				Folder:           folder,
+				App:              app,
+				KnownRoutes:      routes,
+				Pages:            routes,
+				OpenPages:        openPages,
+				WindowOnline:     windowOnline,
+				Approved:         approved,
+				StaticSyncActive: staticSyncActive,
+				Programs:         programs,
+				Terminals:        terminals,
+				Checks:           checksOut,
+				ChecksState:      ci,
+				Designs:          designs,
+				ActiveGoal:       activeGoal,
+				BusyThreads:      busyThreads,
+				Git:              gitInfo,
+				Asks:             map[string]string{agent.AskAlways: "for every step", agent.AskRisky: "for risky steps, such as commands", agent.Full: "for nothing"}[access],
 			}
 			b, err := json.Marshal(out)
 			return tools.Result{Text: string(b)}, err
@@ -451,6 +555,100 @@ func (s *Server) groupsOff(ctx context.Context, ss *session) ([]string, error) {
 		off = append(off, "git")
 	}
 	return off, err
+}
+
+// listDesigns returns sorted relative paths to .weft design files without invoking git or Chromium.
+func listDesigns(ctx context.Context, folder string) []string {
+	out := []string{}
+	seen := 0
+	const (
+		maxVisited = 20_000
+		maxDesigns = 200
+	)
+	_ = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil || seen >= maxVisited || len(out) >= maxDesigns {
+			return fs.SkipAll
+		}
+		if err != nil {
+			return nil
+		}
+		seen++
+		if d.IsDir() {
+			if p != folder && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || madeIn[d.Name()]) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() && strings.HasSuffix(strings.ToLower(d.Name()), ".weft") {
+			if rel, err := filepath.Rel(folder, p); err == nil {
+				out = append(out, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	slices.Sort(out)
+	return out
+}
+
+const gitSummaryTTL = 5 * time.Second
+
+// cachedGitSummary returns a cached git summary without holding s.mu.
+// On a stale cache hit it refreshes in the background; on first miss it tries briefly inline.
+func (s *Server) cachedGitSummary(ctx context.Context, ss *session, trusted bool, cached *gitSummary, at time.Time) *gitSummary {
+	if !trusted {
+		return nil
+	}
+	if !at.IsZero() && time.Since(at) < gitSummaryTTL {
+		return cached
+	}
+	refresh := func(rctx context.Context) *gitSummary {
+		r, _, err := s.openGit(rctx, ss, false)
+		if err != nil {
+			if errors.Is(err, errNoHistory) {
+				s.mu.Lock()
+				ss.git.summary = nil
+				ss.git.summaryAt = time.Now()
+				s.mu.Unlock()
+			}
+			return nil
+		}
+		st, err := r.Status(rctx)
+		if err != nil {
+			return nil
+		}
+		gs := &gitSummary{
+			Branch:    st.Branch,
+			Dirty:     len(st.Staged) > 0 || len(st.Changes) > 0 || len(st.Conflicts) > 0,
+			Staged:    len(st.Staged),
+			Changed:   len(st.Changes),
+			Conflicts: len(st.Conflicts),
+			Ahead:     st.Ahead,
+			Behind:    st.Behind,
+		}
+		s.mu.Lock()
+		ss.git.summary = gs
+		ss.git.summaryAt = time.Now()
+		s.mu.Unlock()
+		return gs
+	}
+	if cached != nil {
+		if ss.git.summaryBusy.CompareAndSwap(false, true) {
+			go func() {
+				defer ss.git.summaryBusy.Store(false)
+				rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				refresh(rctx)
+			}()
+		}
+		return cached
+	}
+	if !ss.git.summaryBusy.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer ss.git.summaryBusy.Store(false)
+	rctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	return refresh(rctx)
 }
 
 func (s *Server) groupRoutes() {

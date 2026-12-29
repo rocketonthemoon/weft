@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -17,14 +18,23 @@ import (
 // terminalTools types into terminals of the agent's own.
 func (s *Server) terminalTools() {
 	type typing struct {
-		ID      string `json:"id,omitempty" about:"a terminal that you opened; left out: a new one"`
-		Text    string `json:"text,omitempty" about:"a command or an answer; Enter is pressed after it"`
-		Stop    bool   `json:"stop,omitempty" about:"press Ctrl+C instead"`
-		Seconds int    `json:"seconds,omitempty" about:"how long to wait for it to be quiet; 10 if left out, up to 600"`
+		ID      string `json:"id,omitempty" about:"your terminal id; omit for new"`
+		Text    string `json:"text,omitempty" about:"input; Enter added"`
+		Stop    bool   `json:"stop,omitempty" about:"send Ctrl+C"`
+		Close   bool   `json:"close,omitempty" about:"terminate and close"`
+		Seconds int    `json:"seconds,omitempty" about:"quiet wait (10 default, 600 max)"`
 	}
-	add(s, "terminal", "Use a terminal", danger, "Types into a terminal in weft that the person sees too, for programs that stay open or ask something. Gives what was printed; app_output reads it later.",
+	add(s, "terminal", "Use a terminal", danger, "Runs input in a visible terminal; returns output.",
 		func(_ context.Context, u use, in typing) (words, error) {
-			if in.Stop && in.Text != "" || !in.Stop && strings.TrimSpace(in.Text) == "" {
+			hasText := strings.TrimSpace(in.Text) != ""
+			if in.Close {
+				if in.Stop || in.Text != "" {
+					return words{}, tools.Mistake("Give only one of text, stop, or close.")
+				}
+				if in.ID == "" {
+					return words{}, tools.Mistake("Which terminal should close? Give its id.")
+				}
+			} else if in.Stop && in.Text != "" || !in.Stop && !hasText {
 				return words{}, tools.Mistake("Give a text, or stop.")
 			}
 			if strings.ContainsFunc(in.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) {
@@ -41,6 +51,9 @@ func (s *Server) terminalTools() {
 				}
 				its = p.By + "'s terminal " + p.Name
 			}
+			if in.Close {
+				return words{text: "Close " + its, mild: true}, nil
+			}
 			if in.Stop {
 				return words{text: "Press Ctrl+C in " + its, mild: true}, nil
 			}
@@ -48,6 +61,11 @@ func (s *Server) terminalTools() {
 			if in.ID == "" { // in one that is open the same text can be an answer to anything
 				w.text = "Run in a terminal:\n" + in.Text
 				w.rule, w.always, w.exact = in.Text, begins(in.Text), true
+				if trimmed := strings.TrimRight(in.Text, "\r\n"); strings.Contains(trimmed, "\n") {
+					lines := strings.Count(trimmed, "\n") + 1
+					w.always += fmt.Sprintf(" (multi-line: %d lines)", lines)
+					w.text += fmt.Sprintf("\n\nWarning: multi-line command (%d lines).", lines)
+				}
 				p := runplan.Process{Command: in.Text}
 				if runplan.Explain(u.ss.project.Folder, &p); p.Means != "" { // another script is another question
 					w.text += "\n\nRuns:\n" + p.Means
@@ -80,6 +98,14 @@ func (s *Server) terminalTools() {
 			if err != nil {
 				return tools.Result{}, err
 			}
+			if in.Close {
+				s.end([]*proc{p})
+				s.mu.Lock()
+				u.ss.procs = slices.DeleteFunc(u.ss.procs, func(x *proc) bool { return x == p })
+				s.changed()
+				s.mu.Unlock()
+				return tools.Result{Text: "Terminal " + id + " closed."}, nil
+			}
 			s.mu.Lock()
 			t, from := p.term, p.printed
 			s.mu.Unlock()
@@ -96,7 +122,11 @@ func (s *Server) terminalTools() {
 			if in.Seconds <= 0 {
 				in.Seconds = 10
 			}
-			still := s.quiet(ctx, p, from, in.Text, time.Duration(min(in.Seconds, 600))*time.Second)
+			wait := time.Duration(min(in.Seconds, 600)) * time.Second
+			if in.Stop {
+				wait = min(wait, 2*time.Second)
+			}
+			still := s.quiet(ctx, p, from, in.Text, wait)
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			printed := min(p.printed-from, len(p.past))
