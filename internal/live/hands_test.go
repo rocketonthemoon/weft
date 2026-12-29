@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -246,9 +247,13 @@ func TestRunTools(t *testing.T) {
 	}}, &st, 200)
 	until(t, d.s, "both run", func(s State) bool { return len(s.Processes) == 2 && s.Processes[0].Status == running && s.Processes[1].Status == running })
 	d.has(d.ask(`tool app_run {"do":"start"}`), "They run already.")
+	badCmd := "echo boom; exit 3"
+	if runtime.GOOS == "windows" {
+		badCmd = "echo boom & exit /b 3"
+	}
 	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
 		{Name: "Web", Command: quote(exe) + " an-app", Pages: true},
-		{Name: "Bad", Command: "echo boom; exit 3", Pages: true},
+		{Name: "Bad", Command: badCmd, Pages: true},
 	}}, &st, 200)
 	badID := st.Processes[1].ID
 	d.has(d.ask(`tool app_run {"do":"restart","id":"`+badID+`"}`), "no: Bad: ended", "boom")
