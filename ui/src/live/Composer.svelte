@@ -110,12 +110,11 @@
     return needsModel;
   }
   export function promptModel() {
-    bad = false;
     if (primaryModel) {
-      hint = "Choose a model before sending.";
+      setHint("Choose a model before sending.", false, "choose-model");
       opened = primaryModel.id;
     } else {
-      hint = "Loading models. Choose one before sending.";
+      setHint("Loading models. Choose one before sending.", false, "loading-models");
       if (t) { wants = true; wantId = t.id; }
       else first();
     }
@@ -123,10 +122,14 @@
 
   /** What weft does itself with a message. */
   const command = /^\s*\/(usage|cost|goal|schedule)(\s|$)/;
+  type HintKind = "" | "choose-model" | "loading-models";
   let hint = $state(""); // why nothing was sent
+  let hintKind = $state<HintKind>("");
   let bad = $state(false); // it went wrong
+  function setHint(text: string, isBad = false, kind: HintKind = "") { hint = text; bad = isBad; hintKind = kind; }
+  function clearHint() { hint = ""; bad = false; hintKind = ""; }
   /** What goes wrong here is said here, where the person looks. */
-  function fail(e: unknown) { hint = e instanceof Error ? e.message : String(e); bad = true; }
+  function fail(e: unknown) { setHint(e instanceof Error ? e.message : String(e), true); }
   /** True if there is nothing to send. */
   function goalAlone(): boolean {
     const m = draft.text.trim().match(/^\/goal(?:\s+(\w+))?$/);
@@ -136,13 +139,11 @@
     if (t?.goal) {
       draft.text = "";
       found = [];
-      hint = "";
-      bad = false;
+      clearHint();
       if (act) agents.act("goal", { do: act }).catch(fail);
       return true;
     }
-    bad = false;
-    hint = word ? "There is no goal in this thread." : "Write what should be true when it is done, such as: /goal all tests pass";
+    setHint(word ? "There is no goal in this thread." : "Write what should be true when it is done, such as: /goal all tests pass");
     return true;
   }
 
@@ -171,7 +172,7 @@
   export async function send(now = false) {
     if (sending) return;
     if (empty) {
-      if (draft.marks.length) [hint, bad] = [draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.", false];
+      if (draft.marks.length) setHint(draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.");
       return;
     }
     sending = true;
@@ -194,8 +195,7 @@
       draft = { text: "", images: [], about: null, marks: [], files: [] };
       was = "";
       found = [];
-      hint = "";
-      bad = false;
+      clearHint();
       onsent();
       sending = false;
       try {
@@ -225,8 +225,7 @@
 
   /** What is typed right now after @ or /. */
   function look(edited = false) {
-    hint = "";
-    bad = false;
+    clearHint();
     // What the words name goes with them, and no more once its name is taken out.
     if (edited) {
       draft.files = draft.files.filter((f) => !mentions(was, f) || mentions(draft.text, f));
@@ -394,7 +393,7 @@
   let preloadKey = "";
   let preloadState = $state<"idle" | "loading" | "failed">("idle");
   let preloadSeq = 0;
-  $effect(() => { void agents.open; void agents.project; hint = ""; bad = false; opened = ""; });
+  $effect(() => { void agents.open; void agents.project; clearHint(); opened = ""; });
   $effect(() => {
     const key = agents.project && agents.agent ? `${agents.project}:${agents.agent.id}` : "";
     if (key !== preloadKey) {
@@ -413,7 +412,7 @@
     agents.start(agents.agent.id).then((id) => {
       if (seq !== preloadSeq) return;
       preloadState = "idle";
-      if (bad) { hint = ""; bad = false; }
+      if (bad) clearHint();
       if (wants && agents.open === id) wantId = id;
     }, (e) => {
       if (seq !== preloadSeq) return;
@@ -424,8 +423,7 @@
         wantId = "";
         fail(e);
       } else {
-        hint = e instanceof Error ? e.message : "Could not load models.";
-        bad = true;
+        setHint(e instanceof Error ? e.message : "Could not load models.", true);
       }
     });
   }
@@ -439,10 +437,10 @@
       wants = false;
       wantId = "";
       if (primaryModel && primaryModel.values.length > 1) {
-        if (hint.startsWith("Loading models")) { hint = "Choose a model before sending."; bad = false; }
+        if (hintKind === "loading-models") setHint("Choose a model before sending.", false, "choose-model");
         opened = primaryModel.id;
       } else {
-        if (hint.startsWith("Loading models")) { hint = ""; bad = false; }
+        if (hintKind === "loading-models") clearHint();
         opened = models[0]?.id ?? "";
       }
     }
@@ -457,7 +455,7 @@
     preloadState = "loading";
     const pSeq = ++preloadSeq;
     agents.start(agents.agent.id).then((id) => {
-      if (pSeq === preloadSeq) { preloadState = "idle"; if (bad) { hint = ""; bad = false; } }
+      if (pSeq === preloadSeq) { preloadState = "idle"; if (bad) clearHint(); }
       if (seq !== wantSeq) return;
       if (agents.open === id) wantId = id;
       else { wants = false; wantId = ""; }
@@ -476,7 +474,7 @@
       await agents.act("option", { option, value });
       if (isPrimary && tid) {
         chosenModel = { ...chosenModel, [tid]: true };
-        if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) { hint = ""; bad = false; }
+        if (hintKind === "choose-model" || hintKind === "loading-models") clearHint();
       }
       return true;
     } catch (e) {
@@ -497,7 +495,7 @@
       {/each}
     </div>
   {/if}
-  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); hint = ""; bad = false; box.focus(); }} />{/if}
+  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} />{/if}
   {#if draft.images.length}
     <ul class="pictures" aria-label="Attached pictures">
       {#each draft.images as p, i (i)}

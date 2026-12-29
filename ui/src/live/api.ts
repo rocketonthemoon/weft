@@ -114,11 +114,8 @@ export interface About { id: number; place: string; gone: boolean; branch: strin
 export const home = () => call<About[]>("GET", "/live/home");
 export const closeProject = () => call<State>("POST", "/live/projects/close", {});
 export const getState = () => call<State>("GET", "/live/state");
-/** Opens a folder. For one that is rarely meant as a project, the person is asked first. */
-export const openProject = (folder: string, sure = false): Promise<State> => call<State>("POST", "/live/projects", { folder, sure }).catch((e) => {
-  if (e.sure && !sure && confirm(`${e.message}\n\nOpen ${folder} all the same?`)) return openProject(folder, true);
-  throw e.sure ? new Error("The folder was not opened. Choose the folder of one project.") : e;
-});
+/** Opens a folder. For one that is rarely meant as a project, the core answers 428 (e.sure). */
+export const openProject = (folder: string, sure = false): Promise<State> => call<State>("POST", "/live/projects", { folder, sure });
 /** Which app an address belongs to. It fails if nothing answers there. */
 export const lookAt = (address: string) => call<{ app: string }>("POST", "/live/app", { address, look: true });
 export const openApp = (address: string) => call<State>("POST", "/live/app", { address });

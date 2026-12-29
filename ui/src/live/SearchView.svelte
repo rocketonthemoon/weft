@@ -24,6 +24,9 @@
     }));
   };
   let field: HTMLInputElement;
+  let confirmingDelete = $state(false);
+  let deleteAllBtn = $state<HTMLButtonElement>();
+  let cancelDeleteBtn = $state<HTMLButtonElement>();
   const closed = new SvelteSet<string>();
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
@@ -37,6 +40,7 @@
   const ways = [["case", "case-sensitive", "Match upper and lower case"], ["word", "whole-word", "Whole words only"], ["regex", "regex", "Regular expression"]] as const;
 
   $effect(() => { void focus; field.focus(); field.select(); });
+  $effect(() => { void search.project; if (!search.replacing || search.with || search.count <= 1 || !search.files.length || !current || search.more) confirmingDelete = false; });
   // Results follow what is typed, and what changes in the files.
   let first = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -101,7 +105,19 @@
       {#if search.replacing}
         <div class="field"><input bind:this={instead} bind:value={search.with} aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocomplete="off" />
 </div>
-        {#if search.files.length}<button class="all" title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => { if (!search.with && search.count > 1 && !confirm(`Delete ${search.count} matches in ${search.files.length} files?`)) return; doReplace(search.files); }}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>{/if}
+        {#if search.files.length}
+          {#if confirmingDelete}
+            <div class="ask" role="alertdialog" aria-label="Delete {search.count} matches in {search.files.length} files?" tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); confirmingDelete = false; tick().then(() => deleteAllBtn?.focus()); } }}>
+              <p>Delete {search.count} matches in {search.files.length} {search.files.length === 1 ? "file" : "files"}?</p>
+              <div class="acts">
+                <button class="plain" disabled={!current || search.more} onclick={() => { confirmingDelete = false; doReplace(search.files); }}>Delete all</button>
+                <button class="all" bind:this={cancelDeleteBtn} onclick={() => { confirmingDelete = false; tick().then(() => deleteAllBtn?.focus()); }}>Cancel</button>
+              </div>
+            </div>
+          {:else}
+            <button class="all" bind:this={deleteAllBtn} title={search.more ? "There are too many. Search for something more exact." : "Text on the pages comes from the files"} disabled={!current || search.more} onclick={() => { if (!search.with && search.count > 1) { confirmingDelete = true; tick().then(() => cancelDeleteBtn?.focus()); } else doReplace(search.files); }}>{search.with ? "Replace" : "Delete"} {search.count} in {search.files.length === 1 ? "1 file" : `${search.files.length} files`}</button>
+          {/if}
+        {/if}
       {/if}
     </div>
   </div>
@@ -137,6 +153,11 @@
   button:disabled { opacity: 0.4; cursor: default; }
   .all { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .all:hover:enabled { background: var(--blue-hover); }
+  .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--over); border-radius: 2px; }
+  .ask p { padding: 0; color: var(--ink-hi); }
+  .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .plain { min-height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: none; color: var(--ink); }
+  .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .results { display: flow-root; }
   .row { display: flex; align-items: center; width: 100%; height: 26px; padding-right: 12px; }
   .row:hover, .row:focus-within { background: var(--hover); }
