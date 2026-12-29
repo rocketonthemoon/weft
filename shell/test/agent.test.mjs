@@ -418,6 +418,7 @@ test("with several agents, none is first until the person says so", async () => 
   await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).waitFor();
   while (await win.locator(".menu .pick").count()) {
     const n = await win.locator(".menu .pick").count();
+    await win.locator(".menu .item.two").first().hover();
     await win.locator(".menu .item .icon").first().click();
     await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
     await until(async () => (await win.locator(".menu .pick").count()) < n, "a thread is deleted");

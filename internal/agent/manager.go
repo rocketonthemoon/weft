@@ -209,7 +209,11 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 	}
 	for _, x := range list {
 		t := newThread(x.ID, x.Agent)
-		t.head.Title, t.head.Updated, t.head.Parent = x.Title, x.Updated, x.Parent
+		title := x.Title
+		if isInternalTitle(title) {
+			title = ""
+		}
+		t.head.Title, t.head.Updated, t.head.Parent = title, x.Updated, x.Parent
 		if x.Goal != "" {
 			t.head.Goal = asleep(x.Goal)
 		}

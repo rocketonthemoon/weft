@@ -63,7 +63,7 @@
 
 <style>
   .pick { display: flex; flex: 0 1 auto; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 26px; padding: 0 5px 0 8px; overflow: hidden; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
   .option:hover:enabled, .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; opacity: 0.6; }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
@@ -79,10 +79,11 @@
   .ways span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .ways i { flex: none; width: 16px; font-size: 14px; line-height: 18px; }
   .ways i.lead { color: var(--ink-3); margin-top: 1px; }
+  .ways i.mark { margin-top: 1px; }
   .ways button[aria-checked="true"] i.lead { color: var(--ink-hi); }
   .ways button[aria-checked="false"] i.mark { visibility: hidden; }
   .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .ways p { margin: 0; padding: 6px 8px 2px; font-size: 12px; color: var(--ink-3); }
-  .ways .last { margin-top: 4px; padding-left: 28px; border-top: 1px solid var(--line-2); border-radius: 0; }
+  .ways .last { margin-top: 4px; padding-left: 8px; border-top: 1px solid var(--line-2); border-radius: 0; }
   .ways input { position: sticky; top: 0; z-index: 1; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
 </style>

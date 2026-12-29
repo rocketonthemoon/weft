@@ -408,11 +408,22 @@
       if (seq !== preloadSeq) return;
       preloadState = "idle";
       if (wants && agents.open === id) wantId = id;
-    }, () => {
-      if (seq === preloadSeq) preloadState = "failed";
+    }, (e) => {
+      if (seq !== preloadSeq) return;
+      preloadState = "failed";
+      if (wants) {
+        wants = false;
+        wantId = "";
+        onerror(e);
+      }
     });
   }
   $effect(() => {
+    if (wantId && agents.open !== wantId) {
+      wants = false;
+      wantId = "";
+      return;
+    }
     if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
       wants = false;
       wantId = "";
@@ -441,12 +452,20 @@
     });
   }
   const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
-  const set = (option: string, value: string) => {
-    if (t && primaryModel && option === primaryModel.id) {
-      chosenModel = { ...chosenModel, [t.id]: true };
-      if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) hint = "";
+  const set = async (option: string, value: string): Promise<boolean> => {
+    const tid = t?.id;
+    const isPrimary = !!tid && !!primaryModel && option === primaryModel.id;
+    try {
+      await agents.act("option", { option, value });
+      if (isPrimary && tid) {
+        chosenModel = { ...chosenModel, [tid]: true };
+        if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) hint = "";
+      }
+      return true;
+    } catch (e) {
+      onerror(e);
+      return false;
     }
-    return agents.act("option", { option, value }).catch(onerror);
   };
 </script>
 
@@ -559,7 +578,7 @@
   .words.first:hover { background: var(--blue-hover); }
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 7; } /* its menus lie over the thread and UsageStrip above .composer */
+  .set { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
   .models { display: flex; flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; min-width: 0; }
   .models + :global(*) { margin-left: auto; }
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }

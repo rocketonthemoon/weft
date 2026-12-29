@@ -17,7 +17,7 @@
     unpicked?: boolean;
     disabled?: boolean;
     open?: boolean;
-    onpick: (option: string, value: string) => void | Promise<unknown>;
+    onpick: (option: string, value: string) => boolean | void | Promise<boolean | void | unknown>;
     onclosed: () => void;
   } = $props();
 
@@ -32,6 +32,7 @@
   let inlineSub = $state(false);
   let subTop = $state(0);
   let hoverTimer = 0;
+  let pendingHover: { val: string; rowEl: HTMLElement } | null = null;
   let trail: { x: number; y: number; t: number }[] = [];
   let lastPointer: { x: number; y: number } | null = null;
   let activeRow: HTMLElement | null = null;
@@ -73,6 +74,7 @@
       window.clearTimeout(hoverTimer);
       hoverTimer = 0;
     }
+    pendingHover = null;
   }
 
   // Only when open actually changes: updates from the agent must not pull keyboard focus back while choosing.
@@ -113,15 +115,21 @@
 
   async function pickEffort(val: string) {
     const modelId = model.id;
-    const effortId = effort?.id;
     const chosenModel = hoveredModel || model.value;
     const shouldPickModel = unpicked || chosenModel !== model.value;
+    const fallbackEffortId = effort?.id;
     close();
     if (shouldPickModel) {
-      await onpick(modelId, chosenModel);
+      const ok = await onpick(modelId, chosenModel);
+      if (ok === false) return;
+      // Re-read the effort option after switching models so stale IDs/values from the previous model are not sent.
+      const nextEffort = effort;
+      if (!nextEffort || !nextEffort.values.some((v) => v.value === val)) return;
+      await onpick(nextEffort.id, val);
+      return;
     }
-    if (effortId) {
-      await onpick(effortId, val);
+    if (fallbackEffortId) {
+      await onpick(fallbackEffortId, val);
     }
   }
 
@@ -141,8 +149,8 @@
   function recordPointer(x: number, y: number) {
     const now = performance.now();
     trail.push({ x, y, t: now });
-    // Keep roughly the last 180ms of samples so the triangle apex isn't just 1px away.
-    while (trail.length > 2 && now - trail[0].t > 180) trail.shift();
+    // Keep roughly the last 180ms of samples so the triangle apex isn't just 1px away or stale.
+    while (trail.length > 1 && now - trail[0].t > 180) trail.shift();
     lastPointer = { x, y };
   }
 
@@ -171,7 +179,7 @@
   function movingTowardSub(x: number, y: number): boolean {
     if (!subOpen || inlineSub || !subWrap || !trail.length) return false;
     const apex = trail[0];
-    if (x >= apex.x) return false; // only hold when moving left toward the submenu
+    if (performance.now() - apex.t > 250 || apex.x - x <= 4) return false; // only hold on active leftward movement
     const sr = subWrap.getBoundingClientRect();
     const ar = activeRow?.getBoundingClientRect();
     const rx = sr.right + 8;
@@ -198,18 +206,22 @@
       return;
     }
     clearPending();
+    pendingHover = { val, rowEl };
     hoverTimer = window.setTimeout(() => {
       hoverTimer = 0;
+      pendingHover = null;
       commitHover(val, rowEl, lastPointer ?? pt);
     }, 300);
   }
 
   function onMainMove(e: PointerEvent) {
     const pt = { x: e.clientX, y: e.clientY };
-    // Moving back right cancels any pending safe-triangle hold so hovering a new row updates normally.
+    // Moving back right cancels any pending safe-triangle hold and commits the row under the pointer.
     if (lastPointer && pt.x > lastPointer.x + 6 && hoverTimer) {
+      const next = pendingHover;
       clearPending();
-      trail = [{ x: pt.x, y: pt.y, t: performance.now() }];
+      if (next) commitHover(next.val, next.rowEl, pt);
+      return;
     }
     if (!hoverTimer && subOpen) {
       recordPointer(pt.x, pt.y);
@@ -236,9 +248,17 @@
   function steerMain(e: KeyboardEvent) {
     const all = [...(mainMenu?.querySelectorAll<HTMLElement>("button[role='menuitemradio']") ?? [])];
     const at = all.indexOf(document.activeElement as HTMLElement);
-    if (e.key === "ArrowDown") all[(at + 1) % all.length]?.focus();
-    else if (e.key === "ArrowUp") all[(at <= 0 ? all.length : at) - 1]?.focus();
-    else if (e.key === "ArrowRight" && effort && at >= 0) {
+    if (e.key === "ArrowDown") {
+      clearPending();
+      subOpen = false;
+      hoveredModel = "";
+      all[(at + 1) % all.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      clearPending();
+      subOpen = false;
+      hoveredModel = "";
+      all[(at <= 0 ? all.length : at) - 1]?.focus();
+    } else if (e.key === "ArrowRight" && effort && at >= 0) {
       const val = shown[at]?.value ?? model.value;
       showEffortFor(val, all[at]);
       focusSub();
@@ -301,9 +321,15 @@
 
   {#if open}
     <div class="pop" class:inline={inlineSub} bind:this={popEl}>
-      <div class="ways main" role="menu" tabindex="-1" aria-label={model.name} bind:this={mainMenu} onkeydown={steerMain} onpointermove={onMainMove}>
-        <p class="hdr">{model.name}</p>
-        {#if many}<input type="text" aria-label="Find" placeholder="Find" bind:value={q} oninput={() => { clearPending(); subOpen = false; hoveredModel = ""; }} />{/if}
+      <div class="ways main" class:has-search={many} role="menu" tabindex="-1" aria-label={model.name} bind:this={mainMenu} onkeydown={steerMain} onpointermove={onMainMove} onscroll={() => { if (subOpen && activeRow && !inlineSub) positionSub(activeRow); }}>
+        {#if many}
+          <div class="search-wrap">
+            <p class="hdr">{model.name}</p>
+            <input type="text" aria-label="Find" placeholder="Find" bind:value={q} oninput={() => { clearPending(); subOpen = false; hoveredModel = ""; }} />
+          </div>
+        {:else}
+          <p class="hdr">{model.name}</p>
+        {/if}
         {#each shown as i (i.value)}
           {@const active = !unpicked && i.value === model.value}
           {@const focusedSub = subOpen && hoveredModel === i.value}
@@ -344,7 +370,7 @@
           >
             <p class="hdr sub-hdr"><span class="hdr-name">{effort.name}</span><span class="hdr-model">{targetModelLabel}</span></p>
             {#each effort.values as ev (ev.value)}
-              {@const evActive = (!hoveredModel || hoveredModel === model.value) && ev.value === effort.value}
+              {@const evActive = !unpicked && (!hoveredModel || hoveredModel === model.value) && ev.value === effort.value}
               <button role="menuitemradio" aria-checked={evActive} onclick={() => pickEffort(ev.value)}>
                 <span class="row-text">
                   {clean(ev.name)}
@@ -362,7 +388,7 @@
 
 <style>
   .mpick { display: flex; flex: 0 1 auto; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 26px; padding: 0 5px 0 8px; overflow: hidden; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
   .option:hover:enabled, .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; opacity: 0.6; }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
@@ -371,8 +397,10 @@
   .option i { flex: none; font-size: 14px; }
 
   .pop { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 280px; max-width: calc(100% - 16px); }
-  .pop.inline { display: flex; flex-direction: column; gap: 4px; }
+  .pop.inline { display: flex; flex-direction: column; gap: 4px; max-height: min(60vh, calc(100vh - 180px)); overflow-y: auto; }
   .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .ways.has-search { padding-top: 0; }
+  .search-wrap { position: sticky; top: 0; z-index: 1; margin: 0 -4px 2px; padding: 4px 4px 2px; background: var(--over); }
   .sub-wrap { position: absolute; right: calc(100% + 6px); width: 184px; }
   .sub-wrap::after { content: ""; position: absolute; top: 0; bottom: 0; right: -8px; width: 8px; }
   .sub-wrap.inline-sub { position: static; width: auto; }
@@ -392,5 +420,5 @@
   .ways i { flex: none; width: 14px; font-size: 14px; line-height: 16px; }
   .ways i.side-arrow { color: var(--ink-3); }
   .sub button[aria-checked="false"] i.check { visibility: hidden; }
-  .ways input { position: sticky; top: 0; z-index: 1; width: 100%; height: 26px; margin-bottom: 2px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
+  .ways input { width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
 </style>

@@ -413,6 +413,7 @@ func (t *thread) setOptions(list []Option) {
 func isInternalTitle(s string) bool {
 	s = strings.TrimSpace(s)
 	return strings.HasPrefix(s, "[You are running inside weft") ||
+		strings.HasPrefix(s, "[This is a goal:") ||
 		strings.HasPrefix(s, "[Since your last answer:") ||
 		strings.HasPrefix(s, "[This message is from ") ||
 		strings.HasPrefix(s, "[weft sends this at a set time.")

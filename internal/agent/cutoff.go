@@ -17,11 +17,12 @@ const saveEvery = 2 * time.Second
 // work is what is saved of a turn while it runs. If it is still there when the thread is opened, weft did not get to
 // the end of the turn: it was killed, or the computer went off.
 type work struct {
-	Turn    int      `json:"turn"`
-	Before  string   `json:"before"`
-	Touched []string `json:"touched,omitempty"`
-	Ran     bool     `json:"ran,omitempty"`
-	Seen    int64    `json:"seen"` // when weft was still there
+	Turn    int                      `json:"turn"`
+	Before  string                   `json:"before"`
+	Touched []string                 `json:"touched,omitempty"`
+	Kept    map[string]restore.Entry `json:"kept,omitempty"`
+	Ran     bool                     `json:"ran,omitempty"`
+	Seen    int64                    `json:"seen"` // when weft was still there
 }
 
 func (t *thread) work() *work {
@@ -31,7 +32,11 @@ func (t *thread) work() *work {
 	if !t.inTurn {
 		return nil
 	}
-	return &work{t.turn, t.before, slices.Sorted(maps.Keys(t.touched)), t.ran, time.Now().UnixMilli()}
+	var kept map[string]restore.Entry
+	if len(t.kept) > 0 {
+		kept = maps.Clone(t.kept)
+	}
+	return &work{t.turn, t.before, slices.Sorted(maps.Keys(t.touched)), kept, t.ran, time.Now().UnixMilli()}
 }
 
 // touch notes files that an agent is about to change, before it does. m.mu is held.
@@ -92,6 +97,13 @@ func (m *Manager) ready(ctx context.Context, id string) error {
 	for _, p := range w.Touched {
 		t.touched[p] = true
 	}
+	clear(t.kept)
+	if len(w.Kept) > 0 {
+		if t.kept == nil {
+			t.kept = map[string]restore.Entry{}
+		}
+		maps.Copy(t.kept, w.Kept)
+	}
 	for _, e := range t.entries {
 		if e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
 			e.Tool.Status, e.Tool.Choices, e.Tool.Always = "stopped", nil, ""
@@ -117,6 +129,7 @@ func (m *Manager) ready(ctx context.Context, id string) error {
 			}
 			m.own(t, w.Turn, mine)
 		}
+		clear(t.kept)
 		switch n := len(t.changes[w.Turn]); n {
 		case 0:
 			said += "It had not changed any file."

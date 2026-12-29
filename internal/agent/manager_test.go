@@ -1110,4 +1110,36 @@ func TestKeepWhileWorking(t *testing.T) {
 	if string(got) != "v1\n" {
 		t.Fatalf("expected reject to roll back to kept v1, got %q", got)
 	}
+
+	// Single-path Keep followed by a same-turn revert back to v0 must surface the revert as pending (v1 -> v0).
+	b.must(os.WriteFile(p, []byte("v0\n"), 0o600))
+	before2, err := b.m.undo.Take(ctx)
+	b.must(err)
+	b.m.mu.Lock()
+	x.inTurn, x.turn, x.before = true, 2, before2
+	x.touched["a.txt"] = true
+	b.m.mu.Unlock()
+	b.must(os.WriteFile(p, []byte("v1b\n"), 0o600))
+	b.must(b.m.look(x))
+	b.must(b.m.Keep(ctx, b.thread, "a.txt"))
+	b.must(os.WriteFile(p, []byte("v0\n"), 0o600))
+	b.must(b.m.look(x))
+	b.m.mu.Lock()
+	x.inTurn = false
+	b.m.mu.Unlock()
+	files, err = b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(files) != 1 || files[0].Path != "a.txt" {
+		t.Fatalf("expected reverted a.txt pending after single-path Keep, got %+v", files)
+	}
+	left, err = b.m.Reject(ctx, b.thread, "a.txt")
+	b.must(err)
+	if len(left) != 0 {
+		t.Fatalf("unexpected files left on reject: %v", left)
+	}
+	got, err = os.ReadFile(p)
+	b.must(err)
+	if string(got) != "v1b\n" {
+		t.Fatalf("expected reject of revert to restore kept v1b, got %q", got)
+	}
 }

@@ -303,9 +303,11 @@
     if (busyReview) return;
     busyReview = true;
     try {
+      await agents.act("keep", { path: "" });
       onnote("", true);
-      await act("keep", { path: "" });
       focus();
+    } catch (e) {
+      onerror(e);
     } finally {
       busyReview = false;
     }
@@ -660,12 +662,15 @@
   .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
   .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; }
   button.item { padding: 0 8px; justify-content: space-between; }
+  .two { position: relative; }
   .two .pick { height: 40px; }
   .two .pick span { line-height: 18px; }
   .two span small, .sure small { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
-  .two .icon { margin-right: 4px; opacity: 0; }
-  .two:hover .icon, .two .icon:focus-visible { opacity: 1; }
-  .two:hover .icon:disabled { opacity: 0.4; }
+  .two .icon { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; background: var(--over); }
+  .two.on .icon { background: var(--panel); }
+  .two:hover .icon, .two:focus-within .icon { opacity: 1; pointer-events: auto; z-index: 1; background: var(--hover-2); }
+  .two:hover .pick, .two:focus-within .pick { padding-right: 34px; }
+  .two:hover .icon:disabled, .two:focus-within .icon:disabled { opacity: 0.4; }
   .sure { flex-wrap: wrap; padding: 6px 8px; background: var(--over); }
   .sure > span { flex: 1 0 100%; }
   .sure small { white-space: normal; }
@@ -676,7 +681,7 @@
   .pick > small { flex: none; white-space: nowrap; }
   small { font-size: 12px; color: var(--ink-3); }
   .item.on small { color: inherit; }
-  small.calls { color: var(--weld); }
+  small.calls, .item.on small.calls { color: var(--weld); }
   .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; color: var(--ink-3); text-align: left; }
   .from:hover { color: var(--ink); }
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
