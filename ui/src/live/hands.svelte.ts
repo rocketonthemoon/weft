@@ -5,8 +5,42 @@ import type { Artboard, Canvas, Frame, PageMatch } from "./canvas.ts";
 import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
-interface Step { do: string; element?: string; text?: string }
+type Target = string | { element?: string; selector?: string; role?: string; text?: string };
+interface Step { do: string; element?: string; selector?: string; role?: string; text?: string; to?: string; expect?: "visible" | "gone" | "url" | "count" | "noErrors"; count?: number }
 interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+
+const isScrollDir = (t?: string) => /^(up|down|top|bottom)$/.test(t ?? "");
+const isWheelDir = (t?: string) => /^(up|down|left|right)$/i.test((t ?? "").trim()) || /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test((t ?? "").trim());
+const targetOf = (s: { element?: string; selector?: string; role?: string; text?: string }, withText = true): Target => {
+  if (s.element) return s.element;
+  if (s.selector?.trim()) return { selector: s.selector.trim() };
+  if (s.role?.trim()) return withText && s.text !== undefined && s.text !== "" ? { role: s.role.trim(), text: s.text } : { role: s.role.trim() };
+  return "";
+};
+const toTarget = (raw: string): Target => {
+  const t = raw.trim();
+  if (!t) return "";
+  if (/^css:/i.test(t)) return { selector: t.slice(4).trim() };
+  if (/^f\d+:/i.test(t) || /^[a-z]{3}\d+$/i.test(t)) return t;
+  if (/[.#[: >+~=]/.test(t)) return { selector: t };
+  return t;
+};
+const parseWheel = (text = ""): { deltaX: number; deltaY: number } => {
+  const t = text.trim().toLowerCase();
+  const pair = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/.exec(t);
+  if (pair) return { deltaX: Number(pair[1]), deltaY: Number(pair[2]) };
+  if (t === "up") return { deltaX: 0, deltaY: -400 };
+  if (t === "left") return { deltaX: -400, deltaY: 0 };
+  if (t === "right") return { deltaX: 400, deltaY: 0 };
+  return { deltaX: 0, deltaY: 400 };
+};
+const stepTargetDesc = (s: Step) => {
+  if (s.element) return ` ${s.element}`;
+  if (s.selector?.trim()) return ` ${s.selector.trim()}`;
+  if (s.role?.trim()) return ` ${s.role.trim()}${s.text ? ` “${s.text}”` : ""}`;
+  if (s.do === "expect" && s.expect) return ` ${s.expect}`;
+  return "";
+};
 interface LogEntry { at: number; first: number; last: number; times: number; level: string; kind: "console" | "network"; text: string; source?: string; line?: number; frame?: string; url?: string; origin?: string }
 interface LogResult { entries: LogEntry[]; total: number; cleared?: number }
 export type { Input, Seen };
@@ -229,7 +263,7 @@ export class Hands {
     throw new No("The page did not load in time. page_log and app_output can say why.");
   }
 
-  async #act(name: string, m: { kind: "click" | "text" | "keys"; x?: number; y?: number; count?: number; text?: string; element?: string; add?: boolean }) {
+  async #act(name: string, m: { kind: "click" | "text" | "keys" | "hover" | "rightClick" | "drag" | "wheel"; x?: number; y?: number; count?: number; text?: string; element?: Target; add?: boolean; from?: { x: number; y: number }; to?: { x: number; y: number }; deltaX?: number; deltaY?: number }) {
     // Keys go where the focus is, so the page borrows it. Whoever writes somewhere else gets it back with their next key.
     const el = document.activeElement as HTMLElement | null;
     const borrow = (el as HTMLIFrameElement | null)?.name !== name;
@@ -239,24 +273,76 @@ export class Hands {
     return r.wanted ? `It wanted to open ${r.wanted} in another window; weft opens none for an agent.${r.inside ? " Open it with page_open." : ""}` : "";
   }
 
-  async #step(name: string, s: Step, use: Use) {
-    if (s.do === "scroll") return ((await this.#ask<{ note?: string }>(name, "scroll", s.element ?? "", s.text ?? "")).note ?? "");
-    if (s.do === "choose") return (await this.#ask<{ is: string }>(name, "pick", s.element, s.text)).is;
-    if (s.do === "keys") return this.#act(name, { kind: "keys", text: s.text });
+  async #stablePoint(name: string, target: Target, kind: "click" | "type") {
     // A page that moves, as while something slides in, is clicked when it holds still.
-    let p = await this.#ask<{ x: number; y: number; what: string }>(name, "point", s.element, s.do === "click" || s.do === "double" ? "click" : "type");
+    let p = await this.#ask<{ x: number; y: number; what: string }>(name, "point", target, kind);
     for (let i = 0; i < 20; i++) {
       await sleep(40);
-      const q = await this.#ask<typeof p>(name, "point", s.element, "again");
+      const q = await this.#ask<typeof p>(name, "point", target, "again");
       const still = Math.abs(q.x - p.x) < 1 && Math.abs(q.y - p.y) < 1;
       p = q;
       if (still) break;
     }
+    return p;
+  }
+
+  async #step(name: string, s: Step, use: Use) {
+    if (s.do === "expect") {
+      if (s.expect === "noErrors") {
+        const res = (await this.#shell!.hands("log", name, { slot: this.#slotOf(name) })) as LogResult | string[] | null;
+        const errs = Array.isArray(res)
+          ? res.filter((l) => /^(error|failed request):/.test(l))
+          : (res?.entries ?? []).filter((e) => (e.kind === "console" && e.level === "error") || e.kind === "network").map((e) => this.#formatLog(e, false));
+        if (errs.length) throw new No(`Expected no errors, found ${errs.length}: ${errs.slice(-3).join("; ")}`);
+        return "Assertion passed: no page errors.";
+      }
+      const tgt = targetOf(s, s.expect !== "url");
+      const r = await this.#ask<{ ok?: boolean; message?: string }>(name, "assertStep", {
+        expect: s.expect,
+        ...(tgt ? { target: tgt } : {}),
+        ...(s.selector ? { selector: s.selector } : {}),
+        ...(s.role ? { role: s.role } : {}),
+        ...(s.text !== undefined ? { text: s.text } : {}),
+        ...(s.count !== undefined ? { count: s.count } : {}),
+      });
+      return r.message ?? `Assertion passed: ${s.expect}.`;
+    }
+    if (s.do === "scroll") {
+      const dir = isScrollDir(s.text) ? s.text! : "";
+      const tgt = targetOf(s, !dir);
+      return ((await this.#ask<{ note?: string }>(name, "scroll", tgt, dir)).note ?? "");
+    }
+    if (s.do === "choose") return (await this.#ask<{ is: string }>(name, "pick", targetOf(s, false), s.text)).is;
+    if (s.do === "keys") return this.#act(name, { kind: "keys", text: s.text });
+    if (s.do === "drag") {
+      const d = await this.#ask<{ from: { x: number; y: number; what: string }; to: { x: number; y: number; what: string } }>(name, "dragPoints", targetOf(s, true), toTarget(s.to ?? ""));
+      if (use.taken) throw new Taken(name);
+      return this.#act(name, { kind: "drag", from: { x: d.from.x, y: d.from.y }, to: { x: d.to.x, y: d.to.y } });
+    }
+    if (s.do === "wheel") {
+      const hasDir = isWheelDir(s.text);
+      const tgt = targetOf(s, !hasDir);
+      let x = 640, y = 360;
+      if (tgt) {
+        const p = await this.#stablePoint(name, tgt, "click");
+        x = p.x;
+        y = p.y;
+      }
+      if (use.taken) throw new Taken(name);
+      const { deltaX, deltaY } = parseWheel(hasDir ? s.text : "down");
+      return this.#act(name, { kind: "wheel", x, y, deltaX, deltaY });
+    }
+    const isValueStep = s.do === "type" || s.do === "add";
+    const tgt = targetOf(s, !isValueStep);
+    const p = await this.#stablePoint(name, tgt, s.do === "click" || s.do === "double" || s.do === "hover" || s.do === "rightClick" ? "click" : "type");
     if (use.taken) throw new Taken(name);
+    if (s.do === "hover" || s.do === "rightClick") {
+      return this.#act(name, { kind: s.do, x: p.x, y: p.y });
+    }
     const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });
     if (s.do === "click" || s.do === "double") return note;
     if (use.taken) throw new Taken(name);
-    const writeNote = await this.#act(name, { kind: "text", element: s.element, add: s.do === "add", text: s.text ?? "" });
+    const writeNote = await this.#act(name, { kind: "text", element: tgt, add: s.do === "add", text: s.text ?? "" });
     return [note, writeNote].filter(Boolean).join("\n");
   }
 
@@ -269,21 +355,32 @@ export class Hands {
       const steps = i.steps ?? [];
       const names = [];
       for (const [idx, s] of steps.entries()) {
-        if (!s.element) {
+        if (s.do === "keys" || (s.do === "expect" && (s.expect === "url" || s.expect === "noErrors"))) {
+          names.push("");
+          continue;
+        }
+        const withText = s.do !== "type" && s.do !== "add" && s.do !== "choose" && !(s.do === "scroll" && isScrollDir(s.text)) && !(s.do === "wheel" && isWheelDir(s.text)) && !(s.do === "expect" && s.expect === "url");
+        const tgt = targetOf(s, withText);
+        if (!tgt) {
           names.push("");
           continue;
         }
         try {
-          names.push((await this.#ask<{ is: string }>(name, "name", s.element)).is);
+          names.push((await this.#ask<{ is: string }>(name, "name", tgt)).is);
         } catch (e) {
           if (!(e instanceof No)) throw e;
-          throw new No(`Step ${idx + 1}/${steps.length} (${s.do} ${s.element}): ${e.message}`);
+          if (s.do === "expect") {
+            names.push("");
+            continue;
+          }
+          throw new No(`Step ${idx + 1}/${steps.length} (${s.do}${stepTargetDesc(s)}): ${e.message}`);
         }
       }
       return { page, names };
     }
     if (m.what === "read") {
-      const r = await this.#ask<{ says: string; next: number; all: number; start: number; end: number; eof: boolean; title: string; scrolled?: boolean; truncated?: boolean; scroll?: unknown }>(name, "read", i.within ?? "", i.from ?? 0, 0, i.mode ?? "full");
+      const within = i.within ? toTarget(i.within) : "";
+      const r = await this.#ask<{ says: string; next: number; all: number; start: number; end: number; eof: boolean; title: string; scrolled?: boolean; truncated?: boolean; scroll?: unknown }>(name, "read", within, i.from ?? 0, 0, i.mode ?? "full");
       const range = r.eof && r.start > r.all
         ? ` Past end of page (${r.all} lines).`
         : r.next
@@ -348,7 +445,7 @@ export class Hands {
           const note = await this.#step(name, s, use);
           if (note) notes.push(steps.length > 1 ? `Step ${n + 1}: ${note}` : note);
           // After the last one a little longer: what a server answers often comes later than what a click changes at once.
-          title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
+          if (s.do !== "expect") title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
         } catch (e) {
           if (e instanceof Taken) {
             const done = n === 1 ? "Step 1 is done. " : n > 1 ? `Steps 1 to ${n} are done. ` : "";
@@ -356,7 +453,7 @@ export class Hands {
           }
           if (!(e instanceof No)) throw e;
           const done = n === 1 ? "Step 1 is done; " : n > 1 ? `Steps 1 to ${n} are done; ` : "";
-          const target = s.element ? ` ${s.element}` : "";
+          const target = stepTargetDesc(s);
           throw new No(`${done}step ${n + 1}/${steps.length} (${s.do}${target}) did not work: ${e.message}${n < steps.length - 1 ? " The steps after it were not done." : ""}`);
         }
       }

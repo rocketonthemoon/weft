@@ -148,8 +148,14 @@ func fits(s reflect.Value) error {
 		if extra == "" && s.Field(i).IsZero() && f.Type.Kind() != reflect.Bool {
 			return Mistake("The input needs " + name + ".")
 		}
-		if one := f.Tag.Get("one"); one != "" && !s.Field(i).IsZero() && !slices.Contains(strings.Split(one, "|"), s.Field(i).String()) {
-			return Mistake(name + " has to be one of " + strings.ReplaceAll(one, "|", ", ") + ".")
+		if one := f.Tag.Get("one"); one != "" && !s.Field(i).IsZero() {
+			v := s.Field(i)
+			for v.Kind() == reflect.Pointer {
+				v = v.Elem()
+			}
+			if !slices.Contains(strings.Split(one, "|"), v.String()) {
+				return Mistake(name + " has to be one of " + strings.ReplaceAll(one, "|", ", ") + ".")
+			}
 		}
 		if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
 			for n := range s.Field(i).Len() {
@@ -175,7 +181,11 @@ func schema(t reflect.Type) map[string]any {
 		if about := f.Tag.Get("about"); about != "" {
 			p["description"] = about
 		}
-		switch f.Type.Kind() {
+		ft := f.Type
+		for ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		switch ft.Kind() {
 		case reflect.String:
 			p["type"] = "string"
 		case reflect.Int:
@@ -184,8 +194,8 @@ func schema(t reflect.Type) map[string]any {
 			p["type"] = "boolean"
 		case reflect.Slice:
 			p["type"], p["items"] = "array", map[string]any{"type": "string"}
-			if f.Type.Elem().Kind() == reflect.Struct {
-				p["items"] = schema(f.Type.Elem())
+			if ft.Elem().Kind() == reflect.Struct {
+				p["items"] = schema(ft.Elem())
 			}
 		default:
 			panic(fmt.Sprintf("tools: no schema for %s", f.Type))

@@ -737,6 +737,102 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   assert.match(await ask('tool page_log {"page":"/book.html"}'), /logged nothing/);
 });
 
+test("PR-5 targeting, shadow DOM, iframe, and assertions", async () => {
+  await access(win, "Full access");
+  await ask('tool page_log {"page":"/book.html","clear":true}');
+
+  // Create a same-origin nested page + inject clickable div, shadow DOM button, iframe, hover/rightClick/drag/wheel targets, and key listener.
+  writeFileSync(path.join(project, "inner.html"), `<!doctype html><title>Inner</title><button id="inner-btn">Nested Tap</button><p id="inner-out">idle</p><script>document.getElementById("inner-btn").onclick = () => { document.getElementById("inner-out").textContent = "nested clicked"; };</script>`);
+  await page("Book").locator("body").evaluate((body) => {
+    const old = document.getElementById("pr5-box");
+    if (old) old.remove();
+    const box = document.createElement("div");
+    box.id = "pr5-box";
+    box.innerHTML = `
+      <div id="ptr-card" style="cursor:pointer;display:inline-block;padding:6px 10px;border:1px solid #999">Card Tap</div>
+      <div id="shadow-host"></div>
+      <iframe id="inner-frame" src="/inner.html" style="width:260px;height:100px;border:1px solid #ccc"></iframe>
+      <div id="hover-target" style="display:inline-block;padding:6px 10px">Hover Zone</div>
+      <div id="ctx-target" style="display:inline-block;padding:6px 10px">Context Zone</div>
+      <div id="drag-src" style="display:inline-block;width:60px;height:30px;background:#cde">Drag Me</div>
+      <div id="drag-dst" style="display:inline-block;width:60px;height:30px;background:#dec;margin-left:20px">Drop Here</div>
+      <ul id="pr5-list"><li class="pr5-item">One</li><li class="pr5-item">Two</li></ul>
+      <div id="pr5-wheel-box" style="height:60px;overflow:auto;border:1px solid #999"><div style="height:300px">Wheel Content</div></div>
+      <p id="pr5-status">ready</p>`;
+    body.appendChild(box);
+
+    const status = box.querySelector("#pr5-status");
+    box.querySelector("#ptr-card").onclick = () => { status.textContent = "card clicked"; };
+    const sr = box.querySelector("#shadow-host").attachShadow({ mode: "open" });
+    const sbtn = document.createElement("button");
+    sbtn.id = "shadow-btn";
+    sbtn.textContent = "Shadow Tap";
+    sbtn.onclick = () => { status.textContent = "shadow clicked"; };
+    sr.appendChild(sbtn);
+
+    box.querySelector("#hover-target").addEventListener("pointerenter", () => { status.textContent = "hovered"; });
+    box.querySelector("#hover-target").addEventListener("mouseover", () => { status.textContent = "hovered"; });
+    box.querySelector("#ctx-target").addEventListener("contextmenu", (e) => { e.preventDefault(); status.textContent = "right-clicked"; });
+    box.querySelector("#drag-src").addEventListener("mousedown", () => { box.dataset.dragging = "1"; });
+    box.querySelector("#drag-dst").addEventListener("mouseup", () => { if (box.dataset.dragging === "1") { status.textContent = "dragged"; delete box.dataset.dragging; } });
+
+    const keyHandler = (e) => { if (e.key === "F8") status.textContent = "key F8"; };
+    window.addEventListener("keydown", keyHandler);
+    box._removeKey = () => window.removeEventListener("keydown", keyHandler);
+  });
+
+  await page("Book").frameLocator("#inner-frame").getByRole("button", { name: "Nested Tap" }).waitFor();
+
+  // Wait until page_read surfaces clickable div, shadow DOM button, and f1: iframe element.
+  const { text, of } = await names("/book.html");
+  assert.match(text, /clickable “Card Tap”/);
+  assert.match(text, /button “Shadow Tap”/);
+  assert.match(text, /\[f1:[^\]]+\]\s*button “Nested Tap”/);
+
+  // Click non-semantic cursor:pointer card
+  assert.match(await steps("/book.html", { do: "click", element: of("clickable “Card Tap”") }), /card clicked/);
+  // Click open shadow-DOM button
+  assert.match(await steps("/book.html", { do: "click", element: of("button “Shadow Tap”") }), /shadow clicked/);
+  // Click nested same-origin iframe button via f1:... ID
+  const innerId = text.split("\n").find((l) => l.includes("Nested Tap"))?.match(/\[(f\d+:[^\]]+)\]/)?.[1];
+  assert.ok(innerId, `expected f1: id for nested iframe button in:\n${text}`);
+  await steps("/book.html", { do: "click", element: innerId });
+  await page("Book").frameLocator("#inner-frame").getByText("nested clicked").waitFor();
+
+  // selector targeting (pierces open shadow DOM) and { role, text } targeting
+  await page("Book").locator("#pr5-status").evaluate((el) => { el.textContent = "before-selector"; });
+  assert.match(await steps("/book.html", { do: "click", selector: "#shadow-btn" }), /shadow clicked/);
+  await page("Book").locator("#pr5-status").evaluate((el) => { el.textContent = "before-role"; });
+  assert.match(await steps("/book.html", { do: "click", role: "button", text: "Shadow Tap" }), /shadow clicked/);
+
+  // hover, rightClick, drag, wheel, and standalone keys step
+  assert.match(await steps("/book.html", { do: "hover", selector: "#hover-target" }), /hovered/);
+  assert.match(await steps("/book.html", { do: "rightClick", selector: "#ctx-target" }), /right-clicked/);
+  assert.match(await steps("/book.html", { do: "drag", selector: "#drag-src", to: "#drag-dst" }), /dragged/);
+  const wheelBefore = await page("Book").locator("#pr5-wheel-box").evaluate((el) => el.scrollTop);
+  await steps("/book.html", { do: "wheel", selector: "#pr5-wheel-box", text: "down" });
+  await until(async () => (await page("Book").locator("#pr5-wheel-box").evaluate((el) => el.scrollTop)) > wheelBefore, "wheel scrolled inner box");
+  assert.match(await steps("/book.html", { do: "keys", text: "F8" }), /key F8/);
+
+  // expect assertions: visible, gone, url, count, noErrors
+  const asserted = await steps("/book.html",
+    { do: "expect", expect: "visible", selector: "#pr5-status" },
+    { do: "expect", expect: "gone", selector: "#definitely-absent" },
+    { do: "expect", expect: "url", text: "/book.html" },
+    { do: "expect", expect: "count", selector: ".pr5-item", count: 2 },
+    { do: "expect", expect: "noErrors" },
+  );
+  assert.match(asserted, /Done\./);
+
+  // Failing expect fails cleanly
+  const badExpect = await steps("/book.html", { do: "expect", expect: "count", selector: ".pr5-item", count: 9 });
+  assert.match(badExpect, /did not work/i);
+
+  // Clean up fixture
+  await page("Book").locator("#pr5-box").evaluate((el) => { el._removeKey?.(); el.remove(); });
+  rmSync(path.join(project, "inner.html"), { force: true });
+});
+
 test("the person turns off what agents can do in this project", async () => {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await shoot("access");
