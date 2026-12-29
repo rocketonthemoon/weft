@@ -576,6 +576,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		t.head.Met = true
 		t.head.Quota = nil
 		t.head.Ways = ways(p.init.AuthMethods)
+		t.head.CanLogout = p.init.AgentCapabilities.Auth.Logout != nil
 		over := m.closed
 		m.mu.Unlock()
 		if over {
@@ -675,6 +676,50 @@ func terminalAuthArgs(base, extra []string) []string {
 		}
 	}
 	return append(out, extra...)
+}
+
+// Logout signs out of an agent that supports ACP logout, then restarts it so the person can sign in again.
+func (m *Manager) Logout(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	if t.proc == nil || !t.head.CanLogout || t.inTurn || t.head.Signing != "" || t.head.Status == Starting {
+		return Refused("The agent can't sign out right now.")
+	}
+	p := t.proc
+	was := t.head.Status
+	t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL = Starting, "", "", ""
+	m.headChanged(t)
+	m.turns.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, err := p.conn.Logout(ctx, acp.LogoutRequest{})
+		var need *acp.RequestError
+		if err != nil && (!errors.As(err, &need) || need.Code != -32000) {
+			m.mu.Lock()
+			t.head.Status = was
+			t.head.Problem = plain(err)
+			m.headChanged(t)
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Lock()
+		t.session = ""
+		t.introduced = false
+		t.head.Options = []Option{}
+		t.head.Commands = []Command{}
+		t.head.Quota = nil
+		t.head.Problem = ""
+		m.save(t)
+		m.headChanged(t)
+		m.mu.Unlock()
+		p.stop()
+		m.start(t)
+	})
+	return nil
 }
 
 // SignIn signs in the way that the person chose, then goes on. No way gives up the one that waits for the browser.

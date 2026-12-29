@@ -115,6 +115,9 @@ func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.Initiali
 		r.Meta = acp.Meta{"steering": json.RawMessage(`{"supported":true}`)}
 	}
 	if os.Getenv("FAKE_SIGNIN") != "" {
+		if os.Getenv("FAKE_LOGOUT") != "" {
+			r.AgentCapabilities.Auth.Logout = &acp.LogoutCapabilities{}
+		}
 		if os.Getenv("FAKE_LATE") != "" {
 			r.AuthMethods = append(r.AuthMethods, acp.AuthMethod{Terminal: &acp.AuthMethodTerminalInline{Id: "term", Name: "My subscription", Args: []string{"--login"}}})
 			return r, nil
@@ -484,5 +487,13 @@ func (a *Agent) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.De
 
 // Logout implements acp.Agent.
 func (a *Agent) Logout(context.Context, acp.LogoutRequest) (acp.LogoutResponse, error) {
-	return acp.LogoutResponse{}, acp.NewMethodNotFound("logout")
+	if os.Getenv("FAKE_LOGOUT") == "" {
+		return acp.LogoutResponse{}, acp.NewMethodNotFound("logout")
+	}
+	if f := os.Getenv("FAKE_SIGNIN"); f != "" {
+		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+			return acp.LogoutResponse{}, err
+		}
+	}
+	return acp.LogoutResponse{}, nil
 }

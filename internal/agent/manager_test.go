@@ -985,6 +985,31 @@ func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
 	}
 }
 
+func TestLogout(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, map[string]string{
+		"FAKE_SIGNIN": filepath.Join(t.TempDir(), "in"),
+		"FAKE_LOGOUT": "1",
+	})
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	h, _ = b.until(SignIn)
+	if !h.CanLogout {
+		t.Fatalf("expected CanLogout=true when agent advertises auth.logout")
+	}
+	b.must(b.m.SignIn(b.thread, "easy"))
+	h, _ = b.until(Idle)
+	if !h.CanLogout {
+		t.Fatalf("expected CanLogout=true after sign-in")
+	}
+	b.must(b.m.Logout(b.thread))
+	h, _ = b.until(SignIn)
+	if h.Problem != "" {
+		t.Fatalf("unexpected problem after logout: %q", h.Problem)
+	}
+}
+
 // Retry must work even while browser sign-in is waiting (head.Status == Starting, Signing == "browser").
 func TestSignInRetryDuringBrowserAuth(t *testing.T) {
 	t.Parallel()
