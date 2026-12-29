@@ -477,6 +477,17 @@ func (s *Server) handTools() {
 			return tools.Result{Text: text}, err
 		})
 	aim.Looks = false // nobody is asked, but it does change the goal
+	focus := add(s, "focus", "Set live focus", looks, "Set phase.", nil,
+		func(_ context.Context, u use, in struct {
+			Text string `json:"text,omitempty"`
+		}) (tools.Result, error) {
+			if text := u.SetFocus(in.Text); text == "" {
+				return tools.Result{Text: "Focus cleared."}, nil
+			} else {
+				return tools.Result{Text: "Focus: " + text}, nil
+			}
+		})
+	focus.Looks = false // nobody is asked, but it updates thread display state
 	ask := add(s, "ask_question", "Ask the person a question", looks, "Asks the person a clarifying question with clickable options (and an Other text box). Use this whenever you need the person to choose between options or clarify an ambiguous target.", nil,
 		func(ctx context.Context, u use, in struct {
 			Question string   `json:"question" about:"clear, concise question for the person"`

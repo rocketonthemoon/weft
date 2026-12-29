@@ -241,3 +241,83 @@ func TestAClockThatWasAheadSilencesNothing(t *testing.T) {
 		d.until(y.Runs[0].Thread, agent.Idle)
 	}
 }
+
+func TestScheduleEnhancements(t *testing.T) {
+	now := time.Date(2026, 12, 28, 8, 0, 0, 0, time.Local)
+
+	// Distinct errors for missing vs invalid date/time/cron/maxRuns.
+	checkErr := func(x Schedule, want string) {
+		t.Helper()
+		err := x.check(now)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: got err=%v, want substring %q", x, err, want)
+		}
+	}
+	checkErr(Schedule{Text: "hi", Every: "day", At: ""}, "Choose a time")
+	checkErr(Schedule{Text: "hi", Every: "day", At: "25:00"}, "Invalid time")
+	checkErr(Schedule{Text: "hi", Every: "once", At: "09:00", Date: ""}, "Choose a date")
+	checkErr(Schedule{Text: "hi", Every: "once", At: "09:00", Date: "2026-13-45"}, "Invalid date")
+	checkErr(Schedule{Text: "hi", Every: "once", At: "07:00", Date: "2026-12-28"}, "That time is over")
+	checkErr(Schedule{Text: "hi", Every: "cron", Cron: ""}, "Give a cron expression")
+	checkErr(Schedule{Text: "hi", Every: "cron", Cron: "bad cron"}, "Invalid cron expression")
+	checkErr(Schedule{Text: "hi", Every: "day", At: "09:00", MaxRuns: -1}, "maxRuns must be 0 or greater")
+
+	// Human-readable wording for hourly schedules ("on the hour", singular, plural).
+	if got := (Schedule{Every: "hour", At: "09:00"}).says(); got != "each hour, on the hour" {
+		t.Errorf("hour :00 wording = %q", got)
+	}
+	if got := (Schedule{Every: "hour", At: "09:01"}).says(); got != "each hour, 1 minute past" {
+		t.Errorf("hour :01 wording = %q", got)
+	}
+	if got := (Schedule{Every: "hour", At: "09:15"}).says(); got != "each hour, 15 minutes past" {
+		t.Errorf("hour :15 wording = %q", got)
+	}
+
+	// Simple cron next-run calculation (weekdays at 09:30).
+	c := Schedule{Text: "cron job", Every: "cron", Cron: "30 9 * * 1-5"}
+	if err := c.check(now); err != nil {
+		t.Fatalf("valid cron rejected: %v", err)
+	}
+	if next, ok := c.after(time.Date(2026, 12, 25, 10, 0, 0, 0, time.Local)); !ok || !next.Equal(time.Date(2026, 12, 28, 9, 30, 0, 0, time.Local)) {
+		t.Errorf("cron next = %v %v, want 2026-12-28 09:30", next, ok)
+	}
+
+	// maxRuns stops the schedule automatically after N executed runs.
+	d, clk := clocked(t, nil)
+	var x Schedule
+	d.call("POST", "/live/schedules", Schedule{Text: "say ping", Agent: d.agent, Every: "day", At: "09:00", MaxRuns: 2}, &x, 200)
+	*clk = clk.Add(61 * time.Minute)
+	y := d.due()
+	if y.RunsDone != 1 || !y.On {
+		t.Fatalf("after run 1: %+v", y)
+	}
+	d.until(y.Runs[0].Thread, agent.Idle)
+	*clk = clk.AddDate(0, 0, 1)
+	y = d.due()
+	if y.RunsDone != 2 || y.On || !strings.Contains(y.Why, "max runs (2)") {
+		t.Fatalf("after run 2: %+v", y)
+	}
+	d.until(y.Runs[0].Thread, agent.Idle)
+	*clk = clk.AddDate(0, 0, 1)
+	if y = d.due(); len(y.Runs) != 2 {
+		t.Fatalf("ran past maxRuns: %+v", y.Runs)
+	}
+
+	// Busy guard defers firing when target thread is currently busy.
+	d.call("POST", "/live/schedules/do", map[string]any{"id": x.ID, "do": "delete"}, nil, 200)
+	d.send("wait")
+	d.until(d.thread, agent.Working)
+	d.call("POST", "/live/schedules", Schedule{Text: "say guarded", Agent: d.agent, Every: "day", At: "09:00", Target: d.thread}, &x, 200)
+	*clk = clk.AddDate(0, 0, 1)
+	y = d.due()
+	if len(y.Runs) != 0 || !strings.Contains(y.Waits, "Target thread is busy") {
+		t.Fatalf("expected busy guard to defer firing, got %+v", y)
+	}
+	d.call("POST", "/live/threads/stop", map[string]string{"thread": d.thread}, nil, 200)
+	d.until(d.thread, agent.Idle)
+	y = d.due()
+	if len(y.Runs) != 1 || y.Runs[0].Thread == "" || y.Waits != "" {
+		t.Fatalf("expected guarded schedule to fire once target is idle, got %+v", y)
+	}
+	d.until(y.Runs[0].Thread, agent.Idle)
+}
