@@ -137,7 +137,7 @@ test("the person hears of the agent only while weft is not in front, and only if
   await weft.evaluate(() => { globalThis.front = true; });
   await send("write notes.txt two");
   await win.getByText("two").first().waitFor();
-  await until(async () => !(await win.getByText("Working", { exact: true }).count()), "it is done");
+  await until(async () => !(await win.locator(".note.busy").count()), "it is done");
   assert.deepEqual(await heard(), []);
 
   await weft.evaluate(() => { globalThis.front = false; });
@@ -147,7 +147,7 @@ test("the person hears of the agent only while weft is not in front, and only if
   await button("Close the settings").click();
   await send("write notes.txt three");
   await win.getByText("three").first().waitFor();
-  await until(async () => !(await win.getByText("Working", { exact: true }).count()), "it is done");
+  await until(async () => !(await win.locator(".note.busy").count()), "it is done");
   assert.deepEqual(await heard(), []);
 });
 
