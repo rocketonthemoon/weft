@@ -93,11 +93,15 @@ test("localhost preview responses strip cache headers and set no-store", () => {
   });
 
   let reqOut;
-  beforeSend({ url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"', "If-Modified-Since": "now", Accept: "text/css" } }, (r) => { reqOut = r; });
+  beforeSend({ webContentsId: 1, url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"', "If-Modified-Since": "now", Accept: "text/css" } }, (r) => { reqOut = r; });
   assert.equal(reqOut.requestHeaders["If-None-Match"], undefined);
   assert.equal(reqOut.requestHeaders["If-Modified-Since"], undefined);
   assert.equal(reqOut.requestHeaders["Cache-Control"], "no-cache");
   assert.equal(reqOut.requestHeaders.Accept, "text/css");
+
+  let otherReqOut;
+  beforeSend({ webContentsId: 99, url: "http://localhost:8080/styles.css", requestHeaders: { "If-None-Match": '"v1"' } }, (r) => { otherReqOut = r; });
+  assert.deepEqual(otherReqOut, {});
 
   let resOut;
   headersReceived({ webContentsId: 1, resourceType: "stylesheet", url: "http://localhost:8080/styles.css", responseHeaders: { ETag: ['"v1"'], "Content-Type": ["text/css"] } }, (r) => { resOut = r; });

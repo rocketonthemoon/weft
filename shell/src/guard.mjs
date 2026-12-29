@@ -98,7 +98,7 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
       return done({ requestHeaders: headers });
     }
     const currentApp = app();
-    if (currentApp && originOf(d.url) === currentApp) {
+    if (d.webContentsId === wc.id && currentApp && originOf(d.url) === currentApp) {
       const headers = { ...d.requestHeaders };
       for (const k of Object.keys(headers)) if (["if-none-match", "if-modified-since", "cache-control", "pragma"].includes(k.toLowerCase())) delete headers[k];
       headers["Cache-Control"] = "no-cache";
@@ -115,9 +115,10 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame";
     // weft is http, so an app with https counts as another site inside it, and would lose its sign-in.
     const rawHeaders = d.responseHeaders ?? {};
-    const headers = noCache(currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders);
+    const scoped = currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders;
+    const headers = d.webContentsId === wc.id ? noCache(scoped) : scoped;
     if (inCanvas && savesFile(rawHeaders) && d.frame && isFile(d.frame)) return done({ cancel: true });
-    done({ responseHeaders: inCanvas ? allowFraming(headers) : headers });
+    done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === rawHeaders ? {} : { responseHeaders: headers });
   });
 
   // The app may not replace weft. weft itself never navigates its window.
