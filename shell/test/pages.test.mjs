@@ -235,6 +235,8 @@ test("with two agents the question waits until one is chosen, and goes there", a
   await win.keyboard.press("Enter"); // goes to the choice
   assert.equal(await win.evaluate(() => document.activeElement.textContent), "Skipper");
   await win.locator(".which-agent").getByRole("button", { name: "Bosun" }).click();
+  await pickModel(win);
+  await box.press("Enter");
   await win.locator(".request", { hasText: "does not start, and fix it" }).waitFor();
   assert.equal(await box.inputValue(), "");
   await bar("Bosun is done.").waitFor();

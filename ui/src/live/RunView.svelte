@@ -5,7 +5,7 @@
 
   let { processes, helper, busy, onrestart, onstop, onshow, onfix, onedit, checks, proposed = $bindable(), chosen = $bindable(), seeker, onseek, onchecks, oncheck, onerror }: { checks: Checks | null; proposed: Check[]; chosen: Chosen | null; seeker: string; onseek: () => void; onchecks: (list: Check[], gone: Check[], repair: boolean) => Promise<unknown>; oncheck: (on: boolean) => void; onerror: (e: unknown) => void; processes: Running[]; helper: string; busy: boolean; onrestart: (id?: string) => void; onstop: (id?: string) => void; onshow: (id: string) => void; onfix: (p: Running) => void; onedit: () => void } = $props();
   const failed = (p: Running) => p.status === "ended" && (p.code > 0 || !!p.problem);
-  const says = (p: Running) => (p.status === "running" ? (p.ready ? "Ready" : p.stage || (p.pages && !p.static ? "Starting" : "Running")) : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : failed(p) ? "Failed" : "Stopped");
+  const says = (p: Running) => (p.status === "running" ? (p.ready || !p.pages || p.static ? "Running" : p.stage || "Starting") : p.status === "setup" ? "Installing" : p.status === "waiting" ? "Starting" : failed(p) ? "Failed" : "Stopped");
   const why = (p: Running) => p.problem || (p.code > 0 ? `It ended with code ${p.code}. The terminal says why.` : "");
   const up = $derived(processes.some((p) => p.status !== "ended"));
 </script>

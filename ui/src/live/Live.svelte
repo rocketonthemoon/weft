@@ -1120,6 +1120,7 @@
     model.removeArtboard(canvas, a.id);
     const next = canvas.artboards[Math.max(0, at - 1)];
     if (a.id === active && next) show(next);
+    keepCanvas();
   }
 
   /** Puts a page of the running app on the canvas, by its path. */

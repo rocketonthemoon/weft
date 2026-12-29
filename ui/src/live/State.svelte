@@ -12,7 +12,7 @@
     <path class="trail" d="M1 6h11" />
     <path class="shuttle" d="M12 6c2.5-3.4 8-3.4 11 0-3 3.4-8.5 3.4-11 0z" fill="currentColor" />
   {:else if is === "asks"}
-    <path class="thread" d="M1 6h14" />
+    <path class="loom-thread" d="M1 6h14" />
     <path class="post" d="M20 0v12" />
   {:else if is === "review"}
     <path class="dashes" d="M1 6h23" stroke-dasharray="4 3" />
@@ -41,7 +41,7 @@
   .runs .trail { animation: trail-stretch 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; transform-origin: 1px 6px; }
 
   /* Asks you: the thread gently nudges against the waiting post while the post pulses. */
-  .asks .thread { animation: asks-nudge 1.7s ease-in-out infinite; }
+  .asks .loom-thread { animation: asks-nudge 1.7s ease-in-out infinite; }
   .asks .post { animation: asks-post 1.7s ease-in-out infinite; transform-origin: 20px 6px; }
 
   /* Review / Loose: an unwoven dashed thread drifting steadily until woven in. */
