@@ -23,7 +23,7 @@ export const MAX_QUERY_VARIANTS = 8;
 export type PageMatch = "path" | "exact";
 
 /** kept is the address of a page that the person or an agent put here: it is there again the next time. */
-export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; kept?: string }
+export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; width?: number; height?: number; kept?: string }
 export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
 /** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
 export interface Page { path: string; address: string }

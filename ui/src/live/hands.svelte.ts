@@ -7,7 +7,7 @@ import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 export interface Errand { what: string; thread: string; by: string; in: Input }
 type Target = string | { element?: string; selector?: string; role?: string; text?: string };
 interface Step { do: string; element?: string; selector?: string; role?: string; text?: string; to?: string; expect?: "visible" | "gone" | "url" | "count" | "noErrors"; count?: number }
-interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
 
 const isScrollDir = (t?: string) => /^(up|down|top|bottom)$/.test(t ?? "");
 const isWheelDir = (t?: string) => /^(up|down|left|right)$/i.test((t ?? "").trim()) || /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test((t ?? "").trim());
@@ -44,7 +44,7 @@ const stepTargetDesc = (s: Step) => {
 interface LogEntry { at: number; first: number; last: number; times: number; level: string; kind: "console" | "network"; text: string; source?: string; line?: number; frame?: string; url?: string; origin?: string }
 interface LogResult { entries: LogEntry[]; total: number; cleared?: number }
 export type { Input, Seen };
-interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
+interface Seen { text?: string; page?: string; says?: string; png?: string; pngs?: string[]; names?: string[]; files?: string[] }
 /** An agent on a page. */
 export interface Use { thread: string; by: string; taken: boolean }
 
@@ -70,6 +70,7 @@ interface Weft {
   open(address: string, match?: PageMatch): Artboard;
   reloaded?(): void; // called after a hard reload initiated by an agent
   picture(name: string): Promise<string | null>;
+  capturePage?(name: string, opts: { viewport?: { width: number; height: number }; fullPage?: boolean; selector?: string; rect?: { x: number; y: number; width: number; height: number }; scale?: number }): Promise<string | null>;
   show(a: Artboard): void; // unless the person is busy
   /** Pages of the web, in tabs of their own. */
   web(m: Errand, left: () => boolean): Promise<object>;
@@ -111,7 +112,7 @@ export class Hands {
       if (m.what === "open_pages") return { is: { names: this.#weft.canvas().artboards.map((a) => a.path) } };
       if (!this.#shell) throw new No("There are no pages here.");
       if (m.what === "web") return { is: await this.#weft.web(m, () => this.#left.has(id)) };
-      if (/^(show|canvas|design|export|unsaved)$/.test(m.what)) {
+      if (/^(show|canvas|design|design_list|export|unsaved)$/.test(m.what)) {
         return { is: await this.#weft.other(m, async (element) => {
           const frame = this.#find(m);
           const { x, y } = await this.#ask<{ x: number; y: number }>(frame, "point", element, "mark");
@@ -491,7 +492,47 @@ export class Hands {
     }
     if (m.what === "wait") return this.#wait(m, name, now);
     if (m.what === "picture") {
-      const png = await this.#weft.picture(name);
+      const parseVp = (raw?: string): { width: number; height: number } | undefined => {
+        const v = (raw ?? "").trim();
+        if (!v) return undefined;
+        const match = /^(\d+)\s*x\s*(\d+)$/i.exec(v);
+        if (!match) throw new No("viewport has to be WxH, e.g. 390x844.");
+        const width = Number(match[1]);
+        const height = Number(match[2]);
+        if (width < 200 || width > 4000 || height < 200 || height > 4000) throw new No("viewport has to be WxH with width and height between 200 and 4000.");
+        return { width, height };
+      };
+      const viewport = parseVp(i.viewport);
+      const scale = i.scale === 2 ? 2 : i.scale === 1 ? 1 : undefined;
+      const fullPage = i.fullPage === true;
+      const rawEl = (i.element ?? "").trim();
+      const wantsHeadless = Boolean(viewport || fullPage || rawEl || scale);
+      if (wantsHeadless && this.#weft.capturePage) {
+        let selector: string | undefined;
+        let rect: { x: number; y: number; width: number; height: number } | undefined;
+        if (rawEl) {
+          if (/^css:/i.test(rawEl)) selector = rawEl.slice(4).trim();
+          else if (/[.#[: >+~=]/.test(rawEl)) selector = rawEl;
+          else {
+            const b = (await this.#shell!.ask(name, "rect", rawEl).catch(() => null)) as { x?: number; y?: number; width?: number; height?: number; no?: string } | null;
+            if (b && !b.no && typeof b.width === "number" && typeof b.height === "number" && b.width > 0 && b.height > 0) {
+              rect = { x: b.x ?? 0, y: b.y ?? 0, width: b.width, height: b.height };
+            } else {
+              selector = rawEl;
+            }
+          }
+        }
+        const png = await this.#weft.capturePage(name, { ...(viewport ? { viewport } : {}), ...(fullPage ? { fullPage } : {}), ...(selector ? { selector } : {}), ...(rect ? { rect } : {}), ...(scale ? { scale } : {}) });
+        if (!png) throw new No("No picture could be taken.");
+        const details = [
+          viewport ? `${viewport.width}x${viewport.height}` : "",
+          fullPage ? "full page" : "",
+          rawEl ? `element ${rawEl}` : "",
+          scale && scale > 1 ? `scale ${scale}x` : "",
+        ].filter(Boolean);
+        return { page, png, text: details.length ? `${page} (${details.join(", ")}).` : `${page} as it is now.` };
+      }
+      const png = (await this.#weft.picture(name)) ?? (await this.#weft.capturePage?.(name, {})) ?? null;
       if (!png) throw new No("No picture could be taken. weft's window may be hidden or minimized; page_read works all the same.");
       return { page, png, text: `${page} as it is now.` };
     }

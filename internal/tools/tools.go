@@ -34,6 +34,7 @@ type Tool struct {
 type Result struct {
 	Text string
 	PNG  []byte
+	PNGs [][]byte
 }
 
 // Mistake is an error that the agent is told in words.
@@ -119,12 +120,16 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 		if err != nil {
 			res.Text = err.Error()
 		}
+		images := res.PNGs
+		if len(images) == 0 && res.PNG != nil {
+			images = [][]byte{res.PNG}
+		}
 		content := []map[string]any{}
-		if res.Text != "" || res.PNG == nil {
+		if res.Text != "" || len(images) == 0 {
 			content = append(content, map[string]any{"type": "text", "text": res.Text})
 		}
-		if res.PNG != nil {
-			content = append(content, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(res.PNG)})
+		for _, img := range images {
+			content = append(content, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(img)})
 		}
 		return reply(r.ID, "result", map[string]any{"content": content, "isError": err != nil})
 	}

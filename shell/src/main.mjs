@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
-import { film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
+import { capturePage, film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
 import { guard, guardWindows, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
@@ -509,6 +509,7 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});
   if (what === "assert") return askPage(frame, "assertStep", [m ?? {}]);
+  if (what === "picture") return handleCapturePage(m, frame.url);
   if (what !== "run") return null;
   // The code runs among the page's own scripts, like in a browser's console.
   const serializeResult = (value) => {
@@ -735,10 +736,38 @@ ipcMain.handle("text-size", (e, percent) => { if (fromWeft(e) && Number.isFinite
 // A picture of a part of the window.
 ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);
-  if (!fromWeft(e) || !r) return null;
+  if (!fromWeft(e) || !r || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return null;
   let image = await win.webContents.capturePage(real(r));
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
+});
+
+const captureScale = (v) => (Number.isFinite(Number(v)) && Number(v) >= 2 ? 2 : 1);
+async function handleCapturePage(opts, fallbackUrl) {
+  const raw = opts && typeof opts === "object" ? opts : {};
+  const url = typeof raw.url === "string" && raw.url ? raw.url : fallbackUrl;
+  if (!url || !appOrigin || originOf(url) !== appOrigin) return { no: "That is not a page of the app that runs in weft." };
+  const vp = raw.viewport && typeof raw.viewport === "object" ? raw.viewport : undefined;
+  const viewport = vp && Number.isFinite(Number(vp.width)) && Number.isFinite(Number(vp.height))
+    ? { width: Math.round(between(vp.width, 200, 4000, 1280)), height: Math.round(between(vp.height, 200, 4000, 800)) }
+    : undefined;
+  const rawRect = box(raw.rect);
+  const rect = rawRect ? { x: Math.max(0, rawRect.x), y: Math.max(0, rawRect.y), width: rawRect.width, height: rawRect.height } : undefined;
+  const selector = typeof raw.selector === "string" && raw.selector.trim() ? raw.selector.trim().slice(0, 1000) : undefined;
+  const scale = captureScale(raw.scale);
+  try {
+    const png = await capturePage({ url, viewport, fullPage: raw.fullPage === true, selector, rect, scale, origin: appOrigin });
+    return { is: png.toString("base64") };
+  } catch (err) {
+    if (err instanceof Trouble) return { no: err.message };
+    say(`capture-page: ${err?.stack ?? err}`);
+    return { no: `No picture could be taken: ${String(err?.message ?? err).split("\n")[0].slice(0, 300)}` };
+  }
+}
+ipcMain.handle("capture-page", async (e, opts) => {
+  if (!fromWeft(e)) return { no: "Not allowed." };
+  const fallbackUrl = typeof opts?.name === "string" ? pageNamed(opts.name)?.url : undefined;
+  return handleCapturePage(opts, fallbackUrl);
 });
 
 // What the app has at a place of one of its pages. The answer comes from the app and is only shown as text.
@@ -832,7 +861,7 @@ ipcMain.handle("export", async (e, job) => {
     if (temp) await rm(temp, { recursive: true, force: true }).catch(() => {});
   }
 });
-ipcMain.handle("draw", async (e, html, name) => (fromWeft(e) ? (await pictureOf(String(html), String(name))).toString("base64") : null));
+ipcMain.handle("draw", async (e, html, name, scale) => (fromWeft(e) ? (await pictureOf(String(html), String(name), captureScale(scale))).toString("base64") : null));
 ipcMain.handle("stop-export", (e) => { if (fromWeft(e)) exporting?.abort(); });
 ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showItemInFolder(exported); });
 

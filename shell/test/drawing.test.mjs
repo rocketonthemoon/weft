@@ -565,10 +565,52 @@ test("Build it in the app gives the agent the whole artboard and says what to do
 
 test("an agent gets a picture of an artboard, and hears how designs are made", async () => {
   const box = win.locator(".right textarea");
+  const ask = async (prompt) => {
+    await win.evaluate(() => document.querySelectorAll(".thread > .says").forEach((e) => { e.dataset.old = "1"; }));
+    await box.fill(prompt);
+    await box.press("Enter");
+    await win.locator(".thread > .says:not([data-old])").first().waitFor({ timeout: 25000 });
+    await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached" });
+    return win.locator(".thread > .says").last().textContent();
+  };
+  const pngsFrom = (t) => [...t.matchAll(/picture (iVBOR[A-Za-z0-9+/=]+?)(?=picture |\s|$)/g)].map((m) => {
+    const b = Buffer.from(m[1], "base64");
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b.length };
+  });
+
   await win.getByLabel("Remove the picture").click();
-  await box.fill('tool design_picture {"file":"design.weft","artboard":"Phone"}');
-  await box.press("Enter");
-  await win.getByText("The artboard Phone of design.weft as it is saved. All artboards: Artboard 1, Phone.").first().waitFor();
+  const single = await ask('tool design_picture {"file":"design.weft","artboard":"Phone"}');
+  assert.match(single, /The artboard Phone of design\.weft as it is saved\. All artboards: Artboard 1, Phone\./);
+  assert.deepEqual(pngsFrom(single).map((p) => [p.width, p.height]), [[390, 844]]);
+
+  // PR-7: design_list returns <1 KB JSON with zero PNG (for a file and project-wide).
+  const listed = await ask('tool design_list {"file":"design.weft"}');
+  assert.ok(!/picture iVBOR/.test(listed), `design_list must not return PNG: ${listed}`);
+  assert.ok(Buffer.byteLength(listed, "utf8") < 1024, `design_list response too large: ${Buffer.byteLength(listed, "utf8")} bytes`);
+  const parsed = JSON.parse(listed);
+  assert.equal(parsed.file, "design.weft");
+  assert.equal(parsed.count, 2);
+  assert.deepEqual(parsed.artboards.map((a) => [a.name, a.width, a.height]), [["Artboard 1", 1440, 900], ["Phone", 390, 844]]);
+
+  const listedAll = await ask("tool design_list");
+  assert.ok(!/picture iVBOR/.test(listedAll), `design_list all must not return PNG: ${listedAll}`);
+  assert.ok(Buffer.byteLength(listedAll, "utf8") < 1024, `design_list all response too large: ${Buffer.byteLength(listedAll, "utf8")} bytes`);
+  const parsedAll = JSON.parse(listedAll);
+  assert.equal(parsedAll.count, 1);
+  assert.equal(parsedAll.files[0].file, "design.weft");
+
+  // PR-7: design_picture missing file and missing artboard echo clear messages.
+  const missingFile = await ask('tool design_picture {"file":"missing.weft"}');
+  assert.match(missingFile, /File not found: missing\.weft/);
+  const missingBoard = await ask('tool design_picture {"file":"design.weft","artboard":"Nope"}');
+  assert.match(missingBoard, /Nope/);
+  assert.match(missingBoard, /Artboard 1, Phone/);
+
+  // PR-7: design_picture scale: 2 and artboards[] batching return actual PNG dimensions.
+  const scaled = await ask('tool design_picture {"file":"design.weft","artboard":"Phone","scale":2}');
+  assert.deepEqual(pngsFrom(scaled).map((p) => [p.width, p.height]), [[780, 1688]]);
+  const batched = await ask('tool design_picture {"file":"design.weft","artboards":["Artboard 1","Phone"]}');
+  assert.deepEqual(pngsFrom(batched).map((p) => [p.width, p.height]), [[1440, 900], [390, 844]]);
 });
 
 test("light runs over the artboard that an agent changed, and over no other", async () => {

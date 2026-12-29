@@ -15,7 +15,7 @@
   import { Drafts } from "./drafts.svelte.ts";
   import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
-  import { artboards, Draw, isDesign, newDesign as startDesign } from "./draw.svelte.ts";
+  import { artboards, Draw, isDesign, listArtboards, newDesign as startDesign } from "./draw.svelte.ts";
   import Drawing from "./Drawing.svelte";
   import DrawLayers from "./DrawLayers.svelte";
   import DrawPanel from "./DrawPanel.svelte";
@@ -120,6 +120,13 @@
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
+    async capturePage(name, opts) {
+      if (!core.shell?.capturePage) return null;
+      const frame = canvas.frames.find((f) => f.name === name);
+      const r = await core.shell.capturePage({ name, ...(frame?.address ? { url: frame.address } : {}), ...opts });
+      if (r?.no) throw new No(r.no);
+      return r?.is ?? null;
+    },
     web: (m, left) => webs.run(m, left),
     async other(m, spot, left) {
       const i = m.in;
@@ -131,16 +138,57 @@
         const path = model.pageKey(u.href, canvas.routes, match);
         return { path, match, a: canvas.artboards.find((x) => x.path === path) };
       };
+      if (m.what === "design_list") {
+        const p = project;
+        if (!p) throw new No("No project is open.");
+        if (i.file) {
+          const file = inProject(i.file);
+          if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
+          const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+          if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${file}` : f.no);
+          const meta = listArtboards(f.text);
+          return { text: JSON.stringify({ file, count: meta.length, artboards: meta }) };
+        }
+        const found = await core.call<string[]>("GET", `/live/files?project=${p.id}&q=.weft`).catch((e) => { throw new No(e.message); });
+        const designFiles = found.filter(isDesign).slice(0, 20);
+        const files = await Promise.all(designFiles.map(async (file) => {
+          const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch(() => null);
+          const meta = f && !f.no ? listArtboards(f.text) : [];
+          return { file, count: meta.length, artboards: meta };
+        }));
+        return { text: JSON.stringify({ count: files.length, files }) };
+      }
       if (m.what === "design") {
+        const p = project;
+        if (!p) throw new No("No project is open.");
         const file = inProject(i.file ?? "");
         if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
-        const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${project!.id}`, { path: file }).catch((e) => { throw new No(e.message); });
-        const all = await artboards(f.text, file, project!.id);
-        const b = i.artboard ? all.find((x) => x.path === i.artboard) : all[0];
-        if (!b) throw new No(all.length ? `Its artboards are ${all.map((x) => x.path).join(", ")}.` : 'It has no artboard. Each one is a <section data-board="Name"> right in the body.');
-        const png = await core.shell?.draw(b.html, b.path);
-        if (!png) throw new No("No picture could be taken.");
-        return { png, text: `The artboard ${b.path} of ${file} as it is saved. All artboards: ${all.map((x) => x.path).join(", ")}.` };
+        const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+        if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${file}` : f.no);
+        const all = await artboards(f.text, file, p.id);
+        if (!all.length) throw new No('It has no artboard. Each one is a <section data-board="Name"> right in the body.');
+        const requested = i.artboards?.length
+          ? i.artboards.map((name) => String(name).trim()).filter(Boolean)
+          : i.artboard
+            ? [i.artboard]
+            : [all[0].path];
+        if (!requested.length) requested.push(all[0].path);
+        const missing = requested.filter((name) => !all.some((x) => x.path === name));
+        if (missing.length) throw new No(`Artboard not found: ${missing.join(", ")}. Available artboards: ${all.map((x) => x.path).join(", ")}.`);
+        const chosen = requested.map((name) => all.find((x) => x.path === name)!);
+        const scale = i.scale === 2 ? 2 : 1;
+        const pngs: string[] = [];
+        for (const b of chosen) {
+          const png = await core.shell?.draw(b.html, b.path, scale);
+          if (!png) throw new No(`No picture could be taken for artboard ${b.path}.`);
+          pngs.push(png);
+        }
+        const scaleNote = scale > 1 ? ` (scale ${scale}x)` : "";
+        const available = `All artboards: ${all.map((x) => x.path).join(", ")}.`;
+        if (chosen.length === 1) {
+          return { png: pngs[0], text: `The artboard ${chosen[0].path} of ${file} as it is saved${scaleNote}. ${available}` };
+        }
+        return { png: pngs[0], pngs, text: `Artboards ${chosen.map((b) => b.path).join(", ")} of ${file} as saved${scaleNote}. ${available}` };
       }
       if (m.what === "unsaved") return { text: "", files: code.dirty.map((t) => t.path) };
       if (m.what === "canvas") {

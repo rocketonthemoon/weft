@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/tools"
@@ -14,6 +15,7 @@ type seen struct {
 	Page  string   `json:"page"`
 	Says  string   `json:"says"`
 	PNG   []byte   `json:"png"`
+	PNGs  [][]byte `json:"pngs,omitempty"`
 	Names []string `json:"names"` // of the elements that were asked about, in their order
 }
 
@@ -175,15 +177,38 @@ func (s *Server) pageTools() {
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
 		})
-	add(s, "page_picture", "Take a picture of a page", looks, "Screenshot of a page as shown. Include full ?query.", nil,
-		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
+	add(s, "page_picture", "Take a picture of a page", looks, "PNG of a page (supports viewport, fullPage, element, scale).", nil,
+		func(ctx context.Context, u use, in struct {
+			Page     string `json:"page,omitempty" about:"path; default: last"`
+			Viewport string `json:"viewport,omitempty" about:"WxH, e.g. 390x844"`
+			FullPage bool   `json:"fullPage,omitempty"`
+			Element  string `json:"element,omitempty" about:"id or selector"`
+			Scale    int    `json:"scale,omitempty" about:"1 or 2"`
+		}) (tools.Result, error) {
+			if in.Scale != 0 && in.Scale != 1 && in.Scale != 2 {
+				return tools.Result{}, tools.Mistake("scale has to be 1 or 2.")
+			}
+			if _, _, err := parseViewport(in.Viewport); err != nil {
+				return tools.Result{}, err
+			}
 			return s.onPage(ctx, u, "picture", in)
 		})
-	add(s, "design_picture", "Take a picture of a design", looks, "Picture of a .weft artboard (<section data-board=\"Name\">, no scripts). Edit with file tools; previews live.", nil,
+	add(s, "design_list", "List designs", looks, "Lists .weft files, or artboard metadata (name, size, count) in file.", nil,
 		func(ctx context.Context, u use, in struct {
-			File     string `json:"file" about:"design.weft"`
-			Artboard string `json:"artboard,omitempty" about:"default: first"`
+			File string `json:"file,omitempty" about:"design.weft"`
 		}) (tools.Result, error) {
+			return s.onPage(ctx, u, "design_list", in)
+		})
+	add(s, "design_picture", "Picture a design", looks, "PNG of .weft artboard(s) (<section data-board=\"Name\">, no scripts).", nil,
+		func(ctx context.Context, u use, in struct {
+			File      string   `json:"file" about:"design.weft"`
+			Artboard  string   `json:"artboard,omitempty" about:"default: first"`
+			Artboards []string `json:"artboards,omitempty" about:"batch names"`
+			Scale     int      `json:"scale,omitempty" about:"1 or 2"`
+		}) (tools.Result, error) {
+			if in.Scale != 0 && in.Scale != 1 && in.Scale != 2 {
+				return tools.Result{}, tools.Mistake("scale has to be 1 or 2.")
+			}
 			return s.onPage(ctx, u, "design", in)
 		})
 	add(s, "page_log", "Read the log of a page", looks, "Gives the last console messages, errors and failed requests of a page.", nil,
@@ -273,12 +298,29 @@ func (s *Server) pageTools() {
 		func(ctx context.Context, u use, in code) (tools.Result, error) { return s.onPage(ctx, u, "run", in) })
 }
 
+func parseViewport(raw string) (int, int, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0, 0, nil
+	}
+	ws, hs, ok := strings.Cut(strings.ToLower(v), "x")
+	if !ok {
+		return 0, 0, tools.Mistake("viewport has to be WxH, e.g. 390x844.")
+	}
+	w, wErr := strconv.Atoi(strings.TrimSpace(ws))
+	h, hErr := strconv.Atoi(strings.TrimSpace(hs))
+	if wErr != nil || hErr != nil || w < 200 || w > 4000 || h < 200 || h > 4000 {
+		return 0, 0, tools.Mistake("viewport has to be WxH with width and height between 200 and 4000.")
+	}
+	return w, h, nil
+}
+
 func (s *Server) onPage(ctx context.Context, u use, what string, in any) (tools.Result, error) {
 	var got seen
 	if err := s.inWindow(ctx, u, what, in, &got); err != nil {
 		return tools.Result{}, err
 	}
-	out := tools.Result{Text: got.Text, PNG: got.PNG}
+	out := tools.Result{Text: got.Text, PNG: got.PNG, PNGs: got.PNGs}
 	if got.Says != "" {
 		out.Text = strings.TrimSpace(out.Text + "\n" + quoted("from the page "+got.Page, got.Says))
 	}

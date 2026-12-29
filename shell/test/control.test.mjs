@@ -884,6 +884,41 @@ test("PR-6 concurrency and restless settle", async () => {
   rmSync(path.join(project, "restless.html"), { force: true });
 });
 
+test("PR-7 responsive and fullPage page_picture", async () => {
+  const pngsFrom = (t) => [...t.matchAll(/picture (iVBOR[A-Za-z0-9+/=]+?)(?=picture |\s|$)/g)].map((m) => {
+    const b = Buffer.from(m[1], "base64");
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b.length };
+  });
+
+  await access(win, "Full access");
+  await ask('tool page_open {"page":"/book.html"}');
+
+  // Responsive viewport capture (no canvas stealing, exact PNG dimensions).
+  const mobile = await ask('tool page_picture {"page":"/book.html","viewport":"390x844"}');
+  const mobilePngs = pngsFrom(mobile);
+  assert.equal(mobilePngs.length, 1, `expected 1 PNG in: ${mobile.slice(0, 200)}`);
+  assert.deepEqual([mobilePngs[0].width, mobilePngs[0].height], [390, 844]);
+
+  // Scaled responsive viewport capture.
+  const mobile2x = await ask('tool page_picture {"page":"/book.html","viewport":"390x844","scale":2}');
+  const mobile2xPngs = pngsFrom(mobile2x);
+  assert.equal(mobile2xPngs.length, 1);
+  assert.deepEqual([mobile2xPngs[0].width, mobile2xPngs[0].height], [780, 1688]);
+
+  // Full-page capture on /book.html (contains margin-top: 1500px paragraph).
+  const full = await ask('tool page_picture {"page":"/book.html","fullPage":true}');
+  const fullPngs = pngsFrom(full);
+  assert.equal(fullPngs.length, 1);
+  assert.equal(fullPngs[0].width, 1280);
+  assert.ok(fullPngs[0].height > 1500, `expected fullPage height > 1500, got ${fullPngs[0].height}`);
+
+  // Element capture (by CSS selector).
+  const el = await ask('tool page_picture {"page":"/book.html","element":"#out"}');
+  const elPngs = pngsFrom(el);
+  assert.equal(elPngs.length, 1);
+  assert.ok(elPngs[0].width > 0 && elPngs[0].height > 0 && elPngs[0].height < 200, `expected #out element PNG smaller than viewport, got ${elPngs[0].width}x${elPngs[0].height}`);
+});
+
 test("the person turns off what agents can do in this project", async () => {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await shoot("access");
