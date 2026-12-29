@@ -243,11 +243,12 @@ func (m *Manager) write(ctx context.Context, was, to map[string]restore.Entry) e
 		}
 		edits = append(edits, e)
 	}
+	wctx := context.WithoutCancel(ctx)
 	var during func() error
 	if len(byGit) > 0 {
-		during = func() error { return m.undo.Put(ctx, byGit) }
+		during = func() error { return m.undo.Put(wctx, byGit) }
 	}
-	if _, err := m.Book.Do(ctx, "undo", "", edits, during); err != nil {
+	if _, err := m.Book.Do(wctx, "undo", "", edits, during); err != nil {
 		return err
 	}
 	for p, e := range to {
@@ -256,7 +257,7 @@ func (m *Manager) write(ctx context.Context, was, to map[string]restore.Entry) e
 		}
 	}
 	if len(links) > 0 {
-		return m.undo.Put(ctx, links)
+		return m.undo.Put(wctx, links)
 	}
 	return nil
 }

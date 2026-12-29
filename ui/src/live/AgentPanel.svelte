@@ -65,8 +65,8 @@
   let atEnd = $state(true);
   let top = 0; // where the thread was when that was found
   let hidden = $state(false); // the question of this thread is out of sight
-  // Threads that ask while the person looks at another one. Those that this thread started have their own line.
-  const others = $derived(agents.calls.filter((x) => x.id !== agents.open && !(t && x.parent === t.id)));
+  // Threads that ask while the person looks at another one. Hide cross-thread sign-in banners while the active thread is signing in itself.
+  const others = $derived(agents.calls.filter((x) => x.id !== agents.open && !(t && x.parent === t.id) && !(t?.signing && x.status === "signin")));
   const call = $derived(agents.calls.find((x) => x.id === agents.open && hidden) ?? others[0]);
   const detailKeys = /Mac/.test(navigator.platform) ? "⇧⌘O" : "Ctrl+Shift+O";
   // Each step, with its time. One can look for some of them.
@@ -74,6 +74,8 @@
   let wrong = $state(false);
   const sought = $derived(agents.details && (wrong || !!words.trim()));
   $effect(() => { if (!agents.details) { words = ""; wrong = false; } });
+  $effect(() => { void agents.details; void words; void wrong; since = null; });
+  $effect(() => { void agents.open; openThought = {}; edits = false; });
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   let room = $state(0);
   const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
@@ -99,11 +101,13 @@
   async function earlier() {
     const s = scroller;
     const first = s?.firstElementChild;
+    const open = agents.open;
     if (!s || !first) return;
     const y = first.getBoundingClientRect().top;
     older = true;
     since = all[Math.max(0, all.length - shown.length - 200)].id;
     await tick();
+    if (agents.open !== open || !scroller) { older = false; return; }
     s.scrollTop += first.getBoundingClientRect().top - y; // what the person reads stays where it is
     see();
     requestAnimationFrame(() => (older = false));
@@ -142,7 +146,7 @@
     if (atEnd) since = null;
     else if (all.length > shown.length && top < s.clientHeight && !older) earlier();
     else if (shown.length) since ??= lastOf(shown[0]);
-    const q = s.querySelector(".ask, .trouble.calls")?.getBoundingClientRect();
+    const q = s.querySelector(".ask, .qcard, .trouble.calls")?.getBoundingClientRect();
     const v = s.getBoundingClientRect();
     hidden = !!q && (q.top > v.bottom - 20 || q.bottom < v.top + 20);
   }
@@ -152,7 +156,7 @@
   export async function show(thread: string) {
     if (thread !== agents.open) await agents.read(thread).catch(onerror);
     await tick();
-    const q = [...(scroller?.querySelectorAll<HTMLElement>(".ask, .trouble.calls") ?? [])][0];
+    const q = [...(scroller?.querySelectorAll<HTMLElement>(".ask, .qcard, .trouble.calls") ?? [])][0];
     q?.scrollIntoView({ block: "end" });
     composer?.focus();
   }
@@ -168,6 +172,8 @@
     if (activeRun) untrack(() => { lastPulse = Date.now(); });
   });
   $effect(() => {
+    const id = agents.open;
+    void id;
     if (!activeRun) { turnStart = 0; lastPulse = 0; return; }
     const start = untrack(() => agents.entries.findLast((e) => e.type === "user")?.began || Date.now());
     turnStart = start;
@@ -196,22 +202,35 @@
   });
   async function retryLast() {
     if (!last) return;
-    await agents.act("stop").catch(onerror);
-    again = { id: last.id, text: last.text ?? "" };
-    await sendAgain(last);
+    const from = agents.open;
+    const target = last;
+    try {
+      await agents.act("stop");
+    } catch (e) {
+      onerror(e);
+      return;
+    }
+    if (agents.open !== from) return;
+    again = { id: target.id, text: target.text ?? "" };
+    await sendAgain(target);
   }
   // The last step says by itself that the agent is at work.
   const moves = $derived(["pending", "in_progress"].includes(agents.entries.at(-1)?.tool?.status ?? "") && !agents.entries.at(-1)?.tool?.choices);
   const lastEntry = $derived(agents.entries.at(-1));
   const quickChoices = $derived(!agents.busy && t?.status === "idle" && lastEntry?.type === "text" && lastEntry.text ? extractQuickChoices(lastEntry.text) : null);
+  let sendingQuick = $state(false);
   async function sendQuickChoice(option: string) {
+    if (sendingQuick) return;
     if (!agents.agent) { none(); return; }
+    sendingQuick = true;
     atEnd = true;
     onerror("");
     try {
       await agents.send({ text: option, images: [], about: null, marks: [], files: [] });
     } catch (err) {
       onerror(err);
+    } finally {
+      sendingQuick = false;
     }
   }
   /** The agent of a thread can give work to others: each thread leads to the other. */

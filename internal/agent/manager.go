@@ -56,7 +56,8 @@ type Manager struct {
 	Options
 	dir   string   // the project without links
 	roots []string // names of the project's folder that an agent may use
-	undo  *restore.Repo
+	undoMu sync.Mutex
+	undo   *restore.Repo
 
 	looking func() // tests come in between there
 
@@ -117,6 +118,7 @@ type thread struct {
 	asked     map[int]chan said
 	queue     []Request
 	unsign    func()    // gives up the sign-in that waits for the browser
+	signSeq   int       // incremented whenever a new SignIn/retry supersedes the old one
 	cut       *work     // the turn that never ended, until ready has looked at it
 	lost      []string  // files that this turn changed and that can't be undone
 	held      *Request  // waits until the person has signed in
@@ -125,7 +127,7 @@ type thread struct {
 	endedAt   time.Time
 	gitAt     map[int]string // where git was before each request, since the project was opened
 	kids      map[int]string // programs that the agent already ran before the turn
-	waitsFor  *thread        // its agent waits for that one to be done
+	waitsFor  map[*thread]int // threads that this one waits on in parallel thread_read calls
 	used      *Used          // by this turn
 	waiting   int            // questions that the person has not answered
 	waitFrom  int64
@@ -518,6 +520,10 @@ func plain(err error) string {
 				return r.Message + ": " + s
 			}
 		}
+		var raw string
+		if json.Unmarshal(r.Data, &raw) == nil && raw != "" && raw != r.Message {
+			return r.Message + ": " + raw
+		}
 		return r.Message
 	}
 	return err.Error()
@@ -574,15 +580,17 @@ func (m *Manager) connectOnce(t *thread) error {
 		}
 		p.rev = rev
 		m.mu.Lock()
-		t.proc = p
-		t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
-		t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
-		t.head.Midway = p.steers()
-		t.head.Met = true
-		t.head.Quota = nil
-		t.head.Ways = ways(p.init.AuthMethods)
-		t.head.CanLogout = p.init.AgentCapabilities.Auth.Logout != nil
-		over := m.closed
+		over := m.closed || t.stopping || !t.loaded
+		if !over {
+			t.proc = p
+			t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
+			t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
+			t.head.Midway = p.steers()
+			t.head.Met = true
+			t.head.Quota = nil
+			t.head.Ways = ways(p.init.AuthMethods)
+			t.head.CanLogout = p.init.AgentCapabilities.Auth.Logout != nil
+		}
 		m.mu.Unlock()
 		if over {
 			p.stop()
@@ -705,13 +713,20 @@ func (m *Manager) Logout(id string) error {
 		var need *acp.RequestError
 		if err != nil && (!errors.As(err, &need) || need.Code != -32000) {
 			m.mu.Lock()
-			t.head.Status = was
-			t.head.Problem = plain(err)
-			m.headChanged(t)
+			if !m.closed && !t.stopping && t.loaded && t.proc == p {
+				t.head.Status = was
+				t.head.Problem = plain(err)
+				m.headChanged(t)
+			}
 			m.mu.Unlock()
 			return
 		}
 		m.mu.Lock()
+		if m.closed || t.stopping || !t.loaded {
+			m.mu.Unlock()
+			p.stop()
+			return
+		}
 		t.session = ""
 		t.introduced = false
 		t.head.Options = []Option{}
@@ -750,6 +765,7 @@ func (m *Manager) SignIn(id, way string) error {
 			t.unsign()
 			t.unsign = nil
 		}
+		t.signSeq++
 		p := t.proc
 		t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL = Starting, "", "", ""
 		m.headChanged(t)
@@ -784,6 +800,10 @@ func (m *Manager) SignIn(id, way string) error {
 		m.turns.Go(func() {
 			err := m.Terminal("Sign in to "+c.Name, c.Command, terminalAuthArgs(c.Args, w.args), env, func(code int) {
 				m.mu.Lock()
+				if m.closed || t.stopping || !t.loaded {
+					m.mu.Unlock()
+					return
+				}
 				t.head.Signing = ""
 				if code != 0 {
 					t.head.Status, t.head.Problem = was, "Signing in did not finish."
@@ -798,8 +818,10 @@ func (m *Manager) SignIn(id, way string) error {
 			})
 			if err != nil {
 				m.mu.Lock()
-				t.head.Signing = ""
-				m.after(t, err)
+				if !m.closed && !t.stopping && t.loaded {
+					t.head.Signing = ""
+					m.after(t, err)
+				}
 				m.mu.Unlock()
 			}
 		})
@@ -807,6 +829,8 @@ func (m *Manager) SignIn(id, way string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	was := t.head.Status
+	t.signSeq++
+	seq := t.signSeq
 	t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL, t.unsign = Starting, "", "browser", "", cancel
 	m.headChanged(t)
 	m.turns.Go(func() {
@@ -826,7 +850,7 @@ func (m *Manager) SignIn(id, way string) error {
 					if matches := signInURLPattern.FindAllString(raw, -1); len(matches) > 0 {
 						u := matches[len(matches)-1]
 						m.mu.Lock()
-						if t.head.Signing == "browser" && t.head.SignInURL != u {
+						if t.head.Signing == "browser" && t.signSeq == seq && t.head.SignInURL != u {
 							t.head.SignInURL = u
 							m.headChanged(t)
 						}
@@ -843,6 +867,11 @@ func (m *Manager) SignIn(id, way string) error {
 			p.stop() // it still waits for the browser: the next try gets a new one
 		}
 		m.mu.Lock()
+		// A newer SignIn/retry or Remove may have superseded this goroutine while Authenticate unwound.
+		if m.closed || t.stopping || !t.loaded || t.signSeq != seq {
+			m.mu.Unlock()
+			return
+		}
 		t.head.Signing, t.head.SignInURL, t.unsign = "", "", nil
 		switch {
 		case over != nil:
@@ -857,7 +886,7 @@ func (m *Manager) SignIn(id, way string) error {
 			m.start(t) // a new session says by itself whether it still wants a sign-in
 			// Some agents cache unauthenticated state in-process until restarted; retry once with a fresh process.
 			m.mu.Lock()
-			stillNeedsAuth := over == nil && t.head.Status == SignIn && !t.inTurn
+			stillNeedsAuth := over == nil && !m.closed && !t.stopping && t.loaded && t.signSeq == seq && t.head.Status == SignIn && !t.inTurn
 			m.mu.Unlock()
 			if stillNeedsAuth {
 				p.stop()
@@ -1111,6 +1140,10 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	defer m.mu.Unlock()
 	close(done)
 	t.endDoing()
+	for id, ch := range t.asked {
+		close(ch)
+		delete(t.asked, id)
+	}
 	stopped, hurry := t.stopping, t.hurry
 	t.hurry = false
 	m.handed(t, stopped || err != nil)
@@ -1221,17 +1254,35 @@ func (m *Manager) leftBehind(t *thread, p *process, before map[int]string) {
 // Rest ends the agents of threads that nobody writes in, once they had nothing to do for a while: threads that other
 // agents started, and those in also. A message starts the agent again, if it can go on with a thread.
 func (m *Manager) Rest(also map[string]bool, idle time.Duration) {
+	type cand struct {
+		t    *thread
+		p    *process
+		kids int
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var list []cand
 	for _, t := range m.threads {
 		p := t.proc
 		if p == nil || t.head.Parent == "" && !also[t.head.ID] || t.works() || t.head.Status != Idle || time.Since(t.endedAt) < idle || t.endedAt.IsZero() ||
-			!p.init.AgentCapabilities.LoadSession && p.init.AgentCapabilities.SessionCapabilities.Resume == nil || len(p.group.Alive()) > len(t.kids) || !t.link.TryLock() {
+			!p.init.AgentCapabilities.LoadSession && p.init.AgentCapabilities.SessionCapabilities.Resume == nil {
 			continue
 		}
-		t.proc = nil
-		t.link.Unlock()
-		go p.stop()
+		list = append(list, cand{t, p, len(t.kids)})
+	}
+	m.mu.Unlock()
+	for _, c := range list {
+		if len(c.p.group.Alive()) > c.kids {
+			continue
+		}
+		m.mu.Lock()
+		if !m.closed && c.t.proc == c.p && !c.t.works() && c.t.head.Status == Idle && c.t.link.TryLock() {
+			c.t.proc = nil
+			c.t.link.Unlock()
+			m.mu.Unlock()
+			go c.p.stop()
+			continue
+		}
+		m.mu.Unlock()
 	}
 }
 
@@ -1490,10 +1541,15 @@ func (m *Manager) stop(t *thread) {
 	}
 	m.uncheck(t)
 	if t.head.Status == Starting && !t.inTurn { // what waits for the agent waits for the person now
+		if t.unsign != nil {
+			t.unsign()
+			t.unsign = nil
+			t.head.Signing, t.head.SignInURL = "", ""
+		}
 		for i := range t.queue {
 			t.queue[i].Kept = true
 		}
-		t.head.Stopping = len(t.queue) > 0
+		t.head.Stopping = len(t.queue) > 0 && t.unsign == nil
 		m.headChanged(t)
 		m.save(t)
 		return
@@ -1576,7 +1632,7 @@ func (m *Manager) SetOption(ctx context.Context, id, option, value string) error
 		m.mu.Unlock()
 		return Refused("The agent does not offer that now.")
 	}
-	o, access := t.head.Options[i], t.head.Access
+	o, access, wasFreely := t.head.Options[i], t.head.Access, t.freely
 	eased := o.Category == "mode" && o.Asks != "" && access == AskAlways && value != o.Asks && value != planning
 	if eased { // the person decides that it needs not always ask, so weft does not say so any more
 		t.head.Access, t.freely = AskRisky, ""
@@ -1586,7 +1642,7 @@ func (m *Manager) SetOption(ctx context.Context, id, option, value string) error
 	if err = m.set(ctx, t, o, value); eased {
 		m.mu.Lock()
 		if err != nil && t.head.Access == AskRisky {
-			t.head.Access = access
+			t.head.Access, t.freely = access, wasFreely
 			m.headChanged(t)
 		}
 		m.save(t)
@@ -1623,6 +1679,9 @@ func (m *Manager) set(ctx context.Context, t *thread, o Option, value string) er
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed || t.proc != p || t.session != string(session) {
+		return nil
+	}
 	if list != nil {
 		t.setOptions(options(nil, list))
 	} else if i := slices.IndexFunc(t.head.Options, func(x Option) bool { return x.ID == o.ID }); i >= 0 {
@@ -1650,6 +1709,11 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	delete(m.dirty, t)
 	delete(m.printed, t)
 	p := t.proc
+	t.stopping = true
+	if t.unsign != nil {
+		t.unsign()
+		t.unsign = nil
+	}
 	if t.cancel != nil {
 		t.cancel()
 	}
@@ -1732,6 +1796,8 @@ func (m *Manager) snapshot(t *thread) error {
 }
 
 func (m *Manager) openUndo(ctx context.Context) (err error) {
+	m.undoMu.Lock()
+	defer m.undoMu.Unlock()
 	if m.undo != nil {
 		return nil
 	}

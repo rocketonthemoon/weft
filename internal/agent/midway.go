@@ -75,7 +75,7 @@ func (m *Manager) hand(t *thread) {
 				t.queue[i].taken = took
 			}
 		}
-		if !took && ctx.Err() == nil { // it goes when the agent is done
+		if !took { // it goes when the agent is done (avoid out-of-order sends on timeout too)
 			t.deaf = true
 			t.takeBack(id)
 			m.headChanged(t)

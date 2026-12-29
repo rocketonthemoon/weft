@@ -985,6 +985,9 @@ func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
 	if !isInternalTitle("[You are running inside weft, a desktop app…]") {
 		t.Fatal("expected isInternalTitle to reject weftIntro")
 	}
+	if !isInternalTitle("[This is a goal: all tests pass]") {
+		t.Fatal("expected isInternalTitle to reject aboutGoal")
+	}
 	if isInternalTitle("Fix login button") {
 		t.Fatal("expected isInternalTitle to allow normal thread titles")
 	}
@@ -1141,5 +1144,26 @@ func TestKeepWhileWorking(t *testing.T) {
 	b.must(err)
 	if string(got) != "v1b\n" {
 		t.Fatalf("expected reject of revert to restore kept v1b, got %q", got)
+	}
+
+	// Deleting a file between look() and Keep() mid-turn must keep the deletion (not stale v1b).
+	before3, err := b.m.undo.Take(ctx)
+	b.must(err)
+	b.m.mu.Lock()
+	x.inTurn, x.turn, x.before = true, 3, before3
+	x.touched["a.txt"] = true
+	b.m.mu.Unlock()
+	b.must(os.WriteFile(p, []byte("v3\n"), 0o600))
+	b.must(b.m.look(x))
+	b.must(os.Remove(p))
+	b.must(b.m.Keep(ctx, b.thread, "a.txt"))
+	b.must(b.m.look(x))
+	b.m.mu.Lock()
+	x.inTurn = false
+	b.m.mu.Unlock()
+	files, err = b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(files) != 0 {
+		t.Fatalf("expected kept deletion not to bounce back, got %+v", files)
 	}
 }

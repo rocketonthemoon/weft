@@ -667,6 +667,14 @@ func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest
 		return none, err
 	}
 	c.m.mu.Lock()
+	if !c.t.inTurn || c.t.stopping || c.m.closed {
+		c.m.mu.Unlock()
+		x.group.Kill()
+		x.group.Close()
+		_ = cmd.Wait()
+		close(x.done)
+		return none, notNow
+	}
 	c.t.terminals[id] = x
 	c.m.mu.Unlock()
 	go func() {

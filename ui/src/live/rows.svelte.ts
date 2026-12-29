@@ -34,5 +34,5 @@ export class Rows {
     return all.map((i, k) => ({ i, above: (i - (k ? all[k - 1] + 1 : 0)) * HIGH }));
   }
   /** The room below the last row that is there. */
-  below(n: number, shown: { i: number }[]) { return (n - 1 - (shown.at(-1)?.i ?? n - 1)) * HIGH; }
+  below(n: number, shown: { i: number }[]) { return shown.length ? (n - 1 - shown.at(-1)!.i) * HIGH : n * HIGH; }
 }

@@ -35,6 +35,8 @@ func (q *quiet) RequestPermission(context.Context, acp.RequestPermissionRequest)
 	return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}, nil
 }
 
+func (q *quiet) quotaTold(Quota) {}
+
 func (q *quiet) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
 	if c := n.Update.AgentMessageChunk; c != nil && c.Content.Text != nil {
 		q.mu.Lock()

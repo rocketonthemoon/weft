@@ -57,12 +57,13 @@
         if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
         const { more, ...r } = $state.snapshot(draft) as Request;
         if (more) r.text = `${r.text}\n\n---\n${more}`;
+        const project = agents.project;
         const from = agents.open;
         draft = { text: "", images: [], about: null, marks: [], files: [] };
         was = "";
         found = [];
         sending = false;
-        await onanswer("custom", r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+        await onanswer("custom", r).catch((e) => { if (agents.project !== project) return; back(from, r); if (agents.open === from) fail(e); else onerror(e); });
       } finally {
         sending = false;
       }
@@ -82,12 +83,13 @@
       if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
       const { more, ...r } = $state.snapshot(draft) as Request;
       if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const project = agents.project;
       const from = agents.open;
       draft = { text: "", images: [], about: null, marks: [], files: [] };
       was = "";
       found = [];
       sending = false;
-      await onanswer(choice, r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+      await onanswer(choice, r).catch((e) => { if (agents.project !== project) return; back(from, r); if (agents.open === from) fail(e); else onerror(e); });
     } finally {
       sending = false;
     }
@@ -185,6 +187,7 @@
       }
       const { more, ...r } = $state.snapshot(draft) as Request;
       if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const project = agents.project;
       let from = agents.open;
       // At once: what is typed while it is being sent is the next message.
       draft = { text: "", images: [], about: null, marks: [], files: [] };
@@ -197,6 +200,7 @@
       try {
         await agents.send(r, false, now, (id) => { from = id; });
       } catch (e) {
+        if (agents.project !== project) return;
         back(from, r);
         if (agents.open === from) fail(e);
         else onerror(e);

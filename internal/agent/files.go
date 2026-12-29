@@ -380,7 +380,7 @@ func (m *Manager) Keep(ctx context.Context, id, path string) error {
 		}
 	}
 	m.mu.Lock()
-	if inTurn {
+	if inTurn && t.inTurn {
 		if t.kept == nil {
 			t.kept = map[string]restore.Entry{}
 		}
@@ -390,8 +390,8 @@ func (m *Manager) Keep(ctx context.Context, id, path string) error {
 				continue
 			}
 			entry := c.New
-			if on, ok := disk[p]; ok {
-				entry = on
+			if disk != nil {
+				entry = disk[p] // absent key == "" means the file was deleted on disk
 			}
 			t.kept[p] = entry
 		}
@@ -442,18 +442,15 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 		was[p], put[p] = disk, pending[p].Old
 	}
 	back.is, back.was = put, was
-	if err := m.put(ctx, t, was, put, "The person rejected your changes to ", nil); err != nil || len(put) == 0 {
-		return left, err
-	}
-	m.mu.Lock()
-	t.back = back
-	t.taken()
-	if n := len(t.entries); n > 0 {
-		m.entryChanged(t, t.entries[n-1])
-	}
-	m.headChanged(t)
-	m.mu.Unlock()
-	return left, nil
+	err = m.put(ctx, t, was, put, "The person rejected your changes to ", func() {
+		t.back = back
+		t.taken()
+		if n := len(t.entries); n > 0 {
+			m.entryChanged(t, t.entries[n-1])
+		}
+		m.headChanged(t)
+	})
+	return left, err
 }
 
 // rejected is what Reject did: how the files are since then, how they were, and what was known about them.
@@ -501,7 +498,7 @@ func (m *Manager) Unreject(ctx context.Context, id string) error {
 	m.markUndo(t)
 	m.save(t)
 	m.mu.Unlock()
-	m.count(ctx, t)
+	m.count(context.WithoutCancel(ctx), t)
 	return nil
 }
 
@@ -544,7 +541,7 @@ func (m *Manager) put(ctx context.Context, t *thread, was, files map[string]rest
 	m.markUndo(t)
 	m.save(t)
 	m.mu.Unlock()
-	m.count(ctx, t)
+	m.count(context.WithoutCancel(ctx), t)
 	return nil
 }
 
@@ -562,6 +559,9 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 	m.mu.Lock()
 	p, ok := t.pending[path]
 	m.mu.Unlock()
+	if !ok {
+		return otherView
+	}
 	disk, err := m.undo.Entry(ctx, now, path)
 	if err != nil {
 		return err
@@ -570,8 +570,11 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 	if err != nil {
 		return err
 	}
-	if !ok || r.Rev != rev || n < 0 || n >= len(r.Hunks) {
+	if r.Rev != rev || n < 0 || n >= len(r.Hunks) {
 		return otherView
+	}
+	if !keep {
+		m.stopChecks(id) // what they look at is about to change
 	}
 	a, b, err := m.texts(ctx, p.Old, disk)
 	if err != nil {
@@ -598,7 +601,7 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 		t.back = nil
 		m.save(t)
 		m.mu.Unlock()
-		m.count(ctx, t)
+		m.count(context.WithoutCancel(ctx), t)
 		return nil
 	}
 	text, to := d.without(a, b, n), p.Old

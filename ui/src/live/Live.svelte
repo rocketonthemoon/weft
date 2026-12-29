@@ -422,7 +422,7 @@
   // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
   const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request, thread: agents.open, others }));
   $effect(() => {
-    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image]), others, agents.open];
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image]), others, agents.open];
     untrack(() => drafts.touch());
   });
   let threadsRead: Promise<unknown> = Promise.resolve(); // the threads of the project are being read

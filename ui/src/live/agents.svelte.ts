@@ -78,12 +78,20 @@ export class Agents {
     if (!project) return;
     const list = await this.ask<Thread[]>("GET", "/live/threads");
     if (project !== this.#project) return;
-    this.threads = newest(this.threads, list);
+    // Keep threads added locally while the list request was in flight.
+    const merged = newest(this.threads, list);
+    const seen = new Set(merged.map((x) => x.id));
+    this.threads = [...this.threads.filter((x) => !seen.has(x.id)), ...merged];
     if (this.open) await this.read(this.open);
   }
 
   async read(id: string, carry = false) {
     const project = this.#project;
+    if (id) {
+      this.#coming = "";
+      this.#started = null;
+      this.#startSeq++;
+    }
     if (id !== this.open) {
       this.entries = [];
       this.question = undefined;
@@ -184,17 +192,22 @@ export class Agents {
   marking: Promise<void> | null = null;
   /** now: the agent stops for it. */
   async send(r: Request, fresh = false, now = false, onthread?: (id: string) => void) {
-    const coming = fresh ? null : this.#started;
+    const project = this.#project;
+    const coming = !fresh && !this.open ? this.#started : null;
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
+    if (project !== this.#project) return;
     onthread?.(id);
     await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    if (project !== this.#project) return;
     this.sent(id, r);
   }
   sent: (thread: string, r: Request) => void = () => {};
   /** Takes a message out that waits, to change it. It is in the message box of its thread again. */
   async edit(waiting: number) {
+    const project = this.#project;
     const thread = this.open;
     const r = await this.ask<Request>("POST", "/live/threads/queue", { thread, waiting });
+    if (project !== this.#project) return;
     this.threads = this.threads.map((t) => (t.id === thread ? { ...t, queue: t.queue.filter((q) => q.id !== waiting) } : t)); // never in both places
     const [text, more] = parts(r.text);
     this.back(thread, { text, images: r.images ?? [], about: r.about ?? null, marks: r.marks ?? [], files: r.files ?? [], more: more || undefined });

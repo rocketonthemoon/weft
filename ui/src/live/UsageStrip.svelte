@@ -20,7 +20,7 @@
   // A limit that is near or reached says so by itself, once, until the person puts it away.
   const near = $derived((quota?.pools ?? []).flatMap((p) => (p.meters ?? []).filter((m) => (m.status === "warning" || m.status === "exceeded") && !over(m)).map((m) => ({ p, m })))
     .sort((a, b) => Number(b.m.status === "exceeded") - Number(a.m.status === "exceeded"))[0]);
-  const key = $derived(near ? `${near.p.poolId} ${near.m.meterId} ${near.m.status} ${near.m.resetsAt ?? ""}` : "");
+  const key = $derived(near ? `${by} ${near.p.poolId} ${near.m.meterId} ${near.m.status} ${near.m.resetsAt ?? ""}` : "");
   let seen = $state("");
   let section = $state<HTMLElement>();
   function esc(e: KeyboardEvent) {
@@ -71,7 +71,7 @@
     {/if}
   </section>
 {/if}
-{#if near && seen !== key}
+{#if near && !open && seen !== key}
   <div class="near" role="status"><button class="say" title="Show the usage" onclick={onopen}>{near.m.label || near.p.label || "Limit"}: {near.m.status === "exceeded" ? "reached" : left(near.m) || "nearly reached"}{resets(near.m.resetsAt) ? `. ${resets(near.m.resetsAt)}` : ""}</button>
     <button class="icon" aria-label="Hide" title="Hide" onclick={() => (seen = key)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
 {/if}

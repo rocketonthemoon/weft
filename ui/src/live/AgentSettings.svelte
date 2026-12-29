@@ -31,7 +31,11 @@
   const readList = () => { list = null; listProblem = ""; offers().then((l) => (list = l), (e) => { listProblem = errMsg(e); list = []; }); };
   onMount(() => {
     readList();
-    if (project) agents.allowed().then((r) => (rules = r), () => {});
+  });
+  $effect(() => {
+    const p = project;
+    rules = [];
+    if (p) agents.allowed().then((r) => { if (project === p) rules = r; }, () => {});
   });
 
   async function act(what: string, fn: () => Promise<unknown>, at = what) {
@@ -69,9 +73,16 @@
     const f = form!;
     const env: Record<string, string> = {};
     for (const l of f.env.split("\n")) if (l.trim()) env[l.split("=")[0].trim()] = l.includes("=") ? l.slice(l.indexOf("=") + 1) : "";
-    const secrets = f.secrets.filter((s) => s.name.trim());
-    const ok = await adding("save", () => agents.save({ id: f.id, name: f.name, command: f.command, args: words(f.args), env, secrets: secrets.map((s) => s.name.trim()), source: f.source, version: f.version }, Object.fromEntries(secrets.map((s) => [s.name.trim(), s.value]))));
-    if (ok) form = null;
+    const secretMap = new Map<string, string>();
+    for (const s of f.secrets) {
+      const k = s.name.trim();
+      if (k) secretMap.set(k, s.value);
+    }
+    const ok = await adding("save", () => agents.save({ id: f.id, name: f.name.trim(), command: f.command.trim(), args: words(f.args), env, secrets: [...secretMap.keys()], source: f.source, version: f.version }, Object.fromEntries(secretMap)));
+    if (ok) {
+      if (f.id) delete said[f.id];
+      form = null;
+    }
   }
 
   let added = $state(""); // the newest one: it is shown, and leads on
@@ -93,12 +104,16 @@
     return true;
   }
   const install = (o: Offer) => adding(o.id, () => agents.install(o.id)).then((ok) => ok && (chosen = ""));
-  const test = (a: Agent) => act(`try${a.id}`, async () => { said[a.id] = ""; said[a.id] = `Works. It calls itself ${(await tryAgent(a.id)).name}.`; }, a.id);
+  const test = async (a: Agent) => {
+    delete said[a.id];
+    const ok = await act(`try${a.id}`, async () => { said[a.id] = `Works. It calls itself ${(await tryAgent(a.id)).name}.`; }, a.id);
+    if (!ok && added === a.id) added = "";
+  };
   /** Asks first if what was typed for it would be lost for good. */
   function remove(a: Agent) {
     if (removing !== a.id && (!a.source || a.secrets?.length)) return void (removing = a.id);
     removing = "";
-    act("remove", () => agents.remove(a.id), a.id);
+    act("remove", () => agents.remove(a.id), a.id).then((ok) => { if (ok && form?.id === a.id) form = null; });
   }
   function escape(e: KeyboardEvent) {
     if (e.key === "Escape" && form) { // what is typed is not thrown away by one key
@@ -127,7 +142,7 @@
         <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added. {project ? "If it needs an account, it asks you to sign in when you write to it." : "Open a project to start a thread with it."}</span>{/if}</div>
         <div class="does">
           {#if a.id === added && project}<button class="start" onclick={() => onstart(a.id)}>Start a thread</button>{/if}
-          {#if agents.list.length > 1}<label><input type="radio" name="first" disabled={!!busy} checked={a.id === agents.first} onchange={() => act("first", () => agents.setFirst(a.id), a.id)} /> For new threads</label>{/if}
+          {#if agents.list.length > 1}<label><input type="radio" name="first" disabled={!!busy} checked={a.id === agents.first} onchange={(e) => { const el = e.currentTarget; act("first", () => agents.setFirst(a.id), a.id).then((ok) => { if (!ok) el.checked = a.id === agents.first; }); }} /> For new threads</label>{/if}
           {#if up}<button disabled={!!busy} onclick={() => act(a.id, () => agents.install(a.source!, a.id))}>{busy === a.id ? "Updating" : `Update to ${up.version}`}</button>{/if}
           <button disabled={!!busy} onclick={() => test(a)}>{busy === `try${a.id}` ? "Testing" : "Test"}</button>
           <button disabled={!!busy} onclick={() => edit(a)}>Edit</button>
