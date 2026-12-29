@@ -2733,10 +2733,10 @@
   .page .m { flex: 1 0 auto; max-width: 100%; }
   .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-  .bar { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: #e4e4e2; }
+  .bar { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: var(--ink); }
   form { display: flex; flex: 0 1 var(--address, 250px); gap: 6px; min-width: 0; }
   input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
-  .bar input { border-color: var(--edge-3); background: #2a2a2a; }
+  .bar input { border-color: var(--edge-3); background: var(--over); }
   .bar input:focus { border-color: var(--ink-hi); }
   .bar input::placeholder { color: var(--ink-2); }
   input:placeholder-shown { text-overflow: ellipsis; }
@@ -2839,7 +2839,7 @@
   .full { inset: 16px auto auto 50%; translate: -50%; margin: 0; padding: 8px 16px; background: var(--over); color: var(--ink-hi); font-size: 13px; box-shadow: 0 0 0 3px var(--panel); }
   /* Names and lines keep their size on the screen at any zoom. As --z glides along with the canvas, they do so on the way too. */
   @property --z { syntax: "<number>"; inherits: true; initial-value: 1; }
-  .world { --u: calc(1 / var(--z)); --around: 0 0 0 calc(1px * var(--u)) rgb(19 19 19 / 85%), inset 0 0 0 calc(1px * var(--u)) rgb(19 19 19 / 85%); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .world { --u: calc(1 / var(--z)); --around: 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--panel) 85%, transparent), inset 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--panel) 85%, transparent); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; }
   iframe.failed { visibility: hidden; }
@@ -2854,7 +2854,7 @@
   iframe.near { outline-offset: 0; } /* its name is right above */
   /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
      Drawn at the size of the interface at every zoom. */
-  .tab { position: absolute; display: flex; align-items: center; justify-content: space-between; height: var(--high); margin-top: calc(-1 * var(--high)); padding-bottom: 6px; color: #d2d2d0; font: 12px/20px var(--mono); transform: scale(var(--u)); transform-origin: 0 100%; }
+  .tab { position: absolute; display: flex; align-items: center; justify-content: space-between; height: var(--high); margin-top: calc(-1 * var(--high)); padding-bottom: 6px; color: var(--ink); font: 12px/20px var(--mono); transform: scale(var(--u)); transform-origin: 0 100%; }
   .tab.tiny { padding-bottom: 2px; font-size: min(12px, var(--high) - 3px); line-height: calc(var(--high) - 2px); } /* many pages at once: the names fit between them */
   .tab .from { margin-right: -9px; padding: 0 9px; background: var(--canvas, var(--table)); color: var(--ink-2); }
   .tab.on, .tab:hover { color: var(--ink-hi); }

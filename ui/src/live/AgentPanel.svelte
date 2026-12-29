@@ -495,7 +495,7 @@
               <div class="item sure" role="group" aria-label="Delete this thread?"><span>Delete this thread?{#if x.files.length}<small>{open(x)} {x.files.length === 1 ? "is" : "are"} not reviewed. {x.files.length === 1 ? "It stays as it is." : "They stay as they are."}</small>{/if}</span><button class="choose" onclick={() => remove(x.id)}>Delete</button><button class="choose" autofocus onclick={() => (sure = "")}>Cancel</button></div>
               {:else}
               <div class="item two" class:on={x.id === agents.open}>
-                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || (x.goal?.paused ? "Goal paused" : unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
+                <button class="pick" onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"} class:bad={x.status === "broken"}>{waits[x.status] || (x.goal?.paused ? "Goal paused" : unsent.has(x.id) ? "Not sent" : when(x.updated))}</small></button>
                 <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => (sure = x.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
               </div>
               {/if}
@@ -531,7 +531,7 @@
           {#if t.signing === "browser"}<span>The page is open in your browser. When you are done there, weft goes on by itself.</span>
             <div class="chips">
               {#if t.signInUrl}<button class="go" onclick={() => shell?.openWeb?.(t.signInUrl!).catch(onerror)}>Open sign-in page</button>{/if}
-              <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in — retry</button>
+              <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
               {#if onterminal}<button class="choose" onclick={() => { act("signin", { way: "" }); onterminal(); }}>Sign in in terminal</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "" })}>Cancel</button>
             </div>
@@ -561,7 +561,7 @@
         <div class="trouble calls"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{signIn(w.name)}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
           <div class="chips">
-            <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in — retry</button>
+            <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
             {#if onterminal}<button class="choose" onclick={onterminal}>Open terminal to sign in</button>{/if}
           </div>
           {#if agents.entries.at(-1)?.type === "user"}<span>Your message is sent after that.</span>{/if}
@@ -572,7 +572,7 @@
       {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made."}</p>{/if}
       {#if quickChoices}
         <div class="quick-q" role="group" aria-label="Quick replies">
-          <div class="quick-head"><State is="asks" /><span>Pick an option to reply</span></div>
+          <div class="quick-head"><State is="asks" /><span>Choose an option to reply</span></div>
           <div class="quick-opts">
             {#each quickChoices.options as opt, i (i)}
               <button class="quick-opt" onclick={() => sendQuickChoice(opt)}>
@@ -580,7 +580,7 @@
               </button>
             {/each}
             <button class="quick-opt other" onclick={() => focus()}>
-              <span class="qnum">…</span><span>Other — type your own reply below</span>
+              <span class="qnum">…</span><span>Other, write your own reply below</span>
             </button>
           </div>
         </div>
@@ -658,7 +658,7 @@
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.lit { color: var(--ink-hi); }
   .path:hover:enabled { color: var(--ink-hi); }
-  .menu { position: absolute; right: 8px; top: 36px; z-index: 8; width: 280px; max-width: calc(100% - 16px); max-height: 60vh; overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .menu { position: absolute; right: 8px; top: 36px; z-index: 8; width: 280px; max-width: calc(100% - 16px); max-height: 60vh; overflow: auto; padding: 5px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
   .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; }
   button.item { padding: 0 8px; justify-content: space-between; }
@@ -666,22 +666,23 @@
   .two .pick { height: 40px; }
   .two .pick span { line-height: 18px; }
   .two span small, .sure small { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
-  .two .icon { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; background: var(--over); }
-  .two.on .icon { background: var(--panel); }
-  .two:hover .icon, .two:focus-within .icon { opacity: 1; pointer-events: auto; z-index: 1; background: var(--hover-2); }
-  .two:hover .pick, .two:focus-within .pick { padding-right: 34px; }
-  .two:hover .icon:disabled, .two:focus-within .icon:disabled { opacity: 0.4; }
+  .two .icon { position: absolute; right: 4px; top: 8px; opacity: 0; pointer-events: none; background: var(--over); }
+  .two.on .icon { background: var(--raised); }
+  .two:hover .icon, .two .icon:focus-visible { opacity: 1; pointer-events: auto; z-index: 1; background: var(--raised); }
+  .two:hover .pick, .two:has(.icon:focus-visible) .pick { padding-right: 34px; }
+  .two:hover .icon:disabled, .two .icon:focus-visible:disabled { opacity: 0.4; }
   .sure { flex-wrap: wrap; padding: 6px 8px; background: var(--over); }
   .sure > span { flex: 1 0 100%; }
   .sure small { white-space: normal; }
   .item:hover { background: var(--hover-2); }
-  .item.on { background: var(--panel); color: var(--ink-hi); }
+  .item.on { background: var(--raised); color: var(--ink-hi); }
   .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 26px; padding: 0 8px; text-align: left; }
   .pick > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pick > small { flex: none; white-space: nowrap; }
   small { font-size: 12px; color: var(--ink-3); }
   .item.on small { color: inherit; }
   small.calls, .item.on small.calls { color: var(--weld); }
+  small.bad, .item.on small.bad { color: var(--madder); }
   .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; color: var(--ink-3); text-align: left; }
   .from:hover { color: var(--ink); }
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -728,7 +729,7 @@
   .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .over { position: absolute; right: 4px; top: 4px; display: flex; background: var(--over); opacity: 0; }
   .request:hover .over, .request:focus-within .over { opacity: 1; }
-  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 2px; resize: none; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  .request textarea { width: 100%; min-height: 54px; field-sizing: content; padding: 6px 8px; border: 1px solid var(--edge-2); border-radius: 2px; resize: none; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .sent-pics { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
   .sent-pics li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px; background: var(--raised); }
@@ -753,14 +754,16 @@
   .steps .in_progress { color: var(--ink-hi); }
   .note { margin: 0; color: var(--ink-3); user-select: text; overflow-wrap: anywhere; }
   .busy { display: flex; align-items: center; gap: 7px; }
-  .busy .elapsed { font: 11px/16px var(--mono); color: var(--off); font-variant-numeric: tabular-nums; }
-  .stall { border-left: 2px solid var(--weld); }
-  .quick-q { display: flex; flex-direction: column; gap: 7px; margin: 8px -8px 4px -23px; padding: 11px 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); border-top: 2px solid var(--weld); }
-  .quick-head { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink-hi); }
+  .busy .elapsed { font: 11px/16px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .stall { position: relative; padding-top: 21px; }
+  .stall::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 13px; background: var(--seam-across); --rib: var(--weld); }
+  .quick-q { position: relative; display: flex; flex-direction: column; gap: 8px; margin: 8px -8px 4px -23px; padding: 20px 12px 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .quick-q::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 13px; background: var(--seam-across); --rib: var(--weld); }
+  .quick-head { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--ink-hi); }
   .quick-opts { display: flex; flex-direction: column; gap: 5px; }
-  .quick-opt { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 3px; background: var(--well); color: var(--ink); text-align: left; white-space: normal; }
-  .quick-opt:hover, .quick-opt:focus-visible { border-color: var(--ink-hi); background: var(--raised); color: var(--ink-hi); }
-  .quick-opt.other { border-style: dashed; color: var(--ink-3); }
+  .quick-opt { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); color: var(--ink); text-align: left; white-space: normal; }
+  .quick-opt:hover, .quick-opt:focus-visible { border-color: var(--ink-hi); background: var(--hover-2); color: var(--ink-hi); }
+  .quick-opt.other { color: var(--ink-3); }
   .quick-opt .qnum { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: -1px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font: 600 11px/18px var(--mono); }
   .quick-opt span:last-child { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
   .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px -8px 6px -23px; padding: 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -817,7 +820,7 @@
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
   .edits ul { margin: 0; padding: 0 6px 0 24px; list-style: none; max-height: 132px; overflow: auto; }
-  .edits li { display: flex; align-items: center; gap: 6px; height: 24px; }
+  .edits li { display: flex; align-items: center; gap: 6px; height: 26px; }
   .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools { display: flex; align-items: center; gap: 6px; }

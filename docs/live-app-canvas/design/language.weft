@@ -206,5 +206,77 @@
 <div class="a" data-name="Message box" style="left: 1125px; top: 738px; width: 307px"><div class="field" style="height: 92px; padding: 9px 10px; color: var(--ink-2)">Ask for a change. @ adds context, / shows commands<div class="a f" style="left: 10px; right: 8px; top: 56px; gap: 14px; color: var(--ink)"><svg data-name="Icon" class="ic " width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><svg data-name="Icon" class="ic " width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 5V2.5H5M7 2.5h2M11 2.5h2.5V5M13.5 7v2M2.5 7v2M2.5 11v2.5H5M7 13.5h2M11 13.5h2.5V11"/></svg><span class="g"></span><span style="display: grid; place-items: center; width: 28px; height: 28px; border-radius: 2px; background: var(--linen); color: #131313"><svg data-name="Icon" class="ic " width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></svg></span></div></div><div class="f" data-name="Model, effort and permission" style="height: 32px; gap: 14px; padding: 0 2px; white-space: nowrap"><span class="f" style="gap: 3px">Large<svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span><span class="f" style="gap: 3px"><span class="d">Effort</span>High<svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span><span class="g"></span><span class="f" style="gap: 3px">Ask for risky<svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span></div></div>
 <div class="foot" data-name="Status"><span class="f"><svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.3" r="1.5"/><path d="M4.5 5.3v5.4M11.5 6.8c0 2.2-7 1.2-7 3.9"/></svg>main*</span><span class="f"><svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c-3.5 3.3-3.5 7.7 0 11 3.5-3.3 3.5-7.7 0-11"/></svg>localhost:5173</span><span class="f"><svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><path d="M4 2.5h5.5l3 3v8H4zM9.5 2.5v3h3"/></svg>Code</span><span class="f"><svg data-name="Icon" class="ic " width="14" height="14" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM4.5 6l2 2-2 2M8 10h3"/></svg>Terminal</span><span class="g"></span><span class="f" style="gap: 8px"><svg data-name="State review" class="st" style="color: var(--orchil)" width="25" height="12" viewBox="0 0 25 12"><path d="M1 6h4M8 6h4M15 6h4M22 6h2"/></svg>3 files wait for your review</span></div>
 </section>
+</section>
+<section data-board="Agent controls" style="left: 9360px; top: 0px; width: 1440px; height: 900px;">
+<div class="a col" style="left: 64px; top: 56px; width: 1312px; gap: 6px"><span class="b" style="font-size: 22px">Agent controls</span><span class="d">Extensions to Over and under for compact model and access pickers, interactive questions, mid-turn Keep, thread switcher rows, and canvas hover gating.</span></div>
+
+<div class="a col" data-name="Model and effort picker" style="left: 64px; top: 142px; width: 520px; gap: 12px">
+  <span class="d s">Model + effort picker</span>
+  <div class="f" style="gap: 8px; align-items: flex-start">
+    <div style="width: 184px; background: var(--over); box-shadow: 0 0 0 3px var(--ground); padding: 4px">
+      <div class="col" style="padding: 5px 8px 3px; gap: 1px"><span class="s d">Effort</span><span class="s d">Large</span></div>
+      <div class="row" style="height: 28px; padding: 0 8px"><span>Low</span></div>
+      <div class="row" style="height: 28px; padding: 0 8px; background: var(--hover-2); color: var(--ink-hi)"><span class="g">Medium</span><svg class="ic" width="14" height="14" viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg></div>
+      <div class="row" style="height: 28px; padding: 0 8px"><span>High</span></div>
+    </div>
+    <div style="width: 280px; background: var(--over); box-shadow: 0 0 0 3px var(--ground); padding: 0 4px 4px">
+      <div style="padding: 4px 0 2px"><div class="s d" style="padding: 5px 8px 3px">Model</div><div class="field" style="height: 28px; border-color: var(--edge-2); padding: 0 8px; display: flex; align-items: center; color: var(--ink-3)">Find</div></div>
+      <div class="row" style="height: 36px; padding: 0 8px; background: var(--hover-2); color: var(--ink-hi)"><span class="g">Large <span class="s d">Medium</span></span><svg class="ic" width="14" height="14" viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg><svg class="ic d" width="14" height="14" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg></div>
+      <div class="row" style="height: 36px; padding: 0 8px"><span class="g">Small</span><svg class="ic d" width="14" height="14" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg></div>
+    </div>
+  </div>
+  <div class="f" style="gap: 8px; max-width: 280px">
+    <span class="btn" style="height: 26px; border-color: var(--weld); color: var(--weld)">Choose model</span>
+    <span class="btn" style="height: 26px">Large <span class="d" style="margin-left: 5px">Medium</span></span>
+    <span class="btn" style="width: 26px; height: 26px; padding: 0; border-color: var(--weld); color: var(--weld)" title="Full access"><svg class="ic" width="14" height="14" viewBox="0 0 16 16"><path d="M8 2 13 4v4c0 3-2 5-5 6-3-1-5-3-5-6V4zM8 5.3v3.3M8 10.6v.7"/></svg></span>
+  </div>
+  <span class="s d">Two flat menus over a 6px panel gap. Submenu aligns to the hovered row with a safe-triangle aim guard. When narrow, only the model name truncates; the effort label stays fixed. Search input uses --edge-2 inside --over and sits in a sticky opaque wrap. Unpicked model and Full access triggers use --weld.</span>
+</div>
+
+<div class="a col" data-name="Access popover and icons" style="left: 632px; top: 142px; width: 320px; gap: 12px">
+  <span class="d s">Icon-only access trigger and menu</span>
+  <div style="width: 310px; background: var(--over); box-shadow: 0 0 0 3px var(--ground); padding: 4px">
+    <div class="s d" style="padding: 6px 8px 2px">In weft</div>
+    <div class="row" style="height: 36px; padding: 0 8px; gap: 6px"><svg class="ic d" width="14" height="14" viewBox="0 0 16 16"><path d="M3.5 7h9v6.5h-9zM5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span class="g">Ask always</span></div>
+    <div class="row" style="height: 36px; padding: 0 8px; gap: 6px"><svg class="ic d" width="14" height="14" viewBox="0 0 16 16"><path d="M8 2 13 4v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"/></svg><span class="g">Ask for risky</span></div>
+    <div class="row" style="height: 36px; padding: 0 8px; gap: 6px; color: var(--weld)"><svg class="ic" width="14" height="14" viewBox="0 0 16 16"><path d="M8 2 13 4v4c0 3-2 5-5 6-3-1-5-3-5-6V4zM8 5.3v3.3M8 10.6v.7"/></svg><span class="g">Full access</span><svg class="ic" width="14" height="14" viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg></div>
+    <div class="s" style="padding: 6px 8px 2px; color: var(--weld)">Agent itself. weft says yes for you now</div>
+  </div>
+  <span class="s d">Sharp-cornered padlock (lock), shield, and shield-alert icons at 1.25px stroke. Leading icons stay on the left, checkmarks on the right. Full access tints both its active row and the overridden mode header in --weld.</span>
+</div>
+
+<div class="a col" data-name="Thread switcher rows" style="left: 1000px; top: 142px; width: 320px; gap: 12px">
+  <span class="d s">Thread switcher rows</span>
+  <div style="width: 280px; background: var(--over); box-shadow: 0 0 0 3px var(--ground); padding: 5px 0">
+    <div class="f" style="height: 40px; padding: 0 8px; gap: 8px; background: var(--raised)"><span class="g cut" style="color: var(--ink-hi)">Confirm build command<br><span class="s d">Skipper</span></span><span class="s" style="color: var(--weld)">Asks you</span></div>
+    <div class="f" style="height: 40px; padding: 0 8px; gap: 8px"><span class="g cut">Fix rate limit<br><span class="s d">Skipper</span></span><span class="s" style="color: var(--madder)">Problem</span></div>
+    <div class="f" style="height: 40px; padding: 0 8px; gap: 8px; background: var(--hover-2)"><span class="g cut">Check timetable<br><span class="s d">Skipper</span></span><span class="s d" style="padding-right: 26px">now</span></div>
+  </div>
+  <span class="s d">Rows are 40px tall with full-bleed hover. Active row sits on --raised (never a recessed --panel hole inside --over). Status dyes keep priority on active rows: --weld for Asks you and Sign in, --madder for Problem. Delete icon overlays on hover or focus-visible with an opaque background and no transform jump.</span>
+</div>
+
+<div class="a col" data-name="Interactive question card" style="left: 64px; top: 510px; width: 420px; gap: 12px">
+  <span class="d s">Interactive question card and answered summary</span>
+  <div style="width: 336px; background: var(--over); box-shadow: 0 0 0 3px var(--ground); padding: 20px 12px 12px; position: relative">
+    <i class="a hs" style="left: 0; top: 0; width: 336px; --rib: var(--weld)"></i>
+    <div class="f" style="gap: 8px; margin-bottom: 8px"><svg class="st" style="color: var(--weld)" width="25" height="12" viewBox="0 0 25 12"><path d="M1 6h14M20 0v12"/></svg><span class="b" style="font-size: 15px">Skipper asks you</span></div>
+    <div style="margin-bottom: 8px; color: var(--ink-hi)">Which route should open first?</div>
+    <div class="f" style="height: 32px; padding: 0 10px; gap: 9px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); margin-bottom: 5px"><span class="m s" style="border: 1px solid var(--line-2); width: 20px; height: 20px; display: grid; place-items: center; border-radius: 2px">1</span><span>Timetable</span></div>
+    <div class="f" style="gap: 6px; margin-top: 6px"><div class="field" style="flex: 1; height: 28px; border-color: var(--edge-2); padding: 0 9px; display: flex; align-items: center; color: var(--ink-3)">Other answer</div><span class="btn" style="background: var(--over); color: var(--off); border-color: transparent">Reply</span></div>
+  </div>
+  <div style="width: 336px; background: var(--raised); padding: 7px 10px"><span class="s d">Which route should open first?</span><br><span class="s b" style="color: var(--ink-hi)">Timetable</span></div>
+  <span class="s d">Uses the 3-line weld top seam and --over surface with 2px options and --edge-2 borders inside --over. Answered questions collapse flat onto --raised with no border or radius.</span>
+</div>
+
+<div class="a col" data-name="Mid-turn Keep and canvas rules" style="left: 540px; top: 510px; width: 780px; gap: 14px">
+  <span class="d s">Additional rules</span>
+  <div class="col" style="gap: 8px">
+    <span><span class="b">Mid-turn Keep:</span> While the agent works, additive confirmation (Keep all, Keep file) stays enabled. Destructive rollback (Reject all, Reject file, hunk Reject) stays disabled with a tooltip explaining why until the turn finishes. Kept versions are tracked per turn and persisted across reopen so later reverts surface relative to the kept state.</span>
+    <span><span class="b">Loom states:</span> Includes runs (slow linen shuttle) and loose (wide-dashed linen line for unsure or paused states) alongside the five core marks. All loom marks animate gently to communicate state when reduced motion is off, and settle cleanly under prefers-reduced-motion.</span>
+    <span><span class="b">Canvas hover tags:</span> In Use the app mode, hover outlines and tags appear only when zoomed to 50% or more, or while the Design tab is open. Zoomed out with the Agent tab open, the app stays unobstructed; non-interactive labels appear strictly in Choose and Comment modes.</span>
+    <span><span class="b">Control states:</span> Picker triggers use --raised on hover and --over when expanded. Disabled triggers use --edge-off and --off without lowering opacity. Menu rows do not shrink on press. Fields inside --over use --edge-2 and keep a visible focus ring.</span>
+  </div>
+</div>
+</section>
 </body>
 </html>

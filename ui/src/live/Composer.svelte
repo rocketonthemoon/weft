@@ -113,7 +113,7 @@
       hint = "Choose a model before sending.";
       opened = primaryModel.id;
     } else {
-      hint = "Loading models — choose one before sending.";
+      hint = "Loading models. Choose one before sending.";
       if (t) { wants = true; wantId = t.id; }
       else first();
     }
@@ -509,7 +509,7 @@
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
   <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => { preload(); look(); }} onfocus={preload} onkeydown={key} onpaste={paste} onblur={() => { cancelSearch(); found = []; }}
     aria-label="Message {name}" aria-controls={found.length ? "found" : undefined} aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
-    placeholder={(no || free) ? (isQuestion ? "Answer above, or reply with custom text…" : "Answer above, or say what to do instead") : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
+    placeholder={(no || free) ? (isQuestion ? "Answer above, or write your own answer" : "Answer above, or say what to do instead") : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
   {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
   <div class="foot">
@@ -556,8 +556,8 @@
       </div>
       {#if t}
         <Pick end iconOnly label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
-          groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, icon: w.icon, name: w.name, about: w.about })), take: (access) => agents.act("access", { access }).catch(onerror) },
-            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself, for its own files and commands`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
+          groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, icon: w.icon, warn: w.id === "full", name: w.name, about: w.about })), take: (access) => agents.act("access", { access }).catch(onerror) },
+            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself, for its own files and commands`, warn: t.access === "full", value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
           last={{ name: "Choose what agents can do", take: onpowers }}><i aria-hidden="true" class="codicon codicon-{wayItem.icon}"></i></Pick>
       {/if}
     </div>
@@ -580,11 +580,10 @@
   .space { flex: 1; }
   .set { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
   .models { display: flex; flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; min-width: 0; }
-  .models + :global(*) { margin-left: auto; }
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
-  .option:hover:enabled { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .option:hover:enabled { background: var(--raised); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
-  .option:disabled { cursor: default; }
+  .option:disabled { cursor: default; border-color: var(--edge-off); color: var(--off); }
   .option i { font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
@@ -613,14 +612,14 @@
   .pic-what b { display: grid; place-items: center; flex: none; width: 16px; height: 16px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: 2px; background: var(--over); font: 12px/24px var(--mono); }
-  .chip.page { background: var(--over); color: var(--ink-hi); }
+  .chip.page { color: var(--ink-hi); }
   .chip.page i { color: inherit; }
   .chip i { font-size: 14px; color: var(--ink-3); }
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 2px; }
   .chip button:hover { background: var(--hover-2); }
   .warn { margin: 0; color: var(--weld); font-size: 12px; }
-  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 7; max-height: min(264px, calc(100vh - 220px)); overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 8; max-height: min(264px, calc(100vh - 220px)); overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; cursor: pointer; }
   .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }

@@ -344,7 +344,7 @@
               <span class="mname"><span class="mname-text">{clean(i.name)}</span>{#if effort && active}<span class="meff">{effortLabel}</span>{/if}</span>
               {#if i.about}<small>{i.about}</small>{/if}
             </span>
-            {#if active}<i aria-hidden="true" class="codicon codicon-check check"></i>{/if}
+            <i aria-hidden="true" class="codicon codicon-check check" class:off={!active}></i>
             {#if effort}<i aria-hidden="true" class="codicon codicon-chevron-right side-arrow"></i>{/if}
           </button>
         {:else}
@@ -389,15 +389,16 @@
 <style>
   .mpick { display: flex; flex: 0 1 auto; min-width: 0; }
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 26px; padding: 0 5px 0 8px; overflow: hidden; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
-  .option:hover:enabled, .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
-  .option:disabled { cursor: default; opacity: 0.6; }
+  .option:hover:enabled { background: var(--raised); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .option:disabled { cursor: default; border-color: var(--edge-off); color: var(--off); }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
   .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .eff { flex: none; color: var(--ink-3); white-space: nowrap; }
   .option i { flex: none; font-size: 14px; }
 
   .pop { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 280px; max-width: calc(100% - 16px); }
-  .pop.inline { display: flex; flex-direction: column; gap: 4px; max-height: min(60vh, calc(100vh - 180px)); overflow-y: auto; }
+  .pop.inline { display: flex; flex-direction: column; gap: 3px; padding: 3px; max-height: min(60vh, calc(100vh - 180px)); overflow-y: auto; }
   .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .ways.has-search { padding-top: 0; }
   .search-wrap { position: sticky; top: 0; z-index: 1; margin: 0 -4px 2px; padding: 4px 4px 2px; background: var(--over); }
@@ -408,17 +409,19 @@
   .hdr { margin: 0; padding: 5px 8px 3px; font-size: 12px; color: var(--ink-3); }
   .sub-hdr { display: flex; flex-direction: column; gap: 1px; }
   .hdr-name { flex: none; }
-  .hdr-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-weight: 500; }
+  .hdr-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-weight: 400; }
   .empty { margin: 0; padding: 6px 8px; font-size: 12px; color: var(--ink-3); }
   .ways button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border-radius: 2px; text-align: left; white-space: normal; }
-  .ways button:hover, .ways button:focus-visible, .ways button.sub-on { background: var(--hover-2); }
+  .ways button:hover, .ways button:focus-visible, .ways button.sub-on { background: var(--hover-2); color: var(--ink-hi); --ink-3: var(--ink-2); }
+  .ways button[aria-checked="true"] { color: var(--ink-hi); }
   .row-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .mname { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
   .mname-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meff { flex: none; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
   .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
-  .ways i { flex: none; width: 14px; font-size: 14px; line-height: 16px; }
+  .ways i { flex: none; width: 16px; font-size: 14px; line-height: 18px; }
   .ways i.side-arrow { color: var(--ink-3); }
-  .sub button[aria-checked="false"] i.check { visibility: hidden; }
-  .ways input { width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
+  .ways i.check.off, .sub button[aria-checked="false"] i.check { visibility: hidden; }
+  .ways input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
+  .ways input:focus { border-color: var(--ink-hi); }
 </style>
