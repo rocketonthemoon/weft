@@ -375,7 +375,7 @@
   let chosenModel = $state<Record<string, boolean>>({});
   const freshThread = $derived(agents.entries.length === 0 && (!t || (t.status !== "working" && t.status !== "asking" && !t.queue.length)));
   const modelUnpicked = $derived(freshThread && !!t && !!primaryModel && primaryModel.values.length > 1 && !chosenModel[t.id]);
-  const needsModel = $derived(freshThread && (!t ? !!agents.agent : (t.status === "starting" && !models.length) || modelUnpicked));
+  const needsModel = $derived(freshThread && modelUnpicked);
   // Without a thread nobody knows yet what the agent offers. Preload models automatically when an agent is connected so the user can choose before sending.
   let wants = $state(false);
   let wantId = $state("");

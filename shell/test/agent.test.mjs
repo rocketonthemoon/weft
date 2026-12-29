@@ -67,7 +67,7 @@ test("model, effort and permission are chosen under the message, before the firs
   const button = (name) => win.locator(".composer").getByRole("button", { name });
   await button("Model").click(); // starts the agent, and then shows its models
   await win.getByRole("menu", { name: "Model" }).waitFor();
-  await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys go to the menu");
+  await until(() => win.evaluate(() => document.activeElement?.getAttribute("role") === "menuitemradio"), "the keys go to the menu");
   await win.keyboard.press("ArrowDown");
   await win.keyboard.press("Enter");
   await button("Model: Large").waitFor();
@@ -375,6 +375,7 @@ test("threads side by side, and after opening the project again", async () => {
   await idle();
   await say("wait");
   await win.getByRole("button", { name: "New thread" }).click();
+  await pickModel(win);
   await say("say second thread");
   await win.locator(".thread > .says", { hasText: "second thread" }).waitFor();
   await win.getByRole("button", { name: "Threads" }).click();
@@ -434,6 +435,7 @@ test("with several agents, none is first until the person says so", async () => 
   assert.equal(await win.locator(".thread .request").count(), 0, "the picture went without a word");
   await win.locator(".composer .marks").getByRole("button", { name: /^Remove/ }).click();
   await win.locator(".composer .marks").waitFor({ state: "detached" });
+  await pickModel(win);
   await win.getByLabel("Message Bosun").fill("say aye");
   await win.keyboard.press("Enter");
   await win.locator(".thread > .says", { hasText: "aye" }).waitFor();
@@ -468,7 +470,7 @@ test("an agent with a subscription signs in, in the person's browser", async () 
   await idle();
   await win.getByLabel("Message Purser").fill("say welcome aboard");
   await win.keyboard.press("Enter");
-  await win.getByText("Purser wants you to sign in").waitFor();
+  await win.getByText("Purser wants you to sign in").first().waitFor();
   await win.getByText("Your message is sent after that.").waitFor();
   await shoot("signin");
   await win.getByRole("button", { name: "Sign in: My subscription" }).click();
@@ -514,7 +516,7 @@ test("a message waiting for sign-in does not say the agent stopped", async () =>
   await win.locator(".settings").waitFor({ state: "detached" });
   await win.getByLabel("Message Steward").fill("say ready to sail");
   await win.keyboard.press("Enter");
-  await win.getByText("Steward wants you to sign in").waitFor();
+  await win.getByText("Steward wants you to sign in").first().waitFor();
   await win.getByText("Sent once you sign in").waitFor();
   assert.equal(await win.getByText(/Not sent, as the agent stopped/).count(), 0);
   assert.equal(await win.getByRole("group", { name: "Messages that wait" }).getByRole("button", { name: "Send now" }).count(), 0);
