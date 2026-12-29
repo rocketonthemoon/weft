@@ -112,6 +112,7 @@ type thread struct {
 	ran       bool // a tool ran in this turn that may change files without saying which
 	before    string
 	touched   map[string]bool
+	kept      map[string]restore.Entry // file versions kept during this turn, so look() does not bring them back
 	terminals map[string]*terminal
 	asked     map[int]chan said
 	queue     []Request
@@ -1085,6 +1086,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.uses, t.head.Uses, t.holds = 0, 0, 0
 	t.doing, t.endDoing = context.WithCancel(context.Background())
 	clear(t.touched)
+	clear(t.kept)
 	m.entryChanged(t, e)
 	m.headChanged(t)
 	m.save(t)
@@ -1109,6 +1111,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	t.hurry = false
 	m.handed(t, stopped || err != nil)
 	t.inTurn, t.stopping, t.endedAt = false, false, time.Now()
+	clear(t.kept)
 	t.head.Stopping, t.head.Halted = false, stopped && !hurry
 	t.head.Turns++
 	for _, e := range t.entries {

@@ -117,7 +117,7 @@
   </div>
   {#if shown}
     <div class="bar"><State is="review" /><button class="path" title={shown.path} disabled={shown.kind === "deleted"} onclick={() => openFile(shown.path, shown.hunks?.length && !isDesign(shown.path) ? line(shown.hunks[0]) : 0)}>{#if shown.path.includes("/")}<span class="d">{shown.path.split("/").slice(0, -1).join(" / ") + " / "}</span>{/if}{short(shown.path)}</button><span class="g"></span>
-      <button class="plain" disabled={agents.busy || pending === agents.open} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={agents.busy || pending === agents.open} onclick={() => act("keep", shown.path)}>Keep file</button></div>
+      <button class="plain" disabled={agents.busy || pending === agents.open} onclick={() => act("reject", shown.path)}>Reject file</button><button class="go" disabled={pending === agents.open} onclick={() => act("keep", shown.path)}>Keep file</button></div>
     <div class="body" bind:this={body}>
       {#if shown.binary}<p>This is not text, so its changes can't be shown. Keep or reject the whole file.</p>{/if}
       {#each shown.hunks ?? [] as h, i (shown.rev + i)}

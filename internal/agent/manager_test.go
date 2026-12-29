@@ -1033,3 +1033,72 @@ func TestSignInRetryDuringBrowserAuth(t *testing.T) {
 	}
 	b.until(Idle)
 }
+
+func TestKeepWhileWorking(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	ctx := t.Context()
+	b.start()
+	p := filepath.Join(b.dir, "a.txt")
+	b.must(os.WriteFile(p, []byte("v0\n"), 0o600))
+	b.must(b.m.openUndo(ctx))
+	before, err := b.m.undo.Take(ctx)
+	b.must(err)
+
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.must(err)
+	x.inTurn, x.turn, x.before = true, 1, before
+	x.touched["a.txt"] = true
+	b.m.mu.Unlock()
+	t.Cleanup(func() {
+		b.m.mu.Lock()
+		x.inTurn = false
+		b.m.mu.Unlock()
+	})
+
+	b.must(os.WriteFile(p, []byte("v1\n"), 0o600))
+	b.must(b.m.look(x))
+	files, err := b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(files) != 1 || files[0].Path != "a.txt" {
+		t.Fatalf("expected a.txt pending, got %+v", files)
+	}
+
+	b.must(b.m.Keep(ctx, b.thread, ""))
+	files, err = b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(files) != 0 {
+		t.Fatalf("expected no pending files after Keep, got %+v", files)
+	}
+
+	// Subsequent look without further edits must not bring a.txt back.
+	b.must(b.m.look(x))
+	files, err = b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(files) != 0 {
+		t.Fatalf("expected a.txt to stay kept after look(), got %+v", files)
+	}
+
+	// A new edit later in the same turn shows up relative to the kept version (v1).
+	b.must(os.WriteFile(p, []byte("v2\n"), 0o600))
+	b.must(b.m.look(x))
+	b.m.mu.Lock()
+	x.inTurn = false
+	b.m.mu.Unlock()
+	files, err = b.m.Review(ctx, b.thread)
+	b.must(err)
+	if len(files) != 1 || files[0].Path != "a.txt" {
+		t.Fatalf("expected a.txt pending again after v2 edit, got %+v", files)
+	}
+	left, err := b.m.Reject(ctx, b.thread, "")
+	b.must(err)
+	if len(left) != 0 {
+		t.Fatalf("unexpected files left on reject: %v", left)
+	}
+	got, err := os.ReadFile(p)
+	b.must(err)
+	if string(got) != "v1\n" {
+		t.Fatalf("expected reject to roll back to kept v1, got %q", got)
+	}
+}

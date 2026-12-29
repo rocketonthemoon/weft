@@ -79,6 +79,15 @@ func (m *Manager) own(t *thread, id int, list []restore.Change) {
 			}
 		}
 		seen[c.Path] = true
+		if kept, ok := t.kept[c.Path]; ok {
+			if c.New == kept {
+				continue
+			}
+			delete(t.kept, c.Path)
+			turn[c.Path] = c
+			t.setPending(restore.Change{Path: c.Path, Old: kept, New: c.New})
+			continue
+		}
 		p, waits := t.pending[c.Path]
 		if _, again := turn[c.Path]; !waits || (!again && p.New != c.Old) {
 			// If the person changed the file between two turns, rejecting must not lose that: it goes back to theirs.
@@ -336,10 +345,17 @@ func (m *Manager) Keep(ctx context.Context, id, path string) error {
 	defer m.files.Unlock()
 	m.mu.Lock()
 	t, err := m.find(id)
-	if err == nil && t.inTurn {
-		err = working
-	}
 	if err == nil {
+		if t.inTurn {
+			if t.kept == nil {
+				t.kept = map[string]restore.Entry{}
+			}
+			for p, c := range t.pending {
+				if path == "" || p == path {
+					t.kept[p] = c.New
+				}
+			}
+		}
 		maps.DeleteFunc(t.pending, func(p string, _ restore.Change) bool { return path == "" || p == path })
 		t.back = nil
 		m.save(t)

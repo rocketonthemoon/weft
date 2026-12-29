@@ -605,7 +605,7 @@
         <div class="tools">
           <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
           <button disabled={agents.busy || busyReview} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} aria-label="Reject all" onclick={() => rejectAll().catch(onerror)}>{low ? "Reject" : "Reject all"}</button>
-          <button class="keep" disabled={agents.busy || busyReview} title={agents.busy ? "You can when the agent is done" : "Everything stays as it is now"} aria-label="Keep all" onclick={keepAll}>{low ? "Keep" : "Keep all"}</button>
+          <button class="keep" disabled={busyReview} title="Everything stays as it is now" aria-label="Keep all" onclick={keepAll}>{low ? "Keep" : "Keep all"}</button>
         </div>
       </div>
     {/if}

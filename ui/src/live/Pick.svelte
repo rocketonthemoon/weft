@@ -3,10 +3,10 @@
   import { tick } from "svelte";
   import type { Snippet } from "svelte";
 
-  interface Item { value: string; name: string; about?: string }
+  interface Item { value: string; name: string; about?: string; icon?: string }
   export interface Group { name?: string; value: string; items: Item[]; take: (value: string) => void }
-  let { label, title = "", menu, groups, end = false, warn = false, disabled = false, open = $bindable(false), onclosed, children, last }: {
-    label: string; title?: string; menu: string; groups: Group[]; end?: boolean; warn?: boolean; disabled?: boolean; open?: boolean;
+  let { label, title = "", menu, groups, end = false, warn = false, iconOnly = false, disabled = false, open = $bindable(false), onclosed, children, last }: {
+    label: string; title?: string; menu: string; groups: Group[]; end?: boolean; warn?: boolean; iconOnly?: boolean; disabled?: boolean; open?: boolean;
     onclosed: () => void; children: Snippet; last?: { name: string; take: () => void };
   } = $props();
 
@@ -47,14 +47,14 @@
 <svelte:window onpointerdown={(e) => { if (open && !root.contains(e.target as Node)) open = false; }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="pick" class:end bind:this={root} onfocusout={(e) => { const to = e.relatedTarget as Node | null; if (open && to && !root.contains(to)) open = false; }}>
-  <button class="option" class:warn aria-haspopup="menu" aria-expanded={open} aria-label={label} {title} {disabled} onclick={() => (open = !open)}>{@render children()}</button>
+<div class="pick" class:end class:icon-only={iconOnly} bind:this={root} onfocusout={(e) => { const to = e.relatedTarget as Node | null; if (open && to && !root.contains(to)) open = false; }}>
+  <button class="option" class:warn class:compact={iconOnly} aria-haspopup="menu" aria-expanded={open} aria-label={label} {title} {disabled} onclick={() => (open = !open)}>{@render children()}</button>
   {#if open}
     <div class="ways" role="menu" tabindex="-1" aria-label={menu} bind:this={list} onkeydown={steer}>
       {#if many}<input type="text" aria-label="Find" placeholder="Find" bind:value={q} />{/if}
       {#each shown as g (g.name ?? "")}
         {#if g.name}<p>{g.name}</p>{/if}
-        {#each g.items as i (i.value)}<button role="menuitemradio" aria-checked={i.value === g.value} onclick={() => take(() => g.take(i.value))}><i aria-hidden="true" class="codicon codicon-check"></i><span>{i.name}{#if i.about}<small>{i.about}</small>{/if}</span></button>{/each}
+        {#each g.items as i (i.value)}<button role="menuitemradio" aria-checked={i.value === g.value} onclick={() => take(() => g.take(i.value))}>{#if i.icon}<i aria-hidden="true" class="codicon codicon-{i.icon} lead"></i>{/if}<span>{i.name}{#if i.about}<small>{i.about}</small>{/if}</span><i aria-hidden="true" class="codicon codicon-check mark"></i></button>{/each}
       {:else}<p>Nothing found</p>{/each}
       {#if last}<button role="menuitem" class="last" onclick={() => take(last.take)}><span>{last.name}</span></button>{/if}
     </div>
@@ -72,11 +72,15 @@
   .ways { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 310px; max-width: calc(100% - 16px); max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .end { flex: 0 1 auto; max-width: 100%; }
   .end .ways { left: auto; right: 8px; }
-  .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 4px 8px 4px 6px; border-radius: 2px; text-align: left; white-space: normal; }
+  .option.compact { flex: none; justify-content: center; width: 26px; padding: 0; }
+  .icon-only { flex: none; }
+  .ways button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 5px 8px; border-radius: 2px; text-align: left; white-space: normal; }
   .ways button:hover, .ways button:focus-visible { background: var(--hover-2); }
-  .ways span { min-width: 0; overflow-wrap: anywhere; }
+  .ways span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .ways i { flex: none; width: 16px; font-size: 14px; line-height: 18px; }
-  .ways button[aria-checked="false"] i { visibility: hidden; }
+  .ways i.lead { color: var(--ink-3); margin-top: 1px; }
+  .ways button[aria-checked="true"] i.lead { color: var(--ink-hi); }
+  .ways button[aria-checked="false"] i.mark { visibility: hidden; }
   .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .ways p { margin: 0; padding: 6px 8px 2px; font-size: 12px; color: var(--ink-3); }
   .ways .last { margin-top: 4px; padding-left: 28px; border-top: 1px solid var(--line-2); border-radius: 0; }
