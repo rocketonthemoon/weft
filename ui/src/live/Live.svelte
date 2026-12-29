@@ -160,6 +160,7 @@
         const pages = list.map((x) => showing(x.a!));
         const exportNotice = `${m.by} exports ${pages.map((p) => p.path).join(", ")}. Choose where it goes.`;
         notice = exportNotice;
+        noticeSeq = ++barSeq;
         told = null;
         const watch = setInterval(() => { if (left()) core.shell?.stopExport(); }, 300);
         const r = await core.shell!.export({ kind: i.as!, name: pages.length > 1 ? project!.name : pages[0].path.replace(/[[\]]/g, "").split("/").filter(Boolean).join("-") || "home", pages, width: model.WIDTH, height: model.HEIGHT, scale: 2, whole: true, seconds: i.seconds || 5, fps: 30 }).finally(() => { clearInterval(watch); clearNotice(exportNotice); });
@@ -292,6 +293,10 @@
   };
   let agentPanel: AgentPanel | undefined = $state();
   let notice = $state("");
+  let barSeq = 0;
+  let noticeSeq = $state(0);
+  let problemSeq = $state(0);
+  const setProblem = (text: string) => { problem = text; if (text) problemSeq = ++barSeq; };
   let mended = $state(""); // what became of weft's own data
   let toast = $state.raw({ text: "" }); // a new one each time, so that its time starts again
   /** Says something. What only confirms goes by itself; the rest waits for the person. */
@@ -305,6 +310,8 @@
     notice = "";
     told = null;
     problem = "";
+    noticeSeq = 0;
+    problemSeq = 0;
     waits = [];
     unanswered = "";
     toast = { text: "" };
@@ -318,6 +325,7 @@
       toast = { text };
     } else {
       notice = text;
+      noticeSeq = ++barSeq;
       told = acts
         ? {
             text,
@@ -944,7 +952,7 @@
     if (asked !== undefined && asked < newCore) return; // on Windows it can take seconds until a question fails
     if (asked !== undefined) unanswered = (e as Error).message;
     waits = (e as { unsaved?: string[] })?.unsaved ?? [];
-    problem = e instanceof Error ? e.message : String(e);
+    setProblem(e instanceof Error ? e.message : String(e));
   }
 
   $effect(() => {
@@ -1195,7 +1203,7 @@
   /** Puts a page of the running app on the canvas, by its path. */
   function addPath(path: string) {
     const u = URL.parse(path, canvas.origin);
-    if (!u || u.origin !== canvas.origin) return void (problem = "That is not a page of your app. A page looks like /about.");
+    if (!u || u.origin !== canvas.origin) return void setProblem("That is not a page of your app. A page looks like /about.");
     byHand = true;
     show(putPage(u.href));
   }
@@ -1336,8 +1344,11 @@
     const waiting = notice.endsWith("waits for it.");
     const actionable = !!notice && !waiting && told?.text === notice && !!told.acts?.length;
     if (waiting) list.push({ key: "notice", kind: "calm", text: notice, shut: () => clearNotice() });
-    if (actionable) list.push({ key: "notice", kind: "calm", text: notice, acts: told!.acts, shut: () => clearNotice() });
-    if (problem) list.push({ key: "problem", kind: "bad", text: problem, shut: () => (problem = "") });
+    const noticeBar: Bar | null = actionable ? { key: "notice", kind: "calm", text: notice, acts: told!.acts, shut: () => clearNotice() } : null;
+    const problemBar: Bar | null = problem ? { key: "problem", kind: "bad", text: problem, shut: () => (problem = "") } : null;
+    if (noticeBar && problemBar) list.push(...(noticeSeq > problemSeq ? [noticeBar, problemBar] : [problemBar, noticeBar]));
+    else if (noticeBar) list.push(noticeBar);
+    else if (problemBar) list.push(problemBar);
     if (drafts.problem && code.dirty.length) list.push({ key: "drafts", kind: "bad", text: drafts.problem });
     for (const c of cuts) list.push({ key: `cut ${c.id}`, kind: "warn", ...cutOff(c), acts: [{ name: "Take it back", go: () => settle(c, false) }, { name: "Finish it", go: () => settle(c, true), first: true }] });
     if (mended) list.push({ key: "mended", kind: "warn", text: mended, shut: () => (mended = "") });
@@ -2322,7 +2333,7 @@
   ] : [
     ["Zoom to 100%", "", () => {
       const a = canvas.artboards.find((b) => b.id === active) ?? canvas.artboards[0];
-      if (a) byItself(() => { cam.z = 1; cam.x = Math.round(Math.max(24 - a.x, (view.clientWidth - model.WIDTH) / 2 - a.x)); cam.y = Math.round(24 - a.y); });
+      if (a) byItself(() => { cam = { z: 1, x: Math.round(Math.max(24 - a.x, (view.clientWidth - model.WIDTH) / 2 - a.x)), y: Math.round(24 - a.y) }; });
       else zoomBy(1 / cam.z);
     }],
     ["This page", "Shift+2", () => byItself(() => look(canvas.artboards.filter((a) => a.id === active)))],
@@ -2512,7 +2523,7 @@
     {/each}
     {:else}
     <div class="title"><h2>Pages</h2>{#if canvas.origin}<button class="icon" aria-label="Add a page" title="Add a page" aria-expanded={adding !== null} onclick={() => (adding = adding === null ? "" : null)}><i aria-hidden="true" class="codicon codicon-add"></i></button>{/if}</div>
-    {#if adding !== null && canvas.origin}<form class="add" onsubmit={(e) => { e.preventDefault(); if (!adding?.trim()) return; const path = model.asPath(adding); if (!path) return void (problem = "That is the address of an app. Type it above the canvas. A page looks like /about."); problem = ""; adding = null; addPath(path); }}>
+    {#if adding !== null && canvas.origin}<form class="add" onsubmit={(e) => { e.preventDefault(); if (!adding?.trim()) return; const path = model.asPath(adding); if (!path) return void setProblem("That is the address of an app. Type it above the canvas. A page looks like /about."); problem = ""; adding = null; addPath(path); }}>
       <input use:focused aria-label="Path of the page" placeholder="/path" spellcheck="false" autocomplete="off" bind:value={adding} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); adding = null; } }} /></form>{/if}
     {#each canvas.artboards as a (a.id)}
       <button class="row page" class:on={a.id === active && !draw.path} aria-current={a.id === active && !draw.path ? "page" : undefined} class:knot={!draw.path} title={both(a)} onclick={() => { draw.close(); toCanvas(); show(a); }}>
