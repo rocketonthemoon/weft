@@ -142,6 +142,9 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 		name = a.Name
 	}
 	_, _, err = c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
+	if err == nil && c.m.OnWrite != nil {
+		c.m.OnWrite(rel)
+	}
 	return none, err
 }
 

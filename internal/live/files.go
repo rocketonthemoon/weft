@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -274,8 +275,12 @@ func (s *Server) fileRoutes() {
 			return nil, err
 		}
 		ss.revs.delete(name)
-		_, _ = syncStaticAsset(ss.project.Folder, name)
-		return map[string]any{"rev": revOf([]byte(in.Text))}, nil
+		res := map[string]any{"rev": revOf([]byte(in.Text))}
+		if _, err := ss.staticSync.syncAsset(ss.project.Folder, name); err != nil {
+			log.Printf("[weft] static sync %s: %v", name, err)
+			res["syncError"] = err.Error()
+		}
+		return res, nil
 	})
 }
 
