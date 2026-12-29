@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/history"
 	"github.com/rocketonthemoon/weft/internal/restore"
 	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/rocketonthemoon/weft/internal/term"
 )
 
 // Options are what a Manager needs.
@@ -147,8 +149,9 @@ type thread struct {
 	repaired  string            // what they found the last time
 	freely    string            // the mode of the agent before the person wanted to be asked always
 	holds     int               // how often weft put it back into the one that asks, in this turn
-	key        string            // the running agent uses weft's tools with it
-	introduced bool              // whether this ACP session received weft's capability briefing
+	key         string            // the running agent uses weft's tools with it
+	introduced  bool              // whether this ACP session received weft's capability briefing
+	titleLocked bool              // turn 1 title came from the user's request on a turn carrying weftIntro
 	doing      context.Context   // ends with the turn, or when it is stopped
 	endDoing   context.CancelFunc
 }
@@ -213,7 +216,7 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 		t := newThread(x.ID, x.Agent)
 		title := x.Title
 		if isInternalTitle(title) {
-			title = ""
+			title = m.fallbackTitle(ctx, x.ID)
 		}
 		t.head.Title, t.head.Updated, t.head.Parent = title, x.Updated, x.Parent
 		if x.Goal != "" {
@@ -244,7 +247,7 @@ func (m *Manager) list() []Head {
 	for _, t := range m.threads {
 		out = append(out, t.copyHead())
 	}
-	slices.SortStableFunc(out, func(a, b Head) int { return int(b.Updated - a.Updated) })
+	slices.SortStableFunc(out, func(a, b Head) int { return cmp.Compare(b.Updated, a.Updated) })
 	return out
 }
 
@@ -675,18 +678,46 @@ func ways(list []acp.AuthMethod) []Way {
 	return out
 }
 
-var signInURLPattern = regexp.MustCompile(`https://[^\s"'<>)\]]+`)
+var (
+	signInURLPattern = regexp.MustCompile(`https://[^\s"'<>)\]]+`)
+	oauthURLKeywords = []string{"oauth", "authorize", "login", "device", "code=", "client_id="}
+)
 
-// terminalAuthArgs builds the arguments for a terminal sign-in command. When the agent's normal args end with an
-// ACP protocol flag (like --acp or acp) and the sign-in method provides its own subcommand/flags, strip the ACP flag
-// so the CLI runs its interactive login flow instead of trying to start ACP mode.
-func terminalAuthArgs(base, extra []string) []string {
-	out := slices.Clone(base)
-	if len(extra) > 0 && len(out) > 0 {
-		last := out[len(out)-1]
-		if last == "--acp" || last == "acp" {
-			out = out[:len(out)-1]
+// signInURL extracts the best sign-in URL from raw agent output. It strips ANSI escapes and trailing sentence
+// punctuation, and prefers OAuth-like URLs over generic docs or error links.
+func signInURL(raw string) string {
+	clean := term.Plain([]byte(raw))
+	matches := signInURLPattern.FindAllString(clean, -1)
+	var oauth, last string
+	for _, m := range matches {
+		u := strings.TrimRight(m, ".,;:!?")
+		if u == "" {
+			continue
 		}
+		last = u
+		lower := strings.ToLower(u)
+		for _, kw := range oauthURLKeywords {
+			if strings.Contains(lower, kw) {
+				oauth = u
+				break
+			}
+		}
+	}
+	if oauth != "" {
+		return oauth
+	}
+	return last
+}
+
+// terminalAuthArgs builds the arguments for a terminal sign-in command. It strips ACP protocol flags (--acp or acp)
+// from the agent's normal args so the CLI runs its interactive login flow instead of trying to start ACP mode.
+func terminalAuthArgs(base, extra []string) []string {
+	out := make([]string, 0, len(base)+len(extra))
+	for _, a := range base {
+		if a == "--acp" || a == "acp" {
+			continue
+		}
+		out = append(out, a)
 	}
 	return append(out, extra...)
 }
@@ -834,7 +865,7 @@ func (m *Manager) SignIn(id, way string) error {
 	t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL, t.unsign = Starting, "", "browser", "", cancel
 	m.headChanged(t)
 	m.turns.Go(func() {
-		// Poll stderr briefly while waiting for browser sign-in so any printed OAuth URL can be opened directly.
+		// Poll stderr and non-JSON/error stdout briefly while waiting for browser sign-in so any OAuth URL can be opened directly.
 		stopScan := make(chan struct{})
 		go func() {
 			ticker := time.NewTicker(400 * time.Millisecond)
@@ -847,8 +878,7 @@ func (m *Manager) SignIn(id, way string) error {
 					p.mu.Lock()
 					raw := string(p.said)
 					p.mu.Unlock()
-					if matches := signInURLPattern.FindAllString(raw, -1); len(matches) > 0 {
-						u := matches[len(matches)-1]
+					if u := signInURL(raw + "\n" + p.aside.text()); u != "" {
 						m.mu.Lock()
 						if t.head.Signing == "browser" && t.signSeq == seq && t.head.SignInURL != u {
 							t.head.SignInURL = u
@@ -877,7 +907,14 @@ func (m *Manager) SignIn(id, way string) error {
 		case over != nil:
 			err = nil
 		case err != nil:
-			t.head.Status, t.head.Problem = was, plain(p.explain(err))
+			msg := plain(p.explain(err))
+			t.head.Status, t.head.Problem = was, msg
+			p.mu.Lock()
+			raw := string(p.said)
+			p.mu.Unlock()
+			if u := signInURL(msg + "\n" + raw + "\n" + p.aside.text()); u != "" {
+				t.head.SignInURL = u
+			}
 		}
 		failed := t.head.Problem != ""
 		m.headChanged(t)
@@ -1058,18 +1095,48 @@ func (m *Manager) nextInQueue(t *thread) bool {
 	return false
 }
 
+func titleFromRequest(r Request) string {
+	title, is := r.goalIn()
+	if !is {
+		title, _, _ = strings.Cut(r.Text, "\n\n---\n") // the rest is only for the agent
+	}
+	if title = short(title); title == "" {
+		return "Picture"
+	}
+	return title
+}
+
+func (m *Manager) fallbackTitle(ctx context.Context, id string) string {
+	if entries, err := m.Store.ThreadEntries(ctx, id); err == nil {
+		for _, x := range entries {
+			var e Entry
+			if json.Unmarshal([]byte(x.Body), &e) == nil && e.Type == "user" {
+				return titleFromRequest(Request{Text: e.Text, From: e.From})
+			}
+		}
+	}
+	if text, err := m.Store.ThreadBody(ctx, id); err == nil {
+		var b body
+		if json.Unmarshal([]byte(text), &b) == nil {
+			for _, e := range b.Entries {
+				if e != nil && e.Type == "user" {
+					return titleFromRequest(Request{Text: e.Text, From: e.From})
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
 func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	if e == nil {
 		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Images: r.Images, About: r.About, Marks: r.Marks, Files: r.Files})
 	}
 	if t.head.Title == "" {
-		title, is := r.goalIn()
-		if !is {
-			title, _, _ = strings.Cut(r.Text, "\n\n---\n") // the rest is only for the agent
-		}
-		if t.head.Title = short(title); t.head.Title == "" {
-			t.head.Title = "Picture"
+		t.head.Title = titleFromRequest(r)
+		if strings.TrimSpace(r.Text) != "" && m.Control != nil && !t.introduced && !r.command(t.head.Commands) {
+			t.titleLocked = true
 		}
 	}
 	if r.Auto == "" {
@@ -1343,30 +1410,31 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	t.cancel = cancel
-	blocks := []acp.ContentBlock{}
+	var notes []acp.ContentBlock
 	command := r.command(t.head.Commands)
 	intro := m.Control != nil && !t.introduced && !command
 	if len(t.tell) > 0 && !command { // it waits for the next words then
-		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
+		notes = append(notes, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
 	}
 	if text, is := r.goalIn(); is {
 		r.Text = text
-		blocks = append(blocks, acp.TextBlock(m.aboutGoal()))
+		notes = append(notes, acp.TextBlock(m.aboutGoal()))
 	}
 	if r.From == Weft && r.Auto != "" {
-		blocks = append(blocks, acp.TextBlock("[This message is from weft, the app that you work in. The person did not write it, but they turned this on.]"))
+		notes = append(notes, acp.TextBlock("[This message is from weft, the app that you work in. The person did not write it, but they turned this on.]"))
 	} else if r.From != "" {
-		blocks = append(blocks, acp.TextBlock("[This message is from "+r.From+", another agent that works in this project for the person. The person did not write it. "+r.From+" reads your answer, so say in it what you did and found.]"))
+		notes = append(notes, acp.TextBlock("[This message is from "+r.From+", another agent that works in this project for the person. The person did not write it. "+r.From+" reads your answer, so say in it what you did and found.]"))
 	}
 	if r.Plan != "" {
-		blocks = append(blocks, acp.TextBlock("[weft sends this at a set time. "+r.Plan+", an agent, wrote it, and the person agreed to it. They may not be there now.]"))
+		notes = append(notes, acp.TextBlock("[weft sends this at a set time. "+r.Plan+", an agent, wrote it, and the person agreed to it. They may not be there now.]"))
 	}
 	if command {
 		r = r.inWords()
 	}
-	blocks = append(blocks, m.blocks(r, t.head.Images)...)
+	// Put user message blocks first so agents deriving session titles from the opening block do not echo weft wrappers.
+	blocks := m.blocks(r, t.head.Images)
+	blocks = append(blocks, notes...)
 	if intro {
-		// Append after the user's message so agents deriving session titles from the first block do not echo weftIntro.
 		blocks = append(blocks, acp.TextBlock(weftIntro))
 	}
 	session := acp.SessionId(t.session)
@@ -1389,14 +1457,13 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 
 // weftIntro briefs an agent once per fresh session so it proactively uses weft's MCP tools and structured blocks
 // when the person asks to run the app, find checks, inspect pages, or create/edit .weft designs.
-const weftIntro = "[You are running inside weft, a desktop app connected via the weft MCP server. " +
-	"Prefer weft's MCP tools over shell or browser workarounds: " +
-	"weft_state to inspect the project, running programs, pages, and checks; " +
-	"app_run to start/stop/restart approved programs (or if unapproved, propose commands in a ```weft-run JSON array of {\"name\",\"command\",\"dir\",\"pages\"}); " +
-	"page_open/page_read/page_do/page_picture/page_log to inspect live pages; " +
-	"ask_question when the person must choose between options. " +
-	"To find or propose project checks (types, lint, build, tests), reply with a ```weft-checks JSON array of {\"name\",\"command\",\"dir\",\"slow\"} without running or modifying files unless asked. " +
-	"To create or edit designs without an app, edit *.weft HTML/CSS files (each top-level <section data-board=\"Name\"> is an artboard, no scripts) and preview them with design_picture or show.]"
+const weftIntro = "[You are running inside weft (weft MCP server). Prefer its tools over shell/browser workarounds:\n" +
+	"- weft_state: inspect project, running programs, pages, checks.\n" +
+	"- app_run: start/stop/restart approved programs; propose unapproved ones as ```weft-run JSON array [{\"name\",\"command\",\"dir\",\"pages\"}].\n" +
+	"- page_open/page_read/page_do/page_picture/page_log: inspect live pages.\n" +
+	"- ask_question: let the person choose between options.\n" +
+	"- Checks (types/lint/build/tests): reply with ```weft-checks JSON array [{\"name\",\"command\",\"dir\",\"slow\"}] without running or editing unless asked.\n" +
+	"- Designs (no app): edit *.weft HTML/CSS (<section data-board=\"Name\"> artboards, no scripts); preview with design_picture or show.]"
 
 // command says whether the person wrote one of the agent's own commands, such as /review. "/about is too wide" is not one.
 func (r *Request) command(list []Command) bool {
@@ -1541,7 +1608,8 @@ func (m *Manager) stop(t *thread) {
 	}
 	m.uncheck(t)
 	if t.head.Status == Starting && !t.inTurn { // what waits for the agent waits for the person now
-		if t.unsign != nil {
+		wasSigning := t.unsign != nil
+		if wasSigning {
 			t.unsign()
 			t.unsign = nil
 			t.head.Signing, t.head.SignInURL = "", ""
@@ -1549,7 +1617,7 @@ func (m *Manager) stop(t *thread) {
 		for i := range t.queue {
 			t.queue[i].Kept = true
 		}
-		t.head.Stopping = len(t.queue) > 0 && t.unsign == nil
+		t.head.Stopping = len(t.queue) > 0 && !wasSigning
 		m.headChanged(t)
 		m.save(t)
 		return

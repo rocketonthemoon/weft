@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
 	"github.com/rocketonthemoon/weft/internal/agent/fakeagent"
 	"github.com/rocketonthemoon/weft/internal/disk"
 	"github.com/rocketonthemoon/weft/internal/history"
@@ -688,6 +691,15 @@ func TestTerminalAuthArgsAndRetry(t *testing.T) {
 	if got := terminalAuthArgs([]string{"-y", "@pkg/agent"}, []string{"--login"}); !slices.Equal(got, []string{"-y", "@pkg/agent", "--login"}) {
 		t.Fatalf("expected package args kept: %q", got)
 	}
+	if got := terminalAuthArgs([]string{"--acp"}, nil); len(got) != 0 {
+		t.Fatalf("expected --acp stripped even without extra args: %q", got)
+	}
+	if got := terminalAuthArgs([]string{"acp", "--process-per-session"}, []string{"login"}); !slices.Equal(got, []string{"--process-per-session", "login"}) {
+		t.Fatalf("expected non-trailing acp stripped: %q", got)
+	}
+	if got := terminalAuthArgs([]string{"acp", "--process-per-session"}, nil); !slices.Equal(got, []string{"--process-per-session"}) {
+		t.Fatalf("expected non-trailing acp stripped without extra args: %q", got)
+	}
 	in := filepath.Join(t.TempDir(), "in")
 	b := newBench(t, map[string]string{"FAKE_SIGNIN": in})
 	h, err := b.m.New(b.agent)
@@ -988,12 +1000,190 @@ func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
 	if !isInternalTitle("[This is a goal: all tests pass]") {
 		t.Fatal("expected isInternalTitle to reject aboutGoal")
 	}
+	for _, bad := range []string{"Weft MCP Server Guidelines", "Using weft MCP tools", "WEFT GUIDELINES"} {
+		if !isInternalTitle(bad) {
+			t.Errorf("expected isInternalTitle to reject %q", bad)
+		}
+	}
 	if isInternalTitle("Fix login button") {
 		t.Fatal("expected isInternalTitle to allow normal thread titles")
 	}
+	// Turn 1 title derived from a non-empty user request on a weftIntro turn stays locked against SessionInfoUpdate.
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+	if !x.titleLocked || x.head.Title != "tell" {
+		t.Fatalf("expected titleLocked=true with title \"tell\", got locked=%v title=%q", x.titleLocked, x.head.Title)
+	}
+	c := &client{m: b.m, t: x}
+	_ = c.SessionUpdate(t.Context(), acp.SessionNotification{
+		Update: acp.SessionUpdate{SessionInfoUpdate: &acp.SessionSessionInfoUpdate{Title: acp.PatchSet("Some Unrelated Preamble Summary")}},
+	})
+	if h, _, _ := b.m.Read(t.Context(), b.thread); h.Title != "tell" {
+		t.Fatalf("expected locked turn-1 title to resist SessionInfoUpdate, got %q", h.Title)
+	}
+	// Prepended weft wrappers must appear after the user prompt block.
+	b.m.mu.Lock()
+	x.tell = []string{"something happened"}
+	b.m.mu.Unlock()
 	second := b.ask("tell")
 	if strings.Contains(second, "weft MCP server") {
 		t.Fatalf("expected weftIntro only once per session, got again: %s", second)
+	}
+	if !strings.Contains(second, "[Since your last answer: something happened]") || strings.HasPrefix(strings.TrimSpace(second), "[Since your last answer:") {
+		t.Fatalf("expected Since-your-last-answer wrapper after user prompt, got: %s", second)
+	}
+	b.must(b.m.Ask(b.thread, Request{Text: "tell", From: "Reviewer", Plan: "Planner"}))
+	_, entries := b.until(Idle)
+	wrapped := entries[len(entries)-1].Text
+	for _, w := range []string{"[This message is from Reviewer", "[weft sends this at a set time. Planner"} {
+		if !strings.Contains(wrapped, w) || strings.HasPrefix(strings.TrimSpace(wrapped), w) {
+			t.Fatalf("expected wrapper %q after user prompt, got: %s", w, wrapped)
+		}
+	}
+	b.must(b.m.Ask(b.thread, Request{Text: "/goal all checks green\ntell"}))
+	var goalResp string
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		_, raw, err := b.m.Read(t.Context(), b.thread)
+		b.must(err)
+		if len(raw) > len(entries)+1 {
+			var e Entry
+			b.must(json.Unmarshal(raw[len(entries)+1], &e))
+			if e.Type == "text" && e.Text != "" {
+				goalResp = e.Text
+				break
+			}
+		}
+	}
+	_ = b.m.SetGoal(b.thread, "clear")
+	if !strings.Contains(goalResp, "[This is a goal:") || strings.HasPrefix(strings.TrimSpace(goalResp), "[This is a goal:") {
+		t.Fatalf("expected goal wrapper after user prompt, got: %s", goalResp)
+	}
+}
+
+func TestSignInURLSelectionAndAsideCapture(t *testing.T) {
+	t.Parallel()
+	// Strips ANSI escapes and trailing sentence punctuation.
+	got := signInURL("Open \x1b[36mhttps://accounts.example.com/oauth/authorize?client_id=abc\x1b[0m.")
+	if got != "https://accounts.example.com/oauth/authorize?client_id=abc" {
+		t.Fatalf("got %q", got)
+	}
+	// Prefers OAuth-like URLs over generic docs/error URLs even when the generic URL appears later.
+	got = signInURL("Login at https://auth.example.com/device?code=1234! See docs https://docs.example.com/errors/auth.")
+	if got != "https://auth.example.com/device?code=1234" {
+		t.Fatalf("expected OAuth URL preferred, got %q", got)
+	}
+	// Falls back to the last non-OAuth URL with trailing punctuation stripped.
+	got = signInURL("Help: https://example.com/one; more: https://example.com/two?!")
+	if got != "https://example.com/two" {
+		t.Fatalf("got %q", got)
+	}
+	// aside.note captures non-JSON stdout and JSON-RPC error payloads, ignoring ordinary JSON-RPC results.
+	stream := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"result":{"text":"ignore https://example.com/normal"}}`,
+		`{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Visit https://auth.example.com/login."}}`,
+		"Please open \x1b[32mhttps://accounts.example.com/o/oauth2/auth\x1b[0m;",
+		"",
+	}, "\n")
+	a := newAside(strings.NewReader(stream), func(Quota) {})
+	_, _ = io.ReadAll(bufio.NewReader(a))
+	captured := a.text()
+	if strings.Contains(captured, "example.com/normal") {
+		t.Fatalf("ordinary JSON result should not be captured: %s", captured)
+	}
+	if !strings.Contains(captured, "auth.example.com/login") || !strings.Contains(captured, "accounts.example.com/o/oauth2/auth") {
+		t.Fatalf("expected stdout error and non-JSON URLs captured, got: %s", captured)
+	}
+}
+
+func TestOpenFallbackTitleForInternalTitle(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	ctx := t.Context()
+	cases := []struct {
+		id, savedTitle, firstUser, want string
+	}{
+		{"t-goal", "Weft MCP Server Guidelines", "/goal all tests pass", "all tests pass"},
+		{"t-cut", "[You are running inside weft, a desktop app]", "Fix navbar spacing\n\n---\ninternal context", "Fix navbar spacing"},
+	}
+	for i, tc := range cases {
+		bodyJSON, _ := json.Marshal(body{LastID: 1})
+		entryJSON, _ := json.Marshal(Entry{ID: 1, Type: "user", Text: tc.firstUser})
+		b.must(b.store.SaveThread(ctx, b.opts.Project, store.Thread{
+			ID:      tc.id,
+			Agent:   b.agent,
+			Title:   tc.savedTitle,
+			Updated: int64(100 + i),
+			Body:    string(bodyJSON),
+			Entries: []store.ThreadEntry{{ID: 1, Body: string(entryJSON)}},
+		}))
+	}
+	b.m.Close()
+	b.open()
+	titles := map[string]string{}
+	for _, h := range b.m.List() {
+		titles[h.ID] = h.Title
+	}
+	for _, tc := range cases {
+		if titles[tc.id] != tc.want {
+			t.Errorf("thread %s: got title %q, want %q", tc.id, titles[tc.id], tc.want)
+		}
+	}
+}
+
+func TestStopWhileSigningClearsStoppingFlag(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+
+	cancelled := false
+	b.m.mu.Lock()
+	x.head.Status, x.inTurn = Starting, false
+	x.head.Signing, x.head.SignInURL = "browser", "https://example.com/auth"
+	x.unsign = func() { cancelled = true }
+	x.queue = []Request{{ID: 1, Text: "queued"}}
+	b.m.stop(x)
+	stoppingWithSign := x.head.Stopping
+	kept := x.queue[0].Kept
+	signing, url := x.head.Signing, x.head.SignInURL
+	b.m.mu.Unlock()
+	if !cancelled || stoppingWithSign || !kept || signing != "" || url != "" {
+		t.Fatalf("unexpected state after stop during sign-in: cancelled=%v stopping=%v kept=%v signing=%q url=%q", cancelled, stoppingWithSign, kept, signing, url)
+	}
+
+	// Without an active sign-in, Stopping stays true when queued messages wait.
+	b.m.mu.Lock()
+	x.head.Status, x.inTurn, x.unsign, x.head.Stopping = Starting, false, nil, false
+	b.m.stop(x)
+	stoppingWithoutSign := x.head.Stopping
+	b.m.mu.Unlock()
+	if !stoppingWithoutSign {
+		t.Fatal("expected Stopping=true when queued messages wait without sign-in cancellation")
+	}
+}
+
+func TestWriteTextFileReturnsReadErrorForOversizedFile(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	big := filepath.Join(b.dir, "huge.bin")
+	f, err := os.Create(big)
+	b.must(err)
+	b.must(f.Truncate(maxFile + 1))
+	b.must(f.Close())
+
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+	c := &client{m: b.m, t: x}
+	if _, err := c.WriteTextFile(t.Context(), acp.WriteTextFileRequest{Path: big, Content: "small"}); err == nil {
+		t.Fatal("expected WriteTextFile to fail when existing file cannot be read (>16 MB)")
 	}
 }
 

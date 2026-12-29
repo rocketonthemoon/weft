@@ -81,4 +81,34 @@ func TestAgentTools(t *testing.T) {
 	if last := d.said(list); strings.Contains(last, "another agent") {
 		t.Errorf("the person's words are given as an agent's: %s", last)
 	}
+
+	// Duplicate titles are disambiguated with a short ID suffix, and blank titles use "(untitled)" without a double space.
+	shortID := func(id string) string {
+		if len(id) > 4 {
+			return id[len(id)-4:]
+		}
+		return id
+	}
+	out := d.ask("tool agents")
+	for _, x := range busy {
+		want := "Wait (" + shortID(x) + ")"
+		if !strings.Contains(out, want) {
+			t.Errorf("expected disambiguated title %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, theirs+"  ") || !strings.Contains(out, theirs+" (untitled),") {
+		t.Errorf("expected single blank-title thread %s formatted as (untitled) without double space in:\n%s", theirs, out)
+	}
+	blank1 := d.begin()
+	out = d.ask("tool agents")
+	if strings.Contains(out, blank1+"  ") {
+		t.Errorf("unexpected double space after blank-title thread %s in:\n%s", blank1, out)
+	}
+	// `theirs` created earlier is also blank-titled, so both untitled threads are disambiguated.
+	for _, x := range []string{theirs, blank1} {
+		want := x + " (untitled) (" + shortID(x) + "),"
+		if !strings.Contains(out, want) {
+			t.Errorf("expected disambiguated untitled entry %q in:\n%s", want, out)
+		}
+	}
 }

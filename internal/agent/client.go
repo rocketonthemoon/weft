@@ -123,7 +123,14 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	if safe.InGit(rel) {
 		return none, outside(r.Path)
 	}
-	old, _ := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: filepath.Join(c.m.dir, resolved)})
+	old, err := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: filepath.Join(c.m.dir, resolved)})
+	if err != nil {
+		var reqErr *acp.RequestError
+		if !errors.As(err, &reqErr) || reqErr.Code != -32002 {
+			return none, err
+		}
+		old.Content = ""
+	}
 	if err := c.may(ctx, safe.RunsLater(rel), func(a agreed) bool { return a.file == rel && a.makes(old.Content, r.Content) }, func() Wish {
 		rule, _ := json.Marshal(Rule{Kind: "edit", Files: []string{rel}})
 		return Wish{Words: "Write " + rel, Rule: string(rule), Always: "changes to " + rel, Diffs: []Diff{Compare(rel, old.Content, r.Content)}}
