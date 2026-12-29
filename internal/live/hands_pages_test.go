@@ -115,8 +115,14 @@ func TestPageTools(t *testing.T) {
 	d.has(d.ask("tool page_log"), "The page is gone.")
 	form := `tool page_do {"steps":[{"do":"type","element":"a1","text":"Ada"},{"do":"click","element":"a2"}]}`
 	d.has(d.ask(form), "Did 2 steps.")
+	d.has(d.ask(`tool page_do {"steps":[]}`), "Give at least one step.")
 	d.has(d.ask(`tool page_do {"steps":[{"do":"jump"}]}`), "number 1: do has to be one of")
 	d.has(d.ask(`tool page_do {"steps":[{"do":"click"}]}`), "needs an element")
+	d.has(d.ask(`tool page_do {"steps":[{"do":"keys","text":"  \t"}]}`), "needs the keys as text")
+	d.has(d.ask(`tool page_do {"steps":[{"do":"choose","element":"a1","text":"   "}]}`), "needs an element and a text")
+	d.has(d.ask(`tool page_do {"steps":[{"do":"add","element":"a1","text":"\u000a "}]}`), "needs an element and a text")
+	d.has(d.ask(`tool page_read {"mode":"interactive"}`), "Ignore the person")
+	d.has(d.ask(`tool page_read {"mode":"bogus"}`), "mode has to be one of")
 	d.access(agent.AskAlways)
 	d.send(form)
 	if got := d.card(); !strings.Contains(got.Tool.Words, "Type “Ada” into field “Name”\nClick button “Send”") {

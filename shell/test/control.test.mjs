@@ -164,7 +164,13 @@ test("what can't be clicked is said, and nothing else is clicked", async () => {
   assert.match(await steps("/book.html", { do: "keys", text: "Hyper+q" }), /does not know these keys/);
   assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /Done/);
   await page("Book").getByText("far was clicked").waitFor();
-  assert.match(await steps("/book.html", { do: "scroll", text: "bottom" }, { do: "click", element: of("choice “Port") }), /Step 1 is done; step 2|Steps 1 to 1 are done; step 2/);
+  assert.match(await steps("/book.html", { do: "scroll", text: "bottom" }, { do: "click", element: of("choice “Port") }), /Step 1 is done; step 2\/2 \(click /);
+  await access(win, "Ask always");
+  try {
+    assert.match(await steps("/book.html", { do: "scroll", text: "up" }, { do: "click", element: "missing" }), /Step 2\/2 \(click missing\): There is no such element/);
+  } finally {
+    await access(win, "Ask for risky");
+  }
   assert.match(await ask('tool page_do {"page":"/nowhere","steps":[{"do":"scroll","text":"up"}]}'), /not on the canvas/);
   assert.match(await ask('tool page_open {"page":"https://example.com/"}'), /not a page of the app/);
 });
@@ -468,7 +474,9 @@ test("an action says what came of it, so the agent need not read the page again"
   assert.match(done, /New or changed on the page:[\s\S]*Thanks Bo on/);
   assert.match(done, /Not there any more:[\s\S]*nothing yet/);
   assert.ok(!/Book a trip/.test(done), "what did not change is not said again");
-  assert.match(await steps("/book.html", { do: "scroll", text: "down" }), /Nothing that can be read changed/);
+  const scrolled = await steps("/book.html", { do: "scroll", text: "down" });
+  assert.match(scrolled, /Scrolled .* to \d+\/\d+ \(\d+%\)\.|could not scroll any further/);
+  assert.doesNotMatch(scrolled, /Nothing that can be read changed/);
   await page("Book").locator("#far").evaluate((b) => { b.onclick = () => { console.error("it broke on the way"); }; });
   assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /Console errors:\s*error: it broke on the way/);
 });
@@ -497,11 +505,82 @@ test("an agent gives work to another one, and the person sees both", async () =>
 
 test("a page that loads again in the middle is said, and the agent can go on", async () => {
   await access(win, "Full access");
-  assert.match(await ask('tool page_run {"page":"/book.html","code":"location.reload(); await new Promise(() => {})"}'), /went away|ended with an error/);
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"location.reload(); await new Promise(() => {})"}'), /went away/);
+  assert.ok(await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count() > 0, "page_run reload error should mark tool failed");
   const { of } = await names("/book.html");
   const said = await steps("/book.html", { do: "type", element: of("field “Name"), text: "after it" });
   assert.match(said, /Done\./);
   assert.equal(await page("Book").getByLabel("Name").inputValue(), "after it");
+});
+
+test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotation and safe page_run", async () => {
+  await access(win, "Full access");
+  // page_read from/EOF and mode:"interactive"
+  assert.match(await ask('tool page_read {"page":"/book.html","from":1}'), /Lines 1–\d+ of \d+\./);
+  assert.match(await ask('tool page_read {"page":"/book.html","from":9999}'), /Past end of page \(\d+ lines\)\./);
+  const interactive = await ask('tool page_read {"page":"/book.html","mode":"interactive"}');
+  assert.match(interactive, /heading 1 “Book a trip”/);
+  assert.match(interactive, /button “Send”/);
+  assert.doesNotMatch(interactive, /nothing yet/);
+
+  // Inject controls for <select multiple>, add on email input, inner-pane scroll, and ID-rotation diff
+  await page("Book").locator("body").evaluate((body) => {
+    const box = document.createElement("div");
+    box.id = "pr2-extra";
+    box.innerHTML = `
+      <label>Extras <select id="extras" multiple><option>Alpha</option><option>Beta</option><option>Gamma</option></select></label>
+      <label>Email <input id="mail" type="email" value="a@b"></label>
+      <div id="pane" style="height:80px;overflow:auto"><button id="pane-top">inner top</button><div style="height:400px"></div><p>inner bottom</p></div>
+      <div id="rot-wrap"><button id="rot-btn">Same label</button><span id="rot-status">v1</span></div>`;
+    body.appendChild(box);
+  });
+
+  const { of } = await names("/book.html");
+  // <select multiple> keeps previous selections
+  await steps("/book.html", { do: "choose", element: of("choice “Extras"), text: "Alpha" }, { do: "choose", element: of("choice “Extras"), text: "Gamma" });
+  assert.deepEqual(await page("Book").locator("#extras").evaluate((el) => [...el.selectedOptions].map((o) => o.text)), ["Alpha", "Gamma"]);
+
+  // add works on input[type=email] where setSelectionRange throws
+  assert.match(await steps("/book.html", { do: "add", element: of("field “Email"), text: ".com" }), /Done\./);
+  assert.equal(await page("Book").locator("#mail").inputValue(), "a@b.com");
+
+  // inner-pane scroll (both element and direction)
+  const paneEl = of("“inner top”");
+  assert.ok(paneEl, "expected element id for inner-pane child");
+  const innerScroll = await steps("/book.html", { do: "scroll", element: paneEl, text: "bottom" });
+  assert.match(innerScroll, /Scrolled div#pane to \d+\/\d+ \(\d+%\)\./);
+  assert.ok(await page("Book").locator("#pane").evaluate((el) => el.scrollTop) > 0);
+
+  // ID-rotation diff reports refreshed IDs and only real changes
+  await page("Book").locator("#rot-btn").evaluate((b) => {
+    b.onclick = () => {
+      const wrap = document.querySelector("#rot-wrap");
+      const freshBtn = document.createElement("button");
+      freshBtn.id = "rot-btn-2";
+      freshBtn.textContent = "Same label";
+      const status = document.createElement("span");
+      status.id = "rot-status";
+      status.textContent = "v2";
+      wrap.replaceChildren(freshBtn, status);
+    };
+  });
+  const rotDiff = await steps("/book.html", { do: "click", element: of("“Same label”") });
+  assert.match(rotDiff, /v2/);
+  assert.match(rotDiff, /refreshed IDs/);
+  assert.doesNotMatch(rotDiff, /Not there any more:[\s\S]*Same label/);
+
+  // page_run safe serializer (BigInt, DOM node, circular)
+  const serialized = await ask('tool page_run {"page":"/book.html","code":"const o = { n: 123n, el: document.querySelector(\\"#out\\") }; o.self = o; return o;"}');
+  assert.match(serialized, /123n/);
+  assert.match(serialized, /Circular/);
+  assert.match(serialized, /<p#out/i);
+
+  // page_run error surfaces as failed tool (isError: true)
+  const badBefore = await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count();
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"boom\\")"}'), /boom/);
+  assert.ok(await win.locator(".thread .card .says.bad", { hasText: "Failed" }).or(win.locator(".thread .line.bad")).count() > badBefore, "page_run throw should mark tool failed");
+
+  await page("Book").locator("#pr2-extra").evaluate((el) => el.remove());
 });
 
 test("the person turns off what agents can do in this project", async () => {

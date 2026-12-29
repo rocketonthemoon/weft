@@ -6,7 +6,7 @@ import { pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. */
@@ -143,7 +143,7 @@ export class Hands {
   }
 
   /** The frame that an agent means. */
-  #find(m: Errand) {
+  #find(m: Errand, remember = true) {
     const c = this.#weft.canvas();
     let f;
     if (m.in.page) {
@@ -156,7 +156,7 @@ export class Hands {
       f = c.frames.find((x) => x.name === last?.frame) ?? c.frames.find((x) => x.artboard === last?.artboard) ?? c.frames.find((x) => x.name === this.#weft.front());
       if (!f) throw new No("No page is on the canvas. Open one with page_open.");
     }
-    this.#last.set(m.thread, { frame: f.name, artboard: f.artboard });
+    if (remember) this.#last.set(m.thread, { frame: f.name, artboard: f.artboard });
     return f.name;
   }
   #frame = (name: string) => this.#weft.canvas().frames.find((f) => f.name === name);
@@ -229,24 +229,42 @@ export class Hands {
     if (use.taken) throw new Taken(name);
     const note = await this.#act(name, { kind: "click", x: p.x, y: p.y, count: s.do === "double" ? 2 : 1 });
     if (s.do === "click" || s.do === "double") return note;
-    await this.#act(name, { kind: "text", element: s.element, add: s.do === "add", text: s.text ?? "" });
-    return "";
+    if (use.taken) throw new Taken(name);
+    const writeNote = await this.#act(name, { kind: "text", element: s.element, add: s.do === "add", text: s.text ?? "" });
+    return [note, writeNote].filter(Boolean).join("\n");
   }
 
   async #do(m: Errand, now: () => void): Promise<Seen> {
     const i = m.in;
     if (m.what === "open") return this.#open(m, now);
-    const name = this.#find(m);
+    const name = this.#find(m, m.what !== "about");
     const page = this.#shows(name);
     if (m.what === "about") {
+      const steps = i.steps ?? [];
       const names = [];
-      for (const s of i.steps ?? []) names.push(s.element ? (await this.#ask<{ is: string }>(name, "name", s.element)).is : "");
+      for (const [idx, s] of steps.entries()) {
+        if (!s.element) {
+          names.push("");
+          continue;
+        }
+        try {
+          names.push((await this.#ask<{ is: string }>(name, "name", s.element)).is);
+        } catch (e) {
+          if (!(e instanceof No)) throw e;
+          throw new No(`Step ${idx + 1}/${steps.length} (${s.do} ${s.element}): ${e.message}`);
+        }
+      }
       return { page, names };
     }
     if (m.what === "read") {
-      const r = await this.#ask<{ says: string; next: number; all: number; title: string }>(name, "read", i.within ?? "", i.from ?? 0);
-      const more = r.next ? ` This is a part of ${r.all} lines; go on with from ${r.next}.` : "";
-      return { page, text: `The page ${page} of the app.${more}`, says: `Title: ${r.title}\n${r.says}` };
+      const r = await this.#ask<{ says: string; next: number; all: number; start: number; end: number; eof: boolean; title: string; scrolled?: boolean; truncated?: boolean; scroll?: unknown }>(name, "read", i.within ?? "", i.from ?? 0, 0, i.mode ?? "full");
+      const range = r.eof && r.start > r.all
+        ? ` Past end of page (${r.all} lines).`
+        : r.next
+          ? ` Lines ${r.start}–${r.end} of ${r.all}; go on with from ${r.next}.`
+          : ` Lines ${r.start}–${r.end} of ${r.all}.`;
+      const cut = r.truncated ? ' Output was truncated; use within or mode: "interactive" to narrow it.' : "";
+      return { page, text: `The page ${page} of the app.${range}${cut}`, says: `Title: ${r.title}${r.says ? `\n${r.says}` : ""}` };
     }
     if (m.what === "log") {
       const all = ((await this.#shell!.hands("log", name)) as string[] | null) ?? [];
@@ -265,38 +283,52 @@ export class Hands {
     const wrong = await this.#wrongs(name);
     if (m.what === "run") {
       const r = (await this.#shell!.hands("run", name, { code: i.code })) as { is?: string; no?: string } | null;
-      const says = r?.is ?? r?.no ?? "The page went away in the middle.";
-      return { page, text: r?.no ? "It ended with an error." : "It ran.", says: says.length > 16000 ? `${says.slice(0, 16000)}… (${says.length} characters in all)` : says };
+      if (!r || r.no) {
+        const why = r?.no ?? "The page went away in the middle.";
+        throw new No(why.length > 16000 ? `${why.slice(0, 16000)}… (${why.length} characters in all)` : why);
+      }
+      const says = r.is ?? "";
+      return { page, text: "It ran.", says: says.length > 16000 ? `${says.slice(0, 16000)}… (${says.length} characters in all)` : says };
     }
     // Several steps: what was done is said, also when one of them does not work.
     const steps = i.steps ?? [];
     const notes: string[] = [];
     await this.#shell!.ask(name, "before");
     let title = "";
-    for (const [n, s] of steps.entries()) {
-      try {
-        now();
-        if (use.taken) throw new Taken(name);
-        const note = await this.#step(name, s, use);
-        if (note) notes.push(steps.length > 1 ? `Step ${n + 1}: ${note}` : note);
-        // After the last one a little longer: what a server answers often comes later than what a click changes at once.
-        title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
-      } catch (e) {
-        if (e instanceof Taken) throw new Taken(name, n ? `Steps 1 to ${n} are done. Then the person used this page, and gave it back now. Read it again before you go on.` : "");
-        if (!(e instanceof No)) throw e;
-        const done = n ? `Steps 1 to ${n} are done; ` : "";
-        throw new No(`${done}step ${n + 1} (${s.do}) did not work: ${e.message}${n && n < steps.length - 1 ? " The steps after it were not done." : ""}`);
+    let didAfter = false;
+    try {
+      for (const [n, s] of steps.entries()) {
+        try {
+          now();
+          if (use.taken) throw new Taken(name);
+          const note = await this.#step(name, s, use);
+          if (note) notes.push(steps.length > 1 ? `Step ${n + 1}: ${note}` : note);
+          // After the last one a little longer: what a server answers often comes later than what a click changes at once.
+          title = await this.#settle(name, now, 10_000, n === steps.length - 1 ? 500 : 200);
+        } catch (e) {
+          if (e instanceof Taken) {
+            const done = n === 1 ? "Step 1 is done. " : n > 1 ? `Steps 1 to ${n} are done. ` : "";
+            throw new Taken(name, n ? `${done}Then the person used this page, and gave it back now. Read it again before you go on.` : "");
+          }
+          if (!(e instanceof No)) throw e;
+          const done = n === 1 ? "Step 1 is done; " : n > 1 ? `Steps 1 to ${n} are done; ` : "";
+          const target = s.element ? ` ${s.element}` : "";
+          throw new No(`${done}step ${n + 1}/${steps.length} (${s.do}${target}) did not work: ${e.message}${n < steps.length - 1 ? " The steps after it were not done." : ""}`);
+        }
       }
+      const after = this.#shows(name);
+      const png = i.screenshot ? (await this.#weft.picture(name)) ?? undefined : undefined;
+      didAfter = !i.quiet;
+      const summary = i.quiet ? "" : await this.#changes(name, notes.length > 0);
+      return { page: after, png, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : "", summary, await this.#wrongs(name, wrong)].filter(Boolean).join("\n") };
+    } finally {
+      if (!didAfter) await this.#shell!.ask(name, "after").catch(() => {});
     }
-    const after = this.#shows(name);
-    const png = i.screenshot ? (await this.#weft.picture(name)) ?? undefined : undefined;
-    const summary = i.quiet ? "" : await this.#changes(name);
-    return { page: after, png, text: `Done.${after !== page ? ` The page shows ${after} now.` : ""}`, says: [...notes, after !== page ? `Title: ${title}` : "", summary, await this.#wrongs(name, wrong)].filter(Boolean).join("\n") };
   }
 
   /** What an action changed on the page. So nobody has to read the page again only to see that. */
-  async #changes(name: string) {
-    const r = (await this.#shell!.ask(name, "after")) as { fresh: string[]; gone: string[] } | null;
+  async #changes(name: string, hasNotes = false) {
+    const r = (await this.#shell!.ask(name, "after")) as { fresh: string[]; gone: string[]; reid?: number } | null;
     if (!r) return this.#start(name);
     const part = (what: string, list: string[], most: number) => {
       const out: string[] = [];
@@ -305,9 +337,9 @@ export class Hands {
       if (out.length < list.length) out.push(`  and ${list.length - out.length} more lines; page_read gives all`);
       return out.length ? `${what}:\n${out.join("\n")}` : "";
     };
-    const now = new Set(r.fresh.map((l) => /^\[\w+\]/.exec(l)?.[0])); // what is only another way now is not gone
-    r.gone = r.gone.filter((l) => !now.has(/^\[\w+\]/.exec(l)?.[0] ?? "-"));
-    return [part("New or changed on the page", r.fresh, 4000), part("Not there any more", r.gone, 1000)].filter(Boolean).join("\n") || "Nothing that can be read changed on the page.";
+    const reid = r.reid ? `${r.reid} unchanged item${r.reid === 1 ? "" : "s"} refreshed IDs` : "";
+    return [part("New or changed on the page", r.fresh, 4000), part("Not there any more", r.gone, 1000), reid].filter(Boolean).join("\n")
+      || (hasNotes ? "" : "Nothing that can be read changed on the page.");
   }
   /** The first part of a page. */
   async #start(name: string) {
@@ -330,7 +362,8 @@ export class Hands {
     }
     if (!before) return counts;
     const fresh = bases.filter((b) => b.count > (before.get(b.base) ?? 0));
-    return fresh.length ? `Console errors:\n${fresh.slice(-5).map((b) => `  ${b.raw.slice(0, 300)}`).join("\n")}` : "Console errors: none.";
+    const more = fresh.length > 5 ? `\n  (+${fresh.length - 5} more)` : "";
+    return fresh.length ? `Console errors:\n${fresh.slice(-5).map((b) => `  ${b.raw.slice(0, 300)}`).join("\n")}${more}` : "Console errors: none.";
   }
 
   /** What went wrong on the pages since an agent changed something. A server and a page need a moment until they show that. */
@@ -366,16 +399,19 @@ export class Hands {
 
   async #wait(m: Errand, name: string, now: () => void): Promise<Seen> {
     const { text, gone, seconds } = m.in;
-    const until = Date.now() + Math.min(120, Math.max(1, seconds || 10)) * 1000;
+    const asked = seconds ?? 10;
+    const clamped = Math.min(120, Math.max(1, asked === 0 ? 10 : asked));
+    const clampNote = asked < 0 || asked > 120 ? ` (waited ${clamped}s, clamped from ${asked}s)` : "";
+    const until = Date.now() + clamped * 1000;
     if (!text) {
       await this.#settle(name, now, until - Date.now());
       return { page: this.#shows(name), text: `${this.#shows(name)} has loaded.` };
     }
     for (;;) {
       now();
-      const r = (await this.#shell!.ask(name, "has", text)) as { is: boolean } | null;
-      if (r && r.is !== !!gone) return { page: this.#shows(name), text: gone ? "The text is gone." : "The page shows the text." };
-      if (Date.now() > until) throw new No(gone ? "The page still shows that text." : "The page does not show that text. Read the page to see what it shows.");
+      const r = (await this.#shell!.ask(name, "has", text)) as { is: boolean; empty?: boolean } | null;
+      if (r && (gone ? !r.is && !r.empty : r.is)) return { page: this.#shows(name), text: gone ? "The text is gone." : "The page shows the text." };
+      if (Date.now() > until) throw new No((gone ? "The page still shows that text." : "The page does not show that text. Read the page to see what it shows.") + clampNote);
       if (!this.#frame(name)) throw new No("The page is not on the canvas any more.");
       await sleep(150);
     }

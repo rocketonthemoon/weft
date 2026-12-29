@@ -38,11 +38,11 @@ func (p step) check() string {
 			return "needs an element"
 		}
 	case "type", "add", "choose":
-		if p.Element == "" || p.Text == "" && p.Do != "type" {
+		if p.Element == "" || p.Do != "type" && strings.TrimSpace(p.Text) == "" {
 			return "needs an element and a text"
 		}
 	case "keys":
-		if p.Text == "" {
+		if strings.TrimSpace(p.Text) == "" {
 			return "needs the keys as text"
 		}
 	case "scroll":
@@ -85,6 +85,7 @@ func (s *Server) pageTools() {
 			Page   string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
 			Within string `json:"within,omitempty" about:"only what is inside this element"`
 			From   int    `json:"from,omitempty" about:"the line to go on from"`
+			Mode   string `json:"mode,omitempty" one:"full|compact|interactive" about:"full by default; interactive keeps actionable elements, headings and landmarks"`
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
 		})
@@ -134,6 +135,9 @@ func (s *Server) pageTools() {
 	}
 	add(s, "page_do", "Use a page", usual, "Uses a page as the person would, with real clicks and keys. Give all steps that you know at once, such as a whole form. It stops at the first that does not work, and gives what changed on the page (or a picture when screenshot is true).",
 		func(ctx context.Context, u use, in steps) (words, error) {
+			if len(in.Steps) == 0 {
+				return words{}, tools.Mistake("Give at least one step.")
+			}
 			if len(in.Steps) > mostSteps {
 				return words{}, tools.Mistake(fmt.Sprintf("At most %d steps at once.", mostSteps))
 			}

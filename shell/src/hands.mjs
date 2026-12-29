@@ -8,19 +8,34 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const SETTLES = 3000; // ms, until a page has loaded what changed
 const MOST = 200;
 
-const named = { Enter: [13, "\r"], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], Space: [32, " "], ArrowLeft: [37], ArrowUp: [38], ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], PageUp: [33], PageDown: [34] };
-const modifiers = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const named = {
+  Enter: [13, "\r"], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], Insert: [45],
+  Space: [32, " "], ArrowLeft: [37], ArrowUp: [38], ArrowRight: [39], ArrowDown: [40],
+  Home: [36], End: [35], PageUp: [33], PageDown: [34],
+  F1: [112], F2: [113], F3: [114], F4: [115], F5: [116], F6: [117],
+  F7: [118], F8: [119], F9: [120], F10: [121], F11: [122], F12: [123],
+};
+const modifiers = { alt: 1, control: 2, meta: 4, shift: 8 };
+const shiftedKeys = {
+  "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
+  "-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": "\"", ",": "<", ".": ">", "/": "?", "`": "~",
+};
 
 /** Reads keys such as "Control+a Enter". Gives undefined for what is no key. */
 export function readKeys(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed.split(/\s+/);
+  if (parts.length > 50) return undefined;
   const out = [];
-  for (const part of String(text).trim().split(/\s+/).slice(0, 50)) {
+  for (const part of parts) {
     const names = part === "+" ? ["+"] : part.split(/\+(?=.)/);
     const key = names.pop();
     let mods = 0;
     for (const m of names) {
-      if (!Object.hasOwn(modifiers, m)) return undefined;
-      mods |= modifiers[m];
+      const lower = m.toLowerCase();
+      if (!Object.hasOwn(modifiers, lower)) return undefined;
+      mods |= modifiers[lower];
     }
     if (Object.hasOwn(named, key)) {
       const [code, types] = named[key];
@@ -28,7 +43,22 @@ export function readKeys(text) {
     } else if ([...key].length === 1) {
       const up = key.toUpperCase();
       const known = /^[A-Z0-9]$/.test(up);
-      out.push({ key, code: /^[A-Z]$/.test(up) ? `Key${up}` : known ? `Digit${up}` : "", windowsVirtualKeyCode: known ? up.charCodeAt(0) : 0, text: mods & 7 ? undefined : key, modifiers: mods, commands: mods & 6 && up === "A" ? ["selectAll"] : undefined });
+      let outKey = key;
+      let typed = mods & 7 ? undefined : key;
+      if (!(mods & 7) && (mods & 8)) {
+        if (/^[a-zA-Z]$/.test(key)) {
+          outKey = up;
+          typed = up;
+        } else if (Object.hasOwn(shiftedKeys, key)) {
+          outKey = shiftedKeys[key];
+          typed = shiftedKeys[key];
+        } else if (/^[!@#$%^&*()_+{}|:"<>?~]$/.test(key)) {
+          typed = key;
+        } else {
+          typed = undefined;
+        }
+      }
+      out.push({ key: outKey, code: /^[A-Z]$/.test(up) ? `Key${up}` : known ? `Digit${up}` : "", windowsVirtualKeyCode: known ? up.charCodeAt(0) : 0, text: typed, modifiers: mods, commands: mods & 6 && up === "A" ? ["selectAll"] : undefined });
     } else return undefined;
   }
   return out.length ? out : undefined;

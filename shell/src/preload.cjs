@@ -153,9 +153,9 @@ if (window === window.top) {
   ipcRenderer.on("ask", (_, { n, what, args }) => {
     let value = null;
     try {
-      if (Object.hasOwn(tools, what)) value = tools[what](...args);
-    } catch {
-      // the element is gone, or the page keeps something from us
+      if (Object.hasOwn(tools, what)) value = tools[what](...(Array.isArray(args) ? args : []));
+    } catch (e) {
+      value = { no: String(e?.message ?? e) };
     }
     say("answer", { n, value });
   });
@@ -340,7 +340,12 @@ function reader() {
     const s = String(t ?? "").replace(/\s+/g, " ").trim();
     return s.length > n ? `${s.slice(0, n)}…` : s;
   };
-  const secret = (el) => el.localName === "input" && (el.type === "password" || /password|one-time-code|cc-/.test(el.autocomplete) || /passw|secret|token|cvc|cvv/i.test(`${el.name} ${el.id}`));
+  const secret = (el) => {
+    if (!/^(input|textarea)$/.test(el.localName)) return false;
+    if (el.type === "password" || /password|one-time-code|cc-/.test(el.autocomplete ?? "")) return true;
+    const who = `${el.name ?? ""} ${el.id ?? ""}`;
+    return /api[_-]?key|ssn|passw|secret|token|cvc|cvv/i.test(who) || /(?:^|[^a-zA-Z])pin(?:[^a-zA-Z]|$)/i.test(who) || /[a-z0-9]Pin(?:$|[^a-z])/.test(who);
+  };
   const roles = { a: "link", button: "button", select: "choice", textarea: "field", img: "image", summary: "button", option: "option", dialog: "dialog", nav: "navigation", table: "table", form: "form", iframe: "page inside" };
   const inputs = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", range: "slider", file: "file field" };
   const role = (el) => {
@@ -370,7 +375,8 @@ function reader() {
       out.push(secret(el) ? (v ? "filled, not shown" : "empty") : v ? `= “${line(v, 200)}”` : "empty");
     } else if (el.isContentEditable && role(el) === "field") out.push(`= “${line(el.innerText, 200)}”`);
     if (el.checked || el.getAttribute("aria-checked") === "true") out.push("on");
-    if (el.getAttribute("aria-selected") === "true" || el.getAttribute("aria-current") || el.getAttribute("aria-pressed") === "true") out.push("current");
+    const cur = el.getAttribute("aria-current");
+    if (el.getAttribute("aria-selected") === "true" || (cur && cur !== "false") || el.getAttribute("aria-pressed") === "true") out.push("current");
     const open = el.getAttribute("aria-expanded");
     if (open) out.push(open === "true" ? "open" : "closed");
     if (off(el)) out.push("can't be used now");
@@ -398,34 +404,77 @@ function reader() {
     for (let e = el; e; e = e.parentNode ?? e.host) if (e === outer) return true;
     return false;
   };
-  const scroller = () => {
+  const canScrollY = (el) => el && el.scrollHeight > el.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY);
+  const tagOf = (el) => {
+    if (!el || el === document.scrollingElement || el === document.documentElement) return "page";
+    const id = el.id ? `#${el.id}` : "";
+    const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((c) => `.${c}`).join("") : "";
+    return `${el.localName}${id}${cls}`;
+  };
+  const scroller = (start) => {
+    if (start) {
+      for (let el = start; el; el = el.parentElement ?? el.getRootNode?.()?.host) {
+        if (el === document.scrollingElement || el === document.documentElement || el === document.body) {
+          const root = document.scrollingElement ?? document.documentElement;
+          if (root.scrollHeight > root.clientHeight + 1) return root;
+          continue;
+        }
+        if (canScrollY(el)) return el;
+      }
+    }
     const root = document.scrollingElement ?? document.documentElement;
     if (root.scrollHeight > innerHeight + 1) return root;
     let best = root, size = 0;
     for (const el of document.querySelectorAll("*")) {
-      if (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+      if (!canScrollY(el)) continue;
       const area = el.clientWidth * el.clientHeight;
       if (area > size) [best, size] = [el, area];
     }
     return best;
   };
   const set = (el, value) => {
-    el.value = value;
+    const protos = { input: HTMLInputElement.prototype, textarea: HTMLTextAreaElement.prototype, select: HTMLSelectElement.prototype };
+    const proto = protos[el.localName];
+    const setter = proto && Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (setter) setter.call(el, value);
+    else el.value = value;
     for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
   };
 
+  const landmarkTags = /^(nav|main|header|footer|aside|form|dialog|table)$/;
+  const interactiveRole = /^(link|button|checkbox|radio|switch|slider|textbox|searchbox|combobox|listbox|menuitem|menuitemcheckbox|menuitemradio|tab|option|spinbutton|element|field|choice|file field)$/;
+  const landmarkRole = /^(navigation|main|banner|contentinfo|complementary|form|dialog|alertdialog|search|table|page inside)$/;
+  const keepInteractive = (el, r) => {
+    if (/^h[1-6]$/.test(el.localName) || /^heading /.test(r)) return "heading";
+    if (landmarkTags.test(el.localName) || landmarkRole.test(r)) return "landmark";
+    if (interactiveRole.test(r) || r.endsWith(" field")) return "control";
+    return "";
+  };
+
   // The page, or what is inside of an element, as lines of text.
-  const outline = (root) => {
+  const outlineInfo = (root, mode = "full") => {
     const lines = [];
+    let truncated = false;
     let text = "";
+    const indent = (deep) => (mode === "compact" ? "  ".repeat(Math.min(deep, 2)) : "  ".repeat(deep));
     const flush = (deep) => {
+      if (mode === "interactive") {
+        text = "";
+        return;
+      }
       const t = line(text, 2000);
-      if (t) lines.push("  ".repeat(deep) + t);
+      if (t) lines.push(indent(deep) + t);
       text = "";
     };
     const walk = (node, deep) => {
-      if (lines.length > 20000) return;
-      if (node.nodeType === 3) return void (text += node.data);
+      if (lines.length >= 20000) {
+        truncated = true;
+        return;
+      }
+      if (node.nodeType === 3) {
+        if (mode !== "interactive") text += node.data;
+        return;
+      }
       if (node.nodeType !== 1 || /^(script|style|template|noscript|link|meta|br|wbr|nextjs-portal|vite-error-overlay)$/.test(node.localName)) return;
       if (getComputedStyle(node).display !== "contents" && !seen(node)) return;
       const r = role(node);
@@ -440,10 +489,26 @@ function reader() {
         if (!flows) flush(deep);
         return;
       }
+      if (mode === "interactive") {
+        const kind = keepInteractive(node, r);
+        if (!kind) {
+          for (const c of inside(node)) walk(c, deep);
+          return;
+        }
+        const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
+        const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" || kind === "control" ? title(node) : line(node.getAttribute("aria-label"), 160);
+        lines.push(`${indent(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
+        if (kind === "landmark" || (node.querySelector?.("a, button, input, select, textarea, [tabindex], [role], h1, h2, h3, h4, h5, h6"))) {
+          if (!/^(input|select|textarea|iframe)$/.test(node.localName) && r !== "field" && !parts) {
+            for (const c of inside(node)) walk(c, deep + 1);
+          }
+        }
+        return;
+      }
       flush(deep);
       const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
       const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" ? title(node) : line(node.getAttribute("aria-label"), 160);
-      lines.push(`${"  ".repeat(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
+      lines.push(`${indent(deep)}[${nameOf(node)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
       if (!parts && !/^(input|select|textarea|iframe)$/.test(node.localName) && r !== "field") {
         // What it says is there already, unless there is more in it than its name can hold.
         if (r === "element" && !node.querySelector?.("a, button, input, select, textarea, [tabindex], [role], h1, h2, h3, img") && line(node.innerText).length <= 160) return;
@@ -453,21 +518,38 @@ function reader() {
     };
     walk(root, 0);
     flush(0);
-    return lines;
+    return { lines, truncated };
+  };
+  const outline = (root) => outlineInfo(root, "full").lines;
+  const scrollState = (el) => {
+    const view = el === document.scrollingElement ? innerHeight : el.clientHeight;
+    const max = Math.max(0, Math.round(el.scrollHeight - view));
+    const top = Math.round(el.scrollTop);
+    const pct = max > 0 ? Math.round((top / max) * 100) : 100;
+    return { container: tagOf(el), top, max, pct };
   };
   let before = null;
 
   return {
-    // A part of the page at a time. most: how many letters.
-    read(within, from, most) {
+    // A part of the page at a time. most: how many letters. mode: "full" | "compact" | "interactive".
+    read(within, from, most, mode) {
       const root = within ? get(within) : document.body;
       if (!root) return within ? lost(within) : { no: "The page is empty." };
-      const lines = outline(root);
+      const cleanMode = mode === "interactive" || mode === "compact" ? mode : "full";
+      const { lines, truncated } = outlineInfo(root, cleanMode);
+      const all = lines.length;
+      const reqFrom = Number(from) > 0 ? Math.floor(Number(from)) : 1;
+      const scroll = scrollState(scroller());
+      const scrolled = scroll.top > 0 || scrollY > 0;
+      if (reqFrom > all) {
+        return { says: "", next: 0, all, start: reqFrom, end: all, eof: true, title: line(document.title), scrolled, truncated, scroll };
+      }
+      const startIdx = reqFrom - 1;
       let size = 0;
-      let to = Math.max(0, (from || 1) - 1);
-      const start = to;
-      while (to < lines.length && (to === start || size + lines[to].length < (most || 16000))) size += lines[to++].length + 1;
-      return { says: lines.slice(start, to).join("\n"), next: to < lines.length ? to + 1 : 0, all: lines.length, title: line(document.title), scrolled: scrollY > 0 };
+      let to = startIdx;
+      const limit = most || 16000;
+      while (to < all && (to === startIdx || size + lines[to].length < limit)) size += lines[to++].length + 1;
+      return { says: lines.slice(startIdx, to).join("\n"), next: to < all ? to + 1 : 0, all, start: startIdx + 1, end: to, eof: to >= all, title: line(document.title), scrolled, truncated, scroll };
     },
     // Remembers how the page is, so that what an action changed can be told without reading all of it again.
     before() {
@@ -478,15 +560,61 @@ function reader() {
     after() {
       if (!before || !document.body) return null;
       const now = outline(document.body);
-      const count = (list) => list.reduce((m, l) => m.set(l.trim(), (m.get(l.trim()) ?? 0) + 1), new Map());
-      const only = (list, other) => list.filter((l) => {
-        const n = other.get(l.trim()) ?? 0;
-        if (n) other.set(l.trim(), n - 1);
-        return !n;
+      const stripId = (l) => l.replace(/^\[\w+\]\s*/, "");
+      const countBy = (list, key) => {
+        const m = new Map();
+        for (const l of list) {
+          const k = key(l);
+          m.set(k, (m.get(k) ?? 0) + 1);
+        }
+        return m;
+      };
+      const beforeT = before.map((l) => l.trim());
+      const nowT = now.map((l) => l.trim());
+      const beforeNorm = countBy(beforeT, stripId);
+      const nowNorm = countBy(nowT, stripId);
+      const fresh = nowT.filter((l) => {
+        const k = stripId(l);
+        const n = beforeNorm.get(k) ?? 0;
+        if (n) {
+          beforeNorm.set(k, n - 1);
+          return false;
+        }
+        return true;
       });
-      const r = { fresh: only(now, count(before)).map((l) => l.trim()), gone: only(before, count(now)).map((l) => l.trim()) };
+      const gone = beforeT.filter((l) => {
+        const k = stripId(l);
+        const n = nowNorm.get(k) ?? 0;
+        if (n) {
+          nowNorm.set(k, n - 1);
+          return false;
+        }
+        return true;
+      });
+      const beforeRaw = countBy(beforeT, (l) => l);
+      const matchedBefore = countBy(beforeT, stripId);
+      const unmatchedNow = [];
+      for (const l of nowT) {
+        const n = beforeRaw.get(l) ?? 0;
+        if (n) {
+          beforeRaw.set(l, n - 1);
+          const k = stripId(l);
+          matchedBefore.set(k, (matchedBefore.get(k) ?? 0) - 1);
+        } else {
+          unmatchedNow.push(l);
+        }
+      }
+      let reid = 0;
+      for (const l of unmatchedNow) {
+        const k = stripId(l);
+        const n = matchedBefore.get(k) ?? 0;
+        if (n > 0) {
+          matchedBefore.set(k, n - 1);
+          reid++;
+        }
+      }
       before = null;
-      return r;
+      return { fresh, gone, reid };
     },
     name(n) {
       const el = get(n);
@@ -523,6 +651,7 @@ function reader() {
     write(n, add, text) {
       const el = get(n);
       if (!el) return lost(n);
+      if (off(el)) return { no: `${say(el)} can't be used now.` };
       const wrong = { no: `${say(el)} does not take “${line(text, 60)}”.` };
       if (!/^(input|textarea)$/.test(el.localName) && !el.isContentEditable || el.readOnly || /^(checkbox|radio|submit|button|reset|image|file)$/.test(el.type)) return { no: `Nothing can be typed into ${say(el)}.` };
       if (el.localName === "input" && /^(date|time|datetime-local|month|week|color|range)$/.test(el.type)) {
@@ -536,9 +665,15 @@ function reader() {
         if (add) range.collapse(false);
         getSelection().removeAllRanges();
         getSelection().addRange(range);
+      } else if (add) {
+        try {
+          el.setSelectionRange(el.value.length, el.value.length);
+        } catch {
+          if (text) set(el, el.value + text);
+          return {};
+        }
       } else {
         el.select();
-        if (add) getSelection().collapseToEnd();
       }
       const was = el.value;
       if (text ? document.execCommand("insertText", false, text) : add || !(el.value ?? el.textContent) || document.execCommand("delete")) return {};
@@ -561,28 +696,48 @@ function reader() {
       const want = line(option).toLowerCase();
       const all = [...el.options];
       const o = all.find((x) => line(x.label).toLowerCase() === want) ?? all.find((x) => x.value === option);
-      if (!o || o.disabled) return { no: `${say(el)} has no option “${line(option, 60)}” that can be chosen. It has: ${all.slice(0, 40).map((x) => line(x.label, 40)).join(" | ")}` };
-      if (el.multiple) o.selected = true;
-      else el.selectedIndex = o.index;
-      set(el, el.value);
+      if (!o || o.matches(":disabled")) return { no: `${say(el)} has no option “${line(option, 60)}” that can be chosen. It has: ${all.slice(0, 40).map((x) => line(x.label, 40)).join(" | ")}` };
+      if (el.multiple) {
+        o.selected = true;
+        for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+      } else {
+        el.selectedIndex = o.index;
+        set(el, o.value);
+      }
       return { is: say(el) + state(el) };
     },
     scroll(n, to) {
+      let target = null;
       if (n) {
-        const el = get(n);
-        if (!el) return lost(n);
-        el.scrollIntoView({ block: "center", behavior: "instant" });
-        return {};
+        target = get(n);
+        if (!target) return lost(n);
+        if (!to) {
+          target.scrollIntoView({ block: "center", behavior: "instant" });
+          const s = scroller(target);
+          const pos = scrollState(s);
+          return { note: `Scrolled ${tagOf(target)} into view (${pos.container} at ${pos.top}/${pos.max} (${pos.pct}%)).`, ...pos };
+        }
       }
-      const s = scroller();
-      const page = (s === document.scrollingElement ? innerHeight : s.clientHeight) * 0.85;
+      const s = scroller(target);
+      const view = s === document.scrollingElement ? innerHeight : s.clientHeight;
+      const page = view * 0.85;
       const top = { up: s.scrollTop - page, down: s.scrollTop + page, top: 0, bottom: s.scrollHeight }[to] ?? 0;
       const was = s.scrollTop;
       s.scrollTo({ top, behavior: "instant" });
-      return Math.abs(s.scrollTop - was) < 1 ? { note: "It could not scroll any further." } : {};
+      const pos = scrollState(s);
+      const note = Math.abs(s.scrollTop - was) < 1
+        ? `It could not scroll any further (${pos.container} at ${pos.top}/${pos.max}).`
+        : `Scrolled ${pos.container} to ${pos.top}/${pos.max} (${pos.pct}%).`;
+      return { note, ...pos };
     },
     calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: away ? 0 : performance.now() - changed, restless: restless(), title: line(document.title) }),
-    has: (text) => ({ is: (document.body?.innerText ?? "").replace(/\s+/g, " ").toLowerCase().includes(line(text, 1000).toLowerCase()) }),
+    has: (text) => {
+      const bodyText = document.body?.innerText ?? "";
+      return {
+        is: bodyText.replace(/\s+/g, " ").toLowerCase().includes(line(text, 1000).toLowerCase()),
+        empty: !document.body || !bodyText.trim(),
+      };
+    },
   };
 }
 

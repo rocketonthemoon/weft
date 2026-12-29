@@ -413,8 +413,12 @@ const where = (b) => {
 };
 /** Only plain values, and not too many. */
 function plain(v) {
-  const text = JSON.stringify(v ?? null);
-  return text.length > 4 << 20 ? null : JSON.parse(text);
+  try {
+    const text = JSON.stringify(v ?? null);
+    return text === undefined || text.length > 4 << 20 ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 const pageNamed = (name) => (/^weft-\d+$/.test(name) ? win?.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin) : undefined);
 const frameNamed = (e, name) => (fromWeft(e) ? pageNamed(name) : undefined);
@@ -439,7 +443,11 @@ function askPage(frame, what, args) {
       askSweep = setInterval(sweepAsked, 100);
       askSweep.unref?.();
     }
-    frame.send("ask", { n, what: String(what), args });
+    try {
+      frame.send("ask", { n, what: String(what), args });
+    } catch {
+      done(null);
+    }
   });
 }
 
@@ -457,8 +465,82 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what === "act") return agentHands.act(name, m ?? {});
   if (what !== "run") return null;
   // The code runs among the page's own scripts, like in a browser's console.
+  const serializeResult = (value) => {
+    const describeNode = (el) => {
+      if (!el || el.nodeType !== 1) return el?.nodeName ? `[${el.nodeName}]` : "[Node]";
+      const id = el.id ? `#${el.id}` : "";
+      const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).map((c) => `.${c}`).join("") : "";
+      return `<${el.localName || el.nodeName.toLowerCase()}${id}${cls}>`;
+    };
+    const encode = (v, stack) => {
+      if (v === null || typeof v === "boolean" || typeof v === "number" || typeof v === "string") return v;
+      if (typeof v === "bigint") return `${String(v)}n`;
+      if (typeof v === "symbol") return String(v);
+      if (typeof v === "function") return `[Function: ${v.name || "anonymous"}]`;
+      if (v === undefined) return undefined;
+      if (typeof Node !== "undefined" && v instanceof Node) return describeNode(v);
+      if (v instanceof Date) return Number.isNaN(v.getTime()) ? "Invalid Date" : v.toISOString();
+      if (v instanceof RegExp) return String(v);
+      if (v instanceof Error) return { name: v.name, message: v.message, ...(v.stack ? { stack: v.stack } : {}) };
+      if (stack.has(v)) return "[Circular]";
+      stack.add(v);
+      try {
+        if (v instanceof Map) return { $type: "Map", entries: [...v.entries()].map(([k, val]) => [encode(k, stack), encode(val, stack)]) };
+        if (v instanceof Set) return { $type: "Set", values: [...v.values()].map((val) => encode(val, stack)) };
+        if (Array.isArray(v)) return v.map((item) => encode(item, stack));
+        if (typeof v.toJSON === "function") {
+          const j = v.toJSON();
+          return j === v ? {} : encode(j, stack);
+        }
+        const obj = {};
+        for (const k of Object.keys(v)) {
+          try {
+            obj[k] = encode(v[k], stack);
+          } catch {
+            obj[k] = "[Unreadable]";
+          }
+        }
+        return obj;
+      } finally {
+        stack.delete(v);
+      }
+    };
+    if (value === undefined) return "undefined";
+    try {
+      const out = JSON.stringify(encode(value, new WeakSet()));
+      if (out === undefined) return "undefined";
+      return out.length > 100_000 ? `${out.slice(0, 100_000)}… (${out.length} characters in all)` : out;
+    } catch {
+      return String(value).slice(0, 100_000);
+    }
+  };
+  const code = String(m?.code ?? "");
   const late = new Promise((ok) => setTimeout(ok, 15_000, { no: "The code did not end within 15 seconds." }));
-  const run = frame.executeJavaScript(`(async () => { ${String(m?.code)}\n})().then((v) => ({ is: JSON.stringify(v) ?? "undefined" }), (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) }))`);
+  // Prefer AsyncFunction so syntax errors return cleanly without leaking to console; fall back on strict CSP EvalError.
+  const runPrimary = `(() => {
+    const __weftSerialize = ${serializeResult};
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    let fn;
+    try {
+      fn = new AsyncFunction(${JSON.stringify(code)});
+    } catch (e) {
+      if (e instanceof EvalError) return { __csp: true };
+      return { no: String(e?.stack ?? e).slice(0, 2000) };
+    }
+    return Promise.resolve().then(() => fn()).then(
+      (v) => ({ is: __weftSerialize(v) }),
+      (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) })
+    );
+  })()`;
+  const runFallback = `(() => {
+    const __weftSerialize = ${serializeResult};
+    return Promise.resolve().then(async () => {
+${code}
+    }).then(
+      (v) => ({ is: __weftSerialize(v) }),
+      (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) })
+    );
+  })()`;
   // The page can go away in the middle, and then the code never ends.
   const node = frame.frameTreeNodeId;
   let gone;
@@ -469,7 +551,11 @@ ipcMain.handle("hands", async (e, what, name, m) => {
     win.webContents.on("did-frame-navigate", gone);
   });
   try {
-    return plain(await Promise.race([run.catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]));
+    let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+    if (result?.__csp) {
+      result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+    }
+    return plain(result);
   } finally {
     if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);
   }
