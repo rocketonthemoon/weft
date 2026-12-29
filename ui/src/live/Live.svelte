@@ -2562,13 +2562,13 @@
             {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !altHeld && !taking && !mark}
+        {#if design.over && design.over.id !== design.id && !altHeld && !taking && !mark && (choosing || commenting || cam.z >= 0.5 || (side === "design" && agentShown))}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
-            <!-- Shown small, the tag lies over other parts of the page. It only takes their clicks from who is designing. -->
-            {#if !choosing && !commenting && (cam.z >= 0.5 || (side === "design" && agentShown))}
+            <!-- Shown small while using the app, neither the box nor the tag should get in the way. -->
+            {#if !choosing && !commenting}
               <!-- Each name is its own button: one that jumps to another place would say that the pointer left it. -->
               {#key `${o.frame} ${o.id}`}
                 <button class="tag" bind:this={tag} title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (entered = performance.now())} onpointerleave={() => (design.over = null)} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{calledOf(o)}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
