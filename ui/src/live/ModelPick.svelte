@@ -176,9 +176,8 @@
     {disabled}
     onclick={() => (open = !open)}
   >
-    <span class="label">
-      {modelLabel}{#if !unpicked && effortLabel}{" "}<span class="eff">{effortLabel}</span>{/if}
-    </span>
+    <span class="label">{modelLabel}</span>
+    {#if !unpicked && effortLabel}<span class="eff">{effortLabel}</span>{/if}
     <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
   </button>
 
@@ -198,7 +197,7 @@
             onclick={() => pickModel(i.value)}
           >
             <span class="row-text">
-              <span class="mname">{clean(i.name)}{#if effort && active}{" "}<span class="meff">{effortLabel}</span>{/if}</span>
+              <span class="mname"><span class="mname-text">{clean(i.name)}</span>{#if effort && active}<span class="meff">{effortLabel}</span>{/if}</span>
               {#if i.about}<small>{i.about}</small>{/if}
             </span>
             {#if active}<i aria-hidden="true" class="codicon codicon-check check"></i>{/if}
@@ -242,8 +241,8 @@
   .option:hover:enabled, .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; opacity: 0.6; }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
-  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .eff { color: var(--ink-3); }
+  .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eff { flex: none; color: var(--ink-3); white-space: nowrap; }
   .option i { flex: none; font-size: 14px; }
 
   .pop { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 280px; max-width: calc(100% - 16px); }
@@ -256,8 +255,9 @@
   .ways button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border-radius: 2px; text-align: left; white-space: normal; }
   .ways button:hover, .ways button:focus-visible, .ways button.sub-on { background: var(--hover-2); }
   .row-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .mname { display: block; }
-  .meff { color: var(--ink-3); font-size: 12px; }
+  .mname { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+  .mname-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meff { flex: none; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
   .ways small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .ways i { flex: none; width: 14px; font-size: 14px; line-height: 16px; }
   .ways i.side-arrow { color: var(--ink-3); }
