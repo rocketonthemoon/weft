@@ -964,6 +964,27 @@ func TestAskQuestionAttachmentsAndInvalidOption(t *testing.T) {
 	}
 }
 
+// When Control (weft MCP tools) is attached, weft briefs each fresh session once on non-command prompts.
+func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.m.Control = &Control{
+		Address: "http://127.0.0.1:0/agent/mcp",
+		Program: []string{"weft-mcp"},
+		Known:   func(string) (string, bool) { return "", false },
+		Takes:   func(string, string) bool { return false },
+	}
+	b.start()
+	first := b.ask("tell")
+	if !strings.Contains(first, "weft MCP server") || !strings.Contains(first, "weft-checks") || !strings.Contains(first, "weft-run") || !strings.Contains(first, ".weft") {
+		t.Fatalf("expected weftIntro on first prompt, got: %s", first)
+	}
+	second := b.ask("tell")
+	if strings.Contains(second, "weft MCP server") {
+		t.Fatalf("expected weftIntro only once per session, got again: %s", second)
+	}
+}
+
 // Retry must work even while browser sign-in is waiting (head.Status == Starting, Signing == "browser").
 func TestSignInRetryDuringBrowserAuth(t *testing.T) {
 	t.Parallel()

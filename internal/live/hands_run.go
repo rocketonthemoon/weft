@@ -98,7 +98,7 @@ func (s *Server) programs(ss *session, id string) ([]*proc, error) {
 		return nil, agent.Refused("Another project is open now.")
 	}
 	if !ss.approved {
-		return nil, agent.Refused("The person has not approved how this project runs yet. They do that with Run in weft.")
+		return nil, agent.Refused("The person has not approved how this project runs yet. Propose the run command(s) in a ```weft-run JSON block so they can approve and run them in weft.")
 	}
 	var list []*proc
 	for _, p := range ss.procs {
