@@ -833,6 +833,57 @@ test("PR-5 targeting, shadow DOM, iframe, and assertions", async () => {
   rmSync(path.join(project, "inner.html"), { force: true });
 });
 
+test("PR-6 concurrency and restless settle", async () => {
+  await access(win, "Full access");
+  await ask('tool page_open {"page":"/"}');
+  await ask('tool page_open {"page":"/book.html"}');
+  await page("Book").locator("body").evaluate(() => { delete window.__pr6Started; delete window.__pr6Done; });
+
+  // Start a 3s page_run on /book.html in a helper thread, then verify page_read + page_picture on / succeed promptly.
+  const slowCode = "window.__pr6Started = true; await new Promise((r) => setTimeout(r, 3000)); window.__pr6Done = true; return 'slow-done';";
+  const helperText = `tool page_run ${JSON.stringify({ page: "/book.html", code: slowCode })}`;
+  assert.match(await ask(`tool thread_ask ${JSON.stringify({ agent: "Skipper", title: "PR-6 slow run", text: helperText })}`), /It works in thread /);
+  await until(() => page("Book").locator("body").evaluate(() => Boolean(window.__pr6Started)), "3s page_run started on /book.html");
+
+  const tParallel = Date.now();
+  await said();
+  await say('tool page_read {"page":"/"}\ntool page_picture {"page":"/"}');
+  await answered();
+  const both = (await win.locator(".thread > .says:not([data-old])").allTextContents()).join("\n");
+  const parallelMs = Date.now() - tParallel;
+  assert.match(both, /The page \/ of the app/);
+  assert.match(both, /as it is now/);
+  assert.ok(parallelMs < 1500, `expected parallel page_read + page_picture on / in <1500ms while /book.html runs 3s page_run, took ${parallelMs}ms`);
+  assert.equal(await page("Book").locator("body").evaluate(() => Boolean(window.__pr6Done)), false, "expected /book.html 3s page_run to still be running");
+  await until(() => page("Book").locator("body").evaluate(() => Boolean(window.__pr6Done)), "3s page_run completed on /book.html");
+
+  // Restless page (30ms setInterval counter): wait >3s so preload restless() becomes true, then verify #settle finishes <1000ms.
+  writeFileSync(path.join(project, "restless.html"), `<!doctype html><title>Restless</title><div id="tick">0</div><button id="ping">Ping</button><p id="out">idle</p><script>let n = 0; window.__pr6Timer = setInterval(() => { document.getElementById("tick").textContent = String(++n); }, 30); document.getElementById("ping").onclick = () => { document.getElementById("out").textContent = "pong"; };</script>`);
+  await ask('tool page_open {"page":"/restless.html"}');
+  await page("Restless").locator("#ping").waitFor();
+  await win.waitForTimeout(3500);
+  const tBefore = await page("Restless").locator("#tick").textContent();
+  await win.waitForTimeout(120);
+  const tAfter = await page("Restless").locator("#tick").textContent();
+  assert.notEqual(tBefore, tAfter, "restless counter should keep ticking");
+
+  const tWait = Date.now();
+  const waited = await ask('tool page_wait {"page":"/restless.html","seconds":5}');
+  const waitMs = Date.now() - tWait;
+  assert.match(waited, /has loaded/);
+  assert.ok(waitMs < 1000, `expected restless page_wait to settle in <1000ms, took ${waitMs}ms`);
+
+  const tClick = Date.now();
+  const clicked = await steps("/restless.html", { do: "click", selector: "#ping" });
+  const clickMs = Date.now() - tClick;
+  assert.match(clicked, /pong/);
+  assert.ok(clickMs < 1000, `expected restless page_do click to settle in <1000ms, took ${clickMs}ms`);
+
+  await page("Restless").locator("body").evaluate(() => { clearInterval(window.__pr6Timer); });
+  await ask('tool canvas {"remove":["/restless.html"]}');
+  rmSync(path.join(project, "restless.html"), { force: true });
+});
+
 test("the person turns off what agents can do in this project", async () => {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await shoot("access");

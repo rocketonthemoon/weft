@@ -354,7 +354,6 @@ export function hands({ win, app, tell, ask }) {
   let replaying = false;
   let typed = 0;
   let wanted = "";
-  const focused = () => { try { return wc.focusedFrame?.name ?? ""; } catch { return ""; } };
   /** The page on the canvas that has the focus, also if it is in a page inside of that one. "" for weft's own. */
   const place = () => {
     try {
@@ -422,7 +421,7 @@ export function hands({ win, app, tell, ask }) {
   /** Presses a key of the person that was held back. */
   async function strike(k) {
     const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
-    if (types && (focused() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
+    if (types && (place() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
     const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
     // Just after the focus has moved, a letter that comes next can get between the parts of this one. So that one waits until
     // this is there. Weft's page is silent if it took the key for something else.
@@ -501,7 +500,7 @@ export function hands({ win, app, tell, ask }) {
     async returned(to = "") {
       if (!returning) return;
       // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
-      for (let i = 0; i < 50 && focused() !== to; i++) await sleep(10);
+      for (let i = 0; i < 50 && place() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
       while (queue.length) await strike(queue.shift());
       if (!acting) borrowed = ""; // else the next step has it already
@@ -520,7 +519,7 @@ export function hands({ win, app, tell, ask }) {
         const s = await sessionOf(name);
         // The focus may still be on its way back to the person from the step before.
         for (let i = 0; i < 100 && returning; i++) await sleep(10);
-        if (m.borrow === true || focused() !== name) {
+        if (m.borrow === true || place() !== name) {
           // A key that was pressed just now is still on its way to where the person writes. It must arrive before the focus goes.
           for (let i = 0; i < 40 && Date.now() - typed < 50; i++) await sleep(5);
           borrowed = name;
@@ -549,7 +548,7 @@ export function hands({ win, app, tell, ask }) {
               returnByValue: true,
             }).catch(() => null);
           };
-          const hasFocus = () => focused() === name || place() === name;
+          const hasFocus = () => place() === name;
           for (let i = 0; i < 25; i++) {
             const there = hasFocus();
             const r = await ask(name, "aim", []);

@@ -61,6 +61,8 @@ class Taken extends Error {
   }
 }
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const isEditable = (el: Element | null): boolean =>
+  el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLElement && el.isContentEditable);
 
 interface Weft {
   canvas(): Canvas;
@@ -81,7 +83,10 @@ export class Hands {
   #shell: WeftShell | undefined;
   #last = new Map<string, { frame: string; artboard: number }>(); // of each thread
   #left = new Set<string>(); // errands that nobody waits for any more
-  #turn: Promise<unknown> = Promise.resolve();
+  #turns = new Map<string, Promise<unknown>>();
+  #keysTurn: Promise<unknown> = Promise.resolve();
+  #lastKey = 0; // timestamp of the most recent trusted human keydown outside iframes
+  #expectKeysUntil = 0; // arm keypress acks only while replayed keys may be in flight
   #wrote: HTMLElement | null = null; // what had the focus last in weft itself
   #home: HTMLElement | null = null; // where the person was writing
 
@@ -89,7 +94,10 @@ export class Hands {
     this.#shell = shell;
     this.#weft = weft;
     addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
-    addEventListener("keypress", (e) => { this.#shell?.hands("came", e.key); }, true); // a letter that weft held back may be followed by the next
+    addEventListener("keydown", (e) => { if (e.isTrusted && !(e.target instanceof HTMLIFrameElement)) this.#lastKey = Date.now(); }, true);
+    addEventListener("keypress", (e) => {
+      if (Date.now() < this.#expectKeysUntil || Object.keys(this.pages).length > 0) this.#shell?.hands("came", e.key);
+    }, true); // a letter that weft held back may be followed by the next
   }
 
   leave(id: string) { this.#left.add(id); }
@@ -112,12 +120,14 @@ export class Hands {
       }
       if (m.what === "errors") return { is: await this.#errors(m) };
       if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
-      // Uses of pages wait for each other; looking does not have to.
+      // Uses of the same page wait for each other; different pages run in parallel.
       if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
+      const key = this.#lockKey(m);
       for (;;) {
-        const before = this.#turn;
+        const before = this.#turns.get(key) ?? Promise.resolve();
         const mine = before.catch(() => {}).then(() => (now(), this.#do(m, now)));
-        this.#turn = mine;
+        this.#turns.set(key, mine);
+        mine.finally(() => { if (this.#turns.get(key) === mine) this.#turns.delete(key); });
         try {
           return { is: await mine };
         } catch (e) {
@@ -147,16 +157,55 @@ export class Hands {
   }
   /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
   took(key: string) {
+    this.#expectKeysUntil = Date.now() + 5000;
     const el = this.#wrote;
     if (el?.isConnected) {
       el.focus({ preventScroll: true });
+      const dispatch = () => {
+        const init: KeyboardEventInit = { key, code: key, bubbles: true, cancelable: true };
+        const ok = el.dispatchEvent(new KeyboardEvent("keydown", init));
+        el.dispatchEvent(new KeyboardEvent("keyup", init));
+        return ok;
+      };
       if ([...key].length === 1) document.execCommand("insertText", false, key);
       else if (key === "Backspace") document.execCommand("delete");
+      else if (key === "Delete") document.execCommand("forwardDelete");
+      else if (key === "Enter") {
+        if (dispatch()) {
+          if (el instanceof HTMLTextAreaElement || el.isContentEditable) document.execCommand("insertLineBreak");
+          else if (el instanceof HTMLInputElement && el.form) el.form.requestSubmit();
+        }
+      } else if (key === "Tab" || key === "Escape") {
+        dispatch();
+      } else if (/^Arrow(Up|Down|Left|Right)$/.test(key) && dispatch()) {
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          try {
+            if (typeof el.selectionStart === "number" && typeof el.selectionEnd === "number") {
+              const s = el.selectionStart, e = el.selectionEnd;
+              const dir = key.slice(5);
+              if (dir === "Left") { const p = s === e ? Math.max(0, s - 1) : s; el.setSelectionRange(p, p); }
+              else if (dir === "Right") { const p = s === e ? Math.min(el.value.length, e + 1) : e; el.setSelectionRange(p, p); }
+              else if (dir === "Up") {
+                const ls = el.value.lastIndexOf("\n", Math.max(0, s - 1)) + 1;
+                const pe = ls - 1;
+                if (pe < 0) el.setSelectionRange(0, 0);
+                else { const ps = el.value.lastIndexOf("\n", pe - 1) + 1; const p = Math.min(pe, ps + (s - ls)); el.setSelectionRange(p, p); }
+              } else {
+                const ls = el.value.lastIndexOf("\n", Math.max(0, s - 1)) + 1;
+                const le = el.value.indexOf("\n", e);
+                if (le < 0) el.setSelectionRange(el.value.length, el.value.length);
+                else { const ne = el.value.indexOf("\n", le + 1); const p = Math.min(ne < 0 ? el.value.length : ne, le + 1 + (s - ls)); el.setSelectionRange(p, p); }
+              }
+            }
+          } catch { /* input type does not support selection ranges */ }
+        }
+      }
     } else (document.activeElement as HTMLElement | null)?.blur();
     this.#shell?.hands("took", ""); // the next one can come
   }
   /** The person's next key goes back to where they were writing. */
   async back(from: string) {
+    this.#expectKeysUntil = Date.now() + 5000;
     const now = document.activeElement as HTMLElement | null;
     const theirs = now && now !== document.body && (now as HTMLIFrameElement).name !== from; // the page has not taken it yet, or they went somewhere else
     const el = theirs ? now : this.#home; // it stays: the next step can start before this is through
@@ -176,6 +225,23 @@ export class Hands {
     const u = URL.parse(page.startsWith("/") || /^https?:/.test(page) ? page : `/${page}`, c.origin);
     if (u?.origin !== c.origin) throw new No("That is not a page of the app that runs in weft.");
     return u;
+  }
+
+  #lockKey(m: Errand): string {
+    if (m.what === "open") {
+      const raw = (m.in.page ?? "/").trim() || "/";
+      const u = this.#address(raw);
+      const c = this.#weft.canvas();
+      const match: PageMatch = m.in.match ?? (u.search ? "exact" : "path");
+      const key = pageKey(u.href, c.routes, match);
+      const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === key)?.id);
+      return there ? there.name : `open:${key}`;
+    }
+    try {
+      return this.#find(m, false);
+    } catch {
+      return m.in.page ? `page:${m.in.page}` : `thread:${m.thread}`;
+    }
   }
 
   /** The frame that an agent means. */
@@ -250,12 +316,13 @@ export class Hands {
     let title = "";
     for (let there = 0; Date.now() - start < most; ) {
       now();
-      const c = (await this.#shell!.ask(name, "calm")) as { loaded: boolean; whole: boolean; since: number; title: string } | null;
+      const c = (await this.#shell!.ask(name, "calm")) as { loaded: boolean; whole: boolean; since: number; restless?: boolean; title: string } | null;
       if (!this.#frame(name)) throw new No("The page is not on the canvas any more.");
       if (c?.loaded) {
         there ||= Date.now();
         title = c.title;
-        if (c.whole && c.since > quiet && (quiet === 200 || Date.now() - start > quiet) || Date.now() - there > 2000) return title;
+        const restlessWindow = quiet === 200 ? 300 : 350;
+        if ((c.whole && (c.restless ? Date.now() - there > restlessWindow : c.since > quiet && (quiet === 200 || Date.now() - start > quiet))) || Date.now() - there > 2000) return title;
       }
       await sleep(60);
     }
@@ -264,13 +331,21 @@ export class Hands {
   }
 
   async #act(name: string, m: { kind: "click" | "text" | "keys" | "hover" | "rightClick" | "drag" | "wheel"; x?: number; y?: number; count?: number; text?: string; element?: Target; add?: boolean; from?: { x: number; y: number }; to?: { x: number; y: number }; deltaX?: number; deltaY?: number }) {
-    // Keys go where the focus is, so the page borrows it. Whoever writes somewhere else gets it back with their next key.
-    const el = document.activeElement as HTMLElement | null;
-    const borrow = (el as HTMLIFrameElement | null)?.name !== name;
-    if (borrow) this.#home = el && el !== document.body ? el : null;
-    const r = (await this.#shell!.hands("act", name, { ...m, borrow })) as { no?: string; wanted?: string; inside?: boolean } | null;
-    if (!r || r.no) throw new No(r?.no ?? "That page does not answer.");
-    return r.wanted ? `It wanted to open ${r.wanted} in another window; weft opens none for an agent.${r.inside ? " Open it with page_open." : ""}` : "";
+    const run = async () => {
+      // Keys go where the focus is, so the page borrows it. Whoever writes somewhere else gets it back with their next key.
+      const el = document.activeElement as HTMLElement | null;
+      const outside = (el as HTMLIFrameElement | null)?.name !== name;
+      if (outside) this.#home = el && el !== document.body ? el : null;
+      const humanTyping = isEditable(el) && Date.now() - this.#lastKey < 500;
+      const borrow = outside && (m.kind === "keys" || !humanTyping);
+      const r = (await this.#shell!.hands("act", name, { ...m, borrow })) as { no?: string; wanted?: string; inside?: boolean } | null;
+      if (!r || r.no) throw new No(r?.no ?? "That page does not answer.");
+      return r.wanted ? `It wanted to open ${r.wanted} in another window; weft opens none for an agent.${r.inside ? " Open it with page_open." : ""}` : "";
+    };
+    const before = this.#keysTurn;
+    const mine = before.catch(() => {}).then(run);
+    this.#keysTurn = mine;
+    return mine;
   }
 
   async #stablePoint(name: string, target: Target, kind: "click" | "type") {
