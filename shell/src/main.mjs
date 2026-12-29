@@ -503,8 +503,8 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what === "took") return agentHands.took();
   if (what === "came") return agentHands.came(String(name));
   if (what === "rest") return agentHands.rest();
-  if (what === "log") return agentHands.log(String(name));
-  if (what === "errors") return agentHands.errors(String(name), { began: Number(m?.began), since: Number(m?.since) });
+  if (what === "log") return agentHands.log(String(name), m && typeof m === "object" ? m : undefined);
+  if (what === "errors") return agentHands.errors(String(name), m && typeof m === "object" ? m : {});
   const frame = frameNamed(e, name);
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});
@@ -596,11 +596,13 @@ ${code}
     win.webContents.on("did-frame-navigate", gone);
   });
   try {
-    let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
-    if (result?.__csp) {
-      result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
-    }
-    return plain(result);
+    return await agentHands.markInRun(name, async () => {
+      let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+      if (result?.__csp) {
+        result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+      }
+      return plain(result);
+    });
   } finally {
     if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);
   }

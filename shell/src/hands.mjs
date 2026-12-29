@@ -7,6 +7,56 @@ import { originOf } from "./guard.mjs";
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const SETTLES = 3000; // ms, until a page has loaded what changed
 const MOST = 200;
+const MAX_SLOTS = 200;
+
+/** Normalizes console/network levels to log|warn|error|info|debug|network. */
+export function normalizeLevel(raw) {
+  const l = String(raw ?? "").toLowerCase();
+  if (l === "warning") return "warn";
+  if (l === "verbose") return "debug";
+  if (l === "log" || l === "warn" || l === "error" || l === "info" || l === "debug" || l === "network") return l;
+  return l || "info";
+}
+
+/** Parses an ISO timestamp or millisecond epoch value. */
+export function parseSince(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const s = String(value).trim();
+  if (!s) return undefined;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Exact origin boundary comparison via URL.parse (so :8080 never matches :80801). */
+export function matchesOrigin(url, targetOrigin) {
+  if (!url || !targetOrigin) return false;
+  const u = URL.parse(url);
+  return Boolean(u && u.origin === targetOrigin);
+}
+
+const slotOf = (url) => {
+  const u = url ? URL.parse(url) : null;
+  return u && /^https?:$/.test(u.protocol) ? u.origin + u.pathname + u.search : "";
+};
+
+const formatEntryLine = (e) => {
+  const prefix = e.kind === "network" ? "failed request" : e.level;
+  const where = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ""})` : "";
+  const inFrame = e.frame ? ` [frame: ${e.frame}]` : "";
+  return `${prefix}: ${e.text}${where}${inFrame}`;
+};
+
+const touchLru = (map, key, value, max = MAX_SLOTS) => {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+  return value;
+};
 
 const named = {
   Enter: [13, "\r"], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], Insert: [45],
@@ -78,44 +128,178 @@ export const plainAddress = (address) => {
  */
 export function hands({ win, app, tell, ask }) {
   const wc = win.webContents;
-  const logs = new Map(); // name of a frame -> lines
-  const log = (frame, line) => {
-    let name;
+  const logs = new Map(); // persistent slot key (origin+path+search or frame name) -> structured entries[]
+  const frameSlots = new Map(); // frame name -> last slot key
+  const came = new Map(); // slot key -> when what it shows began to load
+  const inRunCounts = new Map(); // frame name -> active page_run count
+  const isInRun = (name) => (inRunCounts.get(name) ?? 0) > 0;
+  async function markInRun(name, fn) {
+    inRunCounts.set(name, (inRunCounts.get(name) ?? 0) + 1);
     try {
-      if (frame?.parent !== wc.mainFrame) return;
-      name = frame.name;
-    } catch {
-      return; // the frame is gone
+      return await fn();
+    } finally {
+      const next = (inRunCounts.get(name) ?? 1) - 1;
+      if (next <= 0) inRunCounts.delete(name);
+      else inRunCounts.set(name, next);
     }
-    if (!/^weft-\d+$/.test(name)) return;
-    if (!logs.has(name)) logs.set(name, []);
-    const list = logs.get(name);
+  }
+  const resolveFrame = (frame) => {
+    try {
+      let cur = frame;
+      let nested = false;
+      while (cur?.parent && cur.parent !== wc.mainFrame) {
+        nested = true;
+        cur = cur.parent;
+      }
+      if (!cur || cur.parent !== wc.mainFrame) return null;
+      const name = cur.name;
+      if (!/^weft-\d+$/.test(name)) return null;
+      const topOrigin = cur.origin || originOf(cur.url ?? "") || app();
+      let nestedFrame = "";
+      if (nested) {
+        const innerOrigin = frame.origin || (frame.url ? originOf(frame.url) : "");
+        if (!topOrigin || topOrigin === "null" || !innerOrigin || innerOrigin !== topOrigin) return null;
+        nestedFrame = frame.name || (frame.url ? plainAddress(frame.url) : "iframe");
+      }
+      const key = slotOf(cur.url) || frameSlots.get(name) || name;
+      touchLru(frameSlots, name, key);
+      return { name, slot: key, frame: nestedFrame };
+    } catch {
+      return null; // the frame is gone
+    }
+  };
+  const slotForQuery = (name, hintSlot) => {
+    const live = wc.mainFrame?.frames?.find?.((f) => {
+      try { return f.name === name; } catch { return false; }
+    });
+    const liveUrl = (() => { try { return live?.url ?? ""; } catch { return ""; } })();
+    return slotOf(liveUrl) || slotOf(hintSlot) || frameSlots.get(name) || name;
+  };
+  const record = (frame, entry) => {
+    const resolved = resolveFrame(frame);
+    if (!resolved) return;
+    const { name, slot } = resolved;
+    if (entry.kind === "console" && entry.level === "error" && isInRun(name)) return;
+    const list = logs.get(slot) ?? [];
+    touchLru(logs, slot, list);
     const now = Date.now();
-    const prevIdx = list.findIndex((l) => l.line === line);
+    const item = {
+      at: now,
+      first: now,
+      last: now,
+      times: 1,
+      level: normalizeLevel(entry.level),
+      kind: entry.kind === "network" ? "network" : "console",
+      text: String(entry.text ?? "").slice(0, 1000),
+      source: entry.source ? plainAddress(entry.source) : "",
+      line: Number.isFinite(entry.line) && entry.line > 0 ? Math.floor(entry.line) : 0,
+      frame: resolved.frame,
+      url: entry.url ? plainAddress(entry.url) : "",
+      origin: entry.origin || "",
+    };
+    const prevIdx = list.findIndex((l) =>
+      l.kind === item.kind &&
+      l.level === item.level &&
+      l.frame === item.frame &&
+      l.source === item.source &&
+      l.line === item.line &&
+      l.text === item.text &&
+      l.origin === item.origin
+    );
     if (prevIdx >= 0) {
-      const [item] = list.splice(prevIdx, 1);
-      item.times++;
-      item.last = now;
-      list.push(item);
+      const [prev] = list.splice(prevIdx, 1);
+      prev.times++;
+      prev.last = now;
+      prev.at = now;
+      list.push(prev);
     } else {
-      list.push({ line, times: 1, first: now, last: now });
+      list.push(item);
     }
     if (list.length > MOST) list.shift();
-    if (logs.size > 200) logs.delete(logs.keys().next().value);
   };
-  const came = new Map(); // name of a frame -> when what it shows began to load
+  const filterEntries = (entries, opts = {}) => {
+    const wantLevel = opts.level ? normalizeLevel(opts.level) : "";
+    const wantKind = opts.kind ? String(opts.kind).toLowerCase() : "";
+    const sinceMs = parseSince(opts.since);
+    const needle = typeof opts.search === "string" ? opts.search.trim().toLowerCase() : "";
+    const matched = entries.filter((e) => {
+      if (sinceMs !== undefined && e.last < sinceMs) return false;
+      if (wantKind && e.kind !== wantKind) return false;
+      if (wantLevel) {
+        if (wantLevel === "network") {
+          if (e.kind !== "network" && e.level !== "network") return false;
+        } else if (wantLevel === "log") {
+          if (e.level !== "log" && e.level !== "info") return false;
+        } else if (e.level !== wantLevel) {
+          return false;
+        }
+      }
+      if (needle) {
+        const hay = `${e.level} ${e.kind} ${e.text} ${e.source} ${e.line || ""} ${e.frame}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+    const total = matched.length;
+    const limitNum = opts.limit !== undefined && opts.limit !== null && opts.limit !== "" ? Number(opts.limit) : undefined;
+    const sliced = Number.isFinite(limitNum) && limitNum > 0 ? matched.slice(-Math.floor(limitNum)) : matched;
+    return { entries: sliced, total };
+  };
+  const clearSlot = (slot) => {
+    const existing = logs.get(slot);
+    if (!existing) return 0;
+    const count = existing.length;
+    logs.delete(slot);
+    return count;
+  };
+  const isAppNetworkError = (entry) => {
+    const targetOrigin = app();
+    if (entry.kind !== "network" || !targetOrigin) return false;
+    return entry.origin ? entry.origin === targetOrigin : matchesOrigin(entry.url, targetOrigin);
+  };
   wc.on("did-start-navigation", (e) => {
     try {
-      if (!e.isMainFrame && !e.isSameDocument && e.frame?.parent === wc.mainFrame && /^weft-\d+$/.test(e.frame.name)) came.set(e.frame.name, Date.now());
+      if (!e.isMainFrame && !e.isSameDocument && e.frame?.parent === wc.mainFrame && /^weft-\d+$/.test(e.frame.name)) {
+        const key = slotOf(e.url) || slotOf(e.frame.url) || frameSlots.get(e.frame.name) || e.frame.name;
+        touchLru(frameSlots, e.frame.name, key);
+        touchLru(came, key, Date.now());
+      }
     } catch { /* the frame is gone */ }
-    if (came.size > 200) came.delete(came.keys().next().value);
   });
-  wc.on("console-message", (e) => log(e.frame, `${e.level}: ${String(e.message).slice(0, 1000)}${e.level === "error" && e.sourceId ? ` (${plainAddress(e.sourceId)}:${e.lineNumber})` : ""}`));
+  wc.on("console-message", (e) => record(e.frame, {
+    kind: "console",
+    level: e.level,
+    text: String(e.message ?? "").slice(0, 1000),
+    source: e.sourceId || "",
+    line: e.lineNumber,
+  }));
   const { webRequest } = wc.session;
   const isCanvasReq = (d) => d.webContentsId === wc.id && d.resourceType !== "mainFrame" && d.frame !== wc.mainFrame;
-  webRequest.onCompleted((d) => { if (d.statusCode >= 400 && isCanvasReq(d)) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`); });
+  webRequest.onCompleted((d) => {
+    if (d.statusCode >= 400 && isCanvasReq(d)) {
+      const origin = URL.parse(d.url)?.origin ?? "";
+      record(d.frame, {
+        kind: "network",
+        level: "error",
+        text: `${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`,
+        url: d.url,
+        origin,
+      });
+    }
+  });
   // The browser itself stops loading a song or a film, when it is paused for example, and calls that a failure too.
-  webRequest.onErrorOccurred((d) => { if (d.error !== "net::ERR_ABORTED" && d.resourceType !== "media" && isCanvasReq(d)) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
+  webRequest.onErrorOccurred((d) => {
+    if (d.error !== "net::ERR_ABORTED" && d.resourceType !== "media" && isCanvasReq(d)) {
+      const origin = URL.parse(d.url)?.origin ?? "";
+      record(d.frame, {
+        kind: "network",
+        level: "error",
+        text: `${d.method} ${plainAddress(d.url)} ${d.error}`,
+        url: d.url,
+        origin,
+      });
+    }
+  });
 
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
@@ -267,9 +451,36 @@ export function hands({ win, app, tell, ask }) {
     tell({ kind: "back", name: borrowed });
   }
 
+  const isFrameDirty = async (frame) => {
+    if (typeof frame?.executeJavaScript !== "function") return true;
+    try {
+      const dirty = await within(500, frame.executeJavaScript(`(() => {
+        for (const el of document.querySelectorAll("input, textarea")) {
+          if (el.type === "checkbox" || el.type === "radio") {
+            if (el.checked !== el.defaultChecked) return true;
+          } else if (el.value !== el.defaultValue) {
+            return true;
+          }
+        }
+        for (const el of document.querySelectorAll("select")) {
+          for (const o of el.options) {
+            if (o.selected !== o.defaultSelected) return true;
+          }
+        }
+        const active = document.activeElement;
+        if (active?.isContentEditable || (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
+        return Boolean(navigator.userActivation?.hasBeenActive);
+      })()`));
+      return Boolean(dirty);
+    } catch {
+      return true;
+    }
+  };
+
   return {
     mine,
     pressed,
+    markInRun,
     writes(on) { writing = on; },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
@@ -362,25 +573,56 @@ export function hands({ win, app, tell, ask }) {
         if (queue.length) giveBack();
       }
     },
-    log: (name) => (logs.get(name) ?? []).map((l) => l.line + (l.times > 1 ? ` (${l.times} times)` : "")),
+    log(name, opts = {}) {
+      const slot = slotForQuery(name, opts?.slot);
+      const raw = logs.get(slot);
+      if (raw) touchLru(logs, slot, raw);
+      const { entries, total } = filterEntries(raw ?? [], opts ?? {});
+      const cleared = opts?.clear === true ? clearSlot(slot) : undefined;
+      return {
+        entries: entries.map((e) => ({ ...e })),
+        total,
+        ...(cleared !== undefined ? { cleared } : {}),
+      };
+    },
     /**
      * The errors that a page has had only since `began`, and still has after `since`, the last change. A page that loads while
      * files change can fail with half of them: what comes right after a change counts only if it comes again.
+     * Avoids destructive auto-reload if the frame has dirty state or user interaction.
      */
-    async errors(name, { began, since }) {
-      const has = (from) => (logs.get(name) ?? []).filter((l) => l.first >= began && l.last >= from && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`))));
-      let found = has(Math.max(since, came.get(name) ?? 0));
-      const frame = found.some((l) => l.last < since + SETTLES) && !acting && wc.mainFrame.frames.find((f) => f.name === name);
-      if (frame) {
+    async errors(name, opts = {}) {
+      const began = parseSince(opts?.began) ?? 0;
+      const since = parseSince(opts?.since) ?? 0;
+      const slot = slotForQuery(name, opts?.slot);
+      const raw = logs.get(slot);
+      if (raw) touchLru(logs, slot, raw);
+      const has = (from) => (logs.get(slot) ?? []).filter((l) =>
+        l.first >= began &&
+        l.last >= from &&
+        ((l.kind === "console" && l.level === "error") || isAppNetworkError(l))
+      );
+      let found = has(Math.max(since, came.get(slot) ?? 0));
+      const frame = opts?.reload !== false && !acting && !borrowed && found.some((l) => l.last < since + SETTLES)
+        ? wc.mainFrame?.frames?.find?.((f) => f.name === name)
+        : null;
+      if (frame && !(await isFrameDirty(frame))) {
         const at = Date.now();
         const later = found.filter((l) => l.last >= since + SETTLES);
-        if (frame.reload()) {
-          for (let i = 0; i < 80 && !(came.get(name) >= at); i++) await sleep(50);
+        if (frame.reload?.()) {
+          for (let i = 0; i < 80 && !(came.get(slot) >= at); i++) await sleep(50);
           await sleep(SETTLES / 2);
           found = [...later, ...has(at)];
         }
       }
-      return [...new Set(found.map((l) => l.line))].slice(0, 10);
+      const { entries } = filterEntries(found, {
+        level: opts?.level,
+        kind: opts?.kind,
+        search: opts?.search,
+        limit: opts?.limit,
+      });
+      if (opts?.clear === true) clearSlot(slot);
+      const lines = [...new Set(entries.map(formatEntryLine))];
+      return opts?.limit !== undefined && opts?.limit !== null && opts?.limit !== "" ? lines : lines.slice(0, 10);
     },
     /** No agent uses a page any more. */
     rest() {

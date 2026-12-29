@@ -101,7 +101,17 @@ func (s *Server) pageTools() {
 			return s.onPage(ctx, u, "design", in)
 		})
 	add(s, "page_log", "Read the log of a page", looks, "Gives the last console messages, errors and failed requests of a page.", nil,
-		func(ctx context.Context, u use, in onPage) (tools.Result, error) { return s.onPage(ctx, u, "log", in) })
+		func(ctx context.Context, u use, in struct {
+			Page   string `json:"page,omitempty" about:"path; default: last"`
+			Level  string `json:"level,omitempty" one:"log|warn|error|info|debug|network"`
+			Kind   string `json:"kind,omitempty" one:"console|network"`
+			Since  string `json:"since,omitempty" about:"ISO/ms"`
+			Limit  int    `json:"limit,omitempty"`
+			Search string `json:"search,omitempty"`
+			Clear  bool   `json:"clear,omitempty"`
+		}) (tools.Result, error) {
+			return s.onPage(ctx, u, "log", in)
+		})
 	add(s, "page_wait", "Wait for a page", looks, "Waits until a page has loaded, or shows a text.", nil,
 		func(ctx context.Context, u use, in struct {
 			Page    string `json:"page,omitempty" about:"path such as /trips; left out: the page you used last"`
