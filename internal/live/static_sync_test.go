@@ -52,6 +52,33 @@ func TestSyncStaticAssetMavenAndGradle(t *testing.T) {
 	if err != nil || string(gotGradle) != "body { color: green; }" {
 		t.Fatalf("unexpected gradle content: %q err=%v", string(gotGradle), err)
 	}
+	// Same-byte-size edit with an older mtime than dest must still sync via content comparison, leaving no temp files.
+	if err := os.WriteFile(src, []byte("body { color: #000; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mavenDest := filepath.Join(dir, "target", "classes", "static", "styles.css")
+	if err := os.WriteFile(mavenDest, []byte("body { color: #fff; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-10 * time.Second)
+	future = time.Now().Add(10 * time.Second)
+	_ = os.Chtimes(src, past, past)
+	_ = os.Chtimes(mavenDest, future, future)
+	if n := syncStaticTree(dir, ""); n < 1 {
+		t.Fatalf("expected same-size edit with older mtime to sync, got %d", n)
+	}
+	if got, err := os.ReadFile(mavenDest); err != nil || string(got) != "body { color: #000; }" {
+		t.Fatalf("expected updated same-size content, got %q err=%v", string(got), err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(mavenDest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".tmp" {
+			t.Fatalf("leftover temp file %q after atomic sync", e.Name())
+		}
+	}
 }
 
 func TestSpringBootDetectionAndStage(t *testing.T) {

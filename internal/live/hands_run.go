@@ -98,7 +98,7 @@ func (s *Server) programs(ss *session, id string) ([]*proc, error) {
 		return nil, agent.Refused("Another project is open now.")
 	}
 	if !ss.approved {
-		return nil, agent.Refused("The person has not approved how this project runs yet. They do that with Run in weft.")
+		return nil, agent.Refused("The person has not approved how this project runs yet. Propose the run command(s) in a ```weft-run JSON block so they can approve and run them in weft.")
 	}
 	var list []*proc
 	for _, p := range ss.procs {
@@ -115,7 +115,7 @@ func (s *Server) programs(ss *session, id string) ([]*proc, error) {
 // settled waits for programs to answer HTTP requests, and says how they are.
 func (s *Server) settled(ctx context.Context, list []*proc) string {
 	var lastOut []string
-	for range 225 { // up to 45s for JVM/Spring Boot or slow dev server builds
+	for range 175 { // up to 35s so settled() finishes before patience (45s)
 		s.mu.Lock()
 		busy := false
 		var out []string
@@ -128,7 +128,7 @@ func (s *Server) settled(ctx context.Context, list []*proc) string {
 				line += " at " + p.Address + " (ready)"
 			case p.Address != "":
 				line += " at " + p.Address + " (starting)"
-				if p.Pages {
+				if p.Pages || p.Status == running {
 					busy = true
 				}
 			case p.Status == waiting || p.Status == setup || p.Pages:

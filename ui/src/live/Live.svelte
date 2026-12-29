@@ -110,6 +110,9 @@
       model.reload(canvas, was);
       return was;
     },
+    reloaded() {
+      changesReady = false;
+    },
     async picture(name) {
       // The canvas moves for a picture, so it waits until the person's hands are off it.
       for (let i = 0; i < 100 && (Date.now() - touched < 1000 || panning || gliding || altHeld || commenting || choosing || taking); i++) await new Promise((ok) => setTimeout(ok, 100));
@@ -722,7 +725,10 @@
   }
   /** Unsaved text stays kept when the project closes. Only if that did not work, weft asks. */
   const mayLeave = (to = "Open the other project") => drafts.now() || !code.dirty.length || confirm(`${code.dirty.map((t) => t.path).join(", ")} ${code.dirty.length === 1 ? "has" : "have"} changes that are not saved and could not be kept. ${to} without saving them?`);
-  const openProject = async (folder: string) => (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)).then(moved) : false;
+  const openProject = async (folder: string) => {
+    if (leaving) return false;
+    return (folder === project?.folder || await mayStop()) && mayLeave() ? act(core.openProject(folder)).then(moved) : false;
+  };
   /** What was typed or said in the other place is not about this one. */
   function moved<T>(ok: T) { if (ok) { address = ""; adding = null; } return ok; }
 
@@ -1192,6 +1198,7 @@
     void [canvasNow(), gliding];
     clearTimeout(keepTimer);
     keepTimer = window.setTimeout(keepCanvas, 600);
+    return () => { clearTimeout(keepTimer); keepTimer = 0; };
   });
 
   // Export of the page that was used last, of all pages, or of the chosen element.
@@ -1333,7 +1340,7 @@
     }
     else if (m.kind === "wheel") {
       const a = canvas.artboards.find((x) => x.id === frame.artboard)!;
-      gliding = false;
+      stopGlide();
       byHand = true;
       touched = Date.now();
       if (m.zoom || chosenSettings.now["canvas.wheel"] === "zoom" && !m.dx) cam = model.zoomAt(cam, model.wheelZoom(m.dy), cam.x + (a.x + m.x) * cam.z, cam.y + (a.y + m.y) * cam.z);
@@ -1360,13 +1367,24 @@
   });
   function awaited(f: HTMLIFrameElement) {
     const name = f.name;
-    const timer = setTimeout(() => { if (!since[name] && !fell[name]) fell[name] = "slow"; }, 2000);
-    return () => { clearTimeout(timer); delete fell[name]; };
+    let timer = 0;
+    const stop = $effect.root(() => {
+      $effect(() => {
+        if (!begun.has(name) || since[name]) {
+          clearTimeout(timer);
+          timer = 0;
+          return;
+        }
+        if (!timer) timer = window.setTimeout(() => { if (!since[name] && !fell[name]) fell[name] = "slow"; }, 2000);
+        return () => { clearTimeout(timer); timer = 0; };
+      });
+    });
+    return () => { stop(); clearTimeout(timer); delete fell[name]; };
   }
   function frameLoaded(name: string) {
     const before = lastLoad[name] ?? 0;
     lastLoad[name] = Date.now();
-    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) fell[name] = "failed"; }, 500);
+    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) fell[name] = "failed"; }, 2500);
   }
   const fate = (a: model.Artboard) => fell[canvas.frames.find((f) => f.artboard === a.id)?.name ?? ""];
   const says = { slow: "still loading", failed: "did not load" };
@@ -1564,10 +1582,15 @@
 
   // The camera glides to a place that was chosen, and follows the hand at once.
   let glideTimer = 0;
+  function stopGlide() {
+    clearTimeout(glideTimer);
+    glideTimer = 0;
+    gliding = false;
+  }
   function glide() {
     gliding = true;
     clearTimeout(glideTimer);
-    glideTimer = window.setTimeout(() => (gliding = false), 260);
+    glideTimer = window.setTimeout(() => { glideTimer = 0; gliding = false; }, 320);
   }
 
   const toolRoom = 44; // the tools lie at the bottom
@@ -1727,7 +1750,7 @@
     seenAs = { cam: was, left: seen.left, top: seen.top };
     taking = true;
     if (larger) {
-      gliding = false;
+      stopGlide();
       closeUp = true;
       cam = { z, x: -(a.x + r.x) * z, y: -(a.y + r.y) * z };
     }
@@ -2025,7 +2048,7 @@
     if ((e.target as HTMLElement).closest("form, .over")) return;
     touched = Date.now();
     e.preventDefault();
-    gliding = false;
+    stopGlide();
     byHand = true;
     const r = view.getBoundingClientRect();
     const unit = e.deltaMode === 1 ? 16 : 1;
@@ -2037,7 +2060,7 @@
   function pan(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest("button, form")) return;
-    gliding = false;
+    stopGlide();
     panning = true;
     byHand = true;
     const from = { px: e.clientX, py: e.clientY, x: cam.x, y: cam.y };

@@ -142,6 +142,9 @@ func (s *Server) agentRoutes() {
 	}) (any, error) {
 		return done, m.SignIn(in.Thread, in.Way)
 	})
+	threads(s, "/live/threads/logout", func(_ context.Context, m *agent.Manager, in thread) (any, error) {
+		return done, m.Logout(in.Thread)
+	})
 	threads(s, "/live/threads/keep", func(ctx context.Context, m *agent.Manager, in struct {
 		thread
 		Path string

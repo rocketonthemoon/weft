@@ -1,6 +1,8 @@
 package live
 
 import (
+	"bytes"
+	"crypto/rand"
 	"io/fs"
 	"os"
 	"path"
@@ -11,6 +13,23 @@ import (
 // staticSubdirs are JVM classpath resource subdirectories that can be synced directly into the build output
 // without restarting a running Spring Boot / Maven / Gradle process.
 var staticSubdirs = []string{"static", "public", "templates", "resources"}
+
+// writeFileAtomic writes data via a sibling temp file and renames it into place inside root.
+func writeFileAtomic(root *os.Root, dest string, data []byte) error {
+	rel := filepath.FromSlash(dest)
+	if err := root.MkdirAll(filepath.FromSlash(path.Dir(dest)), 0o755); err != nil {
+		return err
+	}
+	tmp := filepath.FromSlash(path.Join(path.Dir(dest), "."+path.Base(dest)+".weft-"+rand.Text()[:8]+".tmp"))
+	if err := root.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := root.Rename(tmp, rel); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	return nil
+}
 
 // syncStaticAsset mirrors a single modified static resource (e.g. src/main/resources/static/styles.css) into
 // an existing Maven (target/classes) or Gradle (build/resources/main) output directory. Returns true if synced.
@@ -50,10 +69,7 @@ func syncStaticAsset(projectDir, relPath string) (bool, error) {
 			continue
 		}
 		dest := path.Join(outDir, sub)
-		if err := root.MkdirAll(filepath.FromSlash(path.Dir(dest)), 0o755); err != nil {
-			return synced, err
-		}
-		if err := root.WriteFile(filepath.FromSlash(dest), data, 0o644); err != nil {
+		if err := writeFileAtomic(root, dest, data); err != nil {
 			return synced, err
 		}
 		synced = true
@@ -98,15 +114,21 @@ func syncStaticTree(projectDir, moduleDir string) int {
 			var data []byte
 			for _, outDir := range targets {
 				dest := path.Join(outDir, relFromResources)
-				if dInfo, err := root.Stat(filepath.FromSlash(dest)); err == nil && !sInfo.ModTime().After(dInfo.ModTime()) && sInfo.Size() == dInfo.Size() {
-					continue
-				}
-				if data == nil {
+				dInfo, dErr := root.Stat(filepath.FromSlash(dest))
+				if data == nil && (dErr != nil || sInfo.ModTime().After(dInfo.ModTime()) || sInfo.Size() != dInfo.Size() || sInfo.Size() <= 512<<10) {
 					if data, err = root.ReadFile(filepath.FromSlash(p)); err != nil {
 						return nil
 					}
 				}
-				if root.MkdirAll(filepath.FromSlash(path.Dir(dest)), 0o755) == nil && root.WriteFile(filepath.FromSlash(dest), data, 0o644) == nil {
+				if dErr == nil && !sInfo.ModTime().After(dInfo.ModTime()) && sInfo.Size() == dInfo.Size() {
+					if sInfo.Size() > 512<<10 {
+						continue
+					}
+					if existing, err := root.ReadFile(filepath.FromSlash(dest)); err == nil && bytes.Equal(existing, data) {
+						continue
+					}
+				}
+				if writeFileAtomic(root, dest, data) == nil {
 					copied++
 				}
 			}

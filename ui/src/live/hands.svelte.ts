@@ -30,6 +30,7 @@ interface Weft {
   canvas(): Canvas;
   front(): string; // the page that the person used last
   open(address: string): Artboard;
+  reloaded?(): void; // called after a hard reload initiated by an agent
   picture(name: string): Promise<string | null>;
   show(a: Artboard): void; // unless the person is busy
   /** Pages of the web, in tabs of their own. */
@@ -63,6 +64,7 @@ export class Hands {
       const now = () => {
         if (this.#left.has(id)) throw new No("The person stopped this.");
       };
+      if (m.what === "open_pages") return { is: { names: this.#weft.canvas().artboards.map((a) => a.path) } };
       if (!this.#shell) throw new No("There are no pages here.");
       if (m.what === "web") return { is: await this.#weft.web(m, () => this.#left.has(id)) };
       if (/^(show|canvas|design|export|unsaved)$/.test(m.what)) {
@@ -312,14 +314,23 @@ export class Hands {
     const r = (await this.#shell!.ask(name, "read", "", 0, 6000)) as { says?: string; next?: number; all?: number } | null;
     return r?.says ? `${r.says}${r.next ? `\n(${r.all} lines in all; page_read goes on with from ${r.next})` : ""}` : "";
   }
-  /** The errors in the log of a page; with those from before: only the new ones. */
-  async #wrongs(name: string): Promise<string[]>;
-  async #wrongs(name: string, before: string[]): Promise<string>;
-  async #wrongs(name: string, before?: string[]) {
+  /** The errors in the log of a page; with those from before: only new or repeated ones, plus an explicit clean status. */
+  async #wrongs(name: string): Promise<Map<string, number>>;
+  async #wrongs(name: string, before: Map<string, number>): Promise<string>;
+  async #wrongs(name: string, before?: Map<string, number>) {
     const all = (((await this.#shell!.hands("log", name)) as string[] | null) ?? []).filter((l) => /^(error|failed request):/.test(l));
-    if (!before) return all;
-    const fresh = all.filter((l) => !before.includes(l));
-    return fresh.length ? `New errors in the log:\n${fresh.slice(-5).map((l) => `  ${l.slice(0, 300)}`).join("\n")}` : "";
+    const counts = new Map<string, number>();
+    const bases: { base: string; raw: string; count: number }[] = [];
+    for (const l of all) {
+      const m = / \((\d+) times\)$/.exec(l);
+      const base = m ? l.slice(0, m.index) : l;
+      const count = m ? Number(m[1]) : 1;
+      counts.set(base, count);
+      bases.push({ base, raw: l, count });
+    }
+    if (!before) return counts;
+    const fresh = bases.filter((b) => b.count > (before.get(b.base) ?? 0));
+    return fresh.length ? `Console errors:\n${fresh.slice(-5).map((b) => `  ${b.raw.slice(0, 300)}`).join("\n")}` : "Console errors: none.";
   }
 
   /** What went wrong on the pages since an agent changed something. A server and a page need a moment until they show that. */
@@ -333,7 +344,7 @@ export class Hands {
 
   async #open(m: Errand, now: () => void): Promise<Seen> {
     const u = this.#address(m.in.page ?? "/");
-    if (m.in.hardReload) await this.#shell!.clearCache?.();
+    // guard.mjs already enforces no-cache / no-store on every preview request for the app origin, so avoid flushing the whole Electron session cache here.
     const c = this.#weft.canvas();
     const path = pagePath(u.href, c.routes);
     const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === path)?.id);
@@ -341,11 +352,12 @@ export class Hands {
     const a = this.#weft.open(u.href);
     const f = this.#weft.canvas().frames.find((x) => x.artboard === a.id);
     if (!f) throw new No("The page could not be put on the canvas.");
-    const wrong = there?.name === f.name ? await this.#wrongs(f.name) : [];
+    const wrong = !m.in.hardReload && there?.name === f.name ? await this.#wrongs(f.name) : new Map<string, number>();
     this.#last.set(m.thread, { frame: f.name, artboard: a.id });
     if (there && there.name !== f.name) delete this.pages[there.name];
     this.#take(f.name, m);
     const title = await this.#settle(f.name, now, 30_000);
+    if (m.in.hardReload) this.#weft.reloaded?.();
     const page = this.#shows(f.name);
     const png = m.in.screenshot ? (await this.#weft.picture(f.name)) ?? undefined : undefined;
     const body = m.in.quiet ? "" : await this.#start(f.name);

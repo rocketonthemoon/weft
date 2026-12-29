@@ -268,13 +268,27 @@ func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
 			m.entryChanged(t, e)
 		}
 		return "", Refused("The person stopped this.")
+	case instead != nil && (len(instead.Images) > 0 || len(instead.Files) > 0 || len(instead.Marks) > 0 || instead.About != nil):
+		t.wait(*instead, true)
+		m.headChanged(t)
+		m.save(t)
+		if own && e.Tool.Status == "in_progress" {
+			e.Tool.Status = "completed"
+			m.entryChanged(t, e)
+		}
+		return "", Refused("The person sent a reply with attachments instead of picking an option. It comes as their next message, so end your turn now.")
 	case instead != nil && strings.TrimSpace(instead.Text) != "":
 		answer = strings.TrimSpace(instead.Text)
 	case strings.HasPrefix(id, "opt:"):
 		var idx int
-		if _, err := fmt.Sscanf(id, "opt:%d", &idx); err == nil && idx >= 0 && idx < len(q.Options) {
-			answer = q.Options[idx]
+		if _, err := fmt.Sscanf(id, "opt:%d", &idx); err != nil || idx < 0 || idx >= len(q.Options) {
+			if own && e.Tool.Status == "in_progress" {
+				e.Tool.Status = "stopped"
+				m.entryChanged(t, e)
+			}
+			return "", Refused("That option does not exist.")
 		}
+		answer = q.Options[idx]
 	case id == "custom":
 		if own && e.Tool.Status == "in_progress" {
 			e.Tool.Status = "completed"

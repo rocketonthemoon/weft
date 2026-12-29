@@ -41,7 +41,7 @@ export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 export interface Waiting { id: number; text: string; given?: boolean; kept?: boolean; from?: string }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
-  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; signing?: "browser" | "terminal"; signInUrl?: string; stopping?: boolean;
+  options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; canLogout?: boolean; signing?: "browser" | "terminal"; signInUrl?: string; stopping?: boolean;
   halted?: boolean; goal?: Goal; quota?: Quota; failing?: string[]; // checks that failed at the end
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: Waiting[]; midway?: boolean /* it reads messages while it works */; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;

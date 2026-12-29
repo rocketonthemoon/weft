@@ -227,6 +227,7 @@ type Head struct {
 	Options  []Option  `json:"options"`
 	Commands []Command `json:"commands"`
 	Ways      []Way     `json:"ways,omitempty"`
+	CanLogout bool      `json:"canLogout,omitempty"`
 	Signing   string    `json:"signing,omitempty"`   // where the person signs in now: browser or terminal
 	SignInURL string    `json:"signInUrl,omitempty"` // URL printed by the agent during browser sign-in, if any
 	Stopping  bool      `json:"stopping,omitempty"`  // the person stopped it, and it is not over yet

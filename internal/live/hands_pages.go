@@ -92,8 +92,7 @@ func (s *Server) pageTools() {
 		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
 			return s.onPage(ctx, u, "picture", in)
 		})
-	add(s, "design_picture", "Take a picture of a design", looks, "Gives a picture of an artboard of a design. A design is a file of the project that ends in .weft, for screens that are drawn without an app: "+
-		"plain HTML and CSS in which each <section data-board=\"Name\"> right in the body is an artboard, placed by its left, top, width and height. You make and change designs with your file tools, and weft shows them on its canvas at once; show opens one. Scripts never run there.", nil,
+	add(s, "design_picture", "Take a picture of a design", looks, "Picture of an artboard in a .weft design file: plain HTML/CSS where each top-level <section data-board=\"Name\"> is an artboard (no scripts). Edit with file tools; weft previews live.", nil,
 		func(ctx context.Context, u use, in struct {
 			File     string `json:"file" about:"the design, such as design.weft"`
 			Artboard string `json:"artboard,omitempty" about:"its name; left out: the first one"`

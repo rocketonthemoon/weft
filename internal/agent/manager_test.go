@@ -898,6 +898,118 @@ func TestAskQuestionCustomAnswer(t *testing.T) {
 	}
 }
 
+// Attachment replies on ask_question are queued as the next message, and out-of-range opt:N returns an error.
+func TestAskQuestionAttachmentsAndInvalidOption(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.m.mu.Unlock()
+	b.must(err)
+	h := &Hand{m: b.m, t: x}
+
+	waitCard := func() int {
+		for range 100 {
+			b.m.mu.Lock()
+			for _, e := range slices.Backward(x.entries) {
+				if e.Tool != nil && e.Tool.Question != nil && len(e.Tool.Choices) == 3 && e.Tool.Status == "in_progress" {
+					id := e.ID
+					b.m.mu.Unlock()
+					return id
+				}
+			}
+			b.m.mu.Unlock()
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("ask_question entry did not appear")
+		return 0
+	}
+
+	// 1. Out-of-range opt:N is rejected by Answer, and direct delivery to AskQuestion returns an error instead of ("", nil).
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := h.AskQuestion(t.Context(), Question{Text: "Pick one", Options: []string{"A", "B"}})
+		done1 <- err
+	}()
+	card1 := waitCard()
+	if err := b.m.Answer(b.thread, card1, "opt:99", nil); err == nil {
+		t.Fatal("expected Answer to reject out-of-range opt:99")
+	}
+	b.m.mu.Lock()
+	ch := x.asked[card1]
+	delete(x.asked, card1)
+	b.m.mu.Unlock()
+	ch <- said{choice: "opt:99"}
+	if err := <-done1; err == nil {
+		t.Fatal("expected AskQuestion to return error for out-of-range opt:99")
+	}
+
+	// 2. Attachment reply queues the message on the thread instead of dropping it.
+	done2 := make(chan error, 1)
+	go func() {
+		_, err := h.AskQuestion(t.Context(), Question{Text: "Which mockup?", Options: []string{"A", "B"}})
+		done2 <- err
+	}()
+	card2 := waitCard()
+	b.must(b.m.Answer(b.thread, card2, "custom", &Request{Files: []string{"design.png"}}))
+	if err := <-done2; err == nil {
+		t.Fatal("expected refusal telling agent to end turn for queued attachment reply")
+	}
+	b.m.mu.Lock()
+	queued := len(x.queue)
+	b.m.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("expected attachment reply queued (len=1), got %d", queued)
+	}
+}
+
+// When Control (weft MCP tools) is attached, weft briefs each fresh session once on non-command prompts.
+func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.m.Control = &Control{
+		Address: "http://127.0.0.1:0/agent/mcp",
+		Program: []string{"weft-mcp"},
+		Known:   func(string) (string, bool) { return "", false },
+		Takes:   func(string, string) bool { return false },
+	}
+	b.start()
+	first := b.ask("tell")
+	if !strings.Contains(first, "weft MCP server") || !strings.Contains(first, "weft-checks") || !strings.Contains(first, "weft-run") || !strings.Contains(first, ".weft") {
+		t.Fatalf("expected weftIntro on first prompt, got: %s", first)
+	}
+	second := b.ask("tell")
+	if strings.Contains(second, "weft MCP server") {
+		t.Fatalf("expected weftIntro only once per session, got again: %s", second)
+	}
+}
+
+func TestLogout(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, map[string]string{
+		"FAKE_SIGNIN": filepath.Join(t.TempDir(), "in"),
+		"FAKE_LOGOUT": "1",
+	})
+	h, err := b.m.New(b.agent)
+	b.must(err)
+	b.thread = h.ID
+	h, _ = b.until(SignIn)
+	if !h.CanLogout {
+		t.Fatalf("expected CanLogout=true when agent advertises auth.logout")
+	}
+	b.must(b.m.SignIn(b.thread, "easy"))
+	h, _ = b.until(Idle)
+	if !h.CanLogout {
+		t.Fatalf("expected CanLogout=true after sign-in")
+	}
+	b.must(b.m.Logout(b.thread))
+	h, _ = b.until(SignIn)
+	if h.Problem != "" {
+		t.Fatalf("unexpected problem after logout: %q", h.Problem)
+	}
+}
+
 // Retry must work even while browser sign-in is waiting (head.Status == Starting, Signing == "browser").
 func TestSignInRetryDuringBrowserAuth(t *testing.T) {
 	t.Parallel()

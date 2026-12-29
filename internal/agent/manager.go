@@ -144,9 +144,10 @@ type thread struct {
 	repaired  string            // what they found the last time
 	freely    string            // the mode of the agent before the person wanted to be asked always
 	holds     int               // how often weft put it back into the one that asks, in this turn
-	key       string            // the running agent uses weft's tools with it
-	doing     context.Context   // ends with the turn, or when it is stopped
-	endDoing  context.CancelFunc
+	key        string            // the running agent uses weft's tools with it
+	introduced bool              // whether this ACP session received weft's capability briefing
+	doing      context.Context   // ends with the turn, or when it is stopped
+	endDoing   context.CancelFunc
 }
 
 // Request is what the person asks.
@@ -575,6 +576,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		t.head.Met = true
 		t.head.Quota = nil
 		t.head.Ways = ways(p.init.AuthMethods)
+		t.head.CanLogout = p.init.AgentCapabilities.Auth.Logout != nil
 		over := m.closed
 		m.mu.Unlock()
 		if over {
@@ -621,6 +623,7 @@ func (m *Manager) connectOnce(t *thread) error {
 			m.note(t, "The agent does not remember this thread. It starts again from here, without what was said above.")
 		}
 		t.session = string(r.SessionId)
+		t.introduced = false
 		m.mu.Unlock()
 	}
 	m.mu.Lock()
@@ -673,6 +676,50 @@ func terminalAuthArgs(base, extra []string) []string {
 		}
 	}
 	return append(out, extra...)
+}
+
+// Logout signs out of an agent that supports ACP logout, then restarts it so the person can sign in again.
+func (m *Manager) Logout(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	if t.proc == nil || !t.head.CanLogout || t.inTurn || t.head.Signing != "" || t.head.Status == Starting {
+		return Refused("The agent can't sign out right now.")
+	}
+	p := t.proc
+	was := t.head.Status
+	t.head.Status, t.head.Problem, t.head.Signing, t.head.SignInURL = Starting, "", "", ""
+	m.headChanged(t)
+	m.turns.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, err := p.conn.Logout(ctx, acp.LogoutRequest{})
+		var need *acp.RequestError
+		if err != nil && (!errors.As(err, &need) || need.Code != -32000) {
+			m.mu.Lock()
+			t.head.Status = was
+			t.head.Problem = plain(err)
+			m.headChanged(t)
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Lock()
+		t.session = ""
+		t.introduced = false
+		t.head.Options = []Option{}
+		t.head.Commands = []Command{}
+		t.head.Quota = nil
+		t.head.Problem = ""
+		m.save(t)
+		m.headChanged(t)
+		m.mu.Unlock()
+		p.stop()
+		m.start(t)
+	})
+	return nil
 }
 
 // SignIn signs in the way that the person chose, then goes on. No way gives up the one that waits for the browser.
@@ -1240,6 +1287,9 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	t.cancel = cancel
 	blocks := []acp.ContentBlock{}
 	command := r.command(t.head.Commands)
+	if m.Control != nil && !t.introduced && !command {
+		blocks = append(blocks, acp.TextBlock(weftIntro))
+	}
 	if len(t.tell) > 0 && !command { // it waits for the next words then
 		blocks = append(blocks, acp.TextBlock("[Since your last answer: "+strings.Join(t.tell, " ")+"]"))
 	}
@@ -1268,11 +1318,25 @@ func (m *Manager) send(t *thread, r Request) (acp.StopReason, error) {
 	m.mu.Lock()
 	if !command {
 		t.tell = nil
+		if m.Control != nil {
+			t.introduced = true
+		}
 	}
 	t.spent(res.Usage)
 	m.mu.Unlock()
 	return res.StopReason, nil
 }
+
+// weftIntro briefs an agent once per fresh session so it proactively uses weft's MCP tools and structured blocks
+// when the person asks to run the app, find checks, inspect pages, or create/edit .weft designs.
+const weftIntro = "[You are running inside weft, a desktop app connected via the weft MCP server. " +
+	"Prefer weft's MCP tools over shell or browser workarounds: " +
+	"weft_state to inspect the project, running programs, pages, and checks; " +
+	"app_run to start/stop/restart approved programs (or if unapproved, propose commands in a ```weft-run JSON array of {\"name\",\"command\",\"dir\",\"pages\"}); " +
+	"page_open/page_read/page_do/page_picture/page_log to inspect live pages; " +
+	"ask_question when the person must choose between options. " +
+	"To find or propose project checks (types, lint, build, tests), reply with a ```weft-checks JSON array of {\"name\",\"command\",\"dir\",\"slow\"} without running or modifying files unless asked. " +
+	"To create or edit designs without an app, edit *.weft HTML/CSS files (each top-level <section data-board=\"Name\"> is an artboard, no scripts) and preview them with design_picture or show.]"
 
 // command says whether the person wrote one of the agent's own commands, such as /review. "/about is too wide" is not one.
 func (r *Request) command(list []Command) bool {

@@ -470,7 +470,7 @@ test("an action says what came of it, so the agent need not read the page again"
   assert.ok(!/Book a trip/.test(done), "what did not change is not said again");
   assert.match(await steps("/book.html", { do: "scroll", text: "down" }), /Nothing that can be read changed/);
   await page("Book").locator("#far").evaluate((b) => { b.onclick = () => { console.error("it broke on the way"); }; });
-  assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /New errors in the log:\s*error: it broke on the way/);
+  assert.match(await steps("/book.html", { do: "click", element: of("“Far away”") }), /Console errors:\s*error: it broke on the way/);
 });
 
 test("an agent gives work to another one, and the person sees both", async () => {
