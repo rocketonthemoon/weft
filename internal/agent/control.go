@@ -152,7 +152,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 	m, t := h.m, h.t
 	m.mu.Lock()
 	ask := !w.Looks && (w.Each || t.head.Access == AskAlways || w.Risky && t.head.Access != Full)
-	if ask && w.Rule != "" && m.allowed(w.Rule) {
+	if ask && !w.Each && w.Rule != "" && m.allowed(w.Rule) {
 		ask = false
 	}
 	e := h.entry(w.Tool)
@@ -348,11 +348,12 @@ func (m *Manager) SetAccess(ctx context.Context, id, access string) error {
 		m.mu.Unlock()
 		return err
 	}
-	was := t.head.Access
+	was := map[*thread]string{t: t.head.Access}
 	t.head.Access = access
 	changed := []*thread{t}
 	for _, x := range m.helpers(t) { // none may do more than the one that started it
 		if m.load(x) == nil && rank(x.head.Access) > rank(access) {
+			was[x] = x.head.Access
 			x.head.Access = access
 			changed = append(changed, x)
 		}
@@ -366,17 +367,27 @@ func (m *Manager) SetAccess(ctx context.Context, id, access string) error {
 		m.free(ctx, t)
 		return nil
 	}
+	var held []*thread
 	for _, x := range changed {
-		if herr := m.hold(x); herr != nil && x == t { // weft must not say that it asks always then
+		if herr := m.hold(x); herr != nil { // weft must not say that it asks always then
 			err = herr
+			break
 		}
+		held = append(held, x)
 	}
 	if err != nil {
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		t.head.Access = was
-		m.headChanged(t)
-		m.save(t)
+		for _, x := range changed {
+			x.head.Access = was[x]
+			m.headChanged(x)
+			m.save(x)
+		}
+		m.mu.Unlock()
+		for _, x := range held {
+			if was[x] != AskAlways {
+				m.free(ctx, x)
+			}
+		}
 	}
 	return err
 }

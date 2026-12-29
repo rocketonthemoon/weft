@@ -438,3 +438,67 @@ func TestUndoSaysThatCommitsStay(t *testing.T) {
 		}
 	}
 }
+
+func TestEachOverridesAllowedRule(t *testing.T) {
+	b, _ := guard(t, AskRisky, nil)
+	h := &Hand{b.m, b.of(b.thread)}
+	rule := ToolRule("danger", "x")
+	b.must(b.m.Store.Allow(t.Context(), b.opts.Project, rule))
+
+	if b.asked(func(ctx context.Context) error {
+		return h.May(ctx, Wish{Tool: "danger", Words: "do x", Risky: true, Rule: rule})
+	}) {
+		t.Fatal("allowed rule should bypass non-Each prompt")
+	}
+	if !b.asked(func(ctx context.Context) error {
+		return h.May(ctx, Wish{Tool: "danger", Words: "do x", Each: true, Rule: rule})
+	}) {
+		t.Fatal("allowed rule bypassed Each: true")
+	}
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}
+
+func TestSetAccessRollsBackHelpersOnHoldFailure(t *testing.T) {
+	b := newBench(t, map[string]string{"FAKE_BOLD": "1"})
+	stubborn, err := b.opts.Agents.Save(t.Context(), Config{
+		Name:    "Stubborn",
+		Command: os.Args[0],
+		Env:     map[string]string{"FAKE_AGENT": "1", "FAKE_BOLD": "always"},
+	}, nil)
+	b.must(err)
+
+	parent := b.start()
+	b.must(b.m.SetAccess(t.Context(), parent, Full))
+	h := b.hand()
+	helper, err := h.Begin(stubborn.ID, "Help", "say hi")
+	b.must(err)
+	if _, _, err := h.Told(t.Context(), helper, false, true); err != nil {
+		t.Fatal(err)
+	}
+	b.must(b.m.SetAccess(t.Context(), helper, AskRisky))
+	b.must(b.m.Stop(parent))
+	b.until(Idle)
+
+	if err := b.m.SetAccess(t.Context(), parent, AskAlways); err == nil || !strings.Contains(err.Error(), "did not agree") {
+		t.Fatalf("want helper hold failure, got %v", err)
+	}
+	b.accessIs(Full)
+	b.modeIs("auto")
+	if x, _, err := b.m.Read(t.Context(), helper); err != nil || x.Access != AskRisky {
+		t.Fatalf("helper access = %q, err = %v; want %q", x.Access, err, AskRisky)
+	}
+}
+
+func TestBeginRejectsEmptyText(t *testing.T) {
+	b := newBench(t, nil)
+	b.start()
+	h := b.hand()
+	for _, text := range []string{"", "   \n\t  "} {
+		if _, err := h.Begin(b.agent, "Empty", text); err == nil {
+			t.Errorf("Begin accepted empty text %q", text)
+		}
+	}
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}

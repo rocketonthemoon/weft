@@ -55,12 +55,23 @@ func TestWebTool(t *testing.T) {
 
 	// A file goes to the service. One page that can't be read does not hide the others.
 	window = `{"is":{"pages":[{"address":"https://docs.example.com/a.pdf","exa":true},{"address":"https://docs.example.com/b","no":"There is no such site."}]}}`
-	d.has(d.ask(`tool web {"pages":["https://docs.example.com/a.pdf","https://docs.example.com/b"],"from":50}`), "from web_fetch_exa [Showing characters 0 to 8996. Go on with from 8996 to read more.]", "URL: https://docs.example.com/b\nThis was not read: There is no such site.")
-	if sent["offset"] != 50.0 || len(sent) != 3 || len(sent["urls"].([]any)) != 1 {
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/a.pdf","https://docs.example.com/b"]}`), "from web_fetch_exa [Showing characters 0 to 8996. Go on with from 8996 to read more.]", "URL: https://docs.example.com/b\nThis was not read: There is no such site.")
+	if sent["offset"] != 0.0 || len(sent) != 3 || len(sent["urls"].([]any)) != 1 {
 		t.Errorf("sent %v", sent)
 	}
+	// from is allowed for a single page, and rejected for searches or multiple pages.
+	window = `{"is":{"pages":[{"address":"https://docs.example.com/a.pdf","exa":true}]}}`
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/a.pdf"],"from":50}`), "from web_fetch_exa")
+	if sent["offset"] != 50.0 {
+		t.Errorf("sent %v", sent)
+	}
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/a.pdf","https://docs.example.com/b"],"from":50}`), "no: from is only for reading a single page.")
+	d.has(d.ask(`tool web {"search":"runes","from":50}`), "no: from is only for reading a single page, not a search.")
+	// When every page fails, return isError while preserving all diagnostics.
 	window = `{"is":{"pages":[{"address":"https://docs.example.com/b","no":"There is no such site."}]}}`
-	d.has(d.ask(`tool web {"pages":["https://docs.example.com/b"]}`), "There is no such site.")
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/b"]}`), "no: There is no such site.")
+	window = `{"is":{"pages":[{"address":"https://docs.example.com/b","no":"No site B."},{"address":"https://docs.example.com/c","no":"No site C."}]}}`
+	d.has(d.ask(`tool web {"pages":["https://docs.example.com/b","https://docs.example.com/c"]}`), "no:", "No site B.", "No site C.")
 
 	// A search in the browser. What it gave can be read without a question, but nothing of this computer.
 	sent = nil

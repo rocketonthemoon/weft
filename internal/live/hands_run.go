@@ -71,9 +71,13 @@ func (s *Server) runTools() {
 					}
 				}
 				s.mu.Unlock()
-				if list = idle; len(list) == 0 {
+				if len(idle) == 0 {
+					if len(list) > 1 {
+						return tools.Result{Text: "They run already."}, nil
+					}
 					return tools.Result{Text: "It runs already."}, nil
 				}
+				list = idle
 			}
 			if in.Do != "start" {
 				s.end(list)
@@ -84,7 +88,11 @@ func (s *Server) runTools() {
 			for _, p := range list {
 				s.start(u.ss, p)
 			}
-			return tools.Result{Text: s.settled(ctx, list)}, nil
+			out, failed := s.settled(ctx, list)
+			if failed {
+				return tools.Result{}, tools.Mistake(out)
+			}
+			return tools.Result{Text: out}, nil
 		})
 }
 
@@ -113,16 +121,22 @@ func (s *Server) programs(ss *session, id string) ([]*proc, error) {
 }
 
 // settled waits for programs to answer HTTP requests, and says how they are.
-func (s *Server) settled(ctx context.Context, list []*proc) string {
+// It also reports whether any program ended with a nonzero exit code.
+func (s *Server) settled(ctx context.Context, list []*proc) (string, bool) {
 	var lastOut []string
+	var lastFailed bool
 	for range 175 { // up to 35s so settled() finishes before patience (45s)
 		s.mu.Lock()
 		busy := false
+		failed := false
 		var out []string
 		for _, p := range list {
 			line := p.Name + ": " + p.Status
 			switch {
 			case p.Status == ended:
+				if p.Code != 0 {
+					failed = true
+				}
 				line += ", the last it printed:\n" + quoted("output", lastLines(p.past, 30))
 			case p.Ready && p.Address != "":
 				line += " at " + p.Address + " (ready)"
@@ -143,17 +157,18 @@ func (s *Server) settled(ctx context.Context, list []*proc) string {
 			out = append(out, line)
 		}
 		lastOut = out
+		lastFailed = failed
 		s.mu.Unlock()
 		if !busy {
-			return strings.Join(out, "\n")
+			return strings.Join(out, "\n"), failed
 		}
 		select {
 		case <-ctx.Done():
-			return strings.Join(out, "\n")
+			return strings.Join(out, "\n"), failed
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return strings.Join(lastOut, "\n") + "\nIt is still starting. Look again with weft_state and app_output."
+	return strings.Join(lastOut, "\n") + "\nIt is still starting. Look again with weft_state and app_output.", lastFailed
 }
 
 func lastLines(past []byte, n int) string {

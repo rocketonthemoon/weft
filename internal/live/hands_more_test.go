@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"runtime"
@@ -18,6 +19,8 @@ func TestTerminalTool(t *testing.T) {
 	theirs := d.s.session.procs[0].ID
 	d.s.mu.Unlock()
 	d.has(d.ask(`tool terminal {}`), "Give a text, or stop.")
+	d.has(d.ask(`tool terminal {"text":"   "}`), "Give a text, or stop.")
+	d.has(d.ask(`tool terminal {"id":"`+theirs+`","stop":true,"text":"   "}`), "Give a text, or stop.")
 	d.has(d.ask(`tool terminal {"id":"`+theirs+`","text":"echo no"}`), "You have no open terminal with that id")
 	d.has(d.ask(`tool app_output {"id":"`+theirs+`"}`), "There is no such program")
 	if got := d.ask("tool weft_state"); strings.Contains(got, theirs) {
@@ -58,6 +61,72 @@ func TestTerminalTool(t *testing.T) {
 	}
 	d.access(agent.Full)
 	d.has(d.ask(`tool terminal {"id":"`+id+`","text":"exit"}`), "It ended.")
+}
+
+func TestTerminalCancelBeforeWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stop check")
+	}
+	d := newDeck(t, nil)
+	d.access(agent.Full)
+	var termHand *hand
+	for _, h := range d.s.hands {
+		if h.Name == "terminal" {
+			termHand = h
+			break
+		}
+	}
+	if termHand == nil {
+		t.Fatal("terminal tool missing")
+	}
+	key := d.ask("key")
+	h := d.s.session.threads.Hand(key)
+	if h == nil {
+		t.Fatal("missing hand")
+	}
+	d.s.silent = 5 * time.Second
+	u := use{Hand: h, s: d.s, ss: d.s.session}
+	d.s.mu.Lock()
+	before := len(u.ss.procs)
+	d.s.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := termHand.do(ctx, u, json.RawMessage(`{"text":"echo should-not-run"}`))
+		done <- err
+	}()
+	// Wait until the new shell process is registered, then cancel during quiet().
+	var spawned *proc
+	for range 2000 {
+		d.s.mu.Lock()
+		if len(u.ss.procs) > before {
+			spawned = u.ss.procs[len(u.ss.procs)-1]
+		}
+		d.s.mu.Unlock()
+		if spawned != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if spawned == nil {
+		t.Fatal("shell did not spawn")
+	}
+	err := <-done
+	if err == nil || !strings.Contains(err.Error(), "The person stopped this.") {
+		t.Fatalf("expected stopped error, got %v", err)
+	}
+	d.s.mu.Lock()
+	printed := string(spawned.past)
+	open := spawned.term != nil
+	d.s.mu.Unlock()
+	if open {
+		t.Error("spawned shell was left open after cancellation")
+	}
+	if strings.Contains(printed, "should-not-run") {
+		t.Errorf("command was written despite cancellation: %q", printed)
+	}
 }
 
 // A command that is silent at first has not ended, and one that is over is not waited for.

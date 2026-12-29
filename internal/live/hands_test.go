@@ -239,6 +239,24 @@ func TestRunTools(t *testing.T) {
 		t.Errorf("%+v", list)
 	}
 
+	// Plural wording when multiple programs already run, and nonzero exit returns isError with output.
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
+		{Name: "Web", Command: quote(exe) + " an-app", Pages: true},
+		{Name: "Side", Command: quote(exe) + " an-app"},
+	}}, &st, 200)
+	until(t, d.s, "both run", func(s State) bool { return len(s.Processes) == 2 && s.Processes[0].Status == running && s.Processes[1].Status == running })
+	d.has(d.ask(`tool app_run {"do":"start"}`), "They run already.")
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
+		{Name: "Web", Command: quote(exe) + " an-app", Pages: true},
+		{Name: "Bad", Command: "echo boom; exit 3", Pages: true},
+	}}, &st, 200)
+	badID := st.Processes[1].ID
+	d.has(d.ask(`tool app_run {"do":"restart","id":"`+badID+`"}`), "no: Bad: ended", "boom")
+
+	// Restore single Web process before verifying exact wording below.
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{{Name: "Web", Command: quote(exe) + " an-app", Pages: true}}}, &st, 200)
+	until(t, d.s, "web runs again", func(s State) bool { return len(s.Processes) == 1 && s.App != "" })
+
 	// With "Ask always" the same things are asked, but looking is not.
 	d.access(agent.AskAlways)
 	d.has(d.ask("tool weft_state"), "running")
@@ -334,7 +352,7 @@ func TestToolKeys(t *testing.T) {
 func TestEveryToolIsComplete(t *testing.T) {
 	s, _ := server(t)
 	for _, h := range s.hands {
-		if h.risk == 0 || h.label == "" || h.About == "" || h.Looks != (h.risk == looks && h.Name != "goal") { // a goal asks nobody, but changes how the thread goes on
+		if h.risk == 0 || h.label == "" || h.About == "" || h.Looks != (h.risk == looks && h.Name != "goal" && h.Name != "ask_question") { // a goal asks nobody, but changes how the thread goes on; ask_question blocks for user input
 			t.Errorf("%s: %+v", h.Name, h)
 		}
 		for name, p := range h.Input["properties"].(map[string]any) {
@@ -342,5 +360,45 @@ func TestEveryToolIsComplete(t *testing.T) {
 				t.Errorf("%s: %s is not explained", h.Name, name)
 			}
 		}
+	}
+}
+
+func TestAskQuestionGuardrails(t *testing.T) {
+	d := newDeck(t, nil)
+	d.has(d.ask(`tool ask_question {"question":"Pick one","options":["Yes","Yes"]}`), "no: Options must be distinct")
+	d.has(d.ask(`tool ask_question {"question":"Pick one","options":["Yes"," yes "]}`), "no: Options must be distinct")
+
+	key := d.ask("key")
+	r, _ := http.NewRequest("POST", d.origin+handsPath, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Authorization", "Bearer "+key)
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var out struct {
+		Result struct {
+			Tools []struct {
+				Name        string
+				Annotations struct {
+					ReadOnlyHint bool `json:"readOnlyHint"`
+				}
+			}
+		}
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range out.Result.Tools {
+		if tool.Name == "ask_question" {
+			found = true
+			if tool.Annotations.ReadOnlyHint {
+				t.Error("ask_question must not advertise readOnlyHint: true")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("ask_question missing from tools/list")
 	}
 }

@@ -24,7 +24,7 @@ func (s *Server) terminalTools() {
 	}
 	add(s, "terminal", "Use a terminal", danger, "Types into a terminal in weft that the person sees too, for programs that stay open or ask something. Gives what was printed; app_output reads it later.",
 		func(_ context.Context, u use, in typing) (words, error) {
-			if in.Stop == (strings.TrimSpace(in.Text) != "") {
+			if in.Stop && in.Text != "" || !in.Stop && strings.TrimSpace(in.Text) == "" {
 				return words{}, tools.Mistake("Give a text, or stop.")
 			}
 			if strings.ContainsFunc(in.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) {
@@ -71,6 +71,10 @@ func (s *Server) terminalTools() {
 				s.changed()
 				s.mu.Unlock()
 				s.quiet(ctx, p, 0, "", 5*time.Second) // its first line
+				if ctx.Err() != nil {
+					s.end([]*proc{p})
+					return tools.Result{}, agent.Refused("The person stopped this.")
+				}
 			}
 			p, err := s.agentTerm(u, id)
 			if err != nil {
@@ -95,14 +99,14 @@ func (s *Server) terminalTools() {
 			still := s.quiet(ctx, p, from, in.Text, time.Duration(min(in.Seconds, 600))*time.Second)
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			new := min(p.printed-from, len(p.past))
+			printed := min(p.printed-from, len(p.past))
 			text := "Terminal " + id + "."
 			if p.term == nil {
 				text += " It ended."
 			} else if still {
 				text += " It still prints."
 			}
-			return tools.Result{Text: text + "\n" + quoted("what the terminal printed", lastLines(p.past[len(p.past)-new:], 200))}, nil
+			return tools.Result{Text: text + "\n" + quoted("what the terminal printed", lastLines(p.past[len(p.past)-printed:], 200))}, nil
 		})
 }
 

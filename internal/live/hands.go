@@ -375,7 +375,7 @@ func (s *Server) handTools() {
 			return tools.Result{Text: text}, err
 		})
 	aim.Looks = false // nobody is asked, but it does change the goal
-	add(s, "ask_question", "Ask the person a question", looks, "Asks the person a clarifying question with clickable options (and an Other text box). Use this whenever you need the person to choose between options or clarify an ambiguous target.", nil,
+	ask := add(s, "ask_question", "Ask the person a question", looks, "Asks the person a clarifying question with clickable options (and an Other text box). Use this whenever you need the person to choose between options or clarify an ambiguous target.", nil,
 		func(ctx context.Context, u use, in struct {
 			Question string   `json:"question" about:"clear, concise question for the person"`
 			Options  []string `json:"options" about:"2 to 8 short options for the person to choose from"`
@@ -386,8 +386,14 @@ func (s *Server) handTools() {
 				return tools.Result{}, tools.Mistake("Give a question.")
 			}
 			var opts []string
+			seen := make(map[string]bool, len(in.Options))
 			for _, o := range in.Options {
 				if t := strings.TrimSpace(o); t != "" {
+					key := strings.ToLower(t)
+					if seen[key] {
+						return tools.Result{}, tools.Mistake("Options must be distinct: " + t)
+					}
+					seen[key] = true
 					opts = append(opts, t)
 				}
 			}
@@ -400,6 +406,7 @@ func (s *Server) handTools() {
 			}
 			return tools.Result{Text: "The person answered: " + ans}, nil
 		})
+	ask.Looks = false // blocking interactive question, not a read-only call
 	s.scheduleTool()
 	for _, g := range groups {
 		s.group = g.ID
