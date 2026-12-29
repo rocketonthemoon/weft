@@ -6,7 +6,9 @@ import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 
 export interface Errand { what: string; thread: string; by: string; in: Input }
 interface Step { do: string; element?: string; text?: string }
-interface Input { page?: string; match?: PageMatch; began?: number; since?: number; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface LogEntry { at: number; first: number; last: number; times: number; level: string; kind: "console" | "network"; text: string; source?: string; line?: number; frame?: string; url?: string; origin?: string }
+interface LogResult { entries: LogEntry[]; total: number; cleared?: number }
 export type { Input, Seen };
 interface Seen { text?: string; page?: string; says?: string; png?: string; names?: string[]; files?: string[] }
 /** An agent on a page. */
@@ -175,6 +177,20 @@ export class Hands {
     const u = f && URL.parse(f.address);
     return u ? u.pathname + u.search : "";
   }
+  #slotOf(name: string) {
+    const f = this.#frame(name);
+    const u = f && URL.parse(f.address);
+    return u && /^https?:$/.test(u.protocol) ? u.origin + u.pathname + u.search : "";
+  }
+  #formatLog(e: LogEntry, withTime = true) {
+    const prefix = e.kind === "network" ? "failed request" : e.level;
+    const where = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ""})` : "";
+    const inFrame = e.frame ? ` [frame: ${e.frame}]` : "";
+    const meta = e.kind === "network" ? " [network]" : "";
+    const times = e.times > 1 ? ` (${e.times} times)` : "";
+    const ts = withTime && e.at ? ` [${new Date(e.at).toISOString()}]` : "";
+    return `${prefix}: ${e.text}${where}${inFrame}${meta}${times}${ts}`;
+  }
 
   async #ask<T extends object>(name: string, what: string, ...args: unknown[]): Promise<T> {
     const r = (await this.#shell!.ask(name, what, ...args)) as (T & { no?: string }) | null;
@@ -277,11 +293,29 @@ export class Hands {
       return { page, text: `The page ${page} of the app.${range}${cut}`, says: `Title: ${r.title}${r.says ? `\n${r.says}` : ""}` };
     }
     if (m.what === "log") {
-      const all = ((await this.#shell!.hands("log", name)) as string[] | null) ?? [];
+      const slot = this.#slotOf(name);
+      const res = (await this.#shell!.hands("log", name, {
+        slot,
+        level: i.level,
+        kind: i.kind,
+        since: i.since,
+        limit: i.limit,
+        search: i.search,
+        clear: i.clear,
+      })) as LogResult | string[] | null;
+      const entries: LogEntry[] = Array.isArray(res)
+        ? res.map((text) => ({ at: 0, first: 0, last: 0, times: 1, level: "info", kind: "console", text }))
+        : (res?.entries ?? []);
+      const total = Array.isArray(res) ? res.length : (res?.total ?? entries.length);
+      const cleared = !Array.isArray(res) && i.clear ? (res?.cleared ?? 0) : undefined;
+      const all = entries.map((e) => (Array.isArray(res) ? e.text : this.#formatLog(e, true)));
       const lines: string[] = []; // the last ones, as many as fit
       let size = 0;
       for (const l of all.toReversed()) if ((size += l.length) < 12000) lines.unshift(l); else break;
-      return lines.length ? { page, text: lines.length < all.length ? `The last ${lines.length} of ${all.length} messages.` : "", says: lines.join("\n") } : { page, text: `${page} logged nothing.` };
+      const clearNote = cleared !== undefined ? `Cleared ${cleared} log ${cleared === 1 ? "entry" : "entries"} from ${page}.` : "";
+      const countNote = lines.length < total ? `Showing ${lines.length} of ${total} matching messages.` : "";
+      const note = [clearNote, countNote].filter(Boolean).join(" ");
+      return lines.length ? { page, text: note, says: lines.join("\n") } : { page, text: note || `${page} logged nothing.` };
     }
     if (m.what === "wait") return this.#wait(m, name, now);
     if (m.what === "picture") {
@@ -360,16 +394,22 @@ export class Hands {
   async #wrongs(name: string): Promise<Map<string, number>>;
   async #wrongs(name: string, before: Map<string, number>): Promise<string>;
   async #wrongs(name: string, before?: Map<string, number>) {
-    const all = (((await this.#shell!.hands("log", name)) as string[] | null) ?? []).filter((l) => /^(error|failed request):/.test(l));
+    const slot = this.#slotOf(name);
+    const res = (await this.#shell!.hands("log", name, { slot })) as LogResult | string[] | null;
+    const bases = Array.isArray(res)
+      ? res.filter((l) => /^(error|failed request):/.test(l)).map((l) => {
+          const m = / \((\d+) times\)$/.exec(l);
+          return { base: m ? l.slice(0, m.index) : l, raw: l, count: m ? Number(m[1]) : 1 };
+        })
+      : (res?.entries ?? [])
+          .filter((e) => (e.kind === "console" && e.level === "error") || e.kind === "network")
+          .map((e) => {
+            const base = this.#formatLog({ ...e, times: 1 }, false);
+            const raw = this.#formatLog(e, false);
+            return { base, raw, count: e.times || 1 };
+          });
     const counts = new Map<string, number>();
-    const bases: { base: string; raw: string; count: number }[] = [];
-    for (const l of all) {
-      const m = / \((\d+) times\)$/.exec(l);
-      const base = m ? l.slice(0, m.index) : l;
-      const count = m ? Number(m[1]) : 1;
-      counts.set(base, count);
-      bases.push({ base, raw: l, count });
-    }
+    for (const b of bases) counts.set(b.base, b.count);
     if (!before) return counts;
     const fresh = bases.filter((b) => b.count > (before.get(b.base) ?? 0));
     const more = fresh.length > 5 ? `\n  (+${fresh.length - 5} more)` : "";
@@ -378,10 +418,19 @@ export class Hands {
 
   /** What went wrong on the pages since an agent changed something. A server and a page need a moment until they show that. */
   async #errors(m: Errand) {
-    const at = { began: m.in.began ?? 0, since: m.in.since ?? 0 };
+    const at = {
+      began: m.in.began ?? 0,
+      since: m.in.since ?? 0,
+      level: m.in.level,
+      kind: m.in.kind,
+      limit: m.in.limit,
+      search: m.in.search,
+      clear: m.in.clear,
+    };
     const pages = this.#weft.canvas().origin ? this.#weft.canvas().frames : [];
-    if (pages.length) await sleep(Math.max(0, at.since + 2500 - Date.now()));
-    const all = await Promise.all(pages.map(async ({ name }) => ({ page: this.#shows(name), lines: ((await this.#shell!.hands("errors", name, at)) as string[] | null) ?? [] })));
+    const sinceMs = typeof at.since === "number" ? at.since : (typeof at.since === "string" && at.since ? Date.parse(at.since) : 0);
+    if (pages.length && Number.isFinite(sinceMs) && sinceMs > 0) await sleep(Math.max(0, sinceMs + 2500 - Date.now()));
+    const all = await Promise.all(pages.map(async ({ name }) => ({ page: this.#shows(name), lines: ((await this.#shell!.hands("errors", name, { ...at, slot: this.#slotOf(name) })) as string[] | null) ?? [] })));
     return { pages: pages.length, errors: all.filter((p) => p.lines.length) };
   }
 

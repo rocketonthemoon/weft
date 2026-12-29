@@ -638,6 +638,111 @@ test("PR-3 canvas URLs: exact ?query slots, match modes, traversal note, canvas 
   assert.match(await ask('tool page_open {"page":"/../book.html"}'), /normalized to "\/book\.html"/);
 });
 
+test("PR-4 page_log: structured filtering, clear, reload persistence, page_run non-leak, and exact origin boundary", async () => {
+  await access(win, "Full access");
+  // Emit distinct console levels and a network error on /book.html (fresh slot clear first).
+  await ask('tool page_log {"page":"/book.html","clear":true}');
+  await page("Book").locator("body").evaluate(() => {
+    console.warn("pr4-warn-item");
+    console.error("pr4-error-item");
+    console.log("pr4-log-item");
+    fetch("/pr4-missing.json");
+  });
+  await until(async () => /pr4-missing\.json/.test(await ask('tool page_log {"page":"/book.html"}')), "pr4 entries recorded");
+
+  // source:line is recorded for ALL console levels (not just errors) and formatted with timestamps.
+  const allLog = await ask('tool page_log {"page":"/book.html"}');
+  assert.match(allLog, /warn: pr4-warn-item/);
+  assert.match(allLog, /error: pr4-error-item/);
+  assert.match(allLog, /pr4-log-item/);
+  assert.match(allLog, /\[network\]/);
+  assert.match(allLog, /\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\]/);
+
+  // level, kind, search, limit filters
+  const warnOnly = await ask('tool page_log {"page":"/book.html","level":"warn"}');
+  assert.match(warnOnly, /pr4-warn-item/);
+  assert.doesNotMatch(warnOnly, /pr4-error-item/);
+  assert.doesNotMatch(warnOnly, /pr4-log-item/);
+
+  const netOnly = await ask('tool page_log {"page":"/book.html","kind":"network"}');
+  assert.match(netOnly, /pr4-missing\.json/);
+  assert.doesNotMatch(netOnly, /pr4-warn-item/);
+
+  const searchLog = await ask('tool page_log {"page":"/book.html","search":"WARN-ITEM"}');
+  assert.match(searchLog, /pr4-warn-item/);
+  assert.doesNotMatch(searchLog, /pr4-error-item/);
+
+  const limitedLog = await ask('tool page_log {"page":"/book.html","limit":1}');
+  assert.match(limitedLog, /Showing 1 of \d+ matching messages\./);
+
+  // since filter with future timestamp yields nothing
+  const futureLog = await ask('tool page_log {"page":"/book.html","since":"2099-01-01T00:00:00.000Z"}');
+  assert.match(futureLog, /logged nothing/);
+
+  // page_run syntax errors, runtime throws, and console.error do NOT leak into page_log
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"this is invalid syntax ((("}'), /SyntaxError|Unexpected/);
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"pr4-run-throw\\")"}'), /pr4-run-throw/);
+  await ask('tool page_run {"page":"/book.html","code":"console.error(\\"pr4-run-console-err\\"); return 1"}');
+  const afterRunLog = await ask('tool page_log {"page":"/book.html"}');
+  assert.doesNotMatch(afterRunLog, /pr4-run-throw/);
+  assert.doesNotMatch(afterRunLog, /pr4-run-console-err/);
+
+  // Reload persistence: logs survive a frame reload (persistent origin+path+search slot key)
+  await ask('tool page_open {"page":"/book.html"}');
+  const afterReloadLog = await ask('tool page_log {"page":"/book.html"}');
+  assert.match(afterReloadLog, /pr4-warn-item/);
+
+  // Exact origin boundary check: http://localhost:8080 must NOT match http://localhost:80801
+  const { hands: createHands, matchesOrigin } = await import("../src/hands.mjs");
+  assert.equal(matchesOrigin("http://localhost:8080/api", "http://localhost:8080"), true);
+  assert.equal(matchesOrigin("http://localhost:80801/api", "http://localhost:8080"), false);
+  assert.equal(matchesOrigin("http://localhost:8080.evil.test/api", "http://localhost:8080"), false);
+  const { EventEmitter } = await import("node:events");
+  const fakeWc = Object.assign(new EventEmitter(), {
+    id: 1,
+    mainFrame: { frames: [] },
+    session: {
+      webRequest: {
+        onCompleted(fn) { fakeWc._onCompleted = fn; },
+        onErrorOccurred(fn) { fakeWc._onErrorOccurred = fn; },
+      },
+    },
+    debugger: Object.assign(new EventEmitter(), { isAttached: () => false }),
+  });
+  const fakeFrame = { name: "weft-1", parent: fakeWc.mainFrame, origin: "http://localhost:8080", url: "http://localhost:8080/app", reload() { throw new Error("should not reload dirty/mock frame"); } };
+  fakeWc.mainFrame.frames = [fakeFrame];
+  const h = createHands({ win: { webContents: fakeWc }, app: () => "http://localhost:8080", tell() {}, ask: async () => null });
+  const t0 = Date.now();
+  fakeWc._onCompleted({ webContentsId: 1, resourceType: "xhr", frame: fakeFrame, method: "GET", url: "http://localhost:80801/other", statusCode: 500 });
+  fakeWc._onCompleted({ webContentsId: 1, resourceType: "xhr", frame: fakeFrame, method: "GET", url: "http://localhost:8080/same", statusCode: 500 });
+  const errs = await h.errors("weft-1", { began: t0 - 10, since: t0 - 10, reload: false });
+  assert.equal(errs.some((l) => l.includes(":80801/other")), false);
+  assert.equal(errs.some((l) => l.includes(":8080/same")), true);
+
+  // Nested same-origin iframe console event is captured and tagged with frame name; cross-origin nested iframe is ignored.
+  const nestedSame = { name: "inner-panel", parent: fakeFrame, origin: "http://localhost:8080", url: "http://localhost:8080/inner" };
+  const nestedOther = { name: "ad-frame", parent: fakeFrame, origin: "https://other.example", url: "https://other.example/ad" };
+  fakeWc.emit("console-message", { frame: nestedSame, level: "warning", message: "nested-warn", sourceId: "http://localhost:8080/inner.js", lineNumber: 7 });
+  fakeWc.emit("console-message", { frame: nestedOther, level: "warning", message: "cross-warn", sourceId: "https://other.example/ad.js", lineNumber: 1 });
+  const nestedLog = h.log("weft-1", { level: "warn" });
+  assert.equal(nestedLog.entries.length, 1);
+  assert.equal(nestedLog.entries[0].frame, "inner-panel");
+  assert.equal(nestedLog.entries[0].source, "http://localhost:8080/inner.js");
+  assert.equal(nestedLog.entries[0].line, 7);
+
+  // Dirty frame skips destructive auto-reload in errors().
+  let reloadCalls = 0;
+  fakeFrame.reload = () => { reloadCalls++; return true; };
+  fakeFrame.executeJavaScript = async () => true; // dirty
+  await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
+  assert.equal(reloadCalls, 0);
+
+  // clear wipes the slot and reports count cleared
+  const cleared = await ask('tool page_log {"page":"/book.html","clear":true}');
+  assert.match(cleared, /Cleared [1-9]\d* log entr(?:y|ies) from \/book\.html\./);
+  assert.match(await ask('tool page_log {"page":"/book.html"}'), /logged nothing/);
+});
+
 test("the person turns off what agents can do in this project", async () => {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await shoot("access");

@@ -46,6 +46,16 @@ export function originOf(url) {
   }
 }
 
+const NO_CACHE_METHODS = new Set(["GET", "HEAD"]);
+const NO_CACHE_TYPES = new Set(["mainFrame", "subFrame", "document", "stylesheet", "style", "script", "font", "image"]);
+
+/** Whether a preview request/response should have no-cache/no-store headers applied. */
+export function shouldNoCache(details) {
+  const method = String(details?.method ?? "").toUpperCase();
+  if (!NO_CACHE_METHODS.has(method)) return false;
+  return NO_CACHE_TYPES.has(details?.resourceType);
+}
+
 /** Addresses that a page may open in a window of its own. */
 export const mayOpen = (url) => url === "" || url === "about:blank" || /^(https?|blob):/i.test(url);
 
@@ -98,7 +108,7 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
       return done({ requestHeaders: headers });
     }
     const currentApp = app();
-    if (d.webContentsId === wc.id && currentApp && originOf(d.url) === currentApp) {
+    if (d.webContentsId === wc.id && currentApp && originOf(d.url) === currentApp && shouldNoCache(d)) {
       const headers = { ...d.requestHeaders };
       for (const k of Object.keys(headers)) if (["if-none-match", "if-modified-since", "cache-control", "pragma"].includes(k.toLowerCase())) delete headers[k];
       headers["Cache-Control"] = "no-cache";
@@ -116,7 +126,7 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     // weft is http, so an app with https counts as another site inside it, and would lose its sign-in.
     const rawHeaders = d.responseHeaders ?? {};
     const scoped = currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders;
-    const headers = d.webContentsId === wc.id ? noCache(scoped) : scoped;
+    const headers = d.webContentsId === wc.id && shouldNoCache(d) ? noCache(scoped) : scoped;
     if (inCanvas && savesFile(rawHeaders) && d.frame && isFile(d.frame)) return done({ cancel: true });
     done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === rawHeaders ? {} : { responseHeaders: headers });
   });
