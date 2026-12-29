@@ -127,8 +127,9 @@ if (window === window.top) {
       web: (what, id, m) => ipcRenderer.invoke("web", what, id, m),
       still: (on) => ipcRenderer.invoke("still", on),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
+      capturePage: (opts) => ipcRenderer.invoke("capture-page", opts),
       export: (job) => ipcRenderer.invoke("export", job),
-      draw: (html, name) => ipcRenderer.invoke("draw", html, name),
+      draw: (html, name, scale) => ipcRenderer.invoke("draw", html, name, scale),
       stopExport: () => ipcRenderer.invoke("stop-export"),
       showExport: () => ipcRenderer.invoke("show-export"),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
@@ -1000,6 +1001,20 @@ function reader() {
     name(n) {
       const res = resolveOne(n);
       return res.el ? { is: say(res.el) } : { no: res.no };
+    },
+    // Document-space bounding rect for an ephemeral ID, iframe ID (f1:...), selector, or role+text target.
+    rect(n, opts = {}) {
+      const res = resolveOne(n, opts);
+      if (!res.el) return { no: res.no };
+      const el = res.el;
+      const b = el.getBoundingClientRect();
+      const offXY = totalIframeOffset(el);
+      const x = Math.max(0, Math.round(b.left + offXY.x + scrollX));
+      const y = Math.max(0, Math.round(b.top + offXY.y + scrollY));
+      const width = Math.round(b.right + offXY.x + scrollX) - x;
+      const height = Math.round(b.bottom + offXY.y + scrollY) - y;
+      if (width < 1 || height < 1) return { no: `${say(el)} has no visible size.` };
+      return { x, y, width, height };
     },
     // Where to click for an element, once it can be seen (adjusting for same-origin nested iframe offsets).
     point(n, kind, opts = {}) {

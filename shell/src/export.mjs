@@ -24,12 +24,33 @@ const OVERLAYS = "nextjs-portal, vite-error-overlay, astro-dev-toolbar, nuxt-dev
 /** Says something that the person can do something about. */
 export class Trouble extends Error {}
 
+const clamp = (v, min, max, fallback) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : fallback);
+const normalizeScale = (v) => (Number.isFinite(Number(v)) && Number(v) >= 2 ? 2 : 1);
+function timeoutSignal(ms, parent) {
+  const ac = new AbortController();
+  const onParent = () => ac.abort(parent.reason ?? new Trouble("The capture was stopped."));
+  if (parent) {
+    if (parent.aborted) onParent();
+    else parent.addEventListener("abort", onParent, { once: true });
+  }
+  const timer = setTimeout(() => ac.abort(new Trouble("The page capture timed out.")), ms);
+  timer.unref?.();
+  return {
+    signal: ac.signal,
+    done() {
+      clearTimeout(timer);
+      parent?.removeEventListener("abort", onParent);
+    },
+  };
+}
+
 class Page {
   #busy = new Map(); // requests that are on their way
   #slow = new Set(); // those that nobody waits for any more
   #blocked = false;
 
   constructor({ width, height, scale, origin, signal }) {
+    signal.throwIfAborted();
     Object.assign(this, { width, height, scale, origin, signal });
     this.win = new BrowserWindow({
       show: false, width, height, useContentSize: true, skipTaskbar: true,
@@ -49,7 +70,13 @@ class Page {
     };
     wc.on("will-navigate", keepOrigin);
     wc.on("will-redirect", keepOrigin);
-    this.close = () => { if (!this.win.isDestroyed()) this.win.destroy(); };
+    this.close = () => {
+      if (this.win.isDestroyed()) return;
+      try {
+        if (this.contents.debugger.isAttached()) this.contents.debugger.detach();
+      } catch { /* already detached */ }
+      if (!this.win.isDestroyed()) this.win.destroy();
+    };
     signal.addEventListener("abort", this.close, { once: true });
   }
 
@@ -110,7 +137,7 @@ class Page {
     }
   }
 
-  async open({ address, path: name }, film) {
+  async open({ address, path: name }, film, scroll = !film) {
     if (this.shown !== this.height) await this.resize(this.height);
     this.#busy.clear();
     this.#blocked = false;
@@ -138,7 +165,7 @@ class Page {
       }
       scrollTo({ top: 0, behavior: "instant" });
       await rest(30);
-    }, OVERLAYS, !film);
+    }, OVERLAYS, scroll);
     await this.quiet(film ? 50 : 200, 5000);
     await this.js(`Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => 1)${film ? "" : ", new Promise((ok) => setTimeout(ok, 5000))"}])`);
     if (!film) await this.js("for (const a of document.getAnimations()) if (a.timeline === document.timeline && a.playState === 'running' && isFinite(a.effect?.getComputedTiming().endTime)) try { a.finish() } catch {}");
@@ -175,7 +202,52 @@ class Page {
       await this.resize(Math.min(this.height + more, 30_000));
       await this.quiet(200, 3000);
     }
-    return this.call(() => Math.ceil(Math.max(innerHeight, document.documentElement.scrollHeight)));
+    return this.call(() => Math.ceil(Math.max(innerHeight, document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)));
+  }
+
+  /** Finds an element by CSS selector (piercing open shadow roots) and returns its document rect. */
+  async findSelector(selector) {
+    const r = await this.call(async (sel) => {
+      const find = (root) => {
+        try {
+          const direct = root.querySelector(sel);
+          if (direct) return direct;
+        } catch {
+          return { __invalid: true };
+        }
+        const stack = [{ node: root, depth: 0 }];
+        let visited = 0;
+        while (stack.length && visited < 10_000) {
+          const { node, depth } = stack.pop();
+          const kids = node.children || [];
+          for (let i = kids.length - 1; i >= 0; i--) {
+            const el = kids[i];
+            visited++;
+            if (visited >= 10_000) break;
+            if (el.shadowRoot && depth < 6) {
+              const hit = el.shadowRoot.querySelector(sel);
+              if (hit) return hit;
+              stack.push({ node: el.shadowRoot, depth: depth + 1 });
+            }
+            if (el.children?.length) stack.push({ node: el, depth });
+          }
+        }
+        return null;
+      };
+      const el = find(document);
+      if (el?.__invalid) return { invalid: true };
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      await new Promise((ok) => setTimeout(ok, 50));
+      const b = el.getBoundingClientRect();
+      const x = Math.max(0, Math.round(b.left + scrollX));
+      const y = Math.max(0, Math.round(b.top + scrollY));
+      return { x, y, width: Math.round(b.right + scrollX) - x, height: Math.round(b.bottom + scrollY) - y };
+    }, String(selector));
+    if (r?.invalid) throw new Trouble(`Invalid selector: ${selector}`);
+    if (!r) throw new Trouble(`Element not found: ${selector}`);
+    if (r.width < 1 || r.height < 1) throw new Trouble(`Element has no visible size: ${selector}`);
+    return r;
   }
 
   /** Where an element is on the page. It must still be what the person chose. */
@@ -196,9 +268,13 @@ class Page {
   async picture(r) {
     // A window that nobody sees falls asleep, and needs a second to wake up for a picture. As long as somebody might watch, it does not.
     await this.send("Page.startScreencast", { format: "jpeg", quality: 1, maxWidth: 8, maxHeight: 8, everyNthFrame: 1_000_000 });
-    const all = await this.#take(r);
-    await this.send("Page.stopScreencast");
-    return all;
+    try {
+      return await this.#take(r);
+    } finally {
+      if (!this.signal.aborted && !this.win.isDestroyed()) {
+        await this.send("Page.stopScreencast").catch(() => {});
+      }
+    }
   }
   async #take(r) {
     const s = this.scale;
@@ -306,12 +382,84 @@ export async function make(job, on) {
 }
 
 /** A picture of one artboard, for an agent. */
-export async function pictureOf(html, name) {
-  const page = await new Page({ width: 1200, height: 800, scale: 1, origin: "", signal: AbortSignal.timeout(20_000) }).start(false, true);
+export async function pictureOf(html, name, scale = 1) {
+  const s = normalizeScale(scale);
+  const { signal, done } = timeoutSignal(s > 1 ? 30_000 : 20_000);
+  const page = new Page({ width: 1200, height: 800, scale: s, origin: "", signal });
   try {
+    await page.start(false, true);
     const r = await page.draw({ html, path: name });
-    return await page.picture({ ...r, width: Math.min(r.width, 4000), height: Math.min(r.height, 8000) });
+    const width = Math.max(1, Math.min(r.width, 4000));
+    const height = Math.max(1, Math.min(r.height, 8000, Math.floor(MOST / (width * s * s))));
+    return await page.picture({ ...r, width, height });
   } finally {
+    done();
+    signal.removeEventListener("abort", page.close);
+    page.close();
+  }
+}
+
+/**
+ * Takes a headless PNG picture of a page without touching the visible canvas.
+ * @param {{
+ *   url: string,
+ *   viewport?: { width?: number, height?: number },
+ *   fullPage?: boolean,
+ *   selector?: string,
+ *   rect?: { x: number, y: number, width: number, height: number },
+ *   scale?: number,
+ *   origin?: string,
+ *   signal?: AbortSignal,
+ *   timeoutMs?: number,
+ * }} opts
+ * @returns {Promise<Buffer>}
+ */
+export async function capturePage({
+  url,
+  viewport,
+  fullPage = false,
+  selector,
+  rect,
+  scale = 1,
+  origin,
+  signal: parentSignal,
+  timeoutMs = 30_000,
+}) {
+  const parsed = URL.parse(String(url ?? ""));
+  if (!parsed || !/^https?:$/.test(parsed.protocol)) throw new Trouble("That is not a valid page address.");
+  const targetOrigin = origin || parsed.origin;
+  if (!targetOrigin || parsed.origin !== targetOrigin) throw new Trouble("That is not a page of the app that runs in weft.");
+  const width = Math.round(clamp(viewport?.width, 200, 4000, 1280));
+  const height = Math.round(clamp(viewport?.height, 200, 4000, 800));
+  const s = normalizeScale(scale);
+  const { signal, done } = timeoutSignal(clamp(timeoutMs, 1000, 120_000, 30_000), parentSignal);
+  const page = new Page({ width, height, scale: s, origin: targetOrigin, signal });
+  try {
+    await page.start(false, false);
+    await page.open({ address: parsed.href, path: parsed.pathname + parsed.search }, false, Boolean(fullPage));
+    let captureRect;
+    if (rect && typeof rect === "object") {
+      const nums = [rect.x, rect.y, rect.width, rect.height].map(Number);
+      if (!nums.every(Number.isFinite)) throw new Trouble("The chosen area is not valid.");
+      const x = Math.max(0, Math.round(nums[0]));
+      const y = Math.max(0, Math.round(nums[1]));
+      const w = Math.round(nums[2]);
+      const h = Math.round(nums[3]);
+      if (w < 1 || h < 1) throw new Trouble("The chosen area has no size.");
+      captureRect = { x, y, width: w, height: h };
+    } else if (typeof selector === "string" && selector.trim()) {
+      captureRect = await page.findSelector(selector.trim());
+    } else if (fullPage) {
+      const fullHeight = Math.min(await page.whole(), 30_000);
+      if (fullHeight > page.shown) await page.lower(fullHeight);
+      captureRect = { x: 0, y: 0, width, height: fullHeight };
+    } else {
+      captureRect = { x: 0, y: 0, width, height };
+    }
+    return await page.picture(captureRect);
+  } finally {
+    done();
+    signal.removeEventListener("abort", page.close);
     page.close();
   }
 }

@@ -1161,6 +1161,78 @@ export class Draw {
   }
 }
 
+export interface ArtboardMeta { index: number; name: string; id?: string; width?: number; height?: number }
+
+const NAMED_ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" };
+const decodeEntities = (s: string) => s
+  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10)))
+  .replace(/&(quot|apos|lt|gt|amp);/g, (all, k: string) => NAMED_ENTITIES[k] ?? all);
+
+const attrFromOpen = (open: string, attrs: { name: string; from: number; to: number }[], key: string): string | undefined => {
+  const a = attrs.find((x) => x.name === key);
+  if (!a) return undefined;
+  const slice = open.slice(a.from, a.to);
+  const m = /=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/.exec(slice);
+  if (!m) return "";
+  return decodeEntities(m[1] ?? m[2] ?? m[3] ?? "");
+};
+
+const sizeFromAttrs = (get: (k: string) => string | undefined): { width?: number; height?: number } => {
+  const style = get("style") ?? "";
+  const parseDim = (prop: "width" | "height"): number | undefined => {
+    const sm = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([\\d.]+)\\s*px`, "i").exec(style);
+    if (sm) {
+      const n = Math.round(Number(sm[1]));
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const am = /^([\d.]+)(?:px)?$/i.exec((get(prop) ?? "").trim());
+    if (am) {
+      const n = Math.round(Number(am[1]));
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return undefined;
+  };
+  const width = parseDim("width");
+  const height = parseDim("height");
+  return { ...(width ? { width } : {}), ...(height ? { height } : {}) };
+};
+
+/** Lists artboard metadata from a .weft file using the pure HTML tokenizer (no Chromium/DOM). */
+export function listArtboards(text: string): ArtboardMeta[] {
+  const parsed = parts(text);
+  const out: ArtboardMeta[] = [];
+  if (!parsed.no) {
+    for (const p of parsed.kids) {
+      if (p.kind !== "element") continue;
+      const get = (k: string) => attrFromOpen(p.open, p.has, k);
+      const board = get("data-board");
+      if (board === undefined) continue;
+      const id = get("id");
+      out.push({ index: out.length, name: board, ...(id ? { id } : {}), ...sizeFromAttrs(get) });
+    }
+    return out;
+  }
+  // Fallback tokenizer scan for imperfect .weft files (skips comments, script, style).
+  const cleaned = text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "");
+  const tagRe = /<[a-z][^>]*\bdata-board\b[^>]*>/gi;
+  for (const m of cleaned.matchAll(tagRe)) {
+    const tag = m[0];
+    const get = (k: string): string | undefined => {
+      const re = new RegExp(`(?:^|\\s)${k}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s/>]+))`, "i");
+      const am = re.exec(tag);
+      return am ? decodeEntities(am[1] ?? am[2] ?? am[3] ?? "") : undefined;
+    };
+    const board = get("data-board");
+    if (board === undefined) continue;
+    const id = get("id");
+    out.push({ index: out.length, name: board, ...(id ? { id } : {}), ...sizeFromAttrs(get) });
+  }
+  return out;
+}
+
 /** The artboards of a design, each as a page of its own that has all it needs and loads nothing. */
 export async function artboards(text: string, path: string, project: number): Promise<{ path: string; html: string }[]> {
   const page = new DOMParser().parseFromString(text, "text/html");
