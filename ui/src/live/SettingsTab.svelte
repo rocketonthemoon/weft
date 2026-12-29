@@ -12,7 +12,7 @@
   import { shortcuts, sought } from "./shortcuts.ts";
   import { size } from "./history.ts";
   import { settings } from "./settings.svelte.ts";
-  import { onColour, sections, settings as all, wrong, type Setting, type Value } from "./settings.ts";
+  import { onColour, sections, settings as all, withTemplate, wrong, type Setting, type Value } from "./settings.ts";
   import { ruleWords } from "./steps.ts";
 
   let { part = $bindable(), file = $bindable(), agents, project, id, version, newer, onstart, onrun, onclose, onerror }: {
@@ -72,6 +72,19 @@
     if (says) return back();
     // Back at weft's own way, it does not have to stand in the file.
     settings.set(s.id, value === s.is ? undefined : value).catch((e) => { onerror(e); back(); });
+  }
+  function insertTemplate() {
+    if (settings.broken) return;
+    const next = withTemplate(settings.text);
+    if (next !== settings.text) settings.write(next).catch(onerror);
+  }
+  const missingTemplate = $derived(!settings.broken && withTemplate(settings.text) !== settings.text);
+  function toggleFile() {
+    file = !file;
+    query = "";
+    if (file && !settings.broken && settings.own.size === 0 && !all.some((s) => settings.text.includes(`"${s.id}"`))) {
+      insertTemplate();
+    }
   }
   const now = (s: Setting) => settings.now[s.id as keyof typeof settings.now] as Value;
   const said = (s: Setting) => (s.kind === "switch" ? (s.is ? "on" : "off") : "of" in s ? s.of.find(([v]) => v === s.is)![1] : s.kind === "number" ? `${s.is} ${s.unit}` : "weft's own font");
@@ -189,8 +202,9 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="settings" aria-label="Settings">
   <div class="head">
-    <input type="search" aria-label="Search settings" placeholder="Search settings and shortcuts" spellcheck="false" bind:value={query} disabled={file} />
-    <button class="plain" aria-pressed={file} title={settings.path} onclick={() => { file = !file; query = ""; }}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
+    <input type="search" aria-label="Search settings" placeholder="Search settings and shortcuts" title={file ? "Search is available in the controls view" : ""} spellcheck="false" bind:value={query} disabled={file} />
+    {#if file && missingTemplate}<button class="plain" title="Add commented-out examples for settings not yet in this file" onclick={insertTemplate}>Insert template</button>{/if}
+    <button class="plain" aria-pressed={file} title={settings.path} onclick={toggleFile}><i aria-hidden="true" class="codicon codicon-{file ? 'settings' : 'json'}"></i>{file ? "Show the controls" : "Open settings.json"}</button>
   </div>
   {#if settings.troubles.length && !file}
     <div class="trouble" role="alert"><i aria-hidden="true" class="codicon codicon-warning"></i><span>{trouble}</span>
